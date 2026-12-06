@@ -1,34 +1,47 @@
 # Execution and placement
 
-**Status:** first design, agreed with the owner on 2026-12-06, and revised the same day after the
-[walkthrough](Walkthroughs.md). It covers the scope set in
+**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
+[walkthroughs](Walkthroughs.md) and after the external architecture review
+([Reviews.md](Reviews.md)). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 
-Entries marked *(follows)* were not asked as separate questions. They are consequences of a decision
-above them, written down so that they can be challenged.
+Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
+above them. Entries marked *(review)* were adopted from the external architecture review. Both are
+written down so that they can be challenged.
 
 ## Components
 
-- **An app is a Wasm component**, stored as a blob and fetched by hash like any other object
-  ([Objects.md](Objects.md#what-an-object-is)).
-- **It is signed by its publisher, and the signature is checked before it runs.** Apps are trusted
+- **An app is a Wasm component**, stored and synced like any other object. Its identity is the hash
+  of the component itself ([Objects.md](Objects.md#what-an-object-is)).
+- **It comes with a manifest** *(review)* naming its publisher, its version, the hash of the
+  component, and the interfaces it asks for. The publisher signs the manifest.
+- **The signature is checked, and the component is validated, before it runs.** Apps are trusted
   for now ([Identity.md](Identity.md#trust-and-threats)), and for now the only accepted publisher is
-  you. An app you didn't write runs once you **countersign** it, which is how you say you trust it
-  *(follows)*. Accepting other publishers' signatures directly is a later extension.
+  you. An app you didn't write runs once you **countersign** it, which is how you say you trust it.
+  Accepting other publishers' signatures directly is a later extension. Validation means checking
+  that the component is well-formed Wasm that uses only what the runtime supports; a malformed one
+  is refused, not run.
 - **Its typed interface is its request for authority.** The interfaces a component imports (its WIT
   imports) list what it needs. Starting it means handing it a capability for each of them, and it
-  can reach nothing it wasn't handed (AGENTS.md R19).
+  can reach nothing it wasn't handed (AGENTS.md R19). An import names what it *asks* for; what it
+  *receives* is decided when it starts, and may be narrower.
+- **The runtime supports one pinned profile** of the Component Model, WIT and the Canonical ABI — a
+  narrow subset, named in an ADR and checked against the public conformance tests for it
+  *(review)*. Those tests are development material, not part of any image, so R14 allows them.
 
 ## Instances
 
 An **instance** is a component, the capabilities it was handed, and the machine it runs on.
 
+- **Each instance runs in its own process** in the first prototype *(review)*, so the kernel, not
+  the runtime, keeps instances apart. Several instances inside one runtime process may come later,
+  where measurements show it is worth it.
 - **No state lives only in an instance.** Everything an app needs to keep is written to objects.
 - **Moving an instance means restarting it elsewhere.** The instance stops on one machine and starts
   fresh on another, and its state is already wherever its objects are. There is no live migration.
-- **Work done since the instance's last object write is lost on a move** *(follows)*. Apps write their
-  progress to objects as they go, and a long computation records checkpoints.
+- **Work done since the instance's last object write is lost on a move.** Apps write their progress
+  to objects as they go, and a long computation records checkpoints.
 - **When an app's work is unreachable, the device you are on starts its own.** If your phone is
   offline and the task's work is running on the laptop, the phone starts a second work instance
   locally. The task's objects are already there, because unfinished tasks are pinned everywhere
@@ -38,30 +51,40 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 - **Every app must therefore tolerate a sibling instance** running on another device at the same
   time, writing the same objects. Because no state lives only in an instance, this is the same
   discipline that makes moving an instance possible, not a new one.
+- **Siblings can't both cause the same outside effect** *(review)*. An effect outside your devices
+  is dispatched only through the task's effects journal, on one deciding device, under one intent
+  ID ([Workspace.md](Workspace.md#the-effects-journal)). A sibling that can't reach that device gets
+  *not committed*, not a second booking.
+
+**Resource ceilings come before less-trusted apps.** Because apps are trusted, the first design does
+not limit an instance's CPU time, memory, I/O or host calls. Running any app you don't fully trust
+needs those ceilings first, together with a check that a handle from one instance can't be used by
+another.
 
 ## Machines
 
 | Machine | Trusted | Holds data | Example |
 |---|---|---|---|
 | **Your devices** | Yes | Home: everything. Cache: recent and pinned objects. | laptop, phone, server |
-| **Untrusted compute** | No | Only what an instance placed there is given | an edge node, a cloud VM |
+| **Untrusted compute** | No | Only what passed the egress check for its work | an edge node, a cloud VM |
 
-Untrusted compute sees everything it is given, so the sensitivity rule below decides what it may be
-given at all. What it is given is content, never an object's key
-([Objects.md](Objects.md#encryption-and-keys)).
+Untrusted compute sees everything it is given, so [egress](#egress) decides what it may be given at
+all. What it is given is content, never an object's key ([Objects.md](Objects.md#encryption-and-keys)).
+Every untrusted machine declares the **region** it runs in, so residency can be checked *(review)*.
 
 ## Placement
 
 **The device you start an app on decides where it runs.** There is no central scheduler, so placement
 works offline and has no single point of failure. To decide, each device reads a shared description
-of your machines: their hardware, trust, measured latency, cost and current energy state. That
-description is itself a merged object, synced across your devices *(follows)*.
+of your machines: their hardware, trust, region, measured latency, cost and current energy state.
+That description is itself a merged object, synced across your devices.
 
 A placement is made in two steps:
 
 1. **Hard constraints filter the candidate machines:**
-   - Sensitive data never goes to an untrusted machine. Sensitivity is set per task
+   - Work on sensitive data stays on your devices
      ([Workspace.md](Workspace.md#sensitivity)).
+   - If the task restricts where its data may go, the machine's region must be allowed.
    - The machine can reach the objects the instance needs.
    - The machine has any hardware the component requires, such as a GPU.
    - The capabilities the instance needs are valid there.
@@ -73,6 +96,31 @@ A placement is made in two steps:
 **Every placement explains itself**, for example "ran on server: the data lives there, and the phone
 is on battery". You can override any placement, and the override is recorded.
 
+**Placement is a plan, not the protection.** A device may place work using a view of your tasks
+that is out of date. What actually stops sensitive data leaving is the egress check, made at the
+moment data is sent.
+
+## Egress
+
+**Every byte that leaves your devices passes an egress check, on the device sending it, at the moment
+it is sent** *(review)*. That covers content sent to untrusted compute, prompts sent to a cloud
+model, data sent to an outside system, and anything derived from your objects — summaries, results,
+logs and diagnostics. The identity broker makes the check, and no other path out exists
+(AGENTS.md R23).
+
+- **Each object belongs to exactly one task, and has that task's sensitivity** *(review)*. Another
+  task may refer to it, but can't change how sensitive it is. That gives every object one
+  sensitivity, decided in one place.
+- **Anything derived from your objects is at least as sensitive as the most sensitive thing it was
+  derived from** — a summary of a sensitive note is sensitive, and so is a log line quoting it.
+- **Data leaves only with an export decision from the owning task's deciding device.** The task's
+  sensitivity, which data may leave, for which destination and region, and which fields, are
+  decided there, in order ([Workspace.md](Workspace.md#sensitivity)). A device with an out-of-date
+  view can't act on it, because it must obtain the decision first; if the deciding device is
+  unreachable, the send fails as *not committed*.
+- **The check sends only what was decided**: the fields that were approved, to the destination that
+  was named, in a region that is allowed.
+
 ## Calls between machines
 
 **A call to a service on another machine uses the same typed WIT interface as a local call.** What
@@ -80,21 +128,28 @@ differs is that a call which may leave the machine is never allowed to look loca
 
 - It takes a deadline.
 - It can return the failure kinds that only remote calls have: timed out, unreachable, not trusted.
-- Its result carries a trust label when it was computed on untrusted compute.
+- Its result carries evidence of how it was produced when it was computed on untrusted compute.
 
-The capability the call exercises travels with it as a signed token, which the identity broker on
-the receiving machine checks ([Identity.md](Identity.md#capabilities)). The exact failure
-vocabulary is the subject of the failure-model design.
+The capability the call exercises travels with it as a token bound to the caller's key, which the
+identity broker on the receiving machine checks ([Identity.md](Identity.md#capabilities)). The
+failure vocabulary is in [Failure.md](Failure.md).
 
 ## Checking results by re-running
 
-A result from untrusted compute can be checked by running the same component on the same inputs
-somewhere trusted and comparing. That only works if execution is deterministic, so **a component
-whose results are to be checked must run deterministically** *(follows)*:
+A result from untrusted compute can be checked by running the same component on the same inputs on a
+device of yours and comparing. That only works if execution is deterministic, so **a component
+whose results are to be checked must run deterministically**:
 
 - It is given no wall-clock time and no randomness, or only values recorded and replayed with its
   inputs.
+- Every answer it got from a host call is recorded with the result, so the re-run is given exactly
+  the same ones *(review)*.
 - It uses none of Wasm's few non-deterministic corners: threads, relaxed SIMD, and NaN bit patterns.
+- **A re-run causes no outside effects** *(review)*. It runs with no capability for any, so checking
+  a result can never book a second hotel.
+
+Results from untrusted compute are **proposals**: a device of yours checks them against the caller's
+policy and only then commits them ([Failure.md](Failure.md#evidence-for-results)).
 
 ## The runtime
 
@@ -109,12 +164,13 @@ kernel.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The WIT interfaces the OS offers** to components.
-- **Formats.** The component binary format and the component signature format.
-- **Isolation.** How instances are isolated from one another on one machine: one instance per
-  process, or many instances inside one runtime process.
+- **The WIT interfaces the OS offers** to components, and the pinned Component Model profile.
+- **Formats.** The component manifest format and its signature.
+- **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
+  don't fully trust.
 - **Measurement.** How latency, cost and energy are measured, and how often.
 - **Untrusted compute.** How it is found, paid for and connected to. For the prototype it can be a
   machine you label untrusted.
+- **Residency.** How regions are named, and how a machine's claimed region is believed.
 - **The compiler**, and when it is worth having.
 - **Accelerators.** GPU and other accelerator access.

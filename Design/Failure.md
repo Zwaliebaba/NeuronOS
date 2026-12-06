@@ -1,13 +1,14 @@
 # The failure model
 
-**Status:** first design, agreed with the owner on 2026-12-06, and revised the same day after the
-[walkthrough](Walkthroughs.md). It gathers into one model the failure
-vocabulary that [Identity.md](Identity.md), [Objects.md](Objects.md) and
-[Execution.md](Execution.md) each introduced. AGENTS.md R20 and R22 are the coding rules that come
-from it.
+**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
+[walkthroughs](Walkthroughs.md) and after the external architecture review
+([Reviews.md](Reviews.md)). It gathers into one model the failure vocabulary that
+[Identity.md](Identity.md), [Objects.md](Objects.md) and [Execution.md](Execution.md) each
+introduced. AGENTS.md R20 and R22 are the coding rules that come from it.
 
-Entries marked *(follows)* were not asked as separate questions. They are consequences of a decision
-above them, written down so that they can be challenged.
+Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
+above them. Entries marked *(review)* were adopted from the external architecture review. Both are
+written down so that they can be challenged.
 
 ## The principle
 
@@ -17,9 +18,11 @@ The vision says that partition, latency and partial trust are visible in the API
   reports *which* kind of not-happening occurred.
 - **Latency:** every operation that may leave the machine takes a **deadline**. The shared
   description of your machines ([Execution.md](Execution.md#placement)) gives the expected latency
-  before a call is made, not only after it is late *(follows)*.
-- **Partial trust:** a result says how far it can be believed, and the caller says how far it needs
-  to be.
+  before a call is made, not only after it is late. A deadline bounds how long the caller waits, **not
+  when the effect happens**: an effect can still land after the caller has stopped waiting, which is
+  why intents exist ([below](#intents-and-safe-retries)).
+- **Partial trust:** a result carries evidence of how it was produced, and the caller says what
+  evidence it needs.
 
 ## Outcomes
 
@@ -27,89 +30,112 @@ An operation that may involve another machine ends in exactly one of these. The 
 the OS**. An app may attach its own typed detail to a failure, but cannot add a kind, so every
 caller handles every kind.
 
-**The operation went ahead:**
+**Every outcome states plainly what happened to the effect** *(review)*: *none* (nothing happened),
+*done*, or *unknown*. Callers don't have to infer it from the outcome's name.
 
-| Outcome | Meaning | Comes from |
-|---|---|---|
-| **Done** | Complete. A result from untrusted compute carries its trust level. | — |
-| **Not yet synced** | A merge write was accepted locally and reaches your other devices when they meet. | merge objects |
-| **Not confirmed** | An outside system, such as an airline or a bank, has not confirmed yet. | outside systems |
-| **Waiting for approval** | An agent's action needs your approval and hasn't had it yet, for example because you are offline. | agents ([Workspace.md](Workspace.md#approval)) |
+| Outcome | Effect | Meaning | Comes from |
+|---|---|---|---|
+| **Done** | done | Complete. A result from untrusted compute comes with its evidence. | — |
+| **Not yet synced** | done locally | A merge write was accepted locally and reaches your other devices when they meet. | merge objects |
+| **Not confirmed** | unknown, pending | An outside system, such as an airline or a bank, has not confirmed yet. | outside systems |
+| **Waiting for approval** | none yet | An agent's action needs your approval and hasn't had it, for example because you are offline. Nothing has been sent. | agents ([Workspace.md](Workspace.md#approval)) |
+| **Not available offline** | none | No reachable device holds the object. | cache devices |
+| **Not committed** | none | The object's deciding device is unreachable. | objects decided by one device, egress, the effects journal |
+| **Unreachable** | none | The target machine could not be contacted at all. | calls between machines |
+| **Rejected** | none | The capability presented is invalid, expired or revoked. | every capability check |
+| **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
+| **Not trusted** | done remotely, nothing committed | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
+| **Timed out** | unknown | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver. | calls between machines |
 
-**The operation failed, and nothing happened:**
-
-| Failure | Meaning | Comes from |
-|---|---|---|
-| **Not available offline** | No reachable device holds the object. | cache devices |
-| **Not committed** | The object's deciding device is unreachable. | objects decided by one device |
-| **Unreachable** | The target machine could not be contacted at all. | calls between machines |
-| **Rejected** | The capability presented is invalid, expired or revoked. | every capability check |
-
-**The operation failed, and its effect is uncertain:**
-
-| Failure | Meaning |
-|---|---|
-| **Not trusted** | The work ran, but its result is below the trust level the caller required, so it is withheld. |
-| **Timed out** | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver ([below](#outside-systems)). |
-
-## Timeouts and request IDs
+## Intents and safe retries
 
 A timeout is the one failure whose outcome is unknown: the request may have run, with only the reply
-lost. So:
+lost. A request ID on its own doesn't make a retry safe. The receiver may restart and forget it, and
+two sibling instances may start the same booking under two different IDs. So retries rest on
+**intents** *(review)*:
 
-- **Every write that may leave the machine carries a unique request ID.**
-- **The receiver remembers the IDs it has handled**, and answers a repeated ID with the original
-  result instead of doing the work again.
-- **"Timed out" therefore means "outcome unknown, and a retry is safe".** Retrying with the same ID
-  either does the work once or returns the answer that was lost.
-- **Reads need no request ID** *(follows)*. Repeating a read changes nothing.
+- **One intent per logical action, recorded before anything is sent.** The caller creates an intent
+  ID for the action — this booking, not this attempt — and stores it durably first. Every attempt
+  and every retry carries the same intent ID. A sibling instance that wants the same action finds
+  the existing intent instead of making a second one.
+- **The intent is bound to what it asks for.** It records the caller, the operation and a
+  fingerprint of the request's contents. The same intent ID arriving with different contents is
+  rejected.
+- **A receiver commits the effect and its record of the intent together**, in one durable step, so a
+  crash leaves either both or neither. After a restart it still recognizes the intent.
+- **A repeated intent gets the original answer, after a fresh authority check.** The receiver
+  re-checks that the caller is still allowed before returning a stored result: a suspended device
+  doesn't get one by retrying.
+- **Retries stop at a horizon.** A receiver remembers intents for a stated retention period, and a
+  caller retries only within it. After that, a timed-out intent becomes **unknown, needs checking**,
+  as for outside systems below.
+- **"Timed out" therefore means "outcome unknown, and a retry within the horizon is safe".**
+- **Deadlines propagate.** A call made on behalf of another inherits what is left of the caller's
+  deadline, so a chain of calls can't outlive the request that started it.
+- **Reads need no intent**, but only operations an interface **declares** free of side effects count
+  as reads *(review)*. Anything not declared as a read is treated as a write.
 
 ### Outside systems
 
-A hotel, a bank or an airline doesn't run NeuronOS and doesn't know about our request IDs, so the
-guarantee above holds only where the receiver keeps it:
+A hotel, a bank or an airline doesn't run NeuronOS. It is the authority over its own effects, and it
+keeps our guarantees only as far as it promises to. Each interface to an outside system therefore
+declares *(review)*:
 
-- **An outside system that honors an idempotency key** — many payment and booking interfaces do —
-  is sent the request ID as that key, and a timeout there means *retry is safe*, as above.
-- **An outside system that doesn't** makes a timeout mean **"unknown, needs checking"**. The call
-  is never retried blindly. The caller checks the outcome — for example by looking up the
-  booking — or asks you.
-- **An interface to an outside system declares which of the two it is** *(follows)*. The caller
-  then knows, before it calls, what a timeout will mean.
-- **Deadlines propagate** *(follows)*. A call made on behalf of another inherits what is left of the
-  caller's deadline, so a chain of calls can't outlive the request that started it.
+- **Whether it honors an idempotency key**, and if so, its scope and how long the provider remembers
+  it. Within that, the intent ID is sent as the key, and a timeout means *retry is safe*.
+- **How to look an outcome up**, for example by querying a booking reference.
 
-## Trust levels
+Where neither applies, or the provider's retention has passed, a timeout means **unknown, needs
+checking**. The call is never retried automatically. The outcome is looked up, waits for the
+provider's receipt, or is put to you.
 
-A result from another machine carries one of these trust levels, from strongest to weakest
-*(follows: the order)*:
+## Evidence for results
 
-| Level | Meaning |
+A result computed on another machine carries **evidence** of how it was produced *(review)*:
+
+- which machine computed it, and its signature over the result;
+- the hash of the component that ran, and of the inputs it was given;
+- when it was computed;
+- for secure hardware, the attestation report, which is checked for freshness and against a policy
+  saying which hardware and which measurements are acceptable.
+
+**Every call that may run on untrusted compute states the evidence it requires.** Three common
+policies have names, from strongest to weakest:
+
+| Policy | Requires |
 |---|---|
-| **Yours** | Computed on one of your devices, or re-run on one of them and found to match |
-| **Attested** | Computed on untrusted compute inside secure hardware that vouched for it |
-| **Signed** | Computed on untrusted compute that signed it, with nothing more to back it up |
+| **Yours** | Computed on one of your devices, or re-run on one of them with the recorded inputs and found to match |
+| **Attested** | A fresh attestation, for this component and these inputs, that passes the attestation policy |
+| **Signed** | The executing machine's signature over this component, these inputs and this result |
 
-**Every call that may run on untrusted compute states the minimum trust level it accepts.** A result
-below that minimum is not returned; the call fails as *not trusted*. An app cannot use a weak result
-by accident, and asking for *yours* on untrusted compute means the result is re-run on your own
-device before it is returned.
+A result whose evidence falls short is not returned; the call fails as *not trusted*. **Even a result
+that qualifies is a proposal**: a device of yours checks it against the caller's policy and only then
+commits it into your objects. Meeting a policy says how the result was made, not that it suits every
+use, so the policy is chosen per use, not per machine.
 
 ## Showing it to you
 
 **Every pending or failed state is shown on the object it belongs to, where you see that object**:
-a *not yet synced* mark on a document, *not confirmed* or *waiting for approval* on a booking,
-*not available offline* on a file the phone can't fetch, *held for review* on changes from a
-suspended or removed device, and *pending, can be cancelled until …* on an identity change that is
-waiting out its waiting period ([Identity.md](Identity.md#device-lifecycle)). Nothing waits in a hidden queue. A central view of everything pending
-across your devices is not part of the first design.
+
+- *not yet synced* on a document;
+- *not confirmed* or *waiting for approval* on a booking;
+- *not available offline*, and *ready offline* or *not ready offline*, on a task or file;
+- *held for review* on changes from a suspended or removed device;
+- *pending, can be cancelled until …* on an identity change that is waiting out its waiting period
+  ([Identity.md](Identity.md#device-lifecycle));
+- *contested* on your identity, if your two root keys conflict;
+- the backup's age, and whether a restore is verified, stale, incomplete or of unknown freshness
+  ([Objects.md](Objects.md#backup-manifests-and-the-checkpoint)).
+
+Nothing waits in a hidden queue. A central view of everything pending across your devices is not
+part of the first design.
 
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Request-ID retention.** How long a receiver remembers handled IDs. It must be at least as long as
-  the longest a caller keeps retrying.
-- **Encoding.** How outcomes, details and trust levels are encoded in WIT.
+- **Retention.** How long receivers remember intents, and the matching retry horizon for callers.
+- **Encoding.** How outcomes, details and evidence are encoded in WIT.
+- **Attestation policy.** Which secure hardware is accepted, with which measurements and how fresh.
 - **Appearance.** How the in-place marks look and behave.
 - **A central view** of everything pending, if in-place marks prove too easy to miss.

@@ -203,6 +203,7 @@ python Build/Build.py run                    # boot the image in QEMU, serial co
 
 - **Host tests.** Code that touches no hardware — the library, crypto, encodings, CRDT merges, capability derivation — is written so that it also compiles for the host. `<Component>Tests/` runs it there under `-fsanitize=address,undefined`. This is why architecture code is isolated: everything outside `Arch/` should be testable on the host. Windows supports AddressSanitizer but only part of UBSan, and CI, which runs on Linux, gets both.
 - **Boot tests.** The driver boots a test image in QEMU, collects results over the serial port and exits through QEMU's `isa-debug-exit` device, all under a hard timeout. A hang is a failure, not a slow pass.
+- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, Wasm components, network packets — has a libFuzzer target (`-fsanitize=fuzzer`, which ships with LLVM) in its test suite, and the driver's `test` command runs each one for a bounded time. A parser is where untrusted input meets C, and a known-answer test only checks the inputs someone thought of.
 
 **A runner that finds no tests reports failure.** An empty suite is worse than no suite: it is a green check mark over code nobody exercised. Every test suite ships a placeholder `SuiteSmoke` for exactly this reason; delete it when the first real test lands, and never before. The driver fails a suite that ran zero tests, and fails a boot test that produced no result line.
 
@@ -269,7 +270,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 ### Rules with a design source
 
-`Design/Vision.md` constrains how the code is *shaped*, not only what it does. The rules below each cite the characteristic they come from. When a design document settles more, its rules are written here as R22 onward, without renumbering anything above. Do not invent a rule, and do not import one from another tree: a rule with no source behind it is a rule nobody can settle an argument with.
+`Design/Vision.md` constrains how the code is *shaped*, not only what it does. The rules below each cite the characteristic they come from. When a design document settles more, its rules are written here as the next free number, without renumbering anything above. Do not invent a rule, and do not import one from another tree: a rule with no source behind it is a rule nobody can settle an argument with.
 
 **R19 — No ambient authority.** *(Vision: Identity.)* There is no UID, no "current user", no root, and no global namespace that grants access by name. A function that acts on something takes the capability for it as a parameter. It never finds its authority in a global, in thread-local state, or in a lookup by path or name. This applies to system calls (which take capability slots), to IPC requests (which carry the capability they exercise) and to every interface offered to apps. Checking a principal against a list is an ACL, which is the design this system replaces. Anything that can be delegated must be revocable: a capability with no revocation path is a defect.
 
@@ -285,9 +286,19 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 - Exactly one canonical encoding per type, so that the same object hashes the same everywhere. Never hash or sign a struct's memory: its padding bytes are not part of the value.
 - No undefined or implementation-defined behavior: no signed overflow, no out-of-range shifts, no uninitialized bytes.
 
-**R22 — A remote write is safe to retry, and a caller names the trust it needs.** *(Design: [Failure.md](Design/Failure.md).)* The failure kinds an operation can return are the fixed set in Failure.md: an interface may attach its own typed detail to one, and never adds a kind of its own. Every write that may leave the machine carries a unique request ID, and its receiver answers a repeated ID with the original result instead of acting twice — so *timed out* means "outcome unknown, retry is safe", never "it failed". An outside system that doesn't run NeuronOS keeps that promise only if it honors an idempotency key; an interface to one declares whether it does, and when it doesn't, a timed-out call is checked — never retried blindly. A call made on behalf of another passes on what is left of the caller's deadline, not a fresh one. A call that may run on untrusted compute states the minimum trust level it accepts, and a result below it is never returned.
+**R22 — A remote write is safe to retry, and a caller names the evidence it needs.** *(Design: [Failure.md](Design/Failure.md).)* The outcomes an operation can return are the fixed set in Failure.md, and each states whether its effect is none, done or unknown: an interface may attach its own typed detail to one, and never adds a kind of its own.
 
-**R23 and up are reserved** for rules from design documents still to come.
+- **One intent per logical action.** Every write that may leave the machine belongs to an intent ID, created for the action — not the attempt — and stored durably before anything is sent. The intent records the caller, the operation and a fingerprint of the request; the same ID with different contents is rejected.
+- **The receiver commits the effect and the intent record in one durable step**, recognizes the intent after a restart, and re-checks the caller's authority before returning a stored result.
+- **Retries happen only within the receiver's stated retention.** Within it, *timed out* means "outcome unknown, retry is safe"; never "it failed". Past it, the outcome is *unknown, needs checking*.
+- **An outside system keeps that promise only as far as it says it does.** An interface to one declares whether it honors an idempotency key, with its scope and retention, and how to look an outcome up. When it can't guarantee a retry, a timed-out call is looked up or put to the owner — never resubmitted automatically.
+- **Only operations an interface declares free of side effects are reads.** Everything else is a write.
+- **A call made on behalf of another passes on what is left of the caller's deadline**, not a fresh one.
+- **A call that may run on untrusted compute states the evidence it requires**, a result whose evidence falls short is never returned, and a result that qualifies is still only committed by a device of the owner's.
+
+**R23 — Data leaves only through the egress check.** *(Design: [Execution.md](Design/Execution.md#egress).)* No code path sends bytes derived from the owner's objects off the owner's devices — to untrusted compute, a cloud model, an outside system or a log shipped elsewhere — except through the identity broker's egress check, made at the moment of sending. Derived data carries the strictest sensitivity of what it was derived from, including summaries, prompts, logs and diagnostics. Placement is a plan, not the protection: a component that decides where to run never thereby decides what may leave.
+
+**R24 and up are reserved** for rules from design documents still to come.
 
 ---
 
@@ -318,7 +329,8 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 - [ ] No compiler flag in §3 was changed or dropped, and no warning was silenced.
 - [ ] Debug and Release still differ in exactly two things.
 - [ ] No third-party code (R14). Cryptography meets R15, including the known-answer tests.
-- [ ] Anything that may cross the network takes a deadline and reports the kind of failure (R20); a remote write carries a request ID, and an untrusted-compute call names its minimum trust (R22). Replicated logic is deterministic (R21).
+- [ ] Anything that may cross the network takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23). Replicated logic is deterministic (R21).
+- [ ] Every new parser of bytes from another machine or from storage has a fuzz target (§3).
 - [ ] The checkers pass — or, for one not yet written, the report says which and why.
 - [ ] It builds X64 in both Debug and Release, and every test suite runs and passes.
 - [ ] If it touches boot, paging, interrupts, scheduling, IPC or a driver, it was **booted**, not just built.

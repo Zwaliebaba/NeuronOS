@@ -3,7 +3,8 @@
 The owner's statement of what NeuronOS is. It states the target; it does not yet decide how any of
 it is built. Each open topic at the end becomes a design document, or an ADR under `ADR/`, when it
 is taken up. [`AGENTS.md`](../AGENTS.md) cites this file as the source of its design-derived rules
-(R19 onward); a change here that changes one of those rules changes AGENTS.md in the same commit.
+(R19 onward); a change here that changes one of those rules changes AGENTS.md in the same commit. Entries
+marked *(review)* were adopted from the external architecture review ([Reviews.md](Reviews.md)).
 
 ## The thesis
 
@@ -59,6 +60,18 @@ A small **capability microkernel in C**, with a **Wasm runtime**, an **object st
   devices, including several at once; losing every device; untrusted compute; and untrusted storage
   for the off-site backup only. Not in scope yet: untrusted storage in general, and malicious apps
   or agents.
+- **The first prototype is small on purpose** *(review)*. Two x86_64 QEMU guests, explicitly enrolled
+  as each other's peers on an isolated emulated network that can be cut; one owner-signed Wasm
+  component reached through one WIT interface; one merge object; fixture keys; and mock outside
+  systems. It is enough to show the thesis — a program working with an object across devices, with
+  authority, sync, deadlines and uncertainty in its interface — and small enough for one developer.
+  Real hardware, the open internet and real secrets each need their own evidence first.
+- **No real secrets before the assurance exists** *(review)*. The prototype uses fixture keys and test
+  networks until the in-house cryptography has had the independent review AGENTS.md R15 requires and
+  a verified boot and update chain exists ([open topics](#open-topics)).
+- **Not every device will run NeuronOS natively** *(review)*. A phone in particular may first take
+  part as a narrow client on its existing operating system, holding reduced capabilities, rather than
+  as a native device. The designs speak of "your phone" either way; which it is, is an open topic.
 
 ## Settled topics
 
@@ -69,17 +82,46 @@ A small **capability microkernel in C**, with a **Wasm runtime**, an **object st
 - **The workspace and agents** — [Workspace.md](Workspace.md).
 
 The five are checked against each other by scenario walkthroughs in
-[Walkthroughs.md](Walkthroughs.md).
+[Walkthroughs.md](Walkthroughs.md), and were revised after an external architecture review, whose
+findings and their disposition are in [Reviews.md](Reviews.md).
 
 ## Open topics
 
 Not decided. Listed so that nobody mistakes silence for a decision. Each one is the owner's to
 settle, and gets written down before code depends on it.
 
-- **Boot and platform** — how the kernel is loaded, the memory map it is handed, what runs first.
-- **The kernel object and capability model** — which kernel objects exist, how a capability is
-  derived, narrowed, delegated and revoked, and how kernel memory is accounted.
-- **IPC** — synchronous or asynchronous, what a message carries, how capabilities travel in one.
-- **Networking and drivers** — the network stack, and the first devices worth supporting.
+**The next design step** *(review)* is a small formal state-machine specification of the rules that
+decide authority and commitment: identity events and their finality, key epochs, the status of a
+write, and retries under intents. Each is checked against every ordering of partitions, crashes,
+clock skew and late cancellations, including the counterexamples in [Reviews.md](Reviews.md).
+
+- **Boot and platform** — how the kernel is loaded, the memory map it is handed, and what runs
+  first. The review asks for *(review)*: a boot manifest, and the initial graph of capabilities — which
+  service receives which memory, interrupts, devices and endpoints at start, with no service given
+  more than it needs.
+- **The kernel object and capability model** — which kernel objects exist (a bounded set), how a
+  capability is derived, narrowed, delegated, revoked and deleted, and how retained kernel state is
+  charged to whoever caused it. Handles are invalidated explicitly when the service holding them
+  restarts. seL4's model is the reference to reason against *(review)*.
+- **IPC** — synchronous or asynchronous, what a message carries, how capabilities travel in one, and
+  how a call is cancelled and how backpressure works *(review)*.
+- **Drivers** — the first devices worth supporting. A driver gets only its own device's registers and
+  interrupts. A device that can reach memory directly (DMA) is confined by an IOMMU where the hardware
+  has one, and the supported device set is limited to what can be confined *(review)*.
+- **Networking and peer sessions** — the network stack, and the session between your devices. The
+  prototype uses explicitly enrolled peers on an isolated network. Reaching your devices across the
+  internet needs *(review)*: an authenticated, encrypted transport whose endpoint keys are bound to
+  your identity, a versioned negotiation, relays with a bounded forwarding role, behavior for NAT,
+  address changes, IPv4 and IPv6, reconnection and a missing relay, and no side-effecting request in
+  data an attacker could replay. ICE and QUIC are the patterns to weigh, written in-house under R14.
+- **Secure boot and updates** *(review)* — a verified chain from firmware through the boot image and
+  the service manifest to each app, signed version and revocation metadata with a floor below which
+  nothing may roll back, a recovery image, updates that stay bootable if interrupted, and a way to
+  replace a compromised release key. The Update Framework is the pattern to weigh.
+- **Devices that can't run NeuronOS** *(review)* — what a phone or a browser on another operating
+  system can do as a narrow client: which capabilities it holds, what it keeps offline, and how its
+  credentials are revoked.
 - **Display and input** — how a view draws and takes input: graphics, windows, fonts and
   accessibility ([Workspace.md](Workspace.md#deferred)).
+- **More than one person** — sharing with other people, trust between owners, isolation between them,
+  and federation ([Identity.md](Identity.md#deferred)).

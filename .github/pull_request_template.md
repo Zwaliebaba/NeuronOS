@@ -35,7 +35,8 @@
 - [ ] No compiler flag from §3 changed or dropped, no warning silenced
 - [ ] Debug and Release still differ in exactly two things
 - [ ] No third-party code (R14); cryptography meets R15, known-answer tests included
-- [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes carry a request ID (R22), replicated logic is deterministic (R21)
+- [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes belong to a durable intent (R22), data leaves only through the egress check (R23), replicated logic is deterministic (R21)
+- [ ] Every new parser of bytes from another machine or from storage has a fuzz target
 - [ ] Only the lines the task required were changed
 
 ## Anything you had to bend

@@ -1,13 +1,15 @@
 # The workspace and agents
 
-**Status:** first design, agreed with the owner on 2026-12-06, and revised the same day after the
-[walkthrough](Walkthroughs.md). It covers the scope set in
+**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
+[walkthroughs](Walkthroughs.md) and after the external architecture review
+([Reviews.md](Reviews.md)). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on all four designs before it:
 [Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md) and
 [Failure.md](Failure.md).
 
-Entries marked *(follows)* were not asked as separate questions. They are consequences of a decision
-above them, written down so that they can be challenged.
+Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
+above them. Entries marked *(review)* were adopted from the external architecture review. Both are
+written down so that they can be challenged.
 
 ## The workspace
 
@@ -16,7 +18,7 @@ above them, written down so that they can be challenged.
   step by an app.
 - **What belongs to one screen stays on that device**, such as window positions and what is open
   where. It lives in a small single-writer object per device, so arranging the phone never
-  rearranges the laptop *(follows)*.
+  rearranges the laptop.
 
 ## Tasks, not apps
 
@@ -24,7 +26,7 @@ above them, written down so that they can be challenged.
 calendar. A task is an object in the workspace, and it holds:
 
 - its **goal**, in your words;
-- the **objects** it involves: documents, notes, bookings, results;
+- the **objects** it owns, and the objects of other tasks it refers to;
 - the **app instances** working on it;
 - the **agents** you have delegated to it;
 - its **history**, which is the task object's own version history.
@@ -33,18 +35,34 @@ calendar. A task is an object in the workspace, and it holds:
 capabilities for that task's objects. The app launcher is not the main way in.
 
 **An unfinished task is on every device**: its objects and the app components it uses are pinned
-everywhere, so it is there when you go offline ([Objects.md](Objects.md#where-data-lives)).
+everywhere, and it shows *ready offline* once that has been verified
+([Objects.md](Objects.md#where-data-lives)).
+
+**Every task has a deciding device** *(review)*, normally a home device. The task itself is a merge
+object, but a small part of it is decided by that one device, in order: its sensitivity, what may
+leave your devices, and its effects journal. Those are the parts where two devices acting on
+different views could do something that can't be undone.
 
 ### Sensitivity
 
-**Every task has a sensitivity, and its objects inherit it.** A sensitive task's objects never go to
-untrusted compute, including cloud AI models ([Execution.md](Execution.md#placement)).
+**Every task has a sensitivity, and the objects it owns have that sensitivity.** A sensitive task's
+objects never leave your devices — not to untrusted compute, not to a cloud AI model.
 
 - **A new task starts sensitive**, until you mark it otherwise. That is one decision per task, not
   per object, and the safe answer is the one you get by not deciding.
-- **An object used by several tasks is as sensitive as the most sensitive of them** *(follows)*.
-  Marking one task not sensitive can never expose an object that another, sensitive task also
-  holds.
+- **Each object is owned by exactly one task** *(review)*. Another task can refer to it, but its
+  sensitivity is always its owner's. An object can't quietly become sensitive through a second task
+  that a device sending it hasn't heard about.
+- **Anything derived from your objects is at least as sensitive as its most sensitive source**
+  *(review)*: summaries, prompts, results, logs, diagnostics and audit records.
+- **Changes to a task's sensitivity are decided by the task's deciding device** *(review)*, in order
+  with the decisions about what may leave. Marking a task sensitive while that device can't be
+  reached is shown as *not committed*: it protects nothing until it gets there, and you can see
+  that.
+- **Enforcement is at egress.** The check happens where data leaves, at the moment it leaves
+  ([Execution.md](Execution.md#egress)), not only when work is placed.
+- **A task may restrict where its data may go** by naming the regions allowed, for data residency
+  *(review)*.
 
 ## Views and work
 
@@ -62,8 +80,8 @@ An app's work may run on another machine while you look at your phone
 - **Switching devices starts a new view.** The work keeps running where it is, and the new view
   connects to it. **If the work can't be reached**, as on a train with no signal, the device starts
   its own work instance beside the view ([Execution.md](Execution.md#instances)).
-- **A view keeps no state of its own** *(follows)*. Like every instance, it keeps what matters in
-  objects, so a view started on a second device shows the same thing as the first.
+- **A view keeps no state of its own.** Like every instance, it keeps what matters in objects, so a
+  view started on a second device shows the same thing as the first.
 
 ## Agents
 
@@ -76,15 +94,47 @@ An **agent** is a principal you delegate to *per task* ([Identity.md](Identity.m
 Agents are **trusted for now** ([Identity.md](Identity.md#trust-and-threats)): the budget is tracked
 and reported, not enforced.
 
+**What an agent reads never grants it anything** *(review)*. Model outputs, web pages, emails and
+documents are inputs to an agent's decisions. An agent's authority comes only from the capabilities
+it was handed and the approvals you gave. A page that says "book the suite" changes nothing about
+what the agent may do.
+
+### The effects journal
+
+**Every effect outside your devices goes through one place: the task's effects journal**
+*(review)*. The journal is decided by the task's deciding device, and the identity broker on that
+device is the only thing that sends an effect out. For each effect, the journal records, under one
+intent ID ([Failure.md](Failure.md#intents-and-safe-retries)):
+
+1. **The intent**: what is to be done, by which agent, for which task.
+2. **The decision**: the approval that covers it, checked at that moment.
+3. **The reservation**: what it will spend from the budget.
+4. **The dispatch**: when it was sent.
+5. **The outcome**: done, not confirmed, timed out, or the provider's receipt.
+
+Because the journal is in one place, in order:
+
+- **Two sibling instances can't cause the same effect twice.** The second finds the existing intent,
+  or can't reach the journal and gets *not committed*.
+- **Withdrawing an approval takes effect at once for every new effect.** No device can act on an
+  approval it saw before you withdrew it, because no device sends an effect without the journal.
+- **Spending is recorded exactly.** Reservations are made in one place, so two agents can't both
+  spend the same remaining budget unseen. Budgets are still tracked rather than enforced, since
+  agents are trusted, but enforcing them later is one check in the journal, not a redesign.
+
 ### Audit trail
 
 **The OS writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
-The trail is complete even when an agent is buggy, and costs nothing extra, because the broker sees
-those uses anyway.
+The trail is complete for everything that passes those points, even when an agent is buggy, and
+costs nothing extra, because the broker sees those uses anyway.
 
-Each device's broker records what happened on that device in its own single-writer log, and the
-trail you read is all of those logs together *(follows)*.
+- Each device's broker records what happened on that device in its own single-writer log, and the
+  trail you read is all of those logs together, plus the effects journals.
+- **Gaps are shown, not hidden** *(review)*. If a device's log never synced before the device was
+  lost, the trail says that part is unavailable. An outside effect whose provider never confirmed it
+  is shown as unconfirmed.
+- **The audit trail is as sensitive as the task** it describes *(review)*.
 
 ### Approval
 
@@ -93,35 +143,35 @@ trail you read is all of those logs together *(follows)*.
 - payments;
 - bookings;
 - messages to other people;
-- sending data to untrusted compute.
+- sending data to untrusted compute, including a cloud AI model.
 
 **Everything inside your devices goes ahead without asking.** Every object is versioned, so any
-change an agent makes to your objects can be undone from its history *(follows)*.
+change an agent makes to your objects can be undone from its history.
 
 **An approval has a scope, and is remembered within it.** An agent calls its model on every step, so
-an approval per call would make agents unusable. You approve a *kind* of effect instead:
+an approval per call would make agents unusable. You approve a *kind* of effect instead, bound to:
 
-- **Who:** this agent.
-- **Where:** this task.
-- **What:** a kind of effect, such as sending this task's objects to one named model, or booking up
-  to an amount.
-- **Until:** the task ends, or an earlier time you choose.
+- **who:** this agent;
+- **where:** this task;
+- **what:** a kind of effect and its destination, such as sending this task's non-sensitive objects
+  to one named model, or booking with one provider;
+- **how much:** an amount, where money is involved *(review)*;
+- **until:** the task ends, or an earlier time you choose.
 
-An approval is a signed object written by the device you approved on, and it reaches the agent by
-sync like any other object *(follows)*. While it hasn't arrived — because you are offline, for
-example — the agent's action shows as *waiting for approval* ([Failure.md](Failure.md#outcomes))
-rather than failing.
+An approval is recorded in the task's effects journal *(review)*, so it is checked where effects are
+sent, and withdrawing it there stops every new effect. Approving on a device that can't reach the
+journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outcomes)) until it can.
 
 ### Agents built on AI models
 
-An agent built on an AI model hosted in the cloud is calling **untrusted compute**. Two rules
-already cover it, and together they mean *(follows)*:
+An agent built on an AI model hosted in the cloud is calling **untrusted compute**. The rules above
+already cover it:
 
-- **Sensitive objects never reach a cloud model.** That is the sensitivity rule
-  [above](#sensitivity). An agent can only work with a sensitive task's data using a model running
-  on your own devices.
-- **Sending anything to a cloud model needs your approval**, because it is an effect outside your
-  devices. One scoped approval covers the whole task, not each call.
+- **Sensitive data never reaches a cloud model.** An agent can only work with a sensitive task's
+  data using a model running on your own devices.
+- **Sending anything to a cloud model needs your approval**, and passes the egress check every time.
+  One scoped approval covers the task, not each call.
+- **What the model answers is input, not authority.**
 
 ## Deferred
 
@@ -132,7 +182,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The view–work split in code.** One component exporting both parts, or two components.
 - **Task lifecycle.** Creating, finishing and archiving a task, and searching old tasks.
 - **Notifications.** How a task asks for your attention, including agent approval requests.
-- **Budgets.** Their units, how compute and calls are priced, and how spending is reported.
+- **Budgets.** Their units, how compute and calls are priced, how spending is reported, and when
+  they become enforced.
+- **Offline quotas.** Whether an agent may be given a separate, expiring share of budget it can use
+  while the journal is unreachable.
 - **The approval experience**: how approvals are asked for, reviewed and withdrawn.
 - **Hosting models.** Where AI models run, and how a local model is offered to agents.
 - **Shared tasks.** Tasks shared with other people, once there are other people.
