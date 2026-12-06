@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
 [walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
-added hosting to what a task's deciding device decides. It covers the scope set in
+added hosting to what a task's deciding device decides, and walkthrough 4 the rule for rented nodes.
+It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on all four designs before it:
 [Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md) and
 [Failure.md](Failure.md).
@@ -13,9 +14,9 @@ written down so that they can be challenged.
 
 ## The workspace
 
-- **The workspace is one merge object**, owned by you and synced to every device. That is what
-  "follows you across devices" means: each device holds the same object, not its own copy kept in
-  step by an app.
+- **The workspace is one merge object**, owned by you and synced to every home and cache device.
+  That is what "follows you across devices" means: each device holds the same object, not its own
+  copy kept in step by an app.
 - **What belongs to one screen stays on that device**, such as window positions and what is open
   where. It lives in a small single-writer object per device, so arranging the phone never
   rearranges the laptop.
@@ -34,15 +35,17 @@ calendar. A task is an object in the workspace, and it holds:
 **Apps are tools used inside tasks.** You start a tool from within a task, and it is handed
 capabilities for that task's objects. The app launcher is not the main way in.
 
-**An unfinished task is on every device**: its objects and the app components it uses are pinned
-everywhere, and it shows *ready offline* once that has been verified
+**An unfinished task is on every home and cache device**: its objects and the app components it
+uses are pinned on each, and it shows *ready offline* once that has been verified
 ([Objects.md](Objects.md#where-data-lives)).
 
 **Every task has a deciding device** *(review)*, normally a home device. The task itself is a merge
 object, but a small part of it is decided by that one device, in order: its sensitivity, what may
 leave your devices, which machines may host its active objects
 ([ActiveObjects.md](ActiveObjects.md#hosting)), and its effects journal. Those are the parts where
-two devices acting on different views could do something that can't be undone.
+two devices acting on different views could do something that can't be undone. If that device is
+lost, the root-key removal names the device that takes its place
+([Objects.md](Objects.md#the-deciding-device-is-fixed)).
 
 ### Sensitivity
 
@@ -62,7 +65,12 @@ ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
   reached is shown as *not committed*: it protects nothing until it gets there, and you can see
   that.
 - **Enforcement is at egress.** The check happens where data leaves, at the moment it leaves
-  ([Execution.md](Execution.md#egress)), not only when work is placed.
+  ([Execution.md](Execution.md#egress)), not only when work is placed. It goes by the instance: an
+  instance that was handed anything sensitive can send nothing off your devices.
+- **A sensitive task is never hosted on a rented node.** Whoever runs a rented machine can read what
+  is on it, and *sensitive* means nobody else can
+  ([ActiveObjects.md](ActiveObjects.md#hosting)). To run something on a rented node you mark its
+  task not sensitive, which is the decision you would be making anyway.
 - **A task may restrict where its data may go** by naming the regions allowed, for data residency
   *(review)*.
 
@@ -91,7 +99,11 @@ An **agent** is a principal you delegate to *per task* ([Identity.md](Identity.m
 
 - **Scope.** It is handed capabilities for that task's objects and nothing else.
 - **Budget.** A limit on what it may spend: compute, money and calls.
-- **Lifetime.** Its delegation expires, as every capability token does.
+- **Lifetime.** Its delegation expires, as every delegation does.
+
+**An agent holds no key that travels.** Its work can be placed on any of your machines, so the
+machine running it signs for it and presents its delegation
+([Identity.md](Identity.md#principals)).
 
 Agents are **trusted for now** ([Identity.md](Identity.md#trust-and-threats)): the budget is tracked
 and reported, not enforced.
@@ -102,6 +114,11 @@ it was handed and the approvals you gave. A page that says "book the suite" chan
 what the agent may do.
 
 ### The effects journal
+
+**Sending data out and causing an effect are two things.** Data sent to untrusted compute leaves
+from the device that sends it, after the egress check and under an export decision. An **effect**
+changes something in someone else's system — a booking, a payment, a message — and is sent from one
+place only.
 
 **Every effect outside your devices goes through one place: the task's effects journal**
 *(review)*. The journal is decided by the task's deciding device, and the identity broker on that

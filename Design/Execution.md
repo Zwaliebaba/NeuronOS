@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
 [walkthroughs](Walkthroughs.md) and after the external architecture review; nodes, storage
-nodes and the closed world were added with walkthrough 3. It covers the scope set in
+nodes and the closed world were added with walkthrough 3, and walkthrough 4 said what the egress
+check goes by. It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 
@@ -69,9 +70,10 @@ another.
 | Machine | Trusted | Holds data | Example |
 |---|---|---|---|
 | **Your devices** | Yes | Home: everything. Cache: recent and pinned objects. | laptop, phone, server |
-| **Your nodes** | With what is placed on them | Only the active objects placed on them and what those own | a central machine in a datacenter, an edge machine at a site |
-| **Untrusted compute** | No | Only what passed the egress check for its work | somebody else's edge node or cloud machine |
+| **Your nodes** | With what is placed on them. A rented one, never with a sensitive task. | Only the active objects placed on them and what those own | a central machine in a datacenter, an edge machine at a site |
+| **Untrusted compute** | No | Only what passed the egress check for its work | somebody else's machine |
 | **A storage node** | No | Ciphertext only | the off-site backup |
+| **A relay** | No | Nothing. It passes on traffic it can't read. | a machine that forwards between two of yours that can't reach each other directly |
 
 **Every machine in this table runs NeuronOS** and is reached in its protocol over UDP. Nothing else
 is reachable in the first design ([Vision.md](Vision.md#scope-of-the-first-design)).
@@ -84,14 +86,19 @@ Every untrusted machine declares the **region** it runs in, so residency can be 
 
 **The device you start an app on decides where it runs.** There is no central scheduler, so placement
 works offline and has no single point of failure. To decide, each device reads a shared description
-of your machines: their hardware, trust, region, measured latency, cost and current energy state.
-That description is itself a merged object, synced across your devices.
+of your machines: their hardware, region, measured latency, cost and current energy state. That
+description is itself a merged object, synced across your devices.
+
+**What a machine *is* does not come from that description** *(follows)*. Whether a machine is yours,
+its role, and whether a node is on your premises or rented are root-signed facts in your key-event
+log ([Identity.md](Identity.md#device-lifecycle)). The merged description holds measurements only,
+so a device that can write it can't promote itself.
 
 A placement is made in two steps:
 
 1. **Hard constraints filter the candidate machines:**
    - Work on sensitive data stays on your devices
-     ([Workspace.md](Workspace.md#sensitivity)).
+     ([Workspace.md](Workspace.md#sensitivity)), and never goes to a rented node.
    - If the task restricts where its data may go, the machine's region must be allowed.
    - The machine can reach the objects the instance needs.
    - The machine is cleared for those objects: a node only for what was placed on it
@@ -128,13 +135,23 @@ be for the real thing.
   sensitivity, decided in one place.
 - **Anything derived from your objects is at least as sensitive as the most sensitive thing it was
   derived from** — a summary of a sensitive note is sensitive, and so is a log line quoting it.
+- **The check goes by the instance, not by the bytes.** The broker can't see where bytes came from,
+  so it doesn't try. **An instance is as sensitive as the most sensitive thing it was handed when it
+  started**, and everything it sends carries that label. The runtime sets the label from the
+  capabilities it hands over; the app can't lower it. An instance that was handed one sensitive
+  object can send nothing off your devices, whatever else it holds.
+- **Objects that belong to no task have rules of their own** *(follows)*. Your key-event log may be
+  shown to any machine that has to check a capability of yours, since it holds no content. A
+  component goes wherever its work is placed, since it is the program and not your data. The
+  workspace, the description of your machines and each device's audit log never leave.
 - **Data leaves only with an export decision from the owning task's deciding device.** The task's
   sensitivity, which data may leave, for which destination and region, and which fields, are
   decided there, in order ([Workspace.md](Workspace.md#sensitivity)). A device with an out-of-date
   view can't act on it, because it must obtain the decision first; if the deciding device is
   unreachable, the send fails as *not committed*.
 - **The check sends only what was decided**: the fields that were approved, to the destination that
-  was named, in a region that is allowed.
+  was named, in a region that is allowed. It can check fields because whatever leaves does so
+  through a typed interface, not as a stream of bytes.
 - **The off-site backup passes the same check, under a rule of its own.** It may go only to the
   storage nodes you named, and only as ciphertext, signed metadata and the locked recovery key
   ([Objects.md](Objects.md#off-site-backup)). It needs no export decision from a task, because

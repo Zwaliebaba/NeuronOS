@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
 [walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
-added the outcomes *busy* and *conflict*. It gathers into one model the failure vocabulary that
+added the outcomes *busy* and *conflict*, and walkthrough 4 the rules for where a retry goes. It
+gathers into one model the failure vocabulary that
 [Identity.md](Identity.md), [Objects.md](Objects.md) and [Execution.md](Execution.md) each
 introduced. AGENTS.md R20 and R22 are the coding rules that come from it.
 
@@ -43,18 +44,27 @@ caller handles every kind.
 | **Not committed** | none | The object's deciding device is unreachable. | objects decided by one device, egress, the effects journal |
 | **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. | objects decided by one device |
 | **Busy** | none | The receiver did not start the work, because it had too much waiting. Trying again later is safe. | active objects ([ActiveObjects.md](ActiveObjects.md#calls)), any receiver |
-| **Unreachable** | none | The target machine could not be contacted at all. | calls between machines |
+| **Unreachable** | none | The target machine could not be contacted at all, so the request was never sent. | calls between machines |
 | **Rejected** | none | The capability presented is invalid, expired or revoked. | every capability check |
 | **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
 | **Not trusted** | done remotely, nothing committed | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
 | **Timed out** | unknown | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver. | calls between machines |
 
+**Unreachable promises that nothing was sent.** A request that was sent and never answered may have
+arrived, and is *timed out*. So the transport confirms, with a round trip, that the other machine is
+there before it sends any request; that requirement is part of the networking design
+([Vision.md](Vision.md#open-topics)).
+
+**Not committed and unreachable both mean that nothing happened**, and a caller may treat them
+alike. They differ in what they tell you: *unreachable* is about the machine you called, *not
+committed* about a deciding device that the work needed further along.
+
 ## Intents and safe retries
 
-A timeout is the one failure whose outcome is unknown: the request may have run, with only the reply
-lost. A request ID on its own doesn't make a retry safe. The receiver may restart and forget it, and
-two sibling instances may start the same booking under two different IDs. So retries rest on
-**intents** *(review)*:
+A timeout is the failure that leaves the outcome unknown with nobody due to report it: the request
+may have run, with only the reply lost. A request ID on its own doesn't make a retry safe. The
+receiver may restart and forget it, and two sibling instances may start the same booking under two
+different IDs. So retries rest on **intents** *(review)*:
 
 - **One intent per logical action, recorded before anything is sent.** The caller creates an intent
   ID for the action — this booking, not this attempt — and stores it durably first. Every attempt
@@ -72,6 +82,15 @@ two sibling instances may start the same booking under two different IDs. So ret
   caller retries only within it. After that, a timed-out intent becomes **unknown, needs checking**,
   as for outside systems below.
 - **"Timed out" therefore means "outcome unknown, and a retry within the horizon is safe".**
+- **A retry goes to the receiver the request was sent to.** Where several machines could answer —
+  the hosts of a merge active object — a timed-out intent is retried only at the same one. Another
+  host may not have heard of the intent yet and would run it a second time. A different host is
+  tried only after *unreachable*, which promises that nothing was sent.
+- **An intent made while serving another is derived from it.** Its ID is computed from the parent
+  intent and the position of the call within it, not made up fresh. If the work is run again —
+  after a crash, or by mistake on another host — it asks for the same things under the same IDs.
+- **A merge write needs no intent.** A change is named by its hash, so applying it twice is applying
+  it once.
 - **Deadlines propagate.** A call made on behalf of another inherits what is left of the caller's
   deadline, so a chain of calls can't outlive the request that started it.
 - **Reads need no intent**, but only operations an interface **declares** free of side effects count

@@ -3,7 +3,9 @@
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
 walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)), after the external architecture
 review, and again when the off-site backup moved from cloud storage to a storage node
-([Walkthroughs.md](Walkthroughs.md), walkthrough 3). It covers the scope set in
+([Walkthroughs.md](Walkthroughs.md), walkthrough 3). Walkthrough 4 changed the backup manifests,
+what a manifest records for each chunk, and what happens when a deciding device is removed. It
+covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
 [Identity.md](Identity.md) for principals, keys and capabilities.
@@ -20,14 +22,19 @@ There are no paths and no files. All state is objects, of two kinds:
   itself, so a small edit to a big file changes only a few chunks, and only those are synced.
 - **Heads** are the mutable things you work with: a document, a notebook, the workspace, a
   key-event log. A head is a **history of signed changes**, each naming by hash the changes it
-  follows. Its current value is whatever that history adds up to. Every past version stays
+  follows. Each change also carries its signer's running number and cites the position in your
+  key-event log that its signer knew, which is what lets every device judge it the same way
+  ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
+  to. Every past version stays
   reachable until history is pruned (deferred).
 
 **Every version has a manifest** *(review)*. It is signed, and it binds together everything needed
-to read that version and nothing else: the object it belongs to, the version, the object's type,
-the **key epoch** it is encrypted under, the encoding version, and the chunks in order with their
-addresses. A device reads a version only through its manifest, so it can't be handed chunks from
-one version as if they were another's.
+to read that version and nothing else: the object it belongs to, the version, the object's type, the
+encoding version, and the chunks in order, each with its address and the **key epoch** and writer it
+was encrypted under *(follows)*. A version reuses the unchanged chunks of earlier ones, which other
+devices may have written under earlier epochs, so the epoch and the writer belong to the chunk, not
+to the version. A device reads a version only through its manifest, so it can't be handed chunks
+from one version as if they were another's.
 
 **Encodings are versioned.** Every manifest, change and chunk states the version of the encoding it
 uses. A device that meets a version it doesn't support says so — *unsupported version* — rather than
@@ -46,7 +53,8 @@ storage on a particular device never changes which app it is.
 ## Encryption and keys
 
 - **Every object has its own key, and keys come in epochs.** An object's current key belongs to a
-  numbered **key epoch**. A new epoch starts after a device is removed or the recovery key is
+  numbered **key epoch**. A new epoch starts after a device is removed, after a machine is taken out
+  of a hosting set ([ActiveObjects.md](ActiveObjects.md#hosting)), or after the recovery key is
   rotated, and versions written from then on use it. The key is wrapped (encrypted) separately for
   each device or agent allowed to read it. **Holding the wrapped key is the read capability**
   described in [Identity.md](Identity.md#capabilities).
@@ -108,7 +116,7 @@ needs.
 
 ## Where data lives
 
-The vision's thesis is that the machine is a cache, and devices take one of two roles:
+The vision's thesis is that the machine is a cache, and devices take one of three roles:
 
 | Role | Example | Keeps |
 |---|---|---|
@@ -116,10 +124,11 @@ The vision's thesis is that the machine is a cache, and devices take one of two 
 | **Cache** | the phone | Recently used objects, plus everything **pinned** to keep offline |
 | **Node** | a central or an edge machine | Only the active objects placed on it and what they own ([ActiveObjects.md](ActiveObjects.md#nodes)) |
 
-- **Every unfinished task is pinned on every device.** Its objects and the app components it uses
-  are kept on each device, so a task started on the laptop is already on the phone when the train
-  loses signal. Large blobs arrive in the background on an unmetered connection. A finished task
-  falls back to ordinary caching. Tasks are described in [Workspace.md](Workspace.md#tasks-not-apps).
+- **Every unfinished task is pinned on every home and cache device.** Its objects and the app
+  components it uses are kept on each of them, so a task started on the laptop is already on the
+  phone when the train loses signal. Large blobs arrive in the background on an unmetered
+  connection. A finished task falls back to ordinary caching. Tasks are described in
+  [Workspace.md](Workspace.md#tasks-not-apps).
 - **"Ready offline" means verified, not hoped** *(review)*. A task is shown as *ready offline* on a
   device only once every object and component it needs is stored there and checked against its
   manifest. Until then it shows how far along it is.
@@ -145,7 +154,7 @@ HTTPS, which NeuronOS does not speak.
 
 - **What it holds:** encrypted chunks, named by the hash of their ciphertext; the manifests and
   signed changes; your signed key-event log; your recovery key, still locked for the root security
-  keys; and the **backup manifests** described below. Nothing in it is readable without a root
+  keys; and the **backup manifests** described below. No content in it is readable without a root
   security key.
 - **What it can't do:** read the backup, or change it without that showing. Every chunk is checked
   against its name, every version against its manifest, and the key-event log against its
@@ -157,22 +166,31 @@ HTTPS, which NeuronOS does not speak.
 Signatures prove that what arrived is authentic, **not that it is the latest**. An old, authentic
 backup and a current one look the same from the inside. Two things close that gap *(review)*:
 
-- **A backup manifest.** Each home device, after pushing what is new, publishes a signed backup
-  manifest: a **generation number** that only ever increases, the frontier of your key-event log,
-  and the head of every object. A manifest is published only after everything it refers to has been
-  stored in the backup and checked, so a manifest never promises what isn't there.
-- **An independent checkpoint.** The latest backup manifest's generation and hash are also stored
-  on a **second storage node, run independently of the first** *(follows)*. It holds only that small
-  record. Passing off an old backup as current would take both acting together.
+- **A chain of backup manifests per home device.** Each home device, after pushing what is new,
+  adds a signed backup manifest to **its own chain**: a **generation number** that only ever
+  increases in that chain, the hash of the manifest before it, the frontier of your key-event log,
+  and the head of every object as that device knows it. A manifest is published only after
+  everything it refers to has been stored in the backup and checked, so a manifest never promises
+  what isn't there. One chain has one writer, so two home devices that back up while apart can't
+  overwrite each other's record.
+- **An independent checkpoint.** The latest generation and hash of **each chain** are also stored
+  on a **second storage node, run independently of the first** *(follows)*. It holds only those
+  small records. Passing off an old backup as current would take both acting together.
+- **A restore judges the signers, then takes the union.** The checkpoint node can't tell which
+  machines are yours, so it keeps what it is given. The restoring device reads your key-event log
+  first and ignores every manifest signed above a device's cut
+  ([Identity.md](Identity.md#device-lifecycle)): a stolen laptop that was removed can't make your
+  backup look out of date by publishing a large number. What remains is combined: for each object,
+  the heads from every remaining chain, reconciled by the object's own mode.
 
 A restore compares the backup with the checkpoint. The outcomes are shown to you, with the backup's
 age:
 
 | Outcome | Meaning | What happens |
 |---|---|---|
-| **Verified** | Complete, and as recent as the checkpoint | Normal recovery |
-| **Stale** | Complete, but older than the checkpoint | Read-only recovery |
-| **Incomplete** | The manifest refers to something missing or corrupt | Read-only recovery of what is intact |
+| **Verified** | Complete, and every chain as recent as its checkpoint | Normal recovery |
+| **Stale** | Complete, but a chain is older than its checkpoint | Read-only recovery |
+| **Incomplete** | A manifest refers to something missing or corrupt, or cites a part of your key-event log that the backup doesn't hold | Read-only recovery of what is intact |
 | **Freshness unknown** | The checkpoint can't be reached | Read-only recovery |
 
 Read-only recovery is described in [Identity.md](Identity.md#recovery-from-total-loss).
@@ -206,7 +224,7 @@ There are three modes, a fourth that is deferred, and one exception:
 | Mode | For | Rule | During a partition |
 |---|---|---|---|
 | **Merge (CRDT)** — the default | documents, notes, lists, petname maps, the workspace | Replicas that have the same admissible changes have the same value | Writes always succeed locally; shown as *not yet synced* until devices meet |
-| **Decided by one device** | a lock, a budget, a task's export decisions | One fixed **deciding device** puts every write in order | Writes fail visibly as *not committed* while the deciding device is unreachable. Never queued silently. |
+| **Decided by one device** | a lock, a budget, a task's export decisions | One **deciding device** puts every write in order | Writes fail visibly as *not committed* while the deciding device is unreachable. Never queued silently. |
 | **Single writer** | a sensor log, a device's own settings, a device's audit log | Only the one device that owns it writes, and it can keep writing while isolated | Others see its writes when they sync |
 | **Quorum** — *deferred* | — | A majority of devices agrees on one order, surviving one being away | — |
 
@@ -219,20 +237,31 @@ hadn't seen, are held for your review** in every mode, rather than merged or dro
 
 ### The deciding device is fixed
 
-**In the first design, an object's deciding device never changes, and neither does a single
-writer** *(review)*. Handing the role to another device while the old one is only cut off, not gone,
-would let both put writes in order, and two callers could each be told they hold the same lock or
-the last unit of the same budget.
+**An object's deciding device changes only when a root key removes it, and the same goes for a
+single writer** *(review)*. Handing the role to another device while the old one is only cut off,
+not gone, would let both put writes in order, and two callers could each be told they hold the same
+lock or the last unit of the same budget.
 
 If a deciding device is lost:
 
-1. Its objects stay readable, frozen at the last state your other devices had seen committed.
-2. Once that device has been **removed with a root key** — so that anything it signs afterwards is
-   rejected everywhere — a **new object** can carry on from that state, with a new deciding device.
+1. Its objects stay readable, frozen at the last state each of your other devices holds.
+2. You **remove that device with a root key**. The removal states a cut and **names an heir**: one
+   device of yours that takes over everything the removed device decided, and everything only it
+   wrote ([Identity.md](Identity.md#device-lifecycle)).
+3. **The same objects carry on under the heir**, from the cut. References to them, capabilities for
+   them and intents still pending against them stay valid.
+4. Anything the removed device decided above the cut — which a device that was cut off with it may
+   still hold — is held for your review, like any other work above a cut.
 
-Removing the old device is what fences it off: the new object starts only when the old one can no
-longer act. The same applies to a single writer. A deciding device that can move without a new
-object, and quorum consensus, need a proper fencing rule first, and are deferred together.
+*Changed 2026-12-06:* this first said that a new object carried on, without saying who created it.
+Two devices apart from each other could each have made one, which is the double ordering a fixed
+deciding device exists to prevent ([Walkthroughs.md](Walkthroughs.md), gap AA).
+
+The removal is what fences the old device off, and the one heir it names is what keeps the order
+single: every device that has the removal agrees who decides now. **This is not failover.** Nothing
+changes hands by itself or because a device is merely unreachable; it takes your act with a root
+key. A deciding device that can move without being removed, and quorum consensus, need a fencing
+rule of their own, and are deferred together.
 
 **Bookings and payments with the outside world are not consensus among your devices.** An airline or
 a bank is someone else's system and is the authority over its own effects. Its answer is a remote
@@ -269,11 +298,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **History.** How long old versions are kept, when history can be pruned while keeping the
   snapshots and decoders still needed, and how unreachable chunks are collected — on your devices
   and in the backup.
-- **The backup in detail.** Who runs the two storage nodes, how often each is written, and whether a
-  storage node signs a receipt for what it accepts.
+- **The backup in detail.** Who runs the two storage nodes, how often each is written, whether a
+  storage node signs a receipt for what it accepts, and who may read, write and delete on one —
+  including a new device that asks for the backup before it is in your key-event log.
+- **Key epochs in detail.** What happens when two devices apart from each other each start the next
+  epoch of one object, and who a new epoch's key is wrapped for when the writer's view of the
+  readers is out of date.
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and what
   gives way when it is full.
-- **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are
+- **Exact CRDT semantics.** The algorithm behind each type, whether a change to a merge object is
+  an operation or a new snapshot, and how concurrent register values are
   shown to you.
 - **App-supplied merge functions**, if the fixed set proves too small.
 - **Moving a deciding device, and quorum consensus**, together with the fencing rule both need.

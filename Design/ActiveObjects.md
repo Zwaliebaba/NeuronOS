@@ -2,12 +2,12 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06. It follows from decisions taken that
 day: NeuronOS is a closed world carried over UDP only; an object can be run, so that code on central
-and edge machines delivers something; only the owner's own principals may call one; there is no
-failover yet; and a node holds keys only for what is placed on it. It was checked by walkthrough 3
-([Walkthroughs.md](Walkthroughs.md)), and the gaps that walkthrough found were put to the owner and
-closed the same day. It covers the scope set in [Vision.md](Vision.md#scope-of-the-first-design),
-and builds on [Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md)
-and [Failure.md](Failure.md).
+and edge machines delivers something; only the owner's own devices, agents and active objects may
+call one; there is no failover yet; and a node holds keys only for what is placed on it. It was
+checked by walkthroughs 3 and 4 ([Walkthroughs.md](Walkthroughs.md)), and the gaps they found were
+put to the owner and closed the same day. It covers the scope set in
+[Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md),
+[Objects.md](Objects.md), [Execution.md](Execution.md) and [Failure.md](Failure.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -63,8 +63,9 @@ writer.
 - **There is no failover.** An active object in one of the two one-place modes is tied to its
   machine, because that device is fixed
   ([Objects.md](Objects.md#the-deciding-device-is-fixed)). If the machine is lost, the object stays
-  readable and frozen; once the machine has been removed with a root key, a new object carries on
-  from that state elsewhere. A merge object loses only what its lost host had not yet synced.
+  readable and frozen until you remove the machine with a root key. The removal names an heir, and
+  the same object carries on there: callers' capabilities and intents still pending against it stay
+  valid. A merge object loses only what its lost host had not yet synced.
 - **An activation handles one call at a time, in the order they arrive.** A component then never
   has to reason about two calls interleaving inside one activation, and a re-run with the recorded
   inputs gives the same result ([Execution.md](Execution.md#checking-results-by-re-running)). A call
@@ -83,11 +84,16 @@ A **node** is a machine of yours that exists to host active objects.
 - An **edge** node sits near where things happen. It is expected to be cut off at times, and it may
   be somewhere a stranger can walk up to it.
 
+*Node* on its own always means one of these. A *storage node* is a different thing: it is not yours
+and holds only ciphertext ([Objects.md](Objects.md#off-site-backup)).
+
 A node is one of your devices ([Identity.md](Identity.md#principals)): it has its own hardware-backed
 key and is delegated to in your key-event log. It is headless: it is paired with a code
 ([Identity.md](Identity.md#pairing-a-headless-device)), it is added and removed with a root key like
 every device, and it never suspends another device
-([Identity.md](Identity.md#device-lifecycle)).
+([Identity.md](Identity.md#device-lifecycle)). The event that adds it records whether it stands
+**on your premises or is rented**. Nobody is there to unlock a node, so it unlocks itself when it
+starts; a stolen node works for whoever holds it until you suspend it.
 
 **A node is cleared only for what is placed on it.** It is given the wrapped keys of the active
 objects it hosts and of the objects those own, and of nothing else. A stolen edge node exposes that
@@ -110,22 +116,32 @@ copy became a storage node that holds only ciphertext
 that is its one device. For a merge object it is a list.
 
 - **The hosting set is decided by the owning task's deciding device**, in order, with the task's
-  sensitivity and export decisions ([Workspace.md](Workspace.md#tasks-not-apps)). Putting a node into
-  a hosting set hands it object keys, and a machine that has been given keys can't be made to forget
-  them. That is authority growing, so it is your explicit act and never a side effect.
+  sensitivity and export decisions ([Workspace.md](Workspace.md#tasks-not-apps)). Putting a node
+  into a hosting set hands it object keys, and a machine that has been given keys can't be made to
+  forget them. That is authority growing, so it is your explicit act and never a side effect.
+- **Being in the hosting set is a capability, not a name on a list.** The deciding device signs a
+  **hosting decision** for each host: a token naming the object and the machine, with an expiry,
+  renewed by the deciding device. A host presents it; nobody looks the host up (AGENTS.md R19).
+- **Its lifetime is how long a host may serve alone.** A host cut off from the task's deciding
+  device keeps serving until its hosting decision runs out. You choose that lifetime when you place
+  the object: a longer one lets a site work alone for longer, and lets a stolen node that nobody has
+  reported do the same.
 - **Placement ranks machines inside the hosting set, and never adds one.** The device making a call
   picks the best reachable host by latency, cost and energy
-  ([Execution.md](Execution.md#placement)). A device with an out-of-date view may pick a machine that
-  has since left the set; that machine's broker refuses, and the call is *rejected*.
+  ([Execution.md](Execution.md#placement)). A device with an out-of-date view may pick a machine
+  that has since left the set; that machine's broker refuses, and the call is *rejected*.
 - **Taking a node out of a hosting set starts a new key epoch** for those objects at their next
   write, exactly as removing a device does ([Objects.md](Objects.md#encryption-and-keys)).
-- **A sensitive task's objects may be hosted on a node**, because the node is yours — but only by
-  this act. Sending anything to a machine that is *not* yours remains egress
+- **A sensitive task's objects may be hosted on a node on your premises**, by this act and no other.
+  **They are never hosted on a rented node**: whoever runs that machine can read its memory, and
+  *sensitive* means nobody else can read it ([Workspace.md](Workspace.md#sensitivity)). The deciding
+  device refuses the hosting decision, going by what the root-signed event that added the node says.
+  Sending anything to a machine that is *not* yours remains egress
   ([Execution.md](Execution.md#egress)).
 
 ## Authority
 
-- **Only your own principals may call an active object**: your devices, your agents and your other
+- **Only what is yours may call an active object**: your devices, your agents and your other
   active objects, each holding an invoke capability for it. There are no other owners and no
   anonymous callers. Calls from other people arrive with *more than one person*
   ([Identity.md](Identity.md#deferred)).
@@ -150,7 +166,7 @@ be the machine you are on.** It takes a deadline and ends in one of the fixed ou
 |---|---|---|
 | **Done** | done | The activation answered. For a merge object, its changes may still be *not yet synced* to the other hosts, and the object shows that. |
 | **Unreachable** | none | No host in the hosting set could be contacted. For a one-place object there is only one to try. |
-| **Timed out** | unknown | The deadline passed with no answer. A retry under the same intent is safe within the object's retention. |
+| **Timed out** | unknown | The deadline passed with no answer. A retry under the same intent, **at the same host**, is safe within the object's retention. |
 | **Busy** | none | The host has too many calls waiting for this object and did not start this one. Trying again later is safe. |
 | **Rejected** | none | The caller's capability is invalid, or the machine reached is not a host. |
 | **Conflict** | none | The activation's write to an object decided by one device lost to a write put in order before it. |
@@ -159,10 +175,19 @@ be the machine you are on.** It takes a deadline and ends in one of the fixed ou
 - **A write is an intent** (AGENTS.md R22). The activation commits its change to the object and its
   record of the intent in one durable step. Both are part of the object, so a host that restarts
   still recognizes the intent, and so does a sibling once it has synced.
-- **A call made while serving another passes on what is left of the deadline.**
+- **A timed-out call is retried at the host it was sent to.** Until the hosts have synced, another
+  host doesn't know the intent and would run it again. The caller tries a different host only after
+  *unreachable*, which promises that nothing was sent
+  ([Failure.md](Failure.md#intents-and-safe-retries)).
+- **A call made while serving another passes on what is left of the deadline, and its intent is
+  derived from the one being served.** If the same call is ever served twice, it asks the next
+  object for the same thing under the same ID, and that object answers it once.
 - **Work that could not be finished is shown, not queued out of sight.** An edge object whose call to
-  the center failed keeps that intent in its own state, where you see it as pending on the object,
-  and retries it within the horizon ([Failure.md](Failure.md#showing-it-to-you)).
+  the center failed keeps that intent in its own state, where you see it as pending on the object
+  ([Failure.md](Failure.md#showing-it-to-you)).
+- **Pending work resumes when the way is open again.** When the machine an intent was waiting for
+  can be reached once more, the host activates the object again and the intent is retried, within
+  the horizon. This is the one case in which an active object runs without being called.
 
 ## A closed world
 
@@ -179,33 +204,36 @@ are unchanged and are exercised against the mocks
 ## The demonstrator
 
 Active objects are part of the first prototype
-([Vision.md](Vision.md#scope-of-the-first-design)). Its two QEMU guests are enough: one stands in as
-the center and one as the edge.
+([Vision.md](Vision.md#scope-of-the-first-design)). Two machines are enough: one stands in as the
+center and one as the edge. In the prototype's first stage they are two processes on a development
+machine, talking over UDP on a link that can be cut; in its second stage they are two QEMU guests.
+The four steps are the same in both.
 
 1. A merge active object is hosted on both, and an object decided by the central guest on that one.
 2. The network between them is cut.
 3. The edge guest keeps answering calls to the merge object, shown as *not yet synced*. Its call to
    the central object ends as *unreachable*, and the intent stays pending on the edge object.
-4. The network returns. The merge object reconciles, and the pending intent completes once.
+4. The network returns. The merge object reconciles. The edge host activates its object again, and
+   the pending intent completes once.
 
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Failover.** Moving a one-place active object to another machine without making a new object. It
+- **Failover.** Moving a one-place active object to another machine without removing the old one. It
   needs the fencing rule that quorum consensus needs, and is deferred with it
   ([Objects.md](Objects.md#deferred)).
 - **Running without being called.** Timers, and reacting to a change in another object. In the first
-  design an active object runs only when something calls it.
+  design an active object runs only when something calls it, or to finish an intent that was left
+  pending ([Calls](#calls)).
 - **Upgrades.** Binding an existing active object to a new version of its component.
 - **Other callers.** Other people's principals, with *more than one person*.
 - **Enrolling many nodes.** Pairing codes and a root key per node are fine for a handful.
 - **Idle and limits.** When an idle activation is stopped, how many calls may wait before a host
   answers *busy*, and the resource ceilings on an activation
   ([Execution.md](Execution.md#instances)).
-- **How long an edge may serve alone.** The bound is one token lifetime, unless a device that can
-  renew tokens is on the edge's side of the cut. Its length is settled with the other lifetimes
-  ([Identity.md](Identity.md#deferred)).
+- **Lifetimes.** The usual lifetime of a hosting decision and of an active object's delegations,
+  settled with the other lifetimes ([Identity.md](Identity.md#deferred)).
 - **The interface in WIT.** How an active object's exports are written, and how a caller's handle to
   one looks.
 - **Reaching anything that is not NeuronOS.** Not part of this design.
