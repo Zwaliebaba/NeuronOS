@@ -1,8 +1,8 @@
 # The failure model
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review. It gathers into
-one model the failure vocabulary that
+[walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
+added the outcomes *busy* and *conflict*. It gathers into one model the failure vocabulary that
 [Identity.md](Identity.md), [Objects.md](Objects.md) and [Execution.md](Execution.md) each
 introduced. AGENTS.md R20 and R22 are the coding rules that come from it.
 
@@ -41,6 +41,8 @@ caller handles every kind.
 | **Waiting for approval** | none yet | An agent's action needs your approval and hasn't had it, for example because you are offline. Nothing has been sent. | agents ([Workspace.md](Workspace.md#approval)) |
 | **Not available offline** | none | No reachable device holds the object. | cache devices |
 | **Not committed** | none | The object's deciding device is unreachable. | objects decided by one device, egress, the effects journal |
+| **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. | objects decided by one device |
+| **Busy** | none | The receiver did not start the work, because it had too much waiting. Trying again later is safe. | active objects ([ActiveObjects.md](ActiveObjects.md#calls)), any receiver |
 | **Unreachable** | none | The target machine could not be contacted at all. | calls between machines |
 | **Rejected** | none | The capability presented is invalid, expired or revoked. | every capability check |
 | **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
@@ -127,8 +129,10 @@ use, so the policy is chosen per use, not per machine.
 - *not confirmed* or *waiting for approval* on a booking;
 - *not available offline*, and *ready offline* or *not ready offline*, on a task or file;
 - *held for review* on changes from a suspended or removed device;
-- *pending, can be cancelled until …* on an identity change that is waiting out its waiting period
+- *suspended* on a device, until a root key lifts it or removes the device
   ([Identity.md](Identity.md#device-lifecycle));
+- *pending* on an active object that still has an intent to complete
+  ([ActiveObjects.md](ActiveObjects.md#calls));
 - *contested* on your identity, if your two root keys conflict;
 - the backup's age, and whether a restore is verified, stale, incomplete or of unknown freshness
   ([Objects.md](Objects.md#backup-manifests-and-the-checkpoint)).

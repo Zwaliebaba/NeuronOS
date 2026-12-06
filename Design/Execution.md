@@ -135,6 +135,11 @@ be for the real thing.
   unreachable, the send fails as *not committed*.
 - **The check sends only what was decided**: the fields that were approved, to the destination that
   was named, in a region that is allowed.
+- **The off-site backup passes the same check, under a rule of its own.** It may go only to the
+  storage nodes you named, and only as ciphertext, signed metadata and the locked recovery key
+  ([Objects.md](Objects.md#off-site-backup)). It needs no export decision from a task, because
+  nothing readable is sent. This is the one way the bytes of a sensitive task leave your devices,
+  and they leave unreadable.
 
 ## Calls between machines
 

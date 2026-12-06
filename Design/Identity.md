@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
 walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)) and after the external architecture
-review; its wording on the off-site backup and on nodes follows walkthrough 3. It covers the scope
+review; walkthrough 3 changed its wording on the off-site backup and on nodes, removed the
+two-device path for changing your devices, and tightened the freshness rule. It covers the scope
 set in
 [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
 own devices. Anything that only matters once other people are involved is listed under *Deferred*
@@ -63,8 +64,8 @@ You (person)            identifier = hash of the inception event
   hardware security key** (FIDO2/USB). A security key can't copy its key to another, so the two are
   different keys, and **they are equal**: either one can do anything a root key can do, on its own.
   Each commits to its own next key. If one is lost, the other removes it and adds a replacement.
-  One can travel while the other stays somewhere safe. Root keys are used rarely: for recovery, for
-  changes that shouldn't wait, and to undo what a thief did.
+  One can travel while the other stays somewhere safe. Root keys are used whenever the set of your
+  devices changes, for recovery, and to undo what a thief did.
 - **Every use of a root key needs its PIN** (FIDO2 user verification), and the security key's
   signature covers the hash of the **exact event** being authorized *(review)*. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
@@ -85,48 +86,36 @@ theft.
 
 ### Device lifecycle
 
-**Suspend fast, change slowly.** Devices can get stolen together — a laptop and a phone in one bag —
-so no number of devices acting alone may take over your identity quickly. And **authority may only
-grow once a change is final, while it may shrink provisionally**: a device that has been given
-object keys can't be made to forget them, but a device that was wrongly suspended or removed can
-simply be reinstated.
+**Any device can suspend; only a root key can change.** Devices can get stolen together — a laptop
+and a phone in one bag — so no number of devices acting alone may change which devices are yours. A
+suspension only takes authority away and can be undone, so it is open to any device you can confirm
+on. Everything else takes a root key.
 
 | Event | Who signs it | Takes effect |
 |---|---|---|
 | **Suspend a device** (lost, stolen) | **Any one** of your interactive devices | On each device as soon as it learns of it. Reversible. |
 | **Lift a suspension** | A root key | On each device as soon as it learns of it |
-| **Add a device** | An interactive device together with a **root key** | At once |
-| | **Two** interactive devices, each confirmed by you on its own screen | Only when **final**: see below |
-| **Remove a device** (lost, stolen, retired) | Any device together with a **root key** | At once |
-| | **Two** interactive devices, each confirmed by you on its own screen | Provisionally, when its waiting period ends. A cancel reverses it. |
-| **Cancel a pending change** | **Any** of your devices, **including a suspended one**, or a root key | As soon as it is seen, on every branch |
+| **Add a device** | A root key | On each device as soon as it learns of it |
+| **Remove a device** (lost, stolen, retired) | A root key | On each device as soon as it learns of it |
 | **Recover** (no device of yours left to use) | A root key | See [Recovery from total loss](#recovery-from-total-loss) |
 | **Rotate a key** | The key being rotated, revealing the key it committed to | At once |
 
-- **When a two-device addition becomes final.** The waiting period has passed, **and every device of
-  yours — including suspended ones — has signed that it has seen the addition**, and none has
-  cancelled it. Until then the new device receives **no object keys and no capabilities**. A device
-  that is lost can't acknowledge, so while one is missing a two-device addition never becomes
-  final; adding a device then takes a root key. This is what makes a cancel that is still on its way
-  impossible to overtake *(review)*.
-- **A two-device removal is provisional.** It only takes authority away, so it may take effect on a
-  branch when its waiting period ends there. If a cancel from another branch arrives later, the
-  device is reinstated and given new key wraps. Nothing was disclosed in between *(review)*.
-- **The waiting period** is long enough for you to notice — 72 hours is the working figure, and the
-  exact length is deferred. During it the change is shown as *pending* on every device that knows
-  of it, and any device may cancel it.
-- **Cancelling is open to every device, even a suspended one.** A cancel can only stop a change,
-  never make one, so it is safe to allow widely. That is what defeats the stolen bag: a thief
-  holding your laptop and phone can suspend your server, but the server can still cancel the
-  thief's pending changes, and the thief's additions can never become final without the server's
-  acknowledgment. Nothing permanent happens until you return with a root key.
-- **Only a device you can confirm on co-signs.** A headless device, such as a server, never
-  co-signs an identity event: it has no screen on which you could confirm, and a device that
-  co-signed on request would let one compromised device act as two. A headless device can still
-  acknowledge and cancel.
-- **Carry one root security key when travelling**, and leave the other somewhere safe. With a
-  laptop, a phone and a server, a stolen bag leaves you no interactive device, and only a root key
-  lets a newly bought one join at once.
+*Changed 2026-12-06:* a device could also be added or removed by two interactive devices together,
+after a waiting period that any device could cancel, and an addition became final only once every
+device had acknowledged it. That path is removed. With nodes in the key-event log it would rarely
+have finished, because an edge node that is cut off can't acknowledge, and a stolen node could have
+cancelled your changes for as long as it liked ([Walkthroughs.md](Walkthroughs.md), gap V). What it
+bought was adding a device without a security key at hand. What it cost was the waiting period, the
+acknowledgments, finality, cancels and most of the cases the formal state machine had to cover.
+
+- **A headless device never suspends another.** A server or a node has no screen on which you could
+  confirm, and a device that suspended on request would let anyone who compromised it switch off
+  the rest.
+- **The stolen bag.** A thief holding your laptop and phone can suspend your other devices, and
+  nothing more: they can't add a device, remove one, or lift a suspension. When you return with a
+  root key you lift the suspensions and remove what was stolen.
+- **Carry one root security key when travelling**, and leave the other somewhere safe. Without one
+  you can't add a newly bought device until you are back with the other.
 
 ### When a suspension bites
 
@@ -139,8 +128,14 @@ immediately, even unexpired ones. Before that, the exposure is bounded by two ru
 - **A device renews tokens, and accepts privileged calls from another device, only while its view
   of your key-event log is fresh**: it has synced the log with another of your devices within one
   token lifetime. A device that has been isolated longer than that stops accepting privileged calls
-  — identity events, key wraps, external effects — until it has caught up. Your own work on it
+  — suspensions, key wraps, external effects — until it has caught up. Your own work on it
   carries on; it is calls from *other* devices it stops trusting.
+- **The caller can't be the one that keeps you fresh.** For accepting a privileged call, a sync
+  counts only if it was with a device **other than the one making the call**. A suspended device
+  that hides its own suspension can then no longer vouch for itself.
+
+**Accepted limit:** two stolen devices can vouch for each other to a third. Closing that takes more
+than one witness, and is deferred with the other questions of time.
 
 Expiry is checked against the receiving device's clock, and token lifetimes are long compared with
 the clock skew between your devices *(review)*. How time is kept trustworthy is deferred.
@@ -180,23 +175,22 @@ its own rules, and **every device that holds the same events derives the same re
    member, and with which rights, is worked out from those events only.
 2. **An event counts** if its signers had the authority to sign it, according to that past, and it
    hasn't been voided.
-3. **A removal voids.** When a device is removed, every event that device signed which the removal's
-   signers had not seen is void.
+3. **A removal voids.** When a device is removed, every event that device signed which the removal
+   had not seen is void.
 4. **Void spreads to what depends on it** *(review)*. An event whose authority came from a void event is void
    too: a device added by a void event, and everything that device signed. An event that merely
    *saw* a void event is unaffected.
-5. **A cancel overrides the change it cancels**, whichever branch each was on.
-6. **Additions wait for finality; removals and suspensions are provisional**, as set out in the
-   [device lifecycle](#device-lifecycle).
-7. **The two root keys can conflict** *(review)*. If they sign contradictory events concurrently — each removing
+5. **A lift ends only the suspensions it had seen** *(follows)*. A suspension signed on another
+   branch, which the root key had not seen when it lifted, still stands.
+6. **The two root keys can conflict** *(review)*. If they sign contradictory events concurrently — each removing
    the other, say — **both events are void, and your identity is shown as *contested***. Nothing that
    needs root authority proceeds while it is contested; ordinary work on your devices carries on.
    Two equal keys mean the protocol cannot decide between them, and that is the accepted cost of
    choosing them. It only arises if someone else has a root key and its PIN.
 
 These rules are written to be turned into a small formal state machine, checked against every
-ordering of adds, cancels and removals across partitioned devices. That specification is the next
-design step ([Vision.md](Vision.md#open-topics)).
+ordering of adds, suspensions, lifts and removals across partitioned devices. That specification
+is the next design step ([Vision.md](Vision.md#open-topics)).
 
 ## Recovery from total loss
 
@@ -265,8 +259,8 @@ being renewed**, and the revoker is the kill switch for when waiting for expiry 
 The first design defends against:
 
 - **A lost or stolen device, including several stolen together.** Hardware-backed device keys, the
-  device lock, suspension by any one device, waiting periods that any device can cancel, finality
-  before authority grows, and a new key epoch after removal.
+  device lock, suspension by any one device, a root key for every change to which devices are
+  yours, and a new key epoch after removal.
 - **Losing every device.** Two root security keys, an off-site backup with an independent
   checkpoint, and a recovery key bring back both your identity and your data
   ([Recovery from total loss](#recovery-from-total-loss)).
@@ -304,17 +298,15 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   next design step.
 - **Algorithms.** The signature scheme, the hash and the key-wrapping scheme. These are ADRs, and
   the code is written in-house to AGENTS.md R15.
-- **Encodings.** The exact format of key events, acknowledgments and capability tokens.
+- **Encodings.** The exact format of key events and capability tokens.
 - **Security-key profile.** Which authenticators are supported, how a root key signs an event
   (WebAuthn assertion or a raw CTAP signature), and how the recovery secret is derived (the CTAP
   `hmac-secret` extension or WebAuthn PRF). These depend on the hardware and are checked on each
   supported combination.
 - **Finding your devices, and the session between them** — see *Networking* in
   [Vision.md](Vision.md#open-topics).
-- **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness bound, and how clocks are
-  kept trustworthy.
-- **The waiting period.** Its exact length (72 hours is the working figure), and whether some
-  changes wait longer than others.
+- **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness bound, how clocks are
+  kept trustworthy, and a freshness rule that holds against two stolen devices.
 - **Undoing a thief's changes.** Changes a stolen device made and your devices had already merged,
   before it was suspended, can be undone from history. Whether recovery offers to roll back
   everything a device did after a chosen moment is deferred.

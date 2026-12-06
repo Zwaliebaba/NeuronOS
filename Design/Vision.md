@@ -73,8 +73,11 @@ A small **capability microkernel in C**, with a **Wasm runtime**, an **object st
 - **The first prototype is small on purpose** *(review)*. Two x86_64 QEMU guests, explicitly enrolled
   as each other's peers on an isolated emulated network that can be cut; one owner-signed Wasm
   component reached through one WIT interface; one merge object; fixture keys; and mock outside
-  systems. It is enough to show the thesis — a program working with an object across devices, with
-  authority, sync, deadlines and uncertainty in its interface — and small enough for one developer.
+  systems. One guest stands in as the center and one as the edge, with one merge active object
+  hosted on both and one active object decided by the central guest, so that cutting the network
+  shows the edge carrying on alone ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)). It is
+  enough to show the thesis — a program working with an object across devices, with authority, sync,
+  deadlines and uncertainty in its interface — and small enough for one developer.
   Real hardware, the open internet and real secrets each need their own evidence first.
 - **No real secrets before the assurance exists** *(review)*. The prototype uses fixture keys and test
   networks until the in-house cryptography has had the independent review AGENTS.md R15 requires and
@@ -90,8 +93,7 @@ A small **capability microkernel in C**, with a **Wasm runtime**, an **object st
 - **Execution and placement** — [Execution.md](Execution.md).
 - **The failure model** — [Failure.md](Failure.md).
 - **The workspace and agents** — [Workspace.md](Workspace.md).
-- **Active objects and nodes** — [ActiveObjects.md](ActiveObjects.md). Drafted; its entries marked
-  *(proposed)* and its questions for the owner are not settled.
+- **Active objects and nodes** — [ActiveObjects.md](ActiveObjects.md).
 
 They are checked against each other by scenario walkthroughs in
 [Walkthroughs.md](Walkthroughs.md), and were revised after an external architecture review.
@@ -102,9 +104,8 @@ Not decided. Listed so that nobody mistakes silence for a decision. Each one is 
 settle, and gets written down before code depends on it.
 
 **The next design step** *(review)* is a small formal state-machine specification of the rules that
-decide authority and commitment: identity events and their finality, key epochs, the status of a
-write, and retries under intents. Each is checked against every ordering of partitions, crashes,
-clock skew and late cancellations.
+decide authority and commitment: identity events, key epochs, the status of a write, and retries
+under intents. Each is checked against every ordering of partitions, crashes and clock skew.
 
 - **Boot and platform** — how the kernel is loaded, the memory map it is handed, and what runs
   first. The review asks for *(review)*: a boot manifest, and the initial graph of capabilities — which

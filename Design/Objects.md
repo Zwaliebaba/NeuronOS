@@ -177,7 +177,8 @@ age:
 
 Read-only recovery is described in [Identity.md](Identity.md#recovery-from-total-loss).
 
-**Who writes it:** your home devices push what is new as they sync. **A storage node is not a device
+**Who writes it:** your home devices push what is new as they sync, through the egress check
+([Execution.md](Execution.md#egress)). **A storage node is not a device
 of yours**: it is not in your key-event log, holds none of your keys and no capability, and takes no
 part in sync between your devices. It has a key of its own only so that your devices know which
 machine they are talking to *(follows)*, and you keep that key with its address. It is the one
