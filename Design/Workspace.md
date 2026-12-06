@@ -1,8 +1,8 @@
 # The workspace and agents
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review
-([Reviews.md](Reviews.md)). It covers the scope set in
+[walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
+added hosting to what a task's deciding device decides. It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on all four designs before it:
 [Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md) and
 [Failure.md](Failure.md).
@@ -40,13 +40,15 @@ everywhere, and it shows *ready offline* once that has been verified
 
 **Every task has a deciding device** *(review)*, normally a home device. The task itself is a merge
 object, but a small part of it is decided by that one device, in order: its sensitivity, what may
-leave your devices, and its effects journal. Those are the parts where two devices acting on
-different views could do something that can't be undone.
+leave your devices, which machines may host its active objects
+([ActiveObjects.md](ActiveObjects.md#hosting)), and its effects journal. Those are the parts where
+two devices acting on different views could do something that can't be undone.
 
 ### Sensitivity
 
 **Every task has a sensitivity, and the objects it owns have that sensitivity.** A sensitive task's
-objects never leave your devices — not to untrusted compute, not to a cloud AI model.
+objects never leave your devices — not to untrusted compute, not to a cloud AI model. Only their
+ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
 
 - **A new task starts sensitive**, until you mark it otherwise. That is one decision per task, not
   per object, and the safe answer is the one you get by not deciding.
@@ -165,7 +167,9 @@ journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outc
 ### Agents built on AI models
 
 An agent built on an AI model hosted in the cloud is calling **untrusted compute**. The rules above
-already cover it:
+already cover it. In the first design no cloud model is reachable, because one is only offered over
+HTTPS ([Vision.md](Vision.md#scope-of-the-first-design)); a model is either on your own devices or
+a mock on a machine labelled untrusted, and the rules are exercised against the mock:
 
 - **Sensitive data never reaches a cloud model.** An agent can only work with a sensitive task's
   data using a model running on your own devices.

@@ -1,8 +1,9 @@
 # Objects, sync and consistency
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
-walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)) and after the external architecture
-review ([Reviews.md](Reviews.md)). It covers the scope set in
+walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)), after the external architecture
+review, and again when the off-site backup moved from cloud storage to a storage node
+([Walkthroughs.md](Walkthroughs.md), walkthrough 3). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
 [Identity.md](Identity.md) for principals, keys and capabilities.
@@ -86,7 +87,7 @@ objects can still see:
 | Who | Can see |
 |---|---|
 | **A relay** carrying traffic between your devices | Which of your devices talk, when, and how much |
-| **The off-site backup** | How many chunks you have and their sizes, when they change, the number of devices and root keys in your key-event log, and when you back up |
+| **A storage node** holding the off-site backup | How many chunks you have and their sizes, when they change, the number of devices and root keys in your key-event log, and when you back up |
 | **Untrusted compute** | Everything it was given to work on, by design |
 
 Content, names and the structure inside objects stay hidden from all three.
@@ -113,6 +114,7 @@ The vision's thesis is that the machine is a cache, and devices take one of two 
 |---|---|---|
 | **Home** | the server, the laptop | Everything: a full copy of every object |
 | **Cache** | the phone | Recently used objects, plus everything **pinned** to keep offline |
+| **Node** | a central or an edge machine | Only the active objects placed on it and what they own ([ActiveObjects.md](ActiveObjects.md#nodes)) |
 
 - **Every unfinished task is pinned on every device.** Its objects and the app components it uses
   are kept on each device, so a task started on the laptop is already on the phone when the train
@@ -133,7 +135,13 @@ The vision's thesis is that the machine is a cache, and devices take one of two 
 ## Off-site backup
 
 Home devices hold full copies, but they can all be in one house. So your objects are also backed up
-to **ordinary cloud storage, which is trusted with nothing**:
+to a **storage node somewhere else, which is trusted with nothing**. A storage node is a machine that
+runs NeuronOS and speaks its protocol, so no other protocol is needed to reach it
+([Vision.md](Vision.md#scope-of-the-first-design)). It can be a machine you rent or one somebody
+else runs; it is trusted the same either way.
+
+*Changed 2026-12-06:* this first said "ordinary cloud storage". Cloud storage is only reachable over
+HTTPS, which NeuronOS does not speak.
 
 - **What it holds:** encrypted chunks, named by the hash of their ciphertext; the manifests and
   signed changes; your signed key-event log; your recovery key, still locked for the root security
@@ -154,8 +162,8 @@ backup and a current one look the same from the inside. Two things close that ga
   and the head of every object. A manifest is published only after everything it refers to has been
   stored in the backup and checked, so a manifest never promises what isn't there.
 - **An independent checkpoint.** The latest backup manifest's generation and hash are also stored
-  with a **second, independent provider**. It holds only that small record. Passing off an old
-  backup as current would take both providers acting together.
+  on a **second storage node, run independently of the first** *(follows)*. It holds only that small
+  record. Passing off an old backup as current would take both acting together.
 
 A restore compares the backup with the checkpoint. The outcomes are shown to you, with the backup's
 age:
@@ -169,9 +177,13 @@ age:
 
 Read-only recovery is described in [Identity.md](Identity.md#recovery-from-total-loss).
 
-**Who writes it:** your home devices push what is new as they sync. The backup is not a device: it
-holds no key, signs nothing, and takes no part in sync between your devices. It is the one place
-where the first design trusts storage with nothing ([Identity.md](Identity.md#trust-and-threats)).
+**Who writes it:** your home devices push what is new as they sync, through the egress check
+([Execution.md](Execution.md#egress)). **A storage node is not a device
+of yours**: it is not in your key-event log, holds none of your keys and no capability, and takes no
+part in sync between your devices. It has a key of its own only so that your devices know which
+machine they are talking to *(follows)*, and you keep that key with its address. It is the one
+place where the first design trusts storage with nothing
+([Identity.md](Identity.md#trust-and-threats)).
 
 ## Sync
 
@@ -257,8 +269,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **History.** How long old versions are kept, when history can be pruned while keeping the
   snapshots and decoders still needed, and how unreachable chunks are collected — on your devices
   and in the backup.
-- **The backup in detail.** Which providers hold the backup and the checkpoint, and how often each
-  is written.
+- **The backup in detail.** Who runs the two storage nodes, how often each is written, and whether a
+  storage node signs a receipt for what it accepts.
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and what
   gives way when it is full.
 - **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are
