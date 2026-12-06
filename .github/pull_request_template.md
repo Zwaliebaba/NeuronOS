@@ -9,33 +9,33 @@
 
 ## Why
 
-<!-- The problem, or the decision this implements. Link the ADR if there is one; add one under
-     Design/ADR/ if this change IS a decision (AGENTS.md §6). -->
+<!-- The problem, or the decision this implements. Link the design document or ADR if there is
+     one; add one under Design/ADR/ if this change IS a decision (AGENTS.md §6). -->
 
 ## How it was verified
 
-<!-- Be specific and be honest. "Builds clean, not run" and "builds and runs" are different
-     claims. Say which configurations you actually built. -->
+<!-- Be specific and be honest. "Builds clean, not booted" and "builds and boots" are different
+     claims. Say which configurations you built, and whether you booted in QEMU or on hardware. -->
 
-- [ ] Builds clean, `Debug|x64`, through the solution
-- [ ] Every test suite runs and passes
-- [ ] `python Build\CheckProjectFiles.py`
-- [ ] `python Build\CheckFormat.py`
-- [ ] `python Build\RunClangTidy.py`
-- [ ] Release built locally (CI does not build it — AGENTS.md §6)
-- [ ] Ran the executable (**required** if this touches rendering, input, audio or presentation)
+- [ ] `python Build/Build.py` — X64, Debug **and** Release
+- [ ] `python Build/Build.py test` — host tests and boot tests pass, and none of the suites is empty
+- [ ] `python Build/CheckTree.py`
+- [ ] `python Build/CheckFormat.py`
+- [ ] `python Build/RunClangTidy.py`
+- [ ] Booted it (**required** if this touches boot, paging, interrupts, scheduling, IPC or a driver)
 
 <!-- A checker that is not written yet is not a box to tick. Strike it and say so below. -->
 
 ## Conformance
 
-- [ ] Naming follows AGENTS.md §1 — `_` on parameters, `m_` on class state, `UPPER_CASE`
-      constants, `PascalCase` enumerators, no `I`/`C`/`Base` affixes
-- [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters`
-- [ ] A new project was added to `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
-- [ ] Debug and Release still agree on everything AGENTS.md §3 says they must
-- [ ] No warning silenced, no `ConformanceMode`/`LanguageStandard`/`WarningLevel` changed
-- [ ] No new third-party dependency (R14)
+- [ ] Naming follows AGENTS.md §1 — module word first, `_` on parameters, `g_` on statics,
+      `UPPER_CASE` constants, `PascalCase` enumerators prefixed with their type, no `I`/`C`/`Base`/`_t`
+- [ ] Includes are spelled from the repository root; nothing reaches across a layer (§2)
+- [ ] A new component is in the driver's table **and** `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
+- [ ] No compiler flag from §3 changed or dropped, no warning silenced
+- [ ] Debug and Release still differ in exactly two things
+- [ ] No third-party code (R14); cryptography meets R15, known-answer tests included
+- [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes carry a request ID (R22), replicated logic is deterministic (R21)
 - [ ] Only the lines the task required were changed
 
 ## Anything you had to bend

@@ -1,8 +1,10 @@
 # AGENTS.md §1 — naming and semantics, machine-readable. This file is the single source of truth
 # for the option values; AGENTS.md states the rules in prose and does not repeat the settings.
 #
-# The values below are carried over from the sibling repositories Outpost.Warzone and
-# Nomad-Commander, so that engine code moves between the trees without a rename pass.
+# The naming values are carried over from the sibling C++ repositories Outpost.Warzone and
+# Nomad-Commander and adapted to C: the options for classes, methods, namespaces, templates and
+# access-specified members are gone because C has none of them, and struct fields are plain
+# camelCase because C has no private state to mark (AGENTS.md R8).
 #
 # This file owns IDENTIFIERS and semantics. /.clang-format owns whitespace, and the two never
 # overlap: clang-tidy has no check that reports a wrong brace position or an over-long line, and
@@ -10,81 +12,67 @@
 #
 # ── Status: CI gates this over the whole tree ──────────────────────────────────────────────
 #
-# `.github/workflows/build.yml` runs clang-tidy on the Windows job, after the build, over every
-# hand-written translation unit in the tree (AGENTS.md §6) -- from the moment Build/RunClangTidy.py
-# exists, which it does not yet, so the step is guarded until it does. It runs through clang's MSVC
-# driver (`--driver-mode=cl`) against the same switches the .vcxproj files set, because the
-# alternative — GNU driver mode against the Windows SDK — disagrees with MSVC in both directions
-# and reports defects that are not there.
+# `.github/workflows/build.yml` runs clang-tidy after the build, over every hand-written
+# translation unit in Out/compile_commands.json (AGENTS.md §6) -- from the moment
+# Build/RunClangTidy.py exists, which it does not yet, so the step is guarded until it does.
 #
-# This repository is GREENFIELD, and at the time of writing it holds no C++ at all. Nothing is
+# The compilation database is what makes this simple. clang-tidy IS the compiler's front end, from
+# the same LLVM release, reading the exact command line Build/Build.py used -- the same --target,
+# the same -ffreestanding, the same -D set -- so it sees the code exactly as the compiler did and
+# there is no second description of the flags to keep in step.
+#
+# This repository is GREENFIELD, and at the time of writing it holds no C at all. Nothing is
 # grandfathered, a whole-tree pass comes back clean, and a finding is therefore a defect rather
 # than archaeology. That is a claim CI keeps true from the first translation unit onwards; it is
 # not a claim about how careful anyone was. When it breaks, fix the code — do not narrow the
 # filter.
 #
-# Run it yourself, on the files you wrote, before you push. From a Developer PowerShell (the
-# INCLUDE variable is what makes the Windows SDK visible to clang):
+# Run it yourself, on the files you wrote, before you push (build first; the database is written
+# by the build):
 #
-#   clang-tidy --quiet <Project>/YourNewFile.cpp -- --driver-mode=cl /std:c++latest /EHsc `
-#     /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_DEBUG /I <Project>
+#   clang-tidy --quiet -p Out Kernel/YourNewFile.c
 #
-# UNICODE and _UNICODE are not optional in that command. Every project sets CharacterSet=Unicode,
-# so `IDC_ARROW` is `MAKEINTRESOURCEW`; without the defines clang-tidy reports a type error at
-# every `LoadCursorW` call that MSVC compiles without complaint.
+# THE VERSION MATTERS, and it is PINNED: the whole LLVM toolchain is one release, the number in
+# `LLVM_VERSION` in .github/workflows/build.yml (AGENTS.md §3). "Clean" is always clean *under
+# something*, and that something has a number. The sibling tree learned this the hard way: its
+# runner image moved LLVM underneath it and the build went red on code that had not changed. A
+# version change must not be able to turn main red on its own; the way to bump it is to change the
+# number, run it, and fix what it says.
 #
-# THE VERSION MATTERS, and the workflow PINS it -- `CLANG_TIDY_VERSION` in
-# .github/workflows/build.yml, installed from pip so that the same binary is available on any
-# machine. "Clean" is always clean *under something*, and that something now has a number.
-#
-# It is pinned because in the sibling tree it flapped: the runner image moved to LLVM 20, which
-# reports two things 22 does not -- a bit-flag enum whose OR-ed value names no enumerator, and a
-# std::unique_ptr inside an aggregate returned by value. Both are correct code. The same run also
-# found a real defect, a decoder casting zero into an enum with no zero, and that one was fixed
-# rather than pinned away. The lesson travels even though the incident does not: a version change
-# must not be able to turn main red on its own.
-#
-# To run exactly what CI runs:
-#
-#   python -m pip install clang-tidy==22.1.8
-#   python Build/RunClangTidy.py
-
-# Four rules of AGENTS.md §1 this file cannot express — R2's banned type affixes, R7's file naming
-# and .vcxproj/.filters registration, R11's standing spelling families, and §2's flat project
-# directories — are checked by Build/CheckProjectFiles.py, which runs in the same CI job that
+# Rules of AGENTS.md §1 this file cannot express — R2's banned type affixes and `_t`, R7's file
+# names and extensions, R11's standing spelling families, and §2's directory shape and
+# root-relative includes — are checked by Build/CheckTree.py, which runs in the same CI job that
 # builds, once somebody writes it (AGENTS.md §6). A check that exists somewhere is worth more
 # than a rule everyone is asked to remember.
 #
 # readability-identifier-length is deliberately NOT enabled. Its defaults reject the domain
-# vocabulary this codebase is built on — x, y, _a, _b — and short names here are precise, not lazy.
+# vocabulary a kernel is written in — x, y, i, _n, _a, _b — and short names here are precise, not
+# lazy.
 
 Checks: >
   readability-identifier-naming,
   bugprone-*,
-  performance-*,
-  modernize-use-nullptr,
-  modernize-use-override,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
   -clang-analyzer-optin.performance.Padding,
-  -performance-enum-size
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 
 # `-clang-analyzer-optin.performance.Padding` is a judgement call, not a mechanical exclusion. It
 # is an OPT-IN analyzer that arrives with clang-tidy's defaults because this list does not begin
-# with `-*`. Wire records, mesh vertices and GPU instance structs have layouts that are
-# load-bearing — a snapshot record is the size the wire says it is — and reordering fields to save
-# padding is exactly the change this repository must not make casually.
+# with `-*`. System-call ABI structs, wire and disk records, page-table entries and structs shared
+# with assembly have layouts that are load-bearing, and reordering fields to save padding is
+# exactly the change this repository must not make casually.
 #
-# `-bugprone-narrowing-conversions` is off because quantisation is pervasive and deliberate:
-# world units to lattice steps, angles to fixed-point turns, 64-bit quantities to a 32-bit wire
-# field, float to the integer wire types. It would fire on most of the serialization layer, where
-# the narrowing IS the design.
+# `-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling` is off because, in C
+# mode, it reports every memcpy and memset and recommends memcpy_s -- C11 Annex K, which no
+# freestanding environment has and which this tree will not grow (AGENTS.md R13, R14). Bounds are
+# checked by the code and by the host tests' AddressSanitizer, not by a different spelling of the
+# same call.
 #
-# `-performance-enum-size` is off for the same reason as the padding check: it asks a closed
-# taxonomy to shrink to the smallest type its current enumerators happen to fit in. Every such
-# taxonomy in this tree is a wire value first and a C++ type second, so "no enumerator needs that
-# many bits yet" is an argument for renumbering a protocol, which is the change this repository
-# must not make casually.
+# `-bugprone-narrowing-conversions` is off because narrowing is pervasive and deliberate in a
+# kernel: a 64-bit address to a page-table index, a 64-bit length to a 32-bit wire field, a
+# register to the byte it holds. It would fire on most of the paging and encoding code, where the
+# narrowing IS the design. Where a narrowing could lose information, check it explicitly.
 #
 # NOTE ON THE FORMAT: `Checks:` is a FOLDED scalar, so a `#` line indented under it is not a
 # comment — it folds into the value and corrupts the check list. Every comment belongs here.
@@ -93,71 +81,58 @@ Checks: >
 # than two settings disagreeing about which findings matter.
 WarningsAsErrors: '*'
 
-# THIS ALTERNATION IS A PROJECT REGISTRY. It names the projects whose headers are linted, so
-# ADDING A PROJECT MEANS ADDING IT HERE -- a project missing from this list is a project whose
-# headers are checked by nothing at all, with no finding and no warning to say so. It is the
-# quietest way to lose a gate, which is why Build/CheckProjectFiles.py should be written to
-# compare this list against the solution rather than trusting anyone to remember.
+# THIS ALTERNATION IS A COMPONENT REGISTRY. It names the components whose headers are linted, so
+# ADDING A COMPONENT MEANS ADDING IT HERE -- a component missing from this list is a component
+# whose headers are checked by nothing at all, with no finding and no warning to say so. It is the
+# quietest way to lose a gate, which is why Build/CheckTree.py is to compare this list against the
+# driver's component table rather than trusting anyone to remember.
 #
 # Only the `<Something>Tests` convention is seeded, because that is all this repository has agreed
-# on so far. The first project to be created adds its own name here, as `(<Project>|[A-Za-z0-9]+Tests)`.
+# on so far. The first component to be created adds its own name here, as
+# `(Kernel|[A-Za-z0-9]+Tests)`.
 #
-# [/\\], not '/'. On a Windows Clang build the paths arrive with backslashes, so a filter anchored
-# on a forward slash matches no header at all and silently suppresses every in-build diagnostic.
-# The pattern matches headers sitting DIRECTLY in a project folder, which is every hand-written
-# one (AGENTS.md §2's flat-directory rule). A bare `.*` would also match build output and the
-# Windows SDK, and most of what it reported would be from headers nobody here wrote.
-HeaderFilterRegex: '([A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
-
-# A `Resource.h` is written by the Visual Studio resource editor, not by hand. Its
-# `#define IDC_STATIC -1` trips bugprone-macro-parentheses, and the fix would be undone the next
-# time someone opens the dialog editor. Excluded here rather than by weakening the check for
-# everything else. (`ExcludeHeaderFilterRegex` needs clang-tidy 19 or newer; on an older one pass
-# `--exclude-header-filter='Resource\.h$'` instead.)
-ExcludeHeaderFilterRegex: 'Resource\.h$'
+# [/\\], not '/'. On Windows the paths arrive with backslashes, so a filter anchored on a forward
+# slash matches no header at all and silently suppresses every in-build diagnostic. The pattern
+# matches headers sitting DIRECTLY in a component folder, or directly in its Arch/<Arch>/
+# folder, which is every hand-written one (AGENTS.md §2's flat-directory rule). A bare `.*` would
+# also match generated code under Out/ and the compiler's own headers, and most of what it
+# reported would be from headers nobody here wrote.
+HeaderFilterRegex: '(^|[/\\])([A-Za-z0-9]+Tests)[/\\](Arch[/\\][A-Za-z0-9]+[/\\])?[A-Za-z0-9]+\.h$'
 
 CheckOptions:
   # ── Types: PascalCase, no prefix of any kind (R2, R5) ──────────────────────────────
-  - { key: readability-identifier-naming.NamespaceCase,            value: CamelCase  }
-  - { key: readability-identifier-naming.ClassCase,                value: CamelCase  }
   - { key: readability-identifier-naming.StructCase,               value: CamelCase  }
+  - { key: readability-identifier-naming.UnionCase,                value: CamelCase  }
   - { key: readability-identifier-naming.EnumCase,                 value: CamelCase  }
   - { key: readability-identifier-naming.EnumConstantCase,         value: CamelCase  }
-  - { key: readability-identifier-naming.TypeAliasCase,            value: CamelCase  }
   - { key: readability-identifier-naming.TypedefCase,              value: CamelCase  }
-  - { key: readability-identifier-naming.ConceptCase,              value: CamelCase  }
-  - { key: readability-identifier-naming.TemplateParameterCase,    value: CamelCase  }
-  - { key: readability-identifier-naming.AbstractClassPrefix,      value: ''         }
 
   # ── Functions: PascalCase ──────────────────────────────────────────────────────────
+  # The one exception (AGENTS.md R13): clang emits calls to these four by name even in
+  # freestanding mode, so the library defines them with exactly the names the compiler expects.
   - { key: readability-identifier-naming.FunctionCase,             value: CamelCase  }
-  - { key: readability-identifier-naming.MethodCase,               value: CamelCase  }
+  - { key: readability-identifier-naming.FunctionIgnoredRegexp,    value: '^(memcpy|memmove|memset|memcmp)$' }
 
   # ── Constants: UPPER_CASE (R3); enumerators stay PascalCase above ──────────────────
   - { key: readability-identifier-naming.ConstexprVariableCase,    value: UPPER_CASE }
   - { key: readability-identifier-naming.GlobalConstantCase,       value: UPPER_CASE }
-  - { key: readability-identifier-naming.ClassConstantCase,        value: UPPER_CASE }
   - { key: readability-identifier-naming.StaticConstantCase,       value: UPPER_CASE }
 
   # ── Storage prefixes ───────────────────────────────────────────────────────────────
-  - { key: readability-identifier-naming.PrivateMemberCase,        value: camelBack  }
-  - { key: readability-identifier-naming.PrivateMemberPrefix,      value: 'm_'       }
-  - { key: readability-identifier-naming.ProtectedMemberCase,      value: camelBack  }
-  - { key: readability-identifier-naming.ProtectedMemberPrefix,    value: 'm_'       }
-  - { key: readability-identifier-naming.ClassMemberCase,          value: camelBack  }
-  - { key: readability-identifier-naming.ClassMemberPrefix,        value: 'sm_'      }
+  # Anything with static storage -- external, file-scope `static` or function-local `static` --
+  # is g_, because in C all three are the same kind of shared, mutable state (R8).
   - { key: readability-identifier-naming.GlobalVariableCase,       value: camelBack  }
   - { key: readability-identifier-naming.GlobalVariablePrefix,     value: 'g_'       }
   - { key: readability-identifier-naming.StaticVariableCase,       value: camelBack  }
   - { key: readability-identifier-naming.StaticVariablePrefix,     value: 'g_'       }
 
-  # R8: a public aggregate uses plain camelCase fields so brace initialization reads naturally.
-  # m_ marks encapsulated state, not every field — wire records and Desc structs carry no prefix.
-  - { key: readability-identifier-naming.PublicMemberCase,         value: camelBack  }
+  # R8: struct and union fields are plain camelCase. C has no access control, so there is no
+  # encapsulated state for an m_ to mark; encapsulation is an opaque type.
+  - { key: readability-identifier-naming.MemberCase,               value: camelBack  }
 
   # ── Parameters carry a leading underscore (R1) ─────────────────────────────────────
-  # Legal C++: the reserved forms are _Uppercase, anything containing __, and _lowercase at
-  # GLOBAL scope. A parameter is never at global scope.
+  # Legal C: the reserved forms are _Uppercase and __ anywhere, and _anything at FILE scope. A
+  # parameter has block or prototype scope, never file scope.
   - { key: readability-identifier-naming.ParameterCase,            value: camelBack  }
   - { key: readability-identifier-naming.ParameterPrefix,          value: '_'        }
   - { key: readability-identifier-naming.LocalVariableCase,        value: camelBack  }

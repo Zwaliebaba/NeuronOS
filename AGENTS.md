@@ -2,11 +2,11 @@
 
 Operating instructions for every agent (and human) writing code in this repository. **Read this before generating a single line.**
 
-This repository is a greenfield C++23 game and a hobby project with one developer: a Direct3D 12 game built on Windows with MSVC. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. It is not the design: what the game *is* belongs in a design document that does not exist yet.
+This repository is **NeuronOS**, a greenfield operating system written in C23, and a hobby project with one developer. It is an internet-native OS: a small capability microkernel in C, with a Wasm runtime, an object store and an identity broker running above it in user space. It is built with LLVM, cross-compiling from Windows or Linux, and it runs under QEMU. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
 
-**The tree is empty.** This repository holds this file, the root configuration files, `.gitignore` and `.github/` — no solution, no projects, no source. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean — trivially today, and by conformance from then on.
+**The tree is empty.** This repository holds this file, `Design/Vision.md`, the root configuration files, `.gitignore` and `.github/` — no build driver, no components, no source. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean — trivially today, and by conformance from then on.
 
-**Where these rules come from.** They are carried over from two sibling repositories: `Outpost.Warzone`, where the formatter and linter settings were measured against roughly 223,000 lines, and `Nomad-Commander`. That lineage is why `.clang-format` and `.clang-tidy` are what they are, and it is why code can move between the trees without a rename or a reflow pass. **What did not come across is the other trees' design, their decisions or their plan.** A decision taken there binds nothing here.
+**Where these rules come from.** The naming and formatting rules are carried over from two sibling C++ repositories: `Outpost.Warzone`, where the formatter and linter settings were measured against roughly 223,000 lines, and `Nomad-Commander`. They have been adapted to C. Where C cannot express what the C++ rule relied on — namespaces, access control, templates — the rule was replaced by the nearest one that does the same job, and this file says so where it happens. Those trees were Windows games built with MSVC. **None of their platform, design, decisions or plan came across.** A decision taken there binds nothing here.
 
 **What is authoritative, in order:**
 
@@ -14,7 +14,7 @@ This repository is a greenfield C++23 game and a hobby project with one develope
 2. **`Design/ADR/`** — engineering decisions taken while building, one file per decision (§6). **There are none yet**; numbering starts at `ADR-001` in this repository and does not continue another's.
 3. **The surrounding code** — for anything neither of the above covers, match the file you are editing.
 
-A design document, when there is one, sits alongside rather than above: it says what is built and this file says how. Until it exists there is no design authority, and a task that needs a design answer asks the owner and gets the answer written down before the code is.
+**`Design/` sits alongside rather than above.** It says what is built, and this file says how. `Design/Vision.md` is the owner's statement of the target. Design documents for each topic follow it, and its list of open topics is not a list of decisions. A task that needs a design answer the vision does not give asks the owner, and gets the answer written down before the code is.
 
 If a rule here conflicts with a habit from another codebase, this file wins. If you think a rule is wrong or your task cannot be done without deviating, **say so in your report — never deviate silently.**
 
@@ -22,219 +22,272 @@ If a rule here conflicts with a habit from another codebase, this file wins. If 
 
 ## 1. Naming convention (normative — no exceptions)
 
+C has one namespace for every external name in an image, so the C++ `namespace` becomes a **module word**. A module word is a short PascalCase word that begins every external name a module declares: `Cap` for capabilities, `Ipc`, `Obj` for the object store. It is part of the name and reads as part of it — `CapDerive`, `ObjPut`, `IpcEndpoint` — and it is the only part of a name that does that job.
+
 | Kind | Convention | Example |
 |---|---|---|
-| Type (class, struct, enum, concept, alias) | `PascalCase` | `SwapChainTarget` |
-| Function, method | `PascalCase` | `PresentFrame()` |
-| Member variable | `m_camelCase` | `m_deviceRemoved` |
-| Static member (mutable) | `sm_camelCase` | `sm_activeDevice` |
-| Global | `g_camelCase` | `g_instance`, `g_frameCount` |
-| Parameter | `_camelCase` | `_fileName`, `_entityId` |
-| Local | `camelCase` | `shadedColor` |
-| Compile-time constant | `UPPER_CASE` | `WIDTH_PIXELS`, `CELL_PIXELS` |
-| Enumerator | `PascalCase` | `DeviceLost`, `OutOfVideoMemory` |
-| Macro | `UPPER_CASE` | `ENGINE_ASSERT` |
-| Namespace | `PascalCase` | `Engine` |
-| File | `PascalCase.cpp` / `.h` | `SwapChainTarget.cpp` |
+| Type (struct, union, enum, typedef) | `PascalCase`, module word first | `CapSlot`, `IpcEndpoint` |
+| Function | `PascalCase`, module word first | `CapDerive()`, `ObjPut()` |
+| Struct and union field | `camelCase` | `rightsMask`, `sizeBytes` |
+| Variable with static storage (global, file-scope or function-local `static`) | `g_camelCase` | `g_bootInfo`, `g_tickCount` |
+| Parameter | `_camelCase` | `_table`, `_outSlot` |
+| Local | `camelCase` | `slotIndex` |
+| Compile-time constant | `UPPER_CASE`, module word first | `CAP_TABLE_SLOT_COUNT` |
+| Enumerator | `PascalCase`, beginning with its type's name | `CapFaultRevoked`, `IpcStateBlocked` |
+| Macro | `UPPER_CASE`, module word first | `KERNEL_ASSERT` |
+| Module word | `PascalCase`, short, one per module | `Cap`, `Ipc`, `Obj`, `Wasm` |
+| Directory | `PascalCase` | `Kernel`, `Kernel/Arch/X64` |
+| File | `PascalCase.c` / `.h`, named for its module or primary type | `CapTable.c` |
 
-**Note the split that catches people out: a `constexpr` is `UPPER_CASE`, an enumerator is `PascalCase`.** They are both compile-time and they are spelled differently on purpose — an enumerator is a *value of a type* and reads as one at the use site (`PageFault::OutOfVideoMemory`), while a constant is a number with a name and is meant to look like one. [`.clang-tidy`](.clang-tidy) enforces both, and it is the single source of truth for the option values; this document states the rules in prose and does not repeat the settings, so there is nothing to drift.
+**Note the split that catches people out: a constant is `UPPER_CASE`, an enumerator is `PascalCase`.** Both are compile-time, and they are spelled differently on purpose. An enumerator is a *value of a type* and reads as one at the use site (`CapFaultRevoked`). A constant is a number with a name and is meant to look like one. In C, enumerators share the file's ordinary namespace with every other name, so an enumerator carries its type's name in front: never a bare `Revoked`. [`.clang-tidy`](.clang-tidy) enforces the casing and is the single source of truth for the option values. This document states the rules in prose and does not repeat the settings, so there is nothing to drift.
 
 ### The rules behind the table
 
-**R1 — The leading underscore on parameters is deliberate.** It is legal C++: the reserved forms are `_Uppercase`, anything containing `__`, and `_lowercase` **at global scope**. A parameter is never at global scope, so `_fileName` is safe. Never introduce a reserved form — no `_Impl`, no `__helper`, no file-scope `_cache` (use `g_cache` in an anonymous namespace).
+**R1 — The leading underscore on parameters is deliberate.** It is legal C. The standard reserves identifiers that begin with `_` and an uppercase letter or a second `_` everywhere, and identifiers that begin with `_` at all **at file scope**. A parameter has block or prototype scope and never file scope, so `_table` is safe. Never introduce a reserved form: no `_Impl`, no `__helper`, and no file-scope `_cache` (use `static … g_cache` instead).
 
-**R2 — A type name carries no prefix or affix, and that includes abstract ones.** An interface is `Transport`, not `ITransport`. A base class is not `BaseTransport` or `AbstractTransport`. PascalCase means the name and nothing else. This bans `CFoo`, `SFoo`, `EFoo`, `IFoo`, `FooBase`, `FooAbstract`, `FooImpl` and `_t` suffixes. Name the concept and let the concrete types say what they are:
+**R2 — A type name carries no affix.** The module word is not an affix. It is a word of the name, like the namespace it replaces, and it says *where* a type belongs, not *what kind* of thing it is. This bans `CFoo`, `SFoo`, `EFoo`, `IFoo`, `TFoo`, `FooBase`, `FooImpl`, `FooStruct` and `FooEnum`. It also bans the `_t` suffix, which POSIX reserves anyway. In C, an interface is a struct of function pointers. Name it for the concept and let the concrete implementations say what they are:
 
 ```
-Transport             ← the concept
-├── UdpTransport      ← a socket-backed one
-└── LoopbackTransport ← in-process, for tests
+NetTransport             ← the concept: a struct of function pointers
+├── NetUdpTransport      ← a socket-backed one
+└── NetLoopbackTransport ← in-process, for tests
 ```
 
-That tree is an illustration of the rule, not a description of anything. A base class for one derived class is ceremony: name the concept, and add the layer when a second thing needs it.
+That tree is an illustration of the rule, not a description of anything. An interface with one implementation is ceremony: call the function directly, and add the indirection when a second implementation needs it.
 
-clang-tidy can require an *absent* prefix but cannot see a *present* suffix, so the repository checker carries the other half (§6).
+clang-tidy can check the case of a name but cannot see an affix, so the repository checker carries that half (§6).
 
-**R3 — Compile-time constants are `UPPER_CASE`.** `constexpr`, `inline constexpr` and `static constexpr` members: `WIDTH_PIXELS`, `TICKS_PER_SECOND`, `CELL_PIXELS`. `sm_` is reserved for *mutable* statics, which are rare and must document their thread-safety.
+**R3 — Compile-time constants are `UPPER_CASE`.** That means C23 `constexpr` objects and file-scope `static const` objects: `CAP_TABLE_SLOT_COUNT`, `NET_MTU_BYTES`. Prefer `constexpr` to `#define`, because a constant with a type is checked and a macro is not (R10). Use a macro only when something that cannot see `constexpr` needs the value: the preprocessor's `#if`, or an assembly file. Constants that a `.S` file shares live in a header that both sides include, with the C-only parts behind `#ifndef __ASSEMBLER__`.
 
-**R4 — Acronyms capitalize as words**: `HlslSource`, `DxgiFactory`, `UdpTransport` — never `HLSLSource`. Identifiers from an external SDK keep that SDK's spelling (`ID3D12Device`, `DXGI_FORMAT`, `HRESULT`, `IDXGISwapChain4`) and are never renamed to fit.
+**R4 — Acronyms are capitalized as words**: `IpcEndpoint`, `WasmModule`, `CrdtCounter`, `X64`, `Uefi`. Never `IPCEndpoint`. Identifiers defined by a specification keep that specification's spelling and are never renamed to fit: UEFI (`EFI_SYSTEM_TABLE`, `EFI_STATUS`), Intel and Arm register and MSR names (`IA32_EFER`, `CR3`, `TTBR0_EL1`), Wasm opcode names, and WIT identifiers, which are kebab-case by the component model's grammar. Under R14 every one of those definitions is written here, from the specification, and keeping the specification's spelling is what lets it be checked against the document line by line.
 
-**R5 — Template parameters are PascalCase**: `T`, `Fn`, `BlockBytes`, `Ts...`.
+**R5 — A tag and its typedef are one name, and enumerators begin with their type's name.** Write `typedef struct CapSlot CapSlot;`, and use every struct, union and enum through its typedef. Any enum that crosses a boundary — the syscall ABI, the wire, the disk, a header shared with assembly — states its underlying type with C23's `enum CapRight : uint32_t`, so its size does not depend on what its enumerators happen to fit in.
 
-**R6 — Units belong in names; types do not.** `durationTicks`, `speedUnitsPerSecond`, `radiusMeters`, `volumePercent` are encouraged — a game measured in ticks, seconds, pixels and distances makes unit ambiguity a real defect class, and it is one the compiler cannot catch for you. Never encode the type: no `iCount`, `pEntity`, `strName`.
+**R6 — Units belong in names; types do not.** `sizeBytes`, `pageCount`, `deadlineNanoseconds`, `latencyMicroseconds`, `costMicrocents` and `energyMicrojoules` are encouraged. Bytes against pages, and nanoseconds against ticks, are the oldest kernel bug classes. The placement scheduler adds latency, cost and energy to that list, and the compiler catches none of them for you. Where a mix-up is a security defect rather than an arithmetic one — physical against virtual addresses, user pointers against kernel pointers — prefer a distinct type over a naming convention, and let the name still say which it is. Never encode the type itself: no `iCount`, `pSlot` or `szName`.
 
-**R7 — A file is named for its primary type**, PascalCase, `.h` / `.cpp` only. `.hpp`, `.cc` and `.inl` are not used; template implementations live in the header. Exceptions, because MSBuild and the Visual Studio wizards spell them this way: `pch.h`, `pch.cpp`, `framework.h`, `targetver.h`, `Resource.h`.
+**R7 — A file is named for its module or its primary type**, in PascalCase. The extensions are:
 
-**R8 — `m_` marks encapsulated state, not every field.** A `class` with invariants prefixes private members `m_`. A public aggregate — a `Desc` config struct, a wire record, a POD handed to the renderer — uses plain `camelCase` fields so brace initialization reads naturally.
+- `.c` and `.h` for C.
+- `.S` for assembly. Capital S, because it goes through the C preprocessor and so can share constants (R3).
+- `.ld` for linker scripts.
+- `.wit` for Wasm component interfaces. The file name is PascalCase even though the identifiers inside it are kebab-case (R4).
+- `.py` for scripts under `Build/` and `Tools/`.
 
-**R9 — One namespace per layer, and the engine does not know the game.** Reusable engine code gets its own namespace; game code gets another. The split is a rule rather than a filing preference: if an engine type has to know a game concept by name in order to do its job, it is in the wrong layer. Test suites use `namespace <Project>Tests`.
+`.s`, `.asm`, `.inc`, `.cpp` and `.hpp` are not used, and there are no exceptions.
 
-**R10 — No `using namespace` at file scope in a header.** It leaks into every translation unit that includes it, and the failure it causes appears somewhere else. In a `.cpp` it is allowed for the unit-test framework and nothing else; otherwise qualify the name or write a local alias.
+**R8 — Fields carry no prefix; encapsulation is an opaque type.** `m_` is gone. C has no access control, so a prefix on a field would mark nothing. Encapsulated state in C is an **opaque type**: it is declared in the header (`typedef struct CapTable CapTable;`), defined in the `.c` file, and reached only through functions. A struct defined in a header is a public aggregate with plain `camelCase` fields, and anyone may write to them. If that is wrong for a type, the struct definition is in the wrong file. `sm_` is gone as well, because there are no static members. Mutable static state is spelled `g_`, is rare, and documents which CPUs and threads may touch it and under what lock.
 
-**R11 — One spelling per family, and it is the SDK's.** `color`, `initialize`, `serialize`, `normalize`, `quantize`, `synchronize`, `behavior`, `neighbor`, `center`, `gray`, `canceled`. Neither spelling is wrong English; the defect is a tree where a reader has to know which half they are in and a grep for one finds half the uses. `D3D12_CLEAR_VALUE::Color` settles which half wins. Prose is not checked — a design document may spell `flavour` and `harbour`; an identifier spells `flavor` and `harbor`.
+**R9 — One module word per module, and the kernel does not know the services.** The kernel knows address spaces, threads, endpoints, capabilities, interrupts and memory, and nothing above them. If a kernel type has to know "object", "identity", "Wasm", "agent" or "workspace" by name to do its job, it is in the wrong layer. Services do not name each other's internals either: they talk over IPC through published interfaces (§2). A test suite uses the module word of the code it tests.
+
+**R10 — Macros are a last resort.** A function-like macro where a `static inline` function would do is a defect, and so is a constant macro where `constexpr` would do. The legitimate uses are:
+
+- preprocessor conditionals;
+- values shared with assembly;
+- capturing `__FILE__` and `__LINE__` for assertions.
+
+A macro that evaluates an argument more than once says so in its name, or does not exist. A header defines no object with external linkage, so that no header creates storage. `static inline` functions and `constexpr` objects in a header are fine.
+
+**R11 — One spelling per family, and it is the C standard's.** `color`, `initialize`, `serialize`, `normalize`, `synchronize`, `behavior`, `neighbor`, `center`, `gray`, `canceled`, `license`. Neither spelling is wrong English. The defect is a tree where readers have to know which half they are in and a grep for one spelling finds half the uses. The C standard's *undefined behavior* settles which half wins. Prose is not checked: a design document may spell `flavour` and `harbour`, but an identifier spells `flavor` and `harbor`.
 
 ### Worked example — this is the target style
 
-```cpp
-// Engine/SceneTarget.h
+The capability model itself is undesigned (`Design/Vision.md`, open topics), so this example illustrates the naming rules. It is not a design.
+
+```c
+// Kernel/CapTable.h
 #pragma once
 
-#include <cstdint>
+#include <stdint.h>
 
-namespace Engine
+// R3: constant → UPPER_CASE, module word first. R6: the unit is in the name.
+constexpr uint32_t CAP_TABLE_SLOT_COUNT = 4096;
+
+// R5: tag and typedef are one name; a boundary-crossing enum states its type.
+// Enumerators are PascalCase and begin with the type's name, unlike the constant above.
+typedef enum CapFault : uint32_t
 {
+  CapFaultNone,
+  CapFaultNoSuchSlot,
+  CapFaultRightsExceeded,
+  CapFaultRevoked
+} CapFault;
 
-// R3: constant → UPPER_CASE. R6: the unit is in the name.
-inline constexpr std::uint32_t SCREEN_WIDTH_PIXELS = 1920;
-inline constexpr std::uint32_t SCREEN_HEIGHT_PIXELS = 1080;
-
-// Enumerator → PascalCase, unlike the constants above.
-enum class TargetFault : std::uint8_t
+/// One entry in a capability table: which kernel object, and what the holder may do to it.
+/// R8: defined in the header, so it is a public aggregate with plain fields.
+typedef struct CapSlot
 {
-  DeviceRemoved,
-  BadFormat,
-  OutOfVideoMemory
-};
+  uint64_t objectId;
+  uint32_t rightsMask;
+  uint32_t badge;
+} CapSlot;
 
-/// The colour framebuffer the game draws into, and the depth buffer that goes with it.
-/// R2: no prefix on the type. R8: private state carries m_.
-class SceneTarget
-{
-public:
-  struct Desc                                            // R8: aggregate → plain fields
-  {
-    std::uint32_t widthPixels;                           // R6: unit in the name
-    std::uint32_t heightPixels;
-    DXGI_FORMAT colorFormat;                             // R4: SDK spelling kept as-is
-  };
+/// R8: opaque. The definition lives in CapTable.c, and this header is the only way in.
+typedef struct CapTable CapTable;
 
-  [[nodiscard]] static bool Create(ID3D12Device* _device,        // R1: _ on parameters
-                                   const Desc& _desc,
-                                   SceneTarget& _outTarget) noexcept;
+// R1: _ on parameters. R19: the authority being exercised arrives as an argument.
+[[nodiscard]] CapFault CapDerive(CapTable* _table, uint32_t _sourceSlot, uint32_t _rightsMask, uint32_t* _outSlot);
 
-  [[nodiscard]] std::uint32_t WidthPixels() const noexcept { return m_widthPixels; }
-
-private:
-  ID3D12Resource* m_depthTarget = nullptr;
-  std::uint32_t m_widthPixels = 0;
-  bool m_deviceRemoved = false;
-};
-
-} // namespace Engine
+[[nodiscard]] CapFault CapRevoke(CapTable* _table, uint32_t _slot);
 ```
 
 ### Enforcement
 
 | Rule | Enforced by |
 |---|---|
-| The naming table, R1, R3, R5, R8 | [`.clang-tidy`](.clang-tidy), gated in CI over the whole tree |
-| R2 affixes, R7 file names and project registration, R11 spellings, §2 flat directories, shader names and functional filters | `Build/CheckProjectFiles.py`, gated in CI |
-| R4, R6, R9, R10 | Review. Check your own diff against the table before handing it back. |
+| The naming table's casing and prefixes, R1, R3, R8 | [`.clang-tidy`](.clang-tidy), gated in CI over the whole tree |
+| R2 affixes and `_t`, R7 file names and extensions, R11 spellings, §2 directory shape and include spelling | `Build/CheckTree.py`, gated in CI |
+| Module words, R4, R5, R6, R9, R10 | Review. Check your own diff against the table before handing it back. |
 
-**Neither checker exists yet** (§6). `.clang-tidy` is configured and gates the moment there is a translation unit to run it over; `Build/CheckProjectFiles.py` has to be written, and until it is, the four rules in its row are review's problem and nothing else. A rule nobody can run is a rule that rots, so writing that checker is early work rather than housekeeping.
+**Neither checker exists yet** (§6). `.clang-tidy` is configured, and it gates the moment there is a compilation database to run it over. `Build/CheckTree.py` still has to be written, and until it is, the rules in its row are review's job and nobody else's. A rule nobody can run is a rule that rots, so writing that checker is early work rather than housekeeping.
 
 ---
 
 ## 2. Repository shape
 
-The concrete layout — the solution, the projects and the edges between them — is settled when the first project is created, and recorded here and in an ADR at that point. Until then, these are the standing constraints any layout has to satisfy.
+The concrete component list is settled when the first component is created, and recorded here and in an ADR at that point. Until then, these are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`.
 
-**Project directories are flat, with exactly two sanctioned subdirectories.** C++ source — headers and `.cpp` alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers exactly one level in, so **a header in a subdirectory is silently unchecked** — no findings, no warning, and nobody notices for months. The two exceptions are the shader pipeline:
+**There are three layers, and a freestanding library below them all.**
 
-- **`<Lib>/Shader/`** holds the HLSL, hand-written, named for the shader and its stage: `<Shader>VS.hlsl` for a vertex shader and `<Shader>PS.hlsl` for a pixel shader.
-- **`<Lib>/CompiledShader/`** holds what the compiler wrote: one header per `.hlsl`, `<Shader>VS.h` and `<Shader>PS.h`, each declaring a byte array `g_<Shader>VS` / `g_<Shader>PS`. It is **build output** — produced by an `FXCompile` item in the `.vcxproj` on every build, listed in `.gitignore`, skipped by every checker, and never edited or committed. The `.cpp` that binds the pipeline state includes it and nothing else does.
+- **The kernel** is the only privileged code. It provides capabilities, address spaces, threads, IPC, interrupt delivery and the mechanism for scheduling threads on CPUs (R12).
+- **Services** are user-space processes: the Wasm runtime, the object store and the identity broker, and also the drivers, the network stack and the **placement scheduler**, which decides whether work runs on the device, at the edge or in the cloud. The kernel's thread scheduler and the placement scheduler are different things. Neither is ever just "the scheduler", in a name or in prose.
+- **Apps** are signed Wasm components and nothing else. No app is native code.
+- **The library** below them holds freestanding routines that know no layer. It is linked into the kernel and into services alike.
 
-**Shaders are compiled into the executable.** The bytecode reaches the GPU from those generated byte arrays, and nothing else: no `.cso` beside the `.exe`, no shader loaded from disk at runtime, no `D3DCompile` and no `d3dcompiler_47.dll` dependency. A shader change is a rebuild.
+**The edges run one way, and a layer never reaches sideways.** Apps reach services through WIT interfaces, and services reach the kernel through system calls on capabilities. A service never links another service's code: services talk over IPC. User space never includes a kernel header. The system-call ABI is a separate, header-only component, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**The edges run one way, and a layer never reaches sideways.** Engine code is built on by game code and never the reverse (R9), and two libraries at the same level share what is below them rather than each other. An edge that only exists "for now" is an edge, and it is the one that will be impossible to remove later.
+**Components are top-level directories, flat, with one sanctioned subdirectory.** C source — headers and `.c` files alike — lives directly in its component's folder. **There is no `src/`, no `include/`**, and no other split of a component by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is architecture-specific code:
 
-**The project files are part of the source.** Adding, removing or moving a file means editing the owning `.vcxproj` **and** its `.filters`. A file that compiles locally but is missing from the project fails only in CI — or worse, links a stale object nobody notices.
+- **`<Component>/Arch/<Arch>/`** holds the C, assembly and linker scripts for one architecture: `Arch/X64/` today, and `Arch/Arm64/` when that port starts. Arch-neutral code never includes a header from inside an `Arch/` directory. It calls arch code through an arch-neutral header in the component folder, which every port implements. That is what keeps the arm64 port a port rather than a rewrite.
+- **`<Component>Tests/`** is a top-level directory per test suite, flat like the rest.
 
-**Filters are functional.** A `.filters` file groups a project by what the code *does* — `Rendering`, `Audio`, `Input`, `Shader` — never by what kind of file it is. The Visual Studio defaults `Source Files`, `Header Files` and `Resource Files` are deleted when a project is created and never come back, and a `.h` sits in the same filter as its `.cpp`.
+**Includes are spelled from the repository root.** Write `#include "Kernel/CapTable.h"`, even from inside `Kernel/`. The root is the only include directory a build passes for project headers. That makes every edge in the tree greppable: a `#include "Kernel/…"` in a service is a layering violation you can see in the diff.
 
-**There are no vendored SDKs and no package manager.** The build depends on the Windows SDK and the MSVC standard library, and on nothing else. See R14.
+**The driver finds the sources; there is no file list to keep in step.** `Build/Build.py` compiles every `.c` and `.S` file in a component and in that component's `Arch/` directory for the target architecture. A file that should not be built does not belong in the tree. What links into what — the kernel image, each service, each test suite — is one table in the driver. A component that is missing from `.clang-tidy`'s `HeaderFilterRegex` is a component whose headers are unchecked, and `Build/CheckTree.py` compares the two.
 
-**Build and IDE output is never committed** — `x64/`, `.vs/`, `*.user`, and anything a build step generates.
+**There is no vendored code, no package manager and no submodule.** See R14.
+
+**Build output is never committed.** Everything a build writes goes under `Out/`, including generated source such as bindings written from a `.wit` file, which lives in `Out/` and never beside the source it came from. `.vs/`, editor state and QEMU logs are not committed either.
+
+**`Design/`** holds `Vision.md`, the design documents that follow it, and `ADR/`.
 
 ---
 
 ## 3. Build and verify
 
-**x64 is the only platform.** No Win32/x86 configuration in any project or solution; do not add one, and do not write code that only works at 32 bits.
+**x86_64 is the first target, and aarch64 is planned.** The tree spells them `X64` and `Arm64` (R4). Only `X64` is built today. Code outside `Arch/X64/` does not assume x86. Everything assumes a 64-bit, little-endian machine — both targets are one — and asserts that with `static_assert` in exactly one place. Code outside `Arch/` does not assume a 4 KiB page, because arm64 can use 16 KiB or 64 KiB pages.
 
-**The compiler settings are the settings.** Toolset `v145` (Visual Studio 2026), `/std:c++latest`, `/permissive-`, `/W4` with **warnings as errors**, `/fp:precise`, `/arch:AVX2` (R16). There is no CMake. If a build error tempts you to change the toolset, lower the language standard, turn off `/permissive-` or silence a warning — **stop and report instead.**
+**The toolchain is LLVM 23.1.7, and only LLVM.** clang, ld.lld, llvm-objcopy, clang-format and clang-tidy all come from one release: the number in `LLVM_VERSION` in [`.github/workflows/build.yml`](.github/workflows/build.yml). On Windows, install `LLVM-23.1.7-win64.msi` from the LLVM GitHub release. On Linux, use `LLVM-23.1.7-Linux-X64.tar.xz` from the same release, which is what CI unpacks. There is no GCC, no MSVC, no Visual Studio project file, and no host C library in anything that boots. clang cross-compiles with `--target`, so one installation builds the kernel, the Wasm apps (`wasm32`) and the host tests. A newer LLVM on your machine is a different compiler: when it disagrees with CI, compare the version line first.
 
-**Debug and Release are aligned by rule, not by luck.** Every setting that is not *about* optimisation reads identically in both configurations: language standard, conformance, warning level, include directories, precompiled header, floating-point model, instruction set. The two differ in exactly four things — `Optimization`, `_DEBUG` vs `NDEBUG`, `FunctionLevelLinking`/`IntrinsicFunctions`, and the linker's folding and LTCG switches. (MSBuild spells those four through a few more properties — `UseDebugLibraries`, `RuntimeLibrary` as the debug or release CRT, `LinkIncremental`, `WholeProgramOptimization`, `EnableCOMDATFolding`, `OptimizeReferences` — and that list is the whole of what may differ.)
+**The compiler settings are the settings.** Every unit compiles with these, in every configuration:
 
-That alignment matters more than it looks, because **CI builds Debug only** (§6). Release is compiled by whoever ships, and a Release that quietly lost an include directory or sat on an older language standard would not be discovered until then. A static check of the two configurations is what stands in for the build nobody runs.
+- `-std=c23`
+- `-Wall -Wextra -Wpedantic -Wvla -Wwrite-strings -Werror`
+- `-ffp-contract=off` (R17)
 
-**Build through the solution, never a `.vcxproj` directly.** Output paths and cross-project include directories are anchored on `$(SolutionDir)`, and MSBuild defines `SolutionDir` only for a solution build. Building a project file directly resolves every one of those paths against the *project* folder instead of the repository root. **It does not fail — that is the problem.** Output lands in the wrong folder, so the next solution build links against whichever copy is staler, and every cross-project include path becomes a directory that does not exist. The breakage is latent: it bites the first time a file reaches across projects, which may be weeks after someone got into the habit. To build one project, use `/t:<ProjectName>` on the solution.
+Everything that boots also compiles `-ffreestanding -nostdlib` (R13). If a build error tempts you to lower the language standard, drop `-Werror` or silence a warning, **stop and report instead.**
 
-```powershell
-# Everything, from the repository root, naming the solution.
-msbuild <Solution>.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
+**Debug and Release differ in exactly two things:** `-O0` against `-O2`, and whether `NDEBUG` is defined. Both have debug information. The driver holds one flag list and a two-row table of what differs, and adding a third row is a decision (an ADR). **CI builds and tests both.** C compiles in seconds, and undefined behavior that only the optimizer exposes is the commonest Release-only kernel bug, so a Release nobody builds is not acceptable here.
 
-# One project, still through the solution.
-msbuild <Solution>.slnx /t:<ProjectName> /p:Configuration=Debug /p:Platform=x64 /m /nologo
-
-# Release, before you claim anything about it.
-msbuild <Solution>.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
-```
-
-**A project does not put its own directory on the include path.** `cl.exe` already searches the directory of the including file first for a quoted include, so `#include "FileSys.h"` from a `.cpp` in the same folder resolves without help. Only the directories of *other* projects are listed, as `$(SolutionDir)<Project>`.
-
-**Run the tests**, through `vstest.console.exe`, over every suite the build produced.
-
-**vstest reports "no tests found" as a pass.** An empty suite is therefore worse than no suite: it is a green check mark over a library nobody exercised. Every test project ships a placeholder `SuiteSmoke` for exactly this reason; delete it when the first real test lands, never before.
-
-**Run the checkers before you push.** They are seconds of Python and they are what CI runs:
+**Build through the driver, never by hand.** `Build/Build.py` uses only the Python 3 standard library and behaves identically on Windows and Linux. It writes everything to `Out/<Arch>/<Config>/`, and it writes `Out/compile_commands.json`, which clangd and clang-tidy read. A clang command typed by hand produces an object built with flags nobody reviewed, and the next link picks it up as readily as a real one.
 
 ```powershell
-python Build\CheckFormat.py           # clang-format, whole tree. --fix rewrites the offenders
-python Build\CheckProjectFiles.py     # build shape, project registration, R2/R7/R11
-python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE must be set)
+python Build/Build.py                        # everything: X64, Debug
+python Build/Build.py --config Release
+python Build/Build.py test                   # host tests, then boot tests in QEMU
+python Build/Build.py run                    # boot the image in QEMU, serial console on stdout
 ```
 
-**A green build says nothing about whether the game draws.** For anything touching rendering, input, audio or presentation, launch the executable and look at it.
+**The driver does not exist yet.** The commands above are the interface it must have when it is written, because CI calls it by those names.
 
-**Report what you actually did.** "Builds clean, not run" and "builds and runs" are different claims. Never imply the second when you only did the first, and say which configurations you built.
+**Run the tests.** There are two kinds:
+
+- **Host tests.** Code that touches no hardware — the library, crypto, encodings, CRDT merges, capability derivation — is written so that it also compiles for the host. `<Component>Tests/` runs it there under `-fsanitize=address,undefined`. This is why architecture code is isolated: everything outside `Arch/` should be testable on the host. Windows supports AddressSanitizer but only part of UBSan, and CI, which runs on Linux, gets both.
+- **Boot tests.** The driver boots a test image in QEMU, collects results over the serial port and exits through QEMU's `isa-debug-exit` device, all under a hard timeout. A hang is a failure, not a slow pass.
+
+**A runner that finds no tests reports failure.** An empty suite is worse than no suite: it is a green check mark over code nobody exercised. Every test suite ships a placeholder `SuiteSmoke` for exactly this reason; delete it when the first real test lands, and never before. The driver fails a suite that ran zero tests, and fails a boot test that produced no result line.
+
+**Run the checkers before you push.** They are seconds of Python, and they are what CI runs:
+
+```powershell
+python Build/CheckFormat.py           # clang-format, whole tree. --fix rewrites the offenders
+python Build/CheckTree.py             # tree shape, include spelling, R2/R7/R11
+python Build/RunClangTidy.py          # reads Out/compile_commands.json, so build first
+```
+
+**A green build says nothing about whether it boots.** For anything that touches boot, paging, interrupts, thread scheduling, IPC or a driver, boot it in QEMU and read the serial output. Real hardware is a different claim again: QEMU is not a CPU, so say which one you ran on.
+
+**Report what you actually did.** "Builds clean, not booted" and "builds and boots" are different claims. Never imply the second when you only did the first, and say which configurations you built.
+
+QEMU and its UEFI firmware are development tools. They are not pinned, and CI prints the versions it got.
 
 ---
 
 ## 4. Layout and formatting
 
-[`.clang-format`](.clang-format) is the authority for C++ layout: 2-space indent, 140 columns, Allman braces, pointer and reference bound left, includes never reordered. [`.editorconfig`](.editorconfig) covers everything clang-format does not — CRLF, UTF-8, final newline, trailing whitespace, and the non-C++ formats — and repeats the two numbers an editor needs before the first save.
+[`.clang-format`](.clang-format) is the authority for C layout: 2-space indent, 140 columns, Allman braces, pointer bound left, includes never reordered. [`.editorconfig`](.editorconfig) covers everything clang-format does not — line endings, UTF-8, final newline, trailing whitespace, and the non-C formats — and repeats the two numbers an editor needs before the first save.
 
-**This tree is formatted, and CI keeps it that way.** A whole-tree format check here is a no-op. Format what you write; if the check fires, run `--fix` and commit the result rather than arguing with it.
+**Line endings are LF, everywhere, on every machine.** [`.gitattributes`](.gitattributes) enforces it. CI runs on Linux, the toolchain does not care, and one answer per file is what keeps a whole-file diff from turning up inside a one-line change.
 
-- **Do not reformat what your task did not touch.** The check being green tree-wide means a drive-by reformat produces pure churn and buries your actual change.
-- **Include order is load-bearing and grouped by hand**, which is why `SortIncludes` is `Never`: `pch.h`, then `<windows.h>` before any D3D12/DXGI/XAudio2 header, then the rest of the SDK, then project headers, then the standard library. A formatter reordering these behind a change's back is a correctness risk, not a style preference.
-- **One header owns the Windows macro family, and nothing else defines any of it.** `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `NOMCX`, `NOSERVICE`, `NOHELP` are set in that one header, before `<windows.h>`, and the project files deliberately define none of them. Two owners of one macro is C4005, and `/WX` makes that fatal — `/D` spells a bare macro as `1` where a `#define` spells it as nothing, so the collision is guaranteed rather than possible. If you need `<windows.h>`, include that header; do not add the macros yourself.
-- Do not silence a diagnostic with `#pragma warning(disable: ...)` to make a build pass. Fix the cause, or report it.
+**This tree is formatted, and CI keeps it that way.** A whole-tree format check here is a no-op. Format what you write, and if the check fires, run `--fix` and commit the result rather than arguing with it.
+
+- **Do not reformat what your task did not touch.** Because the check is green tree-wide, a drive-by reformat is pure churn that buries your actual change.
+- **Include order is load-bearing and grouped by hand**, which is why `SortIncludes` is `Never`. A `.c` file includes its own header first, which proves that the header stands alone. Then come other project headers, then the compiler's freestanding headers. A header includes what it uses and nothing more. A formatter reordering these behind a change's back is a correctness risk, not a style preference.
+- **A macro has one owner.** It is either passed by the build driver on the command line or `#define`d in exactly one header, and never both. `-Wmacro-redefined` under `-Werror` makes the collision fatal. Configuration macros — `NDEBUG`, the target architecture — belong to the driver.
+- **Assembly is not formatted by clang-format.** Each architecture uses one assembler syntax, chosen with its first `.S` file and recorded as an ADR. Match the file you are editing.
+- Do not silence a diagnostic with `#pragma clang diagnostic ignored` or a `-Wno-` flag to make a build pass. Fix the cause, or report it.
 
 ---
 
 ## 5. Rules for this codebase
 
-**R12 — Graphics is Direct3D 12.** COM lifetimes are RAII from the first line — a raw `AddRef`/`Release` pair in new code is a defect, not a style. How the renderer is shaped — passes, render targets, resolution, scaling, window style, multisampling, text — is not settled here; it is a design and engineering decision taken when the renderer is built, and recorded as an ADR (§6).
+**R12 — The kernel is mechanism, not policy.** It provides address spaces, threads, IPC, capabilities, interrupt delivery and the mechanism for scheduling threads, and nothing else. Drivers, storage, networking, identity, the Wasm runtime and the placement scheduler run in user space as services. A feature that "would be simpler in the kernel" is a feature that would run with full privilege and no isolation. The answer is no by default, and moving anything into the kernel is an ADR with the reason measured. Every kernel object is reached through a capability, and the kernel keeps no global name table that user space can look anything up in (R19).
 
-**R14 — No third-party dependencies and no package manager.** The Windows SDK and the MSVC standard library, and nothing else. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
+**R13 — Everything that boots is freestanding C.** Compile with `-ffreestanding -nostdlib`, and include only the compiler's own freestanding headers — `<stddef.h>`, `<stdint.h>`, `<stdarg.h>`, `<limits.h>`, `<stdatomic.h>` and their kind — never a header from a C library. clang emits calls to `memcpy`, `memmove`, `memset` and `memcmp` even in freestanding mode, so the library provides those four under those names. They are the one exception to the naming table, and `.clang-tidy` names them. The kernel uses no floating-point or SIMD registers (`-mgeneral-regs-only`). On x86_64 it has no red zone (`-mno-red-zone`), because an interrupt would overwrite it. Other architecture flags, such as the code model and position independence, are decided with the boot design and recorded as an ADR. Host tests are the one place a C library is linked, and only into the test executable.
 
-**It binds what the executable is built from, not what a development tool needs.** Scripts under `Build/` and `Tools/` never ship and never link, so a baker that needs Pillow does not reopen this rule. **Third-party *content* is a different question and it is the owner's**: art, fonts and sound are allowed, and anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
+**R14 — No third-party code.** The C language and the LLVM toolchain, and nothing else. Everything that ends up in a boot image or a Wasm app is written here: the bootloader, the UEFI definitions, the routines a C library would otherwise provide, the Wasm runtime, the cryptography, the network stack and the drivers. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 
-For Direct3D that list means what the Windows SDK installs: `d3d12.h`, `dxgi1_6.h`, `DirectXMath.h`, `wrl/client.h` (`Microsoft::WRL::ComPtr` is the COM smart pointer R12 asks for) and the `fxc`/`dxc` compilers that `FXCompile` drives. It excludes what a D3D12 sample reaches for by reflex, because each is NuGet or GitHub content and not SDK content: the DirectX Agility SDK and its `d3dx12.h`, DirectX-Headers, DirectXTK12, DirectXTex, and the DirectX Shader Compiler as a redistributable. Resource barriers and heap descriptions are written by hand.
+**It binds what goes into an image, not what a development tool needs.** QEMU, its UEFI firmware, Python and LLVM itself never ship, so a script under `Build/` or `Tools/` that needs a Python package does not reopen this rule. Third-party *content* — fonts, icons, sounds — is a different question, and it is the owner's: anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
 
-**R15 — Memory is plain C++.** `new`/`delete` where it must be, RAII everywhere, standard containers by default. No pool, slab or free-list allocator without a decision recorded in `Design/ADR/`.
+**Write from the specification, not from someone else's implementation.** Reading other implementations to understand a specification is how anyone learns one. Code transcribed from another implementation is still that implementation's code, under its licence, whatever its variables are called now.
 
-**R16 — The floating-point model and instruction set are stated, not inherited.** Every project compiles `/fp:precise` and **`/arch:AVX2`**, stated explicitly in the project file rather than inherited from an MSVC default — a default is not a decision, and the symptom of losing one is two builds of the same code disagreeing about the same sum with no line to blame. Both settings are identical in Debug and Release.
+**R15 — Cryptography is written here, and held to a higher bar than the rest.** R14 includes cryptography, by the owner's choice. Nothing here makes hand-written cryptography safe, but these rules make it checkable:
 
-**What `/arch:AVX2` costs is named rather than waved at.** It sets an AVX2 floor — Intel Haswell (2013) and AMD Excavator (2015); an older CPU meets an illegal instruction, not a message. And it lets MSVC contract `a*b+c` into an FMA even under `/fp:precise`, which changes float results, and may contract differently at different optimisation levels. Float code that must produce bit-identical results across builds cannot rely on it.
+- **Algorithms are chosen by ADR**, from published and analyzed ones. There are no home-made constructions, and no home-made protocol where a published, analyzed one does the job.
+- **Constant time.** No branch, loop bound or memory index depends on a secret. MACs, hashes and tags are compared with a constant-time comparison and never with `memcmp`. Review checks for this specifically.
+- **Known answers first.** Before anything calls new cryptographic code, the host suite runs it against the specification's own published test vectors. It also runs negative tests: a tampered ciphertext, a wrong key and a truncated tag must all be rejected.
+- **Secrets are wiped** with a wipe the optimizer cannot remove — the library's equivalent of C23's `memset_explicit` — as soon as they are no longer needed.
+- **Randomness comes from the kernel's CSPRNG**, and never from a timestamp, a counter or an address.
+- **Cryptography is its own component**, small and depending on nothing but the library, so that it can be audited as one unit.
 
-**If the game needs a deterministic core** — a simulation that replays, lockstep networking, a result that must reproduce from a seed — that is a decision recorded as an ADR, and inside that core: no `float` where a fixed-point or integer quantity will do (hold a fraction as integer hundredths and say so in the name, R6), no iteration over an unordered container whose order reaches the outcome, no wall-clock time (a tick is the clock, and wall time maps to ticks at one seam), and randomness from a pinned PRNG with a recorded seed — never `std::random_device`, never a hash of an address.
+Code that only its author has reviewed is not yet trusted with a real secret.
 
-**R17 — A string you do not write is `const`.** `/permissive-` turns on `/Zc:strictStrings`: a literal is `const char[N]` and will not bind to `char*`. The fix is `const` on the signature, never a cast at the call site — a `const_cast` here is a lie about a literal that lives in a read-only section, and writing through it is a real crash rather than a theoretical one.
+**R16 — Memory is explicit.** The kernel has no general-purpose heap — no `kmalloc` — until an ADR says how kernel memory is accounted to whoever caused it to be used. Unaccounted kernel memory is a denial of service waiting for an agent with a budget. Kernel stacks are small and fixed, so there is no recursion in the kernel and no VLA anywhere (`-Wvla`). In services, every allocation has an owner and a bound. How services allocate, and any pool, slab or arena, is decided by ADR.
 
-**R18 and up are reserved.** A design document does not only say what to build; some of what it says constrains how the code is *shaped* — which state a decision routine may read, what an emitted event has to carry with it, where tuning values live. Those are conformance rules with a design source, and they are written here as R18 onward when there is a design to cite, without renumbering anything above. Until then, do not invent one and do not import one from another tree: a rule with no source behind it is a rule nobody can settle an argument with.
+**R17 — The floating-point model and instruction set are stated, not inherited.** Every unit compiles with `-ffp-contract=off`. clang's default for C contracts `a*b+c` into an FMA within a statement, which changes float results — and arm64 always has FMA while baseline x86_64 does not, so the same code would give two answers on the two targets. Do not use `-ffast-math` or any of its parts. User space targets the x86-64 baseline (`-march=x86-64`), stated explicitly, until an ADR raises it. CI boots on QEMU's default CPU model, so the floor cannot rise past that without someone noticing. The kernel has no floating point at all (R13).
+
+**R18 — A string you do not write is `const`.** In C a string literal has type `char[N]`, but writing to one is undefined behavior. `-Wwrite-strings` gives literals the type `const char[N]`, so the compiler catches what the language would not. The fix is `const` on the signature, never a cast at the call site. In our images literals live in read-only pages, so a write is a page fault — and in the kernel, a panic.
+
+### Rules with a design source
+
+`Design/Vision.md` constrains how the code is *shaped*, not only what it does. The rules below each cite the characteristic they come from. When a design document settles more, its rules are written here as R22 onward, without renumbering anything above. Do not invent a rule, and do not import one from another tree: a rule with no source behind it is a rule nobody can settle an argument with.
+
+**R19 — No ambient authority.** *(Vision: Identity.)* There is no UID, no "current user", no root, and no global namespace that grants access by name. A function that acts on something takes the capability for it as a parameter. It never finds its authority in a global, in thread-local state, or in a lookup by path or name. This applies to system calls (which take capability slots), to IPC requests (which carry the capability they exercise) and to every interface offered to apps. Checking a principal against a list is an ACL, which is the design this system replaces. Anything that can be delegated must be revocable: a capability with no revocation path is a defect.
+
+**R20 — The network is in the signature.** *(Vision: Failure.)* An operation that may leave the machine, or that waits on something that may, never looks like a local call. It takes a deadline, with the unit in its name (R6), and returns a status that tells the caller which *kind* of failure happened. A timeout, an unreachable peer, an answer from a principal not trusted for this question and a conflicting write are different events, and a caller handles them differently. No call that crosses a machine boundary blocks without a deadline. A value that came from another principal says so — in its type, or in a status beside it — until it has been verified. An API never launders a peer's answer into a local fact.
+
+**R21 — Replicated logic is deterministic, and its consistency is declared.** *(Vision: State.)* Every replicated object type declares how it reconciles: merge (a CRDT) or agreement (consensus). Nothing ever gets last-writer-wins by accident. Code that must give the same answer on every replica — merge functions, consensus state machines, canonical encodings, content hashing and anything that is signed — follows these rules:
+
+- No `float` where an integer will do. Hold a fraction as an integer count of a stated unit, and say so in the name (R6).
+- No iteration whose order depends on addresses, hashes or allocation.
+- No wall-clock time. Use logical clocks; wall time enters at one seam, as data.
+- No randomness except from the inputs.
+- Fixed-width integers and explicitly little-endian encoding.
+- Exactly one canonical encoding per type, so that the same object hashes the same everywhere. Never hash or sign a struct's memory: its padding bytes are not part of the value.
+- No undefined or implementation-defined behavior: no signed overflow, no out-of-range shifts, no uninitialized bytes.
+
+**R22 — A remote write is safe to retry, and a caller names the trust it needs.** *(Design: [Failure.md](Design/Failure.md).)* The failure kinds an operation can return are the fixed set in Failure.md: an interface may attach its own typed detail to one, and never adds a kind of its own. Every write that may leave the machine carries a unique request ID, and its receiver answers a repeated ID with the original result instead of acting twice — so *timed out* means "outcome unknown, retry is safe", never "it failed". An outside system that doesn't run NeuronOS keeps that promise only if it honors an idempotency key; an interface to one declares whether it does, and when it doesn't, a timed-out call is checked — never retried blindly. A call made on behalf of another passes on what is left of the caller's deadline, not a fresh one. A call that may run on untrusted compute states the minimum trust level it accepts, and a result below it is never returned.
+
+**R23 and up are reserved** for rules from design documents still to come.
 
 ---
 
@@ -242,28 +295,32 @@ For Direct3D that list means what the Windows SDK installs: `d3d12.h`, `dxgi1_6.
 
 **Stay in scope.** Do what the task asks. Adjacent code that offends you is not part of the task — note it in your report and move on. Unrequested "while I was in there" changes are the main way a young tree acquires regressions it cannot bisect.
 
-**Record decisions as ADRs.** An engineering decision — a file format, a wire protocol, a subsystem's shape, an exception to a rule here — goes in `Design/ADR/` as one file per decision, numbered in order from `ADR-001-<slug>.md`, stating the context, the decision and what it forecloses, in the same commit as the change that implements it. Figures in an ADR are measured, not estimated — if you quote one, say how you measured it. A decision nobody wrote down gets re-litigated every few months by whoever forgot it.
+**Record decisions as ADRs.** An engineering decision goes in `Design/ADR/` as one file per decision, numbered in order from `ADR-001-<slug>.md`. That covers a boot protocol, an on-disk or on-wire format, a system call, a subsystem's shape, the choice of a cryptographic algorithm, or an exception to a rule here. Each ADR states the context, the decision and what it forecloses, and lands in the same commit as the change that implements it. Figures in an ADR are measured, not estimated — if you quote one, say how you measured it. A decision nobody wrote down gets re-litigated every few months by whoever forgot it.
 
-**Write the checkers early.** `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on, and **none of them exists yet.** Until each one lands, the rules it would enforce are review's problem — which is exactly why they are early work rather than housekeeping.
+**Write the tooling early.** `Build/Build.py`, `Build/CheckFormat.py`, `Build/CheckTree.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on, and **none of them exists yet.** Until each one lands, the rules it would enforce are review's job — which is exactly why they are early work rather than housekeeping.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has two jobs: a Windows job that checks the build shape, builds **Debug|x64**, runs the test suites and then clang-tidy; and a Linux job that checks formatting on a pinned clang-format. **Every step that has something to run blocks; a step whose input does not exist yet is skipped, not faked.** Each gate is guarded on the file it needs — the checker script, the solution, the built test DLLs — so the workflow is honest about today's empty tree and starts gating the moment that file lands. The guards are the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) runs one Linux job on the pinned LLVM, with a leg each for **X64 Debug and X64 Release**. Each leg checks the tree shape, builds, and runs the host and boot tests. The Debug leg also checks formatting and runs clang-tidy, neither of which depends on the configuration.
 
-**CI does not build Release.** The Windows build is the slow half of the pipeline and a second configuration roughly doubles it for a tree where the two differ only in optimisation. What stands in for it is the static alignment check on the two configurations (§3) — and, before a release, an actual `Configuration=Release` build by whoever is shipping. If you change something that could plausibly break only under optimisation, build Release yourself and say so.
+**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** Each gate is guarded on the file it needs — the checker script, or the build driver — so the workflow is honest about today's empty tree and starts gating the moment that file lands. The guards are the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
-**Commits and PRs.** Branch off `main`; small, focused commits with an imperative subject describing the change, not the process. One change per PR. CI must be green. Never commit build output, `.vs/` or `.user` files.
+**Windows is a development host, not a CI host.** The driver and the checkers have to work there, and nothing in CI proves that they do. If they drift, add a Windows job rather than a workaround.
+
+**Commits and PRs.** Branch off `main`, and make small, focused commits whose imperative subject describes the change, not the process. One change per PR. CI must be green. Never commit build output, `Out/`, `.vs/` or editor state.
 
 ---
 
 ## 7. Before you hand work back
 
-- [ ] Naming conforms to §1 — `_` on parameters, `m_` on class state, `UPPER_CASE` constants, `PascalCase` enumerators, no `I`/`C`/`Base` affixes.
-- [ ] Only the lines the task required were changed; no reformatting, no drive-by fixes.
-- [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters` of every project involved.
-- [ ] No project's `ConformanceMode`, `LanguageStandard`, `WarningLevel` or `TreatWarningAsError` was changed, and no warning was silenced with a pragma.
-- [ ] Debug and Release still agree on everything §3 says they must.
-- [ ] No new third-party dependency (R14).
+- [ ] Naming conforms to §1: module word first, `_` on parameters, `g_` on statics, plain fields, `UPPER_CASE` constants, `PascalCase` enumerators that start with their type's name, and no `I`/`C`/`Base`/`_t` affixes.
+- [ ] Only the lines the task required were changed: no reformatting, no drive-by fixes.
+- [ ] Includes are spelled from the root, and nothing reaches across a layer (§2).
+- [ ] A new component was added to the driver's table **and** `.clang-tidy`'s `HeaderFilterRegex`, or the change adds none.
+- [ ] No compiler flag in §3 was changed or dropped, and no warning was silenced.
+- [ ] Debug and Release still differ in exactly two things.
+- [ ] No third-party code (R14). Cryptography meets R15, including the known-answer tests.
+- [ ] Anything that may cross the network takes a deadline and reports the kind of failure (R20); a remote write carries a request ID, and an untrusted-compute call names its minimum trust (R22). Replicated logic is deterministic (R21).
 - [ ] The checkers pass — or, for one not yet written, the report says which and why.
-- [ ] It builds Debug|x64, and every test suite runs and passes.
-- [ ] If it touches rendering, input, audio or presentation: it was **run**, not just built.
+- [ ] It builds X64 in both Debug and Release, and every test suite runs and passes.
+- [ ] If it touches boot, paging, interrupts, scheduling, IPC or a driver, it was **booted**, not just built.
 - [ ] `Design/ADR/` has a new file if the change *was* a decision.
 - [ ] Your report states plainly what you verified, what you assumed, and any rule here you had to bend.
