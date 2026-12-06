@@ -82,3 +82,62 @@ only** ([Identity](Identity.md#trust-and-threats)).
 
 **Also new:** the states *suspended* and *pending, can be cancelled until …*
 ([Failure](Failure.md#showing-it-to-you)).
+
+## 3. Center and edge
+
+**Run:** 2026-12-06, after three decisions by the owner: NeuronOS is a closed world over UDP only,
+with no outside systems; the off-site backup moves from cloud storage to a storage node; and objects
+can be run on central and edge nodes ([ActiveObjects.md](ActiveObjects.md)). It tests what neither
+earlier walkthrough touched: code that runs on machines you are not sitting at, and what a cut
+between them does.
+
+**Setup:** a laptop and a server as home devices, a phone, a central node on a rented machine, an
+edge node at a site, and two storage nodes elsewhere.
+
+**Scenario:**
+
+1. In a task, you create two active objects: a merge object for the site, and an object decided by
+   the central node.
+2. You place them: the merge object on the edge node and the central node, the other on the central
+   node.
+3. At the site, your phone calls the merge object on the edge node, which calls the central object.
+4. The site's link is cut. The phone keeps calling.
+5. The link returns.
+6. The edge node is stolen.
+7. Walkthrough 2, step 6, again: a fire and a stolen bag, recovering from a storage node.
+
+**Gaps found, and how they were closed.** The resolutions marked *(proposed)* in
+[ActiveObjects.md](ActiveObjects.md) are the drafter's and await the owner's agreement.
+
+| Gap | Step | Problem | Resolution | Where |
+|---|---|---|---|---|
+| O | 1 | "Service" already names an operating-system process in AGENTS.md §2, so a second meaning would make every sentence about one ambiguous. | The thing you run is an **active object**; a service stays what it was. | [ActiveObjects](ActiveObjects.md#what-an-active-object-is) |
+| P | 1 | Nothing said how many instances of an active object may run, or where. | **Activation follows the consistency mode**: any host for a merge object, the one fixed device for the other two. | [ActiveObjects](ActiveObjects.md#where-it-runs) |
+| Q | 2 | Placement ranked every machine of yours, so the ranking could hand a node the keys to anything. | A node is **cleared only for what is placed on it**, and a **hosting set**, decided by the task's deciding device, is the only way in. Placement ranks inside it. *(The hosting set is proposed.)* | [ActiveObjects](ActiveObjects.md#hosting) |
+| R | 2 | A central node holding everything would be a trusted off-site copy in a datacenter, which the storage-node decision had just ruled out. | **A central node is scoped like an edge node.** | [ActiveObjects](ActiveObjects.md#nodes) |
+| S | 3 | An active object calls other objects, but a token is bound to its holder's key, and an object hosted on two machines has no key that isn't copied. | **No key; the host signs**, presenting the object's capability and its own hosting decision. *(Proposed.)* | [ActiveObjects](ActiveObjects.md#authority) |
+| T | 4 | The edge object's call to the center fails, and nothing said where the unfinished work waits. | The **intent stays in the edge object's own state**, shown as pending on it, and is retried within the horizon. | [ActiveObjects](ActiveObjects.md#calls) |
+| U | 7 | Cloud storage is reachable only over HTTPS. | The off-site copy is a **storage node** speaking the NeuronOS protocol, with the checkpoint on a second one. It has a key of its own, which you keep with its address. | [Objects](Objects.md#off-site-backup), [Identity](Identity.md#recovery-from-total-loss) |
+
+**What held without change:** sibling instances for the merge object during the cut (step 4);
+*unreachable* for the central object, with effect *none* (step 4); merging and a single completion of
+the pending intent under its intent ID (step 5); suspending and removing the stolen node, a new key
+epoch for exactly the objects it could read, and its unseen changes held for review (step 6); a
+frozen object and a new one for anything a lost machine decided, which is the accepted cost of no
+failover (step 6); and the whole of recovery, with a storage node where the cloud provider was
+(step 7).
+
+**Found and left open**, as [questions for the owner](ActiveObjects.md#questions-for-the-owner):
+
+- Step 4: an edge node that is cut off can't acknowledge, so two-device additions rarely become
+  final once nodes are in the key-event log, and a stolen node can cancel pending changes.
+- Step 3: a busy activation has no outcome that says the effect was *none*.
+- Step 4: the freshness rule is met by syncing with any one other device, including one that has
+  been suspended and withholds the news.
+- Step 7: the backup sends the ciphertext of sensitive tasks off your devices, and AGENTS.md R23 as
+  written allows no byte out except through the egress check.
+
+**Walkthroughs 1 and 2 under the closed world.** In walkthrough 1, the hotel (step 3), the cloud AI
+model (step 3) and the edge machine (step 4) are mocks: NeuronOS machines labelled as an outside
+system or as untrusted compute. Every resolution there holds against the mocks. In walkthrough 2,
+"ordinary cloud storage" in gap L reads as a storage node, by gap U above.

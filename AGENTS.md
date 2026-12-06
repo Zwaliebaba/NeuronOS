@@ -298,7 +298,9 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **R23 — Data leaves only through the egress check.** *(Design: [Execution.md](Design/Execution.md#egress).)* No code path sends bytes derived from the owner's objects off the owner's devices — to untrusted compute, a cloud model, an outside system or a log shipped elsewhere — except through the identity broker's egress check, made at the moment of sending. Derived data carries the strictest sensitivity of what it was derived from, including summaries, prompts, logs and diagnostics. Placement is a plan, not the protection: a component that decides where to run never thereby decides what may leave.
 
-**R24 and up are reserved** for rules from design documents still to come.
+**R24 — Machines talk in the NeuronOS protocol over UDP, and in nothing else.** *(Vision: [scope of the first design](Design/Vision.md#scope-of-the-first-design).)* No image implements TCP, TLS or HTTP, and no code path sends to, or accepts from, anything that is not a machine running NeuronOS. An outside system, a cloud model and cloud storage are out of the first design: where a test or a scenario needs one, it is a mock that speaks the NeuronOS protocol. Reaching anything else is a design decision, not an implementation detail — it is never added as a convenience.
+
+**R25 and up are reserved** for rules from design documents still to come.
 
 ---
 
@@ -329,7 +331,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 - [ ] No compiler flag in §3 was changed or dropped, and no warning was silenced.
 - [ ] Debug and Release still differ in exactly two things.
 - [ ] No third-party code (R14). Cryptography meets R15, including the known-answer tests.
-- [ ] Anything that may cross the network takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23). Replicated logic is deterministic (R21).
+- [ ] Anything that may cross the network travels in the NeuronOS protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23). Replicated logic is deterministic (R21).
 - [ ] Every new parser of bytes from another machine or from storage has a fuzz target (§3).
 - [ ] The checkers pass — or, for one not yet written, the report says which and why.
 - [ ] It builds X64 in both Debug and Release, and every test suite runs and passes.

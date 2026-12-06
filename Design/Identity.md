@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
 walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)) and after the external architecture
-review ([Reviews.md](Reviews.md)). It covers the scope set in
+review ([Reviews.md](Reviews.md)); its wording on the off-site backup and on nodes follows
+walkthrough 3. It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
 own devices. Anything that only matters once other people are involved is listed under *Deferred*
 rather than designed here.
@@ -72,6 +73,9 @@ You (person)            identifier = hash of the inception event
   exported and can only be used while the device is unlocked. Under QEMU, a virtual TPM stands in;
   that tests the software path only, not physical custody. The person's log delegates to the
   device: "this key acts for me".
+- **A node** is a device that exists to host active objects, in a datacenter or at the edge. It is
+  headless, and it is given keys only for what is placed on it
+  ([ActiveObjects.md](ActiveObjects.md#nodes)).
 - **Agents and workloads** are principals that the person or a device delegates to, holding
   narrowed capabilities. Their keys may be short-lived.
 
@@ -201,9 +205,9 @@ get everything back, **provided the backup can be shown to be current**:
 
 1. **On a new device, a root key restores your identity.** The key-event log is fetched from the
    off-site backup ([Objects.md](Objects.md#off-site-backup)). Its signatures and hash links show
-   whether it was altered, but **not whether it is the latest**: a provider could serve an old,
+   whether it was altered, but **not whether it is the latest**: a storage node could serve an old,
    authentic copy. So the backup's signed manifest is compared with the **independent checkpoint**,
-   kept with a second provider.
+   kept on a second storage node.
 2. **If the backup is verified as current up to the checkpoint**, the root key adds the new device,
    removes every lost one, and unlocks your **recovery key**. Every object key is also wrapped for
    that recovery key ([Objects.md](Objects.md#encryption-and-keys)), so the new device can read every
@@ -216,7 +220,8 @@ get everything back, **provided the backup can be shown to be current**:
    key you have since removed, and acting on it automatically would bring them back.
 
 What you lose is whatever never reached the backup. You need to know, without any device, where
-your backup and your checkpoint are kept and how to reach them.
+your backup and your checkpoint are kept and how to reach them: the address and the key of each
+storage node.
 
 ### A disclosed recovery key
 
@@ -265,7 +270,10 @@ The first design defends against:
 - **Losing every device.** Two root security keys, an off-site backup with an independent
   checkpoint, and a recovery key bring back both your identity and your data
   ([Recovery from total loss](#recovery-from-total-loss)).
-- **Untrusted storage, for the off-site backup only.** The backup's cloud storage holds only
+- **A lost or stolen node.** A node holds keys only for what was placed on it, so it exposes that
+  work and nothing else ([ActiveObjects.md](ActiveObjects.md#nodes)). It is suspended and removed
+  like any other device.
+- **Untrusted storage, for the off-site backup only.** The backup's storage node holds only
   ciphertext, signed metadata and the locked recovery key. It can lose your backup, withhold it or
   serve an old copy, but it cannot read it, change it without that showing, or pass off an old copy
   as current while the checkpoint is reachable ([Objects.md](Objects.md#off-site-backup)).
@@ -279,8 +287,8 @@ The first design defends against:
 The first design does **not** defend against:
 
 - **Untrusted storage, other than the backup.** Every machine that holds your objects for use is
-  yours and trusted. There, encryption protects against a stolen device's disk and against
-  eavesdropping on the network, not against your own storage.
+  yours, and is trusted with what it holds. There, encryption protects against a stolen device's
+  disk and against eavesdropping on the network, not against your own storage.
 - **Malicious apps and agents.** They are **trusted for now**. Capabilities, isolation, budgets
   and the audit trail all exist, so their *structure* is in place, but budgets are tracked and
   reported rather than enforced, and isolation is not hardened against deliberate attacks such as

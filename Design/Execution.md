@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
 [walkthroughs](Walkthroughs.md) and after the external architecture review
-([Reviews.md](Reviews.md)). It covers the scope set in
+([Reviews.md](Reviews.md)); nodes, storage nodes and the closed world were added with walkthrough 3.
+It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 
@@ -51,6 +52,9 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 - **Every app must therefore tolerate a sibling instance** running on another device at the same
   time, writing the same objects. Because no state lives only in an instance, this is the same
   discipline that makes moving an instance possible, not a new one.
+- **An instance can be started by a call.** An object bound to a component is an *active object*:
+  calling it starts an instance on one of its hosts, and the instance stops when idle
+  ([ActiveObjects.md](ActiveObjects.md)).
 - **Siblings can't both cause the same outside effect** *(review)*. An effect outside your devices
   is dispatched only through the task's effects journal, on one deciding device, under one intent
   ID ([Workspace.md](Workspace.md#the-effects-journal)). A sibling that can't reach that device gets
@@ -66,7 +70,12 @@ another.
 | Machine | Trusted | Holds data | Example |
 |---|---|---|---|
 | **Your devices** | Yes | Home: everything. Cache: recent and pinned objects. | laptop, phone, server |
-| **Untrusted compute** | No | Only what passed the egress check for its work | an edge node, a cloud VM |
+| **Your nodes** | With what is placed on them | Only the active objects placed on them and what those own | a central machine in a datacenter, an edge machine at a site |
+| **Untrusted compute** | No | Only what passed the egress check for its work | somebody else's edge node or cloud machine |
+| **A storage node** | No | Ciphertext only | the off-site backup |
+
+**Every machine in this table runs NeuronOS** and is reached in its protocol over UDP. Nothing else
+is reachable in the first design ([Vision.md](Vision.md#scope-of-the-first-design)).
 
 Untrusted compute sees everything it is given, so [egress](#egress) decides what it may be given at
 all. What it is given is content, never an object's key ([Objects.md](Objects.md#encryption-and-keys)).
@@ -86,6 +95,8 @@ A placement is made in two steps:
      ([Workspace.md](Workspace.md#sensitivity)).
    - If the task restricts where its data may go, the machine's region must be allowed.
    - The machine can reach the objects the instance needs.
+   - The machine is cleared for those objects: a node only for what was placed on it
+     ([ActiveObjects.md](ActiveObjects.md#nodes)).
    - The machine has any hardware the component requires, such as a GPU.
    - The capabilities the instance needs are valid there.
 2. **The remaining candidates are ranked** by latency, cost and energy, with weights you set. Weights
@@ -107,6 +118,11 @@ it is sent** *(review)*. That covers content sent to untrusted compute, prompts 
 model, data sent to an outside system, and anything derived from your objects — summaries, results,
 logs and diagnostics. The identity broker makes the check, and no other path out exists
 (AGENTS.md R23).
+
+In the first design a cloud model and an outside system are **mocks**: NeuronOS machines labelled as
+untrusted compute or as an outside system, because nothing else is reachable
+([ActiveObjects.md](ActiveObjects.md#a-closed-world)). The check is the same for a mock as it would
+be for the real thing.
 
 - **Each object belongs to exactly one task, and has that task's sensitivity** *(review)*. Another
   task may refer to it, but can't change how sensitive it is. That gives every object one

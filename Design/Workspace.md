@@ -165,7 +165,9 @@ journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outc
 ### Agents built on AI models
 
 An agent built on an AI model hosted in the cloud is calling **untrusted compute**. The rules above
-already cover it:
+already cover it. In the first design no cloud model is reachable, because one is only offered over
+HTTPS ([Vision.md](Vision.md#scope-of-the-first-design)); a model is either on your own devices or
+a mock on a machine labelled untrusted, and the rules are exercised against the mock:
 
 - **Sensitive data never reaches a cloud model.** An agent can only work with a sensitive task's
   data using a model running on your own devices.

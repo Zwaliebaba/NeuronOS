@@ -77,6 +77,12 @@ two sibling instances may start the same booking under two different IDs. So ret
 
 ### Outside systems
 
+**No outside system is reachable in the first design.** NeuronOS speaks only its own protocol over
+UDP ([Vision.md](Vision.md#scope-of-the-first-design)), and the systems below speak HTTPS. The rules
+in this section are kept, and are exercised against **mocks**: NeuronOS machines labelled as outside
+systems, which behave as the authority over their own effects. Reaching a real one is not part of
+this design.
+
 A hotel, a bank or an airline doesn't run NeuronOS. It is the authority over its own effects, and it
 keeps our guarantees only as far as it promises to. Each interface to an outside system therefore
 declares *(review)*:
