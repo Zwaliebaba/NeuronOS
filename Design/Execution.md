@@ -1,9 +1,8 @@
 # Execution and placement
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review
-([Reviews.md](Reviews.md)); nodes, storage nodes and the closed world were added with walkthrough 3.
-It covers the scope set in
+[walkthroughs](Walkthroughs.md) and after the external architecture review; nodes, storage
+nodes and the closed world were added with walkthrough 3. It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 

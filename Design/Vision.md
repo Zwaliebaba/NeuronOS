@@ -4,7 +4,7 @@ The owner's statement of what NeuronOS is. It states the target; it does not yet
 it is built. Each open topic at the end becomes a design document, or an ADR under `ADR/`, when it
 is taken up. [`AGENTS.md`](../AGENTS.md) cites this file as the source of its design-derived rules
 (R19 onward); a change here that changes one of those rules changes AGENTS.md in the same commit. Entries
-marked *(review)* were adopted from the external architecture review ([Reviews.md](Reviews.md)).
+marked *(review)* were adopted from the external architecture review.
 
 ## The thesis
 
@@ -94,8 +94,7 @@ A small **capability microkernel in C**, with a **Wasm runtime**, an **object st
   *(proposed)* and its questions for the owner are not settled.
 
 They are checked against each other by scenario walkthroughs in
-[Walkthroughs.md](Walkthroughs.md), and were revised after an external architecture review, whose
-findings and their disposition are in [Reviews.md](Reviews.md).
+[Walkthroughs.md](Walkthroughs.md), and were revised after an external architecture review.
 
 ## Open topics
 
@@ -105,7 +104,7 @@ settle, and gets written down before code depends on it.
 **The next design step** *(review)* is a small formal state-machine specification of the rules that
 decide authority and commitment: identity events and their finality, key epochs, the status of a
 write, and retries under intents. Each is checked against every ordering of partitions, crashes,
-clock skew and late cancellations, including the counterexamples in [Reviews.md](Reviews.md).
+clock skew and late cancellations.
 
 - **Boot and platform** — how the kernel is loaded, the memory map it is handed, and what runs
   first. The review asks for *(review)*: a boot manifest, and the initial graph of capabilities — which

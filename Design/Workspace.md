@@ -1,8 +1,8 @@
 # The workspace and agents
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review
-([Reviews.md](Reviews.md)). It covers the scope set in
+[walkthroughs](Walkthroughs.md) and after the external architecture review. It covers the
+scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on all four designs before it:
 [Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md) and
 [Failure.md](Failure.md).

@@ -2,8 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
 walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)), after the external architecture
-review ([Reviews.md](Reviews.md)), and again when the off-site backup moved from cloud storage to a
-storage node ([Walkthroughs.md](Walkthroughs.md), walkthrough 3). It covers the scope set in
+review, and again when the off-site backup moved from cloud storage to a storage node
+([Walkthroughs.md](Walkthroughs.md), walkthrough 3). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
 [Identity.md](Identity.md) for principals, keys and capabilities.

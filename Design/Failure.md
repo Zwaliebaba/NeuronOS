@@ -1,8 +1,8 @@
 # The failure model
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review
-([Reviews.md](Reviews.md)). It gathers into one model the failure vocabulary that
+[walkthroughs](Walkthroughs.md) and after the external architecture review. It gathers into
+one model the failure vocabulary that
 [Identity.md](Identity.md), [Objects.md](Objects.md) and [Execution.md](Execution.md) each
 introduced. AGENTS.md R20 and R22 are the coding rules that come from it.
 

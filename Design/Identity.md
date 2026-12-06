@@ -2,8 +2,8 @@
 
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
 walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)) and after the external architecture
-review ([Reviews.md](Reviews.md)); its wording on the off-site backup and on nodes follows
-walkthrough 3. It covers the scope set in
+review; its wording on the off-site backup and on nodes follows walkthrough 3. It covers the scope
+set in
 [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
 own devices. Anything that only matters once other people are involved is listed under *Deferred*
 rather than designed here.
