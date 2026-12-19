@@ -28,7 +28,8 @@ calendar. A task is an object in the workspace, and it holds:
 - its **history**, which is the task object's own version history.
 
 **Apps are tools used inside tasks.** You start a tool from within a task, and it is handed
-capabilities for that task's objects. The app launcher is not the main way in.
+capabilities for that task's objects and for no other task's: a reference to another task's object
+opens in that task ([Execution.md](Execution.md#egress)). The app launcher is not the main way in.
 
 **An unfinished task is on every home and cache device**: its objects and the app components it
 uses are pinned on each, and it shows *ready offline* once that has been verified
@@ -57,10 +58,14 @@ ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
 - **Changes to a task's sensitivity are decided by the task's deciding device**, in order
   with the decisions about what may leave. Marking a task sensitive while that device can't be
   reached is shown as *not committed*: it protects nothing until it gets there, and you can see
-  that.
+  that. Marking a task sensitive only takes authority away, so it is never held for review
+  ([Identity.md](Identity.md#held-for-review)).
+- **Marking a task not sensitive releases everything it has ever held, and says so.** Its history
+  is its objects' history, and nothing in an old version is still protected once the task is not.
 - **Enforcement is at egress.** The check happens where data leaves, at the moment it leaves
   ([Execution.md](Execution.md#egress)), not only when work is placed. It goes by the instance: an
-  instance that was handed anything sensitive can send nothing off your devices.
+  instance holds one task's objects, and an instance of a sensitive task can send nothing off your
+  devices.
 - **A sensitive task is never hosted on a rented node.** Whoever runs a rented machine can read what
   is on it, and *sensitive* means nobody else can
   ([ActiveObjects.md](ActiveObjects.md#hosting)). To run something on a rented node you mark its
@@ -122,7 +127,8 @@ thing that sends an effect out. For each effect, the journal records, under one 
 2. **The decision**: the approval that covers it, checked at that moment.
 3. **The reservation**: what it will spend from the budget.
 4. **The dispatch**: when it was sent.
-5. **The outcome**: done, not confirmed, timed out, or the provider's receipt.
+5. **The outcome**: done, not confirmed, timed out or needs checking, with the provider's receipt
+   where there is one.
 
 Because the journal is in one place, in order:
 
@@ -136,7 +142,7 @@ Because the journal is in one place, in order:
 
 ### Audit trail
 
-**NeuronOS writes the audit trail, not the agent.** The identity broker and the runtime see every
+**NeuronCore writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
 The trail is complete for everything that passes those points, even when an agent is buggy, and
 costs nothing extra, because the broker sees those uses anyway.
@@ -145,7 +151,7 @@ costs nothing extra, because the broker sees those uses anyway.
   trail you read is all of those logs together, plus the effects journals.
 - **Gaps are shown, not hidden.** If a device's log never synced before the device was
   lost, the trail says that part is unavailable. An outside effect whose provider never confirmed it
-  is shown as unconfirmed.
+  is shown as *not confirmed*.
 - **The audit trail is as sensitive as the task** it describes.
 
 ### Approval

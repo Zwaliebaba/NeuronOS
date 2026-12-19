@@ -10,13 +10,13 @@ above them. They are written down so that they can be challenged.
 
 ## Why
 
-NeuronOS is not only a place where your data lives. It also has to *deliver* something: code that
+NeuronCore is not only a place where your data lives. It also has to *deliver* something: code that
 runs where it is needed, on a well-connected machine in a datacenter and on small machines near
 where things happen, working together.
 
 The usual shape for that is the microservice: a long-running process with a network address, found
 through a directory, protected by a mesh that adds identity, authorization, retries and timeouts.
-NeuronOS does not import that shape, because each of those additions is already a primitive here:
+NeuronCore does not import that shape, because each of those additions is already a primitive here:
 principals, capabilities, intents and deadlines. What is missing is only a way to **run an object**.
 
 ## What an active object is
@@ -40,10 +40,9 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
 - **It belongs to exactly one task**, as every object does, and has that task's sensitivity
   ([Workspace.md](Workspace.md#sensitivity)).
 
-**An active object is not a *service*.** In [AGENTS.md §2](../AGENTS.md#2-repository-shape) a service
-is a process of NeuronOS itself: the runtime, the object store, the identity broker. An
-active object is something those services run. The two words are kept apart, in prose and in
-names.
+**An active object is not a *service*.** A service is a process of NeuronCore itself, and
+[Platform.md](Platform.md#what-neuroncore-is-on-a-machine) lists them. An active object is something
+those services run. The two words are kept apart, in prose and in names.
 
 ## Where it runs
 
@@ -63,8 +62,10 @@ writer.
   machine, because that device is fixed
   ([Objects.md](Objects.md#the-deciding-device-is-fixed)). If the machine is lost, the object stays
   readable and frozen until you remove the machine with a root key. The removal names an heir, and
-  the same object carries on there: callers' capabilities and intents still pending against it stay
-  valid. A merge object loses only what its lost host had not yet synced.
+  the same object carries on there from the heir's start: callers' capabilities stay valid, and an
+  intent that was sent to the lost machine and not answered is answered from its record or as
+  *needs checking*, never run as new ([Objects.md](Objects.md#the-deciding-device-is-fixed)). A
+  merge object loses only what its lost host had not yet synced.
 - **An activation handles one call at a time, in the order they arrive.** A component then never
   has to reason about two calls interleaving inside one activation, and a re-run with the recorded
   inputs gives the same result ([Execution.md](Execution.md#checking-results-by-re-running)). A call
@@ -86,10 +87,10 @@ A **node** is a machine of yours that exists to host active objects.
 *Node* on its own always means one of these. A *storage node* is a different thing: it is not yours
 and holds only ciphertext ([Objects.md](Objects.md#off-site-backup)).
 
-A node is one of your devices ([Identity.md](Identity.md#principals)): it has its own hardware-backed
-key and is delegated to in your key-event log. It is headless: it is paired with a code
-([Identity.md](Identity.md#pairing-a-headless-device)), it is added and removed with a root key like
-every device, and it never suspends another device
+A node is one of your devices ([Identity.md](Identity.md#principals)): it has its own
+hardware-backed key and is delegated to in your key-event log. It is headless: it is paired with a
+code ([Identity.md](Identity.md#pairing-a-headless-device)), it is added and removed with a root key
+like every device, and it never suspends another device
 ([Identity.md](Identity.md#device-lifecycle)). The event that adds it records whether it stands
 **on your premises or is rented**. Nobody is there to unlock a node, so it unlocks itself when it
 starts; a stolen node works for whoever holds it until you suspend it.
@@ -158,44 +159,71 @@ that is its one device. For a merge object it is a list.
 ## Calls
 
 **A call to an active object is treated as a call between machines, even when its host turns out to
-be the machine you are on.** It takes a deadline and ends in one of the fixed outcomes
-(AGENTS.md R20). The ones a caller meets:
+be the machine you are on.** It takes a deadline (AGENTS.md R20) and ends in one of the fixed
+outcomes (AGENTS.md R22). The ones a caller meets:
 
 | Outcome | Effect | When |
 |---|---|---|
-| **Done** | done | The activation answered. For a merge object, its changes may still be *not yet synced* to the other hosts, and the object shows that. |
+| **Done** | done | The activation answered. For a merge object, its changes may still be *not yet synced* to the other hosts, and the object shows that. Where the activation kept an intent, the result says that work is owed. |
 | **Unreachable** | none | No host in the hosting set could be contacted. For a one-place object there is only one to try. |
-| **Timed out** | unknown | The deadline passed with no answer. A retry under the same intent, **at the same host**, is safe within the object's retention. |
+| **Timed out** | unknown | The deadline passed with no answer. A retry under the same intent, **at the same host**, is safe before the intent's end. |
 | **Busy** | none | The host has too many calls waiting for this object and did not start this one. Trying again later is safe. |
 | **Rejected** | none | The caller's capability is invalid, or the machine reached is not a host. |
 | **Conflict** | none | The activation's write to an object decided by one device lost to a write put in order before it. |
-| **Not committed** | none | The activation needed an object decided by a device it could not reach. |
+| **Not committed** | none | The activation needed an object decided by a device it could not reach, and gave up. |
 
 - **A write is an intent** (AGENTS.md R22). The activation commits its change to the object and its
   record of the intent in one durable step. Both are part of the object, so a host that restarts
   still recognizes the intent, and so does a sibling once it has synced.
 - **A timed-out call is retried at the host it was sent to.** Until the hosts have synced, another
-  host doesn't know the intent and would run it again. The caller tries a different host only after
-  *unreachable*, which promises that nothing was sent
+  host doesn't know the intent and would run it again. The caller tries a different host only if
+  every attempt so far ended *unreachable*, which promises that nothing was sent
   ([Failure.md](Failure.md#intents-and-safe-retries)).
 - **A call made while serving another passes on what is left of the deadline, and its intent is
   derived from the one being served.** If the same call is ever served twice, it asks the next
   object for the same thing under the same ID, and that object answers it once.
-- **Work that could not be finished is shown, not queued out of sight.** An edge object whose call to
-  the center failed keeps that intent in its own state, where you see it as pending on the object
+- **The runtime records where an activation started before its first outbound call.** In one
+  durable step it writes, into the object, the intent being served and the version of the object
+  the activation started from. If the same call is served again, the activation starts from that
+  version and so asks for the same things under the same IDs. A call that differs from what the
+  record holds stops the instance, and the object shows *pending*: sent on, it would carry other
+  contents under an ID already used, and be rejected for ever. This costs one durable write per
+  activation that calls out, and it asks of a component that it is deterministic between calls.
+- **An activation that can't finish its work gives up or keeps the intent, and its answer says
+  which.** If it gives up, it answers with the outcome it met and leaves nothing behind. If it
+  keeps the intent, the answer is **done**: the object has taken the work on, and the result says
+  that the work is owed and not finished. It never answers *unreachable* or *not committed* for
+  work it has kept. Those promise that nothing happened, and a caller would be right to start
+  again under a new intent.
+- **A kept intent is written by the runtime, not by the component.** The runtime writes the full
+  request into the object as *pending*, in the same durable step as the activation's other
+  changes, and later sends that record again word for word, without starting an instance. Work
+  that could not be finished is therefore shown on the object, not queued out of sight
   ([Failure.md](Failure.md#showing-it-to-you)).
-- **Pending work resumes when the way is open again.** When the machine an intent was waiting for
-  can be reached once more, the host activates the object again and the intent is retried, within
-  the horizon. This is the one case in which an active object runs without being called.
+- **A kept intent is cut loose from the call that made it.** Its ID is still derived from that
+  call's intent, so it is the same request whenever it is sent, and the caller it records is the
+  object; the machine that signed is recorded with each attempt. It no longer inherits a deadline,
+  because its caller has been answered and nobody is waiting: each attempt takes a deadline that
+  the object states when it keeps the intent. While every attempt has ended *unreachable*, nothing
+  was sent and the intent waits for as long as the object is hosted. Its end
+  ([Failure.md](Failure.md#intents-and-safe-retries)) is set at the first attempt that is sent.
+- **One host owns a kept intent: the one that kept it.** The record names that host. The other
+  hosts of a merge object see the intent as *pending* when they sync, and do not send it. If that
+  host is removed, the heir named in the removal sends it.
+- **Pending work resumes when the way is open again.** When the machine a kept intent was waiting
+  for can be reached once more, the owning host renews its hosting decision if that has run out,
+  and sends the intent. The outcome is written into the object in one durable step and handed to
+  the object as a call to the export its interface declares for it. This is the one case in which
+  an active object runs without being called.
 
 ## A closed world
 
-Every caller and every host is a machine running NeuronOS, reached in its own protocol over UDP
+Every caller and every host is a machine running NeuronCore, reached in its own protocol over UDP
 ([Vision.md](Vision.md#scope-of-the-first-design)). Nothing else can call an active object, and an
 active object can call nothing else.
 
 A hotel, a bank or a cloud AI model is therefore **not reachable in the first design**. Where a
-scenario needs one, it is a **mock**: a NeuronOS machine labelled as an outside system or as
+scenario needs one, it is a **mock**: a NeuronCore machine labelled as an outside system or as
 untrusted compute, behaving as that party would. The rules for outside systems and untrusted compute
 are unchanged and are exercised against the mocks
 ([Failure.md](Failure.md#outside-systems)).
@@ -204,18 +232,38 @@ are unchanged and are exercised against the mocks
 
 Active objects are part of the first prototype
 ([Vision.md](Vision.md#scope-of-the-first-design)). Two machines are enough: one stands in as the
-center and one as the edge. In the prototype's first stage they are two processes on a development
-machine, talking over UDP on a link that can be cut; in its second stage they are a Linux machine
-and a Windows machine ([Platform.md](Platform.md#the-prototype)). The four steps are the same in
-both.
+center and one as the edge. In the prototype's first stage they are two installations on a
+development machine, each a set of processes, talking over UDP on a link that can be cut; in its
+second stage they are a Linux machine and a Windows machine
+([Platform.md](Platform.md#the-prototype)). The four steps are the same in both.
 
 1. A merge active object is hosted on both, and an object decided by the central machine on that
    one.
 2. The network between them is cut.
-3. The edge machine keeps answering calls to the merge object, shown as *not yet synced*. Its call to
-   the central object ends as *unreachable*, and the intent stays pending on the edge object.
-4. The network returns. The merge object reconciles. The edge host activates its object again, and
-   the pending intent completes once.
+3. The edge machine keeps answering calls to the merge object, shown as *not yet synced*. The
+   activation's call to the central object ends as *unreachable*, and the intent stays pending on
+   the edge object. The call to the edge object itself ends as *done*, with a result that says the
+   work is owed.
+4. The network returns. The merge object reconciles. The edge host, which owns the pending intent,
+   sends it, and it completes once.
+
+### What the first stage is made of
+
+The four steps need a starting state, and the first stage does not build everything the designs
+describe. Each row says which.
+
+| In full | As a stub, and the stub | Not in the first stage |
+|---|---|---|
+| Signed changes on their signer's chain, citing a log position, and admission from the log. Tokens bound to their holder. Hosting decisions with an expiry. Intents, derived intents, kept intents and stored answers. Deadlines and the fixed outcomes. One merge type, the counter. An object decided by one device. Sync of heads and fetching by hash. Durability. The compiler, the verifier and the interpreter. Confinement. Versioned canonical encodings. | **The key-event log:** made once by a fixture tool — an inception, the central machine added as a home device and the edge machine as a node on your premises — and judged by the real rules; no event is made while it runs. **Keys:** software device keys, and one working-key certificate each. **The task:** one fixture task object that names the central machine as its deciding device; nothing else of [Workspace.md](Workspace.md) exists. **Encryption:** every manifest names its key epoch and writer, there is one epoch per object, and the cipher is a null scheme that says so in its encoding version and that a build with a real cipher refuses. **The session:** a round trip before a request, replies, resending within the deadline, and splitting a large message; fixed addresses, no encryption. **Placement:** this machine if it is a host, otherwise the first reachable host in the hosting set's order. **The caller:** the fixture starts a caller instance on the edge, holding an invoke capability for the merge object; the console reports each outcome and each change in an object's state. **The egress check:** nothing is sent to a machine that is not in the key-event log. | Suspension, removal, cuts, heirs, held work, forks and a contested identity, which the harness for the rules runs ([Identity.md](Identity.md#concurrent-identity-events)). Pairing. Recovery, the backup, storage nodes and the recovery key. New key epochs and wrapped keys. Chunking by content. The cache role and pinning. Petname maps, the workspace, views, agents, approvals, the effects journal, budgets and the audit trail. Untrusted compute, evidence and re-running. The description of your machines. Relays. Single-writer objects. Register, set, map and sequence. Protocol states beyond *unknown after timed out*. Fused links. Windows and arm64. |
+
+- **A stub says that it is one**: in an encoding version, or in a line on the console when the
+  installation starts.
+- **The null cipher bends "fixture keys"**, which Vision.md asks for: the first stage shows nothing
+  about confidentiality. Two installations on one machine could not have shown it either.
+- **The console stays output only.** Nothing is typed into an installation, so the platform
+  contract gains no row that only the prototype needs.
+- **The edge is a node on your premises**, as an edge machine would be. It unlocks itself, so
+  nobody has to sit at it, and it is hosted on by a hosting decision like any node.
 
 ## Deferred
 
@@ -238,4 +286,4 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The interface as a header.** How an active object's exports are written, how a caller's handle
   to one looks, and which protocol states that handle has
   ([Components.md](Components.md#handles-and-protocol-state)).
-- **Reaching anything that is not NeuronOS.** Not part of this design.
+- **Reaching anything that is not NeuronCore.** Not part of this design.
