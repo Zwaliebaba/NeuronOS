@@ -891,9 +891,49 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { };");
   }
 
-  TEST_METHOD(BitFieldIsNotSupportedYet)
+  TEST_METHOD(BitFieldsAreLaidOutAsTheSystemVAbiSays)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a : 3; };");
+    // A bit-field takes the next free bits unless they would cross its type's unit; `: 0` ends the unit.
+    const auto parsed = ParseText("struct A { char a; int b : 4; int c : 30; } a;\n"
+                                  "struct B { unsigned x : 3, : 0, y : 2; } b;\n"
+                                  "union U { int i : 3; char c; } u;");
+    Assert::IsFalse(parsed->error.has_value());
+    const TypeTable& types = parsed->program.types;
+    const TypeId recordA = Find(*parsed, "a")->type;
+    Assert::AreEqual<std::uint64_t>(8, types.SizeOf(recordA));
+    Assert::AreEqual<std::uint64_t>(4, types.AlignOf(recordA));
+    const std::vector<Member>& membersA = types.RecordOf(recordA).members;
+    Assert::AreEqual<std::uint64_t>(0, membersA[1].offsetBytes);
+    Assert::AreEqual<std::uint32_t>(8, membersA[1].bitOffset);
+    Assert::AreEqual<std::uint64_t>(4, membersA[2].offsetBytes);
+    Assert::AreEqual<std::uint32_t>(0, membersA[2].bitOffset);
+    const TypeId recordB = Find(*parsed, "b")->type;
+    Assert::AreEqual<std::uint64_t>(8, types.SizeOf(recordB));
+    Assert::AreEqual<std::uint64_t>(4, types.RecordOf(recordB).members[2].offsetBytes);
+    Assert::AreEqual<std::uint64_t>(4, types.SizeOf(Find(*parsed, "u")->type));
+  }
+
+  TEST_METHOD(BitFieldsAreRefusedWhereC23RefusesThem)
+  {
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int* p : 3; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : 33; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { bool b : 2; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : 0; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : -1; };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "struct S { alignas(8) int a : 3; };");
+    ExpectFault(CompileFault::BadBitField, 2, "struct S { int a : 3; } s;\nint* p = &s.a;");
+    ExpectFault(CompileFault::BadBitField, 2, "struct S { int a : 3; } s;\nunsigned long n = sizeof s.a;");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { int a : 3; int a; };");
+  }
+
+  TEST_METHOD(ANarrowBitFieldIsPromotedByItsWidth)
+  {
+    const auto parsed = ParseText("struct S { unsigned u : 5; unsigned w : 32; long l : 5; } s;\n"
+                                  "void f_(void) { s.u; s.w; s.l; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Expression(Convert<int>(Load(Member+0(Object:s)))) Expression(Load(Member+4(Object:s))) "
+               "Expression(Load(Member+8(Object:s)))]",
+               BodyShape(*parsed, "f_"));
   }
 
   TEST_METHOD(AnonymousMemberIsFoundThroughItsRecord)

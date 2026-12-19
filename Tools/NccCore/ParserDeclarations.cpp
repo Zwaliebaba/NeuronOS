@@ -667,7 +667,12 @@ Result<void> ParserState::AddAnonymousMember(const Specifiers& _specifiers, std:
 
 bool ParserState::HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept
 {
-  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX.
+  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX. An unnamed
+  // bit-field has no name to clash.
+  if (_name.empty())
+  {
+    return false;
+  }
   for (const Member& member : _members)
   {
     if (member.name == _name ||
@@ -677,6 +682,40 @@ bool ParserState::HasMemberNamed(const std::vector<Member>& _members, std::strin
     }
   }
   return false;
+}
+
+Result<void> ParserState::AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
+                                      std::vector<Member>& _members)
+{
+  // `declarator : width` or `: width` (C23 6.7.3.2). Any integer type may hold one, as in the reference compiler, and
+  // a width is at most its type's bits; `bool` holds one bit. Only an unnamed one may have width zero.
+  Take(); // `:`
+  if (_specifiers.hasAlignas)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.alignasPlace);
+  }
+  if (!T().IsInteger(_type))
+  {
+    return Fault(CompileFault::BadBitField, _place);
+  }
+  const Result<ConstantValue> width = ParseConstantExpression();
+  if (!width)
+  {
+    return Failure(width.error());
+  }
+  const bool isNegative = T().IsSigned(width->type) && static_cast<std::int64_t>(width->value) < 0;
+  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : 8 * T().SizeOf(_type);
+  if (isNegative || width->value > widthMax || (width->value == 0 && !_name.empty()))
+  {
+    return Fault(CompileFault::BadBitField, width->place);
+  }
+  Member member;
+  member.name = _name;
+  member.type = _type;
+  member.isBitField = true;
+  member.bitWidth = static_cast<std::uint32_t>(width->value);
+  _members.push_back(member);
+  return {};
 }
 
 Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members)
@@ -690,16 +729,26 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
   {
     if (IsPunct(Punctuator::Colon))
     {
-      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
+      // An unnamed bit-field: padding, or with width zero, the end of a unit.
+      if (const Result<void> checked = CheckAttributes(_specifiers.attributes, AttributePlace::Other); !checked)
+      {
+        return checked;
+      }
+      if (const Result<void> bitField = AddBitField(_specifiers, *base, {}, Peek().place, _members); !bitField)
+      {
+        return bitField;
+      }
+      if (!IsPunct(Punctuator::Comma))
+      {
+        break;
+      }
+      Take();
+      continue;
     }
     const Result<Declarator> declarator = ParseDeclarator(false);
     if (!declarator)
     {
       return Failure(declarator.error());
-    }
-    if (IsPunct(Punctuator::Colon))
-    {
-      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
     }
     const Result<TypeId> type = ApplyDeclarator(*base, *declarator, false);
     if (!type)
@@ -739,6 +788,19 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
     if (HasMemberNamed(_members, declarator->name))
     {
       return Fault(CompileFault::Redeclared, declarator->place);
+    }
+    if (IsPunct(Punctuator::Colon))
+    {
+      if (const Result<void> bitField = AddBitField(_specifiers, *type, declarator->name, declarator->place, _members); !bitField)
+      {
+        return bitField;
+      }
+      if (!IsPunct(Punctuator::Comma))
+      {
+        break;
+      }
+      Take();
+      continue;
     }
     if (const Result<void> aligned = CheckAlignas(_specifiers, *type, false); !aligned)
     {

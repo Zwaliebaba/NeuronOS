@@ -862,9 +862,22 @@ private:
           return std::unexpected(value.error());
         }
         const std::uint64_t sizeBytes = m_types.SizeOf(piece.type);
+        std::uint64_t bytes = *value;
+        if (piece.bitWidth != 0)
+        {
+          // A bit-field shares its unit: the unit as it stands, with the field's bits replaced.
+          std::uint64_t unit = 0;
+          for (std::uint64_t byte = 0; byte < sizeBytes && byte < 8; ++byte)
+          {
+            unit |= std::uint64_t{image[base + piece.offsetBytes + byte]} << (8 * byte);
+          }
+          const std::uint64_t fieldMask = (piece.bitWidth == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << piece.bitWidth) - 1)
+                                          << piece.bitOffset;
+          bytes = (unit & ~fieldMask) | ((*value << piece.bitOffset) & fieldMask);
+        }
         for (std::uint64_t byte = 0; byte < sizeBytes && byte < 8; ++byte)
         {
-          image[base + piece.offsetBytes + byte] = static_cast<std::uint8_t>(*value >> (8 * byte));
+          image[base + piece.offsetBytes + byte] = static_cast<std::uint8_t>(bytes >> (8 * byte));
         }
       }
     }

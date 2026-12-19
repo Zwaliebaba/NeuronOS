@@ -133,8 +133,10 @@ struct Expr
   ExprId first = NO_NODE;
   ExprId second = NO_NODE;
   ExprId third = NO_NODE;
-  std::uint64_t value = 0; // Integer: the constant. Member: the offset. String: the literal's index
-  DeclId decl = NO_NODE;   // Object, FunctionAddress
+  std::uint64_t value = 0;    // Integer: the constant. Member: the offset (a bit-field's: its unit's). String: the literal's index
+  std::uint8_t bitOffset = 0; // Member of a bit-field: its first bit in the unit of its type at `value`
+  std::uint8_t bitWidth = 0;  // Member of a bit-field: its width; zero for a member that is not one
+  DeclId decl = NO_NODE;      // Object, FunctionAddress
   std::uint32_t argumentFirst = 0;
   std::uint32_t argumentCount = 0;
 };
@@ -196,6 +198,8 @@ struct InitPiece
   ExprId value = NO_NODE;
   std::uint32_t stringIndex = 0;
   std::uint64_t byteCount = 0;
+  std::uint8_t bitOffset = 0; // a Value for a bit-field: as Expr's, in the unit of `type` at the offset
+  std::uint8_t bitWidth = 0;
 };
 
 struct Initializer

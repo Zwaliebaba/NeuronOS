@@ -80,8 +80,11 @@ struct Member
 {
   std::string_view name; // empty for an anonymous struct or union member
   TypeId type = NO_TYPE;
-  std::uint64_t offsetBytes = 0;
-  std::uint64_t alignBytes = 0; // its `alignas`, when stricter than its type's; zero otherwise
+  std::uint64_t offsetBytes = 0; // a bit-field: where the unit of its type that holds it starts
+  std::uint64_t alignBytes = 0;  // its `alignas`, when stricter than its type's; zero otherwise
+  bool isBitField = false;
+  std::uint32_t bitWidth = 0;  // a bit-field's width; zero for one that only pads to the next unit
+  std::uint32_t bitOffset = 0; // a bit-field's first bit in its unit, counted from the least significant
 };
 
 /// What a struct type says about the interface it is (Design/Components.md, "Writing an interface").

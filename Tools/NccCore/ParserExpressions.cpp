@@ -313,19 +313,38 @@ Result<ExprId> ParserState::Value(ExprId _raw)
   {
     return MakeUnary(ExprKind::ArrayToPointer, T().PointerTo(type.target), _raw, expr.place);
   }
-  if (!expr.isLvalue)
+  if (!expr.isLvalue && !(expr.kind == ExprKind::Member && !T().IsRecord(expr.type)))
   {
-    if (expr.kind == ExprKind::Member && !T().IsRecord(expr.type))
-    {
-      return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
-    }
     return _raw;
   }
   if (!T().IsComplete(expr.type))
   {
     return Fault(CompileFault::IncompleteType, expr.place);
   }
-  return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+  const ExprId loaded = MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+  // A bit-field narrower than int is promoted by its width, not its type: `unsigned u : 5` reads as an int (C23 6.3.1.1).
+  const TypeId promoted = BitFieldPromoted(_raw);
+  return promoted == type.unqualified ? loaded : MakeUnary(ExprKind::Convert, promoted, loaded, expr.place);
+}
+
+bool ParserState::IsBitField(ExprId _expr) const noexcept
+{
+  const Expr& expr = E(_expr);
+  return expr.kind == ExprKind::Member && expr.bitWidth != 0;
+}
+
+TypeId ParserState::BitFieldPromoted(ExprId _lvalue) const noexcept
+{
+  // What an lvalue's value is promoted to, but only where a bit-field's width changes the answer: one of a type no
+  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs.
+  const TypeId type = T().Unqualified(E(_lvalue).type);
+  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4)
+  {
+    return type;
+  }
+  const std::uint32_t width = E(_lvalue).bitWidth;
+  const bool fitsInt = width < 32 || (width == 32 && T().IsSigned(type));
+  return T().Basic(fitsInt ? TypeKind::Int : TypeKind::UnsignedInt);
 }
 
 Result<ExprId> ParserState::ConvertAssign(ExprId _value, TypeId _target, const Place& _place)
@@ -455,6 +474,10 @@ Result<ExprId> ParserState::BuildAddressOf(ExprId _operand, const Place& _place)
   {
     return Fault(CompileFault::NotAnLvalue, _place);
   }
+  if (IsBitField(_operand))
+  {
+    return Fault(CompileFault::BadBitField, _place); // a bit-field has no address
+  }
   ExprId root = _operand;
   while (E(root).kind == ExprKind::Member && E(E(root).first).isLvalue)
   {
@@ -518,6 +541,8 @@ Result<ExprId> ParserState::BuildMember(ExprId _base, bool _isArrow, const Token
     expr.isLvalue = E(base).isLvalue;
     expr.first = base;
     expr.value = member.offsetBytes;
+    expr.bitOffset = static_cast<std::uint8_t>(member.bitOffset);
+    expr.bitWidth = static_cast<std::uint8_t>(member.isBitField ? member.bitWidth : 0);
     expr.place = _place;
     base = NewExpr(expr);
     qualifiers = T().Get(E(base).type).qualifiers;
@@ -854,8 +879,9 @@ Result<ExprId> ParserState::BuildAssignment(Punctuator _operator, ExprId _left, 
   {
     return Fault(CompileFault::IncompatibleTypes, _place);
   }
+  const TypeId leftOperand = BitFieldPromoted(_left);
   expr.operationType =
-    (op == Operator::ShiftLeft || op == Operator::ShiftRight) ? T().Promoted(leftType) : T().CommonArithmetic(leftType, rightType);
+    (op == Operator::ShiftLeft || op == Operator::ShiftRight) ? T().Promoted(leftOperand) : T().CommonArithmetic(leftOperand, rightType);
   expr.second = ConvertTo(*rightValue, expr.operationType);
   return NewExpr(expr);
 }
@@ -1284,6 +1310,10 @@ Result<ExprId> ParserState::ParseSizeof()
     if (IsDesignator(*operand))
     {
       return Fault(CompileFault::IncompatibleTypes, place);
+    }
+    if (IsBitField(*operand))
+    {
+      return Fault(CompileFault::BadBitField, place);
     }
     type = E(*operand).type;
   }

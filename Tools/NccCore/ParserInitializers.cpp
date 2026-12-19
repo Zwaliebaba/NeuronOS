@@ -34,9 +34,8 @@ std::uint64_t ParserState::SubobjectCount(TypeId _type) const noexcept
   {
     return type.count;
   }
-  const Record& record = T().RecordOf(_type);
-  const std::uint64_t count = record.members.size();
-  return record.isUnion ? std::min<std::uint64_t>(count, 1) : count;
+  // A union's members are all counted, though an initializer is for one of them: Advance ends a union after one.
+  return T().RecordOf(_type).members.size();
 }
 
 TypeId ParserState::SubobjectType(TypeId _type, std::uint64_t _index) const noexcept
@@ -47,6 +46,21 @@ TypeId ParserState::SubobjectType(TypeId _type, std::uint64_t _index) const noex
     return type.target;
   }
   return T().RecordOf(_type).members[_index].type;
+}
+
+std::uint64_t ParserState::NextSubobject(TypeId _aggregate, std::uint64_t _index) const noexcept
+{
+  // An unnamed bit-field is no subobject an initializer is for (C23 6.7.10), so the list goes past it.
+  if (!T().IsRecord(_aggregate))
+  {
+    return _index;
+  }
+  const std::vector<Member>& members = T().RecordOf(_aggregate).members;
+  while (_index < members.size() && members[_index].isBitField && members[_index].name.empty())
+  {
+    ++_index;
+  }
+  return _index;
 }
 
 std::uint64_t ParserState::SubobjectOffset(TypeId _type, std::uint64_t _index) const noexcept
@@ -169,6 +183,10 @@ Result<void> ParserState::InitScalar(TypeId _type, std::uint64_t _offset, InitSt
   piece.offsetBytes = _offset;
   piece.type = target;
   piece.value = *converted;
+  piece.bitOffset = _state.bitOffset;
+  piece.bitWidth = _state.bitWidth;
+  _state.bitOffset = 0;
+  _state.bitWidth = 0;
   _state.pieces.push_back(piece);
   return {};
 }
@@ -254,15 +272,19 @@ Result<void> ParserState::InitFromPending(TypeId _type, std::uint64_t _offset, I
 Result<void> ParserState::InitElided(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _pending)
 {
   const std::uint64_t count = SubobjectCount(_type);
-  if (count == 0 || !T().IsComplete(_type))
+  const std::uint64_t first = T().IsComplete(_type) ? NextSubobject(_type, 0) : 0;
+  if (count == 0 || !T().IsComplete(_type) || first >= count)
   {
     return Fault(CompileFault::BadInitializer, E(_pending).place);
   }
-  if (const Result<void> first = InitFromPending(SubobjectType(_type, 0), _offset + SubobjectOffset(_type, 0), _state, _pending); !first)
+  NoteBitField(_type, first, _state);
+  if (const Result<void> item = InitFromPending(SubobjectType(_type, first), _offset + SubobjectOffset(_type, first), _state, _pending);
+      !item)
   {
-    return first;
+    return item;
   }
-  for (std::uint64_t index = 1; index < count; ++index)
+  const bool isUnion = T().KindOf(_type) == TypeKind::Union;
+  for (std::uint64_t index = NextSubobject(_type, first + 1); !isUnion && index < count; index = NextSubobject(_type, index + 1))
   {
     // A designator always starts again from the closest brace pair, so it ends an elided list.
     if (!IsPunct(Punctuator::Comma) || IsPunct(Punctuator::RightBrace, 1) || Peek(1).kind == TokenKind::End ||
@@ -271,6 +293,7 @@ Result<void> ParserState::InitElided(TypeId _type, std::uint64_t _offset, InitSt
       break;
     }
     Take();
+    NoteBitField(_type, index, _state);
     if (const Result<void> item = InitItem(SubobjectType(_type, index), _offset + SubobjectOffset(_type, index), _state); !item)
     {
       return item;
@@ -390,7 +413,7 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
   }
   // Each item initializes the subobject the innermost level stands at. Without a designator that is the one after the
   // last, climbing out of a level a designator went down into once it is used up; with one, it is the one it names.
-  std::vector<InitLevel> levels{InitLevel{_type, _offset, 0, false}};
+  std::vector<InitLevel> levels{InitLevel{_type, _offset, NextSubobject(_type, 0), false}};
   std::uint64_t highest = 0;
   while (!IsPunct(Punctuator::RightBrace))
   {
@@ -422,6 +445,7 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
     highest = std::max(highest, levels.front().index + 1);
     const InitLevel level = levels.back();
     const TypeId subobject = SubobjectType(level.type, level.index);
+    NoteBitField(level.type, level.index, _state);
     if (const Result<void> item = InitItem(subobject, level.offsetBytes + SubobjectOffset(level.type, level.index), _state); !item)
     {
       return item;
@@ -441,6 +465,22 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
   return {};
 }
 
+void ParserState::NoteBitField(TypeId _aggregate, std::uint64_t _index, InitState& _state) const noexcept
+{
+  // A bit-field is a scalar, so the initializer about to be read for it ends in InitScalar, which takes this.
+  _state.bitOffset = 0;
+  _state.bitWidth = 0;
+  if (T().IsRecord(_aggregate))
+  {
+    const Member& member = T().RecordOf(_aggregate).members[_index];
+    if (member.isBitField)
+    {
+      _state.bitOffset = static_cast<std::uint8_t>(member.bitOffset);
+      _state.bitWidth = static_cast<std::uint8_t>(member.bitWidth);
+    }
+  }
+}
+
 bool ParserState::IsExhausted(const InitLevel& _level) const noexcept
 {
   const std::uint64_t count = SubobjectCount(_level.type);
@@ -455,7 +495,7 @@ void ParserState::Advance(InitLevel& _level) const noexcept
     _level.isDone = true;
     return;
   }
-  ++_level.index;
+  _level.index = NextSubobject(_level.type, _level.index + 1);
 }
 
 bool ParserState::FindMemberIndexPath(TypeId _record, std::string_view _name, std::vector<std::uint64_t>& _path) const
@@ -555,7 +595,7 @@ Result<void> ParserState::ParseDesignation(std::vector<InitLevel>& _levels)
     {
       return FaultHere(CompileFault::BadInitializer);
     }
-    _levels.push_back(InitLevel{inner, outer.offsetBytes + SubobjectOffset(outer.type, outer.index), 0, false});
+    _levels.push_back(InitLevel{inner, outer.offsetBytes + SubobjectOffset(outer.type, outer.index), NextSubobject(inner, 0), false});
   }
   if (const Result<Place> equal = Expect(Punctuator::Equal); !equal)
   {
