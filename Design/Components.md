@@ -527,6 +527,10 @@ This is what the compiler writes and what the runtime is given: one file for one
 
 - **An interface is a C header.** It declares the functions a component exports or imports, and the
   types they pass. There is no second interface language and no generated binding.
+- **In the header, an interface is a handle type and plain functions.** The header declares an
+  opaque type marked as an interface, and ordinary function declarations whose first parameter is
+  a handle of that type. Each function is marked as a read or a write, with the protocol states
+  it belongs to. The interface's name is the type's name.
 - **Attributes say what C can't.** They mark a type as a [handle](#handles-and-protocol-state), give
   a handle its protocol, and say whether a [link](#components-and-links) is fused or splittable.
   Each is written through a macro from one NeuronCore header, which expands to nothing for a
@@ -645,6 +649,11 @@ little-endian, and nothing in a description or in a call's values is padded.
   the call the instance is serving and from how many calls the instance has made while serving
   it, and stores it before anything is sent (AGENTS.md R22). An app can't make one up, use one
   twice or confuse two.
+- **A call that the runtime itself makes gets a fresh intent**: starting an app, a key press, a
+  timer. Everything an instance does happens inside a call that entered it, so every write has a
+  parent to derive from. The runtime stores that intent before it delivers the call, and if the
+  machine restarts before the call has finished, the same event is delivered again under the same
+  intent. Its writes are then recognized and not repeated.
 - **After *timed out*, the app asks for the same call again with `retryi`**, and the runtime uses
   the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
   same intents as they would have.
@@ -712,8 +721,13 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 | For each parameter | Shape 1: the number or the handle, 1 slot. Shape 2: its address, 1 slot. Shape 3: its address and its count, 2 slots |
 | For each result | Shape 1 or 2: the address to write it to, 1 slot. Shape 3: the address, the room there is, and the address of a 32-bit count to write, 3 slots |
 
-- **`a` receives the outcome as a number**, 1 to 14 in the order of the table in
-  [Failure.md](Failure.md#outcomes). Across a fused link it is always 1.
+- **`a` receives the outcome and its detail.** The low half is the outcome as a number, 1 to 14 in
+  the order of the table in [Failure.md](Failure.md#outcomes). The upper half is the detail: a
+  32-bit number, zero when there is none. Across a fused link the slot is always 1.
+- **A detail is a number and nothing more.** Each interface defines its own as an enum, and
+  NeuronCore keeps a range for the ones it gives itself, such as a call out of order, a number
+  that names no handle, a result too large and a fault on the other side. No memory is written for
+  a detail, and it can't carry text.
 - **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
   was.
 - **An exported function is called with the same slots**, less the deadline and the intent, which
@@ -771,6 +785,13 @@ the calls in between.
   it ([Failure.md](Failure.md#outcomes)). A call back into a component that is itself waiting can
   never start. Across a splittable link it gets *busy*. A fused link has no outcomes, so there it
   is a fault, and the instance stops.
+- **A component that faults while serving a call across a splittable link is answered for by its
+  runtime, at once.** If the call had sent no write of its own, nothing happened anywhere and the
+  caller gets *not committed*. If it had, the caller gets *needs checking*
+  ([Failure.md](Failure.md#outcomes)). Both carry a detail that says the other side faulted. The
+  caller is not left to wait out its deadline, and does not retry code that would fault again.
+- **Across a fused link a fault stops both** *(follows)*, because the two components are one
+  instance.
 - **Every link between two components is declared as one of two kinds:**
 
   | Kind | What it means |
@@ -801,10 +822,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The numbers `stop` and `end` report**, and what the caller of an instance is told of each.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
-- **The detail and the evidence that come with an outcome**: how each is laid out and where `calli`
-  puts it.
-- **Looking an outcome up** when a retry is no longer allowed, and the intent of a call an instance
-  makes while it is serving none.
+- **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it. And
+  which detail numbers NeuronCore keeps for itself.
+- **Looking an outcome up** when a retry is no longer allowed.
 - **The largest message**, in bytes and in handles.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
