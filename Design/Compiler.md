@@ -1,7 +1,7 @@
 # The compiler
 
 **Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
-the same day, after the tools moved to `Tools/`. Nothing in it has been built or measured. Four
+the same day, after the tools moved to `Tools/`. Nothing in it has been built or measured. Five
 points are the owner's decisions of that day and are marked *(owner)*. Everything else is
 proposed here, and the points that need the owner are gathered in
 [Open, for the owner](#open-for-the-owner). It builds on [Components.md](Components.md), which says
@@ -59,25 +59,28 @@ Three projects, added when the first code is written and not before.
 
 | Project | Directory | Kind | Holds | May depend on |
 |---|---|---|---|---|
-| `Compiler` | `Tools/Compiler` | static library, `Neuron::Compiler` | The core: sources in memory to a component's bytes in memory | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
-| `Ncc` | `Tools/Ncc` | executable, `Neuron::Ncc` | ncc's front: reads the source files, calls the core, writes the component | `Compiler` and what it may depend on |
-| `CompilerTests` | `Tests/CompilerTests` | unit-test DLL | The suite. It also runs what it compiled | `Compiler` and what it may depend on, and `Runtime` |
+| `NccCore` | `Tools/NccCore` | static library, `Neuron::NccCore` | ncc's core: sources in memory to a component's bytes in memory | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Ncc` | `Tools/Ncc` | executable, `Neuron::Ncc` | ncc's front: reads the source files, calls the core, writes the component | `NccCore` and what it may depend on |
+| `NccCoreTests` | `Tests/NccCoreTests` | unit-test DLL | The suite. It also runs what it compiled | `NccCore` and what it may depend on, and `Runtime` |
 
 - *(owner)* **The compiler's core and its front are development tools, and live in `Tools/`**
   ([ADR-011](ADR/ADR-011-development-tools-live-in-tools.md)), beside `ComponentWriter`, the
   assembler and `PasmTool`. Their suite is in `Tests/`, where every suite is. Their namespaces
-  are named for the project, `Neuron::Compiler` and `Neuron::Ncc`, and not for the directory.
+  are named for the project, `Neuron::NccCore` and `Neuron::Ncc`, and not for the directory.
 - **Adding them is one change** (AGENTS.md §6): the directories; `NeuronCore.slnx`, with the two
   tools in its `/Tools/` folder and the suite in `/Tests/`; `.clang-tidy`'s `HeaderFilterRegex`,
-  which names each tool by its directory, `Tools[/\\]Compiler`; and in
+  which names each tool by its directory, `Tools[/\\]NccCore` and `Tools[/\\]Ncc`; and in
   `Build/CheckProjectFiles.py` the directories in `PROJECTS`, the edges in
   `ALLOWED_DEPENDENCIES`, and `Ncc` in `APPLICATION_PROJECTS` and `TOOL_FRONT_PROJECTS`.
   AGENTS.md §2 and ADR-001's table name every project, so they change with it.
 - **The front's project is `Ncc`, and the command is `ncc`.** A project and its directory are
   PascalCase, with an acronym written as a word (AGENTS.md R4, R7), so the build makes `Ncc.exe`.
   Windows looks a command up without regard to case, so typing `ncc` runs it, and no rule is bent
-  to spell the file in lower case. The core keeps the name of what it is, `Compiler`, as the
-  assembler's core is `Assembler` and its front `PasmTool`.
+  to spell the file in lower case.
+- *(owner)* **The core carries the name too: `NccCore`.** It is ncc's core and nothing else, and a
+  generic `Compiler` would say nothing about which. It is two projects and not one because the
+  core touches no platform, so that it is unit-tested and fuzzed, and the front reads and writes
+  the files (AGENTS.md R13); a unit-test DLL can't link an executable either.
 
 - *(owner)* **The compiler writes a component through `ComponentWriter`, and by no other way**
   ([ADR-010](ADR/ADR-010-one-writer-of-a-component.md)). It hands over finished parts: each
@@ -86,8 +89,8 @@ Three projects, added when the first code is written and not before.
 - **`ComponentWriter` resolves nothing, so the compiler does.** A jump's target, a function's
   number and the address of data are numbers by the time a word is made. The compiler needs no
   help with that from the assembler, and the assembler none from it.
-- **`Compiler` does not depend on `Runtime` or on `Assembler`.** A test that compiles a program
-  and runs it lives in `CompilerTests`, which is allowed `Runtime` for that, as `RuntimeTests`
+- **`NccCore` does not depend on `Runtime` or on `Assembler`.** A test that compiles a program
+  and runs it lives in `NccCoreTests`, which is allowed `Runtime` for that, as `RuntimeTests`
   is allowed `Assembler` ([ADR-001](ADR/ADR-001-the-first-projects.md)).
 - **Looking at what the compiler wrote needs nothing new.** `PasmTool print` prints any
   component as text ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)).
@@ -97,8 +100,8 @@ Three projects, added when the first code is written and not before.
 The core is one function. This shows its shape and is not its final spelling.
 
 ```cpp
-// Tools/Compiler/Compiler.h
-namespace Neuron::Compiler
+// Tools/NccCore/Compiler.h
+namespace Neuron::NccCore
 {
 
 /// One file of the set: a name as an `#include` would write it, and its bytes.
@@ -127,7 +130,7 @@ struct CompileOutput
 [[nodiscard]] std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _sources,
                                                                  const CompileOptions& _options) noexcept;
 
-} // namespace Neuron::Compiler
+} // namespace Neuron::NccCore
 ```
 
 ## From sources to a component
