@@ -350,7 +350,8 @@ Every instruction in this group charges the step counter.
 
 `n` is a number from 0 to 65,535 written in the instruction, not a slot. Numbers in memory are
 little-endian and need no alignment. Every access is checked, and stops the instance if any byte of
-it is outside the memory.
+it is outside the memory. A `copy`, `fill` or `compare` of no bytes touches nothing and never stops,
+whatever its addresses are, and such a `compare` gives 0.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
@@ -607,6 +608,14 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
+- **`setjmp` and `longjmp`.** Nothing in the list can leave several frames at once, because frames
+  are not in memory. They are the one part of C's library that does not map.
+- **Data that can't be written.** An instance's memory has no read-only part, so a write to a
+  string literal or to a `const` object goes through.
+- **A program in several source files**: whether the compiler takes them all at once, or has an
+  intermediate file and a linking step of its own.
+- **What `stop` reports**: which numbers mean an ordinary end, such as C's `exit`, and which a
+  fault.
 - **What `calli` passes**: how its slots become the call's message, which waits for the
   interface's canonical encoding.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
