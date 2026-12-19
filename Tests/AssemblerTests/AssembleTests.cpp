@@ -380,7 +380,8 @@ public:
                                     ".align 1\n"
                                     ".u8 3\n"
                                     ".address aligned\n");
-    const Bytes expected{1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0};
+    // The address's last five bytes are zero, and so is the memory after the image: they are not written.
+    const Bytes expected{1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0x08, 0x00, 0x01};
     Assert::IsTrue(ImageOf(file) == expected);
   }
 
@@ -419,10 +420,16 @@ public:
     Assert::IsTrue(file == AssembleText(".version 1\n.rodata\n.u64 65552\n.u64 0\n.u64 0xFFFFFFFFFFFFFFFF\n"));
   }
 
-  TEST_METHOD(TheImageEndsWithTheLastByteWritten)
+  TEST_METHOD(TheImageEndsWithTheLastByteThatIsNotZero)
   {
+    // The memory is zero past the image, so zeros at its end are not written: one component, one file.
     Assert::AreEqual(std::uint64_t{0}, HeaderOf(AssembleText(".version 1\n.rodata\n.data\n")).memoryImageBytes);
-    Assert::AreEqual(std::uint64_t{4}, HeaderOf(AssembleText(".version 1\n.data\n.u8 1\n.zero 3\n")).memoryImageBytes);
+    Assert::AreEqual(std::uint64_t{1}, HeaderOf(AssembleText(".version 1\n.data\n.u8 1\n.zero 3\n")).memoryImageBytes);
+    Assert::AreEqual(std::uint64_t{0}, HeaderOf(AssembleText(".version 1\n.data\n.zero 3\n")).memoryImageBytes);
+    // The read-only part keeps its zeros: its size says which bytes can't be written.
+    const Bytes readOnly = AssembleText(".version 1\n.rodata\n.u8 1\n.zero 3\n.data\n.zero 5\n");
+    Assert::AreEqual(std::uint64_t{4}, HeaderOf(readOnly).memoryImageBytes);
+    Assert::AreEqual(std::uint64_t{4}, HeaderOf(readOnly).readOnlyBytes);
   }
 
   TEST_METHOD(ALabelMayStandOnItsOwnLineOrBeforeWhatItNames)

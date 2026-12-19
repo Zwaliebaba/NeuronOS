@@ -22,10 +22,13 @@ by calling the assembler's core. Nothing is assembled when the solution is built
 
 **What was added to the draft.** Each is in Components.md now.
 
-- **`.constant n`** writes one entry of the constants section as it is. The verifier accepts a
-  constants section with an entry nothing uses, with one number twice, or in another order than
-  the order of first use, and `=` writes none of those. Without this directive such a component
-  could be verified and run but not printed as text that gives it back.
+- **`.constant n`** writes one entry of the constants section as it is. It was added because the
+  verifier accepted a constants section with an entry nothing uses, with one number twice, or in
+  another order than the order of first use, which `=` writes none of. *(owner)* The verifier
+  now refuses all three ([ADR-004](ADR-004-what-the-verifier-refuses.md)), so `=` writes every
+  constants section it accepts, and `.constant` stays only to write one it refuses, as
+  `.header` and `.word` do. The printer still prints a section that `=` would not have written
+  as `.constant` lines, so that such bytes print at all.
 - **`.protocol never`** says that a call is allowed in no state. A protocol left out means
   allowed in every state, so there was no way to write this.
 - **A handle's interface may be given by its place in the text**, counted from 0, and `calli`
@@ -56,7 +59,8 @@ component that some other line does not write better:
   `k`, and `0.0` fit any field at all, so `ld8u s1, s2, 0.0` assembled. A floating-point number
   is taken as `const32`'s `k`, after `=`, in `.constant`, and in `.f32` and `.f64`, and nowhere
   else. `const64` is not among them: it widens `k` as a signed number, which is not what the
-  bits of a binary32 number mean. That last reading is this ADR's and not the owner's.
+  bits of a binary32 number mean. That last reading narrowed the owner's answer, and the owner
+  confirmed it.
 - **`.export` in an interface that is not exported.** It wrote an entry of the exports section
   that belonged to no operation the verifier counts. A component with exports that are not one
   for each operation is still written, with two `.export` lines for one operation or none, or
@@ -99,10 +103,10 @@ the sense of AGENTS.md §3 and gets a fuzz target with the first fuzz project.
 
 - **A text is not a build input.** A test can't share a `.pasm` file with another tool, and a
   change to the assembler is seen by the tests when they run, not when they are built.
-- **The constants section and the memory image are the only parts of a component with more than
-  one accepted spelling** ([ADR-004](ADR-004-what-the-verifier-refuses.md)), and `.constant`
-  exists because of the first. If the verifier came to demand the order of first use, the
-  directive would have no use left.
+- **A text that loads a constant by its index ahead of the entries before it**, or holds a
+  number nothing loads, assembles to a component the verifier refuses. Data that ends in zeros
+  is written without them, so the memory image of a text can be shorter than its data
+  ([ADR-010](ADR-010-one-writer-of-a-component.md)).
 - **A data label and a function can't have the same name**, and a name can't be `s` and digits.
 - **The printer does not print floating-point numbers or text**: a constant is its bits in
   hexadecimal and the memory image is its bytes, because nothing in a component says which

@@ -1,9 +1,10 @@
 # ADR-009 — Calls across an interface, as far as one instance goes
 
-**Status:** in force in the code. Ten points are the owner's decisions of 2026-12-19 and are
-marked *(owner)*; three of them answer the independent review and changed what was first built,
-and each says so. Everything else was settled while building, from
-[Components.md](../Components.md#interfaces), and is for the owner to confirm. This is the least
+**Status:** in force in the code. Fourteen points are the owner's decisions of 2026-12-19 and are
+marked *(owner)*; five of them changed what was first built — three answering the independent
+review, two answering what this ADR first left open — and each says so. Everything else was
+settled while building, from [Components.md](../Components.md#interfaces), and is for the owner
+to confirm. This is the least
 reviewed part of the design, so the list is long on purpose.
 
 ## Context
@@ -110,9 +111,22 @@ the first checks everything and writes nothing, and the second can't fail.
 
 **What comes back**
 
-- *(owner)* **A call across a fused link that was carried out is *done*.** The outcome the
-  exported function names is ignored. Its detail reaches the caller if it is zero or 256 and up,
-  and a detail from 1 to 255 becomes zero.
+- *(owner)* **An exported function says what became of the call it served.** What it returns
+  is an outcome in the low half and a detail in the upper, and any outcome whose effect is *none*
+  or *done* is passed on. *Done* and *not yet synced* come with the operation's results, and the
+  caller's handle moves to the state for *done*. An outcome whose effect is *none* comes with no
+  results — the caller's memory is as it was — and the handle moves to the state for that. The
+  detail reaches the caller if it is zero or 256 and up, and a detail from 1 to 255 becomes zero:
+  a component must not be able to speak as the runtime. At first the outcome was ignored and
+  every call that was carried out read as *done*, so a component in the middle could not hand on
+  a failure from below. The component is trusted about its own effect: what it says it did, the
+  caller takes.
+- **An exported function that returns an outcome whose effect is unknown, or a number that is no
+  outcome, has broken the interface**, and stops the instance as fault 8, *bad answer*, at the
+  instruction that returned, like an answer that is not the operation's results. *Unknown*
+  leaves a write for the caller to resolve, which needs `retryi`; a number that is no outcome
+  says nothing. The owner's answer said such outcomes stay refused; that refusing one is this
+  fault, and not something else, is this ADR's.
 - *(owner)* **An exported function's first slot is zero for now.**
 - *(owner)* **A called component whose answer is not the operation's results stops the
   instance**, as fault 8, *bad answer*. The report names the called component, its exported
@@ -160,13 +174,17 @@ runtime did besides for the same price, and the owner's answer is that all of it
 - *(owner)* **A provided interface answers with any outcome whose effect is known.** *Done* and
   *not yet synced* come with the operation's results, and the handle moves to the state for
   *done*. An outcome whose effect is *none* comes with no bytes, and the handle moves to the
-  state for that. The detail is held to the same rule as a component's: zero or 256 and up
-  passes, and 1 to 255 becomes zero. At first a provided interface could only answer *done*,
-  which left a console that is gone with nothing true to say.
-- **An outcome whose effect is unknown is not taken**: *not confirmed*, *timed out* and *needs
-  checking*. After one of those a handle has a write to resolve and `retryi` has something to
-  repeat, and neither is built. This narrows the owner's answer, and is this ADR's.
-- **An answer that can't be taken is refused to the embedding program, and the call stays
+  state for that. At first a provided interface could only answer *done*, which left a console
+  that is gone with nothing true to say.
+- *(owner)* **A provided interface gives any detail**, NeuronCore's own from 1 to 255 included,
+  and the caller sees it as it is: the embedding program is the runtime's own side, so it can
+  say that a capability has expired or was revoked. The rule that turns 1 to 255 into zero is
+  for a component only. At first a provided interface was held to the component's rule.
+- *(owner)* **An outcome whose effect is unknown is not taken**: *not confirmed*, *timed out* and
+  *needs checking*. After one of those a handle has a write to resolve and `retryi` has
+  something to repeat, and neither is built. It narrowed the owner's first answer, and the
+  owner confirmed it.
+- *(owner)* **An answer that can't be taken is refused to the embedding program, and the call stays
   pending**: a number that is no outcome, bytes that are not the operation's results, bytes with
   an outcome that carries none. Nothing has changed, and the program may answer again. It is
   not a fault of the instance: the embedding program is the runtime's own side, and a mistake
@@ -176,7 +194,7 @@ runtime did besides for the same price, and the owner's answer is that all of it
   and the operation, with the values as a message. The answer's bytes stay in hand until the next
   call is entered. The program outside holds whatever handle and protocol state there is: the
   instance keeps none for it.
-- **Entering a function by its number stays**, as the runtime's own door
+- *(owner)* **Entering a function by its number stays**, as the runtime's own door
   ([ADR-006](ADR-006-an-instance-and-the-memory-it-is-handed.md)). Such a function hands back
   what it returned and no bytes. The bytes of a call it made across an interface are that
   component's, and are dropped when it returns; they were first left in hand, where the program
@@ -200,10 +218,10 @@ g++ at `-O2`, in the container. MSVC builds and runs them in CI only.
 - **The decoder alone** (`CallValuesTests`): every kind and shape against bytes written by hand;
   every refusal; a message cut at every length; nothing written on a refusal.
 - **Fused links** (`InterfaceCallTests`): what crosses and where it lands in the call area; the
-  rule for details; each refusal and each fault, with the far side's own count of its calls
-  showing whether it was entered; a call back between two components, round a ring of three, and
-  into a component's own export; steps counted by hand; a run paused at every charge against the
-  same run whole.
+  outcomes and details an exported function may return and those it may not; each refusal and
+  each fault, with the far side's own count of its calls showing whether it was entered; a call
+  back between two components, round a ring of three, and into a component's own export; steps
+  counted by hand; a run paused at every charge against the same run whole.
 - **Handles and protocols** (`HandleTests`): an interface of three states listed twice, with
   every refusal tried before and after each move of the state.
 - **The two doors** (`ProvidedInterfaceTests`): a console the test provides, behind one component
@@ -274,19 +292,12 @@ settled (AGENTS.md §3).
 
 ## Open, for the owner
 
-- **A component in the middle can't hand a failure on.** Whatever it returns reads as *done* to
-  its caller, and a detail from 1 to 255 is dropped, so "the call I made for you was rejected"
-  reaches its caller only as a detail of the interface's own. That follows from the owner's rule
-  above; it is written here because the first component that wraps another will meet it.
-- **A provided interface can't give a detail from 1 to 255**, so it can't say that a capability
-  has expired or was revoked, which are NeuronCore's own details 12 and 13. The rule that drops
-  them was made for a component, which must not be able to speak as the runtime. A provided
-  interface is the runtime. To settle with the first real one.
-- **An outcome whose effect is unknown, from a provided interface**, waits for `retryi`.
-- **On a splittable interface the slot after the handle is the time to wait**, and the decoder
-  reads the first parameter there. Nothing reaches that today, since an instance with a
-  splittable interface is not started; the first splittable link has to move the parameters up
-  by one. The independent review found it.
+- **An outcome whose effect is unknown**, from a provided interface or from an exported
+  function, waits for `retryi`.
+- *(owner)* **On a splittable interface the slot after the handle is the time to wait**, as the
+  design says, and the decoder reads the first parameter there. Nothing reaches that today, since
+  an instance with a splittable interface is not started. The design stays, and the first
+  splittable link moves the parameters up by one. The independent review found it.
 - **A call from outside is not held to a ceiling of its own**: its bytes are already in memory
   when it arrives. The port will need one where they come off a channel.
 - **Points 6 and 7 could be the other way round.** A call with a bad address made to a component

@@ -1,7 +1,9 @@
 # ADR-006 — An instance, and the memory it is handed
 
-**Status:** in force in the code. That the memory is handed in was decided by the owner on
-2026-12-19. The rest was settled while writing the interpreter and is for the owner to confirm.
+**Status:** in force in the code. That the memory is handed in, and that entering a function by
+its number stays as the runtime's own door, were decided by the owner on 2026-12-19 and are
+marked *(owner)*. The rest was settled while writing the interpreter and is for the owner to
+confirm.
 [ADR-009](ADR-009-calls-across-an-interface.md) made an instance several components; what that
 changed here is marked.
 
@@ -47,7 +49,8 @@ answer all three, and the port, confinement and IPC that will sit on top of it a
   bound to, `Enter` says which component, each component has frame slots of its own held against
   the same ceiling, and a call can also begin with `Call`, which names an exported operation and
   carries its values as bytes. `Run` has a fifth answer, *calls out*.
-- **Entering a function by its number is the runtime's own edge, not something an app sees.** A
+- *(owner)* **Entering a function by its number is the runtime's own edge, not something an app
+  sees.** A
   call that arrives across an interface ends in the same entry, after the one decoder has laid
   its values out (ADR-009); the tests of the instructions use the entry directly.
 - **An instance that ended or faulted stays so.** It can't be entered again, and `Run` gives the

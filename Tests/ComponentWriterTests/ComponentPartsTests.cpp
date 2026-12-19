@@ -179,6 +179,33 @@ public:
     Assert::AreEqual(std::uint32_t{0xFFFFFFFFu}, CoreLibrary::LoadLe32(file->data() + PCode::COMPONENT_HEADER_BYTES + 16));
   }
 
+  TEST_METHOD(ZerosAtTheImagesEndAreNotWrittenButTheReadOnlyPartKeepsItsOwn)
+  {
+    // The memory is zero past the image, so a component has one spelling only if the image does not end in zero.
+    // The read-only part's size says which bytes can't be written, so its zeros stay.
+    const auto imageOf = [](const Bytes& _image, std::uint64_t _readOnlyBytes)
+    {
+      ComponentParts parts{};
+      parts.readOnlyBytes = _readOnlyBytes;
+      parts.memoryImage = _image;
+      const auto file = WriteComponent(parts, NO_CEILING);
+      Assert::IsTrue(file.has_value());
+      PCode::ComponentHeader header{};
+      Assert::IsTrue(PCode::ReadComponentHeader(*file, header));
+      Assert::AreEqual(_readOnlyBytes, header.readOnlyBytes, L"the read-only size is written as given");
+      Assert::AreEqual(file->size() - static_cast<std::size_t>(header.memoryImageBytes), std::size_t{PCode::COMPONENT_HEADER_BYTES + 8},
+                       L"the image is the file's last part");
+      return Part(*file, file->size() - header.memoryImageBytes, header.memoryImageBytes);
+    };
+    Assert::IsTrue(imageOf({7, 0, 0}, 0) == Bytes{7});
+    Assert::IsTrue(imageOf({0, 0, 0}, 0).empty());
+    Assert::IsTrue(imageOf({0, 7}, 0) == Bytes{0, 7});
+    Assert::IsTrue(imageOf({7, 0, 0, 0}, 2) == Bytes{7, 0});
+    Assert::IsTrue(imageOf({0, 0, 0}, 3) == Bytes{0, 0, 0});
+    // An image shorter than its read-only part is written as it is, for the verifier to refuse.
+    Assert::IsTrue(imageOf({7, 0}, 5) == Bytes{7, 0});
+  }
+
   TEST_METHOD(ACountThatDoesNotFitAFunctionsRecordIsRefused)
   {
     std::array<FunctionParts, 1> functions{FunctionParts{.slotCount = 1, .parameterCount = 65536, .returnsValue = 0, .code = {}}};

@@ -44,6 +44,17 @@ std::expected<std::vector<std::uint8_t>, WriteError> WriteComponent(const Compon
     }
   }
 
+  // The memory is zero past the image, so zeros at its end are not written: a component has one spelling (ADR-004).
+  // The read-only part keeps its zeros, since its size says which bytes can't be written; an image shorter than the
+  // read-only part is written as it is, for the verifier to refuse.
+  std::size_t imageBytes = _parts.memoryImage.size();
+  const std::size_t readOnlyBytes = _parts.readOnlyBytes < imageBytes ? static_cast<std::size_t>(_parts.readOnlyBytes) : imageBytes;
+  while (imageBytes > readOnlyBytes && _parts.memoryImage[imageBytes - 1] == 0)
+  {
+    --imageBytes;
+  }
+  const std::span<const std::uint8_t> memoryImage = _parts.memoryImage.first(imageBytes);
+
   // A write that does not fit is remembered by the writer, and asked about once at the end.
   // The interface section: a count, a zero, and each interface with its role and its description.
   CoreLibrary::ByteWriter interfaceSection(_fileBytesMax);
@@ -74,7 +85,7 @@ std::expected<std::vector<std::uint8_t>, WriteError> WriteComponent(const Compon
   file.WriteU32(static_cast<std::uint32_t>(_parts.functions.size()));
   file.WriteU64(instructionCount);
   file.WriteU64(_parts.constants.size());
-  file.WriteU64(_parts.memoryImage.size());
+  file.WriteU64(memoryImage.size());
 
   file.WriteBytes(interfaceSection.Bytes());
   file.PadWithZeros(PCode::SECTION_ALIGNMENT_BYTES);
@@ -111,7 +122,7 @@ std::expected<std::vector<std::uint8_t>, WriteError> WriteComponent(const Compon
   {
     file.WriteU64(constant);
   }
-  file.WriteBytes(_parts.memoryImage);
+  file.WriteBytes(memoryImage);
 
   if (interfaceSection.Failed() || file.Failed())
   {

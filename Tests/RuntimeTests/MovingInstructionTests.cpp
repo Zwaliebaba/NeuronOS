@@ -67,10 +67,12 @@ public:
 
   TEST_METHOD(ConstWTakesTheEntryItsIndexNames)
   {
+    // Entries are first loaded in the order they are held, and loaded again in any order.
     Program program(".version 1\n.frames 4\n.constant 0x1111111111111111\n.constant 0x2222222222222222\n"
                     ".function F returns params 0 slots 2\n"
-                    "  constw s0, 1\n  constw s1, =0x3333333333333333\n  xor64 s0, s0, s1\n  ret s0\n.end\n");
-    Assert::AreEqual(std::uint64_t{0x1111111111111111u}, program.Returns(1, {}));
+                    "  constw s1, 0\n  constw s0, 1\n  constw s1, =0x4444444444444444\n  xor64 s0, s0, s1\n"
+                    "  constw s1, 0\n  xor64 s0, s0, s1\n  ret s0\n.end\n");
+    Assert::AreEqual(std::uint64_t{0x7777777777777777u}, program.Returns(1, {}));
   }
 
   TEST_METHOD(AddI32AddsASignedConstantToTheLowHalf)

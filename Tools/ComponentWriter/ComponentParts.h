@@ -3,7 +3,9 @@
 // A component as its parts, and the one function that writes them as a component file (Design/Components.md, "The
 // component file"). The assembler and the compiler both write a component through here, so that the file has one
 // writer. Every meaningless byte is zero and every section lies where the header says, which is what the verifier
-// holds a file to; what the parts say is written as given.
+// holds a file to; what the parts say is written as given, but for the zeros at the end of the memory image. The
+// constants are written as given too: a front that asks its ConstantPool in the order of the code gets them in the
+// order the verifier wants.
 #pragma once
 
 #include "Tools/ComponentWriter/WriteFault.h"
@@ -45,7 +47,8 @@ struct ComponentParts
   std::span<const std::uint32_t> exports; // for each operation of each exported interface, in order: its function's number
   std::span<const FunctionParts> functions;
   std::span<const std::uint64_t> constants;
-  std::span<const std::uint8_t> memoryImage; // what the start of the instance's memory holds when it starts
+  std::span<const std::uint8_t> memoryImage; // what the start of the instance's memory holds when it starts; zeros at
+                                             // its end, past the read-only part, are not written
 };
 
 /// Writes the component file. Nothing is written when a count does not fit its field or the file would be larger

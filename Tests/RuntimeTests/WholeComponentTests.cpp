@@ -215,11 +215,11 @@ constexpr std::array<std::uint8_t, 187> WHOLE_COMPONENT{
   0x00,
   0x00, // ret s0         (instruction 77; a = 0)
 
-  // The constants: one.
-  0x88,
-  0x77,
-  0x66,
-  0x55,
+  // The constants: one, which is *done* with a detail of 0x11223344.
+  0x01,
+  0x00,
+  0x00,
+  0x00,
   0x44,
   0x33,
   0x22,
@@ -228,7 +228,7 @@ constexpr std::array<std::uint8_t, 187> WHOLE_COMPONENT{
   // The memory image: 3 bytes.
   'A',
   'B',
-  0x00,
+  'C',
 };
 
 // The same component in the text form, as the printer writes it.
@@ -246,10 +246,10 @@ constexpr std::string_view WHOLE_COMPONENT_TEXT = ".version 1\n"
                                                   "    .u8 0x41, 0x42\n"
                                                   "\n"
                                                   ".data\n"
-                                                  "    .u8 0x00\n"
+                                                  "    .u8 0x43\n"
                                                   "\n"
                                                   ".function f1 returns params 1 slots 2\n"
-                                                  "    constw s1, =0x1122334455667788\n"
+                                                  "    constw s1, =0x1122334400000001\n"
                                                   "    mov s0, s1\n"
                                                   "    ret s0\n"
                                                   ".end\n";
@@ -292,10 +292,10 @@ public:
     Assert::AreEqual<std::uint64_t>(0x0000000000010004u, CoreLibrary::LoadLe64(component.Code().data()));
     Assert::AreEqual<std::uint64_t>(0x000000000000004Du, CoreLibrary::LoadLe64(component.Code().subspan(16).data()));
     Assert::AreEqual<std::size_t>(8, component.Constants().size());
-    Assert::AreEqual<std::uint64_t>(0x1122334455667788u, CoreLibrary::LoadLe64(component.Constants().data()));
+    Assert::AreEqual<std::uint64_t>(0x1122334400000001u, CoreLibrary::LoadLe64(component.Constants().data()));
     Assert::AreEqual<std::size_t>(3, component.MemoryImage().size());
     Assert::AreEqual<std::uint32_t>('A', component.MemoryImage()[0]);
-    Assert::AreEqual<std::uint32_t>(0, component.MemoryImage()[2]);
+    Assert::AreEqual<std::uint32_t>('C', component.MemoryImage()[2]);
   }
 
   TEST_METHOD(TheInterfacesNameIsTheHashOfItsKindAndItsDescription)
@@ -358,8 +358,8 @@ public:
     parts.interfaces.push_back({2, Join({Start(1, 1, 1, 0, "T"), Operation("F", 0, 0), Allowed()})});
     parts.exports = {1};
     parts.functions.push_back({2, 1, 1, {0x0000000000010004u, 0x0000000100000001u, 0x000000000000004Du}});
-    parts.constants = {0x1122334455667788u};
-    parts.memoryImage = {'A', 'B', 0};
+    parts.constants = {0x1122334400000001u};
+    parts.memoryImage = {'A', 'B', 'C'};
     const Bytes written = parts.Build();
     Assert::AreEqual<std::size_t>(WHOLE_COMPONENT.size(), written.size());
     for (std::size_t index = 0; index < written.size(); ++index)

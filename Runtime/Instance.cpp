@@ -59,8 +59,8 @@ constexpr std::uint64_t MESSAGE_BYTES_BESIDE_THE_AREA = 8;
   return Detail::BadValue;
 }
 
-// The detail of a call that was carried out, as the caller sees it: an interface's own, or none. The numbers
-// NeuronCore keeps for itself are not the far side's to give (ADR-009).
+// The detail a component gives, as its caller sees it: an interface's own, or none. The numbers NeuronCore keeps for
+// itself are not a component's to give (ADR-009); a provided interface is the runtime's own, and gives any.
 [[nodiscard]] constexpr std::uint32_t PassedDetail(std::uint32_t _detail) noexcept
 {
   return _detail >= PCode::DETAIL_FIRST_OF_AN_INTERFACE ? _detail : 0;
@@ -526,19 +526,30 @@ bool Instance::FinishCall(const MemberRun& _run, RunResult& _outResult) noexcept
     return false;
   }
 
-  // An exported function has returned. What it returns is an outcome and a detail, of which only the detail is
-  // its to give: across a fused link a call that was carried out is *done* (ADR-009).
+  // An exported function has returned. What it returns is an outcome in the low half and a detail in the upper
+  // (ADR-009). The outcome is passed on when its effect is *none* or *done*: a component says what became of the
+  // call it served, as a component in the middle must to hand on a failure from below. An outcome whose effect is
+  // unknown leaves a write to resolve, which nothing here can, and a number that is no outcome says nothing.
   const CallRecord& call = m_calls.back();
   const Member& callee = m_members[call.callee];
   const ComponentInterface& entry = callee.Definition().Interfaces()[call.calleeInterface];
+  const std::uint32_t outcomeNumber = static_cast<std::uint32_t>(_run.value);
   const std::uint32_t detail = static_cast<std::uint32_t>(_run.value >> 32u);
-  const CallFault fault = EncodeAnswer(entry.description, entry.description.operations[call.operation],
-                                       std::span<const std::uint64_t>(call.calleeSlots).subspan(1), callee.OwnMemory(), m_bytes);
+  const Outcome outcome = static_cast<Outcome>(outcomeNumber);
+  const bool isOutcome = outcomeNumber >= PCode::OUTCOME_FIRST && outcomeNumber <= PCode::OUTCOME_LAST;
+  CallFault fault = isOutcome && PCode::EffectOf(outcome) != PCode::Effect::Unknown ? CallFault::None : CallFault::BadValue;
+  m_bytes.clear();
+  if (fault == CallFault::None && PCode::EffectOf(outcome) == PCode::Effect::Done)
+  {
+    // Results come with an effect of *done*, and with no other.
+    fault = EncodeAnswer(entry.description, entry.description.operations[call.operation],
+                         std::span<const std::uint64_t>(call.calleeSlots).subspan(1), callee.OwnMemory(), m_bytes);
+  }
   if (fault != CallFault::None)
   {
-    // What the function left is not the operation's results: a `bool` that is neither 0 nor 1, or more elements
-    // than the room it was told. It has broken the interface, and across a fused link that stops the instance, at
-    // the instruction that returned.
+    // What the function returned is not an answer: an outcome it may not give, a `bool` that is neither 0 nor 1, or
+    // more elements than the room it was told. It has broken the interface, and across a fused link that stops the
+    // instance, at the instruction that returned.
     m_bytes.clear();
     _outResult = StopAsFault(call.callee, FaultKind::BadAnswer, _run.functionNumber, _run.instructionIndex, 0);
     return false;
@@ -548,7 +559,7 @@ bool Instance::FinishCall(const MemberRun& _run, RunResult& _outResult) noexcept
   if (call.hasCaller)
   {
     const std::uint32_t calleeIndex = call.callee;
-    const CallFault delivery = DeliverAnswer(Outcome::Done, detail, m_bytes);
+    const CallFault delivery = DeliverAnswer(outcome, PassedDetail(detail), m_bytes);
     if (delivery == CallFault::None)
     {
       return true;
@@ -564,7 +575,7 @@ bool Instance::FinishCall(const MemberRun& _run, RunResult& _outResult) noexcept
   // The call came from outside: the answer stays in hand for whoever made it.
   m_calls.pop_back();
   m_state = InstanceState::Idle;
-  _outResult = RunResult{.status = RunStatus::Returned, .value = PCode::MakeResultWord(Outcome::Done, PassedDetail(detail)), .fault = {}};
+  _outResult = RunResult{.status = RunStatus::Returned, .value = PCode::MakeResultWord(outcome, PassedDetail(detail)), .fault = {}};
   return false;
 }
 
@@ -594,6 +605,8 @@ AnswerStatus Instance::AnswerPending(Outcome _outcome, std::uint32_t _detail, st
     return AnswerStatus::UnknownNotBuilt;
   }
 
+  // The detail is passed as it is: a provided interface is the runtime's own side, and may give NeuronCore's own
+  // details as well as its interface's (ADR-009).
   switch (DeliverAnswer(_outcome, _detail, _answer))
   {
   case CallFault::None:
@@ -642,7 +655,7 @@ CallFault Instance::DeliverAnswer(Outcome _outcome, std::uint32_t _detail, std::
   Handle& handle = m_handles[call.caller][call.handleNumber - std::size_t{1}];
   const PCode::ProtocolStep step = entry.description.ProtocolOf(operation)[handle.state];
   handle.state = isDone ? step.stateWhenDone : step.stateWhenNone;
-  slots[call.resultSlot] = PCode::MakeResultWord(_outcome, PassedDetail(_detail));
+  slots[call.resultSlot] = PCode::MakeResultWord(_outcome, _detail);
   m_current = call.caller;
   m_calls.pop_back();
   return CallFault::None;

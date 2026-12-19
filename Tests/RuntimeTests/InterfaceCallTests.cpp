@@ -227,23 +227,39 @@ public:
     Assert::AreEqual(std::uint64_t{0}, group.U64At(SERVICE, SERVICE_CALL_AREA_ADDRESS));
   }
 
-  TEST_METHOD(ACallThatWasCarriedOutIsDoneAndOnlyAnInterfacesOwnDetailIsPassedOn)
+  TEST_METHOD(AServiceSaysWhatBecameOfTheCallAndOnlyAnInterfacesOwnDetailIsPassedOn)
   {
-    // The service returns what it is given. The outcome it names is not its to give, and neither is a detail that
-    // NeuronCore keeps for itself: numbers 1 to 255.
+    // The service returns what it is given. Any outcome whose effect is *none* or *done* is its to give, and so is
+    // any detail but the ones NeuronCore keeps for itself: numbers 1 to 255, which reach the caller as zero.
     Group group(ClientAndService());
     const auto answer = [&group](std::uint64_t _returned)
     { return group.Returns(CLIENT, FunctionOf(SERVICE_ANSWER), {HANDLE, _returned}); };
     Assert::AreEqual(DONE, answer(1));
-    Assert::AreEqual(DONE, answer(0));
-    Assert::AreEqual(DONE, answer(13)); // timed out, it says
-    Assert::AreEqual(DoneWith(300), answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 300)));
+    Assert::AreEqual(std::uint64_t{2}, answer(2)); // not yet synced, which is done
+    Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Rejected, 300), answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 300)));
+    Assert::AreEqual(std::uint64_t{8}, answer(PCode::MakeResultWord(PCode::Outcome::Busy, 5)));
     Assert::AreEqual(DoneWith(256), answer(DoneWith(256)));
     Assert::AreEqual(DONE, answer(DoneWith(255)));
     Assert::AreEqual(DONE, answer(DoneWith(1)));
-    Assert::AreEqual(DONE, answer(PCode::MakeResultWord(PCode::Outcome::NeedsChecking, static_cast<std::uint32_t>(Detail::Faulted))));
-    Assert::AreEqual(DoneWith(0xFFFFFFFFu), answer(0xFFFFFFFFFFFFFFFFu));
-    Assert::AreEqual(std::uint64_t{9}, ServiceCalls(group));
+    Assert::AreEqual(DoneWith(0xFFFFFFFFu), answer(DoneWith(0xFFFFFFFFu)));
+    Assert::AreEqual(std::uint64_t{8}, ServiceCalls(group));
+  }
+
+  TEST_METHOD(AServiceThatReturnsNoOutcomeOrOneWhoseEffectIsUnknownHasBrokenTheInterface)
+  {
+    // Unknown leaves a write to resolve, which nothing can until `retryi` is designed, and a number that is no
+    // outcome says nothing at all. Across a fused link that is a fault where it returned: Answer's `ret` is its
+    // instruction 1.
+    for (const std::uint64_t returned :
+         {std::uint64_t{0}, std::uint64_t{3}, std::uint64_t{13}, std::uint64_t{15}, std::uint64_t{0xFFFFFFFFu},
+          PCode::MakeResultWord(PCode::Outcome::NeedsChecking, static_cast<std::uint32_t>(Detail::Faulted)), 0xFFFFFFFFFFFFFFFFu})
+    {
+      Group group(ClientAndService());
+      ExpectFaultIn(group.Call(CLIENT, FunctionOf(SERVICE_ANSWER), {HANDLE, returned}), SERVICE, FaultKind::BadAnswer,
+                    FunctionOf(SERVICE_ANSWER), 1);
+      ExpectState(InstanceState::Faulted, group);
+      Assert::AreEqual(std::uint64_t{1}, ServiceCalls(group));
+    }
   }
 
   TEST_METHOD(AsManyElementsAsThereWasRoomForComeBack)

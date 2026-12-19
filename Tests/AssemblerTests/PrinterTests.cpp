@@ -322,7 +322,9 @@ public:
     Assert::IsTrue(Contains(printed,
                             ".data\n    .zero 40\n"
                             "    .u8 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66\n"
-                            "    .u8 0x67, 0x00, 0x00, 0x00\n"));
+                            "    .u8 0x67\n"));
+    // The three zeros after it were not written: the memory is zero there anyway.
+    Assert::IsFalse(Contains(printed, "0x67, "));
   }
 
   TEST_METHOD(AnEmptyFunctionAndOneOfEveryNumberPrint)
@@ -449,7 +451,8 @@ public:
   {
     ExpectPrintFault(PrintFault::TooLarge, Bytes(Assembler::ASSEMBLER_COMPONENT_BYTES_MAX + 1, 0));
     // Four million bytes that are not zero print as six characters each, which is more text than the assembler takes.
-    Bytes file = AssembleText(".version 1\n.data\n.zero 4000000\n");
+    // The last is not zero, or the image would end where its zeros begin.
+    Bytes file = AssembleText(".version 1\n.data\n.zero 3999999\n.u8 1\n");
     std::fill(file.end() - 4000000, file.end(), std::uint8_t{0x55});
     ExpectPrintFault(PrintFault::TooLarge, file);
   }

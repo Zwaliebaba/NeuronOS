@@ -498,7 +498,10 @@ on the bits.
 This is what the compiler writes and what the runtime is given: one file for one component.
 
 - **A component is one file, and its hash is the hash of the file.** Nothing in it is optional and
-  nothing is left to choose, so one component has one spelling. Like every hash, it is taken with
+  nothing is left to choose, so one component has one spelling: the verifier refuses every other
+  *(owner's decision, 2026-12-19)*. That includes the two parts a writer could otherwise vary —
+  the constants section holds each number once, in the order the code first loads it, and the
+  memory image does not end in a zero past its read-only part. Like every hash, it is taken with
   the kind in front — here the kind for a component
   ([Objects.md](Objects.md#what-an-object-is)) — and the kind is not part of the file.
 - **Everything in it is little-endian, and every section starts at a multiple of 8 bytes.** After
@@ -513,8 +516,8 @@ This is what the compiler writes and what the runtime is given: one file for one
   | **Exports** | For each operation the component exports, in the interface's order, the number of the function that carries it out: 4 bytes each. |
   | **Functions** | One record of 16 bytes for each function: its first instruction (4 bytes), how many instructions it has (4), how many slots its frame has (4), how many parameters it takes (2), and whether it returns a value (2). |
   | **Code** | Every function's instructions, one 64-bit word each. |
-  | **Constants** | The constants too wide for an instruction, 64 bits each, for the whole component. |
-  | **Memory image** | The bytes the instance's memory starts with, placed at its first address. The rest of the memory is zero. |
+  | **Constants** | The constants too wide for an instruction, 64 bits each, for the whole component: each number once, every one loaded, in the order the code first loads them. |
+  | **Memory image** | The bytes the instance's memory starts with, placed at its first address. The rest of the memory is zero, so the image does not end in a zero past its read-only part. |
 
 - **The header says how big each section is, and not where it is:**
 
@@ -854,9 +857,10 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 - **`a` receives the outcome and its detail.** The low half is the outcome as a number, 1 to 14 in
   the order of the table in [Failure.md](Failure.md#outcomes). The upper half is the detail: a
   32-bit number, zero when there is none. Across a fused link to another component the outcome
-  is *done*, or *rejected* when the runtime refused the call. An interface the runtime itself
-  provides answers with any of the outcomes whose effect is known, and with a detail of the
-  interface's own *(owner's decision, 2026-12-19)*: a console that is gone can say so.
+  is the one the called function returned, or *rejected* when the runtime refused the call. An
+  interface the runtime itself provides answers with any of the outcomes whose effect is known,
+  and with any detail, NeuronCore's own included *(owner's decisions, 2026-12-19)*: a console
+  that is gone can say so, and so can a capability that has expired.
 - **A detail is a number and nothing more.** Each interface defines its own as an enum, and
   NeuronCore keeps a range for the ones it gives itself, such as a call out of order, a number
   that names no handle, a result too large and a fault on the other side. No memory is written for
@@ -868,10 +872,15 @@ Handles are left out of the bytes and listed beside them, in the order they are 
   the operation it is exported for. The addresses it is given lie in the component's **call area**.
 - **Its first slot, the handle, is zero for now** *(owner's decision, 2026-12-19)*. What a
   component is told about who called it waits for handles as values.
-- **Of what an exported function returns, only the detail is its to give** *(owner's decision,
-  2026-12-19)*. Across a fused link a call that was carried out is *done*, whatever outcome the
-  function names. Its detail reaches the caller if it is zero or one of the interface's own, 256
-  and up; a number NeuronCore keeps for itself, 1 to 255, becomes zero.
+- **An exported function returns what became of the call** *(owner's decision, 2026-12-19)*: an
+  outcome in the low half and a detail in the upper, as `a` receives them. Any outcome whose
+  effect is *none* or *done* is passed on, so a component in the middle can hand on a failure
+  from below; with *none* no results go back, and the caller's handle moves as its protocol says
+  for that. The component is trusted about its own effect. An outcome whose effect is unknown,
+  or a number that is no outcome, stops the instance as a bad answer, until `retryi` gives
+  *unknown* something to resolve it with. The detail reaches the caller if it is zero or one of
+  the interface's own, 256 and up; a number NeuronCore keeps for itself, 1 to 255, becomes zero,
+  since a component must not speak as the runtime.
 - **A number that arrives in a slot is widened as the load instructions widen what they read**
   *(owner's decision, 2026-12-19)*: an unsigned one with zeros, a signed one with its sign, a bool
   as 0 or 1, and a 32-bit float as its bits with zeros above.
@@ -1133,7 +1142,7 @@ fit.
 | `.memory n` | The instance's memory, in bytes. Left out, zero |
 | `.frames n` | The frame slots. Left out, zero |
 | `.callarea n` | The call area, in bytes. Left out, zero |
-| `.constant n` | One entry of the constants section as it is, ahead of the entries `=` makes. `constw` then names it by its index. For a constants section that `=` would not have written |
+| `.constant n` | One entry of the constants section as it is, ahead of the entries `=` makes. `constw` then names it by its index. `=` writes every constants section the verifier accepts, so this is for one it refuses |
 | `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only. The fields are `mark`, `version`, `zero`, `memory`, `readonly`, `callarea`, `frames`, `interface`, `exports`, `functions`, `instructions`, `constants` and `image` |
 
 **Directives for functions**
@@ -1162,7 +1171,8 @@ Functions are numbered from 1 in the order they are written.
 | `.address name` | The 8-byte address of a data label, or the number of a function. A number may be written in place of the name, as everywhere |
 
 The read-only data comes first, from address 65,536. The memory image ends with the last byte
-written, and the rest of the memory is zero.
+written that is not zero, or with the read-only data if that is longer, and the rest of the
+memory is zero.
 
 **Directives for interfaces**
 
@@ -1258,8 +1268,8 @@ done:
   interface and an operation have their names, and are printed by them where the name says which
   is meant, and by number where it does not.
 - **A word that no instruction's line gives back is printed as `.word`**, and a constants section
-  that `=` would not have written is printed as `.constant` lines, with each `constw` naming its
-  entry by index.
+  that `=` would not have written — which the verifier refuses — is printed as `.constant` lines,
+  with each `constw` naming its entry by index.
 - **Assembling what was printed gives the same bytes** *(follows)* for every component the
   verifier accepts, since a component has one spelling. That is a test the tool runs on itself:
   it says so when the bytes differ, which only happens for a component no verifier accepts.

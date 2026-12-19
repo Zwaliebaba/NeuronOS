@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace Neuron::Runtime
 {
@@ -38,6 +39,14 @@ namespace
   error.fault = _fault;
   error.interfaceIndex = static_cast<std::uint32_t>(_interfaceIndex);
   error.detail = _detail;
+  return error;
+}
+
+[[nodiscard]] VerifyError ConstantFault(VerifyFault _fault, std::uint64_t _constantIndex) noexcept
+{
+  VerifyError error;
+  error.fault = _fault;
+  error.constantIndex = _constantIndex;
   return error;
 }
 
@@ -99,6 +108,10 @@ std::expected<Component, VerifyError> Component::Verify(std::span<const std::uin
   if (error.fault == VerifyFault::None)
   {
     error = component.VerifyCode();
+  }
+  if (error.fault == VerifyFault::None)
+  {
+    error = component.VerifyConstants();
   }
   if (error.fault != VerifyFault::None)
   {
@@ -227,6 +240,13 @@ VerifyError Component::VerifyMemory() const noexcept
   if (m_header.readOnlyBytes > m_header.memoryImageBytes)
   {
     return Fault(VerifyFault::ReadOnlyExceedsImage);
+  }
+  // The memory is zero past the image, so a zero at its end could be stated or not: one component, two files. The
+  // read-only part is another matter, since its size says which bytes can't be written, so the image may end in
+  // zeros of its own.
+  if (m_header.memoryImageBytes > m_header.readOnlyBytes && MemoryImage().back() == 0)
+  {
+    return Fault(VerifyFault::ImageEndsInZero);
   }
   return Fault(VerifyFault::None);
 }
@@ -426,6 +446,9 @@ VerifyError Component::VerifyExports() const noexcept
 VerifyError Component::VerifyCode() const noexcept
 {
   const std::span<const std::uint8_t> code = Code();
+  // The constants section holds its entries in the order the code first loads them (ADR-004), so an entry is loaded
+  // first only once every entry ahead of it has been.
+  std::uint64_t constantsLoaded = 0;
   for (std::size_t index = 0; index < m_functions.size(); ++index)
   {
     const PCode::FunctionRecord& function = m_functions[index];
@@ -441,6 +464,18 @@ VerifyError Component::VerifyCode() const noexcept
       {
         return FunctionFault(fault, index, instruction);
       }
+      if (static_cast<PCode::Opcode>(PCode::OpcodeOf(word)) == PCode::Opcode::ConstW)
+      {
+        const std::uint32_t entry = PCode::FieldK(word);
+        if (entry > constantsLoaded)
+        {
+          return FunctionFault(VerifyFault::ConstantOutOfOrder, index, instruction);
+        }
+        if (entry == constantsLoaded)
+        {
+          ++constantsLoaded;
+        }
+      }
     }
     // Running off the end of a function can't happen: the last instruction always goes somewhere else.
     const PCode::Opcode last = static_cast<PCode::Opcode>(PCode::OpcodeOf(word));
@@ -449,6 +484,38 @@ VerifyError Component::VerifyCode() const noexcept
     {
       return FunctionFault(VerifyFault::FunctionDoesNotEnd, index, function.instructionCount - 1);
     }
+  }
+  if (constantsLoaded < m_header.constantCount)
+  {
+    // Every entry before this one was loaded, in order, and this one never was.
+    return ConstantFault(VerifyFault::ConstantUnused, constantsLoaded);
+  }
+  return Fault(VerifyFault::None);
+}
+
+VerifyError Component::VerifyConstants() const noexcept
+{
+  // Equal numbers share one entry. Sorted by number, and by place among equal numbers, the entries that repeat one
+  // before them lie just after it; the one reported is the first in the section, whatever the sort's own order of
+  // equal elements, since no two elements are equal here (AGENTS.md R21). The section is bounded by the file's size.
+  const std::span<const std::uint8_t> constants = Constants();
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> entries(static_cast<std::size_t>(m_header.constantCount));
+  for (std::size_t index = 0; index < entries.size(); ++index)
+  {
+    entries[index] = {CoreLibrary::LoadLe64(constants.subspan(index * PCode::CONSTANT_BYTES).data()), index};
+  }
+  std::ranges::sort(entries);
+  std::uint64_t repeated = std::numeric_limits<std::uint64_t>::max();
+  for (std::size_t position = 1; position < entries.size(); ++position)
+  {
+    if (entries[position].first == entries[position - 1].first)
+    {
+      repeated = std::min(repeated, entries[position].second);
+    }
+  }
+  if (repeated != std::numeric_limits<std::uint64_t>::max())
+  {
+    return ConstantFault(VerifyFault::ConstantRepeated, repeated);
   }
   return Fault(VerifyFault::None);
 }

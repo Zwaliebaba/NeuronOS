@@ -43,8 +43,6 @@ constexpr std::uint32_t SERVICE = 2;    // exported
 constexpr std::uint32_t CHILD = 3;      // only named, by SPLITTABLE's second operation
 constexpr std::uint32_t INTERFACE_COUNT = 4;
 
-constexpr std::uint32_t CONSTANT_COUNT = 2;
-
 constexpr std::uint64_t END_0 = PCode::MakeConstantWord(Opcode::End, 0, 0);
 constexpr std::uint64_t RET_S0 = PCode::MakeFieldsWord(Opcode::Ret, 0, 0, 0);
 constexpr std::uint64_t RETV = PCode::MakeFieldsWord(Opcode::RetV, 0, 0, 0);
@@ -64,8 +62,11 @@ std::uint64_t Constant(Opcode _opcode, std::uint32_t _a, std::uint32_t _k)
   return PCode::MakeConstantWord(_opcode, static_cast<std::uint16_t>(_a), _k);
 }
 
-// A component whose function 1 has this code, a frame of `_slotCount` slots, and returns a value or not.
-Bytes WithCode(const std::vector<std::uint64_t>& _code, std::uint32_t _slotCount = SLOT_COUNT, std::uint32_t _returnsValue = 0)
+// A component whose function 1 has this code, a frame of `_slotCount` slots, and returns a value or not, and whose
+// constants section holds these numbers. The code loads them, if it is to be accepted: an entry nothing loads is a
+// fault of its own.
+Bytes WithCode(const std::vector<std::uint64_t>& _code, std::uint32_t _slotCount = SLOT_COUNT, std::uint32_t _returnsValue = 0,
+               const std::vector<std::uint64_t>& _constants = {})
 {
   const Bytes child = Start(1, 1, 0, 0, "Child");
   const Crypto::Hash256 childHash = Crypto::HashOf(Crypto::HashKind::Interface, child);
@@ -84,7 +85,7 @@ Bytes WithCode(const std::vector<std::uint64_t>& _code, std::uint32_t _slotCount
   parts.functions.push_back({1, 0, 0, {RETV}});
   parts.functions.push_back({2, 0, 1, {RET_S0}});
   parts.functions.push_back({2, 2, 0, {RETV}});
-  parts.constants = {1, 2};
+  parts.constants = _constants;
   return parts.Build();
 }
 
@@ -138,10 +139,12 @@ std::uint64_t Encode(std::uint32_t _opcode, const PCode::InstructionInfo& _info,
 }
 
 // A component whose function 1 is this instruction and then `end`. It returns a value only if the instruction is
-// `ret`, which is allowed nowhere else.
+// `ret`, which is allowed nowhere else, and has one constant only if the instruction is `constw`, which loads it.
 Bytes WithInstruction(std::uint32_t _opcode, std::uint64_t _word)
 {
-  return WithCode({_word, END_0}, SLOT_COUNT, _opcode == static_cast<std::uint32_t>(Opcode::Ret) ? 1u : 0u);
+  const Opcode opcode = static_cast<Opcode>(_opcode);
+  return WithCode({_word, END_0}, SLOT_COUNT, opcode == Opcode::Ret ? 1u : 0u,
+                  opcode == Opcode::ConstW ? std::vector<std::uint64_t>{1} : std::vector<std::uint64_t>{});
 }
 
 // True for a slot field after which the instruction reads further slots, so that the frame's last slot is not
@@ -268,8 +271,9 @@ public:
     {
       const PCode::InstructionInfo& info = *PCode::FindInstruction(static_cast<std::uint16_t>(opcode));
       const std::uint64_t word = Encode(opcode, info, ValidFields(info));
-      const Bytes file = WithCode({END_0, word}, SLOT_COUNT, opcode == static_cast<std::uint32_t>(Opcode::Ret) ? 1u : 0u);
       const Opcode last = static_cast<Opcode>(opcode);
+      const Bytes file = WithCode({END_0, word}, SLOT_COUNT, last == Opcode::Ret ? 1u : 0u,
+                                  last == Opcode::ConstW ? std::vector<std::uint64_t>{1} : std::vector<std::uint64_t>{});
       if (last == Opcode::Jmp || last == Opcode::Ret || last == Opcode::RetV || last == Opcode::Stop || last == Opcode::End)
       {
         ExpectAccepted(file);
@@ -304,9 +308,63 @@ public:
 
   TEST_METHOD(AConstantIsInTheConstantsSection)
   {
-    ExpectAccepted(WithCode({Constant(Opcode::ConstW, 1, CONSTANT_COUNT - 1), END_0}));
-    ExpectFaultAt(VerifyFault::NoSuchConstant, 1, 0, WithCode({Constant(Opcode::ConstW, 1, CONSTANT_COUNT), END_0}));
-    ExpectFaultAt(VerifyFault::NoSuchConstant, 1, 0, WithCode({Constant(Opcode::ConstW, 1, 0xFFFFFFFFu), END_0}));
+    const std::vector<std::uint64_t> two = {1, 2};
+    ExpectAccepted(WithCode({Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 1), END_0}, SLOT_COUNT, 0, two));
+    ExpectFaultAt(VerifyFault::NoSuchConstant, 1, 1,
+                  WithCode({Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 2), END_0}, SLOT_COUNT, 0, two));
+    ExpectFaultAt(VerifyFault::NoSuchConstant, 1, 0, WithCode({Constant(Opcode::ConstW, 1, 0xFFFFFFFFu), END_0}, SLOT_COUNT, 0, two));
+    ExpectFaultAt(VerifyFault::NoSuchConstant, 1, 0, WithCode({Constant(Opcode::ConstW, 1, 0), END_0}));
+  }
+
+  // ── One spelling: the constants section ───────────────────────────────────────────────────────────────────────
+
+  TEST_METHOD(ConstantsAreFirstLoadedInTheOrderTheyAreHeld)
+  {
+    const std::vector<std::uint64_t> two = {1, 2};
+    ExpectFaultAt(VerifyFault::ConstantOutOfOrder, 1, 0,
+                  WithCode({Constant(Opcode::ConstW, 1, 1), Constant(Opcode::ConstW, 1, 0), END_0}, SLOT_COUNT, 0, two));
+    ExpectFaultAt(VerifyFault::ConstantOutOfOrder, 1, 2,
+                  WithCode({Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 2), END_0},
+                           SLOT_COUNT, 0, {1, 2, 3}));
+    // Loaded again, an entry may be loaded in any order: only the first load of each is placed.
+    ExpectAccepted(WithCode({Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 1), Constant(Opcode::ConstW, 1, 0),
+                             Constant(Opcode::ConstW, 1, 1), END_0},
+                            SLOT_COUNT, 0, two));
+  }
+
+  TEST_METHOD(TheOrderOfFirstLoadsRunsThroughTheFunctionsInTheirOrder)
+  {
+    ComponentBytes parts;
+    parts.functions.push_back({1, 0, 0, {Constant(Opcode::ConstW, 0, 0), END_0}});
+    parts.functions.push_back({1, 0, 0, {Constant(Opcode::ConstW, 0, 1), END_0}});
+    parts.constants = {1, 2};
+    ExpectAccepted(parts.Build());
+    parts.functions[0].code = {Constant(Opcode::ConstW, 0, 1), END_0};
+    parts.functions[1].code = {Constant(Opcode::ConstW, 0, 0), END_0};
+    ExpectFaultAt(VerifyFault::ConstantOutOfOrder, 1, 0, parts.Build());
+  }
+
+  TEST_METHOD(EveryConstantIsLoaded)
+  {
+    ExpectConstantFault(VerifyFault::ConstantUnused, 0, WithCode({END_0}, SLOT_COUNT, 0, {1}));
+    ExpectConstantFault(VerifyFault::ConstantUnused, 1, WithCode({Constant(Opcode::ConstW, 1, 0), END_0}, SLOT_COUNT, 0, {1, 2}));
+    ExpectConstantFault(VerifyFault::ConstantUnused, 2,
+                        WithCode({Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 1), END_0}, SLOT_COUNT, 0, {1, 2, 3}));
+  }
+
+  TEST_METHOD(NoTwoConstantsHoldTheSameNumber)
+  {
+    const std::vector<std::uint64_t> threeLoads = {Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 1),
+                                                   Constant(Opcode::ConstW, 1, 2), END_0};
+    ExpectConstantFault(VerifyFault::ConstantRepeated, 1, WithCode(threeLoads, SLOT_COUNT, 0, {7, 7, 8}));
+    ExpectConstantFault(VerifyFault::ConstantRepeated, 2, WithCode(threeLoads, SLOT_COUNT, 0, {7, 8, 7}));
+    ExpectConstantFault(VerifyFault::ConstantRepeated, 2, WithCode(threeLoads, SLOT_COUNT, 0, {8, 7, 7}));
+    // The first repeat in the section is reported, whichever number repeats.
+    const std::vector<std::uint64_t> fourLoads = {Constant(Opcode::ConstW, 1, 0), Constant(Opcode::ConstW, 1, 1),
+                                                  Constant(Opcode::ConstW, 1, 2), Constant(Opcode::ConstW, 1, 3), END_0};
+    ExpectConstantFault(VerifyFault::ConstantRepeated, 2, WithCode(fourLoads, SLOT_COUNT, 0, {9, 1, 9, 1}));
+    ExpectConstantFault(VerifyFault::ConstantRepeated, 3, WithCode(fourLoads, SLOT_COUNT, 0, {9, 1, 2, 1}));
+    ExpectAccepted(WithCode(fourLoads, SLOT_COUNT, 0, {0, 0xFFFFFFFFFFFFFFFFu, 1, 0x8000000000000000u}));
   }
 
   TEST_METHOD(ANumberInAnInstructionIsAnyNumber)

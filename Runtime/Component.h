@@ -83,6 +83,7 @@ private:
   [[nodiscard]] VerifyError VerifyFunctions() noexcept;
   [[nodiscard]] VerifyError VerifyExports() const noexcept;
   [[nodiscard]] VerifyError VerifyCode() const noexcept;
+  [[nodiscard]] VerifyError VerifyConstants() const noexcept;
   [[nodiscard]] VerifyFault VerifyInstruction(std::uint64_t _word, const PCode::FunctionRecord& _function) const noexcept;
 
   [[nodiscard]] std::span<const std::uint8_t> Section(std::uint64_t _offset, std::uint64_t _byteCount) const noexcept;

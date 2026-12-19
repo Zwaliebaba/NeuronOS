@@ -443,8 +443,8 @@ public:
 
   TEST_METHOD(AComponentOfTheLargestSizeIsRefusedAsAWholeNotInItsParts)
   {
-    // The image alone fits, and with the header it does not.
-    ExpectFault(AssembleFault::TooLarge, 0, ".version 1\n.data\n.zero 67108864\n");
+    // The image alone fits, and with the header it does not. Its last byte is not zero, or it would not be written.
+    ExpectFault(AssembleFault::TooLarge, 0, ".version 1\n.data\n.zero 67108863\n.u8 1\n");
   }
 
   TEST_METHOD(TheFirstFaultIsTheOneReported)
