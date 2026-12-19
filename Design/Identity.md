@@ -3,7 +3,8 @@
 **Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across
 their own devices. Anything that only matters once other people are involved is listed under
-*Deferred* rather than designed here.
+*Deferred* rather than designed here. Two sections are drafts that the owner has not yet reviewed,
+and each says so at its head.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -27,8 +28,9 @@ and do nothing else.
 There is no central authority, and none is needed to create, check or change an identity.
 
 - **An identity is the hash of its first event.** The *inception event* contains the identity's
-  first public keys. The identifier is the hash of that event, so anyone can check that an
-  identifier and a key belong together without asking anyone.
+  first public keys, and the commitment to its fallback key ([The fallback key](#the-fallback-key)).
+  The identifier is the hash of that event, so anyone can check that an identifier and a key belong
+  together without asking anyone.
 - **Every later change is an event in the identity's key-event log**: adding a device, suspending
   one, removing one, replacing a root key. Each event is signed and names, by hash, the events its
   signer had seen, so it can't be rewritten or dropped without showing.
@@ -58,9 +60,11 @@ You (person)            identifier = hash of the inception event
   If one is lost, the other removes it and adds a replacement. One can travel while the other
   stays somewhere safe. Root keys are used whenever the set of your devices changes, for recovery,
   and to undo what a thief did.
-- **No key commits to a successor.** A security key makes its keys inside itself and can't take one
-  in, so a next key committed to in advance would sit in the same hardware and be lost or stolen
-  with it. A root key is replaced by the other root key, and by nothing else.
+- **No root key commits to a successor.** A security key makes its keys inside itself and can't
+  take one in, so a next key committed to in advance would sit in the same hardware and be lost or
+  stolen with it. A root key is replaced by the other root key, and otherwise only by a switch
+  ([The fallback key](#the-fallback-key)), which is the one commitment the identity makes in
+  advance and is kept outside any hardware.
 - **Every use of a root key needs its PIN** (FIDO2 user verification), and the security key's
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
@@ -107,6 +111,7 @@ on. Everything else takes a root key.
 | **Remove a device** (lost, stolen, retired) | A root key. The event states a cut, and names an heir and where it starts. | On each device as soon as it learns of it |
 | **Name an heir** (for a device removed without one) | A root key. The event names the heir and where it starts. | On each device as soon as it learns of it |
 | **Replace a root key** | The other root key, which removes the old key and adds the new one | On each device as soon as it learns of it |
+| **Switch** (root signatures can be forged, or the fallback key was copied) | The fallback key and a root key, together | See [The fallback key](#the-fallback-key) |
 | **Lower the time floor** | A root key. The event states a time. | See [When a suspension bites](#when-a-suspension-bites) |
 | **Recover** (no device of yours left to use) | A root key | See [Recovery from total loss](#recovery-from-total-loss) |
 
@@ -262,9 +267,12 @@ merged nor dropped: your devices hold them aside and show them to you to accept 
 
 **Accepted limit:** removing a device stops *future* access. Every object it could read gets a new
 key epoch for versions written afterwards ([Objects.md](Objects.md#encryption-and-keys)), and the
-removed device is never given it. Data the device had already synced stays readable on it. No
-design can take back what a stolen device already holds; hardware-backed keys and the device lock
-are what slow a thief down.
+removed device is never given it. Every version in an epoch whose key the device was given stays
+readable to whoever holds the device and can use its key: what it had already synced, and also
+anything else in those epochs whose ciphertext they can get, since ciphertext is not secret. That
+is why a cache device is to be wrapped only for what it keeps
+([Objects.md](Objects.md#what-the-algorithms-must-give)). No design can take back what a stolen
+device already holds; hardware-backed keys and the device lock are what slow a thief down.
 
 ### Concurrent identity events
 
@@ -296,12 +304,130 @@ its own rules, and **every device that holds the same events derives the same re
    that has been removed can't cause it afterwards: by rule 3, whatever it signs that its removal
    had not seen is void. Two removals of one device are not contradictory
    ([Device lifecycle](#device-lifecycle)).
+7. **A switch voids what it had not seen** *(draft, with [The fallback key](#the-fallback-key))*.
+   Every event that rests on root authority and is not in the past the switch names is void, as in
+   rule 3, and void spreads as in rule 4. Two switches that had not seen each other are
+   contradictory, as in rule 6.
 
 These rules are written as C functions that keep no state: who counts, what is void, who is a
 member, where a cut and an heir's start are, what is admitted and what is held are each computed
 from a log and a store, with no clock and no I/O. A harness runs those same functions against
 every ordering of adds, suspensions, lifts and removals across partitioned devices, up to a stated
 bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
+
+## The fallback key
+
+**The inception event commits to a fallback key** *(owner's decision, 2026-12-19)*. **The rest of
+this section is a draft for the owner's review**: that the commitment exists was decided, and how
+the key is used was not put to the owner as a question. It has to be settled before the rules are
+written as code, because it adds a rule to them ([Concurrent identity
+events](#concurrent-identity-events), rule 7).
+
+**Why.** A root key lives in a security key, which signs with elliptic curves and with nothing
+else ([Deferred](#deferred)). Its public key is in your key-event log, and the log is shown to any
+machine that has to check a capability of yours ([Execution.md](Execution.md#egress)). A large
+enough quantum computer works a private key out from its public key. From the day one exists,
+whoever has it can sign as your root key — add a device, replace the other root key — and nothing
+in the log tells those events from yours. Your identifier is the hash of the inception event, so a
+remedy that is not in that event from the start can never be added to it.
+
+- **The inception event holds the hash of the fallback key's public key, and not the key.** Until
+  the key is used, nothing in the log gives a quantum computer anything to work from.
+- **The fallback key signs with a scheme that rests on a hash function alone.** It is used once
+  (below), so a scheme made for one signature is enough, and such a scheme needs nothing beyond the
+  hash that is already written here. Which one is an ADR.
+- **It is made in software when the identity is, written down, and kept by no device.** It belongs
+  where the second root security key is: somewhere safe. It has no PIN.
+- **Alone it authorizes nothing.** It signs one kind of event, the **switch**, and a switch counts
+  only if a root key has signed it too: a key that was a root key in the past the switch names. A
+  found copy of the fallback key is useless without a root security key and its PIN. A quantum
+  computer that can forge a root key's signature still does not have the fallback key.
+- **A switch names the root keys from then on, and a new commitment.** The root keys may be new
+  ones, of a scheme that holds, or the same as before. The fallback key that signed the switch is
+  spent.
+- **A switch voids what it had not seen.** Every event that rests on root authority and is not in
+  the past the switch names is void, as after a removal, and void spreads as it does there. This is
+  how forged root events are undone: you sign the switch from the last state of your log that you
+  know to be yours.
+- **It is a way back, not a shield** *(follows)*. Until you switch, a forged root event counts, and
+  a device added by one is handed keys. The switch gives the identity back. What was read in
+  between stays read.
+
+**Accepted limits:**
+
+- **The fallback key together with any security key that was ever a root key of yours, and its
+  PIN, can switch** — from a past in which that security key still counted. A removed root key is
+  therefore harmless only while the fallback key is safe. Two such switches, the thief's and
+  yours, leave the identity *contested*.
+- **A fallback key that is lost can't be replaced.** Only a switch changes the commitment, and a
+  switch needs the key. The identity carries on without one. If a root key could set a new
+  commitment by itself, so could whoever had forged that root key.
+- **A fallback key that may have been copied is spent on purpose**: you switch, naming the same
+  root keys and a new commitment.
+
+**The alternative that was not chosen** is a fallback key that switches alone. It is simpler, and
+it would also bring an identity back after both root security keys are lost. But the key has no
+PIN and is written down, so whoever found it would own the identity.
+
+## Keys, signatures and algorithms
+
+The algorithms themselves are ADRs ([Deferred](#deferred)). What is decided here is what every
+format has to allow, so that an algorithm can be replaced without replacing your identity
+*(owner's decision, 2026-12-19)*.
+
+- **Every key and every signature says which algorithm it is.** No format takes one for granted,
+  and none fixes the size of a key or of a signature: each is an algorithm, a length and the bytes.
+  An algorithm a device does not know is *unsupported version*
+  ([Failure.md](Failure.md#outcomes)), and never a guess (AGENTS.md R28).
+- **Ceilings are set for the largest algorithm that may come, not for today's** *(follows)*. A size
+  that came from another machine is checked against a ceiling before anything is allocated for it
+  (AGENTS.md R16). An elliptic-curve signature has 64 bytes. The schemes believed to hold against a
+  quantum computer have signatures from about 2.5 KiB up to tens of kibibytes, and some have public
+  keys of 1 to 2.5 KiB. A ceiling that fits only today's would have to be raised on every device
+  before the first such key could be added.
+- **A principal can have more than one key for one purpose, and the event that names them says
+  what a signature needs** *(follows)*: any one of them, as with your two root keys, or all of them
+  together, which is how two schemes are used side by side so that forging takes breaking both.
+- **Which algorithms count is in your key-event log, and is never negotiated** *(follows)*. A
+  root-signed event states the algorithms your devices accept. Two machines never agree between
+  themselves on something weaker than the log says (AGENTS.md R25), and an event that withdraws an
+  algorithm only takes authority away.
+- **Key hardware does not move with the rest.** A security key and a TPM sign and unwrap only with
+  what they were built for. That is why the root keys get a [fallback key](#the-fallback-key). A
+  device's two hardware keys can each be given a second key in software beside them, sealed by the
+  hardware: one for unwrapping ([Objects.md](Objects.md#what-the-algorithms-must-give)), and one
+  that a working key's certificate then needs as well as the hardware key's signature.
+
+### What a signature covers
+
+**This section is a draft for the owner's review.** The choice in it was put to the owner as an
+open one, and what is written here is what the review recommended. It shapes the format of every
+change, and the rules that admit one, so it is settled before those are written as code.
+
+- **A signature is made over one link of a signing chain, and covers every item behind that link
+  that was made under the same working key.** Each item names the hash of the item before it
+  ([Device lifecycle](#device-lifecycle)) and the working-key certificate it was made under, so
+  one signature on a later link vouches for all of them. A device signs the last item of what it
+  sends together, and does not have to sign each.
+- **An item is signed when a device holds it with a signature that covers it.** Sync sends the two
+  together, as it sends a change with what its manifest needs
+  ([Objects.md](Objects.md#durability)). A device keeps the latest signature it holds for each
+  working key of each device.
+- **Why:** a merge object's history is a great many small changes
+  ([Objects.md](Objects.md#crdt-types)). At 64 bytes, a signature for each is nothing. At several
+  kibibytes, the signatures would outweigh the changes many times over.
+- **Nothing else changes** *(follows)*. A cut still names a link, a fork is still two links with
+  one number, and a stolen working key signs what it could sign before, no more.
+- **A key event carries a signature of its own.** A suspension has to be accepted alone, by a
+  device that holds nothing else of the suspended device's chain
+  ([When a suspension bites](#when-a-suspension-bites)).
+- **A call is still signed, one by one** ([Capabilities](#capabilities)). The alternative was to
+  let the session vouch for a call, which is smaller. Signing each call keeps the check of a
+  capability apart from the session, and the session is the newest cryptography in the design and
+  is written here (AGENTS.md R15): a fault in it then does not let a call be forged. A call leaves
+  no lasting trace, so forging one means breaking its working key while that key is still in use.
+  A working key can therefore sign with a small scheme of today's for as long as the session it
+  travels in holds against a quantum computer ([Vision.md](Vision.md#open-topics)).
 
 ## Recovery from total loss
 
@@ -385,6 +511,11 @@ The first design defends against:
   ciphertext, signed metadata and the locked recovery key. It can lose your backup, withhold it or
   serve an old copy, but it cannot read it, change it without that showing, or pass off an old copy
   as current while the checkpoint is reachable ([Objects.md](Objects.md#off-site-backup)).
+- **A quantum computer, later on, for what is stored and for the identity itself.** Both are
+  drafts: every wrap of an object's key is to hold against one
+  ([Objects.md](Objects.md#what-the-algorithms-must-give)), and the fallback key gives the identity
+  back after root signatures have been forged ([The fallback key](#the-fallback-key)). What it reads
+  or forges before you switch is not defended against.
 - **Untrusted compute** (machines that are not yours):
   - *Integrity:* every result carries evidence of how it was produced, and is a proposal until a
     device of yours checks and commits it ([Failure.md](Failure.md#evidence-for-results)).
@@ -418,9 +549,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **The rules as code, and the harness that runs them** against every ordering, with its checked
   counterexamples. This is the next design step.
-- **Algorithms.** The signature scheme, the hash and the key-wrapping scheme. These are ADRs, and
+- **Algorithms.** The signature schemes, the hash and the key-wrapping scheme. These are ADRs, and
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
-  each sign only with the schemes, and over the formats, that they were built for.
+  each sign only with the schemes, and over the formats, that they were built for. What every
+  choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
+  Still open there: the scheme of the fallback key, the scheme of a working key, and the list of
+  algorithms the first key-event log accepts.
+- **A token with every call, or once.** A call carries its token and the chain it was delegated
+  through ([Components.md](Components.md#what-a-call-carries)). With larger signatures that is
+  several datagrams for every call. Whether a machine is sent a token once and it is named by its
+  hash afterwards is decided with the call record's encoding.
 - **Working keys.** How long one lives, how its certificate is written, and what a device does with
   the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
@@ -430,7 +568,12 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Security-key profile.** Which authenticators are supported, how a root key signs an event
   (WebAuthn assertion or a raw CTAP signature), and how the recovery secret is derived (the CTAP
   `hmac-secret` extension or WebAuthn PRF). These depend on the hardware and are checked on each
-  supported combination.
+  supported combination. Two things to hold to when it is taken up. The recovery secret must be
+  the one a security key gives only after its PIN: `hmac-secret` has a second one that it gives
+  without, and with that one a found security key and a copy of the backup would be enough to read
+  everything. And a security key has no display: it signs the event that the device it is plugged
+  into shows you, which rests on that device's platform being honest
+  ([Platform.md](Platform.md#what-is-trusted)).
 - **Finding your devices, and the session between them** — see *Networking* in
   [Vision.md](Vision.md#open-topics).
 - **Machines that are not in your key-event log.** How untrusted compute, a storage node and a mock
