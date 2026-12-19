@@ -77,13 +77,23 @@ against the size of a component or against work for the compiler, their size win
   an index into a table. It also means the verifier can never prove that calls on a handle come
   in order: the runtime's check is the only enforcement of a protocol, and will stay so
   ([Handles and protocol state](#handles-and-protocol-state)).
+- **A 32-bit instruction reads the low half of a slot and writes its result with the upper half
+  zero.** That goes for a 32-bit float as for a 32-bit integer. Widening a signed value to 64 bits
+  is an instruction of its own. Both first processors do the same with their own 32-bit
+  operations, so a later translation has nothing to add.
+- **Arithmetic is on 32 or 64 bits only** *(follows)*. C widens anything narrower before it
+  computes. A value of 8 or 16 bits exists in memory, and the instruction that loads it says how
+  it is widened.
 - **A frame's slots start as zero**, and so does every byte of an instance's memory that the
   component does not set *(follows)*. Nothing an instance reads was left there by something else.
 
 **Instructions**
 
-- **An instruction is one 64-bit word**: what to do, and up to three slots, or a slot and a small
-  constant.
+- **An instruction is one 64-bit word, in one of two forms.** Both begin with a 16-bit opcode. One
+  continues with three 16-bit slot numbers, the other with one slot number and a 32-bit constant.
+  No bit is spare.
+- **A function has at most 65,536 slots** *(follows)*. A function that needs more is the compiler's
+  to deal with, by reusing slots or by keeping values in memory.
 - **Every word in a function is an instruction** *(follows)*. A constant too wide for the word is
   kept in a table beside the code and loaded by its index. So "a jump lands on an instruction" is
   a check of a number against a range, and nothing else.
@@ -160,6 +170,24 @@ against the size of a component or against work for the compiler, their size win
   not give the same result ([Execution.md](Execution.md#checking-results-by-re-running)).
 - **This is the mechanism, not the ceiling.** What budget an instance gets, and who sets it, is
   still deferred ([Execution.md](Execution.md#instances)).
+
+**Versions**
+
+- **A component states the version of P-code it was built for, and a runtime runs exactly one.** A
+  component of any other version, older or newer, gets *unsupported version*
+  ([Failure.md](Failure.md#outcomes)).
+- **When P-code changes, every component is rebuilt from its C and signed again.** The world is
+  closed, so the source is at hand. The interpreter and the verifier carry no history, which is
+  the point.
+- **A rebuilt component is a different component** *(follows)*. Its hash changes, so everything
+  that names a component by hash has to be made again: its manifest, and each decision that
+  placed or hosted the old one.
+- **A result recorded under an older version can no longer be checked by re-running it**
+  *(follows)* ([Execution.md](Execution.md#checking-results-by-re-running)). Whatever needed that
+  check has to have had it before the change.
+- **All of your devices change version together, or some can't run what the others can**
+  *(follows)*. Between the first device that changes and the last, a component runs only on the
+  devices whose runtime matches it. How a change is rolled out is deferred.
 
 ## The compiler
 
@@ -240,6 +268,11 @@ the calls in between.
   handle closed. So a protocol is a table of state, call and outcome.
 - **The runtime keeps the state and enforces it.** A call that the handle's state does not allow is
   refused before it reaches whatever is behind the handle.
+- **A refused call returns *rejected***, with nothing done ([Failure.md](Failure.md#outcomes)), and
+  a detail that says why: the call was out of order, or the number names no handle. It is the same
+  whether this runtime refused it or a receiver on another machine did, so a mistake does not
+  behave differently depending on where the other side runs. It does not stop the instance, so an
+  app that does not look at its outcomes carries on past its own mistake.
 - **The compiler checks what it can see** *(follows)*, and reports a call that can never be in
   order. That helps whoever writes the app. It is not the enforcement, because the runtime trusts
   no compiler.
@@ -286,8 +319,9 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The instructions themselves**: the list, how the fields of the word are laid out, how a value
-  narrower than a slot is held in one, and how the set is versioned.
+- **The list of instructions**, and the number each has.
+- **How a change of P-code's version is rolled out** across your devices, and what is done with
+  results that were waiting to be checked.
 - **The component format**: how P-code, the interface and the links are laid out, and how the
   manifest signs them ([Execution.md](Execution.md#deferred)).
 - **The verifier's rules**, written so that each can be tested.
@@ -299,7 +333,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
-- **How a refused call reaches the app**: stopping the instance, or an outcome it can handle.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
 - **Where the compiler runs**: as a development tool only, or also inside NeuronCore as a component.

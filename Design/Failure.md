@@ -45,7 +45,7 @@ from the outcome's name.
 | **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. | objects decided by one device |
 | **Busy** | none | The receiver did not start the work, because it had too much waiting. Trying again later is safe. | active objects ([ActiveObjects.md](ActiveObjects.md#calls)), any receiver |
 | **Unreachable** | none | The target machine could not be contacted at all, so the request was never sent. | calls between machines |
-| **Rejected** | none | The capability presented is invalid, expired or revoked. | every capability check |
+| **Rejected** | none | The capability presented is invalid, expired or revoked, or the call is not one its protocol state allows ([Components.md](Components.md#handles-and-protocol-state)). | every capability check |
 | **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
 | **Not trusted** | none | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
 | **Timed out** | unknown | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver. | calls between machines |
