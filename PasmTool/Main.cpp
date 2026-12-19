@@ -13,8 +13,9 @@
 #include "Assembler/Printer.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
-#include <iostream>
+#include <ios>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,32 +28,45 @@ constexpr int EXIT_DONE = 0;
 constexpr int EXIT_NOT_RUN = 1;
 constexpr int EXIT_REFUSED = 2;
 
+// Files are read and written through std::filebuf and messages through <cstdio>, and not through the stream
+// classes: a stream can be told to report a failure by throwing, and nothing here throws (ADR-002).
+
+// A file's bytes as they are, in one direction. MSVC's open modes are plain ints, so they are joined as unsigned.
+[[nodiscard]] std::ios::openmode BinaryMode(std::ios::openmode _direction) noexcept
+{
+  return static_cast<std::ios::openmode>(static_cast<unsigned>(_direction) | static_cast<unsigned>(std::ios::binary));
+}
+
+void Say(std::string_view _what, const char* _path)
+{
+  std::fprintf(stderr, "PasmTool: %.*s %s\n", static_cast<int>(_what.size()), _what.data(), _path);
+}
+
 // Reads a whole file, and no more of it than `_maxBytes`. False when it can't be opened or read, or is larger.
 [[nodiscard]] bool ReadFile(const char* _path, std::size_t _maxBytes, std::string& _outBytes)
 {
-  std::ifstream file(_path, std::ios::binary);
-  if (!file)
+  std::filebuf file;
+  if (file.open(_path, BinaryMode(std::ios::in)) == nullptr)
   {
-    std::cerr << "PasmTool: can't open " << _path << '\n';
+    Say("can't open", _path);
     return false;
   }
-  constexpr std::size_t CHUNK_BYTES = 65536;
-  std::string bytes;
-  while (file)
+  // The size first, so that nothing is allocated for a file larger than the assembler takes (AGENTS.md R16).
+  const std::streamoff sizeBytes = file.pubseekoff(0, std::ios::end, std::ios::in);
+  if (sizeBytes < 0 || std::streamoff(file.pubseekpos(0, std::ios::in)) != 0)
   {
-    const std::size_t before = bytes.size();
-    bytes.resize(before + CHUNK_BYTES);
-    file.read(bytes.data() + before, static_cast<std::streamsize>(CHUNK_BYTES));
-    bytes.resize(before + static_cast<std::size_t>(file.gcount()));
-    if (bytes.size() > _maxBytes)
-    {
-      std::cerr << "PasmTool: " << _path << " is larger than the assembler takes\n";
-      return false;
-    }
+    Say("can't read", _path);
+    return false;
   }
-  if (!file.eof())
+  if (static_cast<std::uintmax_t>(sizeBytes) > _maxBytes)
   {
-    std::cerr << "PasmTool: can't read " << _path << '\n';
+    Say("is larger than the assembler takes:", _path);
+    return false;
+  }
+  std::string bytes(static_cast<std::size_t>(sizeBytes), '\0');
+  if (file.sgetn(bytes.data(), sizeBytes) != sizeBytes)
+  {
+    Say("can't read", _path);
     return false;
   }
   _outBytes = std::move(bytes);
@@ -61,12 +75,15 @@ constexpr int EXIT_REFUSED = 2;
 
 [[nodiscard]] bool WriteFile(const char* _path, std::string_view _bytes)
 {
-  std::ofstream file(_path, std::ios::binary | std::ios::trunc);
-  file.write(_bytes.data(), static_cast<std::streamsize>(_bytes.size()));
-  file.close();
-  if (!file)
+  std::filebuf file;
+  const std::streamsize sizeBytes = static_cast<std::streamsize>(_bytes.size());
+  // Each step is tried even after one failed, so that the file is closed whatever happened.
+  const bool isOpen = file.open(_path, BinaryMode(std::ios::out)) != nullptr;
+  const bool isWritten = isOpen && file.sputn(_bytes.data(), sizeBytes) == sizeBytes;
+  const bool isClosed = isOpen && file.close() != nullptr;
+  if (!isWritten || !isClosed)
   {
-    std::cerr << "PasmTool: can't write " << _path << '\n';
+    Say("can't write", _path);
     return false;
   }
   return true;
@@ -94,12 +111,16 @@ constexpr int EXIT_REFUSED = 2;
   const auto component = Neuron::Assembler::Assemble(text);
   if (!component.has_value())
   {
-    std::cerr << _textPath;
+    // The file and the line as Visual Studio reads them from a tool's output: file(line): what.
+    const std::string_view what = Neuron::Assembler::Describe(component.error().fault);
     if (component.error().line != 0)
     {
-      std::cerr << '(' << component.error().line << ')';
+      std::fprintf(stderr, "%s(%u): %.*s\n", _textPath, component.error().line, static_cast<int>(what.size()), what.data());
     }
-    std::cerr << ": " << Neuron::Assembler::Describe(component.error().fault) << '\n';
+    else
+    {
+      std::fprintf(stderr, "%s: %.*s\n", _textPath, static_cast<int>(what.size()), what.data());
+    }
     return EXIT_REFUSED;
   }
   return WriteFile(_componentPath, AsText(*component)) ? EXIT_DONE : EXIT_NOT_RUN;
@@ -115,12 +136,13 @@ constexpr int EXIT_REFUSED = 2;
   const auto text = Neuron::Assembler::Print(AsBytes(component));
   if (!text.has_value())
   {
-    std::cerr << _componentPath << ": " << Neuron::Assembler::Describe(text.error()) << '\n';
+    const std::string_view what = Neuron::Assembler::Describe(text.error());
+    std::fprintf(stderr, "%s: %.*s\n", _componentPath, static_cast<int>(what.size()), what.data());
     return EXIT_REFUSED;
   }
   if (_textPath == nullptr)
   {
-    std::cout << *text;
+    (void)std::fwrite(text->data(), 1, text->size(), stdout);
   }
   else if (!WriteFile(_textPath, *text))
   {
@@ -132,7 +154,7 @@ constexpr int EXIT_REFUSED = 2;
   const auto again = Neuron::Assembler::Assemble(*text);
   if (!again.has_value() || !std::ranges::equal(*again, AsBytes(component)))
   {
-    std::cerr << _componentPath << ": the text does not assemble to the same bytes, so no verifier accepts this component\n";
+    std::fprintf(stderr, "%s: the text does not assemble to the same bytes, so no verifier accepts this component\n", _componentPath);
     return EXIT_REFUSED;
   }
   return EXIT_DONE;
@@ -152,7 +174,8 @@ int main(int _argc, char** _argv)
   {
     return PrintFile(arguments[2], arguments.size() == 4 ? arguments[3] : nullptr);
   }
-  std::cerr << "PasmTool assemble <text.pasm> <component>\n"
-               "PasmTool print <component> [<text.pasm>]\n";
+  (void)std::fputs("PasmTool assemble <text.pasm> <component>\n"
+                   "PasmTool print <component> [<text.pasm>]\n",
+                   stderr);
   return EXIT_NOT_RUN;
 }
