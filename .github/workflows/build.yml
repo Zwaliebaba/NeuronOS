@@ -166,6 +166,17 @@ jobs:
         shell: pwsh
         run: python Build\RunClangTidy.py
 
+      - name: Temporary, print the end of vstest's diagnostic logs
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem TestResults\diag -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Output "===== $($_.Name)"
+            Get-Content $_.FullName | Select-String -Pattern 'rror|xception|rash|bort|NccCore|exit' | Select-Object -Last 60
+            Write-Output "----- last lines"
+            Get-Content $_.FullName -Tail 40
+          }
+
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
