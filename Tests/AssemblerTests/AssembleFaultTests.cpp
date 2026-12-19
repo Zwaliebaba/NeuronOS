@@ -219,6 +219,7 @@ public:
     ExpectInFunction(AssembleFault::WrongOperand, "constw s1, =s2");
     ExpectInFunction(AssembleFault::WrongOperand, "calli s1, s2");
     ExpectInFunction(AssembleFault::WrongOperand, "calli s1, Write");
+    ExpectInFunction(AssembleFault::WrongOperand, "end 4"); // `end` takes a slot (ADR-014)
     ExpectInFunction(AssembleFault::WrongOperand, "add64 s1, s2, \"text\"");
     ExpectInData(AssembleFault::WrongOperand, ".u32 1.5");
     ExpectFault(AssembleFault::WrongOperand, 2, ".version 1\n.constant s1\n");

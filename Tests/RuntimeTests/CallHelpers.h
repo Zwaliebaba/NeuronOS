@@ -192,7 +192,8 @@ done:
 .end
 
 .function Quit returns params 1 slots 1
-    end     9
+    const32 s0, 9
+    end     s0
 .end
 
 ; s1 the bool as it arrived, s2 where the result goes

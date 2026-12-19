@@ -67,9 +67,10 @@ goes through `NcConsoleWrite` and the library's `stdout`.
 - **A program is a component that exports `NcProgram`.** `NcProgramRun(handle, arguments, argumentBytes,
   &status)` hands it its arguments: a 32-bit count, then that many strings, each ending in a zero. `Start.c`
   builds `argv` from them (at most 255) and calls `main`. It flushes `stdout` and returns `main`'s status.
-- **`exit(status)` flushes and ends the instance with `end`**, and `abort()` ends it with `stop 6`. The status of
-  `end` is a constant in the instruction, so a status the compiler can't work out becomes a chain of 256 `end`s,
-  one for each value of `status` modulo 256.
+- **`exit(status)` flushes and ends the instance with `end`**, and `abort()` ends it with `stop 6`. The status is
+  reported modulo 256 whether or not it is a constant: one the compiler can't work out is reduced
+  with `and32`, and `end` reports it from its slot
+  ([ADR-014](ADR-014-end-takes-its-status-from-a-slot.md)).
 - **`NcProgram` is exported only when `main` is defined**, so a component with no `main` is a library of
   interfaces like any other.
 
@@ -150,8 +151,9 @@ Chosen while building:
     holds to the list of the standard's headers in `Apps/Libc`.
 11. `main` may be declared by `Start.c` as `int main(int, char**)` and defined by a program as `int main(void)`.
     The join does not compare the two types for `main` and for nothing else.
-12. A status that is not a constant reaches `end` modulo 256, through a chain of 256 instructions. An `end` that
-    takes its number from a slot would remove the chain, and is a change to P-code.
+12. A status that is not a constant reaches `end` modulo 256. It went through a chain of 256 `end`s while `end`
+    took a constant; [ADR-014](ADR-014-end-takes-its-status-from-a-slot.md) made `end` take a slot, and the
+    chain is gone.
 13. `abort()` stops the instance with the number 6, which is SIGABRT's on most systems, and means nothing here
     yet.
 14. A name that is declared, used only by code that is not reached, and never defined is not an error.

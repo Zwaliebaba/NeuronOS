@@ -92,7 +92,7 @@ constexpr std::array<InstructionInfo, OPCODE_LAST> INSTRUCTIONS{{
   {"ret", InstructionForm::Fields, FieldUse::Slot, FieldUse::Unused, FieldUse::Unused, ConstantUse::None},           // 77
   {"retv", InstructionForm::Fields, FieldUse::Unused, FieldUse::Unused, FieldUse::Unused, ConstantUse::None},        // 78
   {"stop", InstructionForm::Constant, FieldUse::Unused, FieldUse::Unused, FieldUse::Unused, ConstantUse::Number},    // 79
-  {"end", InstructionForm::Constant, FieldUse::Unused, FieldUse::Unused, FieldUse::Unused, ConstantUse::Number},     // 80
+  {"end", InstructionForm::Fields, FieldUse::Slot, FieldUse::Unused, FieldUse::Unused, ConstantUse::None},           // 80
   {"ld8u", InstructionForm::Fields, FieldUse::Slot, FieldUse::Slot, FieldUse::Number, ConstantUse::None},            // 81
   {"ld8s", InstructionForm::Fields, FieldUse::Slot, FieldUse::Slot, FieldUse::Number, ConstantUse::None},            // 82
   {"ld16u", InstructionForm::Fields, FieldUse::Slot, FieldUse::Slot, FieldUse::Number, ConstantUse::None},           // 83

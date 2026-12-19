@@ -43,7 +43,7 @@ constexpr std::uint32_t SERVICE = 2;    // exported
 constexpr std::uint32_t CHILD = 3;      // only named, by SPLITTABLE's second operation
 constexpr std::uint32_t INTERFACE_COUNT = 4;
 
-constexpr std::uint64_t END_0 = PCode::MakeConstantWord(Opcode::End, 0, 0);
+constexpr std::uint64_t END_0 = PCode::MakeFieldsWord(Opcode::End, 0, 0, 0);
 constexpr std::uint64_t RET_S0 = PCode::MakeFieldsWord(Opcode::Ret, 0, 0, 0);
 constexpr std::uint64_t RETV = PCode::MakeFieldsWord(Opcode::RetV, 0, 0, 0);
 
@@ -371,7 +371,7 @@ public:
   {
     ExpectAccepted(
       WithCode({Constant(Opcode::Const32, 1, 0xFFFFFFFFu), Constant(Opcode::Const64, 1, 0x80000000u), Fields(Opcode::Ld8U, 1, 1, 0xFFFF),
-                Fields(Opcode::St64, 1, 1, 0xFFFF), Constant(Opcode::Stop, 0, 0xFFFFFFFFu), Constant(Opcode::End, 0, 0xFFFFFFFFu)}));
+                Fields(Opcode::St64, 1, 1, 0xFFFF), Constant(Opcode::Stop, 0, 0xFFFFFFFFu), END_0}));
   }
 
   // ── Calls ─────────────────────────────────────────────────────────────────────────────────────────────────────
