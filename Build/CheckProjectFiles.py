@@ -22,7 +22,8 @@ The thirteen rules, in the order they run:
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists.
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
-                  PLATFORM_SUBDIRECTORIES (none yet).
+                  PLATFORM_SUBDIRECTORIES (none yet). Tests/ holds the test suites' directories and nothing else, and
+                  no suite sits at the top level.
   R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
                   and no .c in these C++ projects.
   R2              No type named with an I/C/S/E/T prefix or a Base/Abstract/Impl/_t suffix.
@@ -31,7 +32,8 @@ The thirteen rules, in the order they run:
   WindowsMacro    No identifier the Windows headers define as an empty macro (far, near, IN, OUT, ...), in a test
                   suite or in any header (every header is compiled after CppUnitTest.h by its suite).
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
-                  as "<Project>/<File>.h" naming a file that exists; every .cpp includes "pch.h" first.
+                  as "<Project>/<File>.h" -- "Tests/<Project>Tests/<File>.h" for a suite's own header -- naming a file
+                  that exists; every .cpp includes "pch.h" first.
   Edges           ProjectReferences and root-spelled includes follow ALLOWED_DEPENDENCIES; a reference names a
                   project of the tree by its path and its ProjectGuid.
   PlatformHeaders Outside a port's platform directory and a test suite, no Windows SDK header (R12); outside those
@@ -42,6 +44,7 @@ The thirteen rules, in the order they run:
                   and only the Debug and Release build types; no two projects share a GUID.
 """
 import argparse
+import os
 import pathlib
 import re
 import sys
@@ -52,20 +55,21 @@ MSBUILD_NAMESPACE = "http://schemas.microsoft.com/developer/msbuild/2003"
 SOLUTION = "NeuronCore.slnx"
 CLANG_TIDY_CONFIG = ".clang-tidy"
 
-# name -> directory relative to the root. Every project is a top-level directory of its own name (AGENTS.md §2); a
-# test suite is <Project>Tests at the top level, and the solution's /Tests/ folder is only a grouping in the IDE.
+# name -> directory relative to the root. A project is a top-level directory of its own name, and a test suite is
+# <Project>Tests inside Tests/, which holds the suites and nothing else (AGENTS.md §2).
+TESTS_DIRECTORY = "Tests"
 PROJECTS = {
-  "Library": "Library",
+  "CoreLibrary": "CoreLibrary",
   "Crypto": "Crypto",
   "PCode": "PCode",
   "Runtime": "Runtime",
   "Assembler": "Assembler",
   "PasmTool": "PasmTool",
-  "LibraryTests": "LibraryTests",
-  "CryptoTests": "CryptoTests",
-  "PCodeTests": "PCodeTests",
-  "RuntimeTests": "RuntimeTests",
-  "AssemblerTests": "AssemblerTests",
+  "CoreLibraryTests": "Tests/CoreLibraryTests",
+  "CryptoTests": "Tests/CryptoTests",
+  "PCodeTests": "Tests/PCodeTests",
+  "RuntimeTests": "Tests/RuntimeTests",
+  "AssemblerTests": "Tests/AssemblerTests",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 APPLICATION_PROJECTS = {"PasmTool"}
@@ -76,18 +80,18 @@ TOOL_FRONT_PROJECTS = {"PasmTool"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
-  "Library": set(),
-  "Crypto": {"Library"},
-  "PCode": {"Library"},
-  "Runtime": {"PCode", "Crypto", "Library"},
-  "Assembler": {"PCode", "Crypto", "Library"},
-  "PasmTool": {"Assembler", "PCode", "Crypto", "Library"},
-  "LibraryTests": {"Library"},
-  "CryptoTests": {"Crypto", "Library"},
-  "PCodeTests": {"PCode", "Library"},
+  "CoreLibrary": set(),
+  "Crypto": {"CoreLibrary"},
+  "PCode": {"CoreLibrary"},
+  "Runtime": {"PCode", "Crypto", "CoreLibrary"},
+  "Assembler": {"PCode", "Crypto", "CoreLibrary"},
+  "PasmTool": {"Assembler", "PCode", "Crypto", "CoreLibrary"},
+  "CoreLibraryTests": {"CoreLibrary"},
+  "CryptoTests": {"Crypto", "CoreLibrary"},
+  "PCodeTests": {"PCode", "CoreLibrary"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
-  "RuntimeTests": {"Runtime", "Assembler", "PCode", "Crypto", "Library"},
-  "AssemblerTests": {"Assembler", "PCode", "Crypto", "Library"},
+  "RuntimeTests": {"Runtime", "Assembler", "PCode", "Crypto", "CoreLibrary"},
+  "AssemblerTests": {"Assembler", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
@@ -173,7 +177,7 @@ PLATFORM_STANDARD_HEADERS = {
 QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
 ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
 ANY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([<"][^>"]+[>"])', re.MULTILINE)
-ROOT_SPELLED_INCLUDE = re.compile(r"^([A-Za-z0-9]+)/([A-Za-z0-9]+\.h)$")
+ROOT_SPELLED_INCLUDE = re.compile(r"^((?:[A-Za-z0-9]+/)*[A-Za-z0-9]+)/([A-Za-z0-9]+\.h)$")
 HEADER_FILTER = re.compile(r"^HeaderFilterRegex:\s*'([^']*)'\s*$", re.MULTILINE)
 GUID = re.compile(r"^\{([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\}$")
 
@@ -470,6 +474,26 @@ def check_flat(project, findings):
                    "a subdirectory of a project; only a port's <Project>/<Platform>/ is sanctioned (§2)")
 
 
+def check_tests_directory(findings):
+  """Tests/ is a grouping, not a project: it holds one directory per suite, and a suite is nowhere else."""
+  rule = "Flat"
+  tests = ROOT / TESTS_DIRECTORY
+  expected = {pathlib.PurePosixPath(PROJECTS[name]).name for name in TEST_PROJECTS}
+  if tests.is_dir():
+    for path in sorted(tests.iterdir()):
+      if path.name in BUILD_OUTPUT_DIRECTORIES:
+        continue
+      if not path.is_dir():
+        findings.add(rule, relative(path),
+                     f"a file directly in {TESTS_DIRECTORY}/; it belongs to no project, so nothing builds or checks "
+                     "it (§2)")
+      elif path.name not in expected:
+        findings.add(rule, relative(path), f"a directory in {TESTS_DIRECTORY}/ that is not a test suite of this tree")
+  for path in sorted(ROOT.iterdir()):
+    if path.is_dir() and path.name != TESTS_DIRECTORY and path.name.endswith("Tests"):
+      findings.add(rule, relative(path), f"a test suite at the top level; suites live in {TESTS_DIRECTORY}/ (§2)")
+
+
 def check_r7(project, findings):
   rule = "R7"
   for path in project.on_disk_files():
@@ -568,16 +592,18 @@ def include_lines(path):
 
 def check_includes_and_edges(projects, findings):
   by_name = {project.name: project for project in projects}
+  name_by_directory = {directory: name for name, directory in PROJECTS.items() if name in by_name}
   guid_by_name = {project.name: project.guid() for project in projects}
   for project in projects:
     allowed = ALLOWED_DEPENDENCIES[project.name] | {project.name}
     for reference, reference_guid in project.references:
       windows_path = pathlib.PureWindowsPath(reference)
       name = windows_path.stem
-      expected_path = f"..\\{PROJECTS.get(name, name)}\\{name}.vcxproj".replace("/", "\\")
       if name not in PROJECTS:
         findings.add("Edges", project.relative, f"references {reference!r}, which is not a project of this tree")
         continue
+      expected_path = os.path.relpath(by_name[name].path, project.directory).replace("/", "\\") \
+          if name in by_name else reference
       if reference != expected_path:
         findings.add("Edges", project.relative, f"references {reference!r}; spell it {expected_path!r}")
       if name not in allowed:
@@ -611,11 +637,12 @@ def check_includes_and_edges(projects, findings):
             findings.add("Includes", location, f'"{UNIT_TEST_HEADER}" belongs to test suites only', line)
           continue
         match = ROOT_SPELLED_INCLUDE.match(include)
-        if not match or match.group(1) not in by_name:
+        if not match or match.group(1) not in name_by_directory:
           findings.add("Includes", location,
-                       f'"{include}" is not spelled from the repository root as "<Project>/<File>.h" (§2)', line)
+                       f'"{include}" is not spelled from the repository root as "<Project>/<File>.h", or '
+                       f'"{TESTS_DIRECTORY}/<Project>Tests/<File>.h" for a suite\'s own header (§2)', line)
           continue
-        owner = match.group(1)
+        owner = name_by_directory[match.group(1)]
         if not (by_name[owner].directory / match.group(2)).is_file():
           findings.add("Includes", location, f'"{include}" names no file on disk with that spelling', line)
           continue
@@ -664,7 +691,7 @@ def check_header_filter(projects, findings):
                    f"HeaderFilterRegex does not name {project.name}; its headers would be checked by nothing (§2)")
     directory = PROJECTS[project.name]
     for separator in ("/", "\\"):
-      sample = separator.join(["C:", "repo", directory, "Sample.h"])
+      sample = separator.join(["C:", "repo", *directory.split("/"), "Sample.h"])
       if not compiled.search(sample):
         findings.add(rule, CLANG_TIDY_CONFIG, f"HeaderFilterRegex does not match {sample!r}")
 
@@ -737,6 +764,7 @@ def main():
     check_r7(project, findings)
     check_r2_r11_and_windows_macros(project, findings)
   loaded = [project for project in projects if project.loaded]
+  check_tests_directory(findings)
   check_includes_and_edges(loaded, findings)
   check_header_filter(loaded, findings)
   check_solution(loaded, findings)

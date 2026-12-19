@@ -91,7 +91,7 @@
     <ProjectReference Include="..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\Library\Library.vcxproj">
+    <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">
       <Project>{2A897A72-114B-4D8C-A457-1FE73485CD71}</Project>
     </ProjectReference>
   </ItemGroup>

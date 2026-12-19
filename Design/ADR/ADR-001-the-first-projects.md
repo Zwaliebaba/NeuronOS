@@ -1,6 +1,7 @@
 # ADR-001 — The first projects
 
-**Status:** accepted by the owner, 2026-12-19.
+**Status:** accepted by the owner, 2026-12-19. Amended by the owner the same day: the library
+project is `CoreLibrary`, not `Library`, and the test suites live in `Tests/`.
 
 ## Context
 
@@ -16,17 +17,18 @@ runtime to get it.
 
 ## Decision
 
-Eleven projects, each a flat top-level directory with one namespace inside `Neuron` (AGENTS.md R9).
+Eleven projects, each a flat directory with one namespace inside `Neuron` (AGENTS.md R9): at the
+top level, or inside `Tests/` for a test suite.
 
 | Project | Kind | Namespace | Holds | May depend on |
 |---|---|---|---|---|
-| `Library` | static library | `Neuron::Library` | Routines that know no layer: byte readers and writers, checked arithmetic, little-endian encodings, and the one assertion about the machine | — |
-| `Crypto` | static library | `Neuron::Crypto` | Cryptography (AGENTS.md R15). First: BLAKE2b | `Library` |
-| `PCode` | static library | `Neuron::PCode` | What P-code *is*, as data: the instructions and their numbers, the component file's layout, the interface encoding's constants, the outcomes and NeuronCore's own details | `Library` |
-| `Runtime` | static library | `Neuron::Runtime` | The trusted core: the reader of a component file, the verifier, the interpreter, and calls across an interface within one instance | `PCode`, `Crypto`, `Library` |
-| `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back | `PCode`, `Crypto`, `Library` |
-| `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else | `Assembler`, `PCode`, `Crypto`, `Library` |
-| `LibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library | The library it tests, and what that library may depend on |
+| `CoreLibrary` | static library | `Neuron::CoreLibrary` | Routines that know no layer: byte readers and writers, checked arithmetic, little-endian encodings, and the one assertion about the machine | — |
+| `Crypto` | static library | `Neuron::Crypto` | Cryptography (AGENTS.md R15). First: BLAKE2b | `CoreLibrary` |
+| `PCode` | static library | `Neuron::PCode` | What P-code *is*, as data: the instructions and their numbers, the component file's layout, the interface encoding's constants, the outcomes and NeuronCore's own details | `CoreLibrary` |
+| `Runtime` | static library | `Neuron::Runtime` | The trusted core: the reader of a component file, the verifier, the interpreter, and calls across an interface within one instance | `PCode`, `Crypto`, `CoreLibrary` |
+| `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back | `PCode`, `Crypto`, `CoreLibrary` |
+| `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else | `Assembler`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Tests/CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on |
 
 - **`PCode` is the one source of P-code's numbers for native code.** The interpreter, the verifier
   and the assembler include it. Because they share it, it proves nothing about the numbers

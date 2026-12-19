@@ -4,7 +4,7 @@
 // offset counter t, the mixing function G and the compression function F (sections 2.1, 3.1 and 3.2).
 #include "pch.h"
 #include "Crypto/Blake2b.h"
-#include "Library/LittleEndian.h"
+#include "CoreLibrary/LittleEndian.h"
 
 #include <bit>
 #include <cstring>
@@ -59,7 +59,7 @@ void Compress(std::array<std::uint64_t, 8>& _h, const std::uint8_t* _block, std:
   std::array<std::uint64_t, 16> m{};
   for (std::size_t index = 0; index < 16; ++index)
   {
-    m[index] = Library::LoadLe64(_block + index * 8);
+    m[index] = CoreLibrary::LoadLe64(_block + index * 8);
   }
 
   std::array<std::uint64_t, 16> v{};
@@ -127,7 +127,7 @@ bool Blake2b(std::span<const std::uint8_t> _message, std::span<std::uint8_t> _ou
   std::array<std::uint8_t, BLAKE2B_MAX_HASH_BYTES> wholeHash{};
   for (std::size_t index = 0; index < 8; ++index)
   {
-    Library::StoreLe64(wholeHash.data() + index * 8, h[index]);
+    CoreLibrary::StoreLe64(wholeHash.data() + index * 8, h[index]);
   }
   std::memcpy(_outHash.data(), wholeHash.data(), _outHash.size());
   return true;
