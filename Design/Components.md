@@ -422,7 +422,7 @@ Every instruction in this group charges the step counter.
 | 77 | `ret` | `a` | Return `a` to the caller |
 | 78 | `retv` | — | Return nothing |
 | 79 | `stop` | `k` | Stop the instance as a fault, reporting `k` |
-| 80 | `end` | `k` | End the instance in good order, reporting `k`, as C's `exit` does |
+| 80 | `end` | `a` | End the instance in good order, reporting the low 32 bits of `a`, as C's `exit` does |
 
 **Memory**
 

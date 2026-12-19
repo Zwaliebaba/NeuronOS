@@ -108,7 +108,7 @@ constexpr std::array<ExpectedInstruction, 122> EXPECTED{{
   {PCode::Opcode::Ret, 77, "ret", "a"},
   {PCode::Opcode::RetV, 78, "retv", ""},
   {PCode::Opcode::Stop, 79, "stop", "k"},
-  {PCode::Opcode::End, 80, "end", "k"},
+  {PCode::Opcode::End, 80, "end", "a"},
   {PCode::Opcode::Ld8U, 81, "ld8u", "a b n"},
   {PCode::Opcode::Ld8S, 82, "ld8s", "a b n"},
   {PCode::Opcode::Ld16U, 83, "ld16u", "a b n"},
@@ -279,7 +279,7 @@ public:
   {
     using PCode::ConstantUse;
     using PCode::Opcode;
-    for (const Opcode opcode : {Opcode::Const32, Opcode::Const64, Opcode::AddI32, Opcode::AddI64, Opcode::Stop, Opcode::End})
+    for (const Opcode opcode : {Opcode::Const32, Opcode::Const64, Opcode::AddI32, Opcode::AddI64, Opcode::Stop})
     {
       Assert::IsTrue(InfoOf(opcode).k == ConstantUse::Number);
     }
@@ -300,7 +300,7 @@ public:
         ++constantCount;
       }
     }
-    Assert::AreEqual<std::uint32_t>(12u, constantCount);
+    Assert::AreEqual<std::uint32_t>(11u, constantCount);
   }
 
   TEST_METHOD(TheWordIsOpcodeThenThreeFields)

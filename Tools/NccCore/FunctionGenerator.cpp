@@ -30,7 +30,7 @@ constexpr std::uint16_t STACK_SLOT = 0;
 /// How deeply the generator calls itself: the parser's ceiling, with room for the nodes it adds (a Load, a Convert).
 constexpr std::uint32_t GENERATOR_DEPTH_MAX = 8 * NESTING_DEPTH_MAX;
 
-/// What `end` reports is a constant; a status that is not one is reported modulo this many.
+/// A status of `end` is reported modulo this many (ADR-012).
 constexpr std::uint32_t END_STATUS_COUNT = 256;
 
 std::uint64_t RoundUp(std::uint64_t _value, std::uint64_t _alignment) noexcept
@@ -1264,7 +1264,15 @@ private:
       const bool isEnd = _name == "__nc_end";
       if (EvaluateInteger(m_program, argument(0), status) == ConstantStatus::Constant)
       {
-        EmitK(isEnd ? Opcode::End : Opcode::Stop, 0, static_cast<std::uint32_t>(status));
+        if (!isEnd)
+        {
+          EmitK(Opcode::Stop, 0, static_cast<std::uint32_t>(status));
+          return;
+        }
+        // `end` reports the low 32 bits of a slot (ADR-014), and a status is reported modulo 256 (ADR-012).
+        const std::uint16_t constant = AllocateSlot();
+        EmitK(Opcode::Const32, constant, static_cast<std::uint32_t>(status) & (END_STATUS_COUNT - 1));
+        EmitF(Opcode::End, constant, 0, 0);
         return;
       }
       if (!isEnd)
@@ -1272,25 +1280,13 @@ private:
         Fault(CompileFault::BadBuiltIn, ExprOf(argument(0)).place);
         return;
       }
-      // `end` reports a constant, so a status that is not one is reported modulo 256, through a chain of `end`s.
+      // A status that is not a constant is reported modulo 256, as ADR-012 has it.
       const std::uint16_t value = Operand(argument(0), _depth);
       const std::uint16_t mask = AllocateSlot();
-      const std::uint16_t left = AllocateSlot();
+      const std::uint16_t reduced = AllocateSlot();
       EmitK(Opcode::Const32, mask, END_STATUS_COUNT - 1);
-      EmitF(Opcode::And32, left, value, mask);
-      std::vector<std::uint32_t> labels;
-      for (std::uint32_t step = 0; step + 1 < END_STATUS_COUNT; ++step)
-      {
-        labels.push_back(NewLabel());
-        Jump(Opcode::Jz, left, labels.back());
-        EmitK(Opcode::AddI32, left, 0xFFFFFFFFu);
-      }
-      EmitK(Opcode::End, 0, END_STATUS_COUNT - 1);
-      for (std::uint32_t endStatus = 0; endStatus + 1 < END_STATUS_COUNT; ++endStatus)
-      {
-        Bind(labels[endStatus]);
-        EmitK(Opcode::End, 0, endStatus);
-      }
+      EmitF(Opcode::And32, reduced, value, mask);
+      EmitF(Opcode::End, reduced, 0, 0);
       return;
     }
     // The block routines: their three arguments side by side.
