@@ -573,6 +573,12 @@ This is what the compiler writes and what the runtime is given: one file for one
   text in memory into a component's bytes in memory, so it is unit-tested and fuzzed like the
   rest. The front reads and writes the files, with the part of the standard library that only a
   port, a test and a tool's front may use (AGENTS.md R13). The assembler is built the same way.
+- **The compiler and the assembler write a component through one library.** It takes the parts of
+  a component and returns the bytes: the file's header and sections, each interface's description
+  in [its encoding](#the-interfaces-encoding) with the hash that names it, and the constants. So
+  an interface has one encoding whichever of the two built the component, and the same hash. The
+  library judges nothing: what a component may be is the verifier's to say
+  ([ADR-010](ADR/ADR-010-one-writer-of-a-component.md)).
 - **It runs as a development tool, for now.** Nothing in the core stops it from being compiled to
   P-code later and run inside NeuronCore.
 - **A source that defines `main` gets it exported** through a small standard interface with one

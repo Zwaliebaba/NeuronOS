@@ -7,9 +7,11 @@
 #include "pch.h"
 #include "Assembler/Assembler.h"
 #include "Assembler/Lexer.h"
-#include "CoreLibrary/ByteWriter.h"
+#include "ComponentWriter/ComponentParts.h"
+#include "ComponentWriter/ConstantPool.h"
+#include "ComponentWriter/InterfaceParts.h"
+#include "ComponentWriter/WriteFault.h"
 #include "CoreLibrary/LittleEndian.h"
-#include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceEncoding.h"
@@ -332,8 +334,7 @@ private:
   [[nodiscard]] bool ResolveConstants() noexcept;
   [[nodiscard]] bool EncodeInterfaces() noexcept;
   [[nodiscard]] bool TargetOf(const RunIr& _run, std::uint32_t& _outInterfaceIndex) noexcept;
-  [[nodiscard]] bool TargetsOf(std::uint32_t _interfaceIndex, std::vector<std::uint32_t>& _outTargets) noexcept;
-  [[nodiscard]] bool EncodeDescription(std::uint32_t _interfaceIndex, std::span<const std::uint32_t> _targets) noexcept;
+  [[nodiscard]] bool PartsOf(const InterfaceIr& _entry, ComponentWriter::InterfaceParts& _outParts) noexcept;
 
   // ── The second pass ────────────────────────────────────────────────────────────────────────────────────────────
   [[nodiscard]] bool Instruction(const Token& _name, Cursor& _cursor) noexcept;
@@ -382,14 +383,12 @@ private:
   std::map<std::string_view, NameUse> m_interfaceNames;
   std::map<ScopedName, NameUse> m_operationNames; // an interface's place in the text, and its operation's name
   std::vector<ExportIr> m_exports;
-  std::vector<std::vector<std::uint8_t>> m_descriptions;
-  std::vector<Crypto::Hash256> m_hashes;
+  std::vector<ComponentWriter::EncodedInterface> m_encoded; // each interface's description and its hash
 
   std::vector<ExportIr> m_constantLines; // `.constant`, with the line it stands on
-  std::vector<std::uint64_t> m_constants;
-  std::map<std::uint64_t, std::uint32_t> m_constantIndex;
+  ComponentWriter::ConstantPool m_constants{ASSEMBLER_COMPONENT_BYTES_MAX / PCode::CONSTANT_BYTES};
 
-  std::vector<std::uint8_t> m_code;
+  std::vector<std::uint64_t> m_code; // every function's instructions, one after another
 };
 
 bool TextAssembler::Fail(AssembleFault _fault) noexcept
@@ -1259,8 +1258,10 @@ bool TextAssembler::ResolveConstants() noexcept
     {
       return false;
     }
-    (void)m_constantIndex.emplace(bits, static_cast<std::uint32_t>(m_constants.size()));
-    m_constants.push_back(bits);
+    if (!m_constants.Add(bits))
+    {
+      return FailAt(AssembleFault::TooLarge, line.line);
+    }
   }
   return true;
 }
@@ -1268,20 +1269,7 @@ bool TextAssembler::ResolveConstants() noexcept
 bool TextAssembler::PoolIndexOf(std::uint64_t _value, std::uint32_t& _outIndex) noexcept
 {
   // Equal numbers share one entry.
-  const auto found = m_constantIndex.find(_value);
-  if (found != m_constantIndex.end())
-  {
-    _outIndex = found->second;
-    return true;
-  }
-  if ((m_constants.size() + 1) * PCode::CONSTANT_BYTES > ASSEMBLER_COMPONENT_BYTES_MAX)
-  {
-    return Fail(AssembleFault::TooLarge);
-  }
-  _outIndex = static_cast<std::uint32_t>(m_constants.size());
-  (void)m_constantIndex.emplace(_value, _outIndex);
-  m_constants.push_back(_value);
-  return true;
+  return m_constants.IndexOf(_value, _outIndex) || Fail(AssembleFault::TooLarge);
 }
 
 // Which interface of the text a handle is of, when it is not the one it is written in.
@@ -1309,192 +1297,120 @@ bool TextAssembler::TargetOf(const RunIr& _run, std::uint32_t& _outInterfaceInde
   return true;
 }
 
-// The other interfaces an interface names, in the order its values first name them.
-bool TextAssembler::TargetsOf(std::uint32_t _interfaceIndex, std::vector<std::uint32_t>& _outTargets) noexcept
+// An interface as the writer takes it: every handle of another interface as that interface's place in the text, and
+// every operation's protocol as one step for each state.
+bool TextAssembler::PartsOf(const InterfaceIr& _entry, ComponentWriter::InterfaceParts& _outParts) noexcept
 {
-  _outTargets.clear();
-  for (const OperationIr& operation : m_interfaces[_interfaceIndex].operations)
+  _outParts.name = _entry.name;
+  _outParts.linkKind = _entry.linkKind;
+  _outParts.stateCount = _entry.stateCount;
+  _outParts.operations.reserve(_entry.operations.size());
+  std::vector<std::uint32_t> named; // the other interfaces this one names, each once
+  for (const OperationIr& operation : _entry.operations)
   {
-    for (const std::vector<ValueIr>* values : {&operation.parameters, &operation.results})
+    ComponentWriter::OperationParts& parts = _outParts.operations.emplace_back();
+    parts.name = operation.name;
+    parts.kind = operation.kind;
+    parts.protocol.reserve(_entry.stateCount);
+    for (std::uint32_t state = 0; state < _entry.stateCount; ++state)
     {
-      for (const ValueIr& value : *values)
-      {
-        for (const RunIr& run : value.runs)
-        {
-          if (static_cast<PCode::ValueKind>(run.kind) != PCode::ValueKind::Handle || run.isSelf)
-          {
-            continue;
-          }
-          std::uint32_t target = 0;
-          if (!TargetOf(run, target))
-          {
-            return false;
-          }
-          if (std::ranges::find(_outTargets, target) == _outTargets.end())
-          {
-            if (_outTargets.size() >= 255)
-            {
-              return FailAt(AssembleFault::NumberOutOfRange, run.line);
-            }
-            _outTargets.push_back(target);
-          }
-        }
-      }
-    }
-  }
-  return true;
-}
-
-bool TextAssembler::EncodeDescription(std::uint32_t _interfaceIndex, std::span<const std::uint32_t> _targets) noexcept
-{
-  const InterfaceIr& entry = m_interfaces[_interfaceIndex];
-  CoreLibrary::ByteWriter writer(ASSEMBLER_COMPONENT_BYTES_MAX);
-  const auto writeName = [&writer](std::string_view _name) noexcept
-  {
-    (void)writer.WriteU8(static_cast<std::uint8_t>(_name.size()));
-    for (const char character : _name)
-    {
-      (void)writer.WriteU8(static_cast<std::uint8_t>(character));
-    }
-  };
-  // A write that does not fit is remembered by the writer, and asked about once at the end.
-  (void)writer.WriteU32(PCode::INTERFACE_ENCODING_VERSION);
-  (void)writer.WriteU8(entry.linkKind);
-  (void)writer.WriteU8(static_cast<std::uint8_t>(entry.stateCount));
-  (void)writer.WriteU16(static_cast<std::uint16_t>(entry.operations.size()));
-  (void)writer.WriteU8(static_cast<std::uint8_t>(_targets.size()));
-  writeName(entry.name);
-  for (const std::uint32_t target : _targets)
-  {
-    (void)writer.WriteBytes(m_hashes[target]);
-  }
-  for (const OperationIr& operation : entry.operations)
-  {
-    writeName(operation.name);
-    (void)writer.WriteU8(operation.kind);
-    (void)writer.WriteU8(static_cast<std::uint8_t>(operation.parameters.size()));
-    (void)writer.WriteU8(static_cast<std::uint8_t>(operation.results.size()));
-    for (std::uint32_t state = 0; state < entry.stateCount; ++state)
-    {
-      std::array<std::uint8_t, 3> step{0, 0, 0};
+      // Left out, the protocol allows the operation in every state and changes none. A line for a state says what
+      // that state does, and the last such line counts.
+      ComponentWriter::ProtocolStepParts step{};
       if (operation.protocol.empty() && !operation.isNeverAllowed)
       {
-        step = {1, static_cast<std::uint8_t>(state), static_cast<std::uint8_t>(state)};
+        step = {.isAllowed = true, .stateWhenDone = static_cast<std::uint8_t>(state), .stateWhenNone = static_cast<std::uint8_t>(state)};
       }
       for (const ProtocolIr& line : operation.protocol)
       {
         if (line.fromState == state)
         {
-          step = {1, line.stateWhenDone, line.stateWhenNone};
+          step = {.isAllowed = true, .stateWhenDone = line.stateWhenDone, .stateWhenNone = line.stateWhenNone};
         }
       }
-      (void)writer.WriteBytes(step);
+      parts.protocol.push_back(step);
     }
-    for (const std::vector<ValueIr>* values : {&operation.parameters, &operation.results})
+    for (const bool isResult : {false, true})
     {
-      for (const ValueIr& value : *values)
+      const std::vector<ValueIr>& values = isResult ? operation.results : operation.parameters;
+      std::vector<ComponentWriter::ValueParts>& valueParts = isResult ? parts.results : parts.parameters;
+      valueParts.reserve(values.size());
+      for (const ValueIr& value : values)
       {
-        (void)writer.WriteU8(value.shape);
-        (void)writer.WriteU32(value.elementBytes);
-        (void)writer.WriteU16(static_cast<std::uint16_t>(value.runs.size()));
+        ComponentWriter::ValueParts& valuePart = valueParts.emplace_back();
+        valuePart.shape = value.shape;
+        valuePart.elementBytes = value.elementBytes;
+        valuePart.runs.reserve(value.runs.size());
         for (const RunIr& run : value.runs)
         {
-          std::uint16_t handleInterface = 0;
+          ComponentWriter::RunParts runPart{.kind = run.kind,
+                                            .handleMode = run.handleMode,
+                                            .handleTarget = ComponentWriter::HANDLE_OF_ITSELF,
+                                            .count = run.count,
+                                            .placeBytes = run.placeBytes};
           if (static_cast<PCode::ValueKind>(run.kind) == PCode::ValueKind::Handle && !run.isSelf)
           {
-            std::uint32_t target = 0;
-            if (!TargetOf(run, target))
+            if (!TargetOf(run, runPart.handleTarget))
             {
               return false;
             }
-            // Named interfaces are numbered from 1, in the order they were first named.
-            const auto found = std::ranges::find(_targets, target);
-            handleInterface = static_cast<std::uint16_t>(found - _targets.begin() + 1);
+            // An interface names at most 255 others: the description counts them in one byte.
+            if (std::ranges::find(named, runPart.handleTarget) == named.end())
+            {
+              if (named.size() >= 255)
+              {
+                return FailAt(AssembleFault::NumberOutOfRange, run.line);
+              }
+              named.push_back(runPart.handleTarget);
+            }
           }
-          (void)writer.WriteU8(run.kind);
-          (void)writer.WriteU8(run.handleMode);
-          (void)writer.WriteU16(handleInterface);
-          (void)writer.WriteU32(run.count);
-          (void)writer.WriteU32(run.placeBytes);
+          valuePart.runs.push_back(runPart);
         }
       }
     }
   }
-  if (writer.Failed())
-  {
-    return FailAt(AssembleFault::TooLarge, entry.line);
-  }
-  m_descriptions[_interfaceIndex] = writer.TakeBytes();
-  m_hashes[_interfaceIndex] = Crypto::HashOf(Crypto::HashKind::Interface, m_descriptions[_interfaceIndex]);
   return true;
 }
 
-// Writes every interface's description. One that names another holds the other's hash, so the other is written
-// first; this walks them in that order without calling itself, so that a long chain is not a deep stack.
+// Has every interface's description written, and the hash that names it worked out.
 bool TextAssembler::EncodeInterfaces() noexcept
 {
-  enum class Progress : std::uint8_t
+  std::vector<ComponentWriter::InterfaceParts> parts(m_interfaces.size());
+  for (std::size_t index = 0; index < m_interfaces.size(); ++index)
   {
-    NotStarted,
-    Waiting, // for an interface it names
-    Done
-  };
-  const std::size_t count = m_interfaces.size();
-  m_descriptions.resize(count);
-  m_hashes.resize(count);
-  std::vector<Progress> progress(count, Progress::NotStarted);
-  std::vector<std::vector<std::uint32_t>> targets(count);
-  std::vector<std::uint32_t> waiting;
-  for (std::uint32_t root = 0; root < count; ++root)
-  {
-    if (progress[root] != Progress::NotStarted)
+    if (!PartsOf(m_interfaces[index], parts[index]))
     {
-      continue;
-    }
-    waiting.push_back(root);
-    while (!waiting.empty())
-    {
-      const std::uint32_t current = waiting.back();
-      if (progress[current] == Progress::NotStarted)
-      {
-        if (!TargetsOf(current, targets[current]))
-        {
-          return false;
-        }
-        progress[current] = Progress::Waiting;
-      }
-      const auto pending =
-        std::ranges::find_if(targets[current], [&progress](std::uint32_t _target) { return progress[_target] != Progress::Done; });
-      if (pending != targets[current].end())
-      {
-        // An interface that is waiting, named again, would have to hold its own hash.
-        if (progress[*pending] == Progress::Waiting)
-        {
-          return FailAt(AssembleFault::InterfaceNamesItself, m_interfaces[current].line);
-        }
-        waiting.push_back(*pending);
-        continue;
-      }
-      if (!EncodeDescription(current, targets[current]))
-      {
-        return false;
-      }
-      progress[current] = Progress::Done;
-      waiting.pop_back();
+      return false;
     }
   }
+  auto encoded = ComponentWriter::EncodeInterfaces(parts, ASSEMBLER_COMPONENT_BYTES_MAX);
+  if (!encoded.has_value())
+  {
+    const std::uint32_t line = m_interfaces[encoded.error().interfaceIndex].line;
+    switch (encoded.error().fault)
+    {
+    case ComponentWriter::WriteFault::InterfaceNamesItself:
+      return FailAt(AssembleFault::InterfaceNamesItself, line);
+    case ComponentWriter::WriteFault::TooLarge:
+      return FailAt(AssembleFault::TooLarge, line);
+    case ComponentWriter::WriteFault::None:
+    case ComponentWriter::WriteFault::CountOutOfRange:
+    case ComponentWriter::WriteFault::NoSuchInterface:
+      // Every count and every name was checked where its line was read, so the writer finds none of these.
+      return FailAt(AssembleFault::NumberOutOfRange, line);
+    }
+  }
+  m_encoded = std::move(*encoded);
   return true;
 }
 
 bool TextAssembler::EmitWord(std::uint64_t _word) noexcept
 {
-  if (m_code.size() + PCode::INSTRUCTION_BYTES > ASSEMBLER_COMPONENT_BYTES_MAX)
+  if ((m_code.size() + 1) * PCode::INSTRUCTION_BYTES > ASSEMBLER_COMPONENT_BYTES_MAX)
   {
     return Fail(AssembleFault::TooLarge);
   }
-  std::array<std::uint8_t, 8> encoded{};
-  CoreLibrary::StoreLe64(encoded.data(), _word);
-  m_code.insert(m_code.end(), encoded.begin(), encoded.end());
+  m_code.push_back(_word);
   return true;
 }
 
@@ -1723,36 +1639,15 @@ bool TextAssembler::Instruction(const Token& _name, Cursor& _cursor) noexcept
 
 bool TextAssembler::WriteFile(std::vector<std::uint8_t>& _outFile) noexcept
 {
-  // The interface section: a count, a zero, and each interface with its role and its description.
-  CoreLibrary::ByteWriter interfaceSection(ASSEMBLER_COMPONENT_BYTES_MAX);
-  (void)interfaceSection.WriteU32(static_cast<std::uint32_t>(m_interfaces.size()));
-  (void)interfaceSection.WriteU32(0);
+  std::vector<ComponentWriter::InterfaceEntry> interfaces;
+  interfaces.reserve(m_interfaces.size());
   for (std::size_t index = 0; index < m_interfaces.size(); ++index)
   {
-    (void)interfaceSection.WriteU32(m_interfaces[index].role);
-    (void)interfaceSection.WriteU32(static_cast<std::uint32_t>(m_descriptions[index].size()));
-    (void)interfaceSection.WriteBytes(m_descriptions[index]);
-    (void)interfaceSection.PadWithZeros(PCode::SECTION_ALIGNMENT_BYTES);
+    interfaces.push_back({.role = m_interfaces[index].role, .description = m_encoded[index].description});
   }
 
-  CoreLibrary::ByteWriter file(ASSEMBLER_COMPONENT_BYTES_MAX);
-  (void)file.WriteBytes(PCode::COMPONENT_MARK);
-  (void)file.WriteU32(m_version);
-  (void)file.WriteU32(0);
-  (void)file.WriteU64(m_memoryBytes);
-  (void)file.WriteU64(m_readOnlyBytes);
-  (void)file.WriteU64(m_callAreaBytes);
-  (void)file.WriteU64(m_frameSlotCount);
-  (void)file.WriteU64(interfaceSection.SizeBytes());
-  (void)file.WriteU32(static_cast<std::uint32_t>(m_exports.size()));
-  (void)file.WriteU32(static_cast<std::uint32_t>(m_functions.size()));
-  (void)file.WriteU64(m_code.size() / PCode::INSTRUCTION_BYTES);
-  (void)file.WriteU64(m_constants.size());
-  (void)file.WriteU64(m_image.size());
-
-  (void)file.WriteBytes(interfaceSection.Bytes());
-  (void)file.PadWithZeros(PCode::SECTION_ALIGNMENT_BYTES);
-
+  std::vector<std::uint32_t> exports;
+  exports.reserve(m_exports.size());
   for (const ExportIr& exported : m_exports)
   {
     std::uint64_t functionNumber = 0;
@@ -1765,50 +1660,58 @@ bool TextAssembler::WriteFile(std::vector<std::uint8_t>& _outFile) noexcept
     {
       return FailAt(AssembleFault::NumberOutOfRange, exported.line);
     }
-    (void)file.WriteU32(static_cast<std::uint32_t>(functionNumber));
+    exports.push_back(static_cast<std::uint32_t>(functionNumber));
   }
-  (void)file.PadWithZeros(PCode::SECTION_ALIGNMENT_BYTES);
 
-  // Every function begins where the one before it ends.
-  std::uint64_t firstInstruction = 0;
+  // Every function's instructions follow those of the one before it.
+  std::vector<ComponentWriter::FunctionParts> functions;
+  functions.reserve(m_functions.size());
+  const std::span<const std::uint64_t> code(m_code);
+  std::size_t firstInstruction = 0;
   for (const FunctionIr& function : m_functions)
   {
-    PCode::FunctionRecord record{};
-    record.firstInstruction = static_cast<std::uint32_t>(firstInstruction);
-    record.instructionCount = function.instructionCount;
-    record.slotCount = function.slotCount;
-    record.parameterCount = static_cast<std::uint16_t>(function.parameterCount);
-    record.returnsValue = static_cast<std::uint16_t>(function.returnsValue);
-    std::array<std::uint8_t, PCode::FUNCTION_RECORD_BYTES> encoded{};
-    PCode::StoreFunctionRecord(encoded.data(), record);
-    (void)file.WriteBytes(encoded);
+    if (function.instructionCount > code.size() - firstInstruction)
+    {
+      return FailAt(AssembleFault::TooLarge, 0); // the two passes counted alike, so this is not reached
+    }
+    functions.push_back({.slotCount = function.slotCount,
+                         .parameterCount = function.parameterCount,
+                         .returnsValue = function.returnsValue,
+                         .code = code.subspan(firstInstruction, function.instructionCount)});
     firstInstruction += function.instructionCount;
   }
 
-  (void)file.WriteBytes(m_code);
-  for (const std::uint64_t constant : m_constants)
-  {
-    (void)file.WriteU64(constant);
-  }
-  (void)file.WriteBytes(m_image);
-
-  // What `.header` asks for goes in last, in place of what was worked out.
-  for (const HeaderOverride& override : m_headerOverrides)
-  {
-    if (override.isWide)
-    {
-      (void)file.PatchU64(static_cast<std::size_t>(override.offset), override.value);
-    }
-    else
-    {
-      (void)file.PatchU32(static_cast<std::size_t>(override.offset), static_cast<std::uint32_t>(override.value));
-    }
-  }
-  if (interfaceSection.Failed() || file.Failed())
+  auto file = ComponentWriter::WriteComponent({.version = m_version,
+                                               .memoryBytes = m_memoryBytes,
+                                               .readOnlyBytes = m_readOnlyBytes,
+                                               .callAreaBytes = m_callAreaBytes,
+                                               .frameSlotCount = m_frameSlotCount,
+                                               .interfaces = interfaces,
+                                               .exports = exports,
+                                               .functions = functions,
+                                               .constants = m_constants.Entries(),
+                                               .memoryImage = m_image},
+                                              ASSEMBLER_COMPONENT_BYTES_MAX);
+  if (!file.has_value())
   {
     return FailAt(AssembleFault::TooLarge, 0);
   }
-  _outFile = file.TakeBytes();
+
+  // What `.header` asks for goes in last, in place of what was worked out. Every field is in the header, and the
+  // file is never shorter than that.
+  for (const HeaderOverride& override : m_headerOverrides)
+  {
+    std::uint8_t* const field = file->data() + static_cast<std::size_t>(override.offset);
+    if (override.isWide)
+    {
+      CoreLibrary::StoreLe64(field, override.value);
+    }
+    else
+    {
+      CoreLibrary::StoreLe32(field, static_cast<std::uint32_t>(override.value));
+    }
+  }
+  _outFile = std::move(*file);
   return true;
 }
 

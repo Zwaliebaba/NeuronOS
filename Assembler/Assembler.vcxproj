@@ -91,6 +91,9 @@
     <ClInclude Include="Printer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\PCode\PCode.vcxproj">
       <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
     </ProjectReference>

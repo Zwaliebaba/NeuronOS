@@ -65,6 +65,7 @@ PROJECTS = {
   "Crypto": "Crypto",
   "PCode": "PCode",
   "Runtime": "Runtime",
+  "ComponentWriter": "ComponentWriter",
   "Assembler": "Assembler",
   "PasmTool": "PasmTool",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
@@ -72,6 +73,7 @@ PROJECTS = {
   "PCodeTests": "Tests/PCodeTests",
   "RuntimeTests": "Tests/RuntimeTests",
   "AssemblerTests": "Tests/AssemblerTests",
+  "ComponentWriterTests": "Tests/ComponentWriterTests",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 APPLICATION_PROJECTS = {"PasmTool"}
@@ -86,14 +88,18 @@ ALLOWED_DEPENDENCIES = {
   "Crypto": {"CoreLibrary"},
   "PCode": {"CoreLibrary"},
   "Runtime": {"PCode", "Crypto", "CoreLibrary"},
-  "Assembler": {"PCode", "Crypto", "CoreLibrary"},
-  "PasmTool": {"Assembler", "PCode", "Crypto", "CoreLibrary"},
+  # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
+  "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
+  "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "PasmTool": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "CoreLibraryTests": {"CoreLibrary"},
   "CryptoTests": {"Crypto", "CoreLibrary"},
   "PCodeTests": {"PCode", "CoreLibrary"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
-  "RuntimeTests": {"Runtime", "Assembler", "PCode", "Crypto", "CoreLibrary"},
-  "AssemblerTests": {"Assembler", "PCode", "Crypto", "CoreLibrary"},
+  # And ComponentWriter: what the writer writes from parts is verified and run there (ADR-010).
+  "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "AssemblerTests": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

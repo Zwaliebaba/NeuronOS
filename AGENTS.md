@@ -177,22 +177,23 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core and the assembler, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md)). None of them touches the platform, so there is no port and no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component and the assembler, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). None of them touches the platform, so there is no port and no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
 ├── Crypto              ← references CoreLibrary
 ├── PCode               ← references CoreLibrary: what P-code is, as data
 │   ├── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
-│   └── Assembler       ← references PCode, Crypto, CoreLibrary: the assembler's core
-│       └── PasmTool    ← the assembler's front, an executable
+│   └── ComponentWriter ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
+│       └── Assembler   ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
+│           └── PasmTool ← the assembler's front, an executable
 
 Tests/
-├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, AssemblerTests
-                        ← one suite per library; RuntimeTests may also use Assembler
+├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, ComponentWriterTests, AssemblerTests
+                        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter
 ```
 
-`Runtime` and `Assembler` never meet, and `PasmTool` is the only project here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler` or `ComponentWriter`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `PasmTool` is the only project here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 
