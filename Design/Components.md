@@ -591,8 +591,9 @@ This is what the compiler writes and what the runtime is given: one file for one
   an interface has one encoding whichever of the two built the component, and the same hash. The
   library judges nothing: what a component may be is the verifier's to say
   ([ADR-010](ADR/ADR-010-one-writer-of-a-component.md)).
-- **It runs as a development tool, for now.** Nothing in the core stops it from being compiled to
-  P-code later and run inside NeuronCore.
+- **It runs as a development tool.** Its core is C++23 and is not compiled to P-code: a compiler
+  that runs inside NeuronCore would be written in the C it accepts, and would be a different project
+  ([ADR-012](ADR/ADR-012-ncc-stage-one.md#confirmed-by-the-owner), point 6).
 - **A source that defines `main` gets it exported** through a small standard interface with one
   operation, which calls it. What the app's library prints goes to a console handle that the
   component imports. So the same source is a program for a reference compiler and a component for
