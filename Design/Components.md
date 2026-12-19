@@ -925,6 +925,163 @@ NcResult JournalClose(Journal* _journal, uint64_t _waitNanoseconds) NC_WRITE
   This one is the one the repository's formatter lays out readably without being told about the
   macros.
 
+## The text form
+
+**This section is a draft for the owner's review.** There is no assembler yet, so nothing below has
+been run.
+
+- **One line is one thing**: an instruction, a directive or a label. A `;` begins a comment that
+  runs to the end of the line. Blank lines and indentation mean nothing.
+- **An instruction is its name from [The instructions](#the-instructions) and its fields in the
+  table's order**, separated by commas.
+- **The assembler works out everything that can be counted**: each section's size in the header,
+  the numbers of functions, the places of data, the read-only size, the constants section and the
+  hash of each interface. What it is told is only what can't be derived.
+- **It can also be made to write a component that is wrong**, because the verifier's tests need
+  one for every rule. Two directives exist only for that.
+
+**What a field may be**
+
+| Written | Means |
+|---|---|
+| `s0` to `s65535` | A slot |
+| `42`, `-7`, `0x2A` | A number |
+| `1.5f`, `1.5` | The bits of a binary32, or of a binary64, number |
+| `'A'` | The number of one character |
+| a label in the function, as a jump's `k` | The index of the instruction after that label |
+| a function's name, in `call` or as a number | That function's number |
+| a data label, as a number | The address of that data |
+| `Interface.Operation`, as `calli`'s `k` | That interface's place and that operation's number |
+| `=` and a number, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry |
+
+**Directives for the component**
+
+| Directive | What it does |
+|---|---|
+| `.version n` | The P-code version. Must come first |
+| `.memory n` | The instance's memory, in bytes |
+| `.frames n` | The frame slots |
+| `.callarea n` | The call area, in bytes |
+| `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only |
+
+**Directives for functions**
+
+| Directive | What it does |
+|---|---|
+| `.function name params n slots m` | Begins a function with `n` parameters and `m` slots that returns nothing. With `returns` after the name it returns a value |
+| `name:` | A label, for jumps in this function |
+| `.word n` | One 64-bit word as it is, in place of an instruction. For tests of the verifier only |
+| `.end` | Ends the function |
+
+Functions are numbered from 1 in the order they are written.
+
+**Directives for data**
+
+| Directive | What it does |
+|---|---|
+| `.rodata` | What follows goes in the part of the memory that can't be written |
+| `.data` | What follows goes after it, in the part that can |
+| `name:` | A label, for the address of what follows |
+| `.u8`, `.u16`, `.u32`, `.u64` | Numbers of that width, separated by commas |
+| `.f32`, `.f64` | Floating-point numbers |
+| `.bytes "text"` | The bytes of the text, with `\n`, `\0`, `\\`, `\"` and `\xNN`. No zero byte is added |
+| `.zero n` | `n` zero bytes |
+| `.align n` | Zero bytes up to a multiple of `n` |
+| `.address name` | The 8-byte address of a data label, or the number of a function |
+
+The read-only data comes first, from address 65,536. The memory image ends with the last byte
+written, and the rest of the memory is zero.
+
+**Directives for interfaces**
+
+| Directive | What it does |
+|---|---|
+| `.interface name kind role` | Begins an interface. `kind` is `fused` or `splittable`; `role` is `import`, `export` or `named` |
+| `.states n` | How many protocol states. Left out, one |
+| `.operation name kind` | Begins an operation. `kind` is `read` or `write` |
+| `.protocol from done none` | The call is allowed in state `from`; the states after it. `closed` stands for 255. Left out, allowed in every state and changing none |
+| `.param shape …` | A parameter. See below |
+| `.result shape …` | A result, in the same way |
+| `.export function` | In an exported interface: the function that carries out this operation |
+| `.end` | Ends the interface |
+
+A parameter or result is written as one of:
+
+| Written | Means |
+|---|---|
+| `value kind` | One number: `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `bool`, `f32` or `f64` |
+| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, or `self` |
+| `block size { kind*count @place, … }` | A block of `size` bytes, as its runs |
+| `array size { kind*count @place, … }` | A counted array whose element is `size` bytes |
+
+**An example**
+
+```
+; A component that exports one fused interface and keeps a count of its calls.
+.version 1
+.memory 4096
+.frames 64
+.callarea 256
+
+.interface Adder fused export
+  .operation Add write           ; it counts its calls, so it is not a read
+    .param value u64
+    .param value u64
+    .result value u64
+    .export AdderAdd
+  .operation SumBytes write
+    .param array 1 { u8*1 @0 }
+    .result value u64
+    .export AdderSumBytes
+.end
+
+.rodata
+banner:  .bytes "adder"
+.data
+         .align 8
+calls:   .u64 0
+
+; s0 the handle, s1 and s2 the numbers, s3 where the result goes
+.function AdderAdd returns params 4 slots 6
+    call    CountCall, s0, s0   ; no parameters and no result: both fields are zero
+    add64   s4, s1, s2
+    st64    s4, s3, 0
+    const32 s5, 1               ; NcOutcomeDone, no detail
+    ret     s5
+.end
+
+; s0 the handle, s1 the bytes' address, s2 their count, s3 where the result goes
+.function AdderSumBytes returns params 4 slots 7
+    call    CountCall, s0, s0
+    const32 s4, 0
+    jz      s2, done
+next:
+    ld8u    s5, s1, 0
+    add64   s4, s4, s5
+    addi64  s1, 1
+    addi64  s2, -1
+    jnz     s2, next
+done:
+    st64    s4, s3, 0
+    const32 s6, 1
+    ret     s6
+.end
+
+.function CountCall params 0 slots 2
+    const32 s0, calls
+    ld64    s1, s0, 0
+    addi64  s1, 1
+    st64    s1, s0, 0
+    retv
+.end
+```
+
+- **The assembler prints a component back in this form.** A component holds no names, so without
+  its object of names and source lines a function is printed as `f1`, a label as `L` and its
+  instruction's index, and a data label not at all.
+- **Assembling what was printed gives the same bytes** *(follows)*, since a component has one
+  spelling. That is a test the tool runs on itself.
+
 ## Handles and protocol state
 
 A handle already has a lifetime: once it is closed, using it fails. A protocol adds the order of
@@ -1016,7 +1173,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   whole number.
 - **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
   knows beyond a header.
-- **The text form of P-code**: its syntax and its directives.
+- **The extension of a file in P-code's text form.** AGENTS.md R7 lists the extensions the tree
+  uses and allows no other, so a test written in this form needs that rule changed.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
