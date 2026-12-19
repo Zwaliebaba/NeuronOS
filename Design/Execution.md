@@ -67,7 +67,8 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 **Resource ceilings come before less-trusted apps.** Because apps are trusted, the first design does
 not limit an instance's CPU time, memory, I/O or host calls. Running any app you don't fully trust
 needs those ceilings first, together with a check that a handle from one instance can't be used by
-another.
+another. P-code already counts an instance's steps, and can pause it when a budget runs out
+([Components.md](Components.md#the-p-code-machine)); what is not yet decided is the budget.
 
 ## Machines
 
@@ -219,7 +220,7 @@ states and the instance's label ([Platform.md](Platform.md#what-neuroncore-is-on
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The interfaces NeuronCore offers** to components, and P-code's instruction set
+- **The interfaces NeuronCore offers** to components, and the list of P-code's instructions
   ([Components.md](Components.md#deferred)).
 - **Formats.** The component manifest format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you

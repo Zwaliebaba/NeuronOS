@@ -57,6 +57,94 @@ suite and more than one compiler to compare. P-code has only what is written her
   write instructions and then run them is a weaker confinement
   ([Platform.md](Platform.md#confinement)).
 
+## The P-code machine
+
+**The verifier and the interpreter are kept small before anything else.** They are what every
+other promise rests on (AGENTS.md R27), so where a choice below trades their size against speed,
+against the size of a component or against work for the compiler, their size wins.
+
+**The machine**
+
+- **It is a register machine.** Each function declares a number of slots, a call gets a frame of
+  that many, and an instruction names the slots it reads and writes.
+- **A slot is 64 bits and has no type.** The instruction carries the type: adding two 32-bit
+  integers, two 64-bit integers and two doubles are three different instructions.
+- **Verification is structural** *(follows)*. The verifier checks that every instruction is one
+  this runtime knows, that every slot it names is inside its function's frame, that every jump
+  stays inside its function, and that every call matches what it calls. It infers no types and
+  follows no paths, so it is one pass over the code.
+- **P-code can't tell a handle from a number** *(follows)*. That is safe, because a handle is only
+  an index into a table. It also means the verifier can never prove that calls on a handle come
+  in order: the runtime's check is the only enforcement of a protocol, and will stay so
+  ([Handles and protocol state](#handles-and-protocol-state)).
+- **A frame's slots start as zero**, and so does every byte of an instance's memory that the
+  component does not set *(follows)*. Nothing an instance reads was left there by something else.
+
+**Instructions**
+
+- **An instruction is one 64-bit word**: what to do, and up to three slots, or a slot and a small
+  constant.
+- **Every word in a function is an instruction** *(follows)*. A constant too wide for the word is
+  kept in a table beside the code and loaded by its index. So "a jump lands on an instruction" is
+  a check of a number against a range, and nothing else.
+- **A jump goes to an instruction in the same function**, by its index. There are no structured
+  blocks: C has `goto` and `switch`, and with untyped slots a jump needs nothing more to be safe.
+
+**Calls**
+
+- **Frames and return addresses are not in the instance's memory.** The interpreter keeps them. A
+  fault in an app's own code can corrupt its data, and can never change where a call returns.
+- **How deep calls may go has a bound**, and passing it stops the instance *(follows)* (AGENTS.md
+  R16).
+- **A local whose address is taken lives in the instance's memory** *(follows)*, on a stack the
+  compiler lays out there. The runtime knows nothing of that stack: it is data like any other.
+- **A function pointer is an index into the component's table of functions.** A call through one
+  checks that the index is in the table and that the function there has the type the call
+  expects, and stops the instance otherwise.
+
+**Memory and C's types**
+
+- **An address is 64 bits.** So is a C pointer in an app.
+- **The data model is LP64 on every platform**: `int` is 32 bits, `long` and a pointer are 64. An
+  app's types have the same sizes on Windows as on Linux, whatever the platform's own C does.
+- **An access is allowed when it lies wholly inside the memory**, and the check is made so that it
+  can't overflow *(follows)*: the access is no wider than the memory, and its address is no more
+  than the memory's size less the width.
+- **What this costs is paid in a later translation to the machine's own instructions**
+  *(follows)*. With 32-bit addresses a translator can reserve the whole range and let the
+  processor's page protection do the checking. With 64-bit addresses every access keeps an explicit
+  check. The interpreter checks either way. This is known and accepted.
+- **What it buys, beside no 4 GiB limit**, is that an app's types are laid out as clang lays them
+  out for a 64-bit Linux machine *(follows)*, so the comparison with clang
+  ([The compiler](#the-compiler)) can cover programs whose output depends on layout. On Windows
+  clang's `long` is 32 bits, so a test that depends on its width is compared on Linux only.
+
+**Arithmetic**
+
+- **Integers wrap.** Addition, subtraction and multiplication keep the low bits of the result.
+- **A shift uses its count modulo the width** of the value shifted.
+- **Division by zero stops the instance.** Dividing the most negative number by minus one wraps
+  like everything else *(follows)*: the quotient is that number again, and the remainder is zero.
+- **Floating point is IEEE 754 binary32 and binary64, rounded to nearest, ties to even.** There is
+  no other rounding mode and there are no exception flags, so C's `<fenv.h>` has nothing to control
+  *(follows)*.
+- **A result that is not a number has one bit pattern**, the same for every operation on every
+  machine.
+
+**Counting steps**
+
+- **Every instance has a step counter**, charged at each jump and each call. For the same component
+  and the same inputs it reads the same on every machine, which wall-clock time never does.
+- **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
+  it had reached, and the runtime decides: more steps, or stop it.
+- **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to stop
+  it. Straight-line code ends and every loop jumps, so no instance holds its process longer than
+  the runtime lets it.
+- **An instance can't tell that it was paused** *(follows)*. If it could, running it again would
+  not give the same result ([Execution.md](Execution.md#checking-results-by-re-running)).
+- **This is the mechanism, not the ceiling.** What budget an instance gets, and who sets it, is
+  still deferred ([Execution.md](Execution.md#instances)).
+
 ## The compiler
 
 - **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronCore
@@ -182,12 +270,17 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The instruction set**: stack or register, its instructions, and how it is versioned.
+- **The instructions themselves**: the list, how the fields of the word are laid out, how a value
+  narrower than a slot is held in one, and how the set is versioned.
 - **The component format**: how P-code, the interface and the links are laid out, and how the
   manifest signs them ([Execution.md](Execution.md#deferred)).
 - **The verifier's rules**, written so that each can be tested.
-- **Floating point**: the exact results, including which bit pattern a result that is not a number
-  has.
+- **The rest of floating point**: the one bit pattern itself, what converting a number that is out
+  of range gives, what `long double` is, and the routines such as square root.
+- **An instance's memory**: its size, whether it grows, and how the component says what it starts
+  with.
+- **What a step is**: what each charge amounts to, what work the runtime does for a call across an
+  interface costs, and how deep calls may go.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.

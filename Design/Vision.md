@@ -172,9 +172,9 @@ another notation may be added beside it, and is not required.
   how a security key is reached, and what a machine without key hardware does
   ([Platform.md](Platform.md#deferred)). Time and randomness come from the platform, through the
   port.
-- **P-code and the compiler** — the instruction set, the component format, the verifier's rules,
-  and the compiler that turns C into P-code ([Components.md](Components.md#deferred)). The compiler
-  is the largest single piece of work in the project.
+- **P-code and the compiler** — the list of instructions, the component format, the verifier's
+  rules, and the compiler that turns C into P-code ([Components.md](Components.md#deferred)). The
+  compiler is the largest single piece of work in the project.
 - **Machines that are not in your key-event log** — how untrusted compute, a storage node and a mock
   are told who you are, and how each checks a capability of yours.
 - **Display and input** — how a view draws and takes input: whether NeuronCore draws everything
