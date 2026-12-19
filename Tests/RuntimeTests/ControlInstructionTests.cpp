@@ -311,10 +311,10 @@ public:
     ExpectFaultAt(program.Call(1, {10, 0}), FaultKind::DivisionByZero, 2, 2);
   }
 
-  TEST_METHOD(ACallAcrossAnInterfaceIsRefusedWhenTheInstanceWasHandedNothing)
+  TEST_METHOD(ACallOnANumberThatNamesNoHandleIsRefused)
   {
-    // Whatever number is taken for the handle names none, so the call is rejected with that as its detail, and the
-    // instance carries on.
+    // The component has one import, so its one handle is number 1. Any other number names none: the call is
+    // rejected with that as its detail, and the instance carries on.
     constexpr std::string_view TEXT = R"pasm(
 .version 1
 .frames 8
@@ -339,7 +339,7 @@ public:
 )pasm";
     const std::uint64_t rejected = PCode::MakeResultWord(PCode::Outcome::Rejected, static_cast<std::uint32_t>(PCode::Detail::NoSuchHandle));
     Assert::AreEqual(std::uint64_t{0x000000010000000Au}, rejected);
-    for (const std::uint64_t handle : {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{0xFFFFFFFFFFFFFFFFu}})
+    for (const std::uint64_t handle : {std::uint64_t{0}, std::uint64_t{2}, std::uint64_t{0x100000001u}, std::uint64_t{0xFFFFFFFFFFFFFFFFu}})
     {
       Program program(TEXT);
       Assert::AreEqual(rejected, program.Returns(1, {handle, 5}));

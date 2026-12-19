@@ -87,7 +87,7 @@ void Enter(Program& _program, std::uint32_t _functionNumber, std::initializer_li
 {
   const std::span<const std::uint64_t> arguments(_arguments.begin(), _arguments.size());
   Assert::AreEqual(static_cast<std::uint32_t>(Runtime::EnterStatus::Entered),
-                   static_cast<std::uint32_t>(_program.Instance().Enter(_functionNumber, arguments)));
+                   static_cast<std::uint32_t>(_program.Instance().Enter(0, _functionNumber, arguments)));
 }
 
 // The steps one call of function 1 counts.
@@ -277,7 +277,7 @@ public:
     ExpectStatus(RunStatus::Paused, program.Instance().Run(1));
     const std::uint64_t one = 1;
     Assert::AreEqual(static_cast<std::uint32_t>(Runtime::EnterStatus::NotIdle),
-                     static_cast<std::uint32_t>(program.Instance().Enter(1, std::span<const std::uint64_t>(&one, 1))));
+                     static_cast<std::uint32_t>(program.Instance().Enter(0, 1, std::span<const std::uint64_t>(&one, 1))));
     // And is none the worse for the attempt.
     const Runtime::RunResult result = program.Instance().Run(NO_BUDGET);
     ExpectStatus(RunStatus::Returned, result);

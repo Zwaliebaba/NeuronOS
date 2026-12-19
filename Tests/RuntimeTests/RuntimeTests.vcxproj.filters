@@ -3,12 +3,17 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AssembledComponentTests.cpp" />
+    <ClCompile Include="CallValuesTests.cpp" />
     <ClCompile Include="ControlInstructionTests.cpp" />
     <ClCompile Include="FloatInstructionTests.cpp" />
+    <ClCompile Include="HandleTests.cpp" />
+    <ClCompile Include="InstanceStartTests.cpp" />
     <ClCompile Include="InstanceTests.cpp" />
     <ClCompile Include="IntegerInstructionTests.cpp" />
+    <ClCompile Include="InterfaceCallTests.cpp" />
     <ClCompile Include="MemoryInstructionTests.cpp" />
     <ClCompile Include="MovingInstructionTests.cpp" />
+    <ClCompile Include="ProvidedInterfaceTests.cpp" />
     <ClCompile Include="StepTests.cpp" />
     <ClCompile Include="VerifyCodeTests.cpp" />
     <ClCompile Include="VerifyFileTests.cpp" />
@@ -16,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="CallHelpers.h" />
     <ClInclude Include="ComponentBytes.h" />
     <ClInclude Include="RunHelpers.h" />
     <ClInclude Include="VerifyHelpers.h" />

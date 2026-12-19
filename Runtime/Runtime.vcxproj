@@ -78,14 +78,19 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="CallValues.cpp" />
     <ClCompile Include="Component.cpp" />
     <ClCompile Include="Instance.cpp" />
+    <ClCompile Include="Member.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Arithmetic.h" />
+    <ClInclude Include="CallValues.h" />
     <ClInclude Include="Component.h" />
     <ClInclude Include="Instance.h" />
+    <ClInclude Include="Member.h" />
+    <ClInclude Include="Memory.h" />
     <ClInclude Include="VerifyFault.h" />
   </ItemGroup>
   <ItemGroup>

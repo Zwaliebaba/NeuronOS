@@ -207,7 +207,9 @@ against the size of a component or against work for the compiler, their size win
 - **A call across an interface costs one step and the bytes of its values**, those of the message
   and those of its answer. The encoding is canonical, so that is the same on every machine, and
   an app can't have the runtime do a great deal of work for one step. Waiting for the other side
-  costs nothing here: that is what the deadline is for.
+  costs nothing here: that is what the deadline is for. A message is counted when the call is
+  made and an answer when it is delivered, so a call the runtime refuses costs its one step
+  ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
 - **The budget is looked at where steps are charged, and after an instruction that works on a
@@ -846,11 +848,30 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 - **An exported function is called with the same slots**, less the time to wait, which the runtime
   keeps. Those slots are its parameters, it returns a value, and the verifier checks both against
   the operation it is exported for. The addresses it is given lie in the component's **call area**.
+- **Its first slot, the handle, is zero for now** *(owner's decision, 2026-12-19)*. What a
+  component is told about who called it waits for handles as values.
+- **Of what an exported function returns, only the detail is its to give** *(owner's decision,
+  2026-12-19)*. Across a fused link a call that was carried out is *done*, whatever outcome the
+  function names. Its detail reaches the caller if it is zero or one of the interface's own, 256
+  and up; a number NeuronCore keeps for itself, 1 to 255, becomes zero.
+- **A number that arrives in a slot is widened as the load instructions widen what they read**
+  *(owner's decision, 2026-12-19)*: an unsigned one with zeros, a signed one with its sign, a bool
+  as 0 or 1, and a 32-bit float as its bits with zeros above.
+- **The addresses of a call's results are checked before the call is made** *(owner's decision,
+  2026-12-19)*, with the addresses of its parameters. One that is outside the caller's memory, or
+  where it can't write, stops the instance at the `calli` with nothing done, rather than after the
+  other side has run.
 - **A component declares a call area: the last bytes of its memory**, as many as its header says.
   For each call that enters it, the runtime puts the blocks and arrays that arrive there, and
   sets aside the room for what goes back. A component handles one call at a time, so one area is
   enough, and nothing is allocated in it on anyone's behalf. A call whose values don't fit is
   *rejected*.
+- **The values lie in the call area in the order the operation lists them, each at the next address
+  that is a multiple of 8** *(owner's decision, 2026-12-19)*: the parameters that are blocks and
+  arrays, then the room for each result, and after the room for a counted array the 4 bytes its
+  count is written to. A value that arrives has zeros between its runs. **The room for results is
+  zero before the function runs**, so a function that writes nothing returns zeros and never what
+  an earlier call left there ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
 - **Nothing else limits how large a call may be.** A component that is to receive large values
   declares a large call area, within what its device allows, and between machines the session
   splits a large message. Bulk data is meant to travel as an object passed by its handle.

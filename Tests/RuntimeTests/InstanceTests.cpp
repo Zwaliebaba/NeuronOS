@@ -71,7 +71,7 @@ constexpr std::uint32_t LEAVE = 5;
 StartFault StartFaultOf(const Runtime::Component& _component, std::size_t _memoryBytes, std::uint64_t _frameSlotCountMax)
 {
   std::vector<std::uint8_t> memory(_memoryBytes);
-  const auto started = Runtime::Instance::Start(_component, memory, Runtime::InstanceLimits{.frameSlotCountMax = _frameSlotCountMax});
+  const auto started = StartAlone(_component, memory, _frameSlotCountMax);
   return started.has_value() ? StartFault::None : started.error();
 }
 
@@ -79,7 +79,7 @@ void ExpectEnter(EnterStatus _expected, Program& _program, std::uint32_t _functi
 {
   const std::span<const std::uint64_t> arguments(_arguments.begin(), _arguments.size());
   Assert::AreEqual(static_cast<std::uint32_t>(_expected),
-                   static_cast<std::uint32_t>(_program.Instance().Enter(_functionNumber, arguments)));
+                   static_cast<std::uint32_t>(_program.Instance().Enter(0, _functionNumber, arguments)));
 }
 
 void ExpectState(InstanceState _expected, Program& _program)
@@ -149,16 +149,16 @@ public:
     const std::unique_ptr<Runtime::Component> component = VerifiedComponent(COUNTER);
     std::vector<std::uint8_t> firstMemory(256);
     std::vector<std::uint8_t> secondMemory(256);
-    auto first = Runtime::Instance::Start(*component, firstMemory, Runtime::InstanceLimits{.frameSlotCountMax = 32});
-    auto second = Runtime::Instance::Start(*component, secondMemory, Runtime::InstanceLimits{.frameSlotCountMax = 32});
+    auto first = StartAlone(*component, firstMemory, 32);
+    auto second = StartAlone(*component, secondMemory, 32);
     Assert::IsTrue(first.has_value() && second.has_value());
 
     const std::uint64_t five = 5;
     Assert::AreEqual(static_cast<std::uint32_t>(EnterStatus::Entered),
-                     static_cast<std::uint32_t>(first->Enter(BUMP, std::span<const std::uint64_t>(&five, 1))));
+                     static_cast<std::uint32_t>(first->Enter(0, BUMP, std::span<const std::uint64_t>(&five, 1))));
     Assert::AreEqual(std::uint64_t{105}, first->Run(NO_BUDGET).value);
     Assert::AreEqual(static_cast<std::uint32_t>(EnterStatus::Entered),
-                     static_cast<std::uint32_t>(second->Enter(BUMP, std::span<const std::uint64_t>(&five, 1))));
+                     static_cast<std::uint32_t>(second->Enter(0, BUMP, std::span<const std::uint64_t>(&five, 1))));
     Assert::AreEqual(std::uint64_t{105}, second->Run(NO_BUDGET).value);
     Assert::AreEqual(std::uint64_t{5}, first->StepCount());
     Assert::AreEqual(std::uint64_t{5}, second->StepCount());
@@ -170,6 +170,12 @@ public:
     ExpectEnter(EnterStatus::NoSuchFunction, program, 0, {});
     ExpectEnter(EnterStatus::NoSuchFunction, program, 6, {});
     ExpectEnter(EnterStatus::NoSuchFunction, program, 0xFFFFFFFFu, {});
+    ExpectState(InstanceState::Idle, program);
+    // And a component of the instance, of which this one has one.
+    const auto enterIn = [&program](std::uint32_t _componentIndex)
+    { return static_cast<std::uint32_t>(program.Instance().Enter(_componentIndex, LEAVE, {})); };
+    Assert::AreEqual(static_cast<std::uint32_t>(EnterStatus::NoSuchComponent), enterIn(1));
+    Assert::AreEqual(static_cast<std::uint32_t>(EnterStatus::NoSuchComponent), enterIn(0xFFFFFFFFu));
     ExpectState(InstanceState::Idle, program);
     ExpectEnter(EnterStatus::Entered, program, LEAVE, {});
   }

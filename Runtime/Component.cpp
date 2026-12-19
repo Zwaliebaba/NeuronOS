@@ -4,6 +4,7 @@
 // the size of the file: the header's sizes are checked against the file's size before anything is read by them.
 #include "pch.h"
 #include "Runtime/Component.h"
+
 #include "CoreLibrary/CheckedMath.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "Crypto/ConstantTime.h"
@@ -11,6 +12,7 @@
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceSection.h"
 #include "PCode/Opcode.h"
+#include "Runtime/CallValues.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -69,16 +71,7 @@ namespace
 
 std::uint32_t OperationSlotCount(const PCode::InterfaceDescription& _description, const PCode::OperationDescription& _operation) noexcept
 {
-  std::uint32_t slotCount = 1; // the handle
-  for (const PCode::ValueDescription& parameter : _description.ParametersOf(_operation))
-  {
-    slotCount += parameter.shape == PCode::ValueShape::CountedArray ? 2u : 1u;
-  }
-  for (const PCode::ValueDescription& result : _description.ResultsOf(_operation))
-  {
-    slotCount += result.shape == PCode::ValueShape::CountedArray ? 3u : 1u;
-  }
-  return slotCount;
+  return 1 + ValueSlotCount(_description, _operation); // the handle, then the values
 }
 
 std::expected<Component, VerifyError> Component::Verify(std::span<const std::uint8_t> _file) noexcept
