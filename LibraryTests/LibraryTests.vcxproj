@@ -85,7 +85,10 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ByteReaderTests.cpp" />
+    <ClCompile Include="ByteWriterTests.cpp" />
+    <ClCompile Include="CheckedMathTests.cpp" />
+    <ClCompile Include="LittleEndianTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

@@ -78,11 +78,15 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="LibrarySmoke.cpp" />
+    <ClCompile Include="ByteReader.cpp" />
+    <ClCompile Include="ByteWriter.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="LibrarySmoke.h" />
+    <ClInclude Include="ByteReader.h" />
+    <ClInclude Include="ByteWriter.h" />
+    <ClInclude Include="CheckedMath.h" />
+    <ClInclude Include="LittleEndian.h" />
     <ClInclude Include="Machine.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
