@@ -385,7 +385,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **CI does not build Release** (owner decision, 2026-12-19). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for it is the static alignment check in `CheckProjectFiles.py` (§3) and a Release build by whoever makes a claim about Release.
 
-The compiler is not pinned beyond the toolset in the project files: it is whatever Visual Studio the runner image carries, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
+The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
 **Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** Each gate is guarded on the file it needs — the checker script, or the solution — so the workflow is honest about today's empty tree and starts gating the moment that file lands. The guards are the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
