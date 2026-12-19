@@ -166,15 +166,17 @@ jobs:
         shell: pwsh
         run: python Build\RunClangTidy.py
 
-      - name: Temporary, print the end of vstest's diagnostic logs
+      - name: Temporary, run NccCoreTests one class at a time
         if: failure()
         shell: pwsh
         run: |
-          Get-ChildItem TestResults\diag -File -ErrorAction SilentlyContinue | ForEach-Object {
-            Write-Output "===== $($_.Name)"
-            Get-Content $_.FullName | Select-String -Pattern 'rror|xception|rash|bort|NccCore|exit' | Select-Object -Last 60
-            Write-Output "----- last lines"
-            Get-Content $_.FullName -Tail 40
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          $suite = "x64\$env:CONFIGURATION\NccCoreTests.dll"
+          foreach ($class in 'TypeTableTests', 'PreprocessorTests', 'ParserLiteralTests', 'ParserExpressionTests', 'ParserConstantTests', 'ParserDeclarationTests', 'ParserStatementTests', 'ParserInitializerTests', 'ParserInterfaceTests', 'ParserHostileInputTests', 'ProgramTests') {
+            Write-Output "===== $class"
+            & $vstest $suite /Platform:x64 "/TestCaseFilter:FullyQualifiedName~$class" 2>&1 | Select-Object -Last 25
+            Write-Output "===== $class exit $LASTEXITCODE"
           }
 
       - name: Upload the build log
