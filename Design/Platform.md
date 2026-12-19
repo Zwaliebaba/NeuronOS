@@ -145,8 +145,9 @@ by keeping each process to what it was handed.
   contract, not a hardening step for later. With it, a fault in the interpreter gives an attacker a
   process that can compute and can use the one channel it already held, and nothing more.
 - **It is not a limit on resources.** Ceilings on CPU and memory are still deferred
-  ([Execution.md](Execution.md#instances)). When they come, the port's process limits are how they
-  are enforced.
+  ([Execution.md](Execution.md#instances)). When they come, CPU is counted in P-code's steps
+  ([Components.md](Components.md#the-p-code-machine)) and the port's process limits enforce the
+  rest.
 
 Apps and agents are still trusted for now ([Identity.md](Identity.md#trust-and-threats)).
 Confinement puts the structure in place; it is not a claim that a hostile app is contained.

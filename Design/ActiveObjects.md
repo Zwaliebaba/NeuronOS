@@ -189,6 +189,9 @@ outcomes (AGENTS.md R22). The ones a caller meets:
   record holds stops the instance, and the object shows *pending*: sent on, it would carry other
   contents under an ID already used, and be rejected for ever. This costs one durable write per
   activation that calls out, and it asks of a component that it is deterministic between calls.
+- **An activation that faults is answered for by the runtime**: *not committed* if it had sent no
+  write of its own, *needs checking* if it had
+  ([Components.md](Components.md#components-and-links)).
 - **An activation that can't finish its work gives up or keeps the intent, and its answer says
   which.** If it gives up, it answers with the outcome it met and leaves nothing behind. If it
   keeps the intent, the answer is **done**: the object has taken the work on, and the result says

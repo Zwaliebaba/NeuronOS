@@ -23,6 +23,11 @@ There are no paths and no files. All state is objects, of two kinds:
   ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
   to. Every past version stays reachable until history is pruned (deferred).
 
+**A hash is BLAKE2b with a 32-byte result** (RFC 7693), wherever something is named by one: a blob,
+a chunk, a change, a component, an interface. It is written here and checked against the
+specification's own test vectors (AGENTS.md R15), and the choice is recorded as an ADR when that
+code lands.
+
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
 encoding version, and the chunks in order, each with its address and the **key epoch** and writer it
@@ -341,7 +346,7 @@ wall-clock time and one canonical encoding.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Algorithms.** The hash, the chunking algorithm and its parameters, the encryption construction
+- **Algorithms.** The chunking algorithm and its parameters, the encryption construction
   with its per-writer subkeys, and the key-wrapping scheme (ADRs, written in-house to AGENTS.md
   R15).
 - **Encodings and formats.** The exact format of manifests, changes, heads, chunks and backup

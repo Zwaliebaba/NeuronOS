@@ -14,8 +14,11 @@ above them. They are written down so that they can be challenged.
 - **An app is one or more components of P-code**, compiled from C by NeuronCore's own compiler
   ([Components.md](Components.md)). A component is stored and synced like any other object. Its
   identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
-- **It comes with a manifest** naming its publisher, its version, the hash of the
-  component, and the interfaces it asks for. The publisher signs the manifest.
+- **An app comes with a manifest** naming its publisher, its version, the hash of each of its
+  components — one build for each version of P-code it is published for — and the links between
+  them. The publisher signs the manifest. What a component asks
+  for is in the component itself, and so is covered by its hash
+  ([Components.md](Components.md#the-component-file)).
 - **The signature is checked, and the component is verified, before it runs.** Apps are trusted
   for now ([Identity.md](Identity.md#trust-and-threats)), and for now the only accepted publisher is
   you. An app you didn't write runs once you **countersign** it, which is how you say you trust it.
@@ -67,7 +70,8 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 **Resource ceilings come before less-trusted apps.** Because apps are trusted, the first design does
 not limit an instance's CPU time, memory, I/O or host calls. Running any app you don't fully trust
 needs those ceilings first, together with a check that a handle from one instance can't be used by
-another.
+another. P-code already counts an instance's steps, and can pause it when a budget runs out
+([Components.md](Components.md#the-p-code-machine)); what is not yet decided is the budget.
 
 ## Machines
 
@@ -219,9 +223,9 @@ states and the instance's label ([Platform.md](Platform.md#what-neuroncore-is-on
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The interfaces NeuronCore offers** to components, and P-code's instruction set
+- **The interfaces NeuronCore offers** to components, and the list of P-code's instructions
   ([Components.md](Components.md#deferred)).
-- **Formats.** The component manifest format and its signature.
+- **Formats.** The app manifest's format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.
 - **An instance that holds two tasks' objects**, with the two rules it needs ([Egress](#egress)).
