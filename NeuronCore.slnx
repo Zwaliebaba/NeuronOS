@@ -12,6 +12,8 @@
     <Project Path="Tools/ComponentWriter/ComponentWriter.vcxproj" Id="39dcd668-a884-48bd-b6a1-b45ea1f77a8e" />
     <Project Path="Tools/Assembler/Assembler.vcxproj" Id="360b8dd5-be79-4906-9fa5-cd9332d3978b" />
     <Project Path="Tools/PasmTool/PasmTool.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e" />
+    <Project Path="Tools/NccCore/NccCore.vcxproj" Id="c48d0e08-e72c-4704-8f08-c62e03369140" />
+    <Project Path="Tools/Ncc/Ncc.vcxproj" Id="d467066e-c001-41b5-a5f0-af89ad6dbd03" />
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/CoreLibraryTests/CoreLibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597" />
@@ -20,5 +22,6 @@
     <Project Path="Tests/RuntimeTests/RuntimeTests.vcxproj" Id="bc34dbb4-a724-4f1b-84ad-c023e1229a4a" />
     <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a" />
     <Project Path="Tests/ComponentWriterTests/ComponentWriterTests.vcxproj" Id="1c76984e-2186-42fc-aa97-fa625e880a45" />
+    <Project Path="Tests/NccCoreTests/NccCoreTests.vcxproj" Id="aaabc94e-f53b-4267-9493-dfbda5e9b1cc" />
   </Folder>
 </Solution>

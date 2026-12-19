@@ -8,9 +8,9 @@ and it catches what would otherwise surface as a confusing build failure or, wor
 stale object. Nothing beyond the Python standard library.
 
 Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <message>`; 2 on a usage error.
-`--list-rules` prints the fourteen rules.
+`--list-rules` prints the fifteen rules.
 
-The fourteen rules, in the order they run:
+The fifteen rules, in the order they run:
 
   Shape           Every .vcxproj: x64 only; v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
@@ -31,6 +31,9 @@ The fourteen rules, in the order they run:
                   neighbour, centre, grey, cancelled or licence (comments and strings are not identifiers).
   WindowsMacro    No identifier the Windows headers define as an empty macro (far, near, IN, OUT, ...), in a test
                   suite or in any header (every header is compiled after CppUnitTest.h by its suite).
+  Apps            Apps/ holds directories of an app's C and nothing else; each is PascalCase and flat, holds .c and .h
+                  files only, PascalCase but for the C standard's own header names in Apps/Libc, and is held to R2
+                  (those headers excepted) and R11. It belongs to no project: ncc compiles it, MSVC never does.
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
                   as "<Project>/<File>.h" -- "Tests/<Project>Tests/<File>.h" for a suite's own header and
                   "Tools/<Project>/<File>.h" for a development tool's -- naming a file that exists; every .cpp
@@ -71,20 +74,23 @@ PROJECTS = {
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
   "PasmTool": "Tools/PasmTool",
+  "NccCore": "Tools/NccCore",
+  "Ncc": "Tools/Ncc",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
   "RuntimeTests": "Tests/RuntimeTests",
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
+  "NccCoreTests": "Tests/NccCoreTests",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"PasmTool"}
+APPLICATION_PROJECTS = {"PasmTool", "Ncc"}
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
-TOOL_FRONT_PROJECTS = {"PasmTool"}
+TOOL_FRONT_PROJECTS = {"PasmTool", "Ncc"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
@@ -96,6 +102,9 @@ ALLOWED_DEPENDENCIES = {
   "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
   "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "PasmTool": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The compiler's core writes a component through the same writer as the assembler, and never meets the assembler.
+  "NccCore": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "Ncc": {"NccCore", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "CoreLibraryTests": {"CoreLibrary"},
   "CryptoTests": {"Crypto", "CoreLibrary"},
   "PCodeTests": {"PCode", "CoreLibrary"},
@@ -104,6 +113,8 @@ ALLOWED_DEPENDENCIES = {
   "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "AssemblerTests": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # NccCoreTests runs what it compiles: each test program is verified and run by the runtime (ADR-012).
+  "NccCoreTests": {"NccCore", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
@@ -111,6 +122,22 @@ ALLOWED_DEPENDENCIES = {
 # it lands it adds itself here as e.g. "Platform": {"Windows"}, and only the files in that directory may include a
 # Windows SDK header (PlatformHeaders).
 PLATFORM_SUBDIRECTORIES = {}
+
+# Apps/ holds the C that is compiled by ncc and never by MSVC: one directory per body of app sources, flat, of .c and
+# .h files only (R7, ADR-012). It belongs to no project, so this checker is what keeps its shape.
+APPS_DIRECTORY = "Apps"
+APP_EXTENSIONS = {".c", ".h"}
+PASCAL_CASE_DIRECTORY = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+PASCAL_CASE_APP_FILE = re.compile(r"^[A-Z][A-Za-z0-9]*\.(c|h)$")
+# The C library keeps the names the C standard gives its headers (R4), and its own declarations keep the standard's
+# spelling, `_t` and all, so R7 and R2 make way for exactly these files.
+LIBC_DIRECTORY = "Apps/Libc"
+C_STANDARD_HEADERS = {
+  "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h", "iso646.h", "limits.h",
+  "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h", "stdarg.h", "stdatomic.h", "stdbit.h", "stdbool.h",
+  "stdckdint.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "stdnoreturn.h", "string.h", "tgmath.h", "threads.h",
+  "time.h", "uchar.h", "wchar.h", "wctype.h",
+}
 
 CONFIGURATIONS = ("Debug|x64", "Release|x64")
 
@@ -596,29 +623,33 @@ def check_r2_r11_and_windows_macros(project, findings):
   for path in project.on_disk_files():
     if path.suffix not in SOURCE_EXTENSIONS:
       continue
-    text = strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
-    location = relative(path)
+    sees_windows = project.name in TEST_PROJECTS or path.suffix == ".h"
+    check_r2_r11_in_file(path, relative(path), True, sees_windows, findings)
+
+
+def check_r2_r11_in_file(path, location, checks_r2, sees_windows, findings):
+  text = strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
+  if checks_r2:
     names = [(m.group(1), m.start(1)) for m in TYPE_DECLARATION.finditer(text)]
     names += [(m.group(1), m.start(1)) for m in ALIAS_DECLARATION.finditer(text)]
     for name, offset in names:
       if BANNED_TYPE_PREFIX.match(name) or BANNED_TYPE_SUFFIX.search(name):
         findings.add("R2", location, f"type {name!r} carries a prefix or affix; name the concept (R2)",
                      line_of(text, offset))
-    sees_windows = project.name in TEST_PROJECTS or path.suffix == ".h"
-    for match in IDENTIFIER.finditer(text):
-      name = match.group(0)
-      lowered = name.lower()
-      for spelling in BANNED_SPELLINGS:
-        if spelling in lowered:
-          findings.add("R11", location,
-                       f"identifier {name!r} spells {spelling!r}; the SDK's spelling wins (R11)",
-                       line_of(text, match.start()))
-          break
-      if sees_windows and name in WINDOWS_MACRO_NAMES:
-        findings.add("WindowsMacro", location,
-                     f"identifier {name!r} is an object-like macro in the Windows headers; it expands to nothing and "
-                     f"the compiler reports the error somewhere else. Rename it",
+  for match in IDENTIFIER.finditer(text):
+    name = match.group(0)
+    lowered = name.lower()
+    for spelling in BANNED_SPELLINGS:
+      if spelling in lowered:
+        findings.add("R11", location,
+                     f"identifier {name!r} spells {spelling!r}; the SDK's spelling wins (R11)",
                      line_of(text, match.start()))
+        break
+    if sees_windows and name in WINDOWS_MACRO_NAMES:
+      findings.add("WindowsMacro", location,
+                   f"identifier {name!r} is an object-like macro in the Windows headers; it expands to nothing and "
+                   f"the compiler reports the error somewhere else. Rename it",
+                   line_of(text, match.start()))
 
 
 def include_lines(path):
@@ -791,10 +822,38 @@ def check_solution(projects, findings):
     seen.setdefault(guid, name)
 
 
+def check_apps(findings):
+  """Apps/ holds directories of C sources: flat, .c and .h only, PascalCase but for the standard's headers."""
+  directory = ROOT / APPS_DIRECTORY
+  if not directory.is_dir():
+    return
+  for path in sorted(directory.iterdir()):
+    location = relative(path)
+    if path.name in BUILD_OUTPUT_DIRECTORIES:
+      continue
+    if not path.is_dir():
+      findings.add("Apps", location, f"a file directly in {APPS_DIRECTORY}/; app sources live in a directory of their own")
+      continue
+    if not PASCAL_CASE_DIRECTORY.match(path.name):
+      findings.add("Apps", location, "a directory is PascalCase (§1)")
+    for inner in sorted(path.rglob("*")):
+      inner_location = relative(inner)
+      if inner.is_dir():
+        findings.add("Apps", inner_location, "a subdirectory of app sources; they are flat, like a project (§2)")
+        continue
+      if inner.suffix not in APP_EXTENSIONS:
+        findings.add("Apps", inner_location, "app sources are .c and .h only (R7)")
+        continue
+      is_standard = relative(inner.parent) == LIBC_DIRECTORY and inner.name in C_STANDARD_HEADERS
+      if not is_standard and not PASCAL_CASE_APP_FILE.match(inner.name):
+        findings.add("Apps", inner_location, "an app's source file is PascalCase.c or PascalCase.h (R7)")
+      check_r2_r11_in_file(inner, inner_location, not is_standard, False, findings)
+
+
 def list_rules():
   in_rules = False
   for line in __doc__.splitlines():
-    if line.startswith("The fourteen rules"):
+    if line.startswith("The fifteen rules"):
       in_rules = True
       continue
     if in_rules and line.strip():
@@ -803,7 +862,7 @@ def list_rules():
 
 def main():
   parser = argparse.ArgumentParser(description="Check the build shape, the project registries and the naming rules.")
-  parser.add_argument("--list-rules", action="store_true", help="print the fourteen rules and exit")
+  parser.add_argument("--list-rules", action="store_true", help="print the fifteen rules and exit")
   arguments = parser.parse_args()
   if arguments.list_rules:
     list_rules()
@@ -822,6 +881,7 @@ def main():
   loaded = [project for project in projects if project.loaded]
   check_tests_directory(findings)
   check_tools_directory(findings)
+  check_apps(findings)
   check_includes_and_edges(loaded, findings)
   check_header_filter(loaded, findings)
   check_solution(loaded, findings)

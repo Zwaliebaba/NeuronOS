@@ -1,0 +1,1604 @@
+// Tools/NccCore/FunctionGenerator.cpp
+#include "pch.h"
+
+#include "Tools/NccCore/FunctionGenerator.h"
+
+#include "Tools/NccCore/Parser.h"
+
+#include "PCode/Instruction.h"
+#include "PCode/Opcode.h"
+
+#include <algorithm>
+#include <bit>
+#include <limits>
+#include <map>
+#include <string_view>
+
+namespace Neuron::NccCore
+{
+namespace
+{
+
+using PCode::Opcode;
+
+/// No slot: an expression evaluated only for what it does.
+constexpr std::uint32_t NO_SLOT = 0xFFFFFFFFu;
+
+/// Slot 0 of every function holds the stack's address (Design/Compiler.md, "Slots").
+constexpr std::uint16_t STACK_SLOT = 0;
+
+/// How deeply the generator calls itself: the parser's ceiling, with room for the nodes it adds (a Load, a Convert).
+constexpr std::uint32_t GENERATOR_DEPTH_MAX = 8 * NESTING_DEPTH_MAX;
+
+/// What `end` reports is a constant; a status that is not one is reported modulo this many.
+constexpr std::uint32_t END_STATUS_COUNT = 256;
+
+std::uint64_t RoundUp(std::uint64_t _value, std::uint64_t _alignment) noexcept
+{
+  return (_value + (_alignment - 1)) & ~(_alignment - 1);
+}
+
+/// Where an object of a function lives.
+struct Home
+{
+  enum class Kind : std::uint8_t
+  {
+    Slot,        // its value is in `slot`
+    Frame,       // it is at `offset` above the stack's address
+    AddressSlot, // it is at the address `slot` holds: a struct passed by value
+    Static       // it has static storage, at `offset`, an address
+  };
+  Kind kind = Kind::Slot;
+  std::uint16_t slot = 0;
+  std::uint64_t offset = 0;
+};
+
+/// An address: what a slot holds, plus a number.
+struct Location
+{
+  std::uint16_t base = 0;
+  std::uint64_t offset = 0;
+};
+
+class Generator
+{
+public:
+  Generator(const Program& _program, const ProgramLayout& _layout, ComponentWriter::ConstantPool& _constants) noexcept
+    : m_program(_program),
+      m_types(_program.types),
+      m_layout(_layout),
+      m_constants(_constants)
+  {
+  }
+
+  std::expected<GeneratedFunction, CompileError> Function(DeclId _decl) noexcept
+  {
+    const Decl& decl = m_program.declarations[_decl];
+    m_place = decl.definitionPlace;
+    const TypeId returns = m_types.Unqualified(m_types.Get(decl.type).target);
+    m_returnsRecord = m_types.IsRecord(returns);
+    m_output.returnsValue = !m_types.IsVoid(returns) && !m_returnsRecord;
+
+    // The slots: the stack's address, where a struct result goes, the parameters, then the locals that live in slots.
+    m_nextSlot = 1;
+    if (m_returnsRecord)
+    {
+      m_resultSlot = AllocateSlot();
+    }
+    std::vector<std::pair<std::uint16_t, DeclId>> spilled; // parameters whose address is taken: stored to the frame
+    for (std::uint32_t index = 0; index < decl.parameterCount; ++index)
+    {
+      const DeclId parameter = m_program.parameters[decl.parameterFirst + index];
+      const std::uint16_t slot = AllocateSlot();
+      const TypeId type = m_program.declarations[parameter].type;
+      if (m_types.IsRecord(type))
+      {
+        m_homes[parameter] = Home{Home::Kind::AddressSlot, slot, 0};
+      }
+      else if (m_program.declarations[parameter].isAddressTaken)
+      {
+        m_homes[parameter] = Home{Home::Kind::Frame, 0, AllocateFrame(type)};
+        spilled.emplace_back(slot, parameter);
+      }
+      else
+      {
+        m_homes[parameter] = Home{Home::Kind::Slot, slot, 0};
+      }
+    }
+    m_output.parameterCount = m_nextSlot;
+    for (std::uint32_t index = 0; index < decl.localCount; ++index)
+    {
+      const DeclId local = m_program.locals[decl.localFirst + index];
+      const Decl& localDecl = m_program.declarations[local];
+      const TypeId type = localDecl.type;
+      const bool inMemory =
+        localDecl.isAddressTaken || m_types.KindOf(m_types.Unqualified(type)) == TypeKind::Array || m_types.IsRecord(type);
+      m_homes[local] = inMemory ? Home{Home::Kind::Frame, 0, AllocateFrame(type)} : Home{Home::Kind::Slot, AllocateSlot(), 0};
+    }
+    m_labels.resize(decl.labelCount);
+    for (std::uint32_t& label : m_labels)
+    {
+      label = NewLabel();
+    }
+
+    // The first word makes room on the stack for the frame; how much is known only at the end.
+    Emit(0);
+    for (const auto& [slot, parameter] : spilled)
+    {
+      Store(slot, Location{STACK_SLOT, m_homes[parameter].offset}, m_program.declarations[parameter].type);
+    }
+    m_frameLocalBytes = m_frameBytes;
+
+    Statement(decl.body, 0);
+
+    // Running off the end returns zero, or nothing (Design/Compiler.md, "Instructions").
+    m_place = decl.definitionPlace;
+    if (m_output.returnsValue)
+    {
+      const std::uint16_t zero = AllocateSlot();
+      EmitK(Opcode::Const32, zero, 0);
+      EmitF(Opcode::Ret, zero, 0, 0);
+    }
+    else
+    {
+      EmitF(Opcode::RetV, 0, 0, 0);
+    }
+
+    const std::uint64_t frameBytes = RoundUp(m_frameLocalBytes + m_temporaryBytesMax, 16);
+    if (frameBytes > 0x7FFFFFFFull)
+    {
+      Fault(CompileFault::OutOfRange, decl.definitionPlace);
+    }
+    m_output.code[0] =
+      PCode::MakeConstantWord(Opcode::AddI64, STACK_SLOT, static_cast<std::uint32_t>(-static_cast<std::int64_t>(frameBytes)));
+    m_output.places[0] = decl.definitionPlace;
+    return Finish();
+  }
+
+  std::expected<GeneratedFunction, CompileError> Export(OperationPlace _operation) noexcept
+  {
+    const ListedInterface& listed = m_layout.interfaces[_operation.interfaceIndex];
+    const OperationShape& shape = listed.shape.operations[_operation.operationIndex];
+    const DeclId definition = m_layout.definitions[shape.decl];
+    const Decl& decl = m_program.declarations[definition];
+    m_place = decl.definitionPlace;
+
+    // The slots the runtime passes are those of `calli`, less the time to wait.
+    std::vector<std::uint32_t> incoming;
+    for (std::size_t index = 0; index < shape.slotParameters.size(); ++index)
+    {
+      if (!(listed.shape.isSplittable && index == 1))
+      {
+        incoming.push_back(shape.slotParameters[index]);
+      }
+    }
+    m_nextSlot = static_cast<std::uint32_t>(incoming.size());
+    m_output.parameterCount = m_nextSlot;
+    m_output.returnsValue = true;
+
+    // The top of the stack, less room for the NcResult the C function writes.
+    const std::uint16_t stack = AllocateSlot();
+    EmitConstant(stack, m_layout.stackTop, true);
+    EmitK(Opcode::AddI64, stack, static_cast<std::uint32_t>(-16));
+
+    const std::uint16_t run = AllocateSlots(2 + shape.parameterCount);
+    EmitF(Opcode::Mov, run, stack, 0);
+    EmitF(Opcode::Mov, static_cast<std::uint16_t>(run + 1), stack, 0);
+    for (std::uint32_t parameter = 0; parameter < shape.parameterCount; ++parameter)
+    {
+      const auto target = static_cast<std::uint16_t>(run + 2 + parameter);
+      const auto found = std::find(incoming.begin(), incoming.end(), parameter);
+      if (found == incoming.end())
+      {
+        EmitK(Opcode::Const32, target, 0); // the time to wait, which the runtime keeps
+      }
+      else
+      {
+        EmitF(Opcode::Mov, target, static_cast<std::uint16_t>(found - incoming.begin()), 0);
+      }
+    }
+    const std::uint32_t number = m_layout.functionNumbers[definition];
+    EmitF(Opcode::Call, static_cast<std::uint16_t>(number), run, 0);
+    m_output.callees.push_back(number);
+    const std::uint16_t result = AllocateSlot();
+    EmitF(Opcode::Ld64, result, stack, 0);
+    EmitF(Opcode::Ret, result, 0, 0);
+    return Finish();
+  }
+
+private:
+  // ---- What is built up ----
+
+  std::expected<GeneratedFunction, CompileError> Finish() noexcept
+  {
+    if (m_error.fault != CompileFault::None)
+    {
+      return std::unexpected(m_error);
+    }
+    for (const auto& [word, label] : m_fixups)
+    {
+      m_output.code[word] |= std::uint64_t{m_labelTargets[label]} << 32u;
+    }
+    m_output.slotCount = std::max<std::uint32_t>(m_slotCountMax, std::max<std::uint32_t>(m_output.parameterCount, 1));
+    return std::move(m_output);
+  }
+
+  void Fault(CompileFault _fault, Place _place) noexcept
+  {
+    if (m_error.fault == CompileFault::None)
+    {
+      m_error = CompileError{_fault, _place};
+    }
+  }
+
+  void Emit(std::uint64_t _word) noexcept
+  {
+    m_output.code.push_back(_word);
+    m_output.places.push_back(m_place);
+  }
+
+  void EmitF(Opcode _opcode, std::uint16_t _a, std::uint16_t _b, std::uint16_t _c) noexcept
+  {
+    Emit(PCode::MakeFieldsWord(_opcode, _a, _b, _c));
+  }
+
+  void EmitK(Opcode _opcode, std::uint16_t _a, std::uint32_t _k) noexcept
+  {
+    Emit(PCode::MakeConstantWord(_opcode, _a, _k));
+  }
+
+  std::uint32_t NewLabel() noexcept
+  {
+    m_labelTargets.push_back(0);
+    return static_cast<std::uint32_t>(m_labelTargets.size() - 1);
+  }
+
+  void Bind(std::uint32_t _label) noexcept
+  {
+    m_labelTargets[_label] = static_cast<std::uint32_t>(m_output.code.size());
+  }
+
+  /// A jump whose target is filled in when the function ends.
+  void Jump(Opcode _opcode, std::uint16_t _slot, std::uint32_t _label) noexcept
+  {
+    m_fixups.emplace_back(m_output.code.size(), _label);
+    EmitK(_opcode, _slot, 0);
+  }
+
+  std::uint16_t AllocateSlot() noexcept
+  {
+    return AllocateSlots(1);
+  }
+
+  /// A run of slots side by side, as `call` and `calli` read them.
+  std::uint16_t AllocateSlots(std::uint32_t _count) noexcept
+  {
+    const std::uint32_t first = m_nextSlot;
+    m_nextSlot += _count;
+    if (m_nextSlot > FUNCTION_SLOTS_MAX)
+    {
+      Fault(CompileFault::TooManySlots, m_place);
+      m_nextSlot = first;
+      return 0;
+    }
+    m_slotCountMax = std::max(m_slotCountMax, m_nextSlot);
+    return static_cast<std::uint16_t>(first);
+  }
+
+  std::uint64_t AllocateFrame(TypeId _type) noexcept
+  {
+    const std::uint64_t alignment = std::max<std::uint64_t>(m_types.AlignOf(_type), 1);
+    m_frameBytes = RoundUp(m_frameBytes, alignment);
+    const std::uint64_t offset = m_frameBytes;
+    m_frameBytes += std::max<std::uint64_t>(m_types.SizeOf(_type), 1);
+    return offset;
+  }
+
+  /// Room in the frame for the rest of one statement: a struct passed or returned, an NcResult.
+  std::uint64_t AllocateTemporary(std::uint64_t _sizeBytes) noexcept
+  {
+    m_temporaryBytes = RoundUp(m_temporaryBytes, 8);
+    const std::uint64_t offset = m_frameLocalBytes + m_temporaryBytes;
+    m_temporaryBytes += std::max<std::uint64_t>(_sizeBytes, 1);
+    m_temporaryBytesMax = std::max(m_temporaryBytesMax, m_temporaryBytes);
+    return offset;
+  }
+
+  // ---- Types ----
+
+  /// The type an operation reads a value of: an enum as its underlying type, a pointer as unsigned long.
+  TypeKind BasicKind(TypeId _type) const noexcept
+  {
+    const TypeId type = m_types.Unqualified(_type);
+    switch (m_types.KindOf(type))
+    {
+    case TypeKind::Enum:
+      return BasicKind(m_types.EnumOf(type).underlying);
+    case TypeKind::Pointer:
+    case TypeKind::Nullptr:
+    case TypeKind::Function:
+    case TypeKind::Array:
+      return TypeKind::UnsignedLong;
+    default:
+      return m_types.KindOf(type);
+    }
+  }
+
+  bool Is64(TypeId _type) const noexcept
+  {
+    switch (BasicKind(_type))
+    {
+    case TypeKind::Long:
+    case TypeKind::UnsignedLong:
+    case TypeKind::LongLong:
+    case TypeKind::UnsignedLongLong:
+    case TypeKind::Double:
+    case TypeKind::LongDouble:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  bool IsSigned(TypeId _type) const noexcept
+  {
+    switch (BasicKind(_type))
+    {
+    case TypeKind::Char:
+    case TypeKind::SignedChar:
+    case TypeKind::Short:
+    case TypeKind::Int:
+    case TypeKind::Long:
+    case TypeKind::LongLong:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  std::uint64_t PointeeBytes(TypeId _pointer) const noexcept
+  {
+    return m_types.SizeOf(m_types.Get(m_types.Unqualified(_pointer)).target);
+  }
+
+  // ---- Constants and addresses ----
+
+  void EmitConstant(std::uint16_t _slot, std::uint64_t _value, bool _is64) noexcept
+  {
+    if (!_is64 || _value <= 0xFFFFFFFFull)
+    {
+      EmitK(Opcode::Const32, _slot, static_cast<std::uint32_t>(_value));
+      return;
+    }
+    const auto signedValue = static_cast<std::int64_t>(_value);
+    if (signedValue >= std::numeric_limits<std::int32_t>::min() && signedValue <= std::numeric_limits<std::int32_t>::max())
+    {
+      EmitK(Opcode::Const64, _slot, static_cast<std::uint32_t>(_value));
+      return;
+    }
+    std::uint32_t index = 0;
+    if (!m_constants.IndexOf(_value, index))
+    {
+      Fault(CompileFault::OutOfRange, m_place);
+    }
+    EmitK(Opcode::ConstW, _slot, index);
+  }
+
+  /// Adds a number to a slot that holds an address.
+  void AddOffset(std::uint16_t _slot, std::uint64_t _offset) noexcept
+  {
+    if (_offset == 0)
+    {
+      return;
+    }
+    if (_offset <= 0x7FFFFFFFull)
+    {
+      EmitK(Opcode::AddI64, _slot, static_cast<std::uint32_t>(_offset));
+      return;
+    }
+    const std::uint16_t number = AllocateSlot();
+    EmitConstant(number, _offset, true);
+    EmitF(Opcode::Add64, _slot, _slot, number);
+  }
+
+  /// The address as one slot.
+  void Materialize(Location _location, std::uint16_t _slot) noexcept
+  {
+    if (_slot != _location.base)
+    {
+      EmitF(Opcode::Mov, _slot, _location.base, 0);
+    }
+    AddOffset(_slot, _location.offset);
+  }
+
+  /// A location whose number fits the `n` of a load or a store.
+  Location Near(Location _location) noexcept
+  {
+    if (_location.offset <= 0xFFFF)
+    {
+      return _location;
+    }
+    const std::uint16_t slot = AllocateSlot();
+    Materialize(_location, slot);
+    return Location{slot, 0};
+  }
+
+  void Load(std::uint16_t _slot, Location _location, TypeId _type) noexcept
+  {
+    const Location near = Near(_location);
+    Opcode opcode = Opcode::Ld64;
+    switch (BasicKind(_type))
+    {
+    case TypeKind::Bool:
+    case TypeKind::UnsignedChar:
+      opcode = Opcode::Ld8U;
+      break;
+    case TypeKind::Char:
+    case TypeKind::SignedChar:
+      opcode = Opcode::Ld8S;
+      break;
+    case TypeKind::Short:
+      opcode = Opcode::Ld16S;
+      break;
+    case TypeKind::UnsignedShort:
+      opcode = Opcode::Ld16U;
+      break;
+    case TypeKind::Int:
+      opcode = Opcode::Ld32S;
+      break;
+    case TypeKind::UnsignedInt:
+    case TypeKind::Float:
+      opcode = Opcode::Ld32U;
+      break;
+    default:
+      break;
+    }
+    EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+  }
+
+  void Store(std::uint16_t _slot, Location _location, TypeId _type) noexcept
+  {
+    const Location near = Near(_location);
+    Opcode opcode = Opcode::St64;
+    switch (m_types.SizeOf(_type))
+    {
+    case 1:
+      opcode = Opcode::St8;
+      break;
+    case 2:
+      opcode = Opcode::St16;
+      break;
+    case 4:
+      opcode = Opcode::St32;
+      break;
+    default:
+      break;
+    }
+    EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+  }
+
+  /// Copies `_sizeBytes` from the address in `_source` to `_target`.
+  void CopyBytes(Location _target, std::uint16_t _source, std::uint64_t _sizeBytes) noexcept
+  {
+    const std::uint16_t target = AllocateSlot();
+    Materialize(_target, target);
+    const std::uint16_t size = AllocateSlot();
+    EmitConstant(size, _sizeBytes, true);
+    EmitF(Opcode::Copy, target, _source, size);
+  }
+
+  // ---- Conversions ----
+
+  /// Converts the value in `_source`, of type `_from`, to `_to`, into `_target` (Design/Compiler.md, "Slots").
+  void Convert(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
+  {
+    const TypeKind to = BasicKind(_to);
+    const auto move = [&]() noexcept
+    {
+      if (_target != _source)
+      {
+        EmitF(Opcode::Mov, _target, _source, 0);
+      }
+    };
+    if (to == TypeKind::Void)
+    {
+      return;
+    }
+    if (to == TypeKind::Bool)
+    {
+      if (BasicKind(_from) == TypeKind::Bool)
+      {
+        move();
+        return;
+      }
+      const std::uint16_t zero = AllocateSlot();
+      EmitK(Opcode::Const32, zero, 0);
+      EmitF(Is64(_from) ? Opcode::Ne64 : Opcode::Ne32, _target, _source, zero);
+      return;
+    }
+    if (Is64(_to))
+    {
+      if (Is64(_from))
+      {
+        move();
+      }
+      else
+      {
+        EmitF(IsSigned(_from) ? Opcode::SExt32To64 : Opcode::ZExt32, _target, _source, 0);
+      }
+      return;
+    }
+    switch (to)
+    {
+    case TypeKind::Char:
+    case TypeKind::SignedChar:
+      EmitF(Opcode::SExt8To32, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedChar:
+      EmitF(Opcode::ZExt8, _target, _source, 0);
+      return;
+    case TypeKind::Short:
+      EmitF(Opcode::SExt16To32, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedShort:
+      EmitF(Opcode::ZExt16, _target, _source, 0);
+      return;
+    default:
+      break;
+    }
+    // To int or unsigned int: a narrower value is already widened as its type says, and a 64-bit one is cut to its low
+    // half with the upper half zero.
+    if (Is64(_from))
+    {
+      EmitF(Opcode::ZExt32, _target, _source, 0);
+    }
+    else
+    {
+      move();
+    }
+  }
+
+  // ---- Operators ----
+
+  void Arithmetic(Operator _op, std::uint16_t _target, std::uint16_t _left, std::uint16_t _right, TypeId _type) noexcept
+  {
+    const bool is64 = Is64(_type);
+    const bool isSigned = IsSigned(_type);
+    const auto pick = [&](Opcode _op32, Opcode _op64) noexcept { return is64 ? _op64 : _op32; };
+    std::uint16_t left = _left;
+    std::uint16_t right = _right;
+    Opcode opcode = Opcode::Add32;
+    switch (_op)
+    {
+    case Operator::Add:
+      opcode = pick(Opcode::Add32, Opcode::Add64);
+      break;
+    case Operator::Subtract:
+      opcode = pick(Opcode::Sub32, Opcode::Sub64);
+      break;
+    case Operator::Multiply:
+      opcode = pick(Opcode::Mul32, Opcode::Mul64);
+      break;
+    case Operator::Divide:
+      opcode = isSigned ? pick(Opcode::DivS32, Opcode::DivS64) : pick(Opcode::DivU32, Opcode::DivU64);
+      break;
+    case Operator::Remainder:
+      opcode = isSigned ? pick(Opcode::RemS32, Opcode::RemS64) : pick(Opcode::RemU32, Opcode::RemU64);
+      break;
+    case Operator::ShiftLeft:
+      opcode = pick(Opcode::Shl32, Opcode::Shl64);
+      break;
+    case Operator::ShiftRight:
+      opcode = isSigned ? pick(Opcode::ShrS32, Opcode::ShrS64) : pick(Opcode::ShrU32, Opcode::ShrU64);
+      break;
+    case Operator::BitAnd:
+      opcode = pick(Opcode::And32, Opcode::And64);
+      break;
+    case Operator::BitOr:
+      opcode = pick(Opcode::Or32, Opcode::Or64);
+      break;
+    case Operator::BitXor:
+      opcode = pick(Opcode::Xor32, Opcode::Xor64);
+      break;
+    case Operator::Equal:
+      opcode = pick(Opcode::Eq32, Opcode::Eq64);
+      break;
+    case Operator::NotEqual:
+      opcode = pick(Opcode::Ne32, Opcode::Ne64);
+      break;
+    case Operator::Less:
+      opcode = isSigned ? pick(Opcode::LtS32, Opcode::LtS64) : pick(Opcode::LtU32, Opcode::LtU64);
+      break;
+    case Operator::LessEqual:
+      opcode = isSigned ? pick(Opcode::LeS32, Opcode::LeS64) : pick(Opcode::LeU32, Opcode::LeU64);
+      break;
+    case Operator::Greater:
+      opcode = isSigned ? pick(Opcode::LtS32, Opcode::LtS64) : pick(Opcode::LtU32, Opcode::LtU64);
+      std::swap(left, right);
+      break;
+    case Operator::GreaterEqual:
+      opcode = isSigned ? pick(Opcode::LeS32, Opcode::LeS64) : pick(Opcode::LeU32, Opcode::LeU64);
+      std::swap(left, right);
+      break;
+    case Operator::None:
+      break;
+    }
+    EmitF(opcode, _target, left, right);
+  }
+
+  /// `_pointer` moved by `_index` elements of `_elementBytes`, into `_target`.
+  void MovePointer(std::uint16_t _target, std::uint16_t _pointer, std::uint16_t _index, std::uint64_t _elementBytes) noexcept
+  {
+    if (_elementBytes == 1)
+    {
+      EmitF(Opcode::Add64, _target, _pointer, _index);
+      return;
+    }
+    const std::uint16_t scaled = AllocateSlot();
+    const std::uint16_t size = AllocateSlot();
+    if (std::has_single_bit(_elementBytes))
+    {
+      EmitK(Opcode::Const32, size, static_cast<std::uint32_t>(std::countr_zero(_elementBytes)));
+      EmitF(Opcode::Shl64, scaled, _index, size);
+    }
+    else
+    {
+      EmitConstant(size, _elementBytes, true);
+      EmitF(Opcode::Mul64, scaled, _index, size);
+    }
+    EmitF(Opcode::Add64, _target, _pointer, scaled);
+  }
+
+  // ---- Expressions ----
+
+  const Expr& ExprOf(ExprId _expr) const noexcept
+  {
+    return m_program.expressions[_expr];
+  }
+
+  Home HomeOf(DeclId _decl) noexcept
+  {
+    const DeclId definition = m_layout.definitions[_decl];
+    const Decl& decl = m_program.declarations[definition];
+    if (decl.hasStaticStorage)
+    {
+      return Home{Home::Kind::Static, 0, m_layout.objectAddresses[definition]};
+    }
+    const auto found = m_homes.find(_decl);
+    if (found == m_homes.end())
+    {
+      Fault(CompileFault::UndeclaredName, m_place); // a local of another function: the parser never gives one
+      return Home{};
+    }
+    return found->second;
+  }
+
+  /// The slot that holds a local, when the expression is one read straight out of its slot, else NO_SLOT.
+  std::uint32_t SlotOfRead(ExprId _expr) noexcept
+  {
+    const Expr& expr = ExprOf(_expr);
+    if (expr.kind != ExprKind::Load || ExprOf(expr.first).kind != ExprKind::Object)
+    {
+      return NO_SLOT;
+    }
+    const Home home = HomeOf(ExprOf(expr.first).decl);
+    return home.kind == Home::Kind::Slot ? home.slot : NO_SLOT;
+  }
+
+  /// The slot of a local the lvalue names, if it lives in one, else NO_SLOT.
+  std::uint32_t SlotOfLvalue(ExprId _expr) noexcept
+  {
+    const Expr& expr = ExprOf(_expr);
+    if (expr.kind != ExprKind::Object)
+    {
+      return NO_SLOT;
+    }
+    const Home home = HomeOf(expr.decl);
+    return home.kind == Home::Kind::Slot ? home.slot : NO_SLOT;
+  }
+
+  /// The value of an expression in some slot: the local's own, if it is one read from its slot.
+  std::uint16_t Operand(ExprId _expr, std::uint32_t _depth) noexcept
+  {
+    const std::uint32_t slot = SlotOfRead(_expr);
+    if (slot != NO_SLOT)
+    {
+      return static_cast<std::uint16_t>(slot);
+    }
+    const std::uint16_t temporary = AllocateSlot();
+    Value(_expr, temporary, _depth + 1);
+    return temporary;
+  }
+
+  /// Where an lvalue, or a value of struct type, is.
+  Location LocationOf(ExprId _expr, std::uint32_t _depth) noexcept
+  {
+    const Expr& expr = ExprOf(_expr);
+    if (_depth > GENERATOR_DEPTH_MAX)
+    {
+      Fault(CompileFault::NestedTooDeeply, expr.place);
+      return Location{};
+    }
+    switch (expr.kind)
+    {
+    case ExprKind::Object:
+    {
+      const Home home = HomeOf(expr.decl);
+      switch (home.kind)
+      {
+      case Home::Kind::Frame:
+        return Location{STACK_SLOT, home.offset};
+      case Home::Kind::AddressSlot:
+        return Location{home.slot, 0};
+      case Home::Kind::Static:
+      {
+        const std::uint16_t slot = AllocateSlot();
+        EmitConstant(slot, home.offset, true);
+        return Location{slot, 0};
+      }
+      case Home::Kind::Slot:
+        break;
+      }
+      Fault(CompileFault::NotAnLvalue, expr.place); // a local in a slot has no address: the parser marks those it takes
+      return Location{};
+    }
+    case ExprKind::String:
+    {
+      const std::uint16_t slot = AllocateSlot();
+      EmitConstant(slot, m_layout.stringAddresses[expr.value], true);
+      return Location{slot, 0};
+    }
+    case ExprKind::Dereference:
+      return Location{Operand(expr.first, _depth), 0};
+    case ExprKind::Member:
+    {
+      Location location = ExprOf(expr.first).isLvalue ? LocationOf(expr.first, _depth + 1) : Location{Operand(expr.first, _depth), 0};
+      location.offset += expr.value;
+      return location;
+    }
+    default:
+      // A value of struct type: its address.
+      return Location{Operand(_expr, _depth), 0};
+    }
+  }
+
+  void Move(std::uint32_t _target, std::uint16_t _source) noexcept
+  {
+    if (_target != NO_SLOT && _target != _source)
+    {
+      EmitF(Opcode::Mov, static_cast<std::uint16_t>(_target), _source, 0);
+    }
+  }
+
+  /// Evaluates an expression into `_target`, or for what it does when `_target` is NO_SLOT.
+  void Value(ExprId _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const Expr& expr = ExprOf(_expr);
+    if (_depth > GENERATOR_DEPTH_MAX)
+    {
+      Fault(CompileFault::NestedTooDeeply, expr.place);
+      return;
+    }
+    const Place outer = m_place;
+    m_place = expr.place;
+    const std::uint32_t mark = m_nextSlot;
+    switch (expr.kind)
+    {
+    case ExprKind::Assign:
+      Assign(expr, _target, _depth);
+      break;
+    case ExprKind::CompoundAssign:
+      CompoundAssign(expr, _target, _depth);
+      break;
+    case ExprKind::PreIncrement:
+    case ExprKind::PreDecrement:
+    case ExprKind::PostIncrement:
+    case ExprKind::PostDecrement:
+      Step(expr, _target, _depth);
+      break;
+    case ExprKind::Call:
+      Call(expr, _target, _depth);
+      break;
+    case ExprKind::Comma:
+      Value(expr.first, NO_SLOT, _depth + 1);
+      m_nextSlot = mark;
+      Value(expr.second, _target, _depth + 1);
+      break;
+    case ExprKind::Conditional:
+      Conditional(expr, _target, _depth);
+      break;
+    case ExprKind::LogicalAnd:
+    case ExprKind::LogicalOr:
+      Logical(expr, _target, _depth);
+      break;
+    case ExprKind::Convert:
+      if (m_types.IsVoid(expr.type) || _target == NO_SLOT)
+      {
+        Value(expr.first, NO_SLOT, _depth + 1);
+      }
+      else
+      {
+        const std::uint16_t source = Operand(expr.first, _depth);
+        Convert(static_cast<std::uint16_t>(_target), source, ExprOf(expr.first).type, expr.type);
+      }
+      break;
+    default:
+    {
+      // Everything else only gives a value: what it does is evaluating its operands.
+      const std::uint16_t target = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+      Plain(_expr, expr, target, _depth);
+      break;
+    }
+    }
+    m_nextSlot = mark;
+    m_place = outer;
+  }
+
+  void Plain(ExprId _id, const Expr& _expr, std::uint16_t _target, std::uint32_t _depth) noexcept
+  {
+    switch (_expr.kind)
+    {
+    case ExprKind::Integer:
+      EmitConstant(_target, _expr.value, Is64(_expr.type));
+      return;
+    case ExprKind::Load:
+    {
+      if (m_types.IsRecord(_expr.type))
+      {
+        Materialize(LocationOf(_expr.first, _depth + 1), _target);
+        return;
+      }
+      const std::uint32_t slot = SlotOfLvalue(_expr.first);
+      if (slot != NO_SLOT)
+      {
+        Move(_target, static_cast<std::uint16_t>(slot));
+        return;
+      }
+      Load(_target, LocationOf(_expr.first, _depth + 1), _expr.type);
+      return;
+    }
+    case ExprKind::ArrayToPointer:
+    case ExprKind::AddressOf:
+      Materialize(LocationOf(_expr.first, _depth + 1), _target);
+      return;
+    case ExprKind::Object:
+    case ExprKind::String:
+    case ExprKind::Dereference:
+    case ExprKind::Member:
+      // An lvalue asked for as a value is only ever one of struct type, whose value is its address.
+      Materialize(LocationOf(_id, _depth + 1), _target);
+      return;
+    case ExprKind::FunctionAddress:
+    {
+      const std::uint32_t number = m_layout.functionNumbers[m_layout.definitions[_expr.decl]];
+      if (number == 0)
+      {
+        Fault(CompileFault::BadBuiltIn, _expr.place);
+      }
+      EmitK(Opcode::Const32, _target, number);
+      return;
+    }
+    case ExprKind::ImportHandle:
+    {
+      const std::string_view name = m_types.RecordOf(m_types.Unqualified(_expr.operationType)).tag;
+      for (const ListedInterface& listed : m_layout.interfaces)
+      {
+        if (listed.role == PCode::InterfaceRole::Imported && listed.shape.name == name)
+        {
+          EmitK(Opcode::Const32, _target, listed.handleNumber);
+          return;
+        }
+      }
+      Fault(CompileFault::NotImported, _expr.place);
+      return;
+    }
+    case ExprKind::Negate:
+    {
+      const std::uint16_t value = Operand(_expr.first, _depth);
+      const std::uint16_t zero = AllocateSlot();
+      EmitK(Opcode::Const32, zero, 0);
+      EmitF(Is64(_expr.type) ? Opcode::Sub64 : Opcode::Sub32, _target, zero, value);
+      return;
+    }
+    case ExprKind::BitNot:
+    {
+      const std::uint16_t value = Operand(_expr.first, _depth);
+      const std::uint16_t ones = AllocateSlot();
+      const bool is64 = Is64(_expr.type);
+      if (is64)
+      {
+        EmitK(Opcode::Const64, ones, 0xFFFFFFFFu);
+      }
+      else
+      {
+        EmitK(Opcode::Const32, ones, 0xFFFFFFFFu);
+      }
+      EmitF(is64 ? Opcode::Xor64 : Opcode::Xor32, _target, value, ones);
+      return;
+    }
+    case ExprKind::LogicalNot:
+    {
+      const std::uint16_t value = Operand(_expr.first, _depth);
+      const std::uint16_t zero = AllocateSlot();
+      EmitK(Opcode::Const32, zero, 0);
+      EmitF(Is64(ExprOf(_expr.first).type) ? Opcode::Eq64 : Opcode::Eq32, _target, value, zero);
+      return;
+    }
+    case ExprKind::Binary:
+    {
+      const std::uint16_t left = Operand(_expr.first, _depth);
+      const std::uint16_t right = Operand(_expr.second, _depth);
+      Arithmetic(_expr.op, _target, left, right, ExprOf(_expr.first).type);
+      return;
+    }
+    case ExprKind::PointerAdd:
+    {
+      const std::uint16_t pointer = Operand(_expr.first, _depth);
+      const std::uint16_t index = Operand(_expr.second, _depth);
+      MovePointer(_target, pointer, index, PointeeBytes(ExprOf(_expr.first).type));
+      return;
+    }
+    case ExprKind::PointerDifference:
+    {
+      const std::uint16_t left = Operand(_expr.first, _depth);
+      const std::uint16_t right = Operand(_expr.second, _depth);
+      const std::uint64_t elementBytes = PointeeBytes(ExprOf(_expr.first).type);
+      if (elementBytes == 1)
+      {
+        EmitF(Opcode::Sub64, _target, left, right);
+        return;
+      }
+      const std::uint16_t bytes = AllocateSlot();
+      const std::uint16_t size = AllocateSlot();
+      EmitF(Opcode::Sub64, bytes, left, right);
+      EmitConstant(size, elementBytes, true);
+      EmitF(Opcode::DivS64, _target, bytes, size);
+      return;
+    }
+    default:
+      Fault(CompileFault::NotSupportedYet, _expr.place);
+      return;
+    }
+  }
+
+  void Assign(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const TypeId type = ExprOf(_expr.first).type;
+    if (m_types.IsRecord(type))
+    {
+      const Location target = LocationOf(_expr.first, _depth + 1);
+      const std::uint16_t address = AllocateSlot();
+      Materialize(target, address);
+      const std::uint16_t source = Operand(_expr.second, _depth);
+      CopyBytes(Location{address, 0}, source, m_types.SizeOf(type));
+      Move(_target, address);
+      return;
+    }
+    const std::uint32_t slot = SlotOfLvalue(_expr.first);
+    if (slot != NO_SLOT)
+    {
+      Value(_expr.second, slot, _depth + 1);
+      Move(_target, static_cast<std::uint16_t>(slot));
+      return;
+    }
+    const Location target = LocationOf(_expr.first, _depth + 1);
+    const std::uint16_t value = Operand(_expr.second, _depth);
+    Store(value, target, type);
+    Move(_target, value);
+  }
+
+  void CompoundAssign(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const TypeId type = ExprOf(_expr.first).type;
+    const TypeId operationType = _expr.operationType;
+    const std::uint32_t slot = SlotOfLvalue(_expr.first);
+    Location target;
+    std::uint16_t old = 0;
+    if (slot != NO_SLOT)
+    {
+      old = static_cast<std::uint16_t>(slot);
+    }
+    else
+    {
+      target = LocationOf(_expr.first, _depth + 1);
+      old = AllocateSlot();
+      Load(old, target, type);
+    }
+    const std::uint16_t work = AllocateSlot();
+    const std::uint16_t right = Operand(_expr.second, _depth);
+    if (m_types.IsPointer(operationType))
+    {
+      std::uint16_t index = right;
+      if (_expr.op == Operator::Subtract)
+      {
+        index = AllocateSlot();
+        const std::uint16_t zero = AllocateSlot();
+        EmitK(Opcode::Const32, zero, 0);
+        EmitF(Opcode::Sub64, index, zero, right);
+      }
+      MovePointer(work, old, index, PointeeBytes(operationType));
+    }
+    else
+    {
+      Convert(work, old, type, operationType);
+      Arithmetic(_expr.op, work, work, right, operationType);
+    }
+    const std::uint16_t result = slot != NO_SLOT ? static_cast<std::uint16_t>(slot) : AllocateSlot();
+    Convert(result, work, operationType, type);
+    if (slot == NO_SLOT)
+    {
+      Store(result, target, type);
+    }
+    Move(_target, result);
+  }
+
+  /// `++` and `--`, before and after.
+  void Step(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const TypeId type = ExprOf(_expr.first).type;
+    const bool isIncrement = _expr.kind == ExprKind::PreIncrement || _expr.kind == ExprKind::PostIncrement;
+    const bool isPost = _expr.kind == ExprKind::PostIncrement || _expr.kind == ExprKind::PostDecrement;
+    const std::uint32_t slot = SlotOfLvalue(_expr.first);
+    Location target;
+    std::uint16_t value = 0;
+    if (slot != NO_SLOT)
+    {
+      value = static_cast<std::uint16_t>(slot);
+    }
+    else
+    {
+      target = LocationOf(_expr.first, _depth + 1);
+      value = AllocateSlot();
+      Load(value, target, type);
+    }
+    if (isPost)
+    {
+      Move(_target, value);
+    }
+    if (m_types.IsPointer(type))
+    {
+      const std::uint64_t elementBytes = PointeeBytes(type);
+      if (elementBytes > 0x7FFFFFFFull)
+      {
+        Fault(CompileFault::OutOfRange, _expr.place);
+      }
+      const std::int64_t delta = isIncrement ? static_cast<std::int64_t>(elementBytes) : -static_cast<std::int64_t>(elementBytes);
+      EmitK(Opcode::AddI64, value, static_cast<std::uint32_t>(delta));
+    }
+    else if (BasicKind(type) == TypeKind::Bool)
+    {
+      // C computes `b + 1` or `b - 1` and converts back to bool: an increment gives 1, a decrement flips 0 and 1.
+      if (isIncrement)
+      {
+        EmitK(Opcode::Const32, value, 1);
+      }
+      else
+      {
+        const std::uint16_t one = AllocateSlot();
+        EmitK(Opcode::Const32, one, 1);
+        EmitF(Opcode::Xor32, value, value, one);
+      }
+    }
+    else
+    {
+      EmitK(Is64(type) ? Opcode::AddI64 : Opcode::AddI32, value, isIncrement ? 1u : 0xFFFFFFFFu);
+      if (!Is64(type))
+      {
+        Convert(value, value, m_types.Basic(TypeKind::Int), type); // a char or a short is narrowed again
+      }
+    }
+    if (slot == NO_SLOT)
+    {
+      Store(value, target, type);
+    }
+    if (!isPost)
+    {
+      Move(_target, value);
+    }
+  }
+
+  void Conditional(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const std::uint32_t otherwise = NewLabel();
+    const std::uint32_t done = NewLabel();
+    const std::uint16_t condition = Operand(_expr.first, _depth);
+    Jump(Opcode::Jz, condition, otherwise);
+    const bool hasValue = _target != NO_SLOT && !m_types.IsVoid(_expr.type);
+    const std::uint32_t result = hasValue ? AllocateSlot() : NO_SLOT;
+    const std::uint32_t mark = m_nextSlot;
+    Value(_expr.second, result, _depth + 1);
+    m_nextSlot = mark;
+    Jump(Opcode::Jmp, 0, done);
+    Bind(otherwise);
+    Value(_expr.third, result, _depth + 1);
+    m_nextSlot = mark;
+    Bind(done);
+    if (hasValue)
+    {
+      Move(_target, static_cast<std::uint16_t>(result));
+    }
+  }
+
+  void Logical(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const bool isAnd = _expr.kind == ExprKind::LogicalAnd;
+    const std::uint32_t decided = NewLabel();
+    const std::uint32_t done = NewLabel();
+    const Opcode test = isAnd ? Opcode::Jz : Opcode::Jnz;
+    const std::uint32_t mark = m_nextSlot;
+    Jump(test, Operand(_expr.first, _depth), decided);
+    m_nextSlot = mark;
+    Jump(test, Operand(_expr.second, _depth), decided);
+    m_nextSlot = mark;
+    const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+    EmitK(Opcode::Const32, result, isAnd ? 1u : 0u);
+    Jump(Opcode::Jmp, 0, done);
+    Bind(decided);
+    EmitK(Opcode::Const32, result, isAnd ? 0u : 1u);
+    Bind(done);
+  }
+
+  // ---- Calls ----
+
+  void Call(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const Expr& callee = ExprOf(_expr.first);
+    if (callee.kind == ExprKind::FunctionAddress)
+    {
+      const DeclId definition = m_layout.definitions[callee.decl];
+      if (m_program.declarations[definition].isBuiltIn)
+      {
+        BuiltIn(_expr, m_program.declarations[definition].name, _target, _depth);
+        return;
+      }
+      if (m_layout.operationPlaces[callee.decl].interfaceIndex != NO_NODE)
+      {
+        InterfaceCall(_expr, m_layout.operationPlaces[callee.decl], _target, _depth);
+        return;
+      }
+    }
+    const TypeId functionType = m_types.Get(m_types.Unqualified(callee.type)).target;
+    const TypeId returns = m_types.Unqualified(m_types.Get(functionType).target);
+    const bool returnsRecord = m_types.IsRecord(returns);
+    const bool returnsValue = !returnsRecord && !m_types.IsVoid(returns);
+    const bool isDirect = callee.kind == ExprKind::FunctionAddress;
+
+    // The run of slots: the function's number for a call through a pointer, the stack's address, where a struct
+    // result goes, the arguments.
+    const std::uint32_t parameterCount = 1 + (returnsRecord ? 1 : 0) + _expr.argumentCount;
+    const std::uint16_t base = AllocateSlots(parameterCount + (isDirect ? 0 : 1));
+    if (!isDirect)
+    {
+      Value(_expr.first, base, _depth + 1);
+    }
+    const auto run = static_cast<std::uint16_t>(isDirect ? base : base + 1);
+    EmitF(Opcode::Mov, run, STACK_SLOT, 0);
+    std::uint16_t next = static_cast<std::uint16_t>(run + 1);
+    std::uint16_t result = 0;
+    if (returnsRecord)
+    {
+      result = next++;
+      Materialize(Location{STACK_SLOT, AllocateTemporary(m_types.SizeOf(returns))}, result);
+    }
+    for (std::uint32_t index = 0; index < _expr.argumentCount; ++index)
+    {
+      const ExprId argument = m_program.arguments[_expr.argumentFirst + index];
+      const TypeId type = ExprOf(argument).type;
+      const auto slot = static_cast<std::uint16_t>(next + index);
+      if (m_types.IsRecord(type))
+      {
+        // A struct passed by value is copied by the caller, and the copy's address is the argument.
+        const std::uint32_t mark = m_nextSlot;
+        const std::uint16_t source = Operand(argument, _depth);
+        const Location copy{STACK_SLOT, AllocateTemporary(m_types.SizeOf(type))};
+        CopyBytes(copy, source, m_types.SizeOf(type));
+        Materialize(copy, slot);
+        m_nextSlot = mark;
+      }
+      else
+      {
+        Value(argument, slot, _depth + 1);
+      }
+    }
+    std::uint16_t valueSlot = 0;
+    if (returnsValue)
+    {
+      valueSlot = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+    }
+    if (isDirect)
+    {
+      const std::uint32_t number = m_layout.functionNumbers[m_layout.definitions[callee.decl]];
+      if (number == 0)
+      {
+        Fault(CompileFault::UndefinedName, callee.place);
+      }
+      EmitF(Opcode::Call, static_cast<std::uint16_t>(number), run, valueSlot);
+      m_output.callees.push_back(number);
+    }
+    else if (returnsValue)
+    {
+      EmitF(Opcode::CallP, base, static_cast<std::uint16_t>(parameterCount), valueSlot);
+    }
+    else
+    {
+      EmitF(Opcode::CallPV, base, static_cast<std::uint16_t>(parameterCount), 0);
+    }
+    if (returnsRecord)
+    {
+      Move(_target, result);
+    }
+  }
+
+  /// A call of an operation of an import: `calli` in place (Design/Compiler.md, "Interfaces").
+  void InterfaceCall(const Expr& _expr, OperationPlace _place, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const OperationShape& shape = m_layout.interfaces[_place.interfaceIndex].shape.operations[_place.operationIndex];
+    // The arguments are evaluated in their C order, then placed in the order the interface reads them.
+    std::vector<std::uint16_t> arguments;
+    arguments.reserve(_expr.argumentCount);
+    for (std::uint32_t index = 0; index < _expr.argumentCount; ++index)
+    {
+      arguments.push_back(Operand(m_program.arguments[_expr.argumentFirst + index], _depth));
+    }
+    const std::uint16_t answer = AllocateSlots(1 + static_cast<std::uint32_t>(shape.slotParameters.size()));
+    for (std::size_t index = 0; index < shape.slotParameters.size(); ++index)
+    {
+      EmitF(Opcode::Mov, static_cast<std::uint16_t>(answer + 1 + index), arguments[shape.slotParameters[index]], 0);
+    }
+    EmitK(Opcode::CallI, answer, (_place.interfaceIndex << 16u) | _place.operationIndex);
+    // The outcome and its detail are the 8 bytes of the NcResult the call gives.
+    const Location result{STACK_SLOT, AllocateTemporary(8)};
+    Store(answer, result, m_types.Basic(TypeKind::UnsignedLong));
+    if (_target != NO_SLOT)
+    {
+      Materialize(result, static_cast<std::uint16_t>(_target));
+    }
+  }
+
+  void BuiltIn(const Expr& _expr, std::string_view _name, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const auto argument = [&](std::uint32_t _index) noexcept { return m_program.arguments[_expr.argumentFirst + _index]; };
+    if (_name == "__nc_end" || _name == "__nc_stop")
+    {
+      std::uint64_t status = 0;
+      const bool isEnd = _name == "__nc_end";
+      if (EvaluateInteger(m_program, argument(0), status) == ConstantStatus::Constant)
+      {
+        EmitK(isEnd ? Opcode::End : Opcode::Stop, 0, static_cast<std::uint32_t>(status));
+        return;
+      }
+      if (!isEnd)
+      {
+        Fault(CompileFault::BadBuiltIn, ExprOf(argument(0)).place);
+        return;
+      }
+      // `end` reports a constant, so a status that is not one is reported modulo 256, through a chain of `end`s.
+      const std::uint16_t value = Operand(argument(0), _depth);
+      const std::uint16_t mask = AllocateSlot();
+      const std::uint16_t left = AllocateSlot();
+      EmitK(Opcode::Const32, mask, END_STATUS_COUNT - 1);
+      EmitF(Opcode::And32, left, value, mask);
+      std::vector<std::uint32_t> labels;
+      for (std::uint32_t step = 0; step + 1 < END_STATUS_COUNT; ++step)
+      {
+        labels.push_back(NewLabel());
+        Jump(Opcode::Jz, left, labels.back());
+        EmitK(Opcode::AddI32, left, 0xFFFFFFFFu);
+      }
+      EmitK(Opcode::End, 0, END_STATUS_COUNT - 1);
+      for (std::uint32_t endStatus = 0; endStatus + 1 < END_STATUS_COUNT; ++endStatus)
+      {
+        Bind(labels[endStatus]);
+        EmitK(Opcode::End, 0, endStatus);
+      }
+      return;
+    }
+    // The block routines: their three arguments side by side.
+    const std::uint16_t run = AllocateSlots(3);
+    for (std::uint32_t index = 0; index < 3; ++index)
+    {
+      Value(argument(index), static_cast<std::uint16_t>(run + index), _depth + 1);
+    }
+    const auto first = run;
+    const auto second = static_cast<std::uint16_t>(run + 1);
+    const auto third = static_cast<std::uint16_t>(run + 2);
+    if (_name == "memcmp")
+    {
+      const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+      EmitF(Opcode::Compare, result, first, third);
+      return;
+    }
+    EmitF(_name == "memset" ? Opcode::Fill : Opcode::Copy, first, second, third);
+    Move(_target, first);
+  }
+
+  // ---- Statements ----
+
+  struct Targets
+  {
+    std::uint32_t breakLabel = 0;
+    std::uint32_t continueLabel = 0;
+  };
+
+  void Statement(StmtId _stmt, std::uint32_t _depth) noexcept
+  {
+    if (_stmt == NO_NODE)
+    {
+      return;
+    }
+    const Stmt& stmt = m_program.statements[_stmt];
+    if (_depth > GENERATOR_DEPTH_MAX)
+    {
+      Fault(CompileFault::NestedTooDeeply, stmt.place);
+      return;
+    }
+    const Place outer = m_place;
+    m_place = stmt.place;
+    const std::uint32_t mark = m_nextSlot;
+    const std::uint64_t temporaryMark = m_temporaryBytes;
+    switch (stmt.kind)
+    {
+    case StmtKind::Null:
+      break;
+    case StmtKind::Expression:
+      Value(stmt.expr, NO_SLOT, _depth + 1);
+      break;
+    case StmtKind::Compound:
+      for (std::uint32_t index = 0; index < stmt.childCount; ++index)
+      {
+        Statement(m_program.children[stmt.childFirst + index], _depth + 1);
+      }
+      break;
+    case StmtKind::If:
+    {
+      const std::uint32_t otherwise = NewLabel();
+      Jump(Opcode::Jz, Operand(stmt.expr, _depth), otherwise);
+      m_nextSlot = mark;
+      Statement(stmt.body, _depth + 1);
+      if (stmt.otherwise == NO_NODE)
+      {
+        Bind(otherwise);
+        break;
+      }
+      const std::uint32_t done = NewLabel();
+      Jump(Opcode::Jmp, 0, done);
+      Bind(otherwise);
+      Statement(stmt.otherwise, _depth + 1);
+      Bind(done);
+      break;
+    }
+    case StmtKind::While:
+    {
+      const Targets targets{NewLabel(), NewLabel()};
+      m_targets[_stmt] = targets;
+      Bind(targets.continueLabel);
+      Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+      m_nextSlot = mark;
+      Statement(stmt.body, _depth + 1);
+      Jump(Opcode::Jmp, 0, targets.continueLabel);
+      Bind(targets.breakLabel);
+      break;
+    }
+    case StmtKind::DoWhile:
+    {
+      const Targets targets{NewLabel(), NewLabel()};
+      m_targets[_stmt] = targets;
+      const std::uint32_t top = NewLabel();
+      Bind(top);
+      Statement(stmt.body, _depth + 1);
+      Bind(targets.continueLabel);
+      Jump(Opcode::Jnz, Operand(stmt.expr, _depth), top);
+      Bind(targets.breakLabel);
+      break;
+    }
+    case StmtKind::For:
+    {
+      const Targets targets{NewLabel(), NewLabel()};
+      m_targets[_stmt] = targets;
+      Statement(stmt.init, _depth + 1);
+      const std::uint32_t loopMark = m_nextSlot;
+      const std::uint32_t top = NewLabel();
+      Bind(top);
+      if (stmt.expr != NO_NODE)
+      {
+        Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+        m_nextSlot = loopMark;
+      }
+      Statement(stmt.body, _depth + 1);
+      Bind(targets.continueLabel);
+      if (stmt.step != NO_NODE)
+      {
+        Value(stmt.step, NO_SLOT, _depth + 1);
+        m_nextSlot = loopMark;
+      }
+      Jump(Opcode::Jmp, 0, top);
+      Bind(targets.breakLabel);
+      break;
+    }
+    case StmtKind::Switch:
+      Switch(_stmt, stmt, _depth);
+      break;
+    case StmtKind::Case:
+    case StmtKind::Default:
+    {
+      const auto found = m_caseLabels.find(_stmt);
+      if (found != m_caseLabels.end())
+      {
+        Bind(found->second);
+      }
+      Statement(stmt.body, _depth + 1);
+      break;
+    }
+    case StmtKind::Break:
+      Jump(Opcode::Jmp, 0, m_targets[stmt.target].breakLabel);
+      break;
+    case StmtKind::Continue:
+      Jump(Opcode::Jmp, 0, m_targets[stmt.target].continueLabel);
+      break;
+    case StmtKind::Return:
+      Return(stmt, _depth);
+      break;
+    case StmtKind::Goto:
+      Jump(Opcode::Jmp, 0, m_labels[stmt.label]);
+      break;
+    case StmtKind::Label:
+      Bind(m_labels[stmt.label]);
+      Statement(stmt.body, _depth + 1);
+      break;
+    case StmtKind::Declaration:
+      Declaration(stmt.decl, _depth);
+      break;
+    }
+    m_nextSlot = mark;
+    m_temporaryBytes = temporaryMark;
+    m_place = outer;
+  }
+
+  void Switch(StmtId _stmt, const Stmt& _switch, std::uint32_t _depth) noexcept
+  {
+    const Targets targets{NewLabel(), 0};
+    m_targets[_stmt] = targets;
+    const std::uint16_t value = Operand(_switch.expr, _depth);
+    const bool is64 = Is64(ExprOf(_switch.expr).type);
+    const std::uint16_t number = AllocateSlot();
+    const std::uint16_t equal = AllocateSlot();
+    std::uint32_t otherwise = targets.breakLabel;
+    for (std::uint32_t index = 0; index < _switch.childCount; ++index)
+    {
+      const StmtId child = m_program.children[_switch.childFirst + index];
+      const std::uint32_t label = NewLabel();
+      m_caseLabels[child] = label;
+      const Stmt& stmt = m_program.statements[child];
+      if (stmt.kind == StmtKind::Default)
+      {
+        otherwise = label;
+        continue;
+      }
+      EmitConstant(number, stmt.value, is64);
+      EmitF(is64 ? Opcode::Eq64 : Opcode::Eq32, equal, value, number);
+      Jump(Opcode::Jnz, equal, label);
+    }
+    Jump(Opcode::Jmp, 0, otherwise);
+    Statement(_switch.body, _depth + 1);
+    Bind(targets.breakLabel);
+  }
+
+  void Return(const Stmt& _stmt, std::uint32_t _depth) noexcept
+  {
+    if (_stmt.expr == NO_NODE)
+    {
+      EmitF(Opcode::RetV, 0, 0, 0);
+      return;
+    }
+    if (m_returnsRecord)
+    {
+      const std::uint16_t source = Operand(_stmt.expr, _depth);
+      CopyBytes(Location{m_resultSlot, 0}, source, m_types.SizeOf(ExprOf(_stmt.expr).type));
+      EmitF(Opcode::RetV, 0, 0, 0);
+      return;
+    }
+    if (!m_output.returnsValue)
+    {
+      Value(_stmt.expr, NO_SLOT, _depth + 1);
+      EmitF(Opcode::RetV, 0, 0, 0);
+      return;
+    }
+    EmitF(Opcode::Ret, Operand(_stmt.expr, _depth), 0, 0);
+  }
+
+  void Declaration(DeclId _decl, std::uint32_t _depth) noexcept
+  {
+    const Decl& decl = m_program.declarations[_decl];
+    if (decl.initializer == NO_NODE)
+    {
+      return;
+    }
+    const Initializer& initializer = m_program.initializers[decl.initializer];
+    const Home home = HomeOf(_decl);
+    if (home.kind == Home::Kind::Slot)
+    {
+      if (initializer.pieceCount == 0)
+      {
+        EmitK(Opcode::Const32, home.slot, 0);
+        return;
+      }
+      Value(m_program.pieces[initializer.pieceFirst].value, home.slot, _depth + 1);
+      return;
+    }
+    const Location base{STACK_SLOT, home.offset};
+    if (initializer.isBraced || m_types.KindOf(m_types.Unqualified(decl.type)) == TypeKind::Array)
+    {
+      const std::uint16_t address = AllocateSlot();
+      const std::uint16_t zero = AllocateSlot();
+      const std::uint16_t size = AllocateSlot();
+      Materialize(base, address);
+      EmitK(Opcode::Const32, zero, 0);
+      EmitConstant(size, m_types.SizeOf(decl.type), true);
+      EmitF(Opcode::Fill, address, zero, size);
+    }
+    for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
+    {
+      const std::uint32_t mark = m_nextSlot;
+      const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
+      const Location target{STACK_SLOT, home.offset + piece.offsetBytes};
+      if (piece.kind == PieceKind::Bytes)
+      {
+        const std::uint16_t source = AllocateSlot();
+        EmitConstant(source, m_layout.stringAddresses[piece.stringIndex], true);
+        CopyBytes(target, source, piece.byteCount);
+      }
+      else if (m_types.IsRecord(piece.type))
+      {
+        CopyBytes(target, Operand(piece.value, _depth), m_types.SizeOf(piece.type));
+      }
+      else
+      {
+        Store(Operand(piece.value, _depth), target, piece.type);
+      }
+      m_nextSlot = mark;
+    }
+  }
+
+  const Program& m_program;
+  const TypeTable& m_types;
+  const ProgramLayout& m_layout;
+  ComponentWriter::ConstantPool& m_constants;
+  GeneratedFunction m_output;
+  CompileError m_error;
+  Place m_place;
+
+  std::map<DeclId, Home> m_homes;
+  std::uint32_t m_nextSlot = 1;
+  std::uint32_t m_slotCountMax = 1;
+  std::uint16_t m_resultSlot = 0;
+  bool m_returnsRecord = false;
+
+  std::uint64_t m_frameBytes = 0;      // the locals that live in memory
+  std::uint64_t m_frameLocalBytes = 0; // the same, once they are all placed
+  std::uint64_t m_temporaryBytes = 0;
+  std::uint64_t m_temporaryBytesMax = 0;
+
+  std::vector<std::uint32_t> m_labelTargets;
+  std::vector<std::pair<std::size_t, std::uint32_t>> m_fixups;
+  std::vector<std::uint32_t> m_labels; // the function's C labels
+  std::map<StmtId, Targets> m_targets;
+  std::map<StmtId, std::uint32_t> m_caseLabels;
+};
+
+} // namespace
+
+std::expected<GeneratedFunction, CompileError> GenerateFunction(const Program& _program, const ProgramLayout& _layout,
+                                                                ComponentWriter::ConstantPool& _constants, DeclId _decl) noexcept
+{
+  Generator generator(_program, _layout, _constants);
+  return generator.Function(_decl);
+}
+
+std::expected<GeneratedFunction, CompileError> GenerateExport(const Program& _program, const ProgramLayout& _layout,
+                                                              ComponentWriter::ConstantPool& _constants, OperationPlace _operation) noexcept
+{
+  Generator generator(_program, _layout, _constants);
+  return generator.Export(_operation);
+}
+
+} // namespace Neuron::NccCore
