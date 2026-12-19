@@ -70,6 +70,7 @@ clang-tidy can check the case of a name but cannot see an affix, so the reposito
 - `.c` and `.h` for C.
 - `.S` for assembly. Capital S, because it goes through the C preprocessor and so can share constants (R3).
 - `.ld` for linker scripts.
+- `.pasm` for P-code in its text form ([`Design/Components.md`](Design/Components.md#the-text-form)).
 - `.py` for scripts under `Build/` and `Tools/`.
 
 `.s`, `.asm`, `.inc`, `.cpp` and `.hpp` are not used, and there are no exceptions.
@@ -186,7 +187,7 @@ The concrete component list is settled when the first component is created, and 
 - `-Wall -Wextra -Wpedantic -Wvla -Wwrite-strings -Werror`
 - `-ffp-contract=off` (R17)
 
-Everything outside a port and the test executables also compiles `-ffreestanding -nostdlib` (R13). If a build error tempts you to lower the language standard, drop `-Werror` or silence a warning, **stop and report instead.**
+Everything outside a port, the test executables and the front of a development tool also compiles `-ffreestanding -nostdlib` (R13). If a build error tempts you to lower the language standard, drop `-Werror` or silence a warning, **stop and report instead.**
 
 **Debug and Release differ in exactly two things:** `-O0` against `-O2`, and whether `NDEBUG` is defined. Both have debug information. The driver holds one flag list and a two-row table of what differs, and adding a third row is a decision (an ADR). **CI builds and tests both.** C compiles in seconds, and undefined behavior that only the optimizer exposes is the commonest Release-only bug in C, so a Release nobody builds is not acceptable here.
 
@@ -244,7 +245,7 @@ python Build/RunClangTidy.py          # reads Out/compile_commands.json, so buil
 
 **R12 — Only a port touches the platform, and a port is mechanism, not policy.** A port implements the platform contract ([`Design/Platform.md`](Design/Platform.md#the-platform-contract)) and nothing else: memory, processes, clocks, randomness, UDP, storage, hardware keys, IPC channels, a display surface and a console. No other code includes a platform's header, calls a platform's function or links a platform's library. A port decides nothing about authority, sensitivity or placement, and it passes nothing of the platform upward: no path, account name, platform handle or platform error number crosses the contract. Something only one platform can do is not added to that platform's port; it goes into the contract for every port, or it stays out. A feature that "would be simpler in the port" is a feature every platform then has to grow. The answer is no by default, and widening the contract is an ADR.
 
-**R13 — Everything outside a port is freestanding C.** Compile with `-ffreestanding -nostdlib`, and include only the compiler's own freestanding headers — `<stddef.h>`, `<stdint.h>`, `<stdarg.h>`, `<limits.h>`, `<stdatomic.h>` and their kind — never a header from a C library or from a platform. clang emits calls to `memcpy`, `memmove`, `memset` and `memcmp` even in freestanding mode, so the library provides those four under those names. They are the one exception to the naming table, and `.clang-tidy` names them. A port is the one place a platform's own headers are included, and it uses only what R14 allows. Unit tests are the one place a C library is linked for its own sake, and only into the test executable.
+**R13 — Everything outside a port is freestanding C.** Compile with `-ffreestanding -nostdlib`, and include only the compiler's own freestanding headers — `<stddef.h>`, `<stdint.h>`, `<stdarg.h>`, `<limits.h>`, `<stdatomic.h>` and their kind — never a header from a C library or from a platform. clang emits calls to `memcpy`, `memmove`, `memset` and `memcmp` even in freestanding mode, so the library provides those four under those names. They are the one exception to the naming table, and `.clang-tidy` names them. A port is the one place a platform's own headers are included, and it uses only what R14 allows. A C library is linked for its own sake in two places only: a unit test's executable, and the front of a development tool — the compiler and the assembler — which reads and writes files and hands buffers to a core that is freestanding like everything else. Neither ever ships.
 
 **R14 — No third-party code.** The C language, the LLVM toolchain and the platform's own interface, and nothing else. Everything that ends up in a NeuronCore executable or an app is written here: the routines a C library would otherwise provide, the compiler, the runtime, the cryptography, the NeuronCore protocol and the storage engine. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 

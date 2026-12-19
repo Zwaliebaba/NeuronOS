@@ -538,6 +538,17 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **What NeuronCore adds to C is in headers** wherever it can be: types, and attributes the compiler
   understands ([Interfaces](#interfaces)). The compiler is dedicated to NeuronCore, so it may know
   more than a header can say, and each such addition is an ADR.
+- **The compiler is a freestanding core and a small front.** The core turns source text in memory
+  into a component's bytes in memory. It touches no platform, so it is unit-tested and fuzzed
+  like the rest. The front reads and writes the files, with the C library, as a test executable
+  may (AGENTS.md R13). The assembler is built the same way.
+- **It runs as a development tool, for now.** Nothing in the core stops it from being compiled to
+  P-code later and run inside NeuronCore.
+- **A source that defines `main` gets it exported** through a small standard interface with one
+  operation, which calls it. What the app's library prints goes to a console handle that the
+  component imports. So the same source is a program for clang and a component for the
+  interpreter, which is what the comparison between them needs, and an ordinary command-line
+  program in C is an app.
 - **It is given every source file of a component at once**, and writes the component. There is no
   intermediate file, no linker and nothing to fix up afterwards. Every build compiles everything,
   and a library reaches an app as source.
@@ -553,12 +564,16 @@ This is what the compiler writes and what the runtime is given: one file for one
   programs whose behavior C defines, which the tests must therefore be.
 - **P-code has a text form, and an assembler turns it into a component file.** A line is an
   instruction, by its name in [The instructions](#the-instructions), and there are directives
-  for functions, data and interfaces. The same tool prints a component back as text. It is a
-  development tool under `Tools/` and never ships (AGENTS.md R14).
+  for functions, data and interfaces. The same tool prints a component back as text. A file in
+  this form ends in `.pasm` (AGENTS.md R7).
+- **The assembler is written in C**, like everything else, and is a development tool that never
+  ships. It includes the same headers as the interpreter and the verifier, so the list of
+  instructions has one source.
+- **It is therefore not an independent check** *(follows)*. A wrong number in a header they share
+  is wrong in both, and only a known-answer test written out as bytes would show it.
 - **What the text form is for** *(follows)*: tests of the interpreter and the verifier that can be
   read, a runtime that can be built and run before the compiler exists, and a way to look at
-  what the compiler wrote. It is a second writer of the component format, so the two check each
-  other.
+  what the compiler wrote.
 - **It is the largest single piece of work in the project.** That is known and accepted, and it
   stands in front of the prototype's first stage: the demonstrator's component is C, built by this
   compiler.
@@ -1173,12 +1188,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   whole number.
 - **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
   knows beyond a header.
-- **The extension of a file in P-code's text form.** AGENTS.md R7 lists the extensions the tree
-  uses and allows no other, so a test written in this form needs that rule changed.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
-- **Where the compiler runs**: as a development tool only, or also inside NeuronCore as a component.
+- **The interface that exports `main`, and the console's**, among the interfaces NeuronCore offers.
 - **Debugging** an app.
 - **Upgrades**: a new version of one component of an app while the others stay.

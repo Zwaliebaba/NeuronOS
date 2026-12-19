@@ -23,9 +23,9 @@ indent_size = 2
 indent_size = 2
 max_line_length = 140
 
-# Assembly and linker scripts are hand-written source next to the C that calls them, and read best
+# Assembly, linker scripts and P-code in its text form are hand-written source next to the C that calls them, and read best
 # at the same width. clang-format does not touch them, so this is all the layout they get.
-[*.{S,ld}]
+[*.{S,ld,pasm}]
 indent_size = 2
 max_line_length = 140
 
