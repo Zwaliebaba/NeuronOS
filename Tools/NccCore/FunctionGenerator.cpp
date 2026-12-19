@@ -750,6 +750,13 @@ private:
       EmitConstant(slot, m_layout.stringAddresses[expr.value], true);
       return Location{slot, 0};
     }
+    case ExprKind::CompoundLiteral:
+    {
+      // Initialized where it is evaluated, every time; the parser keeps it in the frame.
+      const DeclId decl = expr.decl;
+      Declaration(decl, _depth + 1);
+      return Location{STACK_SLOT, HomeOf(decl).offset};
+    }
     case ExprKind::Dereference:
       return Location{Operand(expr.first, _depth), 0};
     case ExprKind::Member:
@@ -865,6 +872,7 @@ private:
       return;
     case ExprKind::Object:
     case ExprKind::String:
+    case ExprKind::CompoundLiteral:
     case ExprKind::Dereference:
     case ExprKind::Member:
       // An lvalue asked for as a value is only ever one of struct type, whose value is its address.

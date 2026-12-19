@@ -214,6 +214,8 @@ inline void ExpectParses(std::string_view _text)
     return "Dereference(" + child(expr.first) + ")";
   case ExprKind::Member:
     return "Member+" + std::to_string(expr.value) + "(" + child(expr.first) + ")";
+  case ExprKind::CompoundLiteral:
+    return "CompoundLiteral";
   case ExprKind::Load:
     return "Load(" + child(expr.first) + ")";
   case ExprKind::ArrayToPointer:

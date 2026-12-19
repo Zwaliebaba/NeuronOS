@@ -449,7 +449,8 @@ private:
   [[nodiscard]] bool IsNodiscardCall(ExprId _expr) const noexcept;
 
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
-  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl);
+  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false);
+  [[nodiscard]] Result<ExprId> ParseCompoundLiteral(TypeId _type, const Place& _open);
   [[nodiscard]] Result<void> InitItem(TypeId _type, std::uint64_t _offset, InitState& _state);
   [[nodiscard]] Result<void> InitBraced(TypeId _type, std::uint64_t _offset, InitState& _state, std::uint64_t& _consumed);
   [[nodiscard]] Result<void> ParseDesignation(std::vector<InitLevel>& _levels);

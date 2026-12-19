@@ -1138,7 +1138,13 @@ Result<ExprId> ParserState::ParseCastOperator()
   }
   if (IsPunct(Punctuator::LeftBrace))
   {
-    return Fault(CompileFault::NotSupportedYet, open); // a compound literal
+    // A compound literal is a postfix expression, and what follows it applies to it.
+    Result<ExprId> literal = ParseCompoundLiteral(*type, open);
+    while (literal && IsPostfixStart(Peek()))
+    {
+      literal = ParsePostfixOperator(*literal);
+    }
+    return literal;
   }
   const Result<ExprId> operand = ParseCast();
   if (!operand)
@@ -1247,6 +1253,21 @@ Result<ExprId> ParserState::ParseSizeof()
       return Failure(close.error());
     }
     type = *named;
+    if (IsPunct(Punctuator::LeftBrace))
+    {
+      // `sizeof (T){...}` is the size of a compound literal, which may complete an array's count or be followed by a
+      // postfix operator.
+      Result<ExprId> literal = ParseCompoundLiteral(*named, place);
+      while (literal && IsPostfixStart(Peek()))
+      {
+        literal = ParsePostfixOperator(*literal);
+      }
+      if (!literal)
+      {
+        return literal;
+      }
+      type = E(*literal).type;
+    }
   }
   else
   {

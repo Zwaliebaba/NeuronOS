@@ -1058,9 +1058,30 @@ public:
     ExpectFault(CompileFault::ExpectedToken, 1, "int a[3] = { [1] 2 };");
   }
 
-  TEST_METHOD(CompoundLiteralIsNotSupportedYet)
+  TEST_METHOD(ACompoundLiteralInAFunctionIsALocalItInitializes)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { (int[2]){1, 2}; }");
+    const auto parsed = ParseText("int f_(int a) { return (int[]){a, 2, 3}[1] + (struct { int x, y; }){.y = a}.y; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint32_t>(2, Find(*parsed, "f_")->localCount);
+    ExpectText("Compound[Return(Binary.Add(Load(Dereference(PointerAdd(ArrayToPointer(CompoundLiteral),Convert<long>(Integer:1)))),"
+               "Load(Member+4(CompoundLiteral))))]",
+               BodyShape(*parsed, "f_"));
+  }
+
+  TEST_METHOD(ACompoundLiteralOutsideAFunctionHasStaticStorage)
+  {
+    Assert::IsFalse(ParseText("int* p = (int[]){1, 2};")->error.has_value());
+    ExpectText("12", Constant("sizeof (int[]){1, 2, 3}"));
+    ExpectText("4", Constant("sizeof (struct { int x[4]; }){0}.x[1]"));
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(void) { static int* p = (int[]){1}; }");
+  }
+
+  TEST_METHOD(ACompoundLiteralIsRefusedWhereItsTypeHoldsNoObject)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "void f_(void) { (void){0}; }");
+    ExpectFault(CompileFault::IncompleteType, 1, "void f_(void) { (struct T){0}; }");
+    ExpectFault(CompileFault::BadInitializer, 1, "void f_(void) { (int){1, 2}; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (int[]){}; }");
   }
 
   TEST_METHOD(GenericIsNotSupportedYet)

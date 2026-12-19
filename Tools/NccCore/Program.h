@@ -50,11 +50,13 @@ enum class ExprKind : std::uint8_t
   Integer,
 
   // Lvalues.
-  Object,      // `decl` names an object: a local, a parameter, or one with static storage
-  String,      // `value` is the index of a string literal in Program::strings; of array type
-  Dereference, // `*first`: `first` is a value of pointer type
-  Member,      // `first.m`: `first` is an lvalue or a value of struct or union type; `value` is the member's offset in bytes.
-               // `p->m` is a Member of a Dereference. An lvalue when `first` is one
+  Object,          // `decl` names an object: a local, a parameter, or one with static storage
+  String,          // `value` is the index of a string literal in Program::strings; of array type
+  Dereference,     // `*first`: `first` is a value of pointer type
+  Member,          // `first.m`: `first` is an lvalue or a value of struct or union type; `value` is the member's offset in bytes.
+                   // `p->m` is a Member of a Dereference. An lvalue when `first` is one
+  CompoundLiteral, // `(T){...}` in a function: `decl` is an unnamed local, initialized each time this is evaluated. One
+                   // outside a function is an Object with static storage
 
   // Values.
   Load,              // what the lvalue `first` holds, of its type without qualifiers

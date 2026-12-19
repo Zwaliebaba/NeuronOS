@@ -560,6 +560,11 @@ private:
     case ExprKind::String:
       m_reachedStrings[expression.value] = true;
       return {};
+    case ExprKind::CompoundLiteral:
+    {
+      const std::uint32_t initializer = DeclOf(expression.decl).initializer;
+      return initializer == NO_NODE ? std::expected<void, CompileError>{} : WalkInitializer(initializer, false, _depth + 1);
+    }
     case ExprKind::ImportHandle:
     {
       const auto found = std::find_if(m_interfaces.begin(), m_interfaces.end(), [&](const FoundInterface& _found)

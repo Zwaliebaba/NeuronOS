@@ -564,9 +564,9 @@ Result<void> ParserState::ParseDesignation(std::vector<InitLevel>& _levels)
   return {};
 }
 
-Result<void> ParserState::ParseInitializer(DeclId _decl)
+Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral)
 {
-  const Place equalsPlace = Take().place; // `=`
+  const Place equalsPlace = _isCompoundLiteral ? Peek().place : Take().place; // `=`, which a compound literal has none of
   const Decl decl = D(_decl);
   TypeId type = decl.type;
   const Place startPlace = Peek().place;
@@ -711,6 +711,50 @@ Result<void> ParserState::ParseInitializer(DeclId _decl)
   D(_decl).initializer = static_cast<std::uint32_t>(m_program.initializers.size());
   m_program.initializers.push_back(initializer);
   return {};
+}
+
+Result<ExprId> ParserState::ParseCompoundLiteral(TypeId _type, const Place& _open)
+{
+  // `(T){...}` is an unnamed object (C23 6.5.3.6): with static storage outside a function, and in one, a local that
+  // the expression initializes each time it is evaluated. It is always in the frame, since it is an lvalue.
+  const Type type = T().Get(_type);
+  if (type.kind == TypeKind::Function || T().IsVoid(_type))
+  {
+    return Fault(CompileFault::BadInitializer, _open);
+  }
+  if (!(type.kind == TypeKind::Array && type.count == ARRAY_COUNT_UNKNOWN) && !T().IsComplete(_type))
+  {
+    return Fault(CompileFault::IncompleteType, _open);
+  }
+  if (const Result<void> size = CheckObjectSize(_type, _open); !size)
+  {
+    return Failure(size.error());
+  }
+  const bool isStatic = !m_function.isActive;
+  const DeclId id = NewDecl(DeclKind::Object, "", _type, _open);
+  if (isStatic)
+  {
+    D(id).hasStaticStorage = true;
+    D(id).isDefined = true;
+    D(id).definitionPlace = _open;
+    ListInUnit(id);
+  }
+  else
+  {
+    D(id).isAddressTaken = true;
+    m_program.locals.push_back(id);
+  }
+  if (const Result<void> initializer = ParseInitializer(id, true); !initializer)
+  {
+    return Failure(initializer.error());
+  }
+  Expr expr;
+  expr.kind = isStatic ? ExprKind::Object : ExprKind::CompoundLiteral;
+  expr.type = D(id).type;
+  expr.isLvalue = true;
+  expr.decl = id;
+  expr.place = _open;
+  return NewExpr(expr);
 }
 
 } // namespace Neuron::NccCore
