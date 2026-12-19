@@ -132,7 +132,8 @@ against the size of a component or against work for the compiler, their size win
 
 - **An address is 64 bits.** So is a C pointer in an app.
 - **The data model is LP64 on every platform**: `int` is 32 bits, `long` and a pointer are 64. An
-  app's types have the same sizes on Windows as on Linux, whatever the platform's own C does.
+  app's types have the same sizes everywhere, whatever the platform's own C does — and on Windows,
+  the one platform there is for now, the platform's own `long` is 32 bits.
 - **An instance's memory has one size, which its component declares.** It has exactly that from
   start to stop and never grows, so how much an instance can take is known before it starts
   (AGENTS.md R16), and the bound in every check is a constant.
@@ -158,10 +159,11 @@ against the size of a component or against work for the compiler, their size win
   *(follows)*. With 32-bit addresses a translator can reserve the whole range and let the
   processor's page protection do the checking. With 64-bit addresses every access keeps an explicit
   check. The interpreter checks either way. This is known and accepted.
-- **What it buys, beside no 4 GiB limit**, is that an app's types are laid out as clang lays them
-  out for a 64-bit Linux machine *(follows)*, so the comparison with clang
-  ([The compiler](#the-compiler)) can cover programs whose output depends on layout. On Windows
-  clang's `long` is 32 bits, so a test that depends on its width is compared on Linux only.
+- **What it buys, beside no 4 GiB limit**, is that an app's types are laid out as a C compiler
+  lays them out for a 64-bit Linux machine *(follows)*. That was to let the comparison with a
+  reference compiler ([The compiler](#the-compiler)) cover programs whose output depends on
+  layout. On Windows every C compiler makes `long` 32 bits, so while Windows is the only platform a
+  test that depends on its width has nothing to be compared with ([Deferred](#deferred)).
 
 - **Three instructions work on a block of memory: copy, fill and compare.** Each takes addresses
   and a length and checks its ranges once. C copies structs constantly, and a loop of single
@@ -182,15 +184,15 @@ against the size of a component or against work for the compiler, their size win
 - **A result that is not a number has one bit pattern**, the same for every operation on every
   machine: `7FF8000000000000` for binary64 and `7FC00000` for binary32, the quiet one with its
   sign bit clear. arm64 gives that by itself; on x86-64 the interpreter rewrites what the
-  processor gives. A compiler test must not print such a value *(follows)*, because clang's
+  processor gives. A compiler test must not print such a value *(follows)*, because the reference
   program on x86-64 would print it with a minus sign.
 - **Converting a floating-point number to an integer saturates.** A number too large gives the
   largest integer of that type, one too small gives the smallest, and one that is not a number
   gives zero. C leaves all three undefined, and the processors disagree.
 - **`long double` is `double`.** It is binary64, and there are no instructions for anything wider.
-  For the comparison with clang ([The compiler](#the-compiler)), clang is told the same on x86-64
-  *(follows)*. It refuses that for arm64, where a test that uses the type is therefore not
-  compared.
+  A reference compiler ([The compiler](#the-compiler)) has to agree for a test that uses the type
+  to be compared *(follows)*: MSVC does, and clang can be told to for x86-64 and refuses for
+  arm64.
 
 **Counting steps**
 
@@ -542,23 +544,24 @@ This is what the compiler writes and what the runtime is given: one file for one
 ## The compiler
 
 - **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronCore
-  itself — the services, the ports, the runtime and the compiler — is C built with LLVM.
-- **It accepts ordinary C**, the same C23 the rest of the tree is written in, with pointers and
-  casts. What makes an app safe to run is the flat memory and the runtime's checks, not a
-  restriction on the language.
+  itself — the services, the port, the runtime, the compiler and the assembler — is C++23 built
+  with MSVC (AGENTS.md §3).
+- **It accepts ordinary C**, as C23, with pointers and casts. Apps are the only C in the tree.
+  What makes an app safe to run is the flat memory and the runtime's checks, not a restriction on
+  the language.
 - **What NeuronCore adds to C is in headers** wherever it can be: types, and attributes the compiler
   understands ([Interfaces](#interfaces)). The compiler is dedicated to NeuronCore, so it may know
   more than a header can say, and each such addition is an ADR.
-- **The compiler is a freestanding core and a small front.** The core turns source text in memory
-  into a component's bytes in memory. It touches no platform, so it is unit-tested and fuzzed
-  like the rest. The front reads and writes the files, with the C library, as a test executable
-  may (AGENTS.md R13). The assembler is built the same way.
+- **The compiler is a core that touches no platform, and a small front.** The core turns source
+  text in memory into a component's bytes in memory, so it is unit-tested and fuzzed like the
+  rest. The front reads and writes the files, with the part of the standard library that only a
+  port, a test and a tool's front may use (AGENTS.md R13). The assembler is built the same way.
 - **It runs as a development tool, for now.** Nothing in the core stops it from being compiled to
   P-code later and run inside NeuronCore.
 - **A source that defines `main` gets it exported** through a small standard interface with one
   operation, which calls it. What the app's library prints goes to a console handle that the
-  component imports. So the same source is a program for clang and a component for the
-  interpreter, which is what the comparison between them needs, and an ordinary command-line
+  component imports. So the same source is a program for a reference compiler and a component for
+  the interpreter, which is what the comparison between them needs, and an ordinary command-line
   program in C is an app.
 - **It is given every source file of a component at once**, and writes the component. There is no
   intermediate file, no linker and nothing to fix up afterwards. Every build compiles everything,
@@ -566,19 +569,23 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **`setjmp` and `longjmp` are not offered.** An app's C library has no `<setjmp.h>`. Frames are not
   in an instance's memory, and no instruction leaves several of them at once. They are the one
   part of C that does not map onto P-code.
-- **The routines a C library would provide to an app are written here** *(follows)*, as they are
-  for NeuronCore itself (AGENTS.md R14).
-- **clang is the reference it is tested against** *(follows)*. A test program is built twice — by
-  the compiler into P-code and run on the interpreter, and by clang into the machine's own
+- **The routines a C library would provide to an app are written here** *(follows)*, in C, and
+  compiled to P-code with the app (AGENTS.md R14). An app can't link the platform's.
+- **It is tested against a reference compiler** *(follows)*. A test program is built twice — by
+  the compiler into P-code and run on the interpreter, and by the reference into the machine's own
   instructions — and the two must print the same. That checks the compiler and the interpreter
   together, and is the nearest thing to an outside reference that P-code has. It only works for
   programs whose behavior C defines, which the tests must therefore be.
+- **Which compiler is the reference is open again** ([Deferred](#deferred)). It was clang on Linux,
+  whose types have the sizes P-code gives an app. On Windows the candidates are MSVC compiling
+  the program as C, and the clang that Visual Studio can install. Both make `long` 32 bits, and
+  MSVC's C does not yet cover all of C23.
 - **P-code has a text form, and an assembler turns it into a component file.** A line is an
   instruction, by its name in [The instructions](#the-instructions), and there are directives
   for functions, data and interfaces. The same tool prints a component back as text. A file in
   this form ends in `.pasm` (AGENTS.md R7).
-- **The assembler is written in C**, like everything else, and is a development tool that never
-  ships. It includes the same headers as the interpreter and the verifier, so the list of
+- **The assembler is written in C++**, like everything else native, and is a development tool
+  that never ships. It includes the same headers as the interpreter and the verifier, so the list of
   instructions has one source.
 - **It is therefore not an independent check** *(follows)*. A wrong number in a header they share
   is wrong in both. So one test holds every instruction's number, and a small whole component,
@@ -594,8 +601,8 @@ This is what the compiler writes and what the runtime is given: one file for one
   instruction has known-answer tests, including each case in which it stops the instance, and every
   rule of the verifier has a component that it refuses. They are written in P-code's text form and
   assembled when the tests are built. No program whose behavior C defines reaches an oversized shift
-  or a division by zero, so the comparison with clang never tests what the runtime's promise of one
-  defined result rests on (AGENTS.md R27).
+  or a division by zero, so the comparison with a reference never tests what the runtime's promise
+  of one defined result rests on (AGENTS.md R27).
 
 ## Interfaces
 
@@ -608,10 +615,11 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **Attributes say what C can't.** They mark a type as a [handle](#handles-and-protocol-state), give
   a handle its protocol, and say whether a [link](#components-and-links) is fused or splittable.
   Each is written through a macro from one NeuronCore header, which expands to nothing for a
-  compiler that does not know the attribute. The same header then compiles under clang for the
-  reference run, where an unknown attribute would otherwise be an error.
-- **What an app sees of NeuronCore has the module word `Nc`** (AGENTS.md §1): its macros begin
-  `NC_` and its types `Nc`.
+  compiler that does not know the attribute. The same header then compiles under the reference
+  compiler, where an unknown attribute would otherwise be an error.
+- **What an app sees of NeuronCore has the module word `Nc`** (AGENTS.md §1, *C for apps*): its
+  macros begin `NC_` and its types `Nc`. These headers are C, and NeuronCore's own C++ does not
+  include them: the runtime reads an interface from its [encoding](#the-interfaces-encoding).
 - **Its interface is a component's request for authority.** What it imports lists what it needs.
   Starting it means handing it a handle for each import, and it can reach nothing it wasn't handed
   (AGENTS.md R19).
@@ -822,9 +830,10 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 
 ## Writing an interface
 
-**This section is a draft for the owner's review.** The example below compiles with the pinned clang
-under the settings of AGENTS.md §3, with every macro expanding to nothing, and passes the
-repository's clang-format. No compiler of ours has read it, because there is none yet.
+**This section is a draft for the owner's review.** The example below was compiled as C23 by clang
+23.1.7 with its warnings as errors, with every macro expanding to nothing, before NeuronCore's own
+code moved to C++ and MSVC; MSVC has not read it. It passes the repository's clang-format. No
+compiler of ours has read it, because there is none yet.
 
 **The macros**, all from one NeuronCore header. For NeuronCore's compiler each expands to an
 attribute; for any other compiler, to nothing.
@@ -846,7 +855,7 @@ attribute; for any other compiler, to nothing.
 | Name | What it is |
 |---|---|
 | `NcOutcome` | An enum of 32 bits: the fixed outcomes, `NcOutcomeDone` = 1 to `NcOutcomeNeedsChecking` = 14, in the order of [Failure.md](Failure.md#outcomes) |
-| `NcResult` | A struct of an `NcOutcome` and a 32-bit `detail`: 8 bytes, the outcome in the low half. What every operation returns. The type is `[[nodiscard]]`, so clang, and our compiler, refuse a call whose result is dropped |
+| `NcResult` | A struct of an `NcOutcome` and a 32-bit `detail`: 8 bytes, the outcome in the low half. What every operation returns. The type is `[[nodiscard]]`, so our compiler, and a reference compiler, refuse a call whose result is dropped |
 | `NcDetail` | An enum of 32 bits: the details NeuronCore gives itself, below |
 | `NC_DETAIL_FIRST` | 256: where an interface's own details begin |
 | `NC_STATE_CLOSED` | 255: as a next state, the handle is closed |
@@ -1254,6 +1263,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
+- **The reference compiler for the compiler's tests**, now that NeuronCore is built on Windows
+  only: which one, and what is done about tests whose output depends on the width of `long`.
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
 - **Debugging** an app.
 - **Upgrades**: a new version of one component of an app while the others stay.

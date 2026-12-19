@@ -3,8 +3,9 @@
 #
 # LF in the repository AND in every working tree, on every machine. `text=auto` on its own only
 # normalizes what is stored; what a checkout gets would be core.autocrlf's business and therefore
-# different on every machine. `eol=lf` decides it. CI runs on Linux, LLVM does not care, and one
-# answer per file is how a whole-file diff is kept out of a one-line change.
+# different on every machine. `eol=lf` decides it. The format check runs on Linux, MSVC and Visual
+# Studio do not care, and one answer per file is how a whole-file diff is kept out of a one-line
+# change.
 #
 # Change this and /.editorconfig in the same commit, or they start lying to each other.
 ###############################################################################
@@ -17,10 +18,6 @@
 # outright means a normalization pass can never corrupt one.
 ###############################################################################
 *.bin           binary
-*.img           binary
-*.iso           binary
-*.efi           binary
-*.elf           binary
 *.png           binary
 *.jpg           binary
 *.gif           binary

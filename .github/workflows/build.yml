@@ -7,48 +7,48 @@ name: Build
 # Every step that has something to run BLOCKS. Nothing here is `continue-on-error`, and a script
 # that exists and fails fails the build.
 #
-# But this repository is a clean start: there is no build driver, no component and no checker
-# script in it yet, and a gate that cannot run must not be dressed up as a gate that passed. So
-# each step is guarded on the file it needs -- the checker script or the build driver -- and a step
-# whose input is absent is SKIPPED and says so in the log. The moment the file lands, the step
-# starts gating with no edit here. Remove a guard once its input is permanently there; never add
-# one to get past a red build.
-#
-# Nothing is discovered by name here. Build/Build.py knows the components and the test suites, so
-# adding one does not mean remembering to edit this file.
+# But this repository is a clean start: there is no solution, no project and no checker script in
+# it yet, and a gate that cannot run must not be dressed up as a gate that passed. So each step is
+# guarded on the file it needs -- the checker script or the solution -- and a step whose input is
+# absent is SKIPPED and says so in the log. The moment the file lands, the step starts gating with
+# no edit here. Remove a guard once its input is permanently there; never add one to get past a
+# red build.
 #
 # ── What this builds ───────────────────────────────────────────────────────────────────────
 #
-# X64, in BOTH Debug and Release, each built and tested (AGENTS.md §3). C compiles in seconds, and
-# undefined behavior that only the optimizer exposes is the commonest Release-only bug in C, so
-# the second configuration is cheap and earns its place. Format and clang-tidy do not depend on
-# the configuration and run on the Debug leg only.
+# WINDOWS ONLY, x64 ONLY. For now NeuronCore runs on Windows and nowhere else (AGENTS.md §3,
+# Design/Platform.md). A second port lands together with a job for it here, because a port CI
+# never built is a port nobody knows works.
 #
-# X64 ONLY, for now. Arm64 joins the matrix when it is first built, as one more entry, not a new
-# job.
+# DEBUG ONLY (owner decision, 2026-12-19). The Windows build is the slow half of the pipeline and
+# a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
+# four things (AGENTS.md §3). What stands in for the missing build is the "Check the build shape"
+# step below: Build/CheckProjectFiles.py fails when Debug and Release drift apart on any setting
+# that is not about optimization, so the Release nobody compiles here still cannot quietly lose an
+# include directory or sit on an older language standard. It does NOT stand in for running Release:
+# undefined behavior that only the optimizer exposes is found by whoever builds Release, and MSVC
+# has no sanitizer that finds it. Before claiming anything about Release, build and test it.
 #
-# LINUX ONLY, for now. NeuronCore runs on a platform, and Linux and Windows are the first two
-# (Design/Platform.md). The Windows port lands together with a Windows job here, because a port CI
-# never built is a port nobody knows works (AGENTS.md §6).
+# ── What is pinned, and what is not ────────────────────────────────────────────────────────
 #
-# ── Why one LLVM, pinned to the patch release ──────────────────────────────────────────────
+# THE COMPILER IS NOT PINNED beyond PlatformToolset (v145) in the .vcxproj files. It is whatever
+# Visual Studio the runner image carries, and a wrong image pin trades a floating toolchain for a
+# build that does not run at all. The Windows job PRINTS what it got, so "it broke and nothing
+# changed" has somewhere to look.
 #
-# The whole toolchain -- clang, ld.lld, llvm-objcopy, clang-tidy, clang-format -- comes from ONE
-# LLVM release, and this file is where its number lives (AGENTS.md §3). It is pinned to the patch
-# release because every one of those tools changes its answers between releases: clang-format
-# breaks a long argument list in a different place, clang-tidy grows checks, clang grows warnings
-# and -Werror turns them fatal. The sibling tree let its linter float with the runner image and
-# went red on code that had not changed. A version change must not be able to turn main red on
-# its own; the way to bump it is to change the number and the digest below, run it, and fix what
-# it says.
+# THE TWO CHECKERS ARE PINNED, to the patch release, because each changes its answers between
+# releases: clang-format breaks a long argument list in a different place, and clang-tidy grows
+# checks. The sibling tree let its linter float with the runner image and went red on code that
+# had not changed. A version change must not be able to turn main red on its own; the way to bump
+# one is to change the number here, run it, and fix what it says.
 #
-# It comes from the LLVM GitHub release rather than apt, because that is the same artifact a
-# developer installs on Windows (LLVM-<version>-win64.msi) and so the only way the two machines run
-# the same compiler. The tarball is ~2 GB: it is verified against the published SHA-256, only the
-# tools named below are unpacked, and the result is cached, so only the first run pays for it.
+#   clang-tidy   -- CLANG_TIDY_VERSION, from pip, on the Windows job. pip is the only way a
+#                   developer can run the same binary the gate runs:
+#                   `python -m pip install clang-tidy==<that>`.
+#   clang-format -- LLVM_VERSION, from the LLVM GitHub release, on the Linux job, verified against
+#                   the published SHA-256. Only clang-format is unpacked, and the result is cached.
 #
-# The runner image is not pinned: it is the platform the tests run on, not a compiler whose
-# output changes. The toolchain step prints what it got.
+# They are the same LLVM release today. Keep them so.
 
 on:
   push:
@@ -65,24 +65,21 @@ permissions:
   contents: read
 
 env:
+  SOLUTION: NeuronCore.slnx
+  CLANG_TIDY_VERSION: 23.1.7
   LLVM_VERSION: 23.1.7
   # The `digest` GitHub publishes for LLVM-23.1.7-Linux-X64.tar.xz on the llvmorg-23.1.7 release.
   LLVM_SHA256: 18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
 
 jobs:
-  build:
-    name: ${{ matrix.config }}|X64
-    runs-on: ubuntu-24.04
+  windows:
+    name: Debug|x64
+    runs-on: windows-latest
     timeout-minutes: 30
 
-    strategy:
-      fail-fast: false
-      matrix:
-        config: [Debug, Release]
-
     env:
-      ARCH: X64
-      CONFIG: ${{ matrix.config }}
+      CONFIGURATION: Debug
+      PLATFORM: x64
 
     steps:
       - uses: actions/checkout@v4
@@ -91,17 +88,130 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Restore the pinned LLVM
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # INCLUDE and LIB are what make the CRT and the Windows SDK visible to clang-tidy, which
+      # runs through clang's MSVC driver rather than being told about the SDK by hand. MSBuild
+      # does not need them -- it resolves the toolset itself -- so this exists for the linter.
+      - name: Import the MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCINSTALLDIR|VCToolsInstallDir|VCToolsVersion|VSINSTALLDIR)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "VSWHERE_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install the pinned clang-tidy
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check "clang-tidy==$env:CLANG_TIDY_VERSION"
+
+      # AGENTS.md §3 asks for toolset v145 and MSVC Build Tools 14.52 or later, which is where
+      # /std:c++23 stopped being a preview switch. If the image is older than that, this is where
+      # it shows -- before a build error that would look like a defect in the code.
+      - name: Record the toolchain
+        shell: pwsh
+        run: |
+          Write-Output "runner image : $env:ImageOS / $env:ImageVersion"
+          Write-Output "visual studio: $env:VSWHERE_INSTALL"
+          Write-Output "msvc tools   : $env:VCToolsVersion"
+          msbuild -version -nologo
+          Write-Output "--- python ---"
+          python --version
+          Write-Output "--- clang-tidy (pinned to $env:CLANG_TIDY_VERSION) ---"
+          clang-tidy --version
+
+      # First, because it is seconds and it catches the class of mistake that would otherwise
+      # surface as a confusing build failure: a file missing from a project, a header in a
+      # directory clang-tidy will never see, an include that reaches across a layer, or Debug and
+      # Release drifting apart.
+      - name: Check the build shape and the project registries
+        if: hashFiles('Build/CheckProjectFiles.py') != ''
+        shell: pwsh
+        run: python Build\CheckProjectFiles.py
+
+      # /warnaserror covers MSBuild's own warnings; /WX for the compiler is set in the projects.
+      - name: Build
+        if: hashFiles('NeuronCore.slnx') != ''
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build.log`;Verbosity=normal
+
+      # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
+      # found" as a pass, so an empty result is turned into a failure here: a solution with no test
+      # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      - name: Run the unit tests
+        if: hashFiles('NeuronCore.slnx') != ''
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName })
+          if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
+          $suites | ForEach-Object { Write-Output "suite: $_" }
+          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+
+      # After the build, so that a compile error is reported as a compile error rather than as
+      # forty linter findings about a file that does not parse.
+      - name: Run clang-tidy
+        if: hashFiles('Build/RunClangTidy.py') != ''
+        shell: pwsh
+        run: python Build\RunClangTidy.py
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+          if-no-files-found: ignore
+
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    # Its own Linux job, and not a step on the Windows one, for two reasons. It is seconds rather
+    # than minutes, so it reports a formatting problem long before the build would have. And the
+    # version is reproducible here: the Windows runner's clang-format is whatever Visual Studio
+    # happened to bundle, and two releases break a long argument list in different places.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore the pinned clang-format
         id: llvm-cache
         uses: actions/cache@v4
         with:
           path: ~/llvm
-          key: llvm-${{ env.LLVM_VERSION }}-linux-x64-${{ env.LLVM_SHA256 }}
+          key: clang-format-${{ env.LLVM_VERSION }}-linux-x64-${{ env.LLVM_SHA256 }}
 
-      # Only what the build, the tests and the checkers use: the compiler and its resource
-      # directory (the freestanding headers and the sanitizer runtimes live in lib/clang), the
-      # linkers, objcopy, ar, the symbolizer the sanitizers report through, and the two checkers.
-      - name: Fetch the pinned LLVM
+      # The tarball is ~2 GB. It is verified against the published SHA-256, only clang-format is
+      # unpacked, and the result is cached, so only the first run pays for it.
+      - name: Fetch the pinned clang-format
         if: steps.llvm-cache.outputs.cache-hit != 'true'
         run: |
           name="LLVM-${LLVM_VERSION}-Linux-X64"
@@ -109,66 +219,18 @@ jobs:
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${name}.tar.xz"
           echo "${LLVM_SHA256}  llvm.tar.xz" | sha256sum --check --strict
           mkdir -p ~/llvm
-          tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 --wildcards \
-            "${name}/bin/clang" "${name}/bin/clang-[0-9]*" \
-            "${name}/bin/lld" "${name}/bin/ld.lld" \
-            "${name}/bin/llvm-objcopy" "${name}/bin/llvm-ar" "${name}/bin/llvm-symbolizer" \
-            "${name}/bin/clang-tidy" "${name}/bin/clang-format" \
-            "${name}/lib/clang/*"
+          tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 "${name}/bin/clang-format"
           rm llvm.tar.xz
 
-      - name: Put LLVM on the PATH
+      - name: Put clang-format on the PATH
         run: echo "$HOME/llvm/bin" >> "$GITHUB_PATH"
 
       - name: Record the toolchain
         run: |
           echo "runner image : ${ImageOS:-unknown} / ${ImageVersion:-unknown}"
-          echo "--- LLVM (pinned to ${LLVM_VERSION}) ---"
-          clang --version
-          ld.lld --version
-          clang-tidy --version
           clang-format --version
-          echo "--- platform ---"
-          uname -srm
-          echo "--- python ---"
           python --version
 
-      # First, because they are seconds and they catch the class of mistake that would otherwise
-      # surface as a confusing build failure: a header in a directory clang-tidy will never see, an
-      # include that reaches across a layer, a component missing from the lint registry.
-      - name: Check the tree shape
-        if: hashFiles('Build/CheckTree.py') != ''
-        run: python Build/CheckTree.py
-
       - name: Check formatting
-        if: matrix.config == 'Debug' && hashFiles('Build/CheckFormat.py') != ''
+        if: hashFiles('Build/CheckFormat.py') != ''
         run: python Build/CheckFormat.py
-
-      - name: Build
-        if: hashFiles('Build/Build.py') != ''
-        run: python Build/Build.py --arch "$ARCH" --config "$CONFIG"
-
-      # Unit tests under AddressSanitizer and UBSan, then system tests -- real installations started
-      # on this machine -- under a hard timeout. The driver fails a suite that ran zero tests and a
-      # system test that produced no result line: a runner reporting "no tests found" as a pass is
-      # a green check over code nobody exercised.
-      - name: Run the tests
-        if: hashFiles('Build/Build.py') != ''
-        run: python Build/Build.py test --arch "$ARCH" --config "$CONFIG"
-
-      # After the build, so that a compile error is reported as a compile error rather than as
-      # forty linter findings about a file that does not parse -- and because it reads the
-      # compilation database the build wrote.
-      - name: Run clang-tidy
-        if: matrix.config == 'Debug' && hashFiles('Build/RunClangTidy.py') != ''
-        run: python Build/RunClangTidy.py
-
-      - name: Upload the logs and test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: results-${{ matrix.config }}-X64
-          path: |
-            Out/**/*.log
-            Out/**/TestResults/**
-          if-no-files-found: ignore

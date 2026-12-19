@@ -16,7 +16,8 @@ under [What is trusted](#what-is-trusted).
 
 ## Words
 
-- **The platform** is the operating system NeuronCore runs on. The first two are Linux and Windows.
+- **The platform** is the operating system NeuronCore runs on. For now that is Windows, and only
+  Windows; Linux is the next.
 - **A port** is the code that implements the [platform contract](#the-platform-contract) for one
   platform.
 
@@ -36,8 +37,8 @@ NeuronCore is the same on every platform because three things are fixed, each on
 | **The platform contract** | NeuronCore and the platform | One narrow interface, implemented once per platform ([below](#the-platform-contract)) |
 
 - **An app, a signed change and a datagram are the same bytes on every platform.** A component built
-  once runs on Linux and on Windows, and a Linux machine and a Windows machine are peers like any
-  two others.
+  once runs on every platform that has a port, and two machines on different platforms are peers
+  like any two others. With one port this is a property of the design that nothing yet shows.
 - **Nothing in the first two contracts shows which platform is underneath** *(follows)*. No path
   separator, line ending, platform error number, word size or byte order other than the stated ones
   appears in an interface offered to an app, in an encoding, or on the wire.
@@ -109,8 +110,8 @@ port.
 - **The contract is narrow, and the same on every platform** *(follows)*. Something one platform
   can't do is not papered over in its port: either every port provides it, or it is not in the
   contract.
-- **Only the port touches the platform** (AGENTS.md R12). Everything above it is freestanding C
-  that is the same on every platform.
+- **Only the port touches the platform** (AGENTS.md R12). Everything above it is C++ that is the
+  same on every platform, and uses none of the standard library that reaches one (AGENTS.md R13).
 - **Nothing of the platform passes upward** *(follows)*. No path, account name, platform handle or
   platform error number crosses the contract. A failure is reported as one of a small fixed set the
   contract defines.
@@ -139,8 +140,9 @@ by keeping each process to what it was handed.
   is made ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
   ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
-- **The port does the confining**, with what its platform offers: seccomp and Landlock on Linux, an
-  AppContainer on Windows. Each port's ADR says what its mechanism stops and what it does not.
+- **The port does the confining**, with what its platform offers: an AppContainer on Windows, and
+  seccomp and Landlock on Linux when that port is written. Each port's ADR says what its mechanism
+  stops and what it does not.
 - **A port that can't confine a process is not a port** *(follows)*. Confinement is part of the
   contract, not a hardening step for later. With it, a fault in the interpreter gives an attacker a
   process that can compute and can use the one channel it already held, and nothing more.
@@ -188,12 +190,16 @@ defended against from outside.
 
 ## Building for a platform
 
-- **Everything outside the port is freestanding C** and is compiled the same way for every platform
-  (AGENTS.md R13).
+- **Everything outside the port is C++23 that names no platform** (AGENTS.md R13). It uses the
+  standard library, except the parts that are the platform under another name: files, threads,
+  clocks, the console.
+- **Windows is the only platform it is built for, for now** *(owner's decision)*, with MSVC, through
+  MSBuild, from a Visual Studio solution (AGENTS.md §3). The contract and the rule above are what
+  keep a second platform a port and not a rewrite. Nothing checks that until a second compiler
+  reads the code, so what MSVC alone accepts is a cost that port will pay.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
   calls or its system libraries, its sockets, its key store. A port is the one place a platform's
   own headers are included.
-- **LLVM builds every platform.** There is no second compiler for Windows.
 - **x86_64 is the first processor.** No code is expected to depend on the processor; if some must,
   that is an ADR.
 
@@ -203,18 +209,20 @@ The first prototype comes in two stages ([Vision.md](Vision.md#scope-of-the-firs
 
 1. **On one machine.** Two installations, as two sets of processes, talking over UDP on a link that
    can be cut.
-2. **On two platforms.** A Linux machine stands in as the center and a Windows machine as the edge.
-   The same signed component runs on both. This is what shows the app contract and the machine
-   contract: nothing in the app or on the wire knows which platform is underneath.
+2. **On two machines.** One stands in as the center and one as the edge, and the same signed
+   component runs on both. For now both run Windows, which shows the machine contract between two
+   real machines. Showing that nothing in the app or on the wire knows which platform is underneath
+   waits for a second port, and is this same stage with the center on that platform.
 
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The platform contract in detail**, and how each port reaches its platform: on Linux, system
-  calls directly or through the C library the distribution ships; on Windows, which system
-  libraries. Where a platform's headers and link libraries come from when the toolchain is LLVM
-  alone is part of it.
+- **The platform contract in detail**, and how each port reaches its platform: on Windows, which
+  system libraries.
+- **The Linux port**, and with it the toolchain that builds NeuronCore there. The code outside the
+  port is meant to compile unchanged; which compiler, which standard library and which build are
+  decided then.
 - **The IPC** between NeuronCore's processes: its framing, how a call is cancelled, and how
   backpressure works. What a call carries is settled
   ([Components.md](Components.md#what-a-call-carries)), and a channel is handed over only when a
@@ -237,9 +245,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   built is to be decided. It could not be a port in the full sense, because it confines nothing.
 - **Storage in detail**: what makes a write durable on each platform, and what happens when the
   platform's own backup or file-sync copies the store or puts an old copy back.
-- **More platforms.** macOS, and phones. A phone's platform limits what runs in the background,
-  whether a UDP datagram can be received there, and whether downloaded code may run at all. What a
-  phone can do as a narrow client before its platform has a port is an open topic
+- **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
+  background, whether a UDP datagram can be received there, and whether downloaded code may run at
+  all. What a phone can do as a narrow client before its platform has a port is an open topic
   ([Vision.md](Vision.md#open-topics)).
 - **Import and export** between NeuronCore and the platform.
 - **Other programs under your account**, and whether anything can be done about them.
