@@ -5,7 +5,7 @@
 - the programs those tests run are files in `Apps/CompilerTests/`;
 - this comes before stage 2 of [Compiler.md](../Compiler.md#the-stages).
 
-The rest was chosen while building and is for the owner to confirm.
+The rest was chosen while building, and the owner confirmed it the same day.
 
 ## Context
 
@@ -68,7 +68,9 @@ not bar it.
   None of these has a reference answer. Sixteen programs moved from the suite into files. Nothing was changed in them
   but the helper's spelling as `static inline`, so that a program that doesn't print a number doesn't warn.
 
-## For the owner to confirm
+## Confirmed by the owner
+
+Chosen while building and confirmed by the owner, 2026-12-19:
 
 1. The expectation lines, and their grammar.
 2. `Apps/CompilerTests` as an app directory that holds tests and no app.
