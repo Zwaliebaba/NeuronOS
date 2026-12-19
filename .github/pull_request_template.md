@@ -25,7 +25,7 @@
 - [ ] `python Build\RunClangTidy.py`
 - [ ] Ran it, and on which version of Windows (**required** if this touches a port, confinement, IPC or the session)
 
-<!-- A checker that is not written yet is not a box to tick. Strike it and say so below. -->
+<!-- A check you could not run is not a box to tick. Strike it and say so below. -->
 
 ## Conformance
 

@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+"""Build/CheckProjectFiles.py: the build shape, the project registries and the rules clang-tidy cannot see.
+
+AGENTS.md §1 (R2, R7, R11), §2 (the project graph, flat directories, includes spelled from the root, the
+HeaderFilterRegex registry), §3 (the settings every project carries; Debug and Release aligned by rule), R12 and R13
+(platform headers stay in a port) and §6 (keep the project files honest). It runs first in CI because it is seconds
+and it catches what would otherwise surface as a confusing build failure or, worse, a build that passes against a
+stale object. Nothing beyond the Python standard library.
+
+Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <message>`; 2 on a usage error.
+`--list-rules` prints the thirteen rules.
+
+The thirteen rules, in the order they run:
+
+  Shape           Every .vcxproj: x64 only; v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
+                  /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
+                  precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
+                  unit-test include for a test suite; none of the Windows macro family in PreprocessorDefinitions;
+                  OutDir anchored on $(SolutionDir); debug information for anything that links.
+  Alignment       Debug and Release differ only in ALLOWED_TO_DIFFER (the machine-readable form of AGENTS.md §3) and
+                  in _DEBUG versus NDEBUG.
+  Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
+                  with byte-identical spelling, and every listed file exists.
+  Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
+                  PLATFORM_SUBDIRECTORIES (none yet).
+  R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
+                  and no .c in these C++ projects.
+  R2              No type named with an I/C/S/E/T prefix or a Base/Abstract/Impl/_t suffix.
+  R11             No identifier spelled colour, initialise, serialise, normalise, quantise, synchronise, behaviour,
+                  neighbour, centre, grey, cancelled or licence (comments and strings are not identifiers).
+  WindowsMacro    No identifier the Windows headers define as an empty macro (far, near, IN, OUT, ...), in a test
+                  suite or in any header (every header is compiled after CppUnitTest.h by its suite).
+  Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
+                  as "<Project>/<File>.h" naming a file that exists; every .cpp includes "pch.h" first.
+  Edges           ProjectReferences and root-spelled includes follow ALLOWED_DEPENDENCIES; a reference names a
+                  project of the tree by its path and its ProjectGuid.
+  PlatformHeaders Outside a port's platform directory and a test suite, no Windows SDK header (R12); outside those
+                  and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers that reach the platform (R13).
+  HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, and matches a header
+                  directly inside every project directory.
+  Solution        NeuronCore.slnx lists exactly the eleven projects with their ProjectGuids, only the x64 platform
+                  and only the Debug and Release build types; no two projects share a GUID.
+"""
+import argparse
+import pathlib
+import re
+import sys
+import xml.etree.ElementTree as ElementTree
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+MSBUILD_NAMESPACE = "http://schemas.microsoft.com/developer/msbuild/2003"
+SOLUTION = "NeuronCore.slnx"
+CLANG_TIDY_CONFIG = ".clang-tidy"
+
+# name -> directory relative to the root. Every project is a top-level directory of its own name (AGENTS.md §2); a
+# test suite is <Project>Tests at the top level, and the solution's /Tests/ folder is only a grouping in the IDE.
+PROJECTS = {
+  "Library": "Library",
+  "Crypto": "Crypto",
+  "PCode": "PCode",
+  "Runtime": "Runtime",
+  "Assembler": "Assembler",
+  "PasmTool": "PasmTool",
+  "LibraryTests": "LibraryTests",
+  "CryptoTests": "CryptoTests",
+  "PCodeTests": "PCodeTests",
+  "RuntimeTests": "RuntimeTests",
+  "AssemblerTests": "AssemblerTests",
+}
+TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
+APPLICATION_PROJECTS = {"PasmTool"}
+
+# The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
+# they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
+TOOL_FRONT_PROJECTS = {"PasmTool"}
+
+# The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
+ALLOWED_DEPENDENCIES = {
+  "Library": set(),
+  "Crypto": {"Library"},
+  "PCode": {"Library"},
+  "Runtime": {"PCode", "Crypto", "Library"},
+  "Assembler": {"PCode", "Crypto", "Library"},
+  "PasmTool": {"Assembler", "PCode", "Crypto", "Library"},
+  "LibraryTests": {"Library"},
+  "CryptoTests": {"Crypto", "Library"},
+  "PCodeTests": {"PCode", "Library"},
+  # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
+  "RuntimeTests": {"Runtime", "Assembler", "PCode", "Crypto", "Library"},
+  "AssemblerTests": {"Assembler", "PCode", "Crypto", "Library"},
+}
+
+# AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
+# contract and in no other. Project name -> the platform directories it may have. There is no port project yet; when
+# it lands it adds itself here as e.g. "Platform": {"Windows"}, and only the files in that directory may include a
+# Windows SDK header (PlatformHeaders).
+PLATFORM_SUBDIRECTORIES = {}
+
+CONFIGURATIONS = ("Debug|x64", "Release|x64")
+
+# AGENTS.md §3: the four things Debug and Release differ in, as the MSBuild properties that spell them.
+ALLOWED_TO_DIFFER = {
+  ("Property", "UseDebugLibraries"),
+  ("Property", "WholeProgramOptimization"),
+  ("Property", "LinkIncremental"),
+  ("ClCompile", "Optimization"),
+  ("ClCompile", "FunctionLevelLinking"),
+  ("ClCompile", "IntrinsicFunctions"),
+  ("ClCompile", "RuntimeLibrary"),
+  ("ClCompile", "WholeProgramOptimization"),
+  ("Link", "EnableCOMDATFolding"),
+  ("Link", "OptimizeReferences"),
+  ("Link", "LinkTimeCodeGeneration"),
+  ("Lib", "LinkTimeCodeGeneration"),
+}
+
+RUNTIME_LIBRARY_PAIR = {"MultiThreadedDebugDLL", "MultiThreadedDLL"}
+CONFIGURATION_DEFINES = {"_DEBUG", "NDEBUG"}
+
+# AGENTS.md §4: the port's own header owns these, and no .vcxproj defines any of them.
+WINDOWS_MACRO_FAMILY = {"NOMINMAX", "WIN32_LEAN_AND_MEAN", "NODRAWTEXT", "NOGDI", "NOBITMAP", "NOMCX", "NOSERVICE",
+                        "NOHELP"}
+SOLUTION_INCLUDE = {"$(SolutionDir)", "$(SolutionDir)\\"}
+UNIT_TEST_INCLUDE = "$(VCInstallDir)Auxiliary\\VS\\UnitTest\\include"
+UNIT_TEST_HEADER = "CppUnitTest.h"
+PRECOMPILED_HEADER = "pch.h"
+
+BUILD_OUTPUT_DIRECTORIES = {"x64", ".vs"}
+SOURCE_EXTENSIONS = {".cpp", ".h"}
+# .c is not banned tree-wide -- an app's C is .c (R7) -- but it does not belong in any of these C++ projects.
+BANNED_EXTENSIONS = {".hpp", ".cc", ".cxx", ".inl", ".hh", ".hxx", ".asm", ".s", ".S", ".c"}
+R7_EXCEPTIONS = {"pch.h", "pch.cpp"}
+PASCAL_CASE_FILE = re.compile(r"^[A-Z][A-Za-z0-9]*\.(cpp|h)$")
+
+# R2: a prefix letter followed by an uppercase-led word (IFoo, CFoo, SFoo, EFoo, TFoo), or a banned suffix. The third
+# character must be lowercase, so an acronym spelled as a word (`Crdt`, `Tcp`) and a lone template parameter (`T`,
+# `Ts`) never match; `TTable` does, and is meant to.
+BANNED_TYPE_PREFIX = re.compile(r"^[ICSET][A-Z][a-z]")
+BANNED_TYPE_SUFFIX = re.compile(r"(Base|Abstract|Impl|_t)$")
+TYPE_DECLARATION = re.compile(
+  r"\b(?:class|struct|union|concept|enum(?:\s+(?:class|struct))?)\s+([A-Za-z_][A-Za-z0-9_]*)")
+ALIAS_DECLARATION = re.compile(r"\busing\s+([A-Za-z_][A-Za-z0-9_]*)\s*=")
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# R11: the losing half of each spelling family, matched inside identifiers, case-insensitively.
+BANNED_SPELLINGS = ("colour", "initialise", "serialise", "normalise", "quantise", "synchronise", "behaviour",
+                    "neighbour", "centre", "grey", "cancelled", "licence")
+
+# Identifiers the Windows headers have already taken, as OBJECT-LIKE MACROS that expand to nothing or to another
+# keyword. A local or a field with one of these names does not fail to compile -- it VANISHES, and the error lands a
+# line or two later on something innocent. The sibling tree learned this from a local named `far`, which minwindef.h
+# defines as nothing. Clang on Linux has no windef.h at all, so no local check sees it.
+#
+# Here the Windows headers arrive in a test suite, through CppUnitTest.h. So the rule covers every file of a test
+# suite, and every header of every project, because each header is compiled by its suite after CppUnitTest.h.
+WINDOWS_MACRO_NAMES = ("far", "near", "pascal", "cdecl", "interface", "IN", "OUT", "OPTIONAL")
+
+# R12: headers of the Windows SDK. Only a port's platform directory includes one (and a test suite, which gets them
+# through CppUnitTest.h anyway). Compared case-insensitively; <intrin.h> is the compiler's, not the SDK's.
+WINDOWS_SDK_HEADERS = {
+  "windows.h", "winsock2.h", "ws2tcpip.h", "bcrypt.h", "ncrypt.h", "wincrypt.h", "winternl.h", "ntstatus.h",
+  "winbase.h", "winnt.h", "windef.h", "minwindef.h", "winerror.h", "winuser.h", "objbase.h", "combaseapi.h",
+  "shlobj.h", "shellapi.h", "fileapi.h", "handleapi.h", "memoryapi.h", "processthreadsapi.h", "synchapi.h",
+  "sysinfoapi.h", "timezoneapi.h", "winreg.h", "winsvc.h", "wtypes.h", "unknwn.h", "d3d12.h", "dxgi.h",
+}
+# R13: the part of the standard library that is the platform under another name -- files, the console, threads,
+# clocks, the random device and locales. A port, a test suite and a tool front may use them; nothing else.
+PLATFORM_STANDARD_HEADERS = {
+  "filesystem", "fstream", "cstdio", "stdio.h", "iostream", "print",
+  "thread", "mutex", "shared_mutex", "condition_variable", "future", "semaphore", "latch", "barrier", "stop_token",
+  "threads.h", "chrono", "ctime", "time.h", "random", "locale", "clocale", "locale.h",
+}
+
+QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
+ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
+ANY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([<"][^>"]+[>"])', re.MULTILINE)
+ROOT_SPELLED_INCLUDE = re.compile(r"^([A-Za-z0-9]+)/([A-Za-z0-9]+\.h)$")
+HEADER_FILTER = re.compile(r"^HeaderFilterRegex:\s*'([^']*)'\s*$", re.MULTILINE)
+GUID = re.compile(r"^\{([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\}$")
+
+
+class Findings:
+  """Collects `<path>[:<line>]: <rule>: <message>` lines; every rule runs, then the script exits once."""
+
+  def __init__(self):
+    self.lines = []
+
+  def add(self, rule, path, message, line=None):
+    location = f"{path}:{line}" if line else str(path)
+    self.lines.append(f"{location}: {rule}: {message}")
+
+
+def relative(path):
+  return pathlib.Path(path).resolve().relative_to(ROOT).as_posix()
+
+
+def tag(element):
+  return element.tag.replace(f"{{{MSBUILD_NAMESPACE}}}", "")
+
+
+def condition_matches(condition, configuration, findings, path):
+  """Evaluates the configuration conditions this tree uses; anything else is a finding, not a guess."""
+  if condition is None:
+    return True
+  text = condition.replace(" ", "")
+  name, platform = configuration.split("|")
+  match = re.fullmatch(r"'\$\(Configuration\)\|\$\(Platform\)'=='([^']*)'", text)
+  if match:
+    return match.group(1) == configuration
+  match = re.fullmatch(r"'\$\(Configuration\)'=='([^']*)'", text)
+  if match:
+    return match.group(1) == name
+  match = re.fullmatch(r"'\$\(Platform\)'=='([^']*)'", text)
+  if match:
+    return match.group(1) == platform
+  findings.add("Shape", path, f"unsupported condition {condition!r}; only configuration conditions are evaluated")
+  return False
+
+
+class Project:
+  """One .vcxproj, read into the effective settings of each configuration."""
+
+  def __init__(self, name, findings):
+    self.name = name
+    self.directory = ROOT / PROJECTS[name]
+    self.path = self.directory / f"{name}.vcxproj"
+    self.filters_path = self.directory / f"{name}.vcxproj.filters"
+    self.relative = relative(self.path)
+    self.configurations = []
+    self.properties = {configuration: {} for configuration in CONFIGURATIONS}
+    self.definitions = {configuration: {} for configuration in CONFIGURATIONS}
+    self.items = {}  # item type -> list of (include, metadata dict)
+    self.references = []  # (Include, Project GUID text)
+    self.filter_items = set()
+    self.findings = findings
+    self.loaded = self._load()
+
+  def _load(self):
+    if not self.path.is_file():
+      self.findings.add("Registration", self.relative, "project file is missing")
+      return False
+    try:
+      root = ElementTree.parse(self.path).getroot()
+    except ElementTree.ParseError as error:
+      self.findings.add("Shape", self.relative, f"not well-formed XML: {error}")
+      return False
+    for element in root:
+      kind = tag(element)
+      condition = element.get("Condition")
+      if kind == "ItemGroup" and element.get("Label") == "ProjectConfigurations":
+        self.configurations = [child.get("Include") for child in element if tag(child) == "ProjectConfiguration"]
+      elif kind == "PropertyGroup":
+        for configuration in CONFIGURATIONS:
+          if condition_matches(condition, configuration, self.findings, self.relative):
+            for child in element:
+              self.properties[configuration][tag(child)] = (child.text or "").strip()
+      elif kind == "ItemDefinitionGroup":
+        for configuration in CONFIGURATIONS:
+          if condition_matches(condition, configuration, self.findings, self.relative):
+            for item in element:
+              metadata = self.definitions[configuration].setdefault(tag(item), {})
+              for child in item:
+                # MSBuild's %(Name) inside a value is the value so far; expand it, or a later group would hide an
+                # earlier one and a define leaked through the shared group would never be seen.
+                name = tag(child)
+                value = (child.text or "").strip()
+                metadata[name] = value.replace(f"%({name})", metadata.get(name, ""))
+      elif kind == "ItemGroup":
+        if condition is not None:
+          self.findings.add("Shape", self.relative,
+                            "an ItemGroup with a condition: files belong to both configurations")
+        for item in element:
+          item_kind = tag(item)
+          metadata = {tag(child): (child.text or "").strip() for child in item}
+          if item_kind == "ProjectReference":
+            self.references.append((item.get("Include", ""), metadata.get("Project", "")))
+          else:
+            self.items.setdefault(item_kind, []).append((item.get("Include", ""), metadata))
+    if self.filters_path.is_file():
+      try:
+        filters_root = ElementTree.parse(self.filters_path).getroot()
+        for group in filters_root:
+          if tag(group) == "ItemGroup":
+            for item in group:
+              if tag(item) in ("ClCompile", "ClInclude"):
+                self.filter_items.add(item.get("Include", ""))
+      except ElementTree.ParseError as error:
+        self.findings.add("Registration", relative(self.filters_path), f"not well-formed XML: {error}")
+    else:
+      self.findings.add("Registration", relative(self.filters_path), "filters file is missing")
+    return True
+
+  def property(self, name, configuration="Debug|x64"):
+    return self.properties[configuration].get(name)
+
+  def metadata(self, item, name, configuration="Debug|x64"):
+    return self.definitions[configuration].get(item, {}).get(name)
+
+  def guid(self):
+    match = GUID.match(self.property("ProjectGuid") or "")
+    return match.group(1) if match else None
+
+  def listed_files(self):
+    """Include attributes of ClCompile and ClInclude items, as written (backslashes and all)."""
+    return {include for kind in ("ClCompile", "ClInclude") for include, _ in self.items.get(kind, [])}
+
+  def include_directories(self, configuration="Debug|x64"):
+    return split_list(self.metadata("ClCompile", "AdditionalIncludeDirectories", configuration))
+
+  def on_disk_files(self):
+    """Source files under the project directory, build output excepted."""
+    files = []
+    for path in sorted(self.directory.rglob("*")):
+      parts = path.relative_to(self.directory).parts
+      if any(part in BUILD_OUTPUT_DIRECTORIES for part in parts):
+        continue
+      if path.is_file() and path.suffix in SOURCE_EXTENSIONS | BANNED_EXTENSIONS:
+        files.append(path)
+    return files
+
+  def in_platform_directory(self, path):
+    parts = path.relative_to(self.directory).parts
+    return len(parts) > 1 and parts[0] in PLATFORM_SUBDIRECTORIES.get(self.name, set())
+
+
+def split_list(value):
+  return [entry for entry in (value or "").split(";") if entry and not entry.startswith("%(")]
+
+
+def check_shape(project, findings):
+  rule = "Shape"
+  path = project.relative
+  if sorted(project.configurations) != sorted(CONFIGURATIONS):
+    findings.add(rule, path,
+                 f"project configurations are {project.configurations}; only Debug|x64 and Release|x64 exist")
+  if project.name in TEST_PROJECTS:
+    configuration_type, subsystem = "DynamicLibrary", "Windows"
+    if project.property("ProjectSubType") != "NativeUnitTestProject":
+      findings.add(rule, path, f"ProjectSubType is {project.property('ProjectSubType')!r}, "
+                               "must be 'NativeUnitTestProject' for a test suite (§3)")
+  elif project.name in APPLICATION_PROJECTS:
+    configuration_type, subsystem = "Application", "Console"
+  else:
+    configuration_type, subsystem = "StaticLibrary", None
+  expected_properties = {"PlatformToolset": "v145", "CharacterSet": "Unicode", "ConfigurationType": configuration_type}
+  for configuration in CONFIGURATIONS:
+    for name, expected in expected_properties.items():
+      actual = project.property(name, configuration)
+      if actual != expected:
+        findings.add(rule, path, f"{name} is {actual!r} in {configuration}, must be {expected!r}")
+  expected_compile = {
+    "LanguageStandard": "stdcpp23",
+    "ConformanceMode": "true",
+    "WarningLevel": "Level4",
+    "TreatWarningAsError": "true",
+    "SDLCheck": "true",
+    "FloatingPointModel": "Precise",
+    "PrecompiledHeader": "Use",
+    "PrecompiledHeaderFile": PRECOMPILED_HEADER,
+  }
+  for configuration in CONFIGURATIONS:
+    for name, expected in expected_compile.items():
+      actual = project.metadata("ClCompile", name, configuration)
+      if actual != expected:
+        findings.add(rule, path, f"ClCompile.{name} is {actual!r} in {configuration}, must be {expected!r} (§3)")
+    instruction_set = project.metadata("ClCompile", "EnableEnhancedInstructionSet", configuration)
+    if instruction_set is not None:
+      findings.add(rule, path, f"ClCompile.EnableEnhancedInstructionSet is {instruction_set!r} in {configuration}; "
+                               "no /arch switch, the x64 baseline is the target (R17)")
+    if subsystem is not None:
+      if project.metadata("Link", "SubSystem", configuration) != subsystem:
+        findings.add(rule, path, f"Link.SubSystem is {project.metadata('Link', 'SubSystem', configuration)!r} in "
+                                 f"{configuration}, must be {subsystem!r}")
+      if project.metadata("Link", "GenerateDebugInformation", configuration) != "true":
+        findings.add(rule, path, f"Link.GenerateDebugInformation is not true in {configuration}; both "
+                                 "configurations have debug information (§3)")
+  defines = set()
+  for configuration in CONFIGURATIONS:
+    defines |= set(split_list(project.metadata("ClCompile", "PreprocessorDefinitions", configuration)))
+  leaked = sorted(defines & WINDOWS_MACRO_FAMILY)
+  if leaked:
+    findings.add(rule, path,
+                 f"PreprocessorDefinitions defines {leaked}; the port's own header owns the Windows macro family (§4)")
+  for configuration in CONFIGURATIONS:
+    entries = project.include_directories(configuration)
+    solution_entries = [entry for entry in entries if entry in SOLUTION_INCLUDE]
+    if len(solution_entries) != 1:
+      findings.add(rule, path, f"include directories in {configuration} name $(SolutionDir) "
+                               f"{len(solution_entries)} times; it is the one project include directory (§2)")
+    for entry in entries:
+      if entry in SOLUTION_INCLUDE:
+        continue
+      if entry == UNIT_TEST_INCLUDE:
+        if project.name not in TEST_PROJECTS:
+          findings.add(rule, path, f"include directory {entry!r} belongs to test suites only")
+        continue
+      findings.add(rule, path, f"include directory {entry!r} in {configuration}; the repository root, as "
+                               "$(SolutionDir), is the only one, and headers are spelled from it (§2)")
+    if project.name in TEST_PROJECTS and UNIT_TEST_INCLUDE not in entries:
+      findings.add(rule, path, f"a test suite needs {UNIT_TEST_INCLUDE!r} on its include path in {configuration}")
+  out_dir = project.property("OutDir")
+  if not out_dir or not out_dir.startswith("$(SolutionDir)"):
+    findings.add(rule, path, f"OutDir is {out_dir!r}; it must be anchored on $(SolutionDir) (§3)")
+  pch_items = [metadata for include, metadata in project.items.get("ClCompile", []) if include == "pch.cpp"]
+  if not pch_items or pch_items[0].get("PrecompiledHeader") != "Create":
+    findings.add(rule, path, "pch.cpp must be a ClCompile item with PrecompiledHeader Create")
+  if project.guid() is None:
+    findings.add(rule, path, f"ProjectGuid is {project.property('ProjectGuid')!r}; it must be an uppercase GUID in "
+                             "braces")
+
+
+def check_alignment(project, findings):
+  rule = "Alignment"
+  path = project.relative
+  debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
+  for name in sorted(set(debug) | set(release)):
+    if debug.get(name) != release.get(name) and ("Property", name) not in ALLOWED_TO_DIFFER:
+      findings.add(rule, path, f"property {name} is {debug.get(name)!r} in Debug and {release.get(name)!r} in Release")
+  debug_items, release_items = (project.definitions[configuration] for configuration in CONFIGURATIONS)
+  for item in sorted(set(debug_items) | set(release_items)):
+    left, right = debug_items.get(item, {}), release_items.get(item, {})
+    for name in sorted(set(left) | set(right)):
+      if left.get(name) == right.get(name):
+        continue
+      if name == "PreprocessorDefinitions":
+        difference = set(split_list(left.get(name))) ^ set(split_list(right.get(name)))
+        if difference != CONFIGURATION_DEFINES:
+          findings.add(rule, path,
+                       f"{item}.PreprocessorDefinitions differ by {sorted(difference)}; only _DEBUG/NDEBUG may")
+        continue
+      if name == "RuntimeLibrary" and {left.get(name), right.get(name)} != RUNTIME_LIBRARY_PAIR:
+        findings.add(rule, path, f"{item}.RuntimeLibrary must be the debug and release CRT pair, "
+                                 f"not {left.get(name)!r}/{right.get(name)!r}")
+        continue
+      if (item, name) not in ALLOWED_TO_DIFFER:
+        findings.add(rule, path,
+                     f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Release (§3)")
+
+
+def check_registration(project, findings):
+  rule = "Registration"
+  listed = project.listed_files()
+  listed_normalized = {entry.replace("\\", "/") for entry in listed}
+  on_disk = {path.relative_to(project.directory).as_posix() for path in project.on_disk_files()}
+  for missing in sorted(on_disk - listed_normalized):
+    findings.add(rule, f"{relative(project.directory)}/{missing}", f"on disk but not in {project.path.name}")
+  for phantom in sorted(listed_normalized - on_disk):
+    findings.add(rule, project.relative, f"lists {phantom!r}, which is not on disk with that spelling")
+  filters_normalized = {entry.replace("\\", "/") for entry in project.filter_items}
+  for missing in sorted(listed_normalized - filters_normalized):
+    findings.add(rule, relative(project.filters_path), f"{missing!r} is in the project but not in the filters")
+  for phantom in sorted(filters_normalized - listed_normalized):
+    findings.add(rule, relative(project.filters_path), f"lists {phantom!r}, which the project does not")
+  # Spelling must be byte-identical: a case-insensitive file system hides a wrong case until CI.
+  disk_by_lower = {entry.lower(): entry for entry in on_disk}
+  for entry in sorted(listed_normalized):
+    if entry not in on_disk and entry.lower() in disk_by_lower:
+      findings.add(rule, project.relative, f"{entry!r} is spelled {disk_by_lower[entry.lower()]!r} on disk (R7)")
+
+
+def check_flat(project, findings):
+  allowed = PLATFORM_SUBDIRECTORIES.get(project.name, set())
+  for path in sorted(project.directory.rglob("*")):
+    if not path.is_dir():
+      continue
+    parts = path.relative_to(project.directory).parts
+    if parts[0] in BUILD_OUTPUT_DIRECTORIES:
+      continue
+    if len(parts) > 1 or parts[0] not in allowed:
+      findings.add("Flat", relative(path),
+                   "a subdirectory of a project; only a port's <Project>/<Platform>/ is sanctioned (§2)")
+
+
+def check_r7(project, findings):
+  rule = "R7"
+  for path in project.on_disk_files():
+    name = path.name
+    location = relative(path)
+    if path.suffix == ".c":
+      findings.add(rule, location, "a .c file in a C++ project; an app's C does not live here (R7)")
+      continue
+    if path.suffix in BANNED_EXTENSIONS:
+      findings.add(rule, location, f"{path.suffix} is not used; .h and .cpp only (R7)")
+      continue
+    if name in R7_EXCEPTIONS:
+      continue
+    if not PASCAL_CASE_FILE.match(name):
+      findings.add(rule, location, "a source file is PascalCase.h or PascalCase.cpp (R7)")
+
+
+def strip_comments_and_strings(text):
+  """Replaces comments, string and character literals with spaces, keeping newlines so line numbers survive."""
+  out = []
+  i = 0
+  n = len(text)
+  while i < n:
+    two = text[i:i + 2]
+    if two == "//":
+      end = text.find("\n", i)
+      end = n if end < 0 else end
+      out.append(" " * (end - i))
+      i = end
+    elif two == "/*":
+      end = text.find("*/", i + 2)
+      end = n if end < 0 else end + 2
+      out.append("".join("\n" if character == "\n" else " " for character in text[i:end]))
+      i = end
+    elif text[i] == '"' and (i == 0 or text[i - 1] != "'"):
+      j = i + 1
+      while j < n and text[j] != '"' and text[j] != "\n":
+        j += 2 if text[j] == "\\" else 1
+      out.append(" " * (min(j + 1, n) - i))
+      i = min(j + 1, n)
+    elif text[i] == "'":
+      j = i + 1
+      while j < n and text[j] != "'" and text[j] != "\n":
+        j += 2 if text[j] == "\\" else 1
+      out.append(" " * (min(j + 1, n) - i))
+      i = min(j + 1, n)
+    else:
+      out.append(text[i])
+      i += 1
+  return "".join(out)
+
+
+def line_of(text, offset):
+  return text.count("\n", 0, offset) + 1
+
+
+def check_r2_r11_and_windows_macros(project, findings):
+  for path in project.on_disk_files():
+    if path.suffix not in SOURCE_EXTENSIONS:
+      continue
+    text = strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
+    location = relative(path)
+    names = [(m.group(1), m.start(1)) for m in TYPE_DECLARATION.finditer(text)]
+    names += [(m.group(1), m.start(1)) for m in ALIAS_DECLARATION.finditer(text)]
+    for name, offset in names:
+      if BANNED_TYPE_PREFIX.match(name) or BANNED_TYPE_SUFFIX.search(name):
+        findings.add("R2", location, f"type {name!r} carries a prefix or affix; name the concept (R2)",
+                     line_of(text, offset))
+    sees_windows = project.name in TEST_PROJECTS or path.suffix == ".h"
+    for match in IDENTIFIER.finditer(text):
+      name = match.group(0)
+      lowered = name.lower()
+      for spelling in BANNED_SPELLINGS:
+        if spelling in lowered:
+          findings.add("R11", location,
+                       f"identifier {name!r} spells {spelling!r}; the SDK's spelling wins (R11)",
+                       line_of(text, match.start()))
+          break
+      if sees_windows and name in WINDOWS_MACRO_NAMES:
+        findings.add("WindowsMacro", location,
+                     f"identifier {name!r} is an object-like macro in the Windows headers; it expands to nothing and "
+                     f"the compiler reports the error somewhere else. Rename it",
+                     line_of(text, match.start()))
+
+
+def include_lines(path):
+  """The text of a source file with comments and literals blanked, except that #include operands survive."""
+  raw = path.read_text(encoding="utf-8", errors="replace")
+  stripped = strip_comments_and_strings(raw)
+  # An #include's operand is a string literal to the stripper; take the operands from the raw text, but only on lines
+  # that still begin with #include once comments are gone, so a commented-out include is not read.
+  live_lines = {line_of(stripped, match.start()) for match in re.finditer(r"^[ \t]*#[ \t]*include\b", stripped,
+                                                                          re.MULTILINE)}
+  return raw, live_lines
+
+
+def check_includes_and_edges(projects, findings):
+  by_name = {project.name: project for project in projects}
+  guid_by_name = {project.name: project.guid() for project in projects}
+  for project in projects:
+    allowed = ALLOWED_DEPENDENCIES[project.name] | {project.name}
+    for reference, reference_guid in project.references:
+      windows_path = pathlib.PureWindowsPath(reference)
+      name = windows_path.stem
+      expected_path = f"..\\{PROJECTS.get(name, name)}\\{name}.vcxproj".replace("/", "\\")
+      if name not in PROJECTS:
+        findings.add("Edges", project.relative, f"references {reference!r}, which is not a project of this tree")
+        continue
+      if reference != expected_path:
+        findings.add("Edges", project.relative, f"references {reference!r}; spell it {expected_path!r}")
+      if name not in allowed:
+        findings.add("Edges", project.relative, f"references {name}, which the project graph does not allow (§2)")
+      expected_guid = guid_by_name.get(name)
+      if expected_guid and reference_guid != f"{{{expected_guid}}}":
+        findings.add("Edges", project.relative,
+                     f"references {name} as {reference_guid!r}, but its ProjectGuid is {{{expected_guid}}}")
+    for path in project.on_disk_files():
+      if path.suffix not in SOURCE_EXTENSIONS:
+        continue
+      location = relative(path)
+      raw, live_lines = include_lines(path)
+      operands = [(line_of(raw, match.start()), match.group(1)) for match in ANY_INCLUDE.finditer(raw)]
+      operands = [(line, operand) for line, operand in operands if line in live_lines]
+      if path.suffix == ".cpp" and (not operands or operands[0][1] != f'"{PRECOMPILED_HEADER}"'):
+        findings.add("Includes", location, f'the first include of a .cpp is "{PRECOMPILED_HEADER}" (§2, §4)',
+                     operands[0][0] if operands else None)
+      for line, operand in operands:
+        include = operand[1:-1]
+        if operand.startswith("<"):
+          check_angle_include(project, path, include, location, line, findings)
+          continue
+        if include == PRECOMPILED_HEADER:
+          if path.suffix != ".cpp":
+            findings.add("Includes", location, f'a header never includes "{PRECOMPILED_HEADER}"; a .cpp does, first',
+                         line)
+          continue
+        if include == UNIT_TEST_HEADER:
+          if project.name not in TEST_PROJECTS:
+            findings.add("Includes", location, f'"{UNIT_TEST_HEADER}" belongs to test suites only', line)
+          continue
+        match = ROOT_SPELLED_INCLUDE.match(include)
+        if not match or match.group(1) not in by_name:
+          findings.add("Includes", location,
+                       f'"{include}" is not spelled from the repository root as "<Project>/<File>.h" (§2)', line)
+          continue
+        owner = match.group(1)
+        if not (by_name[owner].directory / match.group(2)).is_file():
+          findings.add("Includes", location, f'"{include}" names no file on disk with that spelling', line)
+          continue
+        if owner not in allowed:
+          findings.add("Edges", location,
+                       f'includes "{include}" from {owner}; {project.name} may include only from {sorted(allowed)} '
+                       "(§2)", line)
+
+
+def check_angle_include(project, path, include, location, line, findings):
+  rule = "PlatformHeaders"
+  if project.name in TEST_PROJECTS or project.in_platform_directory(path):
+    return
+  if include.replace("\\", "/").lower() in WINDOWS_SDK_HEADERS:
+    findings.add(rule, location, f"<{include}> is a Windows SDK header; only a port's platform directory includes one "
+                                 "(R12)", line)
+  elif include in PLATFORM_STANDARD_HEADERS and project.name not in TOOL_FRONT_PROJECTS:
+    findings.add(rule, location, f"<{include}> reaches the platform; outside a port, a test suite or a tool front it "
+                                 "is not used (R13)", line)
+
+
+def check_header_filter(projects, findings):
+  rule = "HeaderFilter"
+  path = ROOT / CLANG_TIDY_CONFIG
+  try:
+    text = path.read_text(encoding="utf-8")
+  except OSError:
+    findings.add(rule, CLANG_TIDY_CONFIG, "the clang-tidy configuration is missing")
+    return
+  match = HEADER_FILTER.search(text)
+  if not match:
+    findings.add(rule, CLANG_TIDY_CONFIG, "no single-quoted HeaderFilterRegex line to read")
+    return
+  pattern = match.group(1)
+  try:
+    compiled = re.compile(pattern)
+  except re.error as error:
+    findings.add(rule, CLANG_TIDY_CONFIG, f"HeaderFilterRegex does not compile: {error}")
+    return
+  alternatives = set()
+  for group in re.findall(r"\(([^()]*\|[^()]*)\)", pattern):
+    alternatives |= set(group.split("|"))
+  for project in projects:
+    if project.name not in TEST_PROJECTS and project.name not in alternatives:
+      findings.add(rule, CLANG_TIDY_CONFIG,
+                   f"HeaderFilterRegex does not name {project.name}; its headers would be checked by nothing (§2)")
+    directory = PROJECTS[project.name]
+    for separator in ("/", "\\"):
+      sample = separator.join(["C:", "repo", directory, "Sample.h"])
+      if not compiled.search(sample):
+        findings.add(rule, CLANG_TIDY_CONFIG, f"HeaderFilterRegex does not match {sample!r}")
+
+
+def check_solution(projects, findings):
+  rule = "Solution"
+  path = ROOT / SOLUTION
+  if not path.is_file():
+    findings.add(rule, SOLUTION, "the solution file is missing")
+    return
+  try:
+    root = ElementTree.parse(path).getroot()
+  except ElementTree.ParseError as error:
+    findings.add(rule, SOLUTION, f"not well-formed XML: {error}")
+    return
+  listed = {element.get("Path", "").replace("\\", "/"): element.get("Id", "") for element in root.iter("Project")}
+  expected = {f"{directory}/{name}.vcxproj": name for name, directory in PROJECTS.items()}
+  for missing in sorted(set(expected) - set(listed)):
+    findings.add(rule, SOLUTION, f"does not list {missing}")
+  for extra in sorted(set(listed) - set(expected)):
+    findings.add(rule, SOLUTION, f"lists {extra}, which is not one of the {len(PROJECTS)} projects (§2)")
+  guid_by_name = {project.name: project.guid() for project in projects}
+  for project_path, identifier in sorted(listed.items()):
+    name = expected.get(project_path)
+    guid = guid_by_name.get(name)
+    if guid and identifier != guid.lower():
+      findings.add(rule, SOLUTION, f"lists {project_path} with Id {identifier!r}; its ProjectGuid is {guid.lower()}")
+  platforms = {element.get("Name") for element in root.iter("Platform")}
+  if platforms != {"x64"}:
+    findings.add(rule, SOLUTION, f"platforms are {sorted(platforms)}; x64 is the only platform (§3)")
+  build_types = {element.get("Name") for element in root.iter("BuildType")}
+  if build_types != {"Debug", "Release"}:
+    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug and Release only (§3)")
+  seen = {}
+  for name, guid in sorted(guid_by_name.items()):
+    if guid is None:
+      continue
+    if guid in seen:
+      findings.add(rule, relative(ROOT / PROJECTS[name] / f"{name}.vcxproj"),
+                   f"ProjectGuid {guid} is also {seen[guid]}'s")
+    seen.setdefault(guid, name)
+
+
+def list_rules():
+  in_rules = False
+  for line in __doc__.splitlines():
+    if line.startswith("The thirteen rules"):
+      in_rules = True
+      continue
+    if in_rules and line.strip():
+      print(line)
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Check the build shape, the project registries and the naming rules.")
+  parser.add_argument("--list-rules", action="store_true", help="print the thirteen rules and exit")
+  arguments = parser.parse_args()
+  if arguments.list_rules:
+    list_rules()
+    return 0
+  findings = Findings()
+  projects = [Project(name, findings) for name in PROJECTS]
+  for project in projects:
+    if not project.loaded:
+      continue
+    check_shape(project, findings)
+    check_alignment(project, findings)
+    check_registration(project, findings)
+    check_flat(project, findings)
+    check_r7(project, findings)
+    check_r2_r11_and_windows_macros(project, findings)
+  loaded = [project for project in projects if project.loaded]
+  check_includes_and_edges(loaded, findings)
+  check_header_filter(loaded, findings)
+  check_solution(loaded, findings)
+  if findings.lines:
+    for line in findings.lines:
+      print(line)
+    print(f"CheckProjectFiles: {len(findings.lines)} finding(s)", file=sys.stderr)
+    return 1
+  print(f"CheckProjectFiles: {len(loaded)} projects, clean")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())

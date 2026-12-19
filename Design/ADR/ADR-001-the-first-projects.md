@@ -1,0 +1,53 @@
+# ADR-001 — The first projects
+
+**Status:** accepted by the owner, 2026-12-19.
+
+## Context
+
+AGENTS.md §2 leaves the project list open until the first project is created, and says it is
+recorded there and in an ADR at that point. The first code is the P-code runtime's trusted core
+and the assembler ([Components.md](../Components.md)), with the library and the hash they need.
+None of it touches the platform, so there is no port yet and no service.
+
+Three things share the list of instructions, the component file's layout and the numbers of the
+outcomes: the verifier, the interpreter and the assembler. The design wants that list to have one
+source ([Components.md](../Components.md#the-compiler)), and the assembler must not link the
+runtime to get it.
+
+## Decision
+
+Eleven projects, each a flat top-level directory with one namespace inside `Neuron` (AGENTS.md R9).
+
+| Project | Kind | Namespace | Holds | May depend on |
+|---|---|---|---|---|
+| `Library` | static library | `Neuron::Library` | Routines that know no layer: byte readers and writers, checked arithmetic, little-endian encodings, and the one assertion about the machine | — |
+| `Crypto` | static library | `Neuron::Crypto` | Cryptography (AGENTS.md R15). First: BLAKE2b | `Library` |
+| `PCode` | static library | `Neuron::PCode` | What P-code *is*, as data: the instructions and their numbers, the component file's layout, the interface encoding's constants, the outcomes and NeuronCore's own details | `Library` |
+| `Runtime` | static library | `Neuron::Runtime` | The trusted core: the reader of a component file, the verifier, the interpreter, and calls across an interface within one instance | `PCode`, `Crypto`, `Library` |
+| `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back | `PCode`, `Crypto`, `Library` |
+| `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else | `Assembler`, `PCode`, `Crypto`, `Library` |
+| `LibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library | The library it tests, and what that library may depend on |
+
+- **`PCode` is the one source of P-code's numbers for native code.** The interpreter, the verifier
+  and the assembler include it. Because they share it, it proves nothing about the numbers
+  themselves: `PCodeTests` holds every instruction's number and one small whole component written
+  out as bytes ([Components.md](../Components.md#the-compiler)).
+- **`Assembler` does not depend on `Runtime`**, and `Runtime` does not depend on `Assembler`. A
+  test that assembles a component and then verifies or runs it lives in `RuntimeTests`, which is
+  therefore allowed `Assembler` as well. This is a test-project edge and not a library one.
+- **`PasmTool` is the only project here that may use the part of the standard library that reaches
+  the platform** (AGENTS.md R13), beside the test suites. `PasmTool` has no suite of its own: what
+  it does beyond calling `Assembler` is reading and writing a file.
+- **`Build/CheckProjectFiles.py` holds this table** as its project registry and its allowed
+  dependencies, and fails the build when an include or a project reference steps outside it.
+
+## What this forecloses
+
+- **A header for apps can't include `PCode`.** That header is C, and `PCode` is C++. When the
+  header for apps is written, the outcomes and details it names are written a second time, and a
+  test compares the two. How is settled then.
+- **The runtime as a service is a later project**, not this one. `Runtime` is the core that touches
+  no platform; the process that hosts it, confined, comes with the port and gets its own name.
+- **Adding a project is an edit in four places**: its directory, `NeuronCore.slnx`,
+  `.clang-tidy`'s `HeaderFilterRegex`, and the checker's registry. The checker compares the last
+  three.
