@@ -298,6 +298,19 @@ public:
     Assert::AreEqual(static_cast<std::uint32_t>(PCode::DescriptionFault::UnsupportedVersion), error.detail);
   }
 
+  TEST_METHOD(AnInterfaceWithTwoOperationsOfOneNameIsRefused)
+  {
+    // A name is how an app's C says which operation it means, so within an interface it says one.
+    ComponentBytes parts = Smallest();
+    parts.interfaces.push_back({1, Join({Start(1, 1, 2, 0, "Service"), Operation("A", 0, 0), Allowed(), Operation("B", 0, 0), Allowed()})});
+    ExpectAccepted(parts.Build());
+    parts.interfaces.push_back({1, Join({Start(1, 1, 2, 0, "Service"), Operation("A", 0, 0), Allowed(), Operation("A", 0, 0), Allowed()})});
+    const Runtime::VerifyError error = VerifyBytes(parts.Build());
+    Assert::AreEqual(static_cast<std::uint32_t>(VerifyFault::InterfaceDescriptionBad), static_cast<std::uint32_t>(error.fault));
+    Assert::AreEqual<std::uint32_t>(1, error.interfaceIndex);
+    Assert::AreEqual(static_cast<std::uint32_t>(PCode::DescriptionFault::OperationNameRepeated), error.detail);
+  }
+
   TEST_METHOD(ImportsAreHandedHandlesInTheirOrder)
   {
     ComponentBytes parts = Smallest();

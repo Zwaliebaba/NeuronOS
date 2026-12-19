@@ -348,23 +348,31 @@ public:
     Assert::AreEqual(std::uint64_t{4}, Calls(group, FIRST_SERVICE));
   }
 
-  TEST_METHOD(AnAnswerThatIsRefusedMovesTheStateAsACallWithNoEffect)
+  TEST_METHOD(ValuesThatDoNotFitMoveTheStateAsACallWithNoEffect)
   {
     Group group(ClientAndTwoServices());
-    // Fetch is allowed in state 0. The service is entered and says it returns five bytes into room for four. The
-    // caller is told the call was rejected, so for the caller it had no effect: state 2.
-    Assert::AreEqual(RejectedFor(Detail::ResultTooLarge), Fetch(group, FIRST_FILE, 5));
-    Assert::AreEqual(std::uint64_t{1}, Calls(group, FIRST_SERVICE));
+    // Fetch is allowed in state 0. Room for 64 bytes does not fit the service's call area: the call is refused
+    // before the service is entered, so for the caller it had no effect: state 2.
+    Assert::AreEqual(RejectedFor(Detail::TooLarge), group.Returns(CLIENT, FileCall(FETCH), {FIRST_FILE, 0, BASE + 64, 64, BASE + 72}));
+    Assert::AreEqual(std::uint64_t{0}, Calls(group, FIRST_SERVICE));
     Assert::AreEqual(RejectedFor(Detail::OutOfOrder), Fetch(group, FIRST_FILE, 4));
+    Assert::AreEqual(RejectedFor(Detail::OutOfOrder), Do(group, OPEN, FIRST_FILE));
     Assert::AreEqual(DONE, Do(group, RECOVER, FIRST_FILE));
     // One that fits is done: state 1.
     Assert::AreEqual(DONE, Fetch(group, FIRST_FILE, 4));
     Assert::AreEqual(DONE, Do(group, READ, FIRST_FILE));
-    // Values that do not fit the service's call area: refused before it is entered, and state 2 again.
-    Assert::AreEqual(RejectedFor(Detail::TooLarge), group.Returns(CLIENT, FileCall(FETCH), {SECOND_FILE, 0, BASE + 64, 64, BASE + 72}));
-    Assert::AreEqual(std::uint64_t{0}, Calls(group, SECOND_SERVICE));
-    Assert::AreEqual(RejectedFor(Detail::OutOfOrder), Do(group, OPEN, SECOND_FILE));
-    Assert::AreEqual(DONE, Do(group, RECOVER, SECOND_FILE));
+    Assert::AreEqual(std::uint64_t{3}, Calls(group, FIRST_SERVICE));
+  }
+
+  TEST_METHOD(AnAnswerThatBreaksTheInterfaceStopsTheInstance)
+  {
+    // The service is entered and says it returns five bytes into room for four. That is its fault, where it
+    // returned: Fetch is the service's function 7, and its `ret` is instruction 3. No state is left to ask about.
+    Group group(ClientAndTwoServices());
+    const Runtime::RunResult result = group.Call(CLIENT, FileCall(FETCH), {FIRST_FILE, 5, BASE + 64, 4, BASE + 72});
+    ExpectFaultIn(result, FIRST_SERVICE, PCode::FaultKind::BadAnswer, FETCH + 1, 3);
+    Assert::AreEqual(std::uint64_t{1}, Calls(group, FIRST_SERVICE));
+    Assert::AreEqual(std::uint64_t{0}, group.U64At(CLIENT, BASE + 72));
   }
 
   TEST_METHOD(AskingAgainIsRefusedWithoutLookingAtTheStateOrMovingIt)

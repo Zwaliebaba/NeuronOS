@@ -27,7 +27,8 @@ namespace Neuron::Runtime
 {
 
 /// Why a call's values could not be copied. The first two stop the instance, as the same mistake does in a load or a
-/// store; the others refuse the call, which is answered *rejected* with a detail of the same name.
+/// store. The others refuse a call that has not been made, which is answered *rejected* with a detail of the same
+/// name; in an answer they are the called component's fault, and stop the instance too (ADR-009).
 enum class CallFault : std::uint32_t
 {
   None = 0,
@@ -45,6 +46,9 @@ enum class CallFault : std::uint32_t
 /// Writes a call's message from the caller's slots and memory. Every address the caller gave is checked first,
 /// those for results too, and in the order of the values: so a call with a bad address stops the caller before
 /// anything is done. A message of more than `_messageBytesMax` bytes is TooLarge, and nothing is allocated for it.
+/// `_outMessage` is as long as what was written: a message when the answer is None, and nothing when a call is
+/// refused before a byte is copied. For a BadValue it is as long as the message would have been: the buffer that
+/// was being filled, which is not a message and is there to be counted.
 [[nodiscard]] CallFault EncodeMessage(const PCode::InterfaceDescription& _interface, const PCode::OperationDescription& _operation,
                                       std::span<const std::uint64_t> _slots, const Memory& _memory, std::uint64_t _messageBytesMax,
                                       std::vector<std::uint8_t>& _outMessage) noexcept;
@@ -52,10 +56,11 @@ enum class CallFault : std::uint32_t
 /// Puts a message's values in a component's call area, the last `_callAreaBytes` bytes of its memory, and writes
 /// the slots its exported function is called with. The values lie in order, each at the next address that is a
 /// multiple of 8, and the room for each result follows them in the same way. What arrives is whole: the bytes of a
-/// block that no run covers are zero, and so is the room for every result.
+/// block that no run covers are zero, and so is the room for every result. `_outAreaBytes` is how many bytes of the
+/// call area were written, zeros included: nothing when the message is refused.
 [[nodiscard]] CallFault DecodeMessage(const PCode::InterfaceDescription& _interface, const PCode::OperationDescription& _operation,
                                       std::span<const std::uint8_t> _message, const Memory& _memory, std::uint64_t _callAreaBytes,
-                                      std::span<std::uint64_t> _outSlots) noexcept;
+                                      std::span<std::uint64_t> _outSlots, std::uint64_t& _outAreaBytes) noexcept;
 
 /// Writes a call's answer from what the called component left in the room it was given. `_slots` are the ones
 /// DecodeMessage wrote, kept by the runtime: the component's own copy is not asked.

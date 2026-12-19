@@ -312,7 +312,7 @@ private:
   [[nodiscard]] bool ExpectEnd(const Cursor& _cursor) noexcept;
   [[nodiscard]] bool TakeUnsigned(Cursor& _cursor, std::uint64_t _max, std::uint64_t& _outNumber) noexcept;
   [[nodiscard]] bool TakeName(Cursor& _cursor, std::string_view& _outName) noexcept;
-  [[nodiscard]] bool TakeValue(Cursor& _cursor, Value& _outValue) noexcept;
+  [[nodiscard]] bool TakeValue(Cursor& _cursor, bool _allowFloat, Value& _outValue) noexcept;
   template <std::size_t Count>
   [[nodiscard]] bool TakeOneOf(Cursor& _cursor, const std::array<Word, Count>& _words, std::uint32_t& _outNumber) noexcept;
 
@@ -339,9 +339,10 @@ private:
   // ── The second pass ────────────────────────────────────────────────────────────────────────────────────────────
   [[nodiscard]] bool Instruction(const Token& _name, Cursor& _cursor) noexcept;
   [[nodiscard]] bool SlotOperand(Cursor& _cursor, std::uint16_t& _outSlot) noexcept;
-  [[nodiscard]] bool NumberOperand(Cursor& _cursor, std::uint32_t _bitCount, bool _allowNegative, std::uint64_t& _outBits) noexcept;
+  [[nodiscard]] bool NumberOperand(Cursor& _cursor, std::uint32_t _bitCount, bool _allowNegative, bool _allowFloat,
+                                   std::uint64_t& _outBits) noexcept;
   [[nodiscard]] bool FieldOperand(Cursor& _cursor, PCode::FieldUse _use, std::uint16_t& _outField) noexcept;
-  [[nodiscard]] bool ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, std::uint32_t& _outConstant) noexcept;
+  [[nodiscard]] bool ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, bool _allowFloat, std::uint32_t& _outConstant) noexcept;
   [[nodiscard]] bool PoolIndexOf(std::uint64_t _value, std::uint32_t& _outIndex) noexcept;
   [[nodiscard]] bool EmitWord(std::uint64_t _word) noexcept;
 
@@ -438,8 +439,9 @@ bool TextAssembler::TakeName(Cursor& _cursor, std::string_view& _outName) noexce
   return true;
 }
 
-// A number, or a name that stands for one. A floating-point number is its bits.
-bool TextAssembler::TakeValue(Cursor& _cursor, Value& _outValue) noexcept
+// A number, or a name that stands for one. A floating-point number is its bits, and is taken only where bits are what
+// is wanted: as what `const32` loads and as an entry of the constants section. The data has its own directives.
+bool TextAssembler::TakeValue(Cursor& _cursor, bool _allowFloat, Value& _outValue) noexcept
 {
   const Token* token = _cursor.Peek();
   if (token == nullptr)
@@ -457,9 +459,14 @@ bool TextAssembler::TakeValue(Cursor& _cursor, Value& _outValue) noexcept
     value.isName = true;
     value.name = token->text;
     break;
-  case TokenKind::Integer:
   case TokenKind::Float32:
   case TokenKind::Float64:
+    if (!_allowFloat)
+    {
+      return Fail(AssembleFault::WrongOperand);
+    }
+    [[fallthrough]];
+  case TokenKind::Integer:
     value.bits = token->bits;
     value.isNegative = token->isNegative;
     break;
@@ -735,7 +742,7 @@ bool TextAssembler::ComponentDirective(const Token& _directive, Cursor& _cursor)
   {
     ExportIr line{};
     line.line = m_line;
-    if (!TakeValue(_cursor, line.function))
+    if (!TakeValue(_cursor, true, line.function))
     {
       return false;
     }
@@ -915,9 +922,14 @@ bool TextAssembler::InterfaceDirective(const Token& _directive, Cursor& _cursor)
   }
   if (name == "export")
   {
+    // Only an exported interface has functions that carry out its operations.
+    if (entry.role != static_cast<std::uint32_t>(PCode::InterfaceRole::Exported))
+    {
+      return Fail(AssembleFault::Misplaced);
+    }
     ExportIr exported{};
     exported.line = m_line;
-    if (!TakeValue(_cursor, exported.function))
+    if (!TakeValue(_cursor, false, exported.function))
     {
       return false;
     }
@@ -1120,6 +1132,17 @@ bool TextAssembler::DataDirective(const Token& _directive, Cursor& _cursor) noex
   item.line = m_line;
   if (name == "address")
   {
+    // A name, or the number it would stand for: eight bytes either way.
+    if (const Token* number = _cursor.Take(TokenKind::Integer); number != nullptr)
+    {
+      if (number->isNegative)
+      {
+        return Fail(AssembleFault::NumberOutOfRange);
+      }
+      std::array<std::uint8_t, 8> encoded{};
+      CoreLibrary::StoreLe64(encoded.data(), number->bits);
+      return AddLiteral(encoded) && ExpectEnd(_cursor);
+    }
     item.kind = DataKind::Address;
     if (!TakeName(_cursor, item.name))
     {
@@ -1354,8 +1377,13 @@ bool TextAssembler::PartsOf(const InterfaceIr& _entry, ComponentWriter::Interfac
             {
               return false;
             }
+            // Its own name, or its own place, is another way to write `self`.
+            if (&m_interfaces[runPart.handleTarget] == &_entry)
+            {
+              runPart.handleTarget = ComponentWriter::HANDLE_OF_ITSELF;
+            }
             // An interface names at most 255 others: the description counts them in one byte.
-            if (std::ranges::find(named, runPart.handleTarget) == named.end())
+            else if (std::ranges::find(named, runPart.handleTarget) == named.end())
             {
               if (named.size() >= 255)
               {
@@ -1448,7 +1476,8 @@ bool TextAssembler::SlotOperand(Cursor& _cursor, std::uint16_t& _outSlot) noexce
 }
 
 // A number for a field of `_bitCount` bits: a literal, a function's name or a data label.
-bool TextAssembler::NumberOperand(Cursor& _cursor, std::uint32_t _bitCount, bool _allowNegative, std::uint64_t& _outBits) noexcept
+bool TextAssembler::NumberOperand(Cursor& _cursor, std::uint32_t _bitCount, bool _allowNegative, bool _allowFloat,
+                                  std::uint64_t& _outBits) noexcept
 {
   const Token* token = _cursor.Peek();
   if (token == nullptr)
@@ -1467,7 +1496,7 @@ bool TextAssembler::NumberOperand(Cursor& _cursor, std::uint32_t _bitCount, bool
   Value value{};
   std::uint64_t bits = 0;
   bool isNegative = false;
-  if (!TakeValue(_cursor, value) || !ResolveValue(value, m_line, bits, isNegative))
+  if (!TakeValue(_cursor, _allowFloat, value) || !ResolveValue(value, m_line, bits, isNegative))
   {
     return false;
   }
@@ -1492,7 +1521,7 @@ bool TextAssembler::FieldOperand(Cursor& _cursor, PCode::FieldUse _use, std::uin
   case PCode::FieldUse::Number:
   case PCode::FieldUse::Function:
     // A function is named, or numbered: a number lets a test call one that is not there.
-    if (!NumberOperand(_cursor, 16, false, number))
+    if (!NumberOperand(_cursor, 16, false, false, number))
     {
       return false;
     }
@@ -1502,7 +1531,7 @@ bool TextAssembler::FieldOperand(Cursor& _cursor, PCode::FieldUse _use, std::uin
   return Fail(AssembleFault::UnexpectedToken);
 }
 
-bool TextAssembler::ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, std::uint32_t& _outConstant) noexcept
+bool TextAssembler::ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, bool _allowFloat, std::uint32_t& _outConstant) noexcept
 {
   const Token* token = _cursor.Peek();
   if (token == nullptr)
@@ -1542,7 +1571,7 @@ bool TextAssembler::ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, st
     {
       Value value{};
       bool isNegative = false;
-      return TakeValue(_cursor, value) && ResolveValue(value, m_line, number, isNegative) && PoolIndexOf(number, _outConstant);
+      return TakeValue(_cursor, true, value) && ResolveValue(value, m_line, number, isNegative) && PoolIndexOf(number, _outConstant);
     }
     if (token->kind != TokenKind::Integer)
     {
@@ -1589,7 +1618,7 @@ bool TextAssembler::ConstantOperand(Cursor& _cursor, PCode::ConstantUse _use, st
     break;
   }
   // A number as it is: any that fits 32 bits, signed or not.
-  if (!NumberOperand(_cursor, 32, true, number))
+  if (!NumberOperand(_cursor, 32, true, _allowFloat, number))
   {
     return false;
   }
@@ -1636,7 +1665,10 @@ bool TextAssembler::Instruction(const Token& _name, Cursor& _cursor) noexcept
     }
   }
   std::uint32_t constant = 0;
-  if (info.form == PCode::InstructionForm::Constant && (!separator() || !ConstantOperand(_cursor, info.k, constant)))
+  // A floating-point number is bits to load, so only the instruction that loads 32 bits as they are takes one as
+  // its `k`. The 64 bits of a binary64 number are an entry of the constants section, written with `=`.
+  const bool loadsBits = opcode == PCode::Opcode::Const32;
+  if (info.form == PCode::InstructionForm::Constant && (!separator() || !ConstantOperand(_cursor, info.k, loadsBits, constant)))
   {
     return false;
   }

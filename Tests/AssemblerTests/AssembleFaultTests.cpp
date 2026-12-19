@@ -302,7 +302,43 @@ public:
     ExpectInOperation(AssembleFault::UnexpectedToken, ".param block 8 { u8*1 @0 u8*1 @1 }");
     ExpectInOperation(AssembleFault::UnexpectedToken, ".param block 8 { u8*1 @0");
     ExpectInOperation(AssembleFault::UnexpectedToken, ".param block 8 { u8*1 @0 } }");
-    ExpectInOperation(AssembleFault::UnexpectedToken, ".export");
+    ExpectFault(AssembleFault::UnexpectedToken, 4, ".version 1\n.interface Journal fused export\n.operation Append write\n.export\n.end\n");
+    ExpectFault(AssembleFault::UnexpectedToken, 4,
+                ".version 1\n.interface Journal fused export\n.operation Append write\n.export 1 2\n.end\n");
+  }
+
+  TEST_METHOD(AnExportInAnInterfaceThatIsNotExported)
+  {
+    // Only an exported interface has functions that carry out its operations.
+    ExpectInOperation(AssembleFault::Misplaced, ".export 1");
+    ExpectInOperation(AssembleFault::Misplaced, ".export");
+    ExpectFault(AssembleFault::Misplaced, 4, ".version 1\n.interface Journal fused named\n.operation Append write\n.export 1\n.end\n");
+    ExpectFault(AssembleFault::Misplaced, 4,
+                ".version 1\n.interface Journal splittable import\n.operation Append write\n.export Append\n.end\n");
+    Assert::IsFalse(AssembleText(".version 1\n.interface Journal fused export\n.operation Append write\n.export 1\n.end\n").empty());
+  }
+
+  TEST_METHOD(AFloatingPointNumberWhereBitsAreNotWhatIsWanted)
+  {
+    // Its bits would fit each of these fields, and it is refused all the same.
+    ExpectInFunction(AssembleFault::WrongOperand, "ld8u s1, s2, 0.0");
+    ExpectInFunction(AssembleFault::WrongOperand, "ld8u s1, s2, 0.0f");
+    ExpectInFunction(AssembleFault::WrongOperand, "addi64 s1, 1.5f");
+    ExpectInFunction(AssembleFault::WrongOperand, "addi32 s1, 0.0f");
+    ExpectInFunction(AssembleFault::WrongOperand, "const64 s1, 1.5f");
+    ExpectInFunction(AssembleFault::WrongOperand, "stop 0.0f");
+    ExpectInFunction(AssembleFault::WrongOperand, "end 0.0");
+    ExpectInFunction(AssembleFault::WrongOperand, "call 0.0f, s0, s0");
+    ExpectInFunction(AssembleFault::WrongOperand, "constw s1, 0.0f");
+    ExpectInFunction(AssembleFault::WrongOperand, "calli s1, 0.0f");
+    ExpectFault(AssembleFault::WrongOperand, 4,
+                ".version 1\n.interface Journal fused export\n.operation Append write\n.export 0.0f\n.end\n");
+    ExpectInData(AssembleFault::UnexpectedToken, ".address 0.0");
+    ExpectInData(AssembleFault::UnexpectedToken, ".zero 0.0");
+    // Where bits are what is wanted, it is taken: `const32`, an entry of the constants section, and the data.
+    Assert::IsFalse(AssembleText(".version 1\n.constant 1.5\n.constant 1.5f\n.rodata\n.f32 1.5\n.f64 1.5\n"
+                                 ".function F params 0 slots 2\n const32 s1, 1.5f\n constw s1, =1.5\n constw s1, =1.5f\n retv\n.end\n")
+                      .empty());
   }
 
   TEST_METHOD(DataLinesThatEndTooSoonOrGoOn)
@@ -314,7 +350,10 @@ public:
     ExpectInData(AssembleFault::UnexpectedToken, ".bytes 1");
     ExpectInData(AssembleFault::UnexpectedToken, ".bytes \"a\" \"b\"");
     ExpectInData(AssembleFault::UnexpectedToken, ".zero");
-    ExpectInData(AssembleFault::UnexpectedToken, ".address 65536");
+    ExpectInData(AssembleFault::UnexpectedToken, ".address");
+    ExpectInData(AssembleFault::UnexpectedToken, ".address 65536 1");
+    ExpectInData(AssembleFault::UnexpectedToken, ".address here there");
+    ExpectInData(AssembleFault::NumberOutOfRange, ".address -1");
     ExpectInData(AssembleFault::UnexpectedToken, ".data 1");
     ExpectInData(AssembleFault::BadString, ".bytes \"\\q\"");
     ExpectInData(AssembleFault::BadNumber, ".f32 0x10");
@@ -336,16 +375,37 @@ public:
                 ".end\n"
                 ".interface B fused named\n.operation G write\n.param value handle lend A\n"
                 ".end\n");
-    ExpectFault(AssembleFault::InterfaceNamesItself, 2,
-                ".version 1\n.interface A fused import\n.operation F write\n.param value handle lend A\n.end\n");
-    ExpectFault(AssembleFault::InterfaceNamesItself, 2,
-                ".version 1\n.interface A fused import\n.operation F write\n.param value handle lend 0\n.end\n");
+    // Three in a ring, found at the one that closes it.
+    ExpectFault(AssembleFault::InterfaceNamesItself, 10,
+                ".version 1\n"
+                ".interface A fused import\n.operation F write\n.param value handle lend B\n"
+                ".end\n"
+                ".interface B fused named\n.operation G write\n.param value handle lend C\n"
+                ".end\n"
+                ".interface C fused named\n.operation H write\n.param value handle lend 0\n"
+                ".end\n");
   }
 
-  TEST_METHOD(AnInterfaceNamesItselfWithTheWordForIt)
+  TEST_METHOD(AnInterfaceNamesItselfWithTheWordForItOrItsOwnNameOrPlace)
   {
-    Assert::IsFalse(
-      AssembleText(".version 1\n.interface A fused import\n.operation F write\n.param value handle lend self\n.end\n").empty());
+    const auto withTarget = [](std::string_view _target)
+    {
+      return AssembleText(".version 1\n.interface Other fused named\n.operation G read\n.end\n"
+                          ".interface A fused import\n.operation F write\n.param value handle lend " +
+                          std::string(_target) + "\n.param value handle give Other\n.end\n");
+    };
+    // The three are one way of saying one thing: the same bytes, and so the same hash.
+    const std::vector<std::uint8_t> bySelf = withTarget("self");
+    Assert::IsFalse(bySelf.empty());
+    Assert::IsTrue(bySelf == withTarget("A"));
+    Assert::IsTrue(bySelf == withTarget("1"));
+    // Another interface is another thing.
+    Assert::IsFalse(bySelf == withTarget("Other"));
+    Assert::IsFalse(bySelf == withTarget("0"));
+    // A name that two interfaces have says nothing, the interface's own included.
+    ExpectFault(AssembleFault::AmbiguousName, 7,
+                ".version 1\n.interface A fused named\n.operation G read\n.end\n"
+                ".interface A fused import\n.operation F write\n.param value handle lend A\n.end\n");
   }
 
   TEST_METHOD(ATextOrAComponentThatIsTooLarge)

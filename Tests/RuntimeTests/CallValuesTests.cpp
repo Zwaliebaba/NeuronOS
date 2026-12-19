@@ -157,8 +157,15 @@ public:
 
   [[nodiscard]] CallFault Decode(std::size_t _operation, const Bytes& _message, std::uint64_t _callAreaBytes, Slots& _outSlots) const
   {
+    std::uint64_t areaBytes = 0;
+    return Decode(_operation, _message, _callAreaBytes, _outSlots, areaBytes);
+  }
+
+  [[nodiscard]] CallFault Decode(std::size_t _operation, const Bytes& _message, std::uint64_t _callAreaBytes, Slots& _outSlots,
+                                 std::uint64_t& _outAreaBytes) const
+  {
     _outSlots.assign(Runtime::ValueSlotCount(Interface(), Operation(_operation)), 0xDEADDEADDEADDEADu);
-    return Runtime::DecodeMessage(Interface(), Operation(_operation), _message, m_memory, _callAreaBytes, _outSlots);
+    return Runtime::DecodeMessage(Interface(), Operation(_operation), _message, m_memory, _callAreaBytes, _outSlots, _outAreaBytes);
   }
 
   [[nodiscard]] CallFault EncodeAnswer(std::size_t _operation, const Slots& _slots, Bytes& _outAnswer) const
@@ -350,7 +357,8 @@ public:
     // On the way out it is the low byte of its slot that is looked at.
     slots[8] = 2;
     ExpectFault(CallFault::BadValue, fixture.Encode(NUMBERS, slots, message));
-    Assert::IsTrue(message.empty());
+    // The bytes that were being written are not a message, and are there to be counted: all 43.
+    Assert::AreEqual(std::size_t{43}, message.size());
     slots[8] = 0xFF;
     ExpectFault(CallFault::BadValue, fixture.Encode(NUMBERS, slots, message));
     slots[8] = 0x100;
@@ -391,7 +399,7 @@ public:
     // The bool in it is looked at, and the bytes between the runs are not.
     fixture.Put(32 + 13, {0x02});
     ExpectFault(CallFault::BadValue, fixture.Encode(RECORD, {BASE + 32, BASE + 64}, message));
-    Assert::IsTrue(message.empty());
+    Assert::AreEqual(RECORD_IN_CALL.size(), message.size());
   }
 
   TEST_METHOD(ABlockArrivesInTheCallAreaWithZeroBetweenItsRuns)
@@ -571,6 +579,34 @@ public:
     empty.ExpectUntouched(84, 44);
   }
 
+  TEST_METHOD(TheBytesWrittenToACallAreaAreCounted)
+  {
+    const Fixture fixture(128);
+    Slots slots;
+    std::uint64_t areaBytes = 99;
+    // A Record of 16 bytes as C lays it out, of which the message has 10, and the room for one: 32.
+    ExpectFault(CallFault::None, fixture.Decode(RECORD, RECORD_IN_CALL, 48, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{32}, areaBytes);
+    // Two rows of 8 bytes, room for three, and the 4 bytes of the count that goes back. What lies between them to
+    // make each begin at a multiple of 8 is not written, and not counted.
+    const Bytes rows = Joined({{0x02, 0x00, 0x00, 0x00}, ROWS_IN_CALL, {0x03, 0x00, 0x00, 0x00}});
+    ExpectFault(CallFault::None, fixture.Decode(ROWS, rows, 48, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{16 + 24 + 4}, areaBytes);
+    // An array of nothing and room for nothing: only the count.
+    ExpectFault(CallFault::None, fixture.Decode(ROWS, {0, 0, 0, 0, 0, 0, 0, 0}, 48, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{4}, areaBytes);
+    // Numbers arrive in slots, and nothing of the call area is written for them.
+    ExpectFault(CallFault::None, fixture.Decode(NUMBERS, NUMBERS_MESSAGE, 0, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{0}, areaBytes);
+    // A message that is refused wrote nothing.
+    areaBytes = 99;
+    ExpectFault(CallFault::TooLarge, fixture.Decode(RECORD, RECORD_IN_CALL, 31, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{0}, areaBytes);
+    areaBytes = 99;
+    ExpectFault(CallFault::BadValue, fixture.Decode(RECORD, {1, 2, 3}, 48, slots, areaBytes));
+    Assert::AreEqual(std::uint64_t{0}, areaBytes);
+  }
+
   TEST_METHOD(AMessageThatIsNotTheOperationsValuesIsRefused)
   {
     const Fixture fixture(128);
@@ -614,8 +650,9 @@ public:
     ExpectFault(CallFault::BadValue, fixture.EncodeAnswer(RECORD, {BASE}, bytes));
     ExpectFault(CallFault::BadValue, fixture.DecodeAnswer(RECORD, RECORD_IN_CALL, {BASE}));
     Slots one(1, 0);
-    ExpectFault(CallFault::BadValue,
-                Runtime::DecodeMessage(fixture.Interface(), fixture.Operation(RECORD), RECORD_IN_CALL, fixture.Memory(), 48, one));
+    std::uint64_t areaBytes = 0;
+    ExpectFault(CallFault::BadValue, Runtime::DecodeMessage(fixture.Interface(), fixture.Operation(RECORD), RECORD_IN_CALL,
+                                                            fixture.Memory(), 48, one, areaBytes));
     fixture.ExpectUntouched(0, 128);
   }
 

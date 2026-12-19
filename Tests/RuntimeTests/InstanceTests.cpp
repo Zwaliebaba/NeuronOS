@@ -160,8 +160,9 @@ public:
     Assert::AreEqual(static_cast<std::uint32_t>(EnterStatus::Entered),
                      static_cast<std::uint32_t>(second->Enter(0, BUMP, std::span<const std::uint64_t>(&five, 1))));
     Assert::AreEqual(std::uint64_t{105}, second->Run(NO_BUDGET).value);
-    Assert::AreEqual(std::uint64_t{5}, first->StepCount());
-    Assert::AreEqual(std::uint64_t{5}, second->StepCount());
+    // Five instructions in a frame of three slots, each for itself.
+    Assert::AreEqual(std::uint64_t{8}, first->StepCount());
+    Assert::AreEqual(std::uint64_t{8}, second->StepCount());
   }
 
   TEST_METHOD(EnteringNamesAFunctionOfTheTable)
@@ -221,7 +222,7 @@ public:
     const Runtime::RunResult again = program.Instance().Run(NO_BUDGET);
     ExpectFaultAt(again, PCode::FaultKind::Stopped, FAIL, 0);
     Assert::AreEqual(std::uint32_t{3}, again.fault.stopNumber);
-    Assert::AreEqual(std::uint64_t{1}, program.Instance().StepCount());
+    Assert::AreEqual(std::uint64_t{2}, program.Instance().StepCount());
   }
 
   TEST_METHOD(AnInstanceThatEndedStaysEnded)
@@ -233,7 +234,7 @@ public:
     const Runtime::RunResult again = program.Instance().Run(NO_BUDGET);
     Assert::AreEqual(static_cast<std::uint32_t>(RunStatus::Ended), static_cast<std::uint32_t>(again.status));
     Assert::AreEqual(std::uint64_t{4}, again.value);
-    Assert::AreEqual(std::uint64_t{1}, program.Instance().StepCount());
+    Assert::AreEqual(std::uint64_t{2}, program.Instance().StepCount());
   }
 
   TEST_METHOD(AFunctionThatReturnsNothingGivesZero)

@@ -1,8 +1,8 @@
 # ADR-007 — What the interpreter decides where the design is silent
 
 **Status:** in force in the code. Settled while writing the interpreter, from
-[Components.md](../Components.md); for the owner to confirm. Nothing here was measured: where a
-choice is about speed, it says so.
+[Components.md](../Components.md); for the owner to confirm, but for the one point marked
+*(owner)*. Nothing here was measured: where a choice is about speed, it says so.
 
 ## Context
 
@@ -34,9 +34,12 @@ the same on every machine (AGENTS.md R21, R27).
 - **Where an instance pauses is not part of P-code.** The count is exact and the same everywhere;
   the pause is the runtime's own business, and an instance can't see it. A test runs one program
   whole and a step at a time and compares the result, the memory and the count.
-- **Zeroing a new frame is not charged.** A call costs one step whatever the frame's size, which
-  is at most 65,536 slots. The work is bounded and the count stays simple; it is noted for the
-  owner because it is work an app gets for one step.
+- *(owner, 2026-12-19)* **A frame costs its slots when it is made.** `call`, `callp` and `callpv`
+  add the slot count of the function they enter, once its frame has fit, and so does entering a
+  function from outside. A call that stops the instance adds nothing. A frame was first free: a
+  call cost one step whatever its size, which is up to 65,536 slots that the runtime zeroes. The
+  independent review counted that as work an app got for one step, and the owner's answer is
+  that the count shows everything the runtime writes.
 
 **Faults**
 

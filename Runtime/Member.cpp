@@ -481,6 +481,8 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
       {
         return fault(FaultKind::FrameSlotsExceeded);
       }
+      // A frame's slots are written when it is made, so a call costs them.
+      steps = SaturatingAdd(steps, functions[a - 1].slotCount);
       bindInnermostFrame();
       next = 0;
       isCharged = true;
@@ -506,6 +508,7 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
       {
         return fault(FaultKind::FrameSlotsExceeded);
       }
+      steps = SaturatingAdd(steps, callee.slotCount);
       bindInnermostFrame();
       next = 0;
       isCharged = true;

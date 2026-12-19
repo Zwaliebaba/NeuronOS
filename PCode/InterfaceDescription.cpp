@@ -3,8 +3,10 @@
 #include "PCode/InterfaceDescription.h"
 #include "CoreLibrary/ByteReader.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 namespace Neuron::PCode
@@ -264,6 +266,21 @@ struct ReadState
   return DescriptionFault::None;
 }
 
+// True when two operations have one name. The names are put in order and neighbors compared, so the work grows with
+// the count and its logarithm and never with its square: a description may hold 65,535 operations. Only whether two
+// are equal is asked, so the order equal names come out in does not reach the answer (AGENTS.md R21).
+[[nodiscard]] bool HasRepeatedOperationName(const InterfaceDescription& _description) noexcept
+{
+  // As many numbers as operations were read, which the size of the description bounds (AGENTS.md R16).
+  std::vector<std::uint32_t> order(_description.operations.size());
+  std::iota(order.begin(), order.end(), std::uint32_t{0});
+  const auto nameOf = [&_description](std::uint32_t _index) noexcept { return _description.operations[_index].name; };
+  std::ranges::sort(order, [&nameOf](std::uint32_t _left, std::uint32_t _right) noexcept
+                    { return std::ranges::lexicographical_compare(nameOf(_left), nameOf(_right)); });
+  return std::ranges::adjacent_find(order, [&nameOf](std::uint32_t _left, std::uint32_t _right) noexcept
+                                    { return std::ranges::equal(nameOf(_left), nameOf(_right)); }) != order.end();
+}
+
 } // namespace
 
 std::span<const ProtocolStep> InterfaceDescription::ProtocolOf(const OperationDescription& _operation) const noexcept
@@ -375,6 +392,10 @@ DescriptionFault ReadInterfaceDescription(std::span<const std::uint8_t> _bytes, 
   if (reader.RemainingBytes() != 0)
   {
     return DescriptionFault::TrailingBytes;
+  }
+  if (HasRepeatedOperationName(description))
+  {
+    return DescriptionFault::OperationNameRepeated;
   }
   _outDescription = std::move(description);
   return DescriptionFault::None;

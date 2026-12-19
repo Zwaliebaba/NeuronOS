@@ -111,6 +111,16 @@ enum class EnterStatus : std::uint32_t
   Faulted             // the function's frame did not fit in the frame slots, and the instance has stopped
 };
 
+/// What became of an answer handed to AnswerPending. Only Delivered changes anything.
+enum class AnswerStatus : std::uint32_t
+{
+  Delivered,
+  NoCallPending,   // the instance is not waiting for an answer
+  NotAnOutcome,    // a number that is not one of the fixed outcomes
+  UnknownNotBuilt, // an outcome that leaves the effect unknown, which this runtime does not carry yet
+  BadAnswer        // bytes that are not the operation's results, or bytes with an outcome that has no results
+};
+
 enum class RunStatus : std::uint32_t
 {
   NotInCall, // nothing was entered, so nothing ran
@@ -178,10 +188,13 @@ public:
   /// answered.
   [[nodiscard]] OutgoingCall PendingCall() const noexcept;
 
-  /// Answers the pending call: the results as bytes in the interface's encoding, and a detail. The outcome is
-  /// *done*, since a provided interface is fused, unless the answer is not the operation's results; a detail the
-  /// runtime keeps for itself becomes zero (ADR-009). False when no call is pending, and nothing has changed then.
-  [[nodiscard]] bool AnswerPending(std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept;
+  /// Answers the pending call with one of the fixed outcomes and a detail (ADR-009). The results, as bytes in the
+  /// interface's encoding, come with an outcome whose effect is *done* and with no other; the handle goes to the
+  /// state its protocol names for that effect. A detail the runtime keeps for itself becomes zero. An answer that
+  /// is refused changes nothing: the call is still pending, and the component never sees it. An outcome that
+  /// leaves the effect unknown is refused for now, because what a handle allows after one belongs to a splittable
+  /// link.
+  [[nodiscard]] AnswerStatus AnswerPending(PCode::Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept;
 
   /// The results of the operation that has returned, in the interface's encoding. Good until the next call is
   /// entered, and empty unless the outcome was *done*.
@@ -227,9 +240,17 @@ private:
 
   // Each returns true when the instance goes on running, and false when Run has a result to give.
   [[nodiscard]] bool BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept;
-  [[nodiscard]] bool FinishCall(std::uint64_t _returned, RunResult& _outResult) noexcept;
-  [[nodiscard]] bool DeliverAnswer(CallFault _farSideFault, std::uint32_t _detail, std::span<const std::uint8_t> _answer,
-                                   RunResult& _outResult) noexcept;
+  [[nodiscard]] bool FinishCall(const MemberRun& _run, RunResult& _outResult) noexcept;
+
+  // Makes the frame of a function a component is entered at, and counts its slots as a call counts them. False when
+  // the frame does not fit.
+  [[nodiscard]] bool EnterFunction(std::uint32_t _componentIndex, std::uint32_t _functionNumber,
+                                   std::span<const std::uint64_t> _arguments) noexcept;
+
+  // Hands the innermost call's answer to the component that made it. Everything is checked first: when the answer
+  // is not None, nothing has changed and the call is still the innermost.
+  [[nodiscard]] CallFault DeliverAnswer(PCode::Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept;
+  RunResult StopAtCaller(CallFault _fault) noexcept;
 
   std::vector<Member> m_members;
   std::vector<std::vector<Handle>> m_handles; // for each member, its handles; handle number n is at n - 1
