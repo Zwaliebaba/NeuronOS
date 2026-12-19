@@ -210,6 +210,10 @@ against the size of a component or against work for the compiler, their size win
   costs nothing here: that is what the deadline is for.
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
+- **The budget is looked at where steps are charged, and after an instruction that works on a
+  length** ([ADR-007](ADR/ADR-007-what-the-interpreter-decides.md)). A run may so count more than
+  its budget, by what lies before the next such place. The count itself is exact: an instruction
+  that stops the instance is counted, and adds no length.
 - **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to
   stop it. Straight-line code ends and every loop jumps, so no instance holds its process longer
   than the runtime lets it.
@@ -223,6 +227,10 @@ against the size of a component or against work for the compiler, their size win
 - **The format puts no limit on a component's memory, frame slots or call area.** Each device has
   ceilings of its own, and a component that declares more than a device allows is not started
   there: placement passes that device by ([Execution.md](Execution.md#placement)).
+- **Whoever starts an instance hands in its memory and states the ceiling for its frame slots**
+  ([ADR-006](ADR/ADR-006-an-instance-and-the-memory-it-is-handed.md)). The runtime sizes nothing
+  by a number a component declares before it has held that number against a ceiling
+  (AGENTS.md R16).
 - **A component may therefore run on some of your devices and not on others** *(follows)*. What a
   device's ceilings are is still deferred, with the other ceilings
   ([Execution.md](Execution.md#instances)).
@@ -252,8 +260,10 @@ against the size of a component or against work for the compiler, their size win
 
 ## The instructions
 
-**This list is a draft for the owner's review.** It follows from the decisions in
-[The P-code machine](#the-p-code-machine); nothing in it has been built or measured.
+**The interpreter in this tree runs this list as it is written here.** It follows from the
+decisions in [The P-code machine](#the-p-code-machine). What writing the interpreter settled
+beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), and is for the owner to
+confirm. Nothing in it has been measured.
 
 - **There are 122 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
@@ -409,7 +419,8 @@ Every instruction in this group charges the step counter.
 
 `n` is a number from 0 to 65,535 written in the instruction, not a slot. Numbers in memory are
 little-endian and need no alignment. Every access is checked, and stops the instance if any byte of
-it is outside the memory, or if it writes a byte that can't be written. A `copy`, `fill` or
+it is outside the memory, or if it writes a byte that can't be written; one that is outside the
+memory is that kind of fault, whatever else is true of it. A `copy`, `fill` or
 `compare` of no bytes touches nothing and never stops, whatever its addresses are, and such a
 `compare` gives 0.
 

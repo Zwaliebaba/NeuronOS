@@ -3,10 +3,13 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Component.cpp" />
+    <ClCompile Include="Instance.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Arithmetic.h" />
     <ClInclude Include="Component.h" />
+    <ClInclude Include="Instance.h" />
     <ClInclude Include="VerifyFault.h" />
   </ItemGroup>
 </Project>
