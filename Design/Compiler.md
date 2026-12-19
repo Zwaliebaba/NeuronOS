@@ -3,8 +3,9 @@
 **Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
 the same day, after the tools moved to `Tools/`. Stage 1 is built the same day, and
 [ADR-012](ADR/ADR-012-ncc-stage-one.md) records what was built, what it took from this draft, and
-what it chose where this draft was silent; nothing in it has been measured. Five
-points are the owner's decisions of that day and are marked *(owner)*. Everything else is
+what it chose where this draft was silent; nothing in it has been measured. The owner's
+decisions are marked *(owner)*: five of that day, and later the reference compiler, the split of
+stage 2 and the shape of the allocator. Everything else is
 proposed here, and the points that needed the owner are gathered in
 [Open, for the owner](#open-for-the-owner); the owner confirmed their proposals the same day. It builds on [Components.md](Components.md), which says
 what the compiler accepts and what it writes, and on
@@ -544,7 +545,8 @@ stage. A later stage adds language and adds no phase.
 | Stage | What it adds | What then runs |
 |---|---|---|
 | 1 | Every phase above. The preprocessor in full. Integers, `bool`, pointers, arrays, structs, enums, `typedef`, functions and function pointers. Every statement. Static objects with constant initializers, and string literals. What the drafted headers use of C23: attributes, an enum that states its type, `constexpr` objects, `nullptr`, `static_assert`. Importing and exporting interfaces, and `main`. Of the library: starting a program, writing text to the console, the block routines, `exit` and `abort` | A program with `main` that computes with integers and prints |
-| 2 | `float` and `double`. Functions with a varying number of arguments. Unions and bit-fields. Initializers that name what they set, and compound literals. `alignas` and `alignof`. Of the library: `printf` and its kind, the allocator, strings and character classes | Ordinary command-line C |
+| 2a | Functions with a varying number of arguments. Unions and bit-fields. Initializers that name what they set, and compound literals. `alignas` and `alignof`. Of the library: `printf` and its kind for integers and strings, the allocator, strings and character classes | Command-line C that computes with integers |
+| 2b | `float` and `double`, and `printf` for them | Ordinary command-line C |
 | 3 | The rest of C23: `_Generic`, `typeof`, `auto`, `_BitInt` up to 64 bits, `#embed`, wide and UTF-8 characters and strings, variably modified types. The check of a call against its protocol. Of the library: `<stdbit.h>`, `<stdckdint.h>`, and the mathematics Components.md defers | What is left |
 
 - **Stage 1 is the smallest that prints, and it is not small.** Printing goes through
@@ -552,6 +554,13 @@ stage. A later stage adds language and adds no phase.
   reached through `calli`. So structs, the whole preprocessor and interfaces can't wait.
 - **`printf` is in stage 2** because it takes a varying number of arguments. Stage 1's programs
   print with routines that take a string or a number.
+- **Stage 2 is split, and floating point comes last** *(owner)*. Floating point is where an
+  expectation its author only believes is most likely to be wrong, so 2b comes after the
+  reference compiler is in place, and every program it adds is a compiler test.
+- **The allocator is written in C, in `Apps/Libc`** *(owner)*: `malloc`, `free`, `realloc` and
+  `calloc` over a free list in the component's heap, whose size is fixed when it is built.
+  `malloc` gives a null pointer when the heap can't hold what is asked for. P-code is not
+  changed, and the runtime only bounds the region. Its ADR comes with stage 2a, under R16.
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
@@ -580,11 +589,13 @@ stage. A later stage adds language and adds no phase.
   ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)). It provides the console
   itself, through the door the runtime has for that
   ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
-- **What a program should print is written in the test, for now.** That is the author's own
-  belief, which is weaker than a reference compiler. Components.md wants every program built a
-  second time by one, and which one is still open ([Components.md](Components.md#deferred)).
-  These tests are what there is until then, and they are written so that the same programs can
-  be handed to a reference when there is one.
+- **A program that stays inside what C defines is built by a reference compiler as well** *(owner)*:
+  clang on Linux, pinned with the format check
+  ([ADR-015](ADR/ADR-015-the-reference-compiler.md)). Each such program is a file in
+  `Apps/CompilerTests/` whose leading comment says what it prints and the status it ends with;
+  the suite holds ncc to those lines, and a Linux job holds clang to them under its sanitizers.
+  What only ncc can be asked — a fault, a refusal, what a component holds — stays in the suite
+  with the expectation written in the test, which is the author's own belief and the weaker kind.
 - **Generated code is tested by running it, not by reading it.** A test that compared the
   instructions would fail on every change to the generator that changed nothing.
 - **The verifier accepts every component the compiler writes.** Every test checks it, and it is
@@ -624,8 +635,8 @@ The owner confirmed each proposal below on 2026-12-19, with what was chosen whil
    written before NeuronCore's own code moved to C++. The core is C++23 with the standard
    library, and the compiler in this tree compiles C. Either the sentence goes, or the compiler
    is to be written in the C it accepts, which would be a different project.
-7. **The reference compiler.** Still open, and the tests above are the weaker kind until it is
-   decided.
+7. **The reference compiler.** Decided *(owner)*: clang on Linux, in CI
+   ([ADR-015](ADR/ADR-015-the-reference-compiler.md)).
 8. **One interface, imported and exported by one component.** The runtime allows it. In C the
    operation is one function name, which can't be both defined here and called through a handle.
    Proposed: not offered until something needs it.

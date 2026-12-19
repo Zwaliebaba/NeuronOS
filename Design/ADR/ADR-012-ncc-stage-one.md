@@ -138,7 +138,9 @@ Taken from the draft (Compiler.md, [Open](../Compiler.md#open-for-the-owner)):
    - `__nc_import`;
    - `memcpy`, `memmove`, `memset` and `memcmp`, as built-ins.
 6. The core is C++23 and is not meant to be compiled to P-code.
-7. The reference compiler is still open, so what a test expects is the test author's belief.
+7. The reference compiler is still open, so what a test expects is the test author's belief. Since decided:
+   clang on Linux ([ADR-015](ADR-015-the-reference-compiler.md)), and the stage-1 programs it can answer for are
+   files in `Apps/CompilerTests/` that it builds as well.
 8. One interface can't be both imported and exported by one component.
 
 Chosen while building:

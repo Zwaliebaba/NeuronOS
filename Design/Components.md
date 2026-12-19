@@ -164,8 +164,9 @@ against the size of a component or against work for the compiler, their size win
 - **What it buys, beside no 4 GiB limit**, is that an app's types are laid out as a C compiler
   lays them out for a 64-bit Linux machine *(follows)*. That was to let the comparison with a
   reference compiler ([The compiler](#the-compiler)) cover programs whose output depends on
-  layout. On Windows every C compiler makes `long` 32 bits, so while Windows is the only platform a
-  test that depends on its width has nothing to be compared with ([Deferred](#deferred)).
+  layout. On Windows every C compiler makes `long` 32 bits, so the reference is clang on Linux,
+  which lays types out as P-code does
+  ([ADR-015](ADR/ADR-015-the-reference-compiler.md)).
 
 - **Three instructions work on a block of memory: copy, fill and compare.** Each takes addresses
   and a length and checks its ranges once. C copies structs constantly, and a loop of single
@@ -612,10 +613,10 @@ This is what the compiler writes and what the runtime is given: one file for one
   instructions — and the two must print the same. That checks the compiler and the interpreter
   together, and is the nearest thing to an outside reference that P-code has. It only works for
   programs whose behavior C defines, which the tests must therefore be.
-- **Which compiler is the reference is open again** ([Deferred](#deferred)). It was clang on Linux,
-  whose types have the sizes P-code gives an app. On Windows the candidates are MSVC compiling
-  the program as C, and the clang that Visual Studio can install. Both make `long` 32 bits, and
-  MSVC's C does not yet cover all of C23.
+- **The reference is clang on Linux** *(owner)*, whose types have the sizes P-code gives an app.
+  It runs in a CI job of its own, pinned with the format check
+  ([ADR-015](ADR/ADR-015-the-reference-compiler.md)). The candidates on Windows, MSVC compiling
+  the program as C and the clang that Visual Studio can install, both make `long` 32 bits.
 - **P-code has a text form, and an assembler turns it into a component file.** A line is an
   instruction, by its name in [The instructions](#the-instructions), and there are directives
   for functions, data and interfaces. The same tool prints a component back as text. A file in
@@ -1377,8 +1378,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
-- **The reference compiler for the compiler's tests**, now that NeuronCore is built on Windows
-  only: which one, and what is done about tests whose output depends on the width of `long`.
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
 - **Debugging** an app.
 - **Upgrades**: a new version of one component of an app while the others stay.

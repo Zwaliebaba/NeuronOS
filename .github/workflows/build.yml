@@ -54,6 +54,10 @@ name: Build
 #                   the published SHA-256. Only clang-format is unpacked, and the result is cached.
 #
 # They are the same LLVM release today. Keep them so.
+#
+# THE REFERENCE COMPILER IS PINNED WITH THEM (ADR-015): the clang of LLVM_VERSION, from the same
+# release and the same SHA-256, on the Reference job. Bumping LLVM_VERSION moves the format check
+# and the reference together, so fix what both say in the same change.
 
 on:
   push:
@@ -295,3 +299,52 @@ jobs:
 
       - name: Check formatting
         run: python Build/CheckFormat.py
+
+  reference:
+    name: Reference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    # The compiler tests on the reference compiler (ADR-015): every program in Apps/CompilerTests,
+    # built by clang for this machine at -O0 and -O2 under AddressSanitizer and
+    # UndefinedBehaviorSanitizer, and held to the output and status its file expects. The Windows
+    # jobs hold ncc to the same lines. clang comes from the same pinned LLVM release as clang-format,
+    # verified the same way, with its own headers and sanitizer runtime, and the platform's C library.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore the pinned clang
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/llvm
+          key: clang-reference-${{ env.LLVM_VERSION }}-linux-x64-${{ env.LLVM_SHA256 }}
+
+      # The same ~2 GB tarball as the format check's. Only clang, its own headers and its runtime
+      # for x86-64 Linux are unpacked, and the result is cached.
+      - name: Fetch the pinned clang
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          name="LLVM-${LLVM_VERSION}-Linux-X64"
+          curl -fsSL --retry 3 -o llvm.tar.xz \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${name}.tar.xz"
+          echo "${LLVM_SHA256}  llvm.tar.xz" | sha256sum --check --strict
+          mkdir -p ~/llvm
+          tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 --wildcards \
+            "${name}/bin/clang" "${name}/bin/clang-[0-9]*" \
+            "${name}/lib/clang/*/include" "${name}/lib/clang/*/lib/x86_64-unknown-linux-gnu"
+          rm llvm.tar.xz
+
+      - name: Record the toolchain
+        run: |
+          echo "runner image : ${ImageOS:-unknown} / ${ImageVersion:-unknown}"
+          ~/llvm/bin/clang --version
+          ldd --version | head -n 1
+          python --version
+
+      - name: Run the compiler tests on the reference
+        run: python Build/RunReferenceTests.py --clang ~/llvm/bin/clang

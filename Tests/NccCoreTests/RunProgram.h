@@ -59,8 +59,8 @@ inline std::filesystem::path RepositoryRoot()
   return std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
 }
 
-/// The app's library and the NeuronCore headers, as files of a source set: every file under Apps/, named from the
-/// root of the checkout with `/`. The library's `.c` files are compiled.
+/// The app's library and the NeuronCore headers, as files of a source set: every file under Apps/ but the compiler
+/// tests' programs, named from the root of the checkout with `/`. The library's `.c` files are compiled.
 struct LibrarySources
 {
   std::vector<std::string> names;
@@ -73,7 +73,9 @@ struct LibrarySources
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "Apps"))
     {
-      if (entry.is_regular_file())
+      // A compiler test is a program of its own, with a main of its own (ADR-015); its headers are offered.
+      const bool isCompilerTest = entry.path().parent_path().filename() == "CompilerTests" && entry.path().extension() == ".c";
+      if (entry.is_regular_file() && !isCompilerTest)
       {
         files.push_back(entry.path());
       }
