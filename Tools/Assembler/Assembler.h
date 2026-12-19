@@ -2,7 +2,7 @@
 //
 // The assembler's core: the text form of P-code to the bytes of a component file (Design/Components.md, "The text
 // form"). It touches no platform: a text comes in as a buffer and a component goes out as one, and reading and
-// writing files is PasmTool's (AGENTS.md R13).
+// writing files is Pasm's (AGENTS.md R13).
 //
 // The assembler writes what it is told. It works out everything that can be counted, and it checks nothing the
 // verifier checks: a text that asks for a component the verifier will refuse is assembled as written, because the
