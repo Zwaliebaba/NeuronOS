@@ -5,8 +5,8 @@ the same day, after the tools moved to `Tools/`. Stage 1 is built the same day, 
 [ADR-012](ADR/ADR-012-ncc-stage-one.md) records what was built, what it took from this draft, and
 what it chose where this draft was silent; nothing in it has been measured. Five
 points are the owner's decisions of that day and are marked *(owner)*. Everything else is
-proposed here, and the points that need the owner are gathered in
-[Open, for the owner](#open-for-the-owner). It builds on [Components.md](Components.md), which says
+proposed here, and the points that needed the owner are gathered in
+[Open, for the owner](#open-for-the-owner); the owner confirmed their proposals the same day. It builds on [Components.md](Components.md), which says
 what the compiler accepts and what it writes, and on
 [ADR-004](ADR/ADR-004-what-the-verifier-refuses.md),
 [ADR-009](ADR/ADR-009-calls-across-an-interface.md),
@@ -599,6 +599,9 @@ stage. A later stage adds language and adds no phase.
   compares.
 
 ## Open, for the owner
+
+The owner confirmed each proposal below on 2026-12-19, with what was chosen while building stage 1
+([ADR-012](ADR/ADR-012-ncc-stage-one.md#confirmed-by-the-owner)). They stay here as the reasons.
 
 1. **An operation's name in the description.** Proposed: the function's whole name. The text
    form's example in Components.md writes `.operation Add` for a function `AdderAdd`, which reads
