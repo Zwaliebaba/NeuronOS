@@ -551,16 +551,23 @@ This is what the compiler writes and what the runtime is given: one file for one
   instructions — and the two must print the same. That checks the compiler and the interpreter
   together, and is the nearest thing to an outside reference that P-code has. It only works for
   programs whose behavior C defines, which the tests must therefore be.
+- **P-code has a text form, and an assembler turns it into a component file.** A line is an
+  instruction, by its name in [The instructions](#the-instructions), and there are directives
+  for functions, data and interfaces. The same tool prints a component back as text. It is a
+  development tool under `Tools/` and never ships (AGENTS.md R14).
+- **What the text form is for** *(follows)*: tests of the interpreter and the verifier that can be
+  read, a runtime that can be built and run before the compiler exists, and a way to look at
+  what the compiler wrote. It is a second writer of the component format, so the two check each
+  other.
 - **It is the largest single piece of work in the project.** That is known and accepted, and it
   stands in front of the prototype's first stage: the demonstrator's component is C, built by this
   compiler.
 - **The interpreter and the verifier are tested on their own, below the compiler.** Every
-  instruction has known-answer tests, including each case in which it stops the instance, and
-  every rule of the verifier has a component that it refuses. They are written out as encoded
-  instructions in the unit tests, built there by helper functions in C. P-code has no text form
-  and there is no assembler. No program whose behavior C defines reaches an oversized shift
-  or a division by zero, so the comparison with clang never tests what the runtime's promise of
-  one defined result rests on (AGENTS.md R27).
+  instruction has known-answer tests, including each case in which it stops the instance, and every
+  rule of the verifier has a component that it refuses. They are written in P-code's text form and
+  assembled when the tests are built. No program whose behavior C defines reaches an oversized shift
+  or a division by zero, so the comparison with clang never tests what the runtime's promise of one
+  defined result rests on (AGENTS.md R27).
 
 ## Interfaces
 
@@ -730,7 +737,7 @@ little-endian, and nothing in a description or in a call's values is padded.
 | 5, 6, 7, 8 | Signed integer of 8, 16, 32, 64 bits | 1, 2, 4, 8 | the same |
 | 9 | `bool` | 1 | 1; any byte but 0 or 1 makes the call *rejected* |
 | 10, 11 | `float`, `double` | 4, 8 | the same bits |
-| 12 | Handle | 4 | none: it goes in the list of handles |
+| 12 | Handle | 8: a pointer whose value is the handle's number | none: it goes in the list of handles |
 
 - **A struct is its runs.** The description holds where each run lies and not how the struct was
   nested, so the decoder walks one flat list. The runs lie in rising order, none overlaps another
@@ -764,7 +771,8 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 
 - **`a` receives the outcome and its detail.** The low half is the outcome as a number, 1 to 14 in
   the order of the table in [Failure.md](Failure.md#outcomes). The upper half is the detail: a
-  32-bit number, zero when there is none. Across a fused link the slot is always 1.
+  32-bit number, zero when there is none. Across a fused link the outcome is *done*, or *rejected*
+  when the runtime refused the call.
 - **A detail is a number and nothing more.** Each interface defines its own as an enum, and
   NeuronCore keeps a range for the ones it gives itself, such as a call out of order, a number
   that names no handle, a result too large and a fault on the other side. No memory is written for
@@ -780,6 +788,142 @@ Handles are left out of the bytes and listed beside them, in the order they are 
   *rejected*.
 - **What arrives in the call area is gone when the call returns** *(follows)*. A component copies
   what it means to keep. The largest call it can take is fixed when it is built.
+
+## Writing an interface
+
+**This section is a draft for the owner's review.** The example below compiles with the pinned clang
+under the settings of AGENTS.md §3, with every macro expanding to nothing, and passes the
+repository's clang-format. No compiler of ours has read it, because there is none yet.
+
+**The macros**, all from one NeuronCore header. For NeuronCore's compiler each expands to an
+attribute; for any other compiler, to nothing.
+
+| Macro | Written | What it says |
+|---|---|---|
+| `NC_INTERFACE(kind)` | after `struct`, where the interface's type is declared | This type is an interface. `kind` is `NC_FUSED` or `NC_SPLITTABLE` |
+| `NC_STATES(type)` | beside `NC_INTERFACE` | The handle has a protocol, and its states are the enumerators of this enum. The first is the state a handle starts in. Left out, there is one state |
+| `NC_READ` | after a function's parameters | The operation is free of side effects |
+| `NC_WRITE` | after a function's parameters | The operation is a write |
+| `NC_PROTOCOL(from, done, none)` | after `NC_READ` or `NC_WRITE`, once for each state the call is allowed in | Allowed in state `from`; the state after it when its effect is *done*, and when it is *none*. Left out, the call is allowed in every state and changes none |
+| `NC_COUNT(count)` | after a `const` pointer parameter | The pointer is a counted array, and `count` is the parameter that holds how many |
+| `NC_ROOM(room, outCount)` | after a pointer parameter that is not `const` | The pointer is a counted-array result: `room` is the parameter that says how many fit, and `outCount` the one that points to where the count is written |
+| `NC_LEND` | after a parameter that is a handle | The handle is lent for the call |
+| `NC_GIVE` | after a parameter that is a handle | The handle is given for good |
+
+**The types and constants**
+
+| Name | What it is |
+|---|---|
+| `NcOutcome` | An enum of 32 bits: the fixed outcomes, `NcOutcomeDone` = 1 to `NcOutcomeNeedsChecking` = 14, in the order of [Failure.md](Failure.md#outcomes) |
+| `NcResult` | A struct of an `NcOutcome` and a 32-bit `detail`: 8 bytes, the outcome in the low half. What every operation returns. The type is `[[nodiscard]]`, so clang, and our compiler, refuse a call whose result is dropped |
+| `NcDetail` | An enum of 32 bits: the details NeuronCore gives itself, below |
+| `NC_DETAIL_FIRST` | 256: where an interface's own details begin |
+| `NC_STATE_CLOSED` | 255: as a next state, the handle is closed |
+
+**How a function's parameters are read**
+
+- **The first parameter is a pointer to the interface's type.** That is the handle the call is made
+  on. The type is never defined, so the pointer can't be followed, and its value is the handle's
+  number. A null pointer is handle 0, which is never a handle.
+- **On a splittable interface the second parameter is `uint64_t _waitNanoseconds`** (AGENTS.md R20).
+  A fused interface has none.
+- **A number passed by value is a parameter. A `const` pointer is a parameter passed by address**:
+  a block of fixed size, or with `NC_COUNT` a counted array.
+- **A pointer that is not `const` is a result**, written only when the effect is *done*: one number,
+  a block, or with `NC_ROOM` a counted array.
+- **A pointer to an interface's type is a handle**, and says whether it is lent or given. A pointer
+  to such a pointer is a handle that comes back.
+- **A count is 32 bits, and is not a parameter of its own.** It crosses as part of its array.
+- **Every operation returns `NcResult`.**
+
+**The details NeuronCore gives itself**
+
+| No. | Name | Outcome it comes with | What happened |
+|---|---|---|---|
+| 0 | `NcDetailNone` | any | There is no detail |
+| 1 | `NcDetailNoSuchHandle` | rejected | The number names no handle of this instance |
+| 2 | `NcDetailWrongInterface` | rejected | The handle is of another interface than the call |
+| 3 | `NcDetailClosed` | rejected | The handle has been closed |
+| 4 | `NcDetailOutOfOrder` | rejected | The handle's state does not allow the call |
+| 5 | `NcDetailUnresolved` | rejected | The handle has a write whose outcome is unknown, and the call does not resolve it |
+| 6 | `NcDetailNothingToRetry` | rejected | `retryi` on a handle with no such write |
+| 7 | `NcDetailRetryDiffers` | rejected | `retryi` with a call that differs from the one it repeats |
+| 8 | `NcDetailBadValue` | rejected | A `bool` that is neither 0 nor 1 |
+| 9 | `NcDetailTooLarge` | rejected | The call's values do not fit the other side's call area |
+| 10 | `NcDetailResultTooLarge` | rejected | The other side returned more than the room it was given |
+| 11 | `NcDetailCapabilityInvalid` | rejected | The capability is not valid |
+| 12 | `NcDetailCapabilityExpired` | rejected | The capability has expired |
+| 13 | `NcDetailCapabilityRevoked` | rejected | The capability was revoked |
+| 14 | `NcDetailFaulted` | not committed, needs checking | The other side faulted while serving the call |
+
+Numbers 15 to 255 are kept for NeuronCore.
+
+**An example**
+
+```c
+// Journal.h — an illustration of the spelling, not an interface NeuronCore offers.
+#pragma once
+
+#include <stdint.h>
+
+#include "Nc/Nc.h"
+
+constexpr uint32_t JOURNAL_ENTRY_MAX_BYTES = 4096;
+
+// The protocol's states. The first is the one a handle starts in.
+typedef enum JournalState : uint8_t
+{
+  JournalStateShut,
+  JournalStateOpen
+} JournalState;
+
+// The interface's own details begin where NeuronCore's end.
+typedef enum JournalDetail : uint32_t
+{
+  JournalDetailFull = NC_DETAIL_FIRST,
+  JournalDetailNoSuchEntry
+} JournalDetail;
+
+/// A flat struct: it crosses the interface as its three numbers, without its layout.
+typedef struct JournalStamp
+{
+  uint64_t entryNumber;
+  uint32_t sizeBytes;
+  uint32_t writerNumber;
+} JournalStamp;
+
+/// The interface. A handle is a pointer to this type, which is never defined.
+struct NC_INTERFACE(NC_SPLITTABLE) NC_STATES(JournalState) Journal;
+typedef struct Journal Journal;
+
+// Allowed when shut. Done: open. None: still shut.
+NcResult JournalOpen(Journal* _journal, uint64_t _waitNanoseconds) NC_WRITE
+  NC_PROTOCOL(JournalStateShut, JournalStateOpen, JournalStateShut);
+
+// A parameter that is a counted array: a const pointer and its count.
+// A result of fixed size: a pointer that is not const.
+NcResult JournalAppend(Journal* _journal, uint64_t _waitNanoseconds, const uint8_t* _bytes NC_COUNT(_byteCount), uint32_t _byteCount,
+                       JournalStamp* _outStamp) NC_WRITE NC_PROTOCOL(JournalStateOpen, JournalStateOpen, JournalStateOpen);
+
+// A result that is a counted array: where to put it, the room there is, and where to write its count.
+NcResult JournalRead(Journal* _journal, uint64_t _waitNanoseconds, uint64_t _entryNumber,
+                     uint8_t* _outBytes NC_ROOM(_roomBytes, _outByteCount), uint32_t _roomBytes, uint32_t* _outByteCount) NC_READ
+  NC_PROTOCOL(JournalStateOpen, JournalStateOpen, JournalStateOpen);
+
+// A handle as a parameter, lent for the call.
+NcResult JournalCopyTo(Journal* _journal, uint64_t _waitNanoseconds, Journal* _target NC_LEND) NC_WRITE
+  NC_PROTOCOL(JournalStateOpen, JournalStateOpen, JournalStateOpen);
+
+// Done: the handle is closed. None: still open.
+NcResult JournalClose(Journal* _journal, uint64_t _waitNanoseconds) NC_WRITE
+  NC_PROTOCOL(JournalStateOpen, NC_STATE_CLOSED, JournalStateOpen);
+```
+
+- **An address the app passes that lies outside its memory is a fault, not a detail** *(follows)*:
+  it is an access outside the memory like any other.
+- **The markers come after the parameters and not before the function.** Both places are legal C23.
+  This one is the one the repository's formatter lays out readably without being told about the
+  macros.
 
 ## Handles and protocol state
 
@@ -861,8 +1005,7 @@ the calls in between.
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
-- **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it. And
-  which detail numbers NeuronCore keeps for itself.
+- **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
 - **Looking an outcome up** when a retry is no longer allowed.
 - **The largest message**, in bytes and in handles.
 - **The app's manifest**: its format, how it lists links, and its signature
@@ -871,7 +1014,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the routines an app's library provides, such as rounding to a
   whole number.
-- **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
+- **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
+  knows beyond a header.
+- **The text form of P-code**: its syntax and its directives.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
