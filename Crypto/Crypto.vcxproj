@@ -78,11 +78,13 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="CryptoSmoke.cpp" />
+    <ClCompile Include="Blake2b.cpp" />
+    <ClCompile Include="ConstantTime.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="CryptoSmoke.h" />
+    <ClInclude Include="Blake2b.h" />
+    <ClInclude Include="ConstantTime.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Library\Library.vcxproj">

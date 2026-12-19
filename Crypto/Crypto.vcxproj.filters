@@ -2,10 +2,12 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="CryptoSmoke.cpp" />
+    <ClCompile Include="Blake2b.cpp" />
+    <ClCompile Include="ConstantTime.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="CryptoSmoke.h" />
+    <ClInclude Include="Blake2b.h" />
+    <ClInclude Include="ConstantTime.h" />
   </ItemGroup>
 </Project>
