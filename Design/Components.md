@@ -134,9 +134,15 @@ against the size of a component or against work for the compiler, their size win
 - **A generous size costs little** *(follows)*: the platform backs only the pages an instance has
   touched. An app that needs more than it declared gets a refusal from its own allocator, which is
   part of the app, and what it does then is its own business.
+- **An instance's memory begins at address 65,536, not at zero.** Every address below that stops
+  the instance, like one past the end. A null pointer in C is address zero, so the commonest bug
+  in C stops at once and does not turn up later as corrupted data.
+- **A function pointer of zero names no function** *(follows)*. Functions are numbered from one,
+  and a call through zero stops the instance like any other number outside the table.
 - **An access is allowed when it lies wholly inside the memory**, and the check is made so that it
-  can't overflow *(follows)*: the access is no wider than the memory, and its address is no more
-  than the memory's size less the width.
+  can't overflow *(follows)*: the access is no wider than the memory, and its address less 65,536
+  is no more than the memory's size less the width. An address below the start wraps to a huge
+  number in that subtraction and fails the same comparison.
 - **What this costs is paid in a later translation to the machine's own instructions**
   *(follows)*. With 32-bit addresses a translator can reserve the whole range and let the
   processor's page protection do the checking. With 64-bit addresses every access keeps an explicit
@@ -206,6 +212,71 @@ against the size of a component or against work for the compiler, their size win
 - **All of your devices change version together, or some can't run what the others can**
   *(follows)*. Between the first device that changes and the last, a component runs only on the
   devices whose runtime matches it. How a change is rolled out is deferred.
+
+## The component file
+
+This is what the compiler writes and what the runtime is given: one file for one component.
+
+- **A component is one file, and its hash is the hash of the file.** Nothing in it is optional and
+  nothing is left to choose, so one component has one spelling.
+- **Everything in it is little-endian, and every section starts at a multiple of 8 bytes.** After
+  verification the interpreter runs the code from these bytes as they are. There is no decoded
+  copy, and so no decoder to get wrong.
+- **It has a fixed header and six sections, always all six and always in this order:**
+
+  | Part | What it holds |
+  |---|---|
+  | **Header** | See below. |
+  | **Interface** | What the component imports and exports, in the interface's canonical encoding ([Interfaces](#interfaces)). |
+  | **Exports** | For each operation the component exports, in the interface's order, the number of the function that carries it out: 4 bytes each. |
+  | **Functions** | One record of 16 bytes for each function: its first instruction (4 bytes), how many instructions it has (4), how many slots its frame has (4), how many parameters it takes (2), and whether it returns a value (2). |
+  | **Code** | Every function's instructions, one 64-bit word each. |
+  | **Constants** | The constants too wide for an instruction, 64 bits each, for the whole component. |
+  | **Memory image** | The bytes the instance's memory starts with, placed at its first address. The rest of the memory is zero. |
+
+- **The header says how big each section is, and not where it is:**
+
+  | Field | Bytes | What it is |
+  |---|---|---|
+  | Mark | 8 | The bytes `NCPCODE` and a zero byte |
+  | P-code version | 4 | The one version this component was built for |
+  | Zero | 4 | Must be zero |
+  | Memory size | 8 | The instance's memory, in bytes |
+  | Frame slots | 8 | How many slots the instance's frames may take in all |
+  | Interface size | 8 | In bytes |
+  | Export count | 4 | |
+  | Function count | 4 | At most 65,535 |
+  | Instruction count | 8 | |
+  | Constant count | 8 | |
+  | Memory image size | 8 | In bytes, and no more than the memory size |
+
+- **A section begins where the one before it ends** *(follows)*, rounded up to 8 bytes, and the file
+  ends where the last one does. So sections can't overlap, can't leave a gap and can't run past
+  the end of the file, and the verifier has one sum to check and not a table of positions.
+- **Bytes that only fill up to a multiple of 8 are zero**, and the verifier checks that.
+- **The functions' instructions lie one after another** *(follows)*, in the order of the function
+  records, and together they are the whole code section. No instruction belongs to no function.
+- **There is no signature in the file** *(follows)*. A manifest names the component by its hash and
+  is what is signed ([Execution.md](Execution.md#components)).
+- **Nothing runs before the first call** *(follows)*. C has no code that runs at start: what a
+  variable begins as is in the memory image. An instance is its memory, its handles, and the
+  functions the runtime calls for the operations it exports.
+
+**What is not in the file**
+
+- **Names and source lines are a separate object**, which the compiler writes beside the
+  component and which names it by its hash. The component holds only what runs. A build with
+  that object and one without are the same component, with the same hash and the same signature,
+  and no device has to carry the source's details in order to run it.
+- **A stop is reported as a function's number and an instruction's index** *(follows)*, which that
+  object turns back into a name and a line.
+- **Links are in the app's manifest.** A component states only what it imports and exports. The
+  manifest of an app lists its components by hash, and each link between them with its kind. One
+  component can then be replaced, or placed on another machine, without touching the bytes of
+  the others.
+- **Starting an app checks every link** *(follows)*: that the import and the export it joins are
+  the same interface, by the hash of its canonical encoding, and that the kind in the manifest is
+  the kind that interface declares.
 
 ## The compiler
 
@@ -341,12 +412,14 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   those that need more than three, such as a call through a pointer and a compare of two blocks.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
-- **The component format**: how P-code, the interface and the links are laid out, and how the
-  manifest signs them ([Execution.md](Execution.md#deferred)).
+- **The interface's canonical encoding**, which the component file carries, and how an instruction
+  names an import and one of its operations.
+- **The app's manifest**: its format, how it lists links, and its signature
+  ([Execution.md](Execution.md#deferred)).
+- **The object that holds names and source lines**: its format.
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the one bit pattern itself, and the routines such as square root.
-- **An instance's memory**: the unit its size is declared in, the largest size allowed, and how the
-  component says what it starts with.
+- **The largest memory and the most frame slots** a component may declare.
 - **What the runtime's own work costs in steps**, for a call across an interface.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
