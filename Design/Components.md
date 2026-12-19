@@ -223,7 +223,7 @@ against the size of a component or against work for the compiler, their size win
 **This list is a draft for the owner's review.** It follows from the decisions in
 [The P-code machine](#the-p-code-machine); nothing in it has been built or measured.
 
-- **There are 121 instructions, numbered from 1 in the order below.** Number 0 is never an
+- **There are 122 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
 - **`a`, `b` and `c` are slots**, the three 16-bit fields of the word in that order. **`k` is the
   32-bit constant** of the other form, which has room for one slot beside it. An instruction that
@@ -233,8 +233,8 @@ against the size of a component or against work for the compiler, their size win
 - **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end
   of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
-- **Three instructions find a further value in the slot after one they name**: `callp` and `calli`
-  their arguments, and `compare` its second address. That is how an instruction that needs four
+- **Four instructions find a further value in the slot after one they name**: `callp`, `calli` and
+  `retryi` their arguments, and `compare` its second address. That is how an instruction that needs four
   things fits in three fields without a second word.
 - **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
   by zero or an access outside the memory, so nobody has to read a number to know which of the two
@@ -350,10 +350,11 @@ Every instruction in this group charges the step counter.
 | 73 | `callp` | `a` `b` `c` | Call the function whose number is in slot `a`, with `b` parameters copied from the slots after `a`, and put its result in `c`. Stops unless that function exists, takes `b` parameters and returns a value |
 | 74 | `callpv` | `a` `b` | The same for a function that returns nothing. Stops unless that function exists, takes `b` parameters and returns nothing |
 | 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them. The arguments are in the slots after `a`, and the outcome is put in `a` |
-| 76 | `ret` | `a` | Return `a` to the caller |
-| 77 | `retv` | — | Return nothing |
-| 78 | `stop` | `k` | Stop the instance as a fault, reporting `k` |
-| 79 | `end` | `k` | End the instance in good order, reporting `k`, as C's `exit` does |
+| 76 | `retryi` | `a` `k` | Make the same call again, under the intent of the write on that handle whose outcome is still unknown. The slots are as for `calli`. *Rejected* if there is no such write or the call differs from it |
+| 77 | `ret` | `a` | Return `a` to the caller |
+| 78 | `retv` | — | Return nothing |
+| 79 | `stop` | `k` | Stop the instance as a fault, reporting `k` |
+| 80 | `end` | `k` | End the instance in good order, reporting `k`, as C's `exit` does |
 
 **Memory**
 
@@ -364,20 +365,20 @@ whatever its addresses are, and such a `compare` gives 0.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 80 | `ld8u` | `a` `b` `n` | `a` = the 8 bits, the rest zero, at address `b` + `n` |
-| 81 | `ld8s` | `a` `b` `n` | `a` = the 8 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 82 | `ld16u` | `a` `b` `n` | `a` = the 16 bits, the rest zero, at address `b` + `n` |
-| 83 | `ld16s` | `a` `b` `n` | `a` = the 16 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 84 | `ld32u` | `a` `b` `n` | `a` = the 32 bits, the rest zero, at address `b` + `n` |
-| 85 | `ld32s` | `a` `b` `n` | `a` = the 32 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 86 | `ld64` | `a` `b` `n` | `a` = the 64 bits, at address `b` + `n` |
-| 87 | `st8` | `a` `b` `n` | Write the low 8 bits of `a` at address `b` + `n` |
-| 88 | `st16` | `a` `b` `n` | Write the low 16 bits of `a` at address `b` + `n` |
-| 89 | `st32` | `a` `b` `n` | Write the low 32 bits of `a` at address `b` + `n` |
-| 90 | `st64` | `a` `b` `n` | Write `a` at address `b` + `n` |
-| 91 | `copy` | `a` `b` `c` | Copy `c` bytes from address `b` to address `a`. The two may overlap |
-| 92 | `fill` | `a` `b` `c` | Write the low 8 bits of `b` into `c` bytes starting at address `a` |
-| 93 | `compare` | `a` `b` `c` | Compare `c` bytes at the address in `b` with `c` bytes at the address in the slot after `b`, as unsigned bytes. `a` = 0 if they are equal; otherwise 1 if the first differing byte is larger in the first block, and the 32-bit number −1 if it is smaller |
+| 81 | `ld8u` | `a` `b` `n` | `a` = the 8 bits, the rest zero, at address `b` + `n` |
+| 82 | `ld8s` | `a` `b` `n` | `a` = the 8 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 83 | `ld16u` | `a` `b` `n` | `a` = the 16 bits, the rest zero, at address `b` + `n` |
+| 84 | `ld16s` | `a` `b` `n` | `a` = the 16 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 85 | `ld32u` | `a` `b` `n` | `a` = the 32 bits, the rest zero, at address `b` + `n` |
+| 86 | `ld32s` | `a` `b` `n` | `a` = the 32 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 87 | `ld64` | `a` `b` `n` | `a` = the 64 bits, at address `b` + `n` |
+| 88 | `st8` | `a` `b` `n` | Write the low 8 bits of `a` at address `b` + `n` |
+| 89 | `st16` | `a` `b` `n` | Write the low 16 bits of `a` at address `b` + `n` |
+| 90 | `st32` | `a` `b` `n` | Write the low 32 bits of `a` at address `b` + `n` |
+| 91 | `st64` | `a` `b` `n` | Write `a` at address `b` + `n` |
+| 92 | `copy` | `a` `b` `c` | Copy `c` bytes from address `b` to address `a`. The two may overlap |
+| 93 | `fill` | `a` `b` `c` | Write the low 8 bits of `b` into `c` bytes starting at address `a` |
+| 94 | `compare` | `a` `b` `c` | Compare `c` bytes at the address in `b` with `c` bytes at the address in the slot after `b`, as unsigned bytes. `a` = 0 if they are equal; otherwise 1 if the first differing byte is larger in the first block, and the 32-bit number −1 if it is smaller |
 
 **Floating-point arithmetic**
 
@@ -388,39 +389,39 @@ on the bits.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 94 | `fadd32` | `a` `b` `c` | `a` = `b` + `c` |
-| 95 | `fadd64` | `a` `b` `c` | `a` = `b` + `c` |
-| 96 | `fsub32` | `a` `b` `c` | `a` = `b` − `c` |
-| 97 | `fsub64` | `a` `b` `c` | `a` = `b` − `c` |
-| 98 | `fmul32` | `a` `b` `c` | `a` = `b` × `c` |
-| 99 | `fmul64` | `a` `b` `c` | `a` = `b` × `c` |
-| 100 | `fdiv32` | `a` `b` `c` | `a` = `b` ÷ `c` |
-| 101 | `fdiv64` | `a` `b` `c` | `a` = `b` ÷ `c` |
-| 102 | `fsqrt32` | `a` `b` | `a` = the square root of `b` |
-| 103 | `fsqrt64` | `a` `b` | `a` = the square root of `b` |
+| 95 | `fadd32` | `a` `b` `c` | `a` = `b` + `c` |
+| 96 | `fadd64` | `a` `b` `c` | `a` = `b` + `c` |
+| 97 | `fsub32` | `a` `b` `c` | `a` = `b` − `c` |
+| 98 | `fsub64` | `a` `b` `c` | `a` = `b` − `c` |
+| 99 | `fmul32` | `a` `b` `c` | `a` = `b` × `c` |
+| 100 | `fmul64` | `a` `b` `c` | `a` = `b` × `c` |
+| 101 | `fdiv32` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 102 | `fdiv64` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 103 | `fsqrt32` | `a` `b` | `a` = the square root of `b` |
+| 104 | `fsqrt64` | `a` `b` | `a` = the square root of `b` |
 
 **Converting**
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 104 | `f32to64` | `a` `b` | `a` = the binary32 number `b` as binary64 |
-| 105 | `f64to32` | `a` `b` | `a` = the binary64 number `b` rounded to binary32 |
-| 106 | `i32stof32` | `a` `b` | `a` = the signed 32-bit integer `b` as binary32, rounded |
-| 107 | `i32utof32` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary32, rounded |
-| 108 | `i64stof32` | `a` `b` | `a` = the signed 64-bit integer `b` as binary32, rounded |
-| 109 | `i64utof32` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary32, rounded |
-| 110 | `i32stof64` | `a` `b` | `a` = the signed 32-bit integer `b` as binary64, rounded |
-| 111 | `i32utof64` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary64, rounded |
-| 112 | `i64stof64` | `a` `b` | `a` = the signed 64-bit integer `b` as binary64, rounded |
-| 113 | `i64utof64` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary64, rounded |
-| 114 | `f32toi32s` | `a` `b` | `a` = the binary32 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
-| 115 | `f32toi32u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
-| 116 | `f32toi64s` | `a` `b` | `a` = the binary32 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
-| 117 | `f32toi64u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
-| 118 | `f64toi32s` | `a` `b` | `a` = the binary64 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
-| 119 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
-| 120 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
-| 121 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+| 105 | `f32to64` | `a` `b` | `a` = the binary32 number `b` as binary64 |
+| 106 | `f64to32` | `a` `b` | `a` = the binary64 number `b` rounded to binary32 |
+| 107 | `i32stof32` | `a` `b` | `a` = the signed 32-bit integer `b` as binary32, rounded |
+| 108 | `i32utof32` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary32, rounded |
+| 109 | `i64stof32` | `a` `b` | `a` = the signed 64-bit integer `b` as binary32, rounded |
+| 110 | `i64utof32` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary32, rounded |
+| 111 | `i32stof64` | `a` `b` | `a` = the signed 32-bit integer `b` as binary64, rounded |
+| 112 | `i32utof64` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary64, rounded |
+| 113 | `i64stof64` | `a` `b` | `a` = the signed 64-bit integer `b` as binary64, rounded |
+| 114 | `i64utof64` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary64, rounded |
+| 115 | `f32toi32s` | `a` `b` | `a` = the binary32 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 116 | `f32toi32u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 117 | `f32toi64s` | `a` `b` | `a` = the binary32 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 118 | `f32toi64u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+| 119 | `f64toi32s` | `a` `b` | `a` = the binary64 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 120 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 121 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 122 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
 
 ## The component file
 
@@ -640,6 +641,19 @@ little-endian, and nothing in a description or in a call's values is padded.
 - **A deadline and an intent are not listed as parameters.** Every operation of a splittable
   interface takes a deadline, and every write on one belongs to an intent, so the link kind and
   the operation's kind already say so.
+- **The runtime makes every intent, and an app never sees one.** It derives a write's intent from
+  the call the instance is serving and from how many calls the instance has made while serving
+  it, and stores it before anything is sent (AGENTS.md R22). An app can't make one up, use one
+  twice or confuse two.
+- **After *timed out*, the app asks for the same call again with `retryi`**, and the runtime uses
+  the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
+  same intents as they would have.
+- **A handle has at most one write whose outcome is unknown** *(follows)*. Until it is resolved,
+  the handle allows nothing else ([Handles and protocol state](#handles-and-protocol-state)).
+- **The time an app asks for is shortened to what is left** of the deadline of the call it is
+  serving. The app is never told how much that is. So nothing of the clock enters an instance,
+  and running it again is not affected
+  ([Execution.md](Execution.md#checking-results-by-re-running)).
 
 **A value** — one parameter or one result.
 
@@ -694,8 +708,7 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 | Slots | What |
 |---|---|
 | 1 | The number of the handle the call is made on |
-| 1, on a splittable interface | The deadline, as the nanoseconds that are left |
-| 1, for a write on a splittable interface | The address of the intent |
+| 1, on a splittable interface | How long the app will wait, in nanoseconds |
 | For each parameter | Shape 1: the number or the handle, 1 slot. Shape 2: its address, 1 slot. Shape 3: its address and its count, 2 slots |
 | For each result | Shape 1 or 2: the address to write it to, 1 slot. Shape 3: the address, the room there is, and the address of a 32-bit count to write, 3 slots |
 
@@ -710,6 +723,8 @@ Handles are left out of the bytes and listed beside them, in the order they are 
   sets aside the room for what goes back. A component handles one call at a time, so one area is
   enough, and nothing is allocated in it on anyone's behalf. A call whose values don't fit is
   *rejected*.
+- **What arrives in the call area is gone when the call returns** *(follows)*. A component copies
+  what it means to keep. The largest call it can take is fixed when it is built.
 
 ## Handles and protocol state
 
@@ -719,8 +734,10 @@ the calls in between.
 - **A handle type may declare states**, and for each state the calls that are allowed in it. A
   session that must be opened before it is read, and can't be read after it is closed, says so in
   its header.
-- **The state after a call depends on the call and on how it ended.** A failed *open* leaves the
-  handle closed. So a protocol is a table of state, call and outcome.
+- **The state after a call depends on the call and on its effect**: *done* or *none*
+  ([Failure.md](Failure.md#outcomes)). A failed *open* leaves the handle closed. So a protocol is
+  a table of state, call and effect. It does not tell one outcome from another with the same
+  effect, and a new outcome changes no protocol.
 - **The runtime keeps the state and enforces it.** A call that the handle's state does not allow is
   refused before it reaches whatever is behind the handle.
 - **A refused call returns *rejected***, with nothing done ([Failure.md](Failure.md#outcomes)), and
@@ -784,9 +801,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The numbers `stop` and `end` report**, and what the caller of an instance is told of each.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
-- **The intent as an app holds it**, and the detail and the evidence that come with an outcome:
-  how each is laid out and where `calli` puts it.
-- **How an exported function learns what is left of its deadline**, to pass it on.
+- **The detail and the evidence that come with an outcome**: how each is laid out and where `calli`
+  puts it.
+- **Looking an outcome up** when a retry is no longer allowed, and the intent of a call an instance
+  makes while it is serving none.
 - **The largest message**, in bytes and in handles.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
