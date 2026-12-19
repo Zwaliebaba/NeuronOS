@@ -474,14 +474,43 @@ int main(int _count, char** _arguments)
 
   TEST_METHOD(ABuiltInSqrtOfAnotherTypeIsRefused)
   {
-    const ProgramRun run = RunProgram(R"C([[nc::builtin]] float sqrt(float);
-int main(void)
+    // The library without Math.c, whose math.h declares sqrt as C does, so that only the built-in's check can refuse it.
+    constexpr std::string_view TEXT = "[[nc::builtin]] float sqrt(float);\nint main(void)\n{\n  return (int)sqrt(4.0f);\n}\n";
+    const LibrarySources& library = Library();
+    std::vector<NccCore::SourceFile> sources;
+    sources.push_back(NccCore::SourceFile{"Program.c", std::span(reinterpret_cast<const std::uint8_t*>(TEXT.data()), TEXT.size()), true});
+    for (std::size_t index = 0; index < library.names.size(); ++index)
+    {
+      const bool isCompiled = library.isCompiled[index] && library.names[index] != "Apps/Libc/Math.c";
+      sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], isCompiled});
+    }
+    NccCore::CompileOptions options;
+    options.includeDirectories = INCLUDE_DIRECTORIES;
+    const auto compiled = NccCore::Compile(sources, options);
+    Assert::IsFalse(compiled.has_value());
+    Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::BadBuiltIn);
+    Assert::AreEqual(4u, compiled.error().place.line);
+  }
+
+  TEST_METHOD(PrintfPrintsALongDoubleAndNumbersThatAreNot)
+  {
+    // What the reference can't be asked: glibc reads %Lf as an 80-bit long double, and a NaN's sign is the machine's.
+    // P-code's NaN is positive, and its negation is negative (ADR-020). -NAN is a float, and converting it to the double
+    // a further argument is makes it the one pattern again, positive.
+    const ProgramRun run = RunProgram(R"C(#include <math.h>
+#include <stdio.h>
+int main(int _count, char** _arguments)
 {
-  return (int)sqrt(4.0f);
+  (void)_arguments;
+  long double wide = 0.1L;
+  double zero = _count - 1;
+  double nan = zero / zero;
+  printf("[%Lf] [%La] [%.3Le] [%Lg]\n", wide, wide, wide, wide);
+  printf("[%f] [%f] [%F] [%5e] [%-5g|] [%+a] [%05f]\n", nan, -nan, NAN, nan, nan, nan, -NAN);
+  return 0;
 }
 )C");
-    Assert::IsTrue(run.end == ProgramEnd::NotCompiled);
-    Assert::IsTrue(run.error.fault == NccCore::CompileFault::BadBuiltIn);
+    AssertReturned(run, "[0.100000] [0x1.999999999999ap-4] [1.000e-01] [0.1]\n[nan] [-nan] [NAN] [  nan] [nan  |] [+nan] [  nan]\n");
   }
 
   TEST_METHOD(TranslationUnitsAreJoined)

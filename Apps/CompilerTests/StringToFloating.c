@@ -1,4 +1,4 @@
-// Apps/CompilerTests/FloatConversions.c
+// Apps/CompilerTests/StringToFloating.c
 //
 // strtod and strtof (C23 7.24.1.5) on the hard cases of rounding, hexadecimal numbers and what is taken of the text, as a
 // compiler test (ADR-015). A line is the bits of the result in hexadecimal and the number of characters taken, or `nan`

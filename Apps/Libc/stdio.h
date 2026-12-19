@@ -1,5 +1,5 @@
-// stdio.h — the library's, stages 1 and 2a (Design/Compiler.md, "The stages"): writing text to the console, and
-// printf and its kind for integers and strings. A program has no files (AGENTS.md R26), so a stream is one of the
+// stdio.h — the library's, stages 1, 2a and 2b (Design/Compiler.md, "The stages"): writing text to the console, and
+// printf and its kind for integers, strings and floating numbers. A program has no files (AGENTS.md R26), so a stream is one of the
 // console's two.
 #pragma once
 
