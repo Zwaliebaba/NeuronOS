@@ -400,6 +400,42 @@ public:
     Assert::AreEqual(std::uint64_t{0x7777777700000002u}, group.U64At(0, COUNT));
   }
 
+  TEST_METHOD(AProvidedInterfacesAnswerMovesTheHandleByItsEffect)
+  {
+    // A door of three states. A knock goes to state 1 when it was carried out and to state 2 when it was not, and
+    // each of the other two operations is allowed in one of those states only.
+    static const std::string DOOR = std::string(".version 1\n.memory 64\n.frames 16\n"
+                                                ".interface Door fused import\n  .states 3\n"
+                                                "  .operation Knock write\n    .protocol 0 1 2\n"
+                                                "  .operation GoIn write\n    .protocol 1 1 1\n"
+                                                "  .operation GoAway write\n    .protocol 2 2 2\n.end\n") +
+                                    Stub("CallKnock", "Door.Knock", 0) + Stub("CallGoIn", "Door.GoIn", 0) +
+                                    Stub("CallGoAway", "Door.GoAway", 0);
+    constexpr std::uint32_t KNOCK = 1;
+    constexpr std::uint32_t GO_IN = 2;
+    constexpr std::uint32_t GO_AWAY = 3;
+    const std::uint64_t outOfOrder = PCode::MakeResultWord(Outcome::Rejected, static_cast<std::uint32_t>(Detail::OutOfOrder));
+    // The knock answered with `_outcome`, and then which of the two the door allows: the one it allows calls out,
+    // and the other is refused before anything leaves the instance.
+    const auto expectStateAfter = [&](Outcome _outcome, std::uint32_t _allowed, std::uint32_t _refused)
+    {
+      Group group({{DOOR, {Group::ToProvided(0)}}},
+                  {Group::Provides{.part = 0, .interfaceIndex = 0, .messageBytesMax = TEST_MESSAGE_BYTES_MAX}});
+      Enter(group, 0, KNOCK, {HANDLE});
+      static_cast<void>(RunToCall(group));
+      Assert::AreEqual(PCode::MakeResultWord(_outcome, 0), AnswerAndReturn(group, _outcome, 0, {}));
+      Assert::AreEqual(outOfOrder, group.Returns(0, _refused, {HANDLE}));
+      Enter(group, 0, _allowed, {HANDLE});
+      static_cast<void>(RunToCall(group));
+      Assert::AreEqual(DoneWith(0), AnswerAndReturn(group, 0, {}));
+    };
+    expectStateAfter(Outcome::Done, GO_IN, GO_AWAY);
+    expectStateAfter(Outcome::NotYetSynced, GO_IN, GO_AWAY);
+    expectStateAfter(Outcome::Rejected, GO_AWAY, GO_IN);
+    expectStateAfter(Outcome::Busy, GO_AWAY, GO_IN);
+    expectStateAfter(Outcome::NotTrusted, GO_AWAY, GO_IN);
+  }
+
   TEST_METHOD(AnAnswerThatCannotBeTakenChangesNothing)
   {
     Group group = AppAndConsole();

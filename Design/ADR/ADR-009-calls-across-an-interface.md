@@ -213,9 +213,10 @@ g++ at `-O2`, in the container. MSVC builds and runs them in CI only.
 - **Starting** (`InstanceStartTests`): every refused start, and that it wrote nothing.
 
 Two things were measured beyond the suite, both in the container and neither part of the tree.
-The figures are of the first build, before the changes that answer the independent review.
+Each was measured on the first build, and again after the changes that answer the independent
+review; the figures say which.
 
-**Mutation.** A script changed `Runtime/Instance.cpp` and `Runtime/CallValues.cpp` one line at a
+**Mutation, on the first build.** A script changed `Runtime/Instance.cpp` and `Runtime/CallValues.cpp` one line at a
 time — a comparison turned, a condition forced, a statement removed, a constant changed — and ran
 the suite against each under the sanitizers: 769 changes, of which 26 did not compile. The first
 run killed 689 and let 54 through. Twenty of those were gaps in the tests and are closed: the
@@ -233,22 +234,40 @@ instead of run by run, and copies of no bytes (8); the overflow of a byte count 
 which needs a memory no machine has (6); conversions the compiler makes anyway (5); a flag set
 on a call from outside that nothing reads (2); and a saturating sum at exactly its limit (1).
 
+**Mutation, after the review's changes.** The same script, with rules added for what is new: 818
+changes, of which 35 did not compile. The run killed 738 and let 45 through. One was a gap, in
+the new code: nothing held a handle's state after a provided interface answered with an outcome
+of no effect. A door of three states does now. The 44 that remain change nothing a test could
+see: the branches that stop the instance on an answer's address, or on an answer the runtime
+wrote itself, which the check before the call makes unreachable, and the two fields only they
+read (18); a path that copies plain bytes in one piece instead of run by run, copies of no
+bytes, and a look for bools where there are none (8); the overflow of a byte count past 64 bits
+(6); conversions the compiler makes anyway (5); bytes cleared that nothing could have read (3);
+a flag set on a call from outside that nothing reads (2); the detail for *result too large*,
+which no call is refused with any more (1); and a saturating sum at exactly its limit (1).
+
 **Fuzzing**, with libFuzzer under AddressSanitizer and UndefinedBehaviorSanitizer:
 
 - *The decoder*: an operation written from the input, then every direction of the copying with
-  slots and bytes from the input. 1.5 million runs in 3 minutes, no finding. It holds, among
+  slots and bytes from the input. 1.5 million runs in 3 minutes on the first build and 2.6
+  million in 7 minutes after the review's changes, no finding. It holds, among
   others, that a refusal writes nothing, that what was decoded encodes back to the same bytes,
   and — in the last 1.1 million of those runs — that once a message has been made from a
   call's slots, no answer to it stops the caller on an address: that is the claim the
-  unreachable branch above rests on.
+  unreachable branch above rests on. The later run also holds that a message that is refused
+  counts no bytes of the call area, and that no more is counted than the area has.
 - *The instance*: two components written from the input, each importing from the other and from
   the embedding program, their code arbitrary but accepted by the verifier; calls entered from
   outside, and every call out answered with bytes from the input. Each input is run whole and
   run a few steps at a time, and the two must agree on every result, fault, answer, call out,
-  step and byte of both memories. 320,000 runs in 15 minutes with the generator as it now is,
-  and 170,000 with an earlier one, no finding. Its corpus was counted for what it reaches: calls
-  across the fused link that return, calls out from behind it, calls back, faults in either
-  component, and runs that end.
+  step and byte of both memories. On the first build 320,000 runs in 15 minutes with the
+  generator as it then was, and 170,000 with an earlier one, no finding. Its corpus was counted
+  for what it reaches: calls across the fused link that return, calls out from behind it, calls
+  back, faults in either component, and runs that end. After the review's changes 288,000 runs
+  in 15 minutes, no finding, with the outcome of each answer taken from the input as well — any
+  of the fourteen, and numbers that are none — and two more things held: an answer that is not
+  taken changes neither the state nor the step count, and a pending call always takes an answer
+  of no effect and no bytes.
 
 Neither target is in the tree: where a fuzz project goes, and how CI runs one, is still to be
 settled (AGENTS.md §3).
