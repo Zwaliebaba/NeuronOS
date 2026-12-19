@@ -532,7 +532,7 @@ Result<ExprId> ParserState::BuildMember(ExprId _base, bool _isArrow, const Token
   {
     return Fault(CompileFault::BadMember, _name.place);
   }
-  std::uint32_t qualifiers = T().Get(recordType).qualifiers;
+  std::uint8_t qualifiers = T().Get(recordType).qualifiers;
   for (const Member& member : path)
   {
     Expr expr;
