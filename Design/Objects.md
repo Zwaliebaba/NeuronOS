@@ -16,11 +16,12 @@ There are no paths and no files. All state is objects, of two kinds:
   itself, so a small edit to a big file changes only a few chunks, and only those are synced.
 - **Heads** are the mutable things you work with: a document, a notebook, the workspace, a
   key-event log. A head is a **history of signed changes**, each naming by hash the changes it
-  follows. Each change also carries its signer's running number and cites the position in your
-  key-event log that its signer knew, which is what lets every device judge it the same way
+  follows. Each change is also a link on its signer's chain — it carries the signer's running
+  number and the hash of the item the signer numbered one below
+  ([Identity.md](Identity.md#device-lifecycle)) — and cites the position in your key-event log
+  that its signer knew. Those two are what let every device judge it the same way
   ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
-  to. Every past version stays
-  reachable until history is pruned (deferred).
+  to. Every past version stays reachable until history is pruned (deferred).
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -46,17 +47,36 @@ storage on a particular device never changes which app it is.
 
 ## Encryption and keys
 
-- **Every object has its own key, and keys come in epochs.** An object's current key belongs to a
-  numbered **key epoch**. A new epoch starts after a device is removed, after a machine is taken out
-  of a hosting set ([ActiveObjects.md](ActiveObjects.md#hosting)), or after the recovery key is
-  rotated, and versions written from then on use it. The key is wrapped (encrypted) separately for
-  each device or agent allowed to read it. **Holding the wrapped key is the read capability**
-  described in [Identity.md](Identity.md#capabilities).
-- **Every object key is also wrapped for your recovery key.** The recovery key is itself stored
-  encrypted so that either root security key can unlock it. It is what lets a new device read your
-  objects after every old device is gone ([Identity.md](Identity.md#recovery-from-total-loss)). When
-  a root security key is replaced, the recovery key is unlocked with the surviving one and re-locked
-  for the new one.
+- **Every object has its own key, and keys come in epochs.** Each version is encrypted under one
+  **key epoch** of its object. **Holding an epoch's wrapped key is the read capability** described
+  in [Identity.md](Identity.md#capabilities).
+- **An epoch is named by what made it, not by a count.** An epoch is one signed record: the object,
+  the device that made it, the position in your key-event log and the hosting decisions its
+  readers were worked out from, and a fresh key — never derived from another epoch's — wrapped
+  once for each of those readers and once for the recovery key. The epoch's name is the hash of
+  that record, and the record is judged like a change: its signer was a device of yours at the
+  position it cites, and it is on its signer's chain at or below any cut. Two devices that start
+  an epoch while apart make two epochs. Both stand, and each chunk says which one it was encrypted
+  under.
+- **A device writes under an epoch only if the log position that epoch's record cites contains
+  every removal, every exit from the object's hosting set and every rotation of the recovery key
+  that the device knows of.** Otherwise it starts a new epoch, at that write. So removing a device,
+  taking a machine out of a hosting set ([ActiveObjects.md](ActiveObjects.md#hosting)) and
+  rotating the recovery key each cost nothing up front: every object concerned moves to a new
+  epoch lazily, at its next write ([Identity.md](Identity.md#held-for-review)).
+- **A key is wrapped for a device, to a key in that device's hardware.** Each device has a second
+  hardware key, for unwrapping, named beside its signing key in the root-signed event that added
+  it. That is what protects a stolen device's disk. An agent or an active object has no key
+  ([Identity.md](Identity.md#principals)), so nothing is wrapped for it: it reads through a handle
+  on a machine that holds the wrapped key, and its read is ended by expiry or a revoker, not by a
+  new epoch.
+- **Every object key is also wrapped for your recovery key, which is a key pair.** Every device
+  holds its public half, which is all that wrapping needs, so no root key has to be present when a
+  device writes. Its private half is stored encrypted so that either root security key can unlock
+  it, and no device keeps it unlocked. It is what lets a new device read your objects after every
+  old device is gone ([Identity.md](Identity.md#recovery-from-total-loss)). When a root security
+  key is replaced, the private half is unlocked with the surviving one and re-locked for the new
+  one.
 - **Chunks are stored encrypted, and named by the hash of their ciphertext.** Any device, including
   one that does not hold the key, can then check that what it stores and sends is intact.
 - **Several devices can write one object at once without ever reusing a nonce.** Each
@@ -67,9 +87,6 @@ storage on a particular device never changes which app it is.
 - **No deduplication across objects.** The same content in two objects is encrypted under two keys
   and stored twice. Deduplicating across keys would reveal which objects share content, and the
   space saved isn't worth designing for.
-- **A removal starts a new epoch lazily.** Every object the removed device could read moves to a new
-  key epoch at its next write, so a removal costs nothing up front
-  ([Identity.md](Identity.md#held-for-review)).
 - **Untrusted compute is given content, never keys.** An object's key opens every version in its
   epoch, which is far more than a machine doing one piece of work needs. A machine you don't trust
   receives exactly the content its work needs, over an encrypted connection, and only after the
@@ -96,17 +113,26 @@ Content, names and the structure inside objects stay hidden from all three.
 
 ## Durability
 
-**A write is accepted only once it will survive a crash.** A device makes a local write
+**A write is accepted only once it will survive a crash.** The object store keeps its data in
+byte stores that only grow: a record is appended and flushed, and after a crash it is either there
+whole or absent ([Platform.md](Platform.md#the-platform-contract)). A device makes a local write
 durable in a fixed order:
 
-1. The **chunks** it needs.
-2. The **change**, which refers to the chunks through the new version's manifest.
-3. The **head**, which moves to the new change.
+1. The **chunks** it needs, each a record of its own.
+2. **One record** that holds the **change**, which refers to the chunks through the new version's
+   manifest; the record of the **intent** the write belongs to, where it belongs to one
+   ([Failure.md](Failure.md#intents-and-safe-retries)); and the **head**, which moves to the new
+   change.
 
-Only then does the write count as accepted locally, and only then is it shown as *not yet synced*. A
-crash at any point leaves the previous head intact, and no change ever refers to a chunk that isn't
-stored. Sync follows the same rule: a device sends a change only together with whatever its manifest
-needs.
+That second record is the one durable step. Only then does the write count as accepted locally,
+and only then is it shown as *not yet synced*. A crash at any point leaves the previous head
+intact, no change ever refers to a chunk that isn't stored, and an effect and its intent record
+are both there or both absent. Chunks stay records of their own so that an interrupted transfer
+resumes where it stopped. Sync follows the same rule: a device sends a change only together with
+whatever its manifest needs.
+
+**A durable write that fails is a crash of that store.** The object store stops using the store
+and opens it again, as it would after a restart. It never repeats the flush and carries on.
 
 ## Where data lives
 
@@ -131,7 +157,8 @@ The vision's thesis is that the machine is a cache, and devices take one of thre
 - A cache device that needs an object it doesn't hold fetches it **by hash from any reachable
   device**.
 - If no device holding it is reachable, the request fails with a visible **"not available
-  offline"**. It never hangs, and it never pretends the object doesn't exist (AGENTS.md R20).
+  offline"**. It never hangs, and it never pretends the object doesn't exist
+  ([Failure.md](Failure.md#outcomes)).
 - There is at least one home device, and the design assumes two, so that losing one device loses no
   data.
 
@@ -144,9 +171,9 @@ runs NeuronOS and speaks its protocol, so no other protocol is needed to reach i
 else runs; it is trusted the same either way.
 
 - **What it holds:** encrypted chunks, named by the hash of their ciphertext; the manifests and
-  signed changes; your signed key-event log; your recovery key, still locked for the root security
-  keys; and the **backup manifests** described below. No content in it is readable without a root
-  security key.
+  signed changes; your signed key-event log and each device's signing chain; your recovery key,
+  still locked for the root security keys; and the **backup manifests** described below. No
+  content in it is readable without a root security key.
 - **What it can't do:** read the backup, or change it without that showing. Every chunk is checked
   against its name, every version against its manifest, and the key-event log against its
   signatures.
@@ -169,10 +196,11 @@ backup and a current one look the same from the inside. Two things close that ga
   small records. Passing off an old backup as current would take both acting together.
 - **A restore judges the signers, then takes the union.** The checkpoint node can't tell which
   machines are yours, so it keeps what it is given. The restoring device reads your key-event log
-  first and ignores every manifest signed above a device's cut
-  ([Identity.md](Identity.md#device-lifecycle)): a stolen laptop that was removed can't make your
-  backup look out of date by publishing a large number. What remains is combined: for each object,
-  the heads from every remaining chain, reconciled by the object's own mode.
+  and the signing chains first, and ignores every manifest above a device's cut
+  ([Identity.md](Identity.md#device-lifecycle)). A backup manifest is a link on its device's
+  signing chain like any change, so a stolen laptop that was removed can't make your backup look
+  out of date by publishing a large number, whatever number it writes. What remains is combined:
+  for each object, the heads from every remaining chain, reconciled by the object's own mode.
 
 A restore compares the backup with the checkpoint. The outcomes are shown to you, with the backup's
 age:
@@ -222,8 +250,10 @@ There are three modes, a fourth that is deferred, and one exception:
 **The exception is your key-event log.** Conflicts in it are a security question, so it has its own
 rules ([Identity.md](Identity.md#concurrent-identity-events)).
 
-**Changes signed by a device that has since been suspended or removed, and that your other devices
-hadn't seen, are held for your review** in every mode, rather than merged or dropped
+**Changes that a suspended or removed device signed above its cut are held for your review** in
+every mode, rather than merged or dropped. What your other devices built on them depends on the
+mode: in a merge object a held change stays in the history and counts for nothing, and in an
+object decided by one device what was put in order after it is held with it
 ([Identity.md](Identity.md#held-for-review)).
 
 ### The deciding device is fixed
@@ -238,17 +268,33 @@ If a deciding device is lost:
 1. Its objects stay readable, frozen at the last state each of your other devices holds.
 2. You **remove that device with a root key**. The removal states a cut and **names an heir**: one
    device of yours that takes over everything the removed device decided, and everything only it
-   wrote ([Identity.md](Identity.md#device-lifecycle)).
-3. **The same objects carry on under the heir**, from the cut. References to them, capabilities for
-   them and intents still pending against them stay valid.
-4. Anything the removed device decided above the cut — which a device that was cut off with it may
-   still hold — is held for your review, like any other work above a cut.
+   wrote. It also says where the heir **starts**: the last link up to which the heir holds every
+   item, which is never above the cut ([Identity.md](Identity.md#device-lifecycle)).
+3. **The same objects carry on under the heir, from its start.** References to them and
+   capabilities for them stay valid. An intent that was never sent runs under the heir as it would
+   have before. An intent that was sent to the removed device and not answered is not run again as
+   new: the heir answers it from the removed device's record where it holds one, and as *needs
+   checking* otherwise ([Failure.md](Failure.md#intents-and-safe-retries)).
+4. Anything the removed device decided above the heir's start — which a device that was cut off
+   with it may still hold — is held for your review, even where it is below the cut.
+5. **Accepting such a decision does not put it back into the order.** The heir decides it again,
+   as a new write after its own and under the intent it was first made with. One that the heir has
+   already carried out under that intent is recognized as the same, and one that no longer fits
+   ends as *conflict*. For an object only the removed device wrote, the heir appends the accepted
+   entries. Raising the cut alone would admit the old decision at a position the heir has already
+   used, and one lock would have two holders.
+
+**A *done* from a removed deciding device, above its heir's start, is the one *done* that can be
+taken back.** It is shown as *held for review* on the object until the heir has decided. And a
+*done* from a deciding device that is then lost, for a write no other device holds, is lost with
+it.
 
 The removal is what fences the old device off, and the one heir it names is what keeps the order
-single: every device that has the removal agrees who decides now. **This is not failover.** Nothing
-changes hands by itself or because a device is merely unreachable; it takes your act with a root
-key. A deciding device that can move without being removed, and quorum consensus, need a fencing
-rule of their own, and are deferred together.
+single: every device that has the removal agrees who decides now, and where a device was removed
+twice one rule picks the heir ([Identity.md](Identity.md#device-lifecycle)). **This is not
+failover.** Nothing changes hands by itself or because a device is merely unreachable; it takes
+your act with a root key. A deciding device that can move without being removed, and quorum
+consensus, need a fencing rule of their own, and are deferred together.
 
 **Bookings and payments with the outside world are not consensus among your devices.** An airline or
 a bank is someone else's system and is the authority over its own effects. Its answer is a remote
@@ -267,6 +313,26 @@ app-supplied merge.
 - **Set** — add and remove, where a remove only removes what it saw.
 - **Map** — keys to any of these types, nested.
 - **Sequence** — an ordered list, including text.
+
+**A change to a merge object is an operation, not a new snapshot**, and a version's stored form is
+its operations. A snapshot written on top of held content would contain that content, and the two
+could not be told apart afterwards.
+
+**Each type says what a held change leaves behind.** A held change stays in the history and counts
+for nothing ([Identity.md](Identity.md#held-for-review)), and the value is a function of the
+changes and of your key-event log:
+
+- **Register** — a write replaces everything in its past, held or not. A held write is not shown.
+- **Counter** — a held increment or decrement is not counted.
+- **Set** — a held add is not in the set. A remove that saw only held adds does nothing until they
+  are accepted.
+- **Map** — a value created by a held change stays invisible, with everything written inside it.
+- **Sequence** — what a held change inserted is not shown, but stays in place as an invisible
+  anchor, as a removed element does, so that later insertions keep their place. What it removed
+  is still there.
+
+What this can't separate is meaning: a reply you wrote to a thief's paragraph stays, and the review
+shows it beside the held text.
 
 Merge code is replicated logic and follows AGENTS.md R21: deterministic, with no floating point, no
 wall-clock time and one canonical encoding.
@@ -288,13 +354,11 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The backup in detail.** Who runs the two storage nodes, how often each is written, whether a
   storage node signs a receipt for what it accepts, and who may read, write and delete on one —
   including a new device that asks for the backup before it is in your key-event log.
-- **Key epochs in detail.** What happens when two devices apart from each other each start the next
-  epoch of one object, and who a new epoch's key is wrapped for when the writer's view of the
-  readers is out of date.
+- **Key epochs in detail.** The format of an epoch's record, and how long the records of old
+  epochs are kept.
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and what
   gives way when it is full.
-- **Exact CRDT semantics.** The algorithm behind each type, whether a change to a merge object is
-  an operation or a new snapshot, and how concurrent register values are
+- **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are
   shown to you.
 - **App-supplied merge functions**, if the fixed set proves too small.
 - **Moving a deciding device, and quorum consensus**, together with the fencing rule both need.

@@ -27,14 +27,11 @@ and do nothing else.
 There is no central authority, and none is needed to create, check or change an identity.
 
 - **An identity is the hash of its first event.** The *inception event* contains the identity's
-  first public keys and a commitment (a hash) to each one's next key. The identifier is the hash of
-  that event, so anyone can check that an identifier and a key belong together without asking
-  anyone.
-- **Every later change is an event in the identity's key-event log**: adding a device, removing a
-  device, rotating a key. Each event is signed and names, by hash, the events its signer had seen,
-  so it can't be rewritten or dropped without showing.
-- **Pre-rotation.** Each key commits to the hash of the key that will replace it. Someone who steals
-  the current key still can't rotate the owner out, because they don't hold the committed next key.
+  first public keys. The identifier is the hash of that event, so anyone can check that an
+  identifier and a key belong together without asking anyone.
+- **Every later change is an event in the identity's key-event log**: adding a device, suspending
+  one, removing one, replacing a root key. Each event is signed and names, by hash, the events its
+  signer had seen, so it can't be rewritten or dropped without showing.
 - **The log is an object**, synced across the owner's devices. With one person there is nobody else
   to agree with, so no ledger is involved, but the log has its own merge rule
   ([Concurrent identity events](#concurrent-identity-events)).
@@ -58,19 +55,24 @@ You (person)            identifier = hash of the inception event
 - **The person** is the identity that owns everything. It has **two root keys, each on its own
   hardware security key** (FIDO2/USB). A security key can't copy its key to another, so the two are
   different keys, and **they are equal**: either one can do anything a root key can do, on its own.
-  Each commits to its own next key. If one is lost, the other removes it and adds a replacement.
-  One can travel while the other stays somewhere safe. Root keys are used whenever the set of your
-  devices changes, for recovery, and to undo what a thief did.
+  If one is lost, the other removes it and adds a replacement. One can travel while the other
+  stays somewhere safe. Root keys are used whenever the set of your devices changes, for recovery,
+  and to undo what a thief did.
+- **No key commits to a successor.** A security key makes its keys inside itself and can't take one
+  in, so a next key committed to in advance would sit in the same hardware and be lost or stolen
+  with it. A root key is replaced by the other root key, and by nothing else.
 - **Every use of a root key needs its PIN** (FIDO2 user verification), and the security key's
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
   useless without its PIN, which the key itself locks after a few wrong attempts.
-- **Each device** has its own key pair, generated inside its TPM or secure enclave, which NeuronOS
-  reaches through its port ([Platform.md](Platform.md#the-platform-contract)). The key is never
-  exported and can only be used while the device is unlocked. In the prototype a software key
-  stands in; that tests the software path only, not physical custody. The person's log delegates
-  to the device: "this key acts for me". A device is one installation of NeuronOS, under one
-  account on one machine ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
+- **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronOS
+  reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
+  one that unwraps the object keys wrapped for the device
+  ([Objects.md](Objects.md#encryption-and-keys)). Neither is ever exported, and each can only be
+  used while the device is unlocked. In the prototype software keys stand in; that tests the
+  software path only, not physical custody. The person's log delegates to the device: "this key
+  acts for me". A device is one installation of NeuronOS, under one account on one machine
+  ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
 - **A device does its everyday signing with a working key.** Hardware signs slowly, far too slowly
   to sign every change and every call. So the hardware key signs only a certificate for a
   short-lived **working key**, held in software while the device is unlocked, and the working key
@@ -100,31 +102,58 @@ on. Everything else takes a root key.
 | Event | Who signs it | Takes effect |
 |---|---|---|
 | **Suspend a device** (lost, stolen) | **Any one** of your interactive devices | On each device as soon as it learns of it. Reversible. |
-| **Lift a suspension** | A root key | On each device as soon as it learns of it |
+| **Lift a suspension** | A root key. The event says what it accepts. | On each device as soon as it learns of it |
 | **Add a device** | A root key. The event says what kind of device it is. | On each device as soon as it learns of it |
-| **Remove a device** (lost, stolen, retired) | A root key. The event states a cut and names an heir. | On each device as soon as it learns of it |
+| **Remove a device** (lost, stolen, retired) | A root key. The event states a cut, and names an heir and where it starts. | On each device as soon as it learns of it |
+| **Name an heir** (for a device removed without one) | A root key. The event names the heir and where it starts. | On each device as soon as it learns of it |
+| **Replace a root key** | The other root key, which removes the old key and adds the new one | On each device as soon as it learns of it |
+| **Lower the time floor** | A root key. The event states a time. | See [When a suspension bites](#when-a-suspension-bites) |
 | **Recover** (no device of yours left to use) | A root key | See [Recovery from total loss](#recovery-from-total-loss) |
-| **Rotate a key** | The key being rotated, revealing the key it committed to | On each device as soon as it learns of it |
 
 - **The event that adds a device says what kind of device it is** *(follows)*: its role — home,
   cache or node ([Objects.md](Objects.md#where-data-lives)) — whether it is interactive, and for a
   node whether it stands **on your premises or is rented**. These facts decide who is given keys
   and who may suspend, so they are root-signed entries in your key-event log. They are not kept in
   a merged description that any device, including a node cleared for almost nothing, could rewrite.
-- **A removal or a suspension states a cut.** Every device numbers what it signs, counting upwards.
-  The event that suspends or removes a device says "accept this device's work up to number *n*",
-  where *n* is the last its signer had seen. What happens above the cut is under
+- **Every device chains what it signs.** Each item that leaves a lasting trace — a key event, a
+  change, the first send of an intent — carries a number, counting upwards by one, and the hash of
+  the item numbered one below it. The identity broker makes the number durable before the item
+  leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
+  without a gap: a number and two hashes per item, synced with your key-event log to every device,
+  including one that does not hold the objects. Calls are not chained: a device that knows of a
+  suspension refuses the suspended device's calls outright.
+- **A removal or a suspension states a cut, and a cut names a link.** The event that suspends or
+  removes a device says "accept this device's work up to number *n*, the item with hash *h*": the
+  end of that device's chain as the event's signer holds it without a gap. An item is at or below
+  the cut only if the chain leads back to it from that link. A number alone would be written by the
+  very device the cut is aimed at; with the link, a stolen device can sign nothing new below a
+  cut, whatever number it writes. What happens above the cut is under
   [Held for review](#held-for-review).
-- **A removal names an heir.** For everything the removed device decided, and everything only it
-  wrote, the removal names one device of yours that takes over from the cut
-  ([Objects.md](Objects.md#the-deciding-device-is-fixed)). There is still no failover: nothing
-  changes hands until you remove the old device with a root key.
+- **Two links with one number are a fork, and a fork holds nothing by itself.** It is shown on that
+  device as *forked*: its store was put back to an earlier state, or its key is in two places. A
+  cut names one link, and what is not on the chain behind that link is above the cut. A device that
+  holds two branches when it suspends names the one it held first; a root key may name the other.
+  If a fork held work by itself, whoever held a device's key could set aside everything that device
+  ever signed by signing a second item numbered 2.
+- **A removal names an heir, and says where the heir starts.** For everything the removed device
+  decided, and everything only it wrote, the removal names one device of yours that takes over
+  ([Objects.md](Objects.md#the-deciding-device-is-fixed)). The **start** is the last link up to
+  which the heir holds every item, and is never above the cut: the cut is what the removal's
+  signer had seen, and the heir may hold less. If the heir can't be reached when you remove the
+  device, the removal names none. The device's objects then stay frozen, and a later root-signed
+  event names the heir and its start. There is still no failover: nothing changes hands until you
+  remove the old device with a root key.
+- **Removing a device twice is not a conflict.** You may remove a stolen device on the road and
+  again at home, on devices that have not met. The lower cut applies, as for any two cuts. Where
+  two events name different heirs, the one with the lower start stands, and of two equal starts the
+  one whose event has the lower hash. What the other heir decided as heir is held for your review.
 - **A headless device never suspends another.** A server or a node has no screen on which you could
   confirm, and a device that suspended on request would let anyone who compromised it switch off
   the rest.
-- **The stolen bag.** A thief holding your laptop and phone can suspend your other devices, and
-  nothing more: they can't add a device, remove one, or lift a suspension. When you return with a
-  root key you lift the suspensions and remove what was stolen.
+- **The stolen bag.** A thief holding your laptop and phone can suspend your other devices, with
+  any cut, and nothing more: they can't add a device, remove one, or lift a suspension. When you
+  return with a root key you lift the suspensions, accepting everything those devices signed, and
+  remove what was stolen.
 - **Carry one root security key when travelling**, and leave the other somewhere safe. Without one
   you can't add a newly bought device until you are back with the other.
 
@@ -136,8 +165,8 @@ and holds its work above the cut. What happens before that depends on the kind o
 
 - **A device's own work rests on membership, not on a clock.** A change or a call signed by a device
   is judged from your key-event log alone: was the signer a device of yours at the log position it
-  cites, and is its number at or below any cut. A device's own authority does not expire, so a
-  laptop that was offline for three weeks comes back with valid work.
+  cites, and is the item on its signer's chain at or below any cut. A device's own authority does
+  not expire, so a laptop that was offline for three weeks comes back with valid work.
 - **Delegated authority expires.** A delegation to an agent or to an active object, a hosting
   decision and an export decision are tokens with an expiry
   ([Capabilities](#capabilities)). Each is renewed by the device that issued it, and only while that
@@ -153,17 +182,35 @@ and holds its work above the cut. What happens before that depends on the kind o
 - **A suspension is always accepted**, however stale the device receiving it. It only takes
   authority away.
 - **An ordinary call is not privileged.** The receiver judges it against the log as it knows it. A
-  suspended device can therefore still make ordinary calls to a device that hasn't heard; the
-  changes those cause are above the cut, and are held as soon as the news arrives.
+  suspended device can therefore still make ordinary calls to a device that hasn't heard. The
+  changes it signs itself are above the cut, and are held as soon as the news arrives. A change
+  that another device signed while serving its call — a host, or a deciding device — is on that
+  device's chain and is not held: the audit trail names the caller, and the change can be undone
+  from history ([Deferred](#deferred)).
 
 **Accepted limit:** two devices can keep each other fresh. Two stolen devices can vouch for each
 other to a third, and two honest devices cut off together stay "fresh" while sharing the same old
 view. Closing that takes more than one witness, and is deferred with the other questions of time.
 
 Expiry and freshness are checked against the receiving device's clock, and both periods are long
-compared with the clock skew between your devices. A device never accepts a time earlier
-than the latest signed time it has already seen *(follows)*, so setting a clock back does not bring
-an expired token back. How time is kept trustworthy beyond that is deferred.
+compared with the clock skew between your devices.
+
+**A device keeps a time floor**, and never takes the time to be earlier than it. The floor is the
+later of two things: the latest time, signed by a device of yours, that it has accepted, and the
+latest reading of its own clock that it has made durable. Setting a clock back therefore does not
+bring an expired token back, whether or not anything was signed in between.
+
+- **A signed time raises the floor only if it is no more than the freshness period ahead of the
+  device's own clock.** Anything signed with a later time is refused and moves nothing: a call that
+  carries it ends as *rejected*, and the device that signed it is shown as having a *wrong clock*.
+  Without this bound, one device with a clock years ahead would end every delegation on every
+  device that heard from it.
+- **A time signed by a machine that is not yours never moves the floor.**
+- **A root key can lower the floor.** An event in your key-event log states a time, and a device
+  that learns of it sets its floor no later than that. It is the way back after a floor was raised
+  by a clock that was wrong by less than the bound.
+
+How time is kept trustworthy beyond that is deferred.
 
 ### Pairing a headless device
 
@@ -180,17 +227,38 @@ device comes back online — found again, or in a thief's hands — it may offer
 before it was removed. Your own offline edits and a thief's look the same, so they are neither
 merged nor dropped: your devices hold them aside and show them to you to accept or discard.
 
-- **Held is decided by the number, not by who saw what.** A change is held when its signer's number
-  is above the cut. Every device that has the same key-event log holds the same changes, whichever
-  of them it had already received (AGENTS.md R25).
-- **What was built on a held change is held with it** *(follows)*. A device that hadn't heard of
-  the cut may have merged such a change and written on top of it. Its own changes that name the
-  held one wait with it, and are released or discarded with it.
+- **Held is decided by the chain, not by who saw what.** A change is held when it is not on its
+  signer's chain at or below the cut. Every device that has the same key-event log and the same
+  chains holds the same changes, whichever of them it had already received (AGENTS.md R25).
+- **In a merge object, a held change is kept and counts for nothing.** It stays in the history, so
+  that the changes naming it still have what they follow, but it adds nothing to the value: what it
+  inserted is not shown, what it removed is still there, what it added is not counted. Changes by
+  your other devices that follow it are admitted as usual. Accepting the held change makes it
+  count; discarding leaves it as it is. A change that merely *followed* a held one is unaffected,
+  as an event that merely saw a void event is. Each CRDT type says what this means for it
+  ([Objects.md](Objects.md#crdt-types)).
+- **In an object decided by one device, what was put in order after a held write is held with it**,
+  because there the later values were computed from the earlier ones.
 - **Where two cuts exist, the lower applies** *(follows)*: of every suspension that still stands,
   and of the removal.
-- **Your decision is an event too** *(follows)*. Accepting held work raises the cut to a number you
+- **A lift says what it accepts.** Either everything the device signed while it was suspended, for
+  a device that never left your hands, or its work up to a link at or above the suspension's cut;
+  the safe answer, which is to accept nothing, is the one you get by not choosing. The device's
+  work counts again from the first item that cites a log position containing the lift and is signed
+  under a working key certified after it, so a working key copied while the device was away signs
+  nothing that counts. What lies between stays held, to be accepted by a later root-key event or
+  left.
+- **Your decision is an event too** *(follows)*. Accepting held work raises the cut to a link you
   choose, and takes a root key, because it gives back authority that a suspension or a removal took
-  away. Discarding needs no event: the work stays above the cut.
+  away. Discarding needs no event: the work stays above the cut. For an object that has passed to
+  an heir, accepting does not put an old decision back in its place: the heir decides it again
+  ([Objects.md](Objects.md#the-deciding-device-is-fixed)).
+- **What only takes authority away is never held.** Switching off a revoker, marking a task
+  sensitive, withdrawing an approval and taking a machine out of a hosting set are in force from
+  the moment a device learns of them, above a cut or not, for the reason a suspension is always
+  accepted. Such a change applies wherever it stands in the order: it names what it withdraws, and
+  applying it late or twice changes nothing. A thief can therefore withdraw approvals and mark
+  tasks sensitive on your other devices, which costs you an afternoon and no data.
 
 **Accepted limit:** removing a device stops *future* access. Every object it could read gets a new
 key epoch for versions written afterwards ([Objects.md](Objects.md#encryption-and-keys)), and the
@@ -210,8 +278,11 @@ its own rules, and **every device that holds the same events derives the same re
    member, and with which rights, is worked out from those events only.
 2. **An event counts** if its signers had the authority to sign it, according to that past, and it
    hasn't been voided.
-3. **A removal voids.** When a device is removed, every event that device signed above the
-   removal's cut is void.
+3. **A removal voids.** When a device or a root key is removed, every key event it signed that
+   the removal had not seen is void. That needs no number, because every key event names what its
+   signer had seen. An honest event that a key signed while apart, and that its removal had not
+   seen, is void with the rest and is signed again. **A cut never holds a key event**: a suspension
+   takes nothing from the suspended device's own key events, and only a removal voids them.
 4. **Void spreads to what depends on it.** An event whose authority came from a void event is void
    too: a device added by a void event, and everything that device signed. An event that merely
    *saw* a void event is unaffected.
@@ -221,11 +292,16 @@ its own rules, and **every device that holds the same events derives the same re
    removing the other, say — **both events are void, and your identity is shown as *contested***.
    Nothing that needs root authority proceeds while it is contested; ordinary work on your devices
    carries on. Two equal keys mean the protocol cannot decide between them, and that is the accepted
-   cost of choosing them. It only arises if someone else has a root key and its PIN.
+   cost of choosing them. It only arises if someone else has a root key and its PIN. A root key
+   that has been removed can't cause it afterwards: by rule 3, whatever it signs that its removal
+   had not seen is void. Two removals of one device are not contradictory
+   ([Device lifecycle](#device-lifecycle)).
 
-These rules are written to be turned into a small formal state machine, checked against every
-ordering of adds, suspensions, lifts and removals across partitioned devices. That specification
-is the next design step ([Vision.md](Vision.md#open-topics)).
+These rules are written as C functions that keep no state: who counts, what is void, who is a
+member, where a cut and an heir's start are, what is admitted and what is held are each computed
+from a log and a store, with no clock and no I/O. A harness runs those same functions against
+every ordering of adds, suspensions, lifts and removals across partitioned devices, up to a stated
+bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
 
 ## Recovery from total loss
 
@@ -238,8 +314,8 @@ get everything back, **provided the backup can be shown to be current**:
    authentic copy. So the backup's signed manifest is compared with the **independent checkpoint**,
    kept on a second storage node.
 2. **If the backup is verified as current up to the checkpoint**, the root key adds the new device,
-   removes every lost one — naming the new device as their heir — and unlocks your **recovery
-   key**. Every object key is also wrapped for that recovery key
+   removes every lost one — naming the new device as their heir — and unlocks the private half of
+   your **recovery key**. Every object key is also wrapped for that recovery key
    ([Objects.md](Objects.md#encryption-and-keys)), so the new device can read every object in the
    backup, and it becomes a home device.
 3. **If the backup is older than the checkpoint, incomplete, or its freshness can't be established**
@@ -273,19 +349,19 @@ rights or gain caveats, never the reverse.
 
 | Right | How it is held | How it is checked | How it is revoked |
 |---|---|---|---|
-| **Read** an object | The object's key for the current epoch, wrapped for each allowed principal | Without the key there is nothing to read | A new epoch whose key is not wrapped for the revoked holder |
-| **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, numbered by its signer, and cites the log position its signer knew. Replicas admit it if the signer had the authority there and is not above a cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
-| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an IPC channel that only the process it was handed to holds ([Platform.md](Platform.md#confinement)). | The identity broker checks the chain and turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
+| **Read** an object | For a device, the object's key for an epoch, wrapped for that device. An agent or an active object has no key: it reads through a handle, on a machine that holds the wrapped key. | Without the key there is nothing to read | For a device, a new epoch whose key is not wrapped for it. For an agent or an active object, expiry or a revoker. |
+| **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, is a link on its signer's chain, and cites the log position its signer knew. Replicas admit it if the signer had the authority there and the change is on the chain at or below any cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
+| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an entry in a table the runtime keeps for one instance, reachable only over the one channel that instance was handed ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)). | The identity broker checks the chain, and the runtime turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
 
 **A token is bound to its holder.** It names the holder — a device, or an agent or active object
 that a device signs for — and every call that presents it is signed by that device's working key,
 covering the target machine, the operation and the request. A token copied from one call can't be
 replayed elsewhere, against another target or for another operation.
 
-**A local handle is exactly as wide as the token it came from.** The broker gives it the token's
-rights, caveats and expiry, and ties it to the broker's current view of your identity. It dies when
-the token expires, when the holder is suspended or removed, and when the broker or the service
-holding it restarts.
+**A local handle is exactly as wide as the token it came from.** The runtime gives it the token's
+rights, caveats and expiry as the broker checked them, tied to the broker's current view of your
+identity. It dies when the token expires, when the holder is suspended or removed, and when the
+broker or the runtime restarts.
 
 Tokens are short-lived, and each is renewed automatically by the device that issued it. **Revoking
 a token means it stops being renewed**, and the revoker is the kill switch for when waiting for
@@ -340,16 +416,16 @@ The first design does **not** defend against:
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The formal state machine** for identity events, and its checked counterexamples. This is the
-  next design step.
+- **The rules as code, and the harness that runs them** against every ordering, with its checked
+  counterexamples. This is the next design step.
 - **Algorithms.** The signature scheme, the hash and the key-wrapping scheme. These are ADRs, and
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
   each sign only with the schemes, and over the formats, that they were built for.
 - **Working keys.** How long one lives, how its certificate is written, and what a device does with
   the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
-  exactly which pairs of events count as contradictory. Until this is designed, a contested
-  identity stays contested.
+  exactly which pairs of events count as contradictory; two removals of one device do not. Until
+  this is designed, a contested identity stays contested.
 - **Encodings.** The exact format of key events and capability tokens.
 - **Security-key profile.** Which authenticators are supported, how a root key signs an event
   (WebAuthn assertion or a raw CTAP signature), and how the recovery secret is derived (the CTAP
@@ -357,8 +433,12 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   supported combination.
 - **Finding your devices, and the session between them** — see *Networking* in
   [Vision.md](Vision.md#open-topics).
-- **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness period, how clocks are
-  kept trustworthy, and a freshness rule that holds against two devices vouching for each other.
+- **Machines that are not in your key-event log.** How untrusted compute, a storage node and a mock
+  are told who you are, and how each checks a capability of yours
+  ([Vision.md](Vision.md#open-topics)).
+- **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness period, how often a
+  device makes its clock's reading durable, how clocks are kept trustworthy, and a freshness rule
+  that holds against two devices vouching for each other.
 - **Undoing a thief's changes.** Changes a stolen device made and your devices had already merged,
   before it was suspended, can be undone from history. Whether recovery offers to roll back
   everything a device did after a chosen moment is deferred.

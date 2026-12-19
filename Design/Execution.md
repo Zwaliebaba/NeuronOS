@@ -35,7 +35,7 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 
 - **Each instance runs in its own process**, so the platform, and not the runtime alone, keeps
   instances apart. The process is confined: it holds no socket, can open no file and holds no key,
-  and reaches everything through the channels it was handed
+  and reaches everything through the one channel it was handed
   ([Platform.md](Platform.md#confinement)). Several instances inside one process may come later,
   where measurements show it is worth it; that would be a new decision, because the egress check
   rests on this one.
@@ -73,7 +73,7 @@ another.
 
 | Machine | Trusted | Holds data | Example |
 |---|---|---|---|
-| **Your devices** | Yes | Home: everything. Cache: recent and pinned objects. | laptop, phone, server |
+| **Your home and cache devices** | Yes | Home: everything. Cache: recent and pinned objects. | laptop, phone, server |
 | **Your nodes** | With what is placed on them. A rented one, never with a sensitive task. | Only the active objects placed on them and what those own | a central machine in a datacenter, an edge machine at a site |
 | **Untrusted compute** | No | Only what passed the egress check for its work | somebody else's machine |
 | **A storage node** | No | Ciphertext only | the off-site backup |
@@ -146,6 +146,13 @@ be for the real thing.
   started**, and everything it sends carries that label. The runtime sets the label from the
   capabilities it hands over; the app can't lower it. An instance that was handed one sensitive
   object can send nothing off your devices, whatever else it holds.
+- **An instance is handed objects of one task: the one it was started in.** A reference to another
+  task's object opens in that task, and an instance calls only active objects of its own task. A
+  handle received after the start is for the same task, or the call is *rejected*. Without this,
+  an instance holding a sensitive object could write what it read into an object of a task that is
+  not sensitive, and a later instance could send it out with every check passing. Holding two
+  tasks' objects in one instance is deferred with the two rules it needs: no write right on a less
+  protected task, and an export decision from every task held.
 - **Objects that belong to no task have rules of their own** *(follows)*. Your key-event log may be
   shown to any machine that has to check a capability of yours, since it holds no content. A
   component goes wherever its work is placed, since it is the program and not your data. The
@@ -204,7 +211,9 @@ measurements in it ([Components.md](Components.md#p-code)).
 
 The runtime is a service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)): an ordinary process
 on the platform, written in freestanding C that is the same on every platform
-([Platform.md](Platform.md#building-for-a-platform)).
+([Platform.md](Platform.md#building-for-a-platform)). Its interpreter runs in each instance's
+process, and the service keeps what a fault there must not reach: the handles, their protocol
+states and the instance's label ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
 
 ## Deferred
 
@@ -215,6 +224,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Formats.** The component manifest format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.
+- **An instance that holds two tasks' objects**, with the two rules it needs ([Egress](#egress)).
 - **Measurement.** How latency, cost and energy are measured, and how often.
 - **Untrusted compute.** How it is found, paid for and connected to. For the prototype it can be a
   machine you label untrusted.

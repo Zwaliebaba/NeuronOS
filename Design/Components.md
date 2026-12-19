@@ -74,7 +74,15 @@ suite and more than one compiler to compare. P-code has only what is written her
   instructions — and the two must print the same. That checks the compiler and the interpreter
   together, and is the nearest thing to an outside reference that P-code has. It only works for
   programs whose behavior C defines, which the tests must therefore be.
-- **It is the largest single piece of work in the project.** That is known and accepted.
+- **It is the largest single piece of work in the project.** That is known and accepted, and it
+  stands in front of the prototype's first stage: the demonstrator's component is C, built by this
+  compiler.
+- **The interpreter and the verifier are tested on their own, below the compiler.** Every
+  instruction has known-answer tests, including each case in which it stops the instance, and
+  every rule of the verifier has a component that it refuses. They are written out as encoded
+  instructions in the unit tests. No program whose behavior C defines reaches an oversized shift
+  or a division by zero, so the comparison with clang never tests what the runtime's promise of
+  one defined result rests on (AGENTS.md R27).
 
 ## Interfaces
 
@@ -82,6 +90,9 @@ suite and more than one compiler to compare. P-code has only what is written her
   types they pass. There is no second interface language and no generated binding.
 - **Attributes say what C can't.** They mark a type as a [handle](#handles-and-protocol-state), give
   a handle its protocol, and say whether a [link](#components-and-links) is fused or splittable.
+  Each is written through a macro from one NeuronOS header, which expands to nothing for a
+  compiler that does not know the attribute. The same header then compiles under clang for the
+  reference run, where an unknown attribute would otherwise be an error.
 - **Its interface is a component's request for authority.** What it imports lists what it needs.
   Starting it means handing it a handle for each import, and it can reach nothing it wasn't handed
   (AGENTS.md R19).
@@ -91,7 +102,27 @@ suite and more than one compiler to compare. P-code has only what is written her
   because the runtime has to check calls against it and can't read C. That encoding, not the
   header's text, is what is hashed and signed.
 - **An operation that may leave the machine says so in its interface** (AGENTS.md R20): it takes a
-  deadline and returns one of the fixed outcomes ([Failure.md](Failure.md#outcomes)).
+  deadline and returns one of the fixed outcomes ([Failure.md](Failure.md#outcomes); AGENTS.md
+  R22).
+
+## What a call carries
+
+- **A call is a message: bytes, and a separate list of handles.** The bytes are the call's values
+  in the interface's canonical encoding, not C's layout of them in memory, so no padding, pointer
+  or word size crosses an interface. Handles travel beside the bytes and never inside them, so no
+  byte pattern can be mistaken for one.
+- **A handle is lent for the call or given for good**, and the interface says which.
+- **The caller provides the memory for the result.** Nothing is allocated in one component on
+  behalf of another.
+- **One decoder in the runtime turns a message into arguments, driven by the interface's table.**
+  Packing is not left to code the compiler writes into each component: the runtime trusts no
+  compiler (AGENTS.md R27), and one decoder is one thing to verify and to fuzz.
+- **The record is the same on an IPC channel and in a datagram.** A call carries the interface,
+  named by the hash of its canonical encoding; the operation; the intent it belongs to, or the mark
+  that it is a read; what is left of the deadline; the capability — a handle's number on a channel,
+  the token and its chain in a datagram; and the values. Its answer carries the effect, the
+  outcome, a typed detail, and evidence where there is any
+  ([Failure.md](Failure.md#outcomes)).
 
 ## Handles and protocol state
 
@@ -158,6 +189,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Floating point**: the exact results, including which bit pattern a result that is not a number
   has.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
+- **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronOS offers** to components.
 - **How a refused call reaches the app**: stopping the instance, or an outcome it can handle.
 - **What the compiler does with C the standard leaves undefined.**

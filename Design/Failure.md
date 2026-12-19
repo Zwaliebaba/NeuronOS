@@ -31,14 +31,15 @@ An app may attach its own typed detail to a failure, but cannot add a kind, so e
 handles every kind.
 
 **Every outcome states plainly what happened to the effect**: *none* (nothing happened),
-*done*, or *unknown*. Callers don't have to infer it from the outcome's name.
+*done*, or *unknown*. It is one of those three and nothing else, so callers don't have to infer it
+from the outcome's name.
 
 | Outcome | Effect | Meaning | Comes from |
 |---|---|---|---|
-| **Done** | done | Complete. A result from untrusted compute comes with its evidence. | — |
-| **Not yet synced** | done locally | A merge write was accepted locally and reaches your other devices when they meet. | merge objects |
-| **Not confirmed** | unknown, pending | An outside system, such as an airline or a bank, has not confirmed yet. | outside systems |
-| **Waiting for approval** | none yet | An agent's action needs your approval and hasn't had it, for example because you are offline. Nothing has been sent. | agents ([Workspace.md](Workspace.md#approval)) |
+| **Done** | done | Complete. A result from untrusted compute comes with its evidence. An active object that has kept an intent says in its result that work is owed ([ActiveObjects.md](ActiveObjects.md#calls)). | — |
+| **Not yet synced** | done | A merge write was accepted on this device, and reaches your other devices when they meet. | merge objects |
+| **Not confirmed** | unknown | An outside system, such as an airline or a bank, has not confirmed yet. | outside systems |
+| **Waiting for approval** | none | An agent's action needs your approval and hasn't had it, for example because you are offline. Nothing has been sent. | agents ([Workspace.md](Workspace.md#approval)) |
 | **Not available offline** | none | No reachable device holds the object. | cache devices |
 | **Not committed** | none | The object's deciding device is unreachable. | objects decided by one device, egress, the effects journal |
 | **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. | objects decided by one device |
@@ -46,8 +47,9 @@ handles every kind.
 | **Unreachable** | none | The target machine could not be contacted at all, so the request was never sent. | calls between machines |
 | **Rejected** | none | The capability presented is invalid, expired or revoked. | every capability check |
 | **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
-| **Not trusted** | done remotely, nothing committed | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
+| **Not trusted** | none | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
 | **Timed out** | unknown | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver. | calls between machines |
+| **Needs checking** | unknown | The operation may have happened, and no retry is allowed: the intent's end has passed, the receiver has no record of a retry, or an outside system can't promise a safe one. It is looked up or put to you, never sent again by itself. | intents past their end, an heir, outside systems |
 
 **Unreachable promises that nothing was sent.** A request that was sent and never answered may have
 arrived, and is *timed out*. So the transport confirms, with a round trip, that the other machine is
@@ -69,29 +71,47 @@ different IDs. So retries rest on **intents**:
   ID for the action — this booking, not this attempt — and stores it durably first. Every attempt
   and every retry carries the same intent ID. A sibling instance that wants the same action finds
   the existing intent instead of making a second one.
-- **The intent is bound to what it asks for.** It records the caller, the operation and a
-  fingerprint of the request's contents. The same intent ID arriving with different contents is
-  rejected.
+- **The intent is bound to what it asks for, and to where it was sent.** It records the caller,
+  the operation, a fingerprint of the request's contents and, before the first send, the receiver
+  chosen. The same intent ID arriving with different contents is rejected.
 - **A receiver commits the effect and its record of the intent together**, in one durable step, so a
   crash leaves either both or neither. After a restart it still recognizes the intent.
 - **A repeated intent gets the original answer, after a fresh authority check.** The receiver
   re-checks that the caller is still allowed before returning a stored result: a suspended device
   doesn't get one by retrying.
-- **Retries stop at a horizon.** A receiver remembers intents for a stated retention period, and a
-  caller retries only within it. After that, a timed-out intent becomes **unknown, needs checking**,
-  as for outside systems below.
-- **"Timed out" therefore means "outcome unknown, and a retry within the horizon is safe".**
-- **A retry goes to the receiver the request was sent to.** Where several machines could answer —
+- **An intent says when it ends.** The intent records the time after which it must no longer be
+  started, and every request under it carries that time beneath the caller's signature. A receiver
+  never starts a request past that time: it answers from its record where it has one, and *needs
+  checking* otherwise. It forgets an intent only once that time has passed on its own clock, which
+  never runs behind its time floor ([Identity.md](Identity.md#when-a-suspension-bites)), plus the
+  skew the freshness rule allows. So an intent is never forgotten while a request for it could
+  still be started, and both halves of the rule are judged on one clock: the receiver's. A caller
+  with a slow clock can no longer retry into a receiver that has forgotten. A receiver states the
+  longest end it accepts, and refuses an intent that asks for more.
+- **"Timed out" therefore means "outcome unknown, and a retry before the intent's end is safe".**
+  After the end, a timed-out intent becomes *needs checking*, as for outside systems below.
+- **A retry goes to the receiver the intent is bound to.** Where several machines could answer —
   the hosts of a merge active object — a timed-out intent is retried only at the same one. Another
-  host may not have heard of the intent yet and would run it a second time. A different host is
-  tried only after *unreachable*, which promises that nothing was sent.
+  host may not have heard of the intent yet and would run it a second time. *Unreachable* promises
+  that nothing was sent, but it frees the intent for a different host only if no earlier attempt
+  was sent. Once one attempt has ended as anything else, the intent stays with that receiver until
+  it is resolved, however often the receiver is unreachable afterwards.
+- **A retry says that it is one.** The caller records with the intent that it has sent it. Only the
+  first send goes unmarked, and a caller that can't be sure, after a restart, marks the send. A
+  send that ended *unreachable* does not count, since nothing was sent.
+- **A receiver that is not the one an intent was first sent to — an heir, another host — never
+  runs a marked retry it has no record of.** It answers *needs checking*. An heir that took over
+  from a start below the first attempt is the case this is for
+  ([Objects.md](Objects.md#the-deciding-device-is-fixed)).
 - **An intent made while serving another is derived from it.** Its ID is computed from the parent
   intent and the position of the call within it, not made up fresh. If the work is run again —
   after a crash, or by mistake on another host — it asks for the same things under the same IDs.
 - **A merge write needs no intent.** A change is named by its hash, so applying it twice is applying
   it once.
 - **Deadlines propagate.** A call made on behalf of another inherits what is left of the caller's
-  deadline, so a chain of calls can't outlive the request that started it.
+  deadline, so a chain of calls can't outlive the request that started it. The one exception is an
+  intent that an active object has kept as pending: its caller has been answered, and each later
+  attempt takes a deadline of its own ([ActiveObjects.md](ActiveObjects.md#calls)).
 - **Reads need no intent**, but only operations an interface **declares** free of side effects count
   as reads. Anything not declared as a read is treated as a write.
 
@@ -111,9 +131,9 @@ declares:
   it. Within that, the intent ID is sent as the key, and a timeout means *retry is safe*.
 - **How to look an outcome up**, for example by querying a booking reference.
 
-Where neither applies, or the provider's retention has passed, a timeout means **unknown, needs
-checking**. The call is never retried automatically. The outcome is looked up, waits for the
-provider's receipt, or is put to you.
+Where neither applies, or the provider's retention has passed, a timeout means *needs checking*.
+The call is never retried automatically. The outcome is looked up, waits for the provider's
+receipt, or is put to you.
 
 ## Evidence for results
 
@@ -146,11 +166,17 @@ use, so the policy is chosen per use, not per machine.
 - *not yet synced* on a document;
 - *not confirmed* or *waiting for approval* on a booking;
 - *not available offline*, and *ready offline* or *not ready offline*, on a task or file;
-- *held for review* on changes from a suspended or removed device;
+- *held for review* on changes from a suspended or removed device, and on an object whose removed
+  deciding device made a decision above its heir's start;
 - *suspended* on a device, until a root key lifts it or removes the device
   ([Identity.md](Identity.md#device-lifecycle));
-- *pending* on an active object that still has an intent to complete
+- *forked* on a device whose signing chain has two links with one number, and *wrong clock* on a
+  device whose signed times the others refuse;
+- *pending* on an active object that still has an intent to complete, with the host that owns it
   ([ActiveObjects.md](ActiveObjects.md#calls));
+- *needs checking* on the object an intent was made for, when its outcome is unknown and no retry
+  is allowed, with what its interface offers: look it up, wait for a receipt, or say yourself
+  whether it happened;
 - *contested* on your identity, if your two root keys conflict;
 - the backup's age, and whether a restore is verified, stale, incomplete or of unknown freshness
   ([Objects.md](Objects.md#backup-manifests-and-the-checkpoint)).
@@ -162,7 +188,7 @@ part of the first design.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Retention.** How long receivers remember intents, and the matching retry horizon for callers.
+- **Retention.** The longest end a receiver accepts for an intent, and how a caller chooses one.
 - **Encoding.** How outcomes, details and evidence are written in an interface
   ([Components.md](Components.md#interfaces)).
 - **Attestation policy.** Which secure hardware is accepted, with which measurements and how fresh.
