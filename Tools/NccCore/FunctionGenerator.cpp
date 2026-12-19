@@ -113,7 +113,8 @@ public:
       const TypeId type = localDecl.type;
       const bool inMemory =
         localDecl.isAddressTaken || m_types.KindOf(m_types.Unqualified(type)) == TypeKind::Array || m_types.IsRecord(type);
-      m_homes[local] = inMemory ? Home{Home::Kind::Frame, 0, AllocateFrame(type)} : Home{Home::Kind::Slot, AllocateSlot(), 0};
+      m_homes[local] = inMemory || localDecl.alignBytes != 0 ? Home{Home::Kind::Frame, 0, AllocateFrame(type, localDecl.alignBytes)}
+                                                             : Home{Home::Kind::Slot, AllocateSlot(), 0};
     }
     m_labels.resize(decl.labelCount);
     for (std::uint32_t& label : m_labels)
@@ -285,9 +286,10 @@ private:
     return static_cast<std::uint16_t>(first);
   }
 
-  std::uint64_t AllocateFrame(TypeId _type) noexcept
+  std::uint64_t AllocateFrame(TypeId _type, std::uint64_t _alignBytes = 0) noexcept
   {
-    const std::uint64_t alignment = std::max<std::uint64_t>(m_types.AlignOf(_type), 1);
+    // The frame is aligned to 16, so an object asks for no more than that (ADR-018).
+    const std::uint64_t alignment = std::max<std::uint64_t>({m_types.AlignOf(_type), _alignBytes, 1});
     m_frameBytes = RoundUp(m_frameBytes, alignment);
     const std::uint64_t offset = m_frameBytes;
     m_frameBytes += std::max<std::uint64_t>(m_types.SizeOf(_type), 1);

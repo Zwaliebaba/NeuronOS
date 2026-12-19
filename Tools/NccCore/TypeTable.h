@@ -78,9 +78,10 @@ struct Type
 /// A member of a struct or a union.
 struct Member
 {
-  std::string_view name;
+  std::string_view name; // empty for an anonymous struct or union member
   TypeId type = NO_TYPE;
   std::uint64_t offsetBytes = 0;
+  std::uint64_t alignBytes = 0; // its `alignas`, when stricter than its type's; zero otherwise
 };
 
 /// What a struct type says about the interface it is (Design/Components.md, "Writing an interface").

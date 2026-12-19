@@ -230,6 +230,14 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
+  if (text == "alignas" || text == "_Alignas")
+  {
+    if (const Result<void> aligned = ParseAlignas(_context, _specifiers); !aligned)
+    {
+      return Failure(aligned.error());
+    }
+    return true;
+  }
   if (text == "inline" || text == "_Noreturn")
   {
     if (_context != SpecifierContext::Declaration)
@@ -247,8 +255,7 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return true;
   }
   if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
-      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "alignas" ||
-      text == "_Alignas")
+      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
@@ -561,6 +568,76 @@ Result<void> ParserState::ParseMemberDeclaration(std::vector<Member>& _members)
   return ParseMemberDeclarators(*specifiers, _members);
 }
 
+Result<void> ParserState::ParseAlignas(SpecifierContext _context, Specifiers& _specifiers)
+{
+  // `alignas(type-name)` or `alignas(constant-expression)`: an object or a member, never a type, a function or a
+  // parameter (C23 6.7.6). Zero asks for nothing.
+  const Place place = Take().place;
+  if (_context == SpecifierContext::Parameter || _context == SpecifierContext::TypeName)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, place);
+  }
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  std::uint64_t alignment = 0;
+  if (StartsTypeName())
+  {
+    const Result<TypeId> type = ParseTypeName();
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    if (T().KindOf(*type) == TypeKind::Function || !T().IsComplete(*type))
+    {
+      return Fault(CompileFault::IncompleteType, place);
+    }
+    alignment = T().AlignOf(*type);
+  }
+  else
+  {
+    const Result<ConstantValue> constant = ParseConstantExpression();
+    if (!constant)
+    {
+      return Failure(constant.error());
+    }
+    const bool isNegative = T().IsSigned(constant->type) && static_cast<std::int64_t>(constant->value) < 0;
+    if (isNegative || constant->value > ALIGNMENT_MAX_BYTES || (constant->value & (constant->value - 1)) != 0)
+    {
+      return Fault(CompileFault::OutOfRange, constant->place);
+    }
+    alignment = constant->value;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!_specifiers.hasAlignas)
+  {
+    _specifiers.alignasPlace = place;
+  }
+  _specifiers.hasAlignas = true;
+  _specifiers.alignBytes = std::max(_specifiers.alignBytes, alignment);
+  return {};
+}
+
+Result<void> ParserState::CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic)
+{
+  // An `alignas` may not ask for less than the type needs, and an object on the stack for no more than 16, which is
+  // what the frame is aligned to (ADR-018).
+  const std::uint64_t natural = T().IsComplete(_type) ? T().AlignOf(_type) : 1;
+  if (_specifiers.alignBytes != 0 && _specifiers.alignBytes < natural)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.alignasPlace);
+  }
+  if (_isAutomatic && std::max(_specifiers.alignBytes, natural) > AUTOMATIC_ALIGNMENT_MAX_BYTES)
+  {
+    return Fault(CompileFault::NotSupportedYet, _specifiers.hasAlignas ? _specifiers.alignasPlace : _specifiers.place);
+  }
+  return {};
+}
+
 Result<void> ParserState::AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members)
 {
   // `struct { int a; };` or `union { ... };` inside a record: its members are found as if they were the outer
@@ -663,9 +740,14 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
     {
       return Fault(CompileFault::Redeclared, declarator->place);
     }
+    if (const Result<void> aligned = CheckAlignas(_specifiers, *type, false); !aligned)
+    {
+      return aligned;
+    }
     Member member;
     member.name = declarator->name;
     member.type = *type;
+    member.alignBytes = _specifiers.alignBytes > T().AlignOf(*type) ? _specifiers.alignBytes : 0;
     _members.push_back(member);
     if (!IsPunct(Punctuator::Comma))
     {
@@ -1832,6 +1914,10 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
       }
     }
     Result<DeclId> id = Fault(CompileFault::None, declarator->place);
+    if ((specifiers.storage == StorageClass::Typedef || isFunction) && specifiers.hasAlignas)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, specifiers.alignasPlace);
+    }
     if (specifiers.storage == StorageClass::Typedef)
     {
       Attributes all = specifiers.attributes;
@@ -1852,7 +1938,16 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
     }
     else
     {
+      const bool isAutomatic = !IsFileScope() && specifiers.storage != StorageClass::Static && specifiers.storage != StorageClass::Extern;
+      if (const Result<void> aligned = CheckAlignas(specifiers, *type, isAutomatic); !aligned)
+      {
+        return aligned;
+      }
       id = DeclareObject(specifiers, *declarator, *type, hasInitializer);
+      if (id && specifiers.alignBytes > T().AlignOf(*type))
+      {
+        D(*id).alignBytes = std::max(D(*id).alignBytes, specifiers.alignBytes);
+      }
     }
     if (!id)
     {

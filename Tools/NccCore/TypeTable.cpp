@@ -232,7 +232,7 @@ bool TypeTable::CompleteRecord(TypeId _record, std::vector<Member> _members) noe
   for (Member& member : _members)
   {
     const std::uint64_t memberSize = SizeOf(member.type);
-    const std::uint64_t memberAlign = AlignOf(member.type);
+    const std::uint64_t memberAlign = std::max<std::uint64_t>(AlignOf(member.type), member.alignBytes);
     alignment = std::max(alignment, memberAlign);
     if (isUnion)
     {

@@ -939,11 +939,44 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "typeof(1) x;");
   }
 
-  TEST_METHOD(ThreadLocalAndAlignasAreNotSupportedYet)
+  TEST_METHOD(ThreadLocalIsNotSupportedYet)
   {
     ExpectFault(CompileFault::NotSupportedYet, 1, "thread_local int x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Thread_local int x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "alignas(8) int x;");
+  }
+
+  TEST_METHOD(AlignasMakesAnObjectOrAMemberStricter)
+  {
+    const auto parsed = ParseText("alignas(64) int x;\n_Alignas(long) char c;\nalignas(0) short s;\n"
+                                  "struct S { char c; alignas(16) int i; } y;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(64, Find(*parsed, "x")->alignBytes);
+    Assert::AreEqual<std::uint64_t>(8, Find(*parsed, "c")->alignBytes);
+    Assert::AreEqual<std::uint64_t>(0, Find(*parsed, "s")->alignBytes);
+    const TypeId record = Find(*parsed, "y")->type;
+    Assert::AreEqual<std::uint64_t>(32, parsed->program.types.SizeOf(record));
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.AlignOf(record));
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.RecordOf(record).members[1].offsetBytes);
+  }
+
+  TEST_METHOD(AlignasIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(3) int x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(-8) int x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(8192) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "alignas(2) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef alignas(8) int T;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "alignas(8) int f(void);");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int f(alignas(8) int a);");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "unsigned long n = sizeof(alignas(8) int);");
+    ExpectFault(CompileFault::IncompleteType, 1, "struct T; alignas(struct T) int x;");
+  }
+
+  TEST_METHOD(AlignasOnTheStackIsBoundedByTheFrame)
+  {
+    Assert::IsFalse(ParseText("void f(void) { alignas(16) char c; static alignas(4096) char page[4096]; }")->error.has_value());
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f(void) { alignas(32) char c; }");
+    ExpectFault(CompileFault::NotSupportedYet, 2, "struct B { alignas(64) char c; };\nvoid f(void) { struct B b; }");
   }
 
   TEST_METHOD(AutoWithoutATypeIsNotSupportedYet)

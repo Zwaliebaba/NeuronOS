@@ -729,7 +729,7 @@ private:
     const auto place = [&](DeclId _decl) noexcept
     {
       const TypeId type = DeclOf(_decl).type;
-      address = RoundUp(address, std::max<std::uint64_t>(m_types.AlignOf(type), 1));
+      address = RoundUp(address, std::max<std::uint64_t>({m_types.AlignOf(type), DeclOf(_decl).alignBytes, 1}));
       m_layout.objectAddresses[_decl] = address;
       address += std::max<std::uint64_t>(m_types.SizeOf(type), 1);
     };

@@ -167,6 +167,11 @@ struct SpecifierWords
   TypeId otherType = NO_TYPE;
 };
 
+/// The strictest `alignas` ncc takes: a page of the memory. An object on the stack may ask for no more than 16, which
+/// is what every frame is aligned to (ADR-018).
+inline constexpr std::uint64_t ALIGNMENT_MAX_BYTES = 4096;
+inline constexpr std::uint64_t AUTOMATIC_ALIGNMENT_MAX_BYTES = 16;
+
 enum class SpecifierContext : std::uint8_t
 {
   Declaration,
@@ -190,6 +195,9 @@ struct Specifiers
   Place place;              // the first token
   bool declaresTag = false; // `struct S`, or `enum E`, which the declaration names
   bool tagIsNamed = false;
+  std::uint64_t alignBytes = 0; // the strictest `alignas` among them; zero when there is none, or each was zero
+  bool hasAlignas = false;
+  Place alignasPlace;
 };
 
 struct ConstantValue
@@ -352,6 +360,8 @@ private:
   [[nodiscard]] Result<void> ParseStructBody(TypeId _record, const Place& _place);
   [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
+  [[nodiscard]] Result<void> ParseAlignas(SpecifierContext _context, Specifiers& _specifiers);
+  [[nodiscard]] Result<void> CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic);
   [[nodiscard]] Result<void> AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] bool HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept;
   [[nodiscard]] bool FindMemberPath(const std::vector<Member>& _members, std::string_view _name, std::vector<Member>& _path) const;

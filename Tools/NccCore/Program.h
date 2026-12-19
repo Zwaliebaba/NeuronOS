@@ -268,7 +268,8 @@ struct Decl
   bool isAddressTaken = false; // `&` was applied to it, directly or through a member
   bool isConstexpr = false;
   bool isNodiscard = false;
-  bool isBuiltIn = false; // `[[nc::builtin]]`
+  bool isBuiltIn = false;       // `[[nc::builtin]]`
+  std::uint64_t alignBytes = 0; // an object's `alignas`, when it is stricter than its type's; zero otherwise
 
   std::int64_t value = 0; // EnumConstant: its value
 
