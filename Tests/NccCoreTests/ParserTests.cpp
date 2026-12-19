@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Tests/NccCoreTests/ParseText.h"
 
+#include <algorithm>
 #include <string>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
