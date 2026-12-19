@@ -284,10 +284,19 @@ public:
 
   TEST_METHOD(AnInterfaceNamesAtMost255Others)
   {
-    // One interface with a handle of each of the others.
-    const auto naming = [](std::uint32_t _othersCount)
+    // One interface with a handle of each of the others, which differ in their names and so in their hashes.
+    std::vector<std::string> names;
+    for (std::uint32_t other = 0; other <= 256; ++other)
     {
-      std::vector<InterfaceParts> interfaces(_othersCount + 1, Naming("B", {}));
+      names.push_back("B" + std::to_string(other));
+    }
+    const auto naming = [&names](std::uint32_t _othersCount)
+    {
+      std::vector<InterfaceParts> interfaces(_othersCount + 1);
+      for (std::uint32_t other = 1; other <= _othersCount; ++other)
+      {
+        interfaces[other] = Naming(names[other], {});
+      }
       interfaces[0] = Naming("A", {});
       ValueParts& value = interfaces[0].operations[0].parameters[0];
       for (std::uint32_t other = 1; other <= _othersCount; ++other)
@@ -303,15 +312,38 @@ public:
     ExpectFault(WriteFault::CountOutOfRange, 0, naming(256));
   }
 
-  TEST_METHOD(ADescriptionLargerThanItsCeilingIsRefused)
+  TEST_METHOD(AnInterfaceThatIsInTheSetTwiceIsNamedOnce)
+  {
+    // An interface is its hash. B stands at two places, and A has a handle of each, with a third interface between
+    // them: A names two interfaces, not three, and both handles of B say the same one.
+    const std::vector<InterfaceParts> interfaces = {Naming("B", {}), Naming("B", {}), Naming("C", {}), Naming("A", {0, 2, 1})};
+    const auto encoded = EncodeInterfaces(interfaces, NO_CEILING);
+    Assert::IsTrue(encoded.has_value());
+    Assert::IsTrue((*encoded)[0].hash == (*encoded)[1].hash);
+    const Bytes& a = (*encoded)[3].description;
+    Assert::AreEqual(std::uint32_t{2}, std::uint32_t{a[NAMED_COUNT_OFFSET]});
+    Assert::IsTrue(HoldsHash(a, FIRST_HASH_OFFSET, (*encoded)[0].hash));
+    Assert::IsTrue(HoldsHash(a, FIRST_HASH_OFFSET + Crypto::HASH256_BYTES, (*encoded)[2].hash));
+    Assert::AreEqual(std::uint32_t{1}, std::uint32_t{a[HandleInterfaceOffset(2, 0)]});
+    Assert::AreEqual(std::uint32_t{2}, std::uint32_t{a[HandleInterfaceOffset(2, 1)]});
+    Assert::AreEqual(std::uint32_t{1}, std::uint32_t{a[HandleInterfaceOffset(2, 2)]});
+    Assert::AreEqual(HandleInterfaceOffset(2, 3) - 2, a.size(), L"three runs, and nothing after them");
+  }
+
+  TEST_METHOD(DescriptionsLargerTogetherThanTheirCeilingAreRefused)
   {
     const std::vector<InterfaceParts> interfaces = {Naming("A", {}), Io()};
     const auto encoded = EncodeInterfaces(interfaces, NO_CEILING);
     Assert::IsTrue(encoded.has_value());
+    const std::size_t aBytes = (*encoded)[0].description.size();
     const std::size_t ioBytes = (*encoded)[1].description.size();
+    Assert::AreEqual(std::size_t{26}, aBytes);
     Assert::AreEqual(std::size_t{41}, ioBytes);
-    Assert::IsTrue(EncodeInterfaces(interfaces, ioBytes).has_value(), L"A is the smaller, so both fit");
-    ExpectFault(WriteFault::TooLarge, 1, interfaces, ioBytes - 1);
+    // The ceiling is for all of them together, and the fault says which one went over it.
+    Assert::IsTrue(EncodeInterfaces(interfaces, aBytes + ioBytes).has_value());
+    ExpectFault(WriteFault::TooLarge, 1, interfaces, aBytes + ioBytes - 1);
+    ExpectFault(WriteFault::TooLarge, 1, interfaces, ioBytes);
+    ExpectFault(WriteFault::TooLarge, 0, interfaces, aBytes - 1);
     ExpectFault(WriteFault::TooLarge, 0, interfaces, 0);
   }
 

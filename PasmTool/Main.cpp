@@ -98,6 +98,8 @@ void Say(std::string_view _what, const char* _path)
   const bool isClosed = std::fclose(file) == 0;
   if (!isWritten || !isClosed)
   {
+    // Half a file is not left behind for a later step of a build to find and take for the whole.
+    (void)std::remove(_path);
     Say("can't write", _path);
     return false;
   }
@@ -157,7 +159,12 @@ void Say(std::string_view _what, const char* _path)
   }
   if (_textPath == nullptr)
   {
-    (void)std::fwrite(text->data(), 1, text->size(), stdout);
+    const bool isWritten = std::fwrite(text->data(), 1, text->size(), stdout) == text->size();
+    if (!isWritten || std::fflush(stdout) != 0)
+    {
+      Say("can't write", "the text to the console");
+      return EXIT_NOT_RUN;
+    }
   }
   else if (!WriteFile(_textPath, *text))
   {
@@ -181,6 +188,13 @@ int main(int _argc, char** _argv)
 {
   const std::span<char*> arguments(_argv, static_cast<std::size_t>(_argc));
   const std::string_view command = arguments.size() > 1 ? arguments[1] : "";
+  // Writing over what was read loses the source for good. Two spellings of one path are not told apart here: this
+  // catches the slip of naming one file twice.
+  if (arguments.size() == 4 && std::string_view(arguments[2]) == std::string_view(arguments[3]))
+  {
+    Say("would write over its own input:", arguments[2]);
+    return EXIT_NOT_RUN;
+  }
   if (command == "assemble" && arguments.size() == 4)
   {
     return AssembleFile(arguments[2], arguments[3]);

@@ -11,11 +11,13 @@
 // (Runtime/Instance.h).
 #pragma once
 
+#include "PCode/ComponentFile.h"
 #include "PCode/Fault.h"
 #include "Runtime/Component.h"
 #include "Runtime/Memory.h"
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -79,14 +81,17 @@ public:
   [[nodiscard]] std::span<std::uint64_t> Slots() noexcept;
 
 private:
-  // One call that has not returned. The interpreter keeps these, and never the member's memory.
+  // One call that has not returned. The interpreter keeps these, and never the member's memory. A frame's slots
+  // are the last of those in use when it is the innermost, so where they begin is not kept. It is eight bytes, the
+  // size of a slot, because one is set aside for every frame slot when the member is made.
   struct Frame
   {
-    std::uint64_t firstSlot = 0;         // where this call's slots begin, among the member's frame slots
-    std::uint32_t functionNumber = 0;    // the function running in this frame, from 1
     std::uint32_t returnInstruction = 0; // where the caller goes on, in its own function
+    std::uint16_t functionNumber = 0;    // the function running in this frame, from 1
     std::uint16_t resultSlot = 0;        // the caller's slot for what this call returns
   };
+  static_assert(sizeof(Frame) == sizeof(std::uint64_t));
+  static_assert(PCode::FUNCTION_COUNT_MAX <= std::numeric_limits<std::uint16_t>::max());
 
   [[nodiscard]] bool PushFrame(std::uint32_t _functionNumber, const std::uint64_t* _arguments, std::uint32_t _returnInstruction,
                                std::uint16_t _resultSlot) noexcept;
@@ -95,7 +100,7 @@ private:
   Memory m_memory;
   std::vector<std::uint64_t> m_frameSlots; // as many as the component declares, set aside at the start
   std::uint64_t m_usedSlotCount = 0;
-  std::vector<Frame> m_frames;     // never more of them than frame slots, since every frame takes one
+  std::vector<Frame> m_frames;     // never more of them than frame slots, and room for that many from the start
   std::uint32_t m_instruction = 0; // in the innermost frame's function: where the member goes on
 };
 

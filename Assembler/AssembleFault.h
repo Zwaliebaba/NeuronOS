@@ -42,7 +42,7 @@ enum class AssembleFault : std::uint32_t
   WrongOperand,         // a slot where a number belongs, or the other way round
   NumberOutOfRange,     // a number that does not fit the field it is for
   InterfaceNamesItself, // interfaces that pass handles of each other in a circle, which no hash can describe
-  TooLarge              // a text or a component larger than the assembler's ceiling
+  TooLarge              // a text, a line or a component larger than the assembler's ceiling
 };
 
 struct AssembleError

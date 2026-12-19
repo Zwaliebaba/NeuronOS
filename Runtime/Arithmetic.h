@@ -173,6 +173,24 @@ template <std::floating_point F> [[nodiscard]] constexpr F PowerOfTwo(int _expon
   return value;
 }
 
+// Everything here that works on a floating-point number takes it to be binary32 or binary64.
+static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<double>::is_iec559);
+
+/// A quotient. A divisor of zero never reaches the processor's division, which C++ leaves undefined: zero or what
+/// is not a number, divided by zero, is not a number, and anything else is infinity with the sign the two give it.
+template <std::floating_point F> [[nodiscard]] inline F DivideFloat(F _dividend, F _divisor) noexcept
+{
+  if (_divisor != F{0})
+  {
+    return _dividend / _divisor;
+  }
+  if (std::isnan(_dividend) || _dividend == F{0})
+  {
+    return std::numeric_limits<F>::quiet_NaN();
+  }
+  return std::signbit(_dividend) != std::signbit(_divisor) ? -std::numeric_limits<F>::infinity() : std::numeric_limits<F>::infinity();
+}
+
 /// A floating-point number as a signed integer, rounded towards zero. One too large gives the largest integer, one
 /// too small the smallest, and one that is not a number gives zero.
 template <std::signed_integral To, std::floating_point F> [[nodiscard]] inline To SaturateToSigned(F _value) noexcept

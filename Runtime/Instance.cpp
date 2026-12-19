@@ -500,7 +500,9 @@ bool Instance::FinishCall(std::uint64_t _returned, RunResult& _outResult) noexce
 {
   if (m_calls.empty())
   {
-    // A function that was entered by its number: what it returned is the answer.
+    // A function that was entered by its number: what it returned is the answer, and it has no bytes. Those in
+    // hand are of a call the function made, and are no one's to read.
+    m_bytes.clear();
     m_state = InstanceState::Idle;
     _outResult = RunResult{.status = RunStatus::Returned, .value = _returned, .fault = {}};
     return false;

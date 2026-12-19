@@ -8,6 +8,14 @@
 namespace Neuron::PCode
 {
 
+namespace
+{
+
+// What the smallest entry takes in the section: its role and the size of a description of no bytes.
+constexpr std::size_t ENTRY_BYTES_MIN = 8;
+
+} // namespace
+
 InterfaceSectionFault ReadInterfaceSection(std::span<const std::uint8_t> _section, std::vector<InterfaceSectionEntry>& _outEntries) noexcept
 {
   CoreLibrary::ByteReader reader(_section);
@@ -22,9 +30,19 @@ InterfaceSectionFault ReadInterfaceSection(std::span<const std::uint8_t> _sectio
     return InterfaceSectionFault::ZeroNotZero;
   }
 
-  // The list grows by what was read, never by the count: an entry is at least 8 bytes, so the section's size bounds
-  // it (AGENTS.md R16).
+  // The count is the file's. It is held against the ceiling, and against the entries the section has room for,
+  // before anything is sized by it (AGENTS.md R16): an entry in the list is larger than the 8 bytes the smallest
+  // one takes in the file.
+  if (interfaceCount > INTERFACE_COUNT_MAX)
+  {
+    return InterfaceSectionFault::TooManyEntries;
+  }
+  if (interfaceCount > reader.RemainingBytes() / ENTRY_BYTES_MIN)
+  {
+    return InterfaceSectionFault::Truncated;
+  }
   std::vector<InterfaceSectionEntry> entries;
+  entries.reserve(interfaceCount);
   for (std::uint32_t index = 0; index < interfaceCount; ++index)
   {
     std::uint32_t role = 0;

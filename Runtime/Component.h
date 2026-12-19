@@ -44,7 +44,9 @@ class Component
 {
 public:
   /// Checks every rule on the bytes of a component file. The caller bounds the size of what it passes: the copy
-  /// kept is that size, and every table made here is smaller than it.
+  /// kept is that size, and the tables made here grow with it and with nothing else. They can be several times the
+  /// file: an operation of 8 bytes in a description becomes some 40 bytes of tables (measured: 255 MiB of tables
+  /// for a file of 63.5 MiB made of nothing else).
   [[nodiscard]] static std::expected<Component, VerifyError> Verify(std::span<const std::uint8_t> _file) noexcept;
 
   Component(Component&&) noexcept = default;

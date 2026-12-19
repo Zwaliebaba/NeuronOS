@@ -29,6 +29,11 @@ applies them. Those the design states outright are not repeated here. The ones i
 - **The memory is no larger than 2⁶⁴ − 1 − 65,536 bytes.** It begins at address 65,536 and an
   address is 64 bits, so anything larger has bytes with no address, and the place of the call
   area, which is counted from the end, would wrap.
+- **The count of interfaces is held against 65,536, and against the room the section has, before
+  a list is made for it.** The reader in `PCode` first made the list and the verifier counted
+  afterwards, so a file of 64 MiB of empty entries cost 192 MiB before it was refused; the
+  printer, which shares the reader, sized four tables by the same count and reached 1.6 GB. The
+  independent review found both.
 - **A component lists at most 65,536 interfaces.** `calli` names one in 16 bits. An entry past
   that could never be called, and the ceiling bounds every table the verifier makes from the list
   (AGENTS.md R16).

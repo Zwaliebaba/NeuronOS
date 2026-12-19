@@ -156,6 +156,17 @@ public:
     Assert::AreEqual(std::uint64_t{2}, ServiceCalls(group));
   }
 
+  TEST_METHOD(AFunctionEnteredByItsNumberKeepsNoBytesOfACallItMade)
+  {
+    // The service's answer to the client passed through the instance. It is the client's, and whoever entered the
+    // client's function by its number is handed what that function returned and nothing else.
+    Group group(ClientAndService());
+    Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_ADD), {HANDLE, 0x1111111111111111u, 0x2222222222222222u, RESULT}));
+    Assert::AreEqual(std::uint64_t{0x3333333333333333u}, group.U64At(CLIENT, RESULT));
+    ExpectState(InstanceState::Idle, group);
+    Assert::IsTrue(group.Instance().AnswerBytes().empty());
+  }
+
   TEST_METHOD(BytesCrossAsACountedArray)
   {
     Group group(ClientAndService());

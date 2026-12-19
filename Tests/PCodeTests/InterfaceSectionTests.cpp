@@ -74,9 +74,33 @@ public:
     }
   }
 
+  TEST_METHOD(ACountAboveTheCeilingIsRefusedBeforeAnEntryIsRead)
+  {
+    // The ceiling is 65,536. The count is refused for what it says, whether or not the entries are there.
+    ExpectFault(PCode::InterfaceSectionFault::TooManyEntries, Join({U32(65537), U32(0)}));
+    ExpectFault(PCode::InterfaceSectionFault::TooManyEntries, Join({U32(0xFFFFFFFFu), U32(0)}));
+    ExpectFault(PCode::InterfaceSectionFault::TooManyEntries, Join({U32(65537), U32(0), Bytes(std::size_t{65537} * 8, 0)}));
+    // What must be zero is looked at first.
+    ExpectFault(PCode::InterfaceSectionFault::ZeroNotZero, Join({U32(65537), U32(1)}));
+
+    // Exactly at the ceiling, every entry is read: 65,536 entries of no description, each of role 1.
+    Bytes atCeiling = Join({U32(65536), U32(0)});
+    for (std::uint32_t index = 0; index < 65536; ++index)
+    {
+      const Bytes entry = Join({U32(1), U32(0)});
+      atCeiling.insert(atCeiling.end(), entry.begin(), entry.end());
+    }
+    std::vector<PCode::InterfaceSectionEntry> entries;
+    Assert::AreEqual(static_cast<std::uint32_t>(PCode::InterfaceSectionFault::None), static_cast<std::uint32_t>(Read(atCeiling, entries)));
+    Assert::AreEqual(std::size_t{65536}, entries.size());
+  }
+
   TEST_METHOD(ACountLargerThanTheSectionIsTruncated)
   {
-    ExpectFault(PCode::InterfaceSectionFault::Truncated, Join({U32(0xFFFFFFFFu), U32(0)}));
+    ExpectFault(PCode::InterfaceSectionFault::Truncated, Join({U32(1), U32(0)}));
+    ExpectFault(PCode::InterfaceSectionFault::Truncated, Join({U32(65536), U32(0)}));
+    // Two entries stated, and room for one and seven bytes more.
+    ExpectFault(PCode::InterfaceSectionFault::Truncated, Join({U32(2), U32(0), U32(1), U32(0), Bytes(7, 0)}));
     ExpectFault(PCode::InterfaceSectionFault::Truncated, Join({U32(1), U32(0), U32(1), U32(0xFFFFFFFFu), Bytes{1, 2, 3, 4}}));
   }
 

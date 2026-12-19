@@ -5,7 +5,7 @@
 // and say the same on any machine.
 //
 // Each takes a pointer to the first byte and reads or writes exactly as many bytes as its name says. The caller has
-// checked that they are there: Library/ByteReader.h is the checked way in, and these are what it is made of.
+// checked that they are there: CoreLibrary/ByteReader.h is the checked way in, and these are what it is made of.
 #pragma once
 
 #include <cstdint>

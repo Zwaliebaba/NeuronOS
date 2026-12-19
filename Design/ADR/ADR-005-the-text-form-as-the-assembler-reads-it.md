@@ -51,7 +51,19 @@ number does. A label of a function belongs to that function. No name is written 
 **Ceilings.** A text of more than 16 MiB and a component of more than 64 MiB are refused
 (AGENTS.md R16), and the memory image is not written out before its size is known to fit. They
 are named constants in `Assembler/Assembler.h`, chosen as far above anything a test or an app
-needs, not measured.
+needs, not measured. Two more came from the independent review, which found a text of 16 MiB
+that made the assembler hold over a gigabyte. A line has at most 2²⁰ tokens: a value of 65,535
+runs is written on one line, at up to eight tokens a run, and a token in memory is many times
+its size in the text. And what the protocols of all interfaces come to, three bytes for each
+operation in each state, is held against the component's ceiling before any of it is built,
+since a short line for an operation stands for up to 255 states. Measured on the review's
+inputs, with clang at `-O2` on Linux: 943 MB, 1.27 GB and 1.6 GB before, and 103, 89 and 112 MiB
+after, most of which is the text itself.
+
+**The tool's files.** `PasmTool` removes what it wrote when a write fails, so that half a file
+is not left for a later step to find; it ends with 1 when the console does not take what it
+prints; and it refuses to write to the path it read from. Two spellings of one path are not told
+apart. The review found all three.
 
 **The printer.** It refuses bytes that have no text form and prints everything else, including a
 component the verifier refuses where it can: a word that is no instruction as `.word`, and a

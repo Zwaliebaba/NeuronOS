@@ -48,6 +48,17 @@ text to reach a format it already holds as data.
   (R16). **The verifier stays the only judge of a component** (R27). A check added to the writer
   is a help to whoever writes the front and is never what the runtime leans on, and a test needs
   to be able to write a component the verifier must refuse.
+- **Two things are not written as given**, because the parts have nowhere to say them. A state
+  an operation is not allowed in is written as three zero bytes, whatever the two states of the
+  step say, and a run that is not a handle is written as naming no interface, whatever its target
+  says. A component that breaks either rule is written by hand, in a test.
+- **An interface is its hash, so one that is in the set twice is named once.** A component may
+  list one interface at two places. A third interface with a handle of each names one interface,
+  not two, and both runs say the same number. The writer first told them apart by place, and
+  wrote one hash twice, which the verifier refuses; the independent review found that. The limit
+  of 255 named interfaces is still counted by place, which refuses a little more than it must.
+- **The ceiling of `EncodeInterfaces` is for all descriptions together**, not for each: they are
+  all part of one component, and each is alive until the file is written.
 - **It returns a fault and never throws** ([ADR-002](ADR-002-errors-are-returned.md)):
   `WriteFault`, with the index of the interface it was found in where there is one.
 - **What stayed in the assembler** is the text: the lexer, names and labels, the line a fault is

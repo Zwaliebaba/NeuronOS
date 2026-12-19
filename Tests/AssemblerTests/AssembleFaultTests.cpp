@@ -359,6 +359,28 @@ public:
     ExpectFault(AssembleFault::TooLarge, 0, tooLong);
   }
 
+  TEST_METHOD(ALineOrDescriptionsThatAreTooLarge)
+  {
+    // The fault is at the line that has too many tokens.
+    const std::string commas(Assembler::ASSEMBLER_LINE_TOKEN_COUNT_MAX + 1, ',');
+    ExpectFault(AssembleFault::TooLarge, 2, ".version 1\n" + commas + "\n");
+
+    // A short line for an operation is three bytes for every state of its interface: 87,721 operations in 255
+    // states are more than the largest component. The fault is at the interface that goes over.
+    std::string text = ".version 1\n.interface A fused import\n.states 255\n";
+    for (std::uint32_t operation = 0; operation < 65535; ++operation)
+    {
+      text += ".operation o read\n";
+    }
+    text += ".end\n.interface B fused import\n.states 255\n";
+    for (std::uint32_t operation = 0; operation < 22186; ++operation)
+    {
+      text += ".operation o read\n";
+    }
+    text += ".end\n";
+    ExpectFault(AssembleFault::TooLarge, 65540, text);
+  }
+
   TEST_METHOD(AComponentOfTheLargestSizeIsRefusedAsAWholeNotInItsParts)
   {
     // The image alone fits, and with the header it does not.

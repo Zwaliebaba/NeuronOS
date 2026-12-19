@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "ComponentWriter/InterfaceParts.h"
 #include "CoreLibrary/ByteWriter.h"
+#include "Crypto/ConstantTime.h"
 #include "Crypto/HashKind.h"
 #include "PCode/InterfaceEncoding.h"
 
@@ -108,15 +109,33 @@ void WriteName(CoreLibrary::ByteWriter& _writer, std::string_view _name) noexcep
   {
     return WriteFault::CountOutOfRange;
   }
+  // An interface is its hash. Two of the set that are one interface, handed in twice, are named once: `named` is
+  // the places whose hashes differ, in the order they were first named, and `numbers` is each target's number
+  // among them, from 1.
+  std::vector<std::uint32_t> named;
+  std::vector<std::uint16_t> numbers;
+  named.reserve(_targets.size());
+  numbers.reserve(_targets.size());
+  for (const std::uint32_t target : _targets)
+  {
+    const auto same = std::ranges::find_if(named, [&](std::uint32_t _other)
+                                           { return Crypto::ConstantTimeEqual(_encoded[_other].hash, _encoded[target].hash); });
+    numbers.push_back(static_cast<std::uint16_t>(same - named.begin() + 1));
+    if (same == named.end())
+    {
+      named.push_back(target);
+    }
+  }
+
   // A write that does not fit is remembered by the writer, and asked about once at the end.
   CoreLibrary::ByteWriter writer(_descriptionBytesMax);
   writer.WriteU32(PCode::INTERFACE_ENCODING_VERSION);
   writer.WriteU8(_entry.linkKind);
   writer.WriteU8(static_cast<std::uint8_t>(_entry.stateCount));
   writer.WriteU16(static_cast<std::uint16_t>(_entry.operations.size()));
-  writer.WriteU8(static_cast<std::uint8_t>(_targets.size()));
+  writer.WriteU8(static_cast<std::uint8_t>(named.size()));
   WriteName(writer, _entry.name);
-  for (const std::uint32_t target : _targets)
+  for (const std::uint32_t target : named)
   {
     writer.WriteBytes(_encoded[target].hash);
   }
@@ -145,9 +164,8 @@ void WriteName(CoreLibrary::ByteWriter& _writer, std::string_view _name) noexcep
           std::uint16_t handleInterface = 0;
           if (IsHandleOfAnother(run))
           {
-            // Named interfaces are numbered from 1, in the order they were first named.
             const auto found = std::ranges::find(_targets, run.handleTarget);
-            handleInterface = static_cast<std::uint16_t>(found - _targets.begin() + 1);
+            handleInterface = numbers[static_cast<std::size_t>(found - _targets.begin())];
           }
           writer.WriteU8(run.kind);
           writer.WriteU8(run.handleMode);
@@ -172,8 +190,9 @@ void WriteName(CoreLibrary::ByteWriter& _writer, std::string_view _name) noexcep
 // One that names another holds the other's hash, so the other is written first; this walks them in that order
 // without calling itself, so that a long chain is not a deep stack.
 std::expected<std::vector<EncodedInterface>, WriteError> EncodeInterfaces(std::span<const InterfaceParts> _interfaces,
-                                                                          std::size_t _descriptionBytesMax) noexcept
+                                                                          std::size_t _bytesMax) noexcept
 {
+  std::size_t remainingBytes = _bytesMax; // of the ceiling, which is for all the descriptions together
   enum class Progress : std::uint8_t
   {
     NotStarted,
@@ -220,11 +239,12 @@ std::expected<std::vector<EncodedInterface>, WriteError> EncodeInterfaces(std::s
         waiting.push_back(*pending);
         continue;
       }
-      const WriteFault fault = EncodeDescription(_interfaces[current], targets[current], encoded, _descriptionBytesMax, encoded[current]);
+      const WriteFault fault = EncodeDescription(_interfaces[current], targets[current], encoded, remainingBytes, encoded[current]);
       if (fault != WriteFault::None)
       {
         return std::unexpected(WriteError{.fault = fault, .interfaceIndex = current});
       }
+      remainingBytes -= encoded[current].description.size();
       progress[current] = Progress::Done;
       waiting.pop_back();
     }

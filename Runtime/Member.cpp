@@ -87,6 +87,9 @@ Member::Member(const Component& _component, std::span<std::uint8_t> _memory) noe
     m_memory(_memory, _component.Header().readOnlyBytes),
     m_frameSlots(_component.Header().frameSlotCount)
 {
+  // Every function has a slot, so calls go no deeper than there are frame slots. What a frame needs besides its
+  // slots is set aside here with them, and nothing is allocated while the member runs.
+  m_frames.reserve(m_frameSlots.size());
 }
 
 const Component& Member::Definition() const noexcept
@@ -106,8 +109,8 @@ bool Member::IsInCall() const noexcept
 
 std::span<std::uint64_t> Member::Slots() noexcept
 {
-  const Frame& frame = m_frames.back();
-  return std::span<std::uint64_t>(m_frameSlots).subspan(frame.firstSlot, m_component->Functions()[frame.functionNumber - 1].slotCount);
+  const std::uint32_t slotCount = m_component->Functions()[m_frames.back().functionNumber - 1].slotCount;
+  return std::span<std::uint64_t>(m_frameSlots).subspan(m_usedSlotCount - slotCount, slotCount);
 }
 
 bool Member::PushFrame(std::uint32_t _functionNumber, const std::uint64_t* _arguments, std::uint32_t _returnInstruction,
@@ -124,8 +127,9 @@ bool Member::PushFrame(std::uint32_t _functionNumber, const std::uint64_t* _argu
   std::copy_n(_arguments, function.parameterCount, slots);
   std::fill_n(slots + function.parameterCount, function.slotCount - function.parameterCount, std::uint64_t{0});
 
+  // Room for this was set aside at the start: there are never more frames than frame slots.
   m_frames.push_back(Frame{
-    .firstSlot = m_usedSlotCount, .functionNumber = _functionNumber, .returnInstruction = _returnInstruction, .resultSlot = _resultSlot});
+    .returnInstruction = _returnInstruction, .functionNumber = static_cast<std::uint16_t>(_functionNumber), .resultSlot = _resultSlot});
   m_usedSlotCount += function.slotCount;
   return true;
 }
@@ -156,7 +160,8 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
     const Frame& frame = m_frames.back();
     functionNumber = frame.functionNumber;
     functionCode = code + (functions[functionNumber - 1].firstInstruction * PCode::INSTRUCTION_BYTES);
-    slots = m_frameSlots.data() + frame.firstSlot;
+    // The innermost frame is the last one in the slots that are in use.
+    slots = m_frameSlots.data() + (m_usedSlotCount - functions[functionNumber - 1].slotCount);
   };
   bindInnermostFrame();
 
@@ -194,7 +199,9 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
     const std::uint16_t c = PCode::FieldC(word);
     const std::uint32_t k = PCode::FieldK(word);
 
-    ++steps;
+    // A count that is full stays full, so that it never reads as a small one: the run then pauses wherever steps
+    // are charged, whatever its budget.
+    steps = SaturatingAdd(steps, 1);
     std::uint32_t next = pc + 1;
     bool isCharged = false; // true for an instruction after which the budget is looked at
 
@@ -528,7 +535,7 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
       const std::uint64_t value = returnsValue ? slots[a] : 0;
       const Frame returning = m_frames.back();
       m_frames.pop_back();
-      m_usedSlotCount = returning.firstSlot;
+      m_usedSlotCount -= functions[functionNumber - 1].slotCount;
       if (m_frames.empty())
       {
         // The function that was entered has returned. The instance looks at the budget, since a return charges.
@@ -752,10 +759,10 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
       slots[a] = SlotOfFloat64(Float64Of(slots[b]) * Float64Of(slots[c]));
       break;
     case Opcode::FDiv32:
-      slots[a] = SlotOfFloat32(Float32Of(slots[b]) / Float32Of(slots[c]));
+      slots[a] = SlotOfFloat32(DivideFloat(Float32Of(slots[b]), Float32Of(slots[c])));
       break;
     case Opcode::FDiv64:
-      slots[a] = SlotOfFloat64(Float64Of(slots[b]) / Float64Of(slots[c]));
+      slots[a] = SlotOfFloat64(DivideFloat(Float64Of(slots[b]), Float64Of(slots[c])));
       break;
     case Opcode::FSqrt32:
       slots[a] = SlotOfFloat32(std::sqrt(Float32Of(slots[b])));

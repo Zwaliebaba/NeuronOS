@@ -45,7 +45,7 @@ enum class ConstantUse : std::uint8_t
   Operation // an interface's place, times 65,536, plus an operation's number
 };
 
-/// One row of the design's tables. Three instructions say more than a row can, and the verifier knows them by name:
+/// One row of the design's tables. Six instructions say more than a row can, and the verifier knows them by name:
 /// `call`, whose b and c are slots only when the function called has parameters or a result and zero otherwise; and
 /// `callp`, `callpv`, `calli`, `retryi` and `compare`, which read further slots after one they name.
 struct InstructionInfo

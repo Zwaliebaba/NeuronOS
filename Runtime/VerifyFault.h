@@ -24,7 +24,7 @@ enum class VerifyFault : std::uint32_t
   PaddingNotZero,     // a byte that only fills up to a multiple of 8 is not zero
 
   // The memory.
-  MemoryTooLarge,        // so large that its last byte has no address
+  MemoryTooLarge,        // so large that the address after its last byte does not fit 64 bits
   CallAreaExceedsMemory, // a call area larger than the memory
   ImageExceedsMemory,    // an image larger than the memory less the call area
   ReadOnlyExceedsImage,  // a read-only part larger than the image

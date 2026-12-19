@@ -134,7 +134,10 @@ the first checks everything and writes nothing, and the second can't fail.
   call is entered. The program outside holds whatever handle and protocol state there is: the
   instance keeps none for it, and counts no bytes for it.
 - **Entering a function by its number stays**, as the runtime's own door
-  ([ADR-006](ADR-006-an-instance-and-the-memory-it-is-handed.md)).
+  ([ADR-006](ADR-006-an-instance-and-the-memory-it-is-handed.md)). Such a function hands back
+  what it returned and no bytes. The bytes of a call it made across an interface are that
+  component's, and are dropped when it returns; they were first left in hand, where the program
+  outside could read them as if they were an answer. The independent review found that.
 
 **In the code**
 

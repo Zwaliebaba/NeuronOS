@@ -147,6 +147,15 @@ public:
     ExpectBinary("fdiv32", 0xFFC12345u, 0x3F800000u, 0x7FC00000u); // not a number / 1 = not a number
     ExpectBinary("fdiv32", 0x40000000u, 0x3DCCCCCDu, 0x41A00000u); // 2 / 0.100000001 = 20
     ExpectBinary("fdiv32", 0xDEADBEEF3F800000u, 0xDEADBEEF40000000u, 0x3F000000u);
+    // A divisor of zero, in every case the dividend and the two signs give.
+    ExpectBinary("fdiv32", 0xBF800000u, 0x80000000u, 0x7F800000u); // -1 / -0 = infinity
+    ExpectBinary("fdiv32", 0x7F800000u, 0x0u, 0x7F800000u);        // infinity / 0 = infinity
+    ExpectBinary("fdiv32", 0xFF800000u, 0x0u, 0xFF800000u);        // -infinity / 0 = -infinity
+    ExpectBinary("fdiv32", 0x1u, 0x80000000u, 0xFF800000u);        // 1.40129846e-45 / -0 = -infinity
+    ExpectBinary("fdiv32", 0x80000000u, 0x0u, 0x7FC00000u);        // -0 / 0 = not a number
+    ExpectBinary("fdiv32", 0x0u, 0x80000000u, 0x7FC00000u);        // 0 / -0 = not a number
+    ExpectBinary("fdiv32", 0xFFC12345u, 0x0u, 0x7FC00000u);        // not a number / 0 = not a number
+    ExpectBinary("fdiv32", 0x3F800000u, 0x7FC00000u, 0x7FC00000u); // 1 / not a number = not a number
   }
 
   TEST_METHOD(FDiv64)
@@ -166,6 +175,15 @@ public:
     ExpectBinary("fdiv64", 0x3FB999999999999Au, 0x4008000000000000u, 0x3FA1111111111111u); // 0.1 / 3 = 0.0333333333
     ExpectBinary("fdiv64", 0xFFF8000000012345u, 0x3FF0000000000000u, 0x7FF8000000000000u); // not a number / 1 = not a number
     ExpectBinary("fdiv64", 0x4000000000000000u, 0x3FB999999999999Au, 0x4034000000000000u); // 2 / 0.1 = 20
+    // A divisor of zero, in every case the dividend and the two signs give.
+    ExpectBinary("fdiv64", 0xBFF0000000000000u, 0x8000000000000000u, 0x7FF0000000000000u); // -1 / -0 = infinity
+    ExpectBinary("fdiv64", 0x7FF0000000000000u, 0x0u, 0x7FF0000000000000u);                // infinity / 0 = infinity
+    ExpectBinary("fdiv64", 0xFFF0000000000000u, 0x0u, 0xFFF0000000000000u);                // -infinity / 0 = -infinity
+    ExpectBinary("fdiv64", 0x1u, 0x8000000000000000u, 0xFFF0000000000000u);                // 4.94065646e-324 / -0 = -infinity
+    ExpectBinary("fdiv64", 0x8000000000000000u, 0x0u, 0x7FF8000000000000u);                // -0 / 0 = not a number
+    ExpectBinary("fdiv64", 0x0u, 0x8000000000000000u, 0x7FF8000000000000u);                // 0 / -0 = not a number
+    ExpectBinary("fdiv64", 0xFFF8000000012345u, 0x0u, 0x7FF8000000000000u);                // not a number / 0 = not a number
+    ExpectBinary("fdiv64", 0x3FF0000000000000u, 0x7FF8000000000000u, 0x7FF8000000000000u); // 1 / not a number = not a number
   }
 
   TEST_METHOD(FSqrt32)

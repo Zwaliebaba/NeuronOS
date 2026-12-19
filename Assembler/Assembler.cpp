@@ -1315,7 +1315,7 @@ bool TextAssembler::PartsOf(const InterfaceIr& _entry, ComponentWriter::Interfac
     for (std::uint32_t state = 0; state < _entry.stateCount; ++state)
     {
       // Left out, the protocol allows the operation in every state and changes none. A line for a state says what
-      // that state does, and the last such line counts.
+      // that state does, and there is at most one for each.
       ComponentWriter::ProtocolStepParts step{};
       if (operation.protocol.empty() && !operation.isNeverAllowed)
       {
@@ -1375,6 +1375,18 @@ bool TextAssembler::PartsOf(const InterfaceIr& _entry, ComponentWriter::Interfac
 // Has every interface's description written, and the hash that names it worked out.
 bool TextAssembler::EncodeInterfaces() noexcept
 {
+  // A short line for an operation becomes three bytes for every state of its interface. What that comes to is held
+  // against the ceiling before any of it is built: the descriptions are part of the component.
+  constexpr std::uint64_t PROTOCOL_STEP_BYTES = 3;
+  std::uint64_t protocolBytes = 0;
+  for (const InterfaceIr& entry : m_interfaces)
+  {
+    protocolBytes += std::uint64_t{entry.operations.size()} * entry.stateCount * PROTOCOL_STEP_BYTES;
+    if (protocolBytes > ASSEMBLER_COMPONENT_BYTES_MAX)
+    {
+      return FailAt(AssembleFault::TooLarge, entry.line);
+    }
+  }
   std::vector<ComponentWriter::InterfaceParts> parts(m_interfaces.size());
   for (std::size_t index = 0; index < m_interfaces.size(); ++index)
   {
