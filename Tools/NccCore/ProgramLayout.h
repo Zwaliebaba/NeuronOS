@@ -53,7 +53,10 @@ struct ProgramLayout
   std::vector<OperationPlace> exports;         // each exported operation, in the order of the exports section
 
   std::uint64_t readOnlyBytes = 0;
-  std::uint64_t stackTop = 0; // the address the stack starts at and grows down from
+  std::uint64_t stackTop = 0;  // the address the stack starts at and grows down from
+  std::uint64_t heapBegin = 0; // the heap is [heapBegin, heapEnd), empty when nothing reaches its bounds
+  std::uint64_t heapEnd = 0;
+  bool reachesHeap = false; // `__nc_heap_begin` or `__nc_heap_end` is called by code that is reached
   std::uint64_t memoryBytes = 0;
   std::uint64_t callAreaBytes = 0;
   std::uint64_t frameSlotCount = 0; // zero until the functions are generated, when it can be worked out

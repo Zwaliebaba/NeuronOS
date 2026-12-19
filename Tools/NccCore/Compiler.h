@@ -33,6 +33,9 @@ inline constexpr std::uint64_t STACK_BYTES_DEFAULT = std::uint64_t{256} * 1024;
 inline constexpr std::uint64_t CALL_AREA_BYTES_DEFAULT = std::uint64_t{64} * 1024;
 inline constexpr std::uint64_t FRAME_SLOT_COUNT_DEFAULT = 262144;
 
+/// The heap a component has when it reaches the allocator and its build states none (ADR-017).
+inline constexpr std::uint64_t HEAP_BYTES_DEFAULT = std::uint64_t{1} << 20u;
+
 /// Memory is given out in units of this many bytes.
 inline constexpr std::uint64_t MEMORY_GRANULE_BYTES = 4096;
 
@@ -41,7 +44,7 @@ struct CompileOptions
 {
   std::span<const std::string_view> includeDirectories; // where `#include` looks, after the includer's directory
   std::uint64_t stackBytes = 0;
-  std::uint64_t heapBytes = 0; // stage 1 has no allocator: zero means none
+  std::uint64_t heapBytes = 0; // zero: HEAP_BYTES_DEFAULT if the allocator is reached, and none if it is not
   std::uint64_t frameSlotCount = 0;
   std::uint64_t callAreaBytes = 0;
 };

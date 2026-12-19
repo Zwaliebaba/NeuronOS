@@ -531,7 +531,7 @@ This is the draft for that ADR.
   | The last step of `exit`; `abort` | `end`; `stop` |
   | `va_start`, `va_arg`, `va_copy` | Reading the slot of further arguments, and loads |
   | The handle of an import | Its number |
-  | Where the heap begins and ends | Two addresses the compiler knows |
+  | Where the heap begins and ends: `__nc_heap_begin`, `__nc_heap_end` | Two addresses the compiler knows ([ADR-017](ADR/ADR-017-the-allocator.md)) |
 
 - **`retryi` has no spelling yet.** No splittable link is started
   ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)), and how an app asks for a retry is
@@ -560,7 +560,8 @@ stage. A later stage adds language and adds no phase.
 - **The allocator is written in C, in `Apps/Libc`** *(owner)*: `malloc`, `free`, `realloc` and
   `calloc` over a free list in the component's heap, whose size is fixed when it is built.
   `malloc` gives a null pointer when the heap can't hold what is asked for. P-code is not
-  changed, and the runtime only bounds the region. Its ADR comes with stage 2a, under R16.
+  changed, and the runtime only bounds the region
+  ([ADR-017](ADR/ADR-017-the-allocator.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
