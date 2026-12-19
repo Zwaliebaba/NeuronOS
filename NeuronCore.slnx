@@ -4,17 +4,21 @@
     <BuildType Name="Release" />
     <Platform Name="x64" />
   </Configurations>
-  <Project Path="Library/Library.vcxproj" Id="2a897a72-114b-4d8c-a457-1fe73485cd71" />
+  <Project Path="CoreLibrary/CoreLibrary.vcxproj" Id="2a897a72-114b-4d8c-a457-1fe73485cd71" />
   <Project Path="Crypto/Crypto.vcxproj" Id="1ce40637-9a8c-41d2-b7e9-c6a9d31bde50" />
   <Project Path="PCode/PCode.vcxproj" Id="b229e092-5db4-480c-bad2-203817f6ec7b" />
   <Project Path="Runtime/Runtime.vcxproj" Id="d95c76b0-0d95-4f6e-8b75-6271dd7356cb" />
-  <Project Path="Assembler/Assembler.vcxproj" Id="360b8dd5-be79-4906-9fa5-cd9332d3978b" />
-  <Project Path="PasmTool/PasmTool.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e" />
+  <Folder Name="/Tools/">
+    <Project Path="Tools/ComponentWriter/ComponentWriter.vcxproj" Id="39dcd668-a884-48bd-b6a1-b45ea1f77a8e" />
+    <Project Path="Tools/Assembler/Assembler.vcxproj" Id="360b8dd5-be79-4906-9fa5-cd9332d3978b" />
+    <Project Path="Tools/PasmTool/PasmTool.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e" />
+  </Folder>
   <Folder Name="/Tests/">
-    <Project Path="LibraryTests/LibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597" />
-    <Project Path="CryptoTests/CryptoTests.vcxproj" Id="2fa851f7-b664-4de8-8ccd-c0c603b96aa5" />
-    <Project Path="PCodeTests/PCodeTests.vcxproj" Id="ed8f0c5f-9b86-403f-8920-074e94c04cf9" />
-    <Project Path="RuntimeTests/RuntimeTests.vcxproj" Id="bc34dbb4-a724-4f1b-84ad-c023e1229a4a" />
-    <Project Path="AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a" />
+    <Project Path="Tests/CoreLibraryTests/CoreLibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597" />
+    <Project Path="Tests/CryptoTests/CryptoTests.vcxproj" Id="2fa851f7-b664-4de8-8ccd-c0c603b96aa5" />
+    <Project Path="Tests/PCodeTests/PCodeTests.vcxproj" Id="ed8f0c5f-9b86-403f-8920-074e94c04cf9" />
+    <Project Path="Tests/RuntimeTests/RuntimeTests.vcxproj" Id="bc34dbb4-a724-4f1b-84ad-c023e1229a4a" />
+    <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a" />
+    <Project Path="Tests/ComponentWriterTests/ComponentWriterTests.vcxproj" Id="1c76984e-2186-42fc-aa97-fa625e880a45" />
   </Folder>
 </Solution>

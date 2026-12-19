@@ -8,9 +8,9 @@ and it catches what would otherwise surface as a confusing build failure or, wor
 stale object. Nothing beyond the Python standard library.
 
 Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <message>`; 2 on a usage error.
-`--list-rules` prints the thirteen rules.
+`--list-rules` prints the fourteen rules.
 
-The thirteen rules, in the order they run:
+The fourteen rules, in the order they run:
 
   Shape           Every .vcxproj: x64 only; v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
@@ -22,7 +22,8 @@ The thirteen rules, in the order they run:
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists.
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
-                  PLATFORM_SUBDIRECTORIES (none yet).
+                  PLATFORM_SUBDIRECTORIES (none yet). Tests/ holds the test suites' directories and nothing else, and
+                  no suite sits at the top level; Tools/ holds the development tools' in the same way.
   R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
                   and no .c in these C++ projects.
   R2              No type named with an I/C/S/E/T prefix or a Base/Abstract/Impl/_t suffix.
@@ -31,17 +32,22 @@ The thirteen rules, in the order they run:
   WindowsMacro    No identifier the Windows headers define as an empty macro (far, near, IN, OUT, ...), in a test
                   suite or in any header (every header is compiled after CppUnitTest.h by its suite).
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
-                  as "<Project>/<File>.h" naming a file that exists; every .cpp includes "pch.h" first.
+                  as "<Project>/<File>.h" -- "Tests/<Project>Tests/<File>.h" for a suite's own header and
+                  "Tools/<Project>/<File>.h" for a development tool's -- naming a file that exists; every .cpp
+                  includes "pch.h" first.
   Edges           ProjectReferences and root-spelled includes follow ALLOWED_DEPENDENCIES; a reference names a
                   project of the tree by its path and its ProjectGuid.
   PlatformHeaders Outside a port's platform directory and a test suite, no Windows SDK header (R12); outside those
                   and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers that reach the platform (R13).
-  HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, and matches a header
-                  directly inside every project directory.
-  Solution        NeuronCore.slnx lists exactly the eleven projects with their ProjectGuids, only the x64 platform
+  OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
+                  Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
+  HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, by its directory,
+                  and matches a header directly inside every project directory.
+  Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 platform
                   and only the Debug and Release build types; no two projects share a GUID.
 """
 import argparse
+import os
 import pathlib
 import re
 import sys
@@ -52,22 +58,28 @@ MSBUILD_NAMESPACE = "http://schemas.microsoft.com/developer/msbuild/2003"
 SOLUTION = "NeuronCore.slnx"
 CLANG_TIDY_CONFIG = ".clang-tidy"
 
-# name -> directory relative to the root. Every project is a top-level directory of its own name (AGENTS.md §2); a
-# test suite is <Project>Tests at the top level, and the solution's /Tests/ folder is only a grouping in the IDE.
+# name -> directory relative to the root. A project is a top-level directory of its own name; a test suite is
+# <Project>Tests inside Tests/, which holds the suites and nothing else; and a development tool, with a library
+# only such tools use, is inside Tools/ in the same way (AGENTS.md §2, ADR-011).
+TESTS_DIRECTORY = "Tests"
+TOOLS_DIRECTORY = "Tools"
 PROJECTS = {
-  "Library": "Library",
+  "CoreLibrary": "CoreLibrary",
   "Crypto": "Crypto",
   "PCode": "PCode",
   "Runtime": "Runtime",
-  "Assembler": "Assembler",
-  "PasmTool": "PasmTool",
-  "LibraryTests": "LibraryTests",
-  "CryptoTests": "CryptoTests",
-  "PCodeTests": "PCodeTests",
-  "RuntimeTests": "RuntimeTests",
-  "AssemblerTests": "AssemblerTests",
+  "ComponentWriter": "Tools/ComponentWriter",
+  "Assembler": "Tools/Assembler",
+  "PasmTool": "Tools/PasmTool",
+  "CoreLibraryTests": "Tests/CoreLibraryTests",
+  "CryptoTests": "Tests/CryptoTests",
+  "PCodeTests": "Tests/PCodeTests",
+  "RuntimeTests": "Tests/RuntimeTests",
+  "AssemblerTests": "Tests/AssemblerTests",
+  "ComponentWriterTests": "Tests/ComponentWriterTests",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
+TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
 APPLICATION_PROJECTS = {"PasmTool"}
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
@@ -76,18 +88,22 @@ TOOL_FRONT_PROJECTS = {"PasmTool"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
-  "Library": set(),
-  "Crypto": {"Library"},
-  "PCode": {"Library"},
-  "Runtime": {"PCode", "Crypto", "Library"},
-  "Assembler": {"PCode", "Crypto", "Library"},
-  "PasmTool": {"Assembler", "PCode", "Crypto", "Library"},
-  "LibraryTests": {"Library"},
-  "CryptoTests": {"Crypto", "Library"},
-  "PCodeTests": {"PCode", "Library"},
+  "CoreLibrary": set(),
+  "Crypto": {"CoreLibrary"},
+  "PCode": {"CoreLibrary"},
+  "Runtime": {"PCode", "Crypto", "CoreLibrary"},
+  # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
+  "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
+  "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "PasmTool": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "CoreLibraryTests": {"CoreLibrary"},
+  "CryptoTests": {"Crypto", "CoreLibrary"},
+  "PCodeTests": {"PCode", "CoreLibrary"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
-  "RuntimeTests": {"Runtime", "Assembler", "PCode", "Crypto", "Library"},
-  "AssemblerTests": {"Assembler", "PCode", "Crypto", "Library"},
+  # And ComponentWriter: what the writer writes from parts is verified and run there (ADR-010).
+  "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "AssemblerTests": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
@@ -170,10 +186,18 @@ PLATFORM_STANDARD_HEADERS = {
   "threads.h", "chrono", "ctime", "time.h", "random", "locale", "clocale", "locale.h",
 }
 
+# R28: nothing is hashed as bare bytes. The primitive's header is for the project that holds it and for the suite
+# that runs its known answers; everything else reaches a hash through the function that takes the kind. A header of
+# Crypto never includes it either, or it would arrive in every project behind that header's back.
+BARE_HASH_HEADER = "Crypto/Blake2b.h"
+BARE_HASH_PROJECT = "Crypto"
+BARE_HASH_SUITE = "CryptoTests"
+KINDED_HASH_HEADER = "Crypto/HashKind.h"
+
 QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
 ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
 ANY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([<"][^>"]+[>"])', re.MULTILINE)
-ROOT_SPELLED_INCLUDE = re.compile(r"^([A-Za-z0-9]+)/([A-Za-z0-9]+\.h)$")
+ROOT_SPELLED_INCLUDE = re.compile(r"^((?:[A-Za-z0-9]+/)*[A-Za-z0-9]+)/([A-Za-z0-9]+\.h)$")
 HEADER_FILTER = re.compile(r"^HeaderFilterRegex:\s*'([^']*)'\s*$", re.MULTILINE)
 GUID = re.compile(r"^\{([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\}$")
 
@@ -470,6 +494,38 @@ def check_flat(project, findings):
                    "a subdirectory of a project; only a port's <Project>/<Platform>/ is sanctioned (§2)")
 
 
+def check_grouping_directory(findings, grouping, members, what):
+  """A grouping is not a project: it holds one directory for each of its projects, and nothing else."""
+  rule = "Flat"
+  directory = ROOT / grouping
+  expected = {pathlib.PurePosixPath(PROJECTS[name]).name for name in members}
+  if directory.is_dir():
+    for path in sorted(directory.iterdir()):
+      if path.name in BUILD_OUTPUT_DIRECTORIES:
+        continue
+      if not path.is_dir():
+        findings.add(rule, relative(path),
+                     f"a file directly in {grouping}/; it belongs to no project, so nothing builds or checks it (§2)")
+      elif path.name not in expected:
+        findings.add(rule, relative(path), f"a directory in {grouping}/ that is not {what} of this tree")
+
+
+def check_tests_directory(findings):
+  """Tests/ holds one directory per suite, and a suite is nowhere else."""
+  check_grouping_directory(findings, TESTS_DIRECTORY, TEST_PROJECTS, "a test suite")
+  for path in sorted(ROOT.iterdir()):
+    if path.is_dir() and path.name != TESTS_DIRECTORY and path.name.endswith("Tests"):
+      findings.add("Flat", relative(path), f"a test suite at the top level; suites live in {TESTS_DIRECTORY}/ (§2)")
+
+
+def check_tools_directory(findings):
+  """Tools/ holds one directory per development tool's project, and such a project is nowhere else."""
+  check_grouping_directory(findings, TOOLS_DIRECTORY, TOOL_PROJECTS, "a development tool's project")
+  for name in sorted(TOOL_PROJECTS):
+    if (ROOT / name).is_dir():
+      findings.add("Flat", name, f"a development tool's project at the top level; it lives in {TOOLS_DIRECTORY}/ (§2)")
+
+
 def check_r7(project, findings):
   rule = "R7"
   for path in project.on_disk_files():
@@ -487,6 +543,10 @@ def check_r7(project, findings):
       findings.add(rule, location, "a source file is PascalCase.h or PascalCase.cpp (R7)")
 
 
+# The start of a raw string literal, with its encoding prefix if it has one, up to the parenthesis.
+RAW_STRING_START = re.compile(r'(?:u8|u|U|L)?R"([^()\\\s"]{0,16})\(')
+
+
 def strip_comments_and_strings(text):
   """Replaces comments, string and character literals with spaces, keeping newlines so line numbers survive."""
   out = []
@@ -502,6 +562,12 @@ def strip_comments_and_strings(text):
     elif two == "/*":
       end = text.find("*/", i + 2)
       end = n if end < 0 else end + 2
+      out.append("".join("\n" if character == "\n" else " " for character in text[i:end]))
+      i = end
+    elif (raw := RAW_STRING_START.match(text, i)) and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+      # R"delimiter( ... )delimiter": no escapes, and it may run over many lines.
+      end = text.find(")" + raw.group(1) + '"', raw.end())
+      end = n if end < 0 else end + len(raw.group(1)) + 2
       out.append("".join("\n" if character == "\n" else " " for character in text[i:end]))
       i = end
     elif text[i] == '"' and (i == 0 or text[i - 1] != "'"):
@@ -568,16 +634,18 @@ def include_lines(path):
 
 def check_includes_and_edges(projects, findings):
   by_name = {project.name: project for project in projects}
+  name_by_directory = {directory: name for name, directory in PROJECTS.items() if name in by_name}
   guid_by_name = {project.name: project.guid() for project in projects}
   for project in projects:
     allowed = ALLOWED_DEPENDENCIES[project.name] | {project.name}
     for reference, reference_guid in project.references:
       windows_path = pathlib.PureWindowsPath(reference)
       name = windows_path.stem
-      expected_path = f"..\\{PROJECTS.get(name, name)}\\{name}.vcxproj".replace("/", "\\")
       if name not in PROJECTS:
         findings.add("Edges", project.relative, f"references {reference!r}, which is not a project of this tree")
         continue
+      expected_path = os.path.relpath(by_name[name].path, project.directory).replace("/", "\\") \
+          if name in by_name else reference
       if reference != expected_path:
         findings.add("Edges", project.relative, f"references {reference!r}; spell it {expected_path!r}")
       if name not in allowed:
@@ -611,11 +679,13 @@ def check_includes_and_edges(projects, findings):
             findings.add("Includes", location, f'"{UNIT_TEST_HEADER}" belongs to test suites only', line)
           continue
         match = ROOT_SPELLED_INCLUDE.match(include)
-        if not match or match.group(1) not in by_name:
+        if not match or match.group(1) not in name_by_directory:
           findings.add("Includes", location,
-                       f'"{include}" is not spelled from the repository root as "<Project>/<File>.h" (§2)', line)
+                       f'"{include}" is not spelled from the repository root as "<Project>/<File>.h", '
+                       f'"{TOOLS_DIRECTORY}/<Project>/<File>.h" for a development tool\'s header, or '
+                       f'"{TESTS_DIRECTORY}/<Project>Tests/<File>.h" for a suite\'s own (§2)', line)
           continue
-        owner = match.group(1)
+        owner = name_by_directory[match.group(1)]
         if not (by_name[owner].directory / match.group(2)).is_file():
           findings.add("Includes", location, f'"{include}" names no file on disk with that spelling', line)
           continue
@@ -623,6 +693,16 @@ def check_includes_and_edges(projects, findings):
           findings.add("Edges", location,
                        f'includes "{include}" from {owner}; {project.name} may include only from {sorted(allowed)} '
                        "(§2)", line)
+        if include == BARE_HASH_HEADER and not bare_hash_allowed(project, path):
+          findings.add("OneHash", location,
+                       f'includes "{BARE_HASH_HEADER}", the hash of bare bytes; take a hash through '
+                       f'"{KINDED_HASH_HEADER}", which wants its kind (R28)', line)
+
+
+def bare_hash_allowed(project, path):
+  if project.name == BARE_HASH_SUITE:
+    return True
+  return project.name == BARE_HASH_PROJECT and path.suffix == ".cpp"
 
 
 def check_angle_include(project, path, include, location, line, findings):
@@ -659,12 +739,15 @@ def check_header_filter(projects, findings):
   for group in re.findall(r"\(([^()]*\|[^()]*)\)", pattern):
     alternatives |= set(group.split("|"))
   for project in projects:
-    if project.name not in TEST_PROJECTS and project.name not in alternatives:
-      findings.add(rule, CLANG_TIDY_CONFIG,
-                   f"HeaderFilterRegex does not name {project.name}; its headers would be checked by nothing (§2)")
     directory = PROJECTS[project.name]
+    # A project is named by its directory, with either separator between the parts: Tools[/\\]Assembler.
+    named_as = directory.replace("/", r"[/\\]")
+    if project.name not in TEST_PROJECTS and named_as not in alternatives:
+      findings.add(rule, CLANG_TIDY_CONFIG,
+                   f"HeaderFilterRegex does not name {project.name} as {named_as}; its headers would be checked by "
+                   "nothing (§2)")
     for separator in ("/", "\\"):
-      sample = separator.join(["C:", "repo", directory, "Sample.h"])
+      sample = separator.join(["C:", "repo", *directory.split("/"), "Sample.h"])
       if not compiled.search(sample):
         findings.add(rule, CLANG_TIDY_CONFIG, f"HeaderFilterRegex does not match {sample!r}")
 
@@ -711,7 +794,7 @@ def check_solution(projects, findings):
 def list_rules():
   in_rules = False
   for line in __doc__.splitlines():
-    if line.startswith("The thirteen rules"):
+    if line.startswith("The fourteen rules"):
       in_rules = True
       continue
     if in_rules and line.strip():
@@ -720,7 +803,7 @@ def list_rules():
 
 def main():
   parser = argparse.ArgumentParser(description="Check the build shape, the project registries and the naming rules.")
-  parser.add_argument("--list-rules", action="store_true", help="print the thirteen rules and exit")
+  parser.add_argument("--list-rules", action="store_true", help="print the fourteen rules and exit")
   arguments = parser.parse_args()
   if arguments.list_rules:
     list_rules()
@@ -737,6 +820,8 @@ def main():
     check_r7(project, findings)
     check_r2_r11_and_windows_macros(project, findings)
   loaded = [project for project in projects if project.loaded]
+  check_tests_directory(findings)
+  check_tools_directory(findings)
   check_includes_and_edges(loaded, findings)
   check_header_filter(loaded, findings)
   check_solution(loaded, findings)

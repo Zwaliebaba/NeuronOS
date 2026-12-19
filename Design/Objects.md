@@ -44,7 +44,21 @@ another, whatever its bytes are (AGENTS.md R28).
   replace this one.
 - **The kind is not the encoding's version** *(follows)*. The version stays inside the thing and
   changes with the encoding. The kind says what the thing is and never changes.
-- The list of kinds and their numbers is settled with the encodings ([Deferred](#deferred)).
+- **A kind is four bytes: a number, little-endian** *(owner's decision, 2026-12-19)*. The list is
+  below, zero is never a kind, and a number once given is never changed and never used again. A
+  new kind of thing takes the next number
+  ([ADR-008](ADR/ADR-008-a-hash-and-its-kind.md)).
+
+| Kind | Number |
+|---|---|
+| Blob | 1 |
+| Chunk | 2 |
+| Change | 3 |
+| Manifest | 4 |
+| Key event | 5 |
+| Epoch's record | 6 |
+| Component | 7 |
+| Interface | 8 |
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -425,7 +439,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   contents under two keys. That matters once somebody other than you can write
   ([Identity.md](Identity.md#deferred)).
 - **Encodings and formats.** The exact format of manifests, changes, heads, chunks and backup
-  manifests, and the list of kinds a hash begins with ([What an object is](#what-an-object-is)).
+  manifests.
 - **The sync protocol** on the wire, and how devices find each other (*Networking* in
   [Vision.md](Vision.md#open-topics)).
 - **History.** How long old versions are kept, when history can be pruned while keeping the

@@ -4,8 +4,10 @@
 // offset counter t, the mixing function G and the compression function F (sections 2.1, 3.1 and 3.2).
 #include "pch.h"
 #include "Crypto/Blake2b.h"
-#include "Library/LittleEndian.h"
+#include "CoreLibrary/LittleEndian.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 
@@ -59,7 +61,7 @@ void Compress(std::array<std::uint64_t, 8>& _h, const std::uint8_t* _block, std:
   std::array<std::uint64_t, 16> m{};
   for (std::size_t index = 0; index < 16; ++index)
   {
-    m[index] = Library::LoadLe64(_block + index * 8);
+    m[index] = CoreLibrary::LoadLe64(_block + index * 8);
   }
 
   std::array<std::uint64_t, 16> v{};
@@ -93,9 +95,34 @@ void Compress(std::array<std::uint64_t, 8>& _h, const std::uint8_t* _block, std:
   }
 }
 
+// Copies `_byteCount` bytes of the message that is `_first` followed by `_second`, from `_offsetBytes` on. The caller
+// asks for no more than the message has.
+void CopyFromBoth(std::span<const std::uint8_t> _first, std::span<const std::uint8_t> _second, std::size_t _offsetBytes,
+                  std::size_t _byteCount, std::uint8_t* _out) noexcept
+{
+  std::size_t copiedBytes = 0;
+  if (_offsetBytes < _first.size())
+  {
+    copiedBytes = std::min(_byteCount, _first.size() - _offsetBytes);
+    if (copiedBytes != 0)
+    {
+      std::memcpy(_out, _first.data() + _offsetBytes, copiedBytes);
+    }
+  }
+  if (copiedBytes < _byteCount)
+  {
+    std::memcpy(_out + copiedBytes, _second.data() + (_offsetBytes + copiedBytes - _first.size()), _byteCount - copiedBytes);
+  }
+}
+
 } // namespace
 
 bool Blake2b(std::span<const std::uint8_t> _message, std::span<std::uint8_t> _outHash) noexcept
+{
+  return Blake2b(std::span<const std::uint8_t>(), _message, _outHash);
+}
+
+bool Blake2b(std::span<const std::uint8_t> _first, std::span<const std::uint8_t> _second, std::span<std::uint8_t> _outHash) noexcept
 {
   if (_outHash.empty() || _outHash.size() > BLAKE2B_MAX_HASH_BYTES)
   {
@@ -108,26 +135,38 @@ bool Blake2b(std::span<const std::uint8_t> _message, std::span<std::uint8_t> _ou
 
   // Every block but the last is compressed as it stands. The last is whatever remains, 1 to 128 bytes, or none at all
   // for an empty message, filled up with zeros: a message that ends on a block boundary still ends with a full block
-  // and not with an empty one.
+  // and not with an empty one. A block that lies in one part is read where it is; the one block that can lie across
+  // both is put together first.
+  const std::size_t messageBytes = _first.size() + _second.size();
+  std::array<std::uint8_t, BLOCK_BYTES> block{};
   std::size_t offsetBytes = 0;
-  while (_message.size() - offsetBytes > BLOCK_BYTES)
+  while (messageBytes - offsetBytes > BLOCK_BYTES)
   {
+    const std::uint8_t* whole = block.data();
+    if (offsetBytes >= _first.size())
+    {
+      whole = _second.data() + (offsetBytes - _first.size());
+    }
+    else if (_first.size() - offsetBytes >= BLOCK_BYTES)
+    {
+      whole = _first.data() + offsetBytes;
+    }
+    else
+    {
+      CopyFromBoth(_first, _second, offsetBytes, BLOCK_BYTES, block.data());
+    }
     offsetBytes += BLOCK_BYTES;
-    Compress(h, _message.data() + offsetBytes - BLOCK_BYTES, offsetBytes, false);
+    Compress(h, whole, offsetBytes, false);
   }
 
   std::array<std::uint8_t, BLOCK_BYTES> lastBlock{};
-  const std::size_t lastBytes = _message.size() - offsetBytes;
-  if (lastBytes != 0)
-  {
-    std::memcpy(lastBlock.data(), _message.data() + offsetBytes, lastBytes);
-  }
-  Compress(h, lastBlock.data(), _message.size(), true);
+  CopyFromBoth(_first, _second, offsetBytes, messageBytes - offsetBytes, lastBlock.data());
+  Compress(h, lastBlock.data(), messageBytes, true);
 
   std::array<std::uint8_t, BLAKE2B_MAX_HASH_BYTES> wholeHash{};
   for (std::size_t index = 0; index < 8; ++index)
   {
-    Library::StoreLe64(wholeHash.data() + index * 8, h[index]);
+    CoreLibrary::StoreLe64(wholeHash.data() + index * 8, h[index]);
   }
   std::memcpy(_outHash.data(), wholeHash.data(), _outHash.size());
   return true;

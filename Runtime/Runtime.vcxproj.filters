@@ -2,10 +2,19 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="RuntimeSmoke.cpp" />
+    <ClCompile Include="CallValues.cpp" />
+    <ClCompile Include="Component.cpp" />
+    <ClCompile Include="Instance.cpp" />
+    <ClCompile Include="Member.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="RuntimeSmoke.h" />
+    <ClInclude Include="Arithmetic.h" />
+    <ClInclude Include="CallValues.h" />
+    <ClInclude Include="Component.h" />
+    <ClInclude Include="Instance.h" />
+    <ClInclude Include="Member.h" />
+    <ClInclude Include="Memory.h" />
+    <ClInclude Include="VerifyFault.h" />
   </ItemGroup>
 </Project>
