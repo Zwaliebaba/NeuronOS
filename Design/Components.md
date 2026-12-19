@@ -230,8 +230,8 @@ against the size of a component or against work for the compiler, their size win
   uses fewer fields than its form has leaves the rest zero, and the verifier checks that. Where a
   field holds a number and not a slot — a function's number, a count of parameters, an offset — its
   row says so.
-- **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end of a
-  function can't happen. `ret` appears only in a function that returns a value, and `retv` only
+- **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end
+  of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
 - **Three instructions find a further value in the slot after one they name**: `callp` and `calli`
   their arguments, and `compare` its second address. That is how an instruction that needs four
