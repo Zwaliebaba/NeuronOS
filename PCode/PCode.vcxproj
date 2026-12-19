@@ -78,11 +78,21 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="PCodeSmoke.cpp" />
+    <ClCompile Include="ComponentFile.cpp" />
+    <ClCompile Include="Instruction.cpp" />
+    <ClCompile Include="InterfaceDescription.cpp" />
+    <ClCompile Include="InterfaceSection.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="PCodeSmoke.h" />
+    <ClInclude Include="ComponentFile.h" />
+    <ClInclude Include="Fault.h" />
+    <ClInclude Include="Instruction.h" />
+    <ClInclude Include="InterfaceDescription.h" />
+    <ClInclude Include="InterfaceEncoding.h" />
+    <ClInclude Include="InterfaceSection.h" />
+    <ClInclude Include="Opcode.h" />
+    <ClInclude Include="Outcome.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">

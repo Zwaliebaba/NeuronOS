@@ -24,16 +24,22 @@ top level, or inside `Tests/` for a test suite.
 |---|---|---|---|---|
 | `CoreLibrary` | static library | `Neuron::CoreLibrary` | Routines that know no layer: byte readers and writers, checked arithmetic, little-endian encodings, and the one assertion about the machine | — |
 | `Crypto` | static library | `Neuron::Crypto` | Cryptography (AGENTS.md R15). First: BLAKE2b | `CoreLibrary` |
-| `PCode` | static library | `Neuron::PCode` | What P-code *is*, as data: the instructions and their numbers, the component file's layout, the interface encoding's constants, the outcomes and NeuronCore's own details | `CoreLibrary` |
+| `PCode` | static library | `Neuron::PCode` | What P-code *is*, as data: the instructions and their numbers, the component file's layout, the interface encoding's constants and the one reader of an interface's description, the outcomes and NeuronCore's own details | `CoreLibrary` |
 | `Runtime` | static library | `Neuron::Runtime` | The trusted core: the reader of a component file, the verifier, the interpreter, and calls across an interface within one instance | `PCode`, `Crypto`, `CoreLibrary` |
 | `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back | `PCode`, `Crypto`, `CoreLibrary` |
 | `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else | `Assembler`, `PCode`, `Crypto`, `CoreLibrary` |
-| `Tests/CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on |
+| `CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on |
 
 - **`PCode` is the one source of P-code's numbers for native code.** The interpreter, the verifier
   and the assembler include it. Because they share it, it proves nothing about the numbers
-  themselves: `PCodeTests` holds every instruction's number and one small whole component written
-  out as bytes ([Components.md](../Components.md#the-compiler)).
+  themselves: `PCodeTests` holds every instruction's number, written out again from the design's
+  tables, and `RuntimeTests` holds one small whole component written out as bytes
+  ([Components.md](../Components.md#the-compiler)), because reading a whole component is the
+  runtime's job.
+- **The reader of an interface's description lives in `PCode`**, because the verifier and the
+  assembler both need it and the encoding has to have one reader. `PCode` may not depend on
+  `Crypto`, so what needs a hash — that the interfaces a component lists are all different, and
+  that a named one is the one its hash says — is the verifier's to check, in `Runtime`.
 - **`Assembler` does not depend on `Runtime`**, and `Runtime` does not depend on `Assembler`. A
   test that assembles a component and then verifies or runs it lives in `RuntimeTests`, which is
   therefore allowed `Assembler` as well. This is a test-project edge and not a library one.

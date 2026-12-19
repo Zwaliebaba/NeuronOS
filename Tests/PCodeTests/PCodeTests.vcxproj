@@ -85,10 +85,15 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ComponentFileTests.cpp" />
+    <ClCompile Include="InstructionTests.cpp" />
+    <ClCompile Include="InterfaceDescriptionTests.cpp" />
+    <ClCompile Include="InterfaceSectionTests.cpp" />
+    <ClCompile Include="OutcomeTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="DescriptionBytes.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\PCode\PCode.vcxproj">
