@@ -184,7 +184,7 @@ public:
     Assert::AreEqual(std::uint64_t{5}, StepsOf(BinaryText("divu32"), {1, 0}));
     Assert::AreEqual(std::uint64_t{4}, StepsOf(Block("params 3 slots 3", "copy s0, s1, s2\nretv"), {0, 65536, 100}));
     Assert::AreEqual(std::uint64_t{3}, StepsOf(OneFunction("params 0 slots 1", "const32 s0, 1\nstop 9"), {}));
-    Assert::AreEqual(std::uint64_t{3}, StepsOf(OneFunction("params 0 slots 1", "const32 s0, 1\nend 9"), {}));
+    Assert::AreEqual(std::uint64_t{3}, StepsOf(OneFunction("params 0 slots 1", "const32 s0, 9\nend s0"), {}));
   }
 
   TEST_METHOD(StepsAddUpOverCalls)

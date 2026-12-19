@@ -562,7 +562,7 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
     case Opcode::End:
     {
       MemberRun run = stoppedAs(MemberStatus::Ended);
-      run.value = k;
+      run.value = slots[a] & 0xFFFFFFFFu; // the low 32 bits, as every 32-bit instruction reads a slot (ADR-014)
       return run;
     }
 

@@ -58,7 +58,8 @@ count:  .u64 100
     stop    3
 .end
 .function Leave params 0 slots 1
-    end     4
+    const32 s0, 4
+    end     s0
 .end
 )pasm";
 
@@ -234,7 +235,7 @@ public:
     const Runtime::RunResult again = program.Instance().Run(NO_BUDGET);
     Assert::AreEqual(static_cast<std::uint32_t>(RunStatus::Ended), static_cast<std::uint32_t>(again.status));
     Assert::AreEqual(std::uint64_t{4}, again.value);
-    Assert::AreEqual(std::uint64_t{2}, program.Instance().StepCount());
+    Assert::AreEqual(std::uint64_t{3}, program.Instance().StepCount()); // the call, `const32` and `end`
   }
 
   TEST_METHOD(AFunctionThatReturnsNothingGivesZero)

@@ -27,7 +27,7 @@ namespace
 
 using Runtime::VerifyFault;
 
-constexpr std::uint64_t END_0 = PCode::MakeConstantWord(PCode::Opcode::End, 0, 0);
+constexpr std::uint64_t END_0 = PCode::MakeFieldsWord(PCode::Opcode::End, 0, 0, 0);
 constexpr std::uint64_t RET_S0 = PCode::MakeFieldsWord(PCode::Opcode::Ret, 0, 0, 0);
 constexpr std::uint64_t RETV = PCode::MakeFieldsWord(PCode::Opcode::RetV, 0, 0, 0);
 

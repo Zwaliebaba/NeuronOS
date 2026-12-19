@@ -284,7 +284,7 @@ public:
 
   TEST_METHOD(EndEndsTheInstanceInGoodOrder)
   {
-    Program program(OneFunction("params 0 slots 1", "end 42"));
+    Program program(OneFunction("params 0 slots 1", "const32 s0, 42\nend s0"));
     const Runtime::RunResult result = program.Call(1, {});
     Assert::AreEqual(static_cast<std::uint32_t>(Runtime::RunStatus::Ended), static_cast<std::uint32_t>(result.status));
     Assert::AreEqual(std::uint64_t{42}, result.value);
@@ -295,10 +295,21 @@ public:
   TEST_METHOD(EndInACalledFunctionEndsTheInstanceAndDoesNotReturn)
   {
     Program program(std::string(START) + ".function Main returns params 0 slots 1\n  call Leave, s0, s0\n  const32 s0, 5\n  ret s0\n.end\n"
-                                         ".function Leave params 0 slots 1\n  end 0xFFFFFFFF\n.end\n");
+                                         ".function Leave params 0 slots 1\n  const32 s0, 0xFFFFFFFF\n  end s0\n.end\n");
     const Runtime::RunResult result = program.Call(1, {});
     Assert::AreEqual(static_cast<std::uint32_t>(Runtime::RunStatus::Ended), static_cast<std::uint32_t>(result.status));
     Assert::AreEqual(std::uint64_t{0xFFFFFFFFu}, result.value);
+  }
+
+  TEST_METHOD(EndReportsTheLowHalfOfItsSlot)
+  {
+    // Like every instruction that reads 32 bits of a slot, `end` ignores the upper half (ADR-014).
+    Program allOnes(OneFunction("params 0 slots 1", "const64 s0, -1\nend s0"));
+    Assert::AreEqual(std::uint64_t{0xFFFFFFFFu}, allOnes.Call(1, {}).value);
+    Program fromParameter(OneFunction("params 1 slots 1", "end s0"));
+    const Runtime::RunResult result = fromParameter.Call(1, {0x123456789ABCDEF0u});
+    Assert::AreEqual(static_cast<std::uint32_t>(Runtime::RunStatus::Ended), static_cast<std::uint32_t>(result.status));
+    Assert::AreEqual(std::uint64_t{0x9ABCDEF0u}, result.value);
   }
 
   TEST_METHOD(AFaultInACalledFunctionIsReportedThere)
