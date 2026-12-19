@@ -5,8 +5,9 @@ walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)) and after the external
 review; walkthrough 3 changed its wording on the off-site backup and on nodes, removed the
 two-device path for changing your devices, and tightened the freshness rule. Walkthrough 4, run
 over an independent review, settled where a device's authority comes from, how the changes of a
-suspended or removed device are judged, and who inherits what a removed device decided. It covers
-the scope set in
+suspended or removed device are judged, and who inherits what a removed device decided. On
+2026-12-19 the kernel was dropped: a device became an installation on a platform, and the platform
+joined what is trusted ([Platform.md](Platform.md)). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
 own devices. Anything that only matters once other people are involved is listed under *Deferred*
 rather than designed here.
@@ -26,8 +27,8 @@ Everything in NeuronOS is built from three primitives:
 | **Capability** | *may*: a principal may do something to an object, under conditions | "the Research agent may append to this notebook until Friday" |
 
 Running something means a principal running a component that holds capabilities over objects. The
-kernel, the Wasm runtime, the object store and the identity broker exist to enforce and move these
-three things, and do nothing else.
+runtime, the object store and the identity broker exist to enforce and move these three things,
+and do nothing else.
 
 ## Identities are self-certifying
 
@@ -72,10 +73,12 @@ You (person)            identifier = hash of the inception event
   signature covers the hash of the **exact event** being authorized *(review)*. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
   useless without its PIN, which the key itself locks after a few wrong attempts.
-- **Each device** has its own key pair, generated inside its TPM or secure enclave. The key is never
-  exported and can only be used while the device is unlocked. Under QEMU, a virtual TPM stands in;
-  that tests the software path only, not physical custody. The person's log delegates to the
-  device: "this key acts for me".
+- **Each device** has its own key pair, generated inside its TPM or secure enclave, which NeuronOS
+  reaches through its port ([Platform.md](Platform.md#the-platform-contract)). The key is never
+  exported and can only be used while the device is unlocked. In the prototype a software key
+  stands in; that tests the software path only, not physical custody. The person's log delegates
+  to the device: "this key acts for me". A device is one installation of NeuronOS, under one
+  account on one machine ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
 - **A device does its everyday signing with a working key.** Hardware signs slowly, far too slowly
   to sign every change and every call. So the hardware key signs only a certificate for a
   short-lived **working key**, held in software while the device is unlocked, and the working key
@@ -180,10 +183,10 @@ an expired token back. How time is kept trustworthy beyond that is deferred.
 
 ### Pairing a headless device
 
-A headless device shows a short **pairing code** on its console — the serial output, under QEMU —
-and you type that code into the interactive device approving it. The code is **derived from the
-joining device's public key and this pairing session** *(review)*, so it proves that the machine
-asking to join is the one in front of you and can't be reused for another key or another session.
+A headless device shows a short **pairing code** on its console, and you type that code into the
+interactive device approving it. The code is **derived from the joining device's public key and
+this pairing session** *(review)*, so it proves that the machine asking to join is the one in front
+of you and can't be reused for another key or another session.
 The approving device shows which key it is admitting. A code expires after a few minutes and allows
 only a few attempts.
 
@@ -289,7 +292,7 @@ rights or gain caveats, never the reverse.
 |---|---|---|---|
 | **Read** an object | The object's key for the current epoch, wrapped for each allowed principal | Without the key there is nothing to read | A new epoch whose key is not wrapped for the revoked holder |
 | **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, numbered by its signer, and cites the log position its signer knew. Replicas admit it if the signer had the authority there and is not above a cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
-| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, an unforgeable kernel handle. | The identity broker checks the chain and turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
+| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an IPC channel that only the process it was handed to holds ([Platform.md](Platform.md#confinement)). | The identity broker checks the chain and turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
 
 **A token is bound to its holder** *(review)*. It names the holder — a device, or an agent or active
 object that a device signs for — and every call that presents it is signed by that device's working
@@ -333,6 +336,10 @@ The first design defends against:
 
 The first design does **not** defend against:
 
+- **The platform.** The operating system underneath, whoever administers the machine, and other
+  programs running under your account on it are trusted. Everything above that rests on
+  cryptography still holds on a machine whose platform is honest; none of it holds on one whose
+  platform is not ([Platform.md](Platform.md#what-is-trusted)).
 - **Untrusted storage, other than the backup.** Every machine that holds your objects for use is
   yours, and is trusted with what it holds. There, encryption protects against a stolen device's
   disk and against eavesdropping on the network, not against your own storage.

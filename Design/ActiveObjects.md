@@ -31,10 +31,13 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
 - **Calling it means exercising a capability on the object.** A caller holds the *invoke* right over
   the object ([Identity.md](Identity.md#capabilities)) and never names a machine. Which machine
   answers is worked out from the object.
-- **It runs only while it is being called.** On a call, the Wasm runtime on a host starts an
-  instance of the component — an **activation** — and stops it again when it is idle. There is no
-  process to keep alive and nothing to deploy beyond the object and its component, which sync like
+- **It runs only while it is being called.** On a call, the runtime on a host starts an instance
+  of the component — an **activation** — and stops it again when it is idle. There is no process
+  to keep alive and nothing to deploy beyond the object and its component, which sync like
   everything else.
+- **It is also how one app's components reach each other across machines** *(follows)*. A component
+  on the far side of a splittable link is an active object
+  ([Components.md](Components.md#components-and-links)).
 - **Its state is the object.** No state lives only in an instance
   ([Execution.md](Execution.md#instances)), so an activation that stops loses nothing, and the next
   one starts from the object's current value.
@@ -42,9 +45,9 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
   ([Workspace.md](Workspace.md#sensitivity)).
 
 **An active object is not a *service*.** In [AGENTS.md §2](../AGENTS.md#2-repository-shape) a service
-is a user-space process of the operating system itself: the Wasm runtime, the object store, the
-identity broker, a driver. An active object is something those services run. The two words are kept
-apart, in prose and in names.
+is a process of NeuronOS itself: the runtime, the object store, the identity broker. An
+active object is something those services run. The two words are kept apart, in prose and in
+names.
 
 ## Where it runs
 
@@ -206,12 +209,14 @@ are unchanged and are exercised against the mocks
 Active objects are part of the first prototype
 ([Vision.md](Vision.md#scope-of-the-first-design)). Two machines are enough: one stands in as the
 center and one as the edge. In the prototype's first stage they are two processes on a development
-machine, talking over UDP on a link that can be cut; in its second stage they are two QEMU guests.
-The four steps are the same in both.
+machine, talking over UDP on a link that can be cut; in its second stage they are a Linux machine
+and a Windows machine ([Platform.md](Platform.md#the-prototype)). The four steps are the same in
+both.
 
-1. A merge active object is hosted on both, and an object decided by the central guest on that one.
+1. A merge active object is hosted on both, and an object decided by the central machine on that
+   one.
 2. The network between them is cut.
-3. The edge guest keeps answering calls to the merge object, shown as *not yet synced*. Its call to
+3. The edge machine keeps answering calls to the merge object, shown as *not yet synced*. Its call to
    the central object ends as *unreachable*, and the intent stays pending on the edge object.
 4. The network returns. The merge object reconciles. The edge host activates its object again, and
    the pending intent completes once.
@@ -234,6 +239,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Execution.md](Execution.md#instances)).
 - **Lifetimes.** The usual lifetime of a hosting decision and of an active object's delegations,
   settled with the other lifetimes ([Identity.md](Identity.md#deferred)).
-- **The interface in WIT.** How an active object's exports are written, and how a caller's handle to
-  one looks.
+- **The interface as a header.** How an active object's exports are written, how a caller's handle
+  to one looks, and which protocol states that handle has
+  ([Components.md](Components.md#handles-and-protocol-state)).
 - **Reaching anything that is not NeuronOS.** Not part of this design.

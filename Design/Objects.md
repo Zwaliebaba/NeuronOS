@@ -45,7 +45,7 @@ wire compatibility is claimed *(review)*.
 to a document. A folder is a petname map, and so is anything else that groups objects. Because it
 is an object, it syncs and merges like everything else.
 
-**An app is an object too, but its identity doesn't depend on storage** *(review)*. A Wasm component
+**An app is an object too, but its identity doesn't depend on storage** *(review)*. A component
 is stored and synced like any blob. Its identity, though, is the **hash of the component itself**,
 unencrypted, and that hash is what its publisher signs. How the bytes happen to be encrypted for
 storage on a particular device never changes which app it is.
@@ -218,7 +218,7 @@ a change that arrives twice or out of order is applied once.
 ## Consistency
 
 **Every head declares, when it is created, how it reconciles, and the choice never changes.**
-Changing it means making a new object. This is the vision's "the OS exposes the consistency choice".
+Changing it means making a new object. This is the vision's "NeuronOS exposes the consistency choice".
 There are three modes, a fourth that is deferred, and one exception:
 
 | Mode | For | Rule | During a partition |
@@ -270,7 +270,7 @@ result that stays *not confirmed* until the other side confirms it
 
 ## CRDT types
 
-**The OS provides a fixed set of CRDT types, and apps build their data out of them.** Every device
+**NeuronOS provides a fixed set of CRDT types, and apps build their data out of them.** Every device
 then merges with the same well-tested code, and two devices can't disagree because of a buggy
 app-supplied merge.
 

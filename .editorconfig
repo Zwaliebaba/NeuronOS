@@ -1,7 +1,7 @@
 # Baseline whitespace, so an editor gets it right before clang-format runs.
 #
 # /.clang-format is the AUTHORITY for C layout (AGENTS.md §4). This file exists for the formats
-# clang-format does not cover — assembly, linker scripts, WIT, Python, YAML, Markdown — and, for C,
+# clang-format does not cover — assembly, linker scripts, Python, YAML, Markdown — and, for C,
 # repeats only the two numbers an editor needs before the first save. Where the two disagree,
 # clang-format wins; keep IndentWidth and ColumnLimit in step with it.
 #
@@ -28,10 +28,6 @@ max_line_length = 140
 [*.{S,ld}]
 indent_size = 2
 max_line_length = 140
-
-# Wasm component interfaces. The identifiers inside are kebab-case by the WIT grammar (R4).
-[*.wit]
-indent_size = 2
 
 [*.json]
 indent_size = 2
