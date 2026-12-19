@@ -18,14 +18,19 @@ name: Build
 # Design/Platform.md). A second port lands together with a job for it here, because a port CI
 # never built is a port nobody knows works.
 #
-# DEBUG ONLY (owner decision, 2026-12-19). The Windows build is the slow half of the pipeline and
-# a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
+# DEBUG, NOT RELEASE (owner decision, 2026-12-19). The Windows build is the slow half of the
+# pipeline and a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
 # four things (AGENTS.md §3). What stands in for the missing build is the "Check the build shape"
 # step below: Build/CheckProjectFiles.py fails when Debug and Release drift apart on any setting
 # that is not about optimization, so the Release nobody compiles here still cannot quietly lose an
 # include directory or sit on an older language standard. It does NOT stand in for running Release:
 # undefined behavior that only the optimizer exposes is found by whoever builds Release, and MSVC
 # has no sanitizer that finds it. Before claiming anything about Release, build and test it.
+#
+# AND ASAN, the suites under AddressSanitizer (owner decision, 2026-12-19; ADR-013). It is Debug
+# with /fsanitize=address, in a job of its own so that it runs beside the Debug job and not after
+# it. It builds the libraries and the suites and runs the suites; the checkers run once, in the
+# Debug job. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
 #
 # ── What is pinned, and what is not ────────────────────────────────────────────────────────
 #
@@ -179,6 +184,67 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
+          path: TestResults
+          if-no-files-found: ignore
+
+  asan:
+    name: Asan|x64
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+
+    env:
+      CONFIGURATION: Asan
+      PLATFORM: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # One project at a time (ADR-013). MSBuild copies the AddressSanitizer runtime beside every
+      # suite it builds, all six share one output directory, and in a parallel build two copies of
+      # the one file collide: the loser retries with MSB3026, which /warnaserror makes fatal.
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
+            /m:1 /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-asan.log`;Verbosity=normal
+
+      # As in the Debug job, and one suite at a time: a report from AddressSanitizer ends the
+      # process it is in, and the run should say which suite that was.
+      - name: Run the unit tests under AddressSanitizer
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName })
+          if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
+          $failed = @()
+          foreach ($suite in $suites) {
+            Write-Output "=== suite: $suite"
+            & $vstest $suite /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+            if ($LASTEXITCODE -ne 0) { $failed += (Split-Path $suite -Leaf) }
+          }
+          if ($failed.Count -ne 0) { throw "vstest reported failures under AddressSanitizer in: $($failed -join ', ')" }
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-asan
+          path: build-asan.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-asan
           path: TestResults
           if-no-files-found: ignore
 

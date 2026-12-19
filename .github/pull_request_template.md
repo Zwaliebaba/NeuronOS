@@ -19,7 +19,7 @@
 
 - [ ] `msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=x64` — clean
 - [ ] Release built and tested locally (CI does not build it — AGENTS.md §6)
-- [ ] Every test suite runs and passes, and none of them is empty
+- [ ] Every test suite runs and passes, in Debug and in `Asan`, and none of them is empty
 - [ ] `python Build\CheckProjectFiles.py`
 - [ ] `python Build\CheckFormat.py`
 - [ ] `python Build\RunClangTidy.py`
@@ -34,7 +34,7 @@
 - [ ] Includes are spelled from the repository root; nothing reaches across a layer (§2); nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13)
 - [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters`; a new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
 - [ ] No setting from §3 changed or dropped, no warning silenced
-- [ ] Debug and Release still differ in exactly four things
+- [ ] Debug and Release still differ in exactly four things, and `Asan` differs from Debug only in what the sanitizer needs
 - [ ] No third-party code and no package (R14); cryptography meets R15, known-answer tests included
 - [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes belong to a durable intent (R22), data leaves only through the egress check (R23), no interface offered to an app names anything on the platform (R26), replicated logic is deterministic (R21)
 - [ ] Every new parser of bytes from another machine or from storage has a fuzz target
