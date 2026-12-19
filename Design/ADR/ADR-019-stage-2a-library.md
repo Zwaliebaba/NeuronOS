@@ -1,6 +1,6 @@
 # ADR-019 — Stage 2a's library: further arguments, printf, strings
 
-**Status:** chosen while building, and for the owner to confirm.
+**Status:** accepted by the owner, 2026-12-19, as written.
 
 ## Context
 
