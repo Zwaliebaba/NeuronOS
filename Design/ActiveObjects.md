@@ -1,13 +1,9 @@
 # Active objects
 
-**Status:** first design, agreed with the owner on 2026-12-06. It follows from decisions taken that
-day: NeuronOS is a closed world carried over UDP only; an object can be run, so that code on central
-and edge machines delivers something; only the owner's own devices, agents and active objects may
-call one; there is no failover yet; and a node holds keys only for what is placed on it. It was
-checked by walkthroughs 3 and 4 ([Walkthroughs.md](Walkthroughs.md)), and the gaps they found were
-put to the owner and closed the same day. It covers the scope set in
-[Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md),
-[Objects.md](Objects.md), [Execution.md](Execution.md) and [Failure.md](Failure.md).
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md),
+[Objects.md](Objects.md), [Execution.md](Execution.md), [Failure.md](Failure.md) and
+[Components.md](Components.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.

@@ -1,15 +1,12 @@
 # The failure model
 
-**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
-added the outcomes *busy* and *conflict*, and walkthrough 4 the rules for where a retry goes. It
-gathers into one model the failure vocabulary that
-[Identity.md](Identity.md), [Objects.md](Objects.md) and [Execution.md](Execution.md) each
-introduced. AGENTS.md R20 and R22 are the coding rules that come from it.
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It gathers into one model
+the failure vocabulary that [Identity.md](Identity.md), [Objects.md](Objects.md) and
+[Execution.md](Execution.md) each introduced. AGENTS.md R20 and R22 are the coding rules that come
+from it.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
-above them. Entries marked *(review)* were adopted from the external architecture review. Both are
-written down so that they can be challenged.
+above them. They are written down so that they can be challenged.
 
 ## The principle
 
@@ -33,7 +30,7 @@ running ([Components.md](Components.md#components-and-links)). The set is **fixe
 An app may attach its own typed detail to a failure, but cannot add a kind, so every caller
 handles every kind.
 
-**Every outcome states plainly what happened to the effect** *(review)*: *none* (nothing happened),
+**Every outcome states plainly what happened to the effect**: *none* (nothing happened),
 *done*, or *unknown*. Callers don't have to infer it from the outcome's name.
 
 | Outcome | Effect | Meaning | Comes from |
@@ -66,7 +63,7 @@ committed* about a deciding device that the work needed further along.
 A timeout is the failure that leaves the outcome unknown with nobody due to report it: the request
 may have run, with only the reply lost. A request ID on its own doesn't make a retry safe. The
 receiver may restart and forget it, and two sibling instances may start the same booking under two
-different IDs. So retries rest on **intents** *(review)*:
+different IDs. So retries rest on **intents**:
 
 - **One intent per logical action, recorded before anything is sent.** The caller creates an intent
   ID for the action — this booking, not this attempt — and stores it durably first. Every attempt
@@ -96,7 +93,7 @@ different IDs. So retries rest on **intents** *(review)*:
 - **Deadlines propagate.** A call made on behalf of another inherits what is left of the caller's
   deadline, so a chain of calls can't outlive the request that started it.
 - **Reads need no intent**, but only operations an interface **declares** free of side effects count
-  as reads *(review)*. Anything not declared as a read is treated as a write.
+  as reads. Anything not declared as a read is treated as a write.
 
 ### Outside systems
 
@@ -108,7 +105,7 @@ this design.
 
 A hotel, a bank or an airline doesn't run NeuronOS. It is the authority over its own effects, and it
 keeps our guarantees only as far as it promises to. Each interface to an outside system therefore
-declares *(review)*:
+declares:
 
 - **Whether it honors an idempotency key**, and if so, its scope and how long the provider remembers
   it. Within that, the intent ID is sent as the key, and a timeout means *retry is safe*.
@@ -120,7 +117,7 @@ provider's receipt, or is put to you.
 
 ## Evidence for results
 
-A result computed on another machine carries **evidence** of how it was produced *(review)*:
+A result computed on another machine carries **evidence** of how it was produced:
 
 - which machine computed it, and its signature over the result;
 - the hash of the component that ran, and of the inputs it was given;

@@ -1,16 +1,11 @@
 # The workspace and agents
 
-**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review; walkthrough 3
-added hosting to what a task's deciding device decides, and walkthrough 4 the rule for rented nodes.
-It covers the scope set in
-[Vision.md](Vision.md#scope-of-the-first-design), and builds on all four designs before it:
-[Identity.md](Identity.md), [Objects.md](Objects.md), [Execution.md](Execution.md) and
-[Failure.md](Failure.md).
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md),
+[Objects.md](Objects.md), [Execution.md](Execution.md) and [Failure.md](Failure.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
-above them. Entries marked *(review)* were adopted from the external architecture review. Both are
-written down so that they can be challenged.
+above them. They are written down so that they can be challenged.
 
 ## The workspace
 
@@ -39,13 +34,12 @@ capabilities for that task's objects. The app launcher is not the main way in.
 uses are pinned on each, and it shows *ready offline* once that has been verified
 ([Objects.md](Objects.md#where-data-lives)).
 
-**Every task has a deciding device** *(review)*, normally a home device. The task itself is a merge
-object, but a small part of it is decided by that one device, in order: its sensitivity, what may
-leave your devices, which machines may host its active objects
-([ActiveObjects.md](ActiveObjects.md#hosting)), and its effects journal. Those are the parts where
-two devices acting on different views could do something that can't be undone. If that device is
-lost, the root-key removal names the device that takes its place
-([Objects.md](Objects.md#the-deciding-device-is-fixed)).
+**Every task has a deciding device**, normally a home device. The task itself is a merge object, but
+a small part of it is decided by that one device, in order: its sensitivity, what may leave your
+devices, which machines may host its active objects ([ActiveObjects.md](ActiveObjects.md#hosting)),
+and its effects journal. Those are the parts where two devices acting on different views could do
+something that can't be undone. If that device is lost, the root-key removal names the device that
+takes its place ([Objects.md](Objects.md#the-deciding-device-is-fixed)).
 
 ### Sensitivity
 
@@ -55,12 +49,12 @@ ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
 
 - **A new task starts sensitive**, until you mark it otherwise. That is one decision per task, not
   per object, and the safe answer is the one you get by not deciding.
-- **Each object is owned by exactly one task** *(review)*. Another task can refer to it, but its
+- **Each object is owned by exactly one task.** Another task can refer to it, but its
   sensitivity is always its owner's. An object can't quietly become sensitive through a second task
   that a device sending it hasn't heard about.
-- **Anything derived from your objects is at least as sensitive as its most sensitive source**
-  *(review)*: summaries, prompts, results, logs, diagnostics and audit records.
-- **Changes to a task's sensitivity are decided by the task's deciding device** *(review)*, in order
+- **Anything derived from your objects is at least as sensitive as its most sensitive source**:
+  summaries, prompts, results, logs, diagnostics and audit records.
+- **Changes to a task's sensitivity are decided by the task's deciding device**, in order
   with the decisions about what may leave. Marking a task sensitive while that device can't be
   reached is shown as *not committed*: it protects nothing until it gets there, and you can see
   that.
@@ -71,8 +65,7 @@ ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
   is on it, and *sensitive* means nobody else can
   ([ActiveObjects.md](ActiveObjects.md#hosting)). To run something on a rented node you mark its
   task not sensitive, which is the decision you would be making anyway.
-- **A task may restrict where its data may go** by naming the regions allowed, for data residency
-  *(review)*.
+- **A task may restrict where its data may go** by naming the regions allowed, for data residency.
 
 ## Views and work
 
@@ -108,7 +101,7 @@ machine running it signs for it and presents its delegation
 Agents are **trusted for now** ([Identity.md](Identity.md#trust-and-threats)): the budget is tracked
 and reported, not enforced.
 
-**What an agent reads never grants it anything** *(review)*. Model outputs, web pages, emails and
+**What an agent reads never grants it anything.** Model outputs, web pages, emails and
 documents are inputs to an agent's decisions. An agent's authority comes only from the capabilities
 it was handed and the approvals you gave. A page that says "book the suite" changes nothing about
 what the agent may do.
@@ -120,10 +113,10 @@ from the device that sends it, after the egress check and under an export decisi
 changes something in someone else's system — a booking, a payment, a message — and is sent from one
 place only.
 
-**Every effect outside your devices goes through one place: the task's effects journal**
-*(review)*. The journal is decided by the task's deciding device, and the identity broker on that
-device is the only thing that sends an effect out. For each effect, the journal records, under one
-intent ID ([Failure.md](Failure.md#intents-and-safe-retries)):
+**Every effect outside your devices goes through one place: the task's effects journal.** The
+journal is decided by the task's deciding device, and the identity broker on that device is the only
+thing that sends an effect out. For each effect, the journal records, under one intent ID
+([Failure.md](Failure.md#intents-and-safe-retries)):
 
 1. **The intent**: what is to be done, by which agent, for which task.
 2. **The decision**: the approval that covers it, checked at that moment.
@@ -150,10 +143,10 @@ costs nothing extra, because the broker sees those uses anyway.
 
 - Each device's broker records what happened on that device in its own single-writer log, and the
   trail you read is all of those logs together, plus the effects journals.
-- **Gaps are shown, not hidden** *(review)*. If a device's log never synced before the device was
+- **Gaps are shown, not hidden.** If a device's log never synced before the device was
   lost, the trail says that part is unavailable. An outside effect whose provider never confirmed it
   is shown as unconfirmed.
-- **The audit trail is as sensitive as the task** it describes *(review)*.
+- **The audit trail is as sensitive as the task** it describes.
 
 ### Approval
 
@@ -174,10 +167,10 @@ an approval per call would make agents unusable. You approve a *kind* of effect 
 - **where:** this task;
 - **what:** a kind of effect and its destination, such as sending this task's non-sensitive objects
   to one named model, or booking with one provider;
-- **how much:** an amount, where money is involved *(review)*;
+- **how much:** an amount, where money is involved;
 - **until:** the task ends, or an earlier time you choose.
 
-An approval is recorded in the task's effects journal *(review)*, so it is checked where effects are
+An approval is recorded in the task's effects journal, so it is checked where effects are
 sent, and withdrawing it there stops every new effect. Approving on a device that can't reach the
 journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outcomes)) until it can.
 
