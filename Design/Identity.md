@@ -27,8 +27,8 @@ Everything in NeuronOS is built from three primitives:
 | **Capability** | *may*: a principal may do something to an object, under conditions | "the Research agent may append to this notebook until Friday" |
 
 Running something means a principal running a component that holds capabilities over objects. The
-Wasm runtime, the object store and the identity broker exist to enforce and move these three
-things, and do nothing else.
+runtime, the object store and the identity broker exist to enforce and move these three things,
+and do nothing else.
 
 ## Identities are self-certifying
 

@@ -27,9 +27,11 @@ The vision says that partition, latency and partial trust are visible in the API
 
 ## Outcomes
 
-An operation that may involve another machine ends in exactly one of these. The set is **fixed by
-NeuronOS**. An app may attach its own typed detail to a failure, but cannot add a kind, so every
-caller handles every kind.
+An operation that may involve another machine ends in exactly one of these. An operation across a
+splittable link between two components of one app is such an operation, wherever the two are
+running ([Components.md](Components.md#components-and-links)). The set is **fixed by NeuronOS**.
+An app may attach its own typed detail to a failure, but cannot add a kind, so every caller
+handles every kind.
 
 **Every outcome states plainly what happened to the effect** *(review)*: *none* (nothing happened),
 *done*, or *unknown*. Callers don't have to infer it from the outcome's name.
@@ -164,7 +166,8 @@ part of the first design.
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **Retention.** How long receivers remember intents, and the matching retry horizon for callers.
-- **Encoding.** How outcomes, details and evidence are encoded in WIT.
+- **Encoding.** How outcomes, details and evidence are written in an interface
+  ([Components.md](Components.md#interfaces)).
 - **Attestation policy.** Which secure hardware is accepted, with which measurements and how fresh.
 - **Appearance.** How the in-place marks look and behave.
 - **A central view** of everything pending, if in-place marks prove too easy to miss.

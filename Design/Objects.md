@@ -45,7 +45,7 @@ wire compatibility is claimed *(review)*.
 to a document. A folder is a petname map, and so is anything else that groups objects. Because it
 is an object, it syncs and merges like everything else.
 
-**An app is an object too, but its identity doesn't depend on storage** *(review)*. A Wasm component
+**An app is an object too, but its identity doesn't depend on storage** *(review)*. A component
 is stored and synced like any blob. Its identity, though, is the **hash of the component itself**,
 unencrypted, and that hash is what its publisher signs. How the bytes happen to be encrypted for
 storage on a particular device never changes which app it is.

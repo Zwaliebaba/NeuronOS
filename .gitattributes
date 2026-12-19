@@ -16,7 +16,6 @@
 # Build output is never committed (AGENTS.md §2), but test fixtures and content may be. Saying so
 # outright means a normalization pass can never corrupt one.
 ###############################################################################
-*.wasm          binary
 *.bin           binary
 *.img           binary
 *.iso           binary

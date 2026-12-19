@@ -41,13 +41,17 @@ outside system it is made with. See [Objects.md](Objects.md#consistency).
 
 ### Execution
 
-Apps are signed Wasm components with typed interfaces, fetched on demand. The placement scheduler
-places them on device, edge or cloud by latency, cost, energy and data residency. An object can be
-bound to a component and called, so that code running on central and edge machines delivers
-something.
+Apps are signed components with typed interfaces, fetched on demand. A component is P-code,
+compiled from C by NeuronOS's own compiler. The placement scheduler places components on device,
+edge or cloud by latency, cost, energy and data residency. An object can be bound to a component
+and called, so that code running on central and edge machines delivers something.
 
 *Changed 2026-12-06:* the last sentence was added. NeuronOS is not only a place where data lives; see
 [ActiveObjects.md](ActiveObjects.md).
+
+*Changed 2026-12-19:* this first read "signed Wasm components". Apps are now P-code, their
+interfaces are C headers, and an app may be several components that are placed separately. See
+[Components.md](Components.md).
 
 ### Failure
 
@@ -60,7 +64,7 @@ principals with their own budgets, permissions and audit trail.
 
 ## The architecture
 
-A **Wasm runtime**, an **object store** and an **identity broker**, written in C and running as
+A **runtime**, an **object store** and an **identity broker**, written in C and running as
 ordinary, confined processes on the **platform** — the operating system underneath. Three contracts
 keep NeuronOS the same everywhere: the one an app sees, the one between two machines, and the one
 between NeuronOS and the platform, which is implemented once per platform
@@ -96,13 +100,13 @@ above it. The kernel is dropped, not postponed.
   on it ([Platform.md](Platform.md#what-is-trusted)).
 - **The first prototype is small on purpose, and comes in two stages** *(review)*. Both show the
   same thing: two machines explicitly enrolled as each other's peers, one standing in as the center
-  and one as the edge; one owner-signed Wasm component reached through one WIT interface; one merge
+  and one as the edge; one owner-signed component reached through one interface; one merge
   active object hosted on both and one active object decided by the central machine; fixture keys;
   and a link between them that can be cut, so that the edge is seen carrying on alone
   ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)).
   1. **On one machine.** The two machines are two installations on a development machine, each a
      set of processes, talking in the NeuronOS protocol over UDP. The object store, the identity
-     broker, the Wasm runtime and the session run as they will on any machine.
+     broker, the runtime and the session run as they will on any machine.
   2. **On two platforms.** A Linux machine stands in as the center and a Windows machine as the
      edge, with a link between them that can be cut. The same signed component runs on both, which
      is what shows that nothing in an app or on the wire knows which platform is underneath
@@ -136,6 +140,7 @@ above it. The kernel is dropped, not postponed.
 - **The workspace and agents** — [Workspace.md](Workspace.md).
 - **Active objects and nodes** — [ActiveObjects.md](ActiveObjects.md).
 - **The platform, and the three contracts** — [Platform.md](Platform.md).
+- **Components, P-code and the compiler** — [Components.md](Components.md).
 
 They are checked against each other by scenario walkthroughs in
 [Walkthroughs.md](Walkthroughs.md), and were revised after an external architecture review.
@@ -192,9 +197,9 @@ the first topic below.
   how a security key is reached, and what a machine without key hardware does
   ([Platform.md](Platform.md#deferred)). Time and randomness come from the platform, through the
   port.
-- **Building components** — how a Wasm component and its bindings are produced from C and a WIT
-  file. An LLVM release builds a Wasm module, and is not known to include what turns one into a
-  component; whether that is written here or taken as a development tool is to be decided.
+- **P-code and the compiler** — the instruction set, the component format, the verifier's rules,
+  and the compiler that turns C into P-code ([Components.md](Components.md#deferred)). The compiler
+  is the largest single piece of work in the project.
 - **Machines that are not in your key-event log** — how untrusted compute, a storage node and a mock
   are told who you are, and how each checks a capability of yours.
 - **Display and input** — how a view draws and takes input: whether NeuronOS draws everything

@@ -111,7 +111,7 @@ jobs:
           mkdir -p ~/llvm
           tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 --wildcards \
             "${name}/bin/clang" "${name}/bin/clang-[0-9]*" \
-            "${name}/bin/lld" "${name}/bin/ld.lld" "${name}/bin/wasm-ld" \
+            "${name}/bin/lld" "${name}/bin/ld.lld" \
             "${name}/bin/llvm-objcopy" "${name}/bin/llvm-ar" "${name}/bin/llvm-symbolizer" \
             "${name}/bin/clang-tidy" "${name}/bin/clang-format" \
             "${name}/lib/clang/*"

@@ -30,7 +30,7 @@
 # Run it yourself, on the files you wrote, before you push (build first; the database is written
 # by the build):
 #
-#   clang-tidy --quiet -p Out Wasm/YourNewFile.c
+#   clang-tidy --quiet -p Out Broker/YourNewFile.c
 #
 # THE VERSION MATTERS, and it is PINNED: the whole LLVM toolchain is one release, the number in
 # `LLVM_VERSION` in .github/workflows/build.yml (AGENTS.md §3). "Clean" is always clean *under
@@ -70,7 +70,7 @@ Checks: >
 # same call.
 #
 # `-bugprone-narrowing-conversions` is off because narrowing is pervasive and deliberate in
-# systems code: a 64-bit length to a 32-bit wire field, a 64-bit Wasm value to the 32-bit one an
+# systems code: a 64-bit length to a 32-bit wire field, a 64-bit P-code value to the 32-bit one an
 # instruction asks for, a word to the byte it holds. It would fire on most of the encoding and
 # interpreter code, where the narrowing IS the design. Where a narrowing could lose information, check it explicitly.
 #
@@ -89,7 +89,7 @@ WarningsAsErrors: '*'
 #
 # Only the `<Something>Tests` convention is seeded, because that is all this repository has agreed
 # on so far. The first component to be created adds its own name here, as
-# `(Wasm|[A-Za-z0-9]+Tests)`. The component that implements the platform contract is the one
+# `(Broker|[A-Za-z0-9]+Tests)`. The component that implements the platform contract is the one
 # exception to the flat rule: it has a directory per platform (AGENTS.md §2), and it adds that
 # optional level for itself, and only for itself, when it is created.
 #

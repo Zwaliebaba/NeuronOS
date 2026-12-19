@@ -2,7 +2,7 @@
 
 Operating instructions for every agent (and human) writing code in this repository. **Read this before generating a single line.**
 
-This repository is **NeuronOS**, a greenfield computing layer written in C23, and a hobby project with one developer. It is internet-native, and it is not an operating system: a Wasm runtime, an object store and an identity broker run as ordinary, confined processes on the operating system a machine already has — the **platform** — above one narrow interface that is implemented once per platform. Linux and Windows are the first two platforms, and it is built with LLVM on both. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
+This repository is **NeuronOS**, a greenfield computing layer written in C23, and a hobby project with one developer. It is internet-native, and it is not an operating system: a runtime, an object store and an identity broker run as ordinary, confined processes on the operating system a machine already has — the **platform** — above one narrow interface that is implemented once per platform. Linux and Windows are the first two platforms, and it is built with LLVM on both. Apps are P-code: C compiled by a compiler that is written here. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
 
 **The tree is empty.** This repository holds this file, the design documents in `Design/`, the root configuration files, `.gitignore` and `.github/` — no build driver, no components, no source. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean — trivially today, and by conformance from then on.
 
@@ -34,9 +34,9 @@ C has one namespace for every external name in a program, so the C++ `namespace`
 | Local | `camelCase` | `slotIndex` |
 | Compile-time constant | `UPPER_CASE`, module word first | `CAP_TABLE_SLOT_COUNT` |
 | Enumerator | `PascalCase`, beginning with its type's name | `CapFaultRevoked`, `IpcStateBlocked` |
-| Macro | `UPPER_CASE`, module word first | `WASM_ASSERT` |
-| Module word | `PascalCase`, short, one per module | `Cap`, `Ipc`, `Obj`, `Wasm` |
-| Directory | `PascalCase` | `Wasm`, `Platform/Linux` |
+| Macro | `UPPER_CASE`, module word first | `OBJ_ASSERT` |
+| Module word | `PascalCase`, short, one per module | `Cap`, `Ipc`, `Obj`, `Crdt` |
+| Directory | `PascalCase` | `Broker`, `Platform/Linux` |
 | File | `PascalCase.c` / `.h`, named for its module or primary type | `CapTable.c` |
 
 **Note the split that catches people out: a constant is `UPPER_CASE`, an enumerator is `PascalCase`.** Both are compile-time, and they are spelled differently on purpose. An enumerator is a *value of a type* and reads as one at the use site (`CapFaultRevoked`). A constant is a number with a name and is meant to look like one. In C, enumerators share the file's ordinary namespace with every other name, so an enumerator carries its type's name in front: never a bare `Revoked`. [`.clang-tidy`](.clang-tidy) enforces the casing and is the single source of truth for the option values. This document states the rules in prose and does not repeat the settings, so there is nothing to drift.
@@ -59,25 +59,24 @@ clang-tidy can check the case of a name but cannot see an affix, so the reposito
 
 **R3 — Compile-time constants are `UPPER_CASE`.** That means C23 `constexpr` objects and file-scope `static const` objects: `CAP_TABLE_SLOT_COUNT`, `NET_MTU_BYTES`. Prefer `constexpr` to `#define`, because a constant with a type is checked and a macro is not (R10). Use a macro only when something that cannot see `constexpr` needs the value: the preprocessor's `#if`, or an assembly file. Constants that a `.S` file shares live in a header that both sides include, with the C-only parts behind `#ifndef __ASSEMBLER__`.
 
-**R4 — Acronyms are capitalized as words**: `IpcEndpoint`, `WasmModule`, `CrdtCounter`, `X64`, `Udp`. Never `IPCEndpoint`. Identifiers defined by a specification keep that specification's spelling and are never renamed to fit: a platform's own interface (`CreateFileW`, `HANDLE`, `SOCK_DGRAM`, `EINTR`), Wasm opcode names, and WIT identifiers, which are kebab-case by the component model's grammar. Keeping the specification's spelling is what lets a definition be checked against the document line by line. A platform's names stay inside its port (R12).
+**R4 — Acronyms are capitalized as words**: `IpcEndpoint`, `UdpSocket`, `CrdtCounter`, `X64`, `Udp`. Never `IPCEndpoint`. Identifiers defined by a specification keep that specification's spelling and are never renamed to fit: a platform's own interface (`CreateFileW`, `HANDLE`, `SOCK_DGRAM`, `EINTR`), and the names the C standard gives the routines an app's library provides. Keeping the specification's spelling is what lets a definition be checked against the document line by line. A platform's names stay inside its port (R12).
 
 **R5 — A tag and its typedef are one name, and enumerators begin with their type's name.** Write `typedef struct CapSlot CapSlot;`, and use every struct, union and enum through its typedef. Any enum that crosses a boundary — the platform contract, IPC, the wire, the disk — states its underlying type with C23's `enum CapRight : uint32_t`, so its size does not depend on what its enumerators happen to fit in.
 
-**R6 — Units belong in names; types do not.** `sizeBytes`, `pageCount`, `deadlineNanoseconds`, `latencyMicroseconds`, `costMicrocents` and `energyMicrojoules` are encouraged. Bytes against pages, and nanoseconds against ticks, are the oldest bug classes in systems code. The placement scheduler adds latency, cost and energy to that list, and the compiler catches none of them for you. Where a mix-up is a security defect rather than an arithmetic one — an offset into a Wasm instance's memory against a pointer of our own, a value that was verified against one that was not — prefer a distinct type over a naming convention, and let the name still say which it is. Never encode the type itself: no `iCount`, `pSlot` or `szName`.
+**R6 — Units belong in names; types do not.** `sizeBytes`, `pageCount`, `deadlineNanoseconds`, `latencyMicroseconds`, `costMicrocents` and `energyMicrojoules` are encouraged. Bytes against pages, and nanoseconds against ticks, are the oldest bug classes in systems code. The placement scheduler adds latency, cost and energy to that list, and the compiler catches none of them for you. Where a mix-up is a security defect rather than an arithmetic one — an offset into an instance's memory against a pointer of our own, a value that was verified against one that was not — prefer a distinct type over a naming convention, and let the name still say which it is. Never encode the type itself: no `iCount`, `pSlot` or `szName`.
 
 **R7 — A file is named for its module or its primary type**, in PascalCase. The extensions are:
 
 - `.c` and `.h` for C.
 - `.S` for assembly. Capital S, because it goes through the C preprocessor and so can share constants (R3).
 - `.ld` for linker scripts.
-- `.wit` for Wasm component interfaces. The file name is PascalCase even though the identifiers inside it are kebab-case (R4).
 - `.py` for scripts under `Build/` and `Tools/`.
 
 `.s`, `.asm`, `.inc`, `.cpp` and `.hpp` are not used, and there are no exceptions.
 
 **R8 — Fields carry no prefix; encapsulation is an opaque type.** `m_` is gone. C has no access control, so a prefix on a field would mark nothing. Encapsulated state in C is an **opaque type**: it is declared in the header (`typedef struct CapTable CapTable;`), defined in the `.c` file, and reached only through functions. A struct defined in a header is a public aggregate with plain `camelCase` fields, and anyone may write to them. If that is wrong for a type, the struct definition is in the wrong file. `sm_` is gone as well, because there are no static members. Mutable static state is spelled `g_`, is rare, and documents which CPUs and threads may touch it and under what lock.
 
-**R9 — One module word per module, and a port does not know the services.** A port knows memory, processes, clocks, sockets, storage, keys and channels, and nothing above them. If a type in a port has to know "object", "identity", "Wasm", "agent" or "workspace" by name to do its job, it is in the wrong layer. Services do not name each other's internals either: they talk over IPC through published interfaces (§2). A test suite uses the module word of the code it tests.
+**R9 — One module word per module, and a port does not know the services.** A port knows memory, processes, clocks, sockets, storage, keys and channels, and nothing above them. If a type in a port has to know "object", "identity", "component", "agent" or "workspace" by name to do its job, it is in the wrong layer. Services do not name each other's internals either: they talk over IPC through published interfaces (§2). A test suite uses the module word of the code it tests.
 
 **R10 — Macros are a last resort.** A function-like macro where a `static inline` function would do is a defect, and so is a constant macro where `constexpr` would do. The legitimate uses are:
 
@@ -149,11 +148,12 @@ The concrete component list is settled when the first component is created, and 
 **There are three layers, and a freestanding library below them all.**
 
 - **The port** is the only code that touches the platform. It implements the platform contract ([`Design/Platform.md`](Design/Platform.md#the-platform-contract)) once for each platform: memory, processes, clocks, randomness, UDP, storage, hardware keys, IPC channels and a display surface (R12).
-- **Services** are NeuronOS's own processes: the Wasm runtime, the object store, the identity broker — which also carries the session with other machines — and the **placement scheduler**, which decides whether work runs on the device, at the edge or in the cloud. The platform's scheduler of threads is a different thing. Neither is ever just "the scheduler", in a name or in prose.
-- **Apps** are signed Wasm components and nothing else. No app is native code.
+- **Services** are NeuronOS's own processes: the runtime, the object store, the identity broker — which also carries the session with other machines — and the **placement scheduler**, which decides whether work runs on the device, at the edge or in the cloud. The platform's scheduler of threads is a different thing. Neither is ever just "the scheduler", in a name or in prose.
+- **Apps** are signed components of P-code and nothing else ([`Design/Components.md`](Design/Components.md)). No app is native code.
 - **The library** below them holds freestanding routines that know no layer. It is linked into a port and into services alike.
+- **The compiler** turns an app's C into P-code. It is a program in this tree like any other, written in C and built with LLVM, and it builds apps only.
 
-**The edges run one way, and a layer never reaches sideways.** Apps reach services through WIT interfaces, and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
+**The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
 **Components are top-level directories, flat, with one sanctioned subdirectory.** C source — headers and `.c` files alike — lives directly in its component's folder. **There is no `src/`, no `include/`**, and no other split of a component by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
@@ -166,7 +166,7 @@ The concrete component list is settled when the first component is created, and 
 
 **There is no vendored code, no package manager and no submodule.** See R14.
 
-**Build output is never committed.** Everything a build writes goes under `Out/`, including generated source such as bindings written from a `.wit` file, which lives in `Out/` and never beside the source it came from. `.vs/`, editor state and run logs are not committed either.
+**Build output is never committed.** Everything a build writes goes under `Out/`, including compiled components and any generated source, which lives in `Out/` and never beside the source it came from. `.vs/`, editor state and run logs are not committed either.
 
 **`Design/`** holds `Vision.md`, the design documents that follow it, and `ADR/`.
 
@@ -176,7 +176,9 @@ The concrete component list is settled when the first component is created, and 
 
 **Linux and Windows are the first two platforms, and x86_64 is the first processor.** The tree spells them `Linux`, `Windows` and `X64` (R4); `Arm64` is planned. The driver builds for the platform it runs on. Code outside a port does not know which platform it is on, and nothing assumes x86. Everything assumes a 64-bit, little-endian machine and asserts that with `static_assert` in exactly one place. Nothing assumes a 4 KiB page, because arm64 can use 16 KiB or 64 KiB pages.
 
-**The toolchain is LLVM 23.1.7, and only LLVM.** clang, ld.lld, llvm-objcopy, clang-format and clang-tidy all come from one release: the number in `LLVM_VERSION` in [`.github/workflows/build.yml`](.github/workflows/build.yml). On Windows, install `LLVM-23.1.7-win64.msi` from the LLVM GitHub release. On Linux, use `LLVM-23.1.7-Linux-X64.tar.xz` from the same release, which is what CI unpacks. There is no GCC, no MSVC and no Visual Studio project file. One installation builds NeuronOS for the platform it runs on, the Wasm apps (`wasm32`) and the tests. Where a port's headers and link libraries come from when the toolchain is LLVM alone is settled with that port, as an ADR. A newer LLVM on your machine is a different compiler: when it disagrees with CI, compare the version line first.
+**NeuronOS itself is built with LLVM 23.1.7, and only LLVM.** clang, ld.lld, llvm-objcopy, clang-format and clang-tidy all come from one release: the number in `LLVM_VERSION` in [`.github/workflows/build.yml`](.github/workflows/build.yml). On Windows, install `LLVM-23.1.7-win64.msi` from the LLVM GitHub release. On Linux, use `LLVM-23.1.7-Linux-X64.tar.xz` from the same release, which is what CI unpacks. There is no GCC, no MSVC and no Visual Studio project file. One installation builds NeuronOS for the platform it runs on, the compiler and the tests. Where a port's headers and link libraries come from when the toolchain is LLVM alone is settled with that port, as an ADR. A newer LLVM on your machine is a different compiler: when it disagrees with CI, compare the version line first.
+
+**Apps are built with the compiler in this tree.** The driver builds the compiler with LLVM first, and then builds every app with it. An app's C follows this file like all other C here. clang never produces what an app ships as; it builds the same test programs for the machine itself, as the reference the compiler is tested against (below).
 
 **The compiler settings are the settings.** Every unit compiles with these, in every configuration:
 
@@ -199,11 +201,12 @@ python Build/Build.py run                    # start one installation on this ma
 
 **The driver does not exist yet.** The commands above are the interface it must have when it is written, because CI calls it by those names.
 
-**Run the tests.** There are three kinds:
+**Run the tests.** There are four kinds:
 
-- **Unit tests.** Everything outside a port touches no platform — the library, crypto, encodings, CRDT merges, the Wasm runtime, the rules that judge the key-event log — and `<Component>Tests/` runs it under `-fsanitize=address,undefined`. This is why a port is kept narrow: whatever is in it can't be tested this way. Windows supports AddressSanitizer but only part of UBSan, so the Linux run is the one that gets both.
+- **Unit tests.** Everything outside a port touches no platform — the library, crypto, encodings, CRDT merges, the verifier and the interpreter, the rules that judge the key-event log — and `<Component>Tests/` runs it under `-fsanitize=address,undefined`. This is why a port is kept narrow: whatever is in it can't be tested this way. Windows supports AddressSanitizer but only part of UBSan, so the Linux run is the one that gets both.
 - **System tests.** The driver starts real installations on this machine — NeuronOS's own processes, talking over UDP on the loopback interface — collects a result line from each test and stops them, all under a hard timeout. A hang is a failure, not a slow pass. This is where a port, confinement, IPC and the session are tested, because nothing else exercises them.
-- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, Wasm components, network packets — has a libFuzzer target (`-fsanitize=fuzzer`, which ships with LLVM) in its test suite, and the driver's `test` command runs each one for a bounded time. A parser is where untrusted input meets C, and a known-answer test only checks the inputs someone thought of.
+- **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by clang for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines, because clang and the compiler may each do anything with what it does not.
+- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target (`-fsanitize=fuzzer`, which ships with LLVM) in its test suite, and the driver's `test` command runs each one for a bounded time. A parser is where untrusted input meets C, and a known-answer test only checks the inputs someone thought of.
 
 **A runner that finds no tests reports failure.** An empty suite is worse than no suite: it is a green check mark over code nobody exercised. Every test suite ships a placeholder `SuiteSmoke` for exactly this reason; delete it when the first real test lands, and never before. The driver fails a suite that ran zero tests, and fails a system test that produced no result line.
 
@@ -243,7 +246,7 @@ python Build/RunClangTidy.py          # reads Out/compile_commands.json, so buil
 
 **R13 — Everything outside a port is freestanding C.** Compile with `-ffreestanding -nostdlib`, and include only the compiler's own freestanding headers — `<stddef.h>`, `<stdint.h>`, `<stdarg.h>`, `<limits.h>`, `<stdatomic.h>` and their kind — never a header from a C library or from a platform. clang emits calls to `memcpy`, `memmove`, `memset` and `memcmp` even in freestanding mode, so the library provides those four under those names. They are the one exception to the naming table, and `.clang-tidy` names them. A port is the one place a platform's own headers are included, and it uses only what R14 allows. Unit tests are the one place a C library is linked for its own sake, and only into the test executable.
 
-**R14 — No third-party code.** The C language, the LLVM toolchain and the platform's own interface, and nothing else. Everything that ends up in a NeuronOS executable or a Wasm app is written here: the routines a C library would otherwise provide, the Wasm runtime, the cryptography, the NeuronOS protocol and the storage engine. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
+**R14 — No third-party code.** The C language, the LLVM toolchain and the platform's own interface, and nothing else. Everything that ends up in a NeuronOS executable or an app is written here: the routines a C library would otherwise provide, the compiler, the runtime, the cryptography, the NeuronOS protocol and the storage engine. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 
 **The platform is the floor.** A port may call what its platform itself documents and ships — its system calls or its system libraries, its sockets, its key store — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)).
 
@@ -306,7 +309,9 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **R26 — An app reaches nothing on the platform.** *(Design: [Platform.md](Design/Platform.md#confinement).)* Every app instance runs in a process of its own that the port has confined: it holds no socket, can open no file and holds no key, and it reaches everything through the IPC channels it was handed when it started. Only the identity broker's process holds keys and sockets. No interface offered to an app names a file, a folder, the clipboard, a device or another program of the platform. A port that cannot confine a process is not a port. Running several instances in one process is a design decision, not an optimization, because R19 and R23 stand on this rule.
 
-**R27 and up are reserved** for rules from design documents still to come.
+**R27 — The runtime trusts no compiler.** *(Design: [Components.md](Design/Components.md#p-code).)* A component is bytes from somewhere else. The verifier and the interpreter enforce everything on those bytes, whoever produced them: that the component is well-formed, that every memory access is inside the instance's memory, that a handle names only what the instance was handed, and that a call is one the handle's protocol state allows. Nothing is safe because the compiler would not emit it, and a check the compiler makes is a help to whoever writes the app, never the enforcement. Every P-code instruction has one defined result or stops the instance; none is undefined or left to the machine. Only a value, which is copied, or a handle crosses an interface, and an operation across a splittable link takes a deadline and returns one of the fixed outcomes wherever the two components are running (R20).
+
+**R28 and up are reserved** for rules from design documents still to come.
 
 ---
 
@@ -337,7 +342,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 - [ ] No compiler flag in §3 was changed or dropped, and no warning was silenced.
 - [ ] Debug and Release still differ in exactly two things.
 - [ ] No third-party code (R14). Cryptography meets R15, including the known-answer tests.
-- [ ] Anything that may cross the network travels in the NeuronOS protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25).
+- [ ] Anything that may cross the network travels in the NeuronOS protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Nothing in the runtime relies on what the compiler would or would not emit (R27). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25).
 - [ ] Every new parser of bytes from another machine or from storage has a fuzz target (§3).
 - [ ] The checkers pass — or, for one not yet written, the report says which and why.
 - [ ] It builds X64 in both Debug and Release, and every test suite runs and passes.

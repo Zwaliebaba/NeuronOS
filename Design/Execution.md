@@ -4,7 +4,8 @@
 [walkthroughs](Walkthroughs.md) and after the external architecture review; nodes, storage
 nodes and the closed world were added with walkthrough 3, and walkthrough 4 said what the egress
 check goes by. On 2026-12-19 the kernel was dropped, and instances are kept apart by confined
-processes on the platform ([Platform.md](Platform.md)). It covers the scope set in
+processes on the platform ([Platform.md](Platform.md)); and apps became P-code compiled from C,
+with interfaces written as headers ([Components.md](Components.md)). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 
@@ -14,24 +15,26 @@ written down so that they can be challenged.
 
 ## Components
 
-- **An app is a Wasm component**, stored and synced like any other object. Its identity is the hash
-  of the component itself ([Objects.md](Objects.md#what-an-object-is)).
+- **An app is one or more components of P-code**, compiled from C by NeuronOS's own compiler
+  ([Components.md](Components.md)). A component is stored and synced like any other object. Its
+  identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
+
+  *Changed 2026-12-19:* an app was a Wasm component with WIT interfaces. NeuronOS is a closed world
+  with one language, so what Wasm's Component Model is for was a cost without a use here.
 - **It comes with a manifest** *(review)* naming its publisher, its version, the hash of the
   component, and the interfaces it asks for. The publisher signs the manifest.
-- **The signature is checked, and the component is validated, before it runs.** Apps are trusted
+- **The signature is checked, and the component is verified, before it runs.** Apps are trusted
   for now ([Identity.md](Identity.md#trust-and-threats)), and for now the only accepted publisher is
   you. An app you didn't write runs once you **countersign** it, which is how you say you trust it.
-  Accepting other publishers' signatures directly is a later extension. Validation means checking
-  that the component is well-formed Wasm that uses only what the runtime supports; a malformed one
-  is refused, not run.
-- **Its typed interface is its request for authority.** The interfaces a component imports (its WIT
-  imports) list what it needs. Starting it means handing it a capability for each of them, and it
-  can reach nothing it wasn't handed (AGENTS.md R19). An import names what it *asks* for; what it
-  *receives* is decided when it starts, and may be narrower.
-- **The runtime supports one pinned profile** of the Component Model, WIT and the Canonical ABI — a
-  narrow subset, named in an ADR and checked against the public conformance tests for it
-  *(review)*. Those tests are development material, not part of anything NeuronOS ships, so R14
-  allows them.
+  Accepting other publishers' signatures directly is a later extension. Verifying means checking
+  that the component is well-formed P-code that uses only what the runtime supports; a malformed
+  one is refused, not run. The runtime trusts no compiler
+  ([Components.md](Components.md#p-code)).
+- **Its typed interface is its request for authority.** An interface is a C header, and the
+  interfaces a component imports list what it needs ([Components.md](Components.md#interfaces)).
+  Starting it means handing it a capability for each of them, and it can reach nothing it wasn't
+  handed (AGENTS.md R19). An import names what it *asks* for; what it *receives* is decided when
+  it starts, and may be narrower.
 
 ## Instances
 
@@ -48,6 +51,9 @@ An **instance** is a component, the capabilities it was handed, and the machine 
   only. With the kernel dropped, the confined process is what the capability rule and the egress
   check stand on, so it is no longer a prototype shortcut.
 - **No state lives only in an instance.** Everything an app needs to keep is written to objects.
+- **An instance holds one component, or several joined by fused links** *(follows)*. An app whose
+  components are joined by splittable links runs as several instances, each placed on its own
+  ([Components.md](Components.md#components-and-links)).
 - **Moving an instance means restarting it elsewhere.** The instance stops on one machine and starts
   fresh on another, and its state is already wherever its objects are. There is no live migration.
 - **Work done since the instance's last object write is lost on a move.** Apps write their progress
@@ -171,7 +177,7 @@ be for the real thing.
 
 ## Calls between machines
 
-**A call to a service on another machine uses the same typed WIT interface as a local call.** What
+**A call to a service on another machine uses the same typed interface as a local call.** What
 differs is that a call which may leave the machine is never allowed to look local (AGENTS.md R20):
 
 - It takes a deadline.
@@ -192,7 +198,8 @@ whose results are to be checked must run deterministically**:
   inputs.
 - Every answer it got from a host call is recorded with the result, so the re-run is given exactly
   the same ones *(review)*.
-- It uses none of Wasm's few non-deterministic corners: threads, relaxed SIMD, and NaN bit patterns.
+- P-code itself leaves nothing open: every instruction has one defined result, and there are no
+  threads inside an instance ([Components.md](Components.md#p-code)).
 - **A re-run causes no outside effects** *(review)*. It runs with no capability for any, so checking
   a result can never book a second hotel.
 
@@ -201,9 +208,10 @@ policy and only then commits them ([Failure.md](Failure.md#evidence-for-results)
 
 ## The runtime
 
-**The Wasm runtime is an interpreter first.** It is smaller, easier to get right in-house
-(AGENTS.md R14), and easy to make deterministic. A compiler is added later where measurements show
-speed matters, and is an ADR with those measurements in it.
+**The runtime is an interpreter first.** It is smaller, easier to get right in-house
+(AGENTS.md R14), and easy to make deterministic. Translating P-code into the machine's own
+instructions is added later where measurements show speed matters, and is an ADR with those
+measurements in it ([Components.md](Components.md#p-code)).
 
 The runtime is a service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)): an ordinary process
 on the platform, written in freestanding C that is the same on every platform
@@ -213,7 +221,8 @@ on the platform, written in freestanding C that is the same on every platform
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The WIT interfaces NeuronOS offers** to components, and the pinned Component Model profile.
+- **The interfaces NeuronOS offers** to components, and P-code's instruction set
+  ([Components.md](Components.md#deferred)).
 - **Formats.** The component manifest format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.
@@ -221,5 +230,5 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Untrusted compute.** How it is found, paid for and connected to. For the prototype it can be a
   machine you label untrusted.
 - **Residency.** How regions are named, and how a machine's claimed region is believed.
-- **The compiler**, and when it is worth having.
+- **Translating P-code to the machine's own instructions**, and when it is worth having.
 - **Accelerators.** GPU and other accelerator access.

@@ -36,7 +36,7 @@ NeuronOS is the same on every platform because three things are fixed, each on i
 
 | Contract | Between | What fixes it |
 |---|---|---|
-| **The app contract** | an app and NeuronOS | The Wasm core profile, the pinned Component Model profile and the WIT interfaces ([Execution.md](Execution.md#components)) |
+| **The app contract** | an app and NeuronOS | P-code, and the interfaces NeuronOS offers, written as C headers ([Components.md](Components.md)) |
 | **The machine contract** | two machines | The NeuronOS protocol over UDP and the canonical encodings (AGENTS.md R21, R24) |
 | **The platform contract** | NeuronOS and the platform | One narrow interface, implemented once per platform ([below](#the-platform-contract)) |
 
@@ -52,7 +52,7 @@ NeuronOS is the same on every platform because three things are fixed, each on i
 ## What NeuronOS is on a machine
 
 - **A set of ordinary processes**, run under one account of the platform. The services are the
-  identity broker, the object store, the Wasm runtime, the placement scheduler and the workspace.
+  identity broker, the object store, the runtime, the placement scheduler and the workspace.
 - **The session with other machines runs inside the identity broker's process** *(follows)*,
   because that is the only process that holds sockets ([Confinement](#confinement)).
 - **Each app instance is a process of its own** ([Execution.md](Execution.md#instances)), and it is
