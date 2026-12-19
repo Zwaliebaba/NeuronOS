@@ -153,9 +153,9 @@ against the size of a component or against work for the compiler, their size win
   free. An instruction that works on a length, such as copying a block, adds that length.
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
-- **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to stop
-  it. Straight-line code ends and every loop jumps, so no instance holds its process longer than
-  the runtime lets it.
+- **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to
+  stop it. Straight-line code ends and every loop jumps, so no instance holds its process longer
+  than the runtime lets it.
 - **An instance can't tell that it was paused** *(follows)*. If it could, running it again would
   not give the same result ([Execution.md](Execution.md#checking-results-by-re-running)).
 - **This is the mechanism, not the ceiling.** What budget an instance gets, and who sets it, is
