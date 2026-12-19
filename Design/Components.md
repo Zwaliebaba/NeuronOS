@@ -143,6 +143,11 @@ against the size of a component or against work for the compiler, their size win
   can't overflow *(follows)*: the access is no wider than the memory, and its address less 65,536
   is no more than the memory's size less the width. An address below the start wraps to a huge
   number in that subtraction and fails the same comparison.
+- **The first bytes of the memory can't be written.** The component declares how many, and the
+  compiler puts string literals and `const` objects there. A store, a `fill` or the receiving
+  side of a `copy` that touches one of those bytes stops the instance; reading them is ordinary.
+  So a write through a pointer to something constant stops at once, as it does in NeuronCore's
+  own code (AGENTS.md R18).
 - **What this costs is paid in a later translation to the machine's own instructions**
   *(follows)*. With 32-bit addresses a translator can reserve the whole range and let the
   processor's page protection do the checking. With 64-bit addresses every access keeps an explicit
@@ -218,19 +223,22 @@ against the size of a component or against work for the compiler, their size win
 **This list is a draft for the owner's review.** It follows from the decisions in
 [The P-code machine](#the-p-code-machine); nothing in it has been built or measured.
 
-- **There are 120 instructions, numbered from 1 in the order below.** Number 0 is never an
+- **There are 121 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
 - **`a`, `b` and `c` are slots**, the three 16-bit fields of the word in that order. **`k` is the
   32-bit constant** of the other form, which has room for one slot beside it. An instruction that
   uses fewer fields than its form has leaves the rest zero, and the verifier checks that. Where a
   field holds a number and not a slot — a function's number, a count of parameters, an offset — its
   row says so.
-- **A function's last instruction is `jmp`, `ret`, `retv` or `stop`**, so running off the end of a
+- **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end of a
   function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
 - **Three instructions find a further value in the slot after one they name**: `callp` and `calli`
   their arguments, and `compare` its second address. That is how an instruction that needs four
   things fits in three fields without a second word.
+- **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
+  by zero or an access outside the memory, so nobody has to read a number to know which of the two
+  happened.
 - **There is no jump through a table.** A `switch` is a chain of comparisons until measurements say
   otherwise.
 
@@ -344,7 +352,8 @@ Every instruction in this group charges the step counter.
 | 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them. The arguments are in the slots after `a`, and the outcome is put in `a` |
 | 76 | `ret` | `a` | Return `a` to the caller |
 | 77 | `retv` | — | Return nothing |
-| 78 | `stop` | `k` | Stop the instance, reporting `k` |
+| 78 | `stop` | `k` | Stop the instance as a fault, reporting `k` |
+| 79 | `end` | `k` | End the instance in good order, reporting `k`, as C's `exit` does |
 
 **Memory**
 
@@ -355,20 +364,20 @@ whatever its addresses are, and such a `compare` gives 0.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 79 | `ld8u` | `a` `b` `n` | `a` = the 8 bits, the rest zero, at address `b` + `n` |
-| 80 | `ld8s` | `a` `b` `n` | `a` = the 8 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 81 | `ld16u` | `a` `b` `n` | `a` = the 16 bits, the rest zero, at address `b` + `n` |
-| 82 | `ld16s` | `a` `b` `n` | `a` = the 16 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 83 | `ld32u` | `a` `b` `n` | `a` = the 32 bits, the rest zero, at address `b` + `n` |
-| 84 | `ld32s` | `a` `b` `n` | `a` = the 32 bits as a signed number, in 64 bits, at address `b` + `n` |
-| 85 | `ld64` | `a` `b` `n` | `a` = the 64 bits, at address `b` + `n` |
-| 86 | `st8` | `a` `b` `n` | Write the low 8 bits of `a` at address `b` + `n` |
-| 87 | `st16` | `a` `b` `n` | Write the low 16 bits of `a` at address `b` + `n` |
-| 88 | `st32` | `a` `b` `n` | Write the low 32 bits of `a` at address `b` + `n` |
-| 89 | `st64` | `a` `b` `n` | Write `a` at address `b` + `n` |
-| 90 | `copy` | `a` `b` `c` | Copy `c` bytes from address `b` to address `a`. The two may overlap |
-| 91 | `fill` | `a` `b` `c` | Write the low 8 bits of `b` into `c` bytes starting at address `a` |
-| 92 | `compare` | `a` `b` `c` | Compare `c` bytes at the address in `b` with `c` bytes at the address in the slot after `b`, as unsigned bytes. `a` = 0 if they are equal; otherwise 1 if the first differing byte is larger in the first block, and the 32-bit number −1 if it is smaller |
+| 80 | `ld8u` | `a` `b` `n` | `a` = the 8 bits, the rest zero, at address `b` + `n` |
+| 81 | `ld8s` | `a` `b` `n` | `a` = the 8 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 82 | `ld16u` | `a` `b` `n` | `a` = the 16 bits, the rest zero, at address `b` + `n` |
+| 83 | `ld16s` | `a` `b` `n` | `a` = the 16 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 84 | `ld32u` | `a` `b` `n` | `a` = the 32 bits, the rest zero, at address `b` + `n` |
+| 85 | `ld32s` | `a` `b` `n` | `a` = the 32 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 86 | `ld64` | `a` `b` `n` | `a` = the 64 bits, at address `b` + `n` |
+| 87 | `st8` | `a` `b` `n` | Write the low 8 bits of `a` at address `b` + `n` |
+| 88 | `st16` | `a` `b` `n` | Write the low 16 bits of `a` at address `b` + `n` |
+| 89 | `st32` | `a` `b` `n` | Write the low 32 bits of `a` at address `b` + `n` |
+| 90 | `st64` | `a` `b` `n` | Write `a` at address `b` + `n` |
+| 91 | `copy` | `a` `b` `c` | Copy `c` bytes from address `b` to address `a`. The two may overlap |
+| 92 | `fill` | `a` `b` `c` | Write the low 8 bits of `b` into `c` bytes starting at address `a` |
+| 93 | `compare` | `a` `b` `c` | Compare `c` bytes at the address in `b` with `c` bytes at the address in the slot after `b`, as unsigned bytes. `a` = 0 if they are equal; otherwise 1 if the first differing byte is larger in the first block, and the 32-bit number −1 if it is smaller |
 
 **Floating-point arithmetic**
 
@@ -379,39 +388,39 @@ on the bits.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 93 | `fadd32` | `a` `b` `c` | `a` = `b` + `c` |
-| 94 | `fadd64` | `a` `b` `c` | `a` = `b` + `c` |
-| 95 | `fsub32` | `a` `b` `c` | `a` = `b` − `c` |
-| 96 | `fsub64` | `a` `b` `c` | `a` = `b` − `c` |
-| 97 | `fmul32` | `a` `b` `c` | `a` = `b` × `c` |
-| 98 | `fmul64` | `a` `b` `c` | `a` = `b` × `c` |
-| 99 | `fdiv32` | `a` `b` `c` | `a` = `b` ÷ `c` |
-| 100 | `fdiv64` | `a` `b` `c` | `a` = `b` ÷ `c` |
-| 101 | `fsqrt32` | `a` `b` | `a` = the square root of `b` |
-| 102 | `fsqrt64` | `a` `b` | `a` = the square root of `b` |
+| 94 | `fadd32` | `a` `b` `c` | `a` = `b` + `c` |
+| 95 | `fadd64` | `a` `b` `c` | `a` = `b` + `c` |
+| 96 | `fsub32` | `a` `b` `c` | `a` = `b` − `c` |
+| 97 | `fsub64` | `a` `b` `c` | `a` = `b` − `c` |
+| 98 | `fmul32` | `a` `b` `c` | `a` = `b` × `c` |
+| 99 | `fmul64` | `a` `b` `c` | `a` = `b` × `c` |
+| 100 | `fdiv32` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 101 | `fdiv64` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 102 | `fsqrt32` | `a` `b` | `a` = the square root of `b` |
+| 103 | `fsqrt64` | `a` `b` | `a` = the square root of `b` |
 
 **Converting**
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
-| 103 | `f32to64` | `a` `b` | `a` = the binary32 number `b` as binary64 |
-| 104 | `f64to32` | `a` `b` | `a` = the binary64 number `b` rounded to binary32 |
-| 105 | `i32stof32` | `a` `b` | `a` = the signed 32-bit integer `b` as binary32, rounded |
-| 106 | `i32utof32` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary32, rounded |
-| 107 | `i64stof32` | `a` `b` | `a` = the signed 64-bit integer `b` as binary32, rounded |
-| 108 | `i64utof32` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary32, rounded |
-| 109 | `i32stof64` | `a` `b` | `a` = the signed 32-bit integer `b` as binary64, rounded |
-| 110 | `i32utof64` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary64, rounded |
-| 111 | `i64stof64` | `a` `b` | `a` = the signed 64-bit integer `b` as binary64, rounded |
-| 112 | `i64utof64` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary64, rounded |
-| 113 | `f32toi32s` | `a` `b` | `a` = the binary32 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
-| 114 | `f32toi32u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
-| 115 | `f32toi64s` | `a` `b` | `a` = the binary32 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
-| 116 | `f32toi64u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
-| 117 | `f64toi32s` | `a` `b` | `a` = the binary64 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
-| 118 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
-| 119 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
-| 120 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+| 104 | `f32to64` | `a` `b` | `a` = the binary32 number `b` as binary64 |
+| 105 | `f64to32` | `a` `b` | `a` = the binary64 number `b` rounded to binary32 |
+| 106 | `i32stof32` | `a` `b` | `a` = the signed 32-bit integer `b` as binary32, rounded |
+| 107 | `i32utof32` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary32, rounded |
+| 108 | `i64stof32` | `a` `b` | `a` = the signed 64-bit integer `b` as binary32, rounded |
+| 109 | `i64utof32` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary32, rounded |
+| 110 | `i32stof64` | `a` `b` | `a` = the signed 32-bit integer `b` as binary64, rounded |
+| 111 | `i32utof64` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary64, rounded |
+| 112 | `i64stof64` | `a` `b` | `a` = the signed 64-bit integer `b` as binary64, rounded |
+| 113 | `i64utof64` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary64, rounded |
+| 114 | `f32toi32s` | `a` `b` | `a` = the binary32 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 115 | `f32toi32u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 116 | `f32toi64s` | `a` `b` | `a` = the binary32 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 117 | `f32toi64u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+| 118 | `f64toi32s` | `a` `b` | `a` = the binary64 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 119 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 120 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 121 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
 
 ## The component file
 
@@ -442,6 +451,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   | P-code version | 4 | The one version this component was built for |
   | Zero | 4 | Must be zero |
   | Memory size | 8 | The instance's memory, in bytes |
+  | Read-only size | 8 | How many bytes at the start of the memory can't be written; no more than the memory image size |
   | Frame slots | 8 | How many slots the instance's frames may take in all |
   | Interface size | 8 | In bytes |
   | Export count | 4 | |
@@ -488,6 +498,12 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **What NeuronCore adds to C is in headers** wherever it can be: types, and attributes the compiler
   understands ([Interfaces](#interfaces)). The compiler is dedicated to NeuronCore, so it may know
   more than a header can say, and each such addition is an ADR.
+- **It is given every source file of a component at once**, and writes the component. There is no
+  intermediate file, no linker and nothing to fix up afterwards. Every build compiles everything,
+  and a library reaches an app as source.
+- **`setjmp` and `longjmp` are not offered.** An app's C library has no `<setjmp.h>`. Frames are not
+  in an instance's memory, and no instruction leaves several of them at once. They are the one
+  part of C that does not map onto P-code.
 - **The routines a C library would provide to an app are written here** *(follows)*, as they are
   for NeuronCore itself (AGENTS.md R14).
 - **clang is the reference it is tested against** *(follows)*. A test program is built twice — by
@@ -608,14 +624,7 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **`setjmp` and `longjmp`.** Nothing in the list can leave several frames at once, because frames
-  are not in memory. They are the one part of C's library that does not map.
-- **Data that can't be written.** An instance's memory has no read-only part, so a write to a
-  string literal or to a `const` object goes through.
-- **A program in several source files**: whether the compiler takes them all at once, or has an
-  intermediate file and a linking step of its own.
-- **What `stop` reports**: which numbers mean an ordinary end, such as C's `exit`, and which a
-  fault.
+- **The numbers `stop` and `end` report**, and what the caller of an instance is told of each.
 - **What `calli` passes**: how its slots become the call's message, which waits for the
   interface's canonical encoding.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
