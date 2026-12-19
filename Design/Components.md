@@ -97,8 +97,10 @@ against the size of a component or against work for the compiler, their size win
 - **An instruction is one 64-bit word, in one of two forms.** Both begin with a 16-bit opcode. One
   continues with three 16-bit fields, the other with one 16-bit field and a 32-bit constant. A
   field most often names a slot. No bit is spare.
-- **A function has at most 65,536 slots** *(follows)*. A function that needs more is the compiler's
-  to deal with, by reusing slots or by keeping values in memory.
+- **A function has from 1 to 65,536 slots.** A function that needs more is the compiler's to deal
+  with, by reusing slots or by keeping values in memory. One that declares none is refused: every
+  call then takes at least one of the instance's frame slots, so the frame slots a component
+  declares also bound how deep its calls go.
 - **Every word in a function is an instruction** *(follows)*. A constant too wide for the word is
   kept in a table beside the code and loaded by its index. So "a jump lands on an instruction" is
   a check of a number against a range, and nothing else.
@@ -393,7 +395,7 @@ Every instruction in this group charges the step counter.
 | 69 | `jmp` | `k` | Go to instruction `k` |
 | 70 | `jz` | `a` `k` | Go to instruction `k` if all 64 bits of `a` are zero |
 | 71 | `jnz` | `a` `k` | Go to instruction `k` if any bit of `a` is one |
-| 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it returns nothing, `c` is zero and unused |
+| 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it takes no parameters, `b` is zero and unused, and if it returns nothing, so is `c` |
 | 73 | `callp` | `a` `b` `c` | Call the function whose number is in slot `a`, with `b` parameters copied from the slots after `a`, and put its result in `c`. Stops unless that function exists, takes `b` parameters and returns a value |
 | 74 | `callpv` | `a` `b` | The same for a function that returns nothing. Stops unless that function exists, takes `b` parameters and returns nothing |
 | 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them, both from 0. The arguments are in the slots after `a`, and the outcome is put in `a` |
@@ -499,7 +501,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   | Mark | 8 | The bytes `NCPCODE` and a zero byte |
   | P-code version | 4 | The one version this component was built for |
   | Zero | 4 | Must be zero |
-  | Memory size | 8 | The instance's memory, in bytes |
+  | Memory size | 8 | The instance's memory, in bytes. Every byte of it has an address, so it is no more than 2⁶⁴ − 1 − 65,536 |
   | Read-only size | 8 | How many bytes at the start of the memory can't be written; no more than the memory image size |
   | Call area size | 8 | How many bytes at the end of the memory the runtime uses for the values of a call that enters the component |
   | Frame slots | 8 | How many slots the instance's frames may take in all |
@@ -689,7 +691,15 @@ little-endian, and nothing in a description or in a call's values is padded.
 | Description size | 4 | In bytes |
 | Description | | See below; then zero bytes up to a multiple of 8 |
 
-- **`calli` names an interface by its place in this list**, counted from 0.
+- **`calli` names an interface by its place in this list**, counted from 0. It has 16 bits for
+  that, so a component lists at most 65,536 interfaces *(follows)*.
+- **A component calls what it imports and what is only named, and never what it exports**
+  *(follows)*. A handle of an interface it also offers to others is a handle of an import, and the
+  interface is then in the list twice, once in each role.
+- **Every interface that a listed one names is in the list too**, so the runtime has the
+  description of every handle a call can carry. An entry of role 3 is there for that reason and
+  no other: something in the list names it, and no other entry is the same interface. The same
+  interface may be imported more than once, and each import is handed a handle of its own.
 - **A component is handed one handle for each import when it starts**, and their numbers are 1, 2,
   3 and so on in the order the imports stand in this list. Handle number 0 is never a handle.
 - **The description is read by a parser**, unlike the code, so it has a fuzz target (AGENTS.md §3).
@@ -717,7 +727,7 @@ little-endian, and nothing in a description or in a call's values is padded.
 | Kind | 1 | 1 a read, free of side effects (AGENTS.md R22); 2 a write |
 | Parameter count | 1 | |
 | Result count | 1 | |
-| Protocol | 3 for each state | Whether the call is allowed in that state (0 or 1); the state after it when its effect is *done*; the state after it when its effect is *none*. 255 as a state means the handle is closed |
+| Protocol | 3 for each state | Whether the call is allowed in that state (0 or 1); the state after it when its effect is *done*; the state after it when its effect is *none*. 255 as a state means the handle is closed. For a call that is not allowed both states mean nothing, and are zero |
 | Parameters | | Each a value, as below |
 | Results | | Each a value, as below |
 
@@ -777,7 +787,9 @@ little-endian, and nothing in a description or in a call's values is padded.
 
 - **A struct is its runs.** The description holds where each run lies and not how the struct was
   nested, so the decoder walks one flat list. The runs lie in rising order, none overlaps another
-  and none passes the element's size, and the verifier checks all three.
+  and none passes the element's size, and the verifier checks all three. Two runs of one kind that
+  lie side by side are written as one run, so that a struct has one description and an interface
+  one hash.
 - **An enum is the integer it states**, and its names are not in the description.
 - **The places come from the compiler and are part of the hash.** They are the same for every
   component, because the data model is one ([The P-code machine](#the-p-code-machine)). A wrong
@@ -816,7 +828,8 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 - **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
   was.
 - **An exported function is called with the same slots**, less the time to wait, which the runtime
-  keeps. The addresses it is given lie in the component's **call area**.
+  keeps. Those slots are its parameters, it returns a value, and the verifier checks both against
+  the operation it is exported for. The addresses it is given lie in the component's **call area**.
 - **A component declares a call area: the last bytes of its memory**, as many as its header says.
   For each call that enters it, the runtime puts the blocks and arrays that arrive there, and
   sets aside the room for what goes back. A component handles one call at a time, so one area is

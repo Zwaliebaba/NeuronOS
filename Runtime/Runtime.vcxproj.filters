@@ -2,10 +2,11 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="RuntimeSmoke.cpp" />
+    <ClCompile Include="Component.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="RuntimeSmoke.h" />
+    <ClInclude Include="Component.h" />
+    <ClInclude Include="VerifyFault.h" />
   </ItemGroup>
 </Project>

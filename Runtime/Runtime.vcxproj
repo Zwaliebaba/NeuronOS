@@ -78,11 +78,12 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="RuntimeSmoke.cpp" />
+    <ClCompile Include="Component.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="RuntimeSmoke.h" />
+    <ClInclude Include="Component.h" />
+    <ClInclude Include="VerifyFault.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PCode\PCode.vcxproj">

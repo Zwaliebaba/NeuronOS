@@ -16,6 +16,9 @@ inline constexpr std::uint32_t INTERFACE_ENCODING_VERSION = 1;
 /// The size of the hash that names an interface: BLAKE2b with a 32-byte result, over its description.
 inline constexpr std::size_t INTERFACE_HASH_BYTES = 32;
 
+/// The most interfaces a component can list: `calli` names one by its place, in 16 bits.
+inline constexpr std::uint32_t INTERFACE_COUNT_MAX = 65536;
+
 inline constexpr std::uint8_t STATE_COUNT_MIN = 1;
 inline constexpr std::uint8_t STATE_COUNT_MAX = 254;
 
