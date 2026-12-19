@@ -298,6 +298,26 @@ again:
 )pasm"));
   }
 
+  TEST_METHOD(AnInterfaceListedTwiceAndNamedThroughBothPlacesIsNamedOnce)
+  {
+    // An interface is its hash, so Taker names one other interface here, not two. Named twice, its description
+    // would hold one hash twice, which the verifier refuses.
+    const Bytes file = AssembleText(R"pasm(
+.version 1
+.interface Log fused import
+.end
+.interface Log fused import
+.end
+.interface Taker fused import
+  .operation Take read
+    .param value handle lend 0
+    .param value handle lend 1
+.end
+)pasm");
+    ExpectAccepted(file);
+    ExpectOneSpelling(file);
+  }
+
   TEST_METHOD(ConstantsThatAreNotWhatTheAssemblerWouldMakeHaveOneSpelling)
   {
     // An entry twice, and one nothing uses: the verifier accepts both, and `=` would have written neither.

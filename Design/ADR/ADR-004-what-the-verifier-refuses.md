@@ -29,11 +29,24 @@ applies them. Those the design states outright are not repeated here. The ones i
 - **The memory is no larger than 2⁶⁴ − 1 − 65,536 bytes.** It begins at address 65,536 and an
   address is 64 bits, so anything larger has bytes with no address, and the place of the call
   area, which is counted from the end, would wrap.
+- **The count of interfaces is held against 65,536, and against the room the section has, before
+  a list is made for it.** The reader in `PCode` first made the list and the verifier counted
+  afterwards, so a file of 64 MiB of empty entries cost 192 MiB before it was refused; the
+  printer, which shares the reader, sized four tables by the same count and reached 1.6 GB. The
+  independent review found both.
 - **A component lists at most 65,536 interfaces.** `calli` names one in 16 bits. An entry past
   that could never be called, and the ceiling bounds every table the verifier makes from the list
   (AGENTS.md R16).
 - **`calli` and `retryi` name an interface the component imports, or one that is only named.**
   A component that also holds handles of an interface it exports lists that interface twice.
+- *(owner, 2026-12-19)* **No two operations of an interface have one name.** The reader in
+  `PCode` refuses such a description, as it already refused a name that is empty or is not
+  shaped like a C identifier, so the verifier and the printer refuse it alike. An app's C says
+  which operation it means by name, and the independent review found that nothing held the
+  names apart. The search is a sort of the names, not a comparison of each with each: an
+  interface has up to 65,535 operations. Two things the review also raised stay allowed, by the
+  same decision: a name that is a keyword of C, which is the compiler's to refuse, and an
+  interface with no operations, which is something to be named.
 - **Every hash an interface names is the hash of an entry in the list**, no interface names the
   same one twice, and an entry of role 3 is named by some entry and is no other entry's
   interface. Role 3 then means exactly "here because something names it".

@@ -139,7 +139,6 @@ private:
   std::vector<PCode::InterfaceDescription> m_descriptions;
   std::vector<std::vector<std::size_t>> m_namedInterfaces; // for each interface, where each one it names is listed
   std::vector<bool> m_interfaceNameSaysWhich;              // no other interface has its name, and it is not `self`
-  std::vector<std::vector<bool>> m_operationNameSaysWhich; // no other operation of its interface has its name
   std::vector<PCode::FunctionRecord> m_functions;
   bool m_constantsAreThePool = false;
   TextWriter m_text;
@@ -261,40 +260,22 @@ PrintFault ComponentPrinter::ReadInterfaces() noexcept
 // Works out, once, which names say which interface or operation is meant, so that printing a call looks it up.
 void ComponentPrinter::FindNamesThatSayWhich() noexcept
 {
-  // Sorted by name, the ones that share a name lie side by side.
-  const auto markOnlyOnes = [](std::vector<std::pair<std::string_view, std::size_t>>& _names, std::vector<bool>& _outSaysWhich) noexcept
-  {
-    std::ranges::sort(_names);
-    _outSaysWhich.assign(_names.size(), false);
-    for (std::size_t position = 0; position < _names.size(); ++position)
-    {
-      const bool isSameAsBefore = position > 0 && _names[position - 1].first == _names[position].first;
-      const bool isSameAsNext = position + 1 < _names.size() && _names[position + 1].first == _names[position].first;
-      _outSaysWhich[_names[position].second] = !isSameAsBefore && !isSameAsNext;
-    }
-  };
+  // Two interfaces of a component may have one name. Sorted by name, the ones that share a name lie side by side.
+  // The operations of an interface need no such look: a description in which two share a name is not read.
   std::vector<std::pair<std::string_view, std::size_t>> names;
   names.reserve(m_descriptions.size());
   for (std::size_t index = 0; index < m_descriptions.size(); ++index)
   {
     names.emplace_back(AsText(m_descriptions[index].name), index);
   }
-  markOnlyOnes(names, m_interfaceNameSaysWhich);
-  m_operationNameSaysWhich.resize(m_descriptions.size());
-  for (std::size_t index = 0; index < m_descriptions.size(); ++index)
+  std::ranges::sort(names);
+  m_interfaceNameSaysWhich.assign(names.size(), false);
+  for (std::size_t position = 0; position < names.size(); ++position)
   {
+    const bool isSameAsBefore = position > 0 && names[position - 1].first == names[position].first;
+    const bool isSameAsNext = position + 1 < names.size() && names[position + 1].first == names[position].first;
     // `self` is the word for the interface a handle is written in, so an interface of that name is said by number.
-    if (AsText(m_descriptions[index].name) == "self")
-    {
-      m_interfaceNameSaysWhich[index] = false;
-    }
-    names.clear();
-    const std::vector<PCode::OperationDescription>& operations = m_descriptions[index].operations;
-    for (std::size_t operation = 0; operation < operations.size(); ++operation)
-    {
-      names.emplace_back(AsText(operations[operation].name), operation);
-    }
-    markOnlyOnes(names, m_operationNameSaysWhich[index]);
+    m_interfaceNameSaysWhich[names[position].second] = !isSameAsBefore && !isSameAsNext && names[position].first != "self";
   }
 }
 
@@ -659,11 +640,11 @@ void ComponentPrinter::PrintInstruction(const PCode::FunctionRecord& _function, 
     break;
   case PCode::ConstantUse::Operation:
   {
-    // By name when the names say which one is meant, and otherwise as the number it is.
+    // By name when the interface's name says which one is meant, and otherwise as the number it is.
     const std::size_t interfaceIndex = constant / INTERFACE_PLACE_FACTOR;
     const std::size_t operationIndex = constant % INTERFACE_PLACE_FACTOR;
     if (interfaceIndex < m_descriptions.size() && operationIndex < m_descriptions[interfaceIndex].operations.size() &&
-        m_interfaceNameSaysWhich[interfaceIndex] && m_operationNameSaysWhich[interfaceIndex][operationIndex])
+        m_interfaceNameSaysWhich[interfaceIndex])
     {
       m_text.Write(AsText(m_descriptions[interfaceIndex].name));
       m_text.Write(".");

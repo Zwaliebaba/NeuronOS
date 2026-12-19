@@ -107,7 +107,7 @@ public:
     const Runtime::OutgoingCall call = instance->PendingCall();
     Assert::AreEqual(std::uint32_t{0}, call.operation);
     Assert::IsTrue(std::vector<std::uint8_t>(call.message.begin(), call.message.end()) == std::vector<std::uint8_t>{5, 0, 0, 0});
-    Assert::IsTrue(instance->AnswerPending(0, {}));
+    Assert::IsTrue(instance->AnswerPending(PCode::Outcome::Done, 0, {}) == Runtime::AnswerStatus::Delivered);
     result = instance->Run(NO_BUDGET);
     Assert::AreEqual(static_cast<std::uint32_t>(Runtime::RunStatus::Returned), static_cast<std::uint32_t>(result.status));
     Assert::AreEqual(DONE, result.value);

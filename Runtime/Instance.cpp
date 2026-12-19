@@ -230,7 +230,7 @@ EnterStatus Instance::Enter(std::uint32_t _componentIndex, std::uint32_t _functi
   {
     return EnterStatus::NoSuchComponent;
   }
-  Member& member = m_members[_componentIndex];
+  const Member& member = m_members[_componentIndex];
   const std::span<const PCode::FunctionRecord> functions = member.Definition().Functions();
   if (_functionNumber == 0 || _functionNumber > functions.size())
   {
@@ -241,7 +241,7 @@ EnterStatus Instance::Enter(std::uint32_t _componentIndex, std::uint32_t _functi
     return EnterStatus::WrongArgumentCount;
   }
   m_bytes.clear();
-  if (!member.Enter(_functionNumber, _arguments))
+  if (!EnterFunction(_componentIndex, _functionNumber, _arguments))
   {
     // The frame is held against the slots there are, as at any call, and the fault is at the function's first
     // instruction.
@@ -265,7 +265,7 @@ EnterStatus Instance::Call(std::uint32_t _componentIndex, std::uint32_t _interfa
   {
     return EnterStatus::NoSuchComponent;
   }
-  Member& member = m_members[_componentIndex];
+  const Member& member = m_members[_componentIndex];
   const Component& component = member.Definition();
   const std::span<const ComponentInterface> interfaces = component.Interfaces();
   if (_interfaceIndex >= interfaces.size() || interfaces[_interfaceIndex].role != PCode::InterfaceRole::Exported ||
@@ -284,16 +284,19 @@ EnterStatus Instance::Call(std::uint32_t _componentIndex, std::uint32_t _interfa
   call.callee = _componentIndex;
   call.calleeInterface = _interfaceIndex;
   call.calleeSlots.resize(entry.operationSlotCounts[_operation]);
+  std::uint64_t areaBytes = 0;
   const CallFault fault = DecodeMessage(entry.description, operation, _message, member.OwnMemory(), component.Header().callAreaBytes,
-                                        std::span<std::uint64_t>(call.calleeSlots).subspan(1));
+                                        std::span<std::uint64_t>(call.calleeSlots).subspan(1), areaBytes);
   if (fault != CallFault::None)
   {
-    // Nothing was entered, so the answer in hand is still the last call's.
+    // Nothing was entered, so the answer in hand is still the last call's, and the count of steps is as it was.
     _outDetail = DetailOf(fault);
     return EnterStatus::Rejected;
   }
+  // The call is made, and costs the bytes of its message and those of the call area that were written for it.
+  m_stepCount = SaturatingAdd(m_stepCount, SaturatingAdd(_message.size(), areaBytes));
   const std::uint32_t functionNumber = component.ExportedFunction(entry.firstExport + _operation);
-  if (!member.Enter(functionNumber, call.calleeSlots))
+  if (!EnterFunction(_componentIndex, functionNumber, call.calleeSlots))
   {
     static_cast<void>(StopAsFault(_componentIndex, FaultKind::FrameSlotsExceeded, functionNumber, 0, 0));
     return EnterStatus::Faulted;
@@ -341,7 +344,7 @@ RunResult Instance::Run(std::uint64_t _stepBudget) noexcept
       m_endNumber = static_cast<std::uint32_t>(run.value);
       return RunResult{.status = RunStatus::Ended, .value = m_endNumber, .fault = {}};
     case MemberStatus::Returned:
-      if (!FinishCall(run.value, result))
+      if (!FinishCall(run, result))
       {
         return result;
       }
@@ -427,6 +430,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
 
   CallFault fault = CallFault::None;
   std::uint32_t functionNumber = 0;
+  std::uint64_t areaBytes = 0;
   if (handle.binding.target == ImportTarget::Component)
   {
     // A component handles one call at a time. One that is in a call is running or waiting, this one included, and
@@ -449,7 +453,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
       call.calleeInterface = handle.binding.interfaceIndex;
       call.calleeSlots.resize(theirEntry.operationSlotCounts[operationIndex]);
       fault = DecodeMessage(theirEntry.description, theirEntry.description.operations[operationIndex], m_bytes, callee.OwnMemory(),
-                            callAreaBytes, std::span<std::uint64_t>(call.calleeSlots).subspan(1));
+                            callAreaBytes, std::span<std::uint64_t>(call.calleeSlots).subspan(1), areaBytes);
       functionNumber = theirs.ExportedFunction(theirEntry.firstExport + operationIndex);
     }
   }
@@ -459,6 +463,9 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
       EncodeMessage(entry.description, operation, values, caller.OwnMemory(), m_provided[handle.binding.index].messageBytesMax, m_bytes);
   }
 
+  // What the runtime wrote for the call is counted whether or not the call goes on: the bytes of the message, and
+  // those of the other side's call area. A call refused before a byte was copied adds nothing.
+  m_stepCount = SaturatingAdd(m_stepCount, SaturatingAdd(m_bytes.size(), areaBytes));
   switch (fault)
   {
   case CallFault::None:
@@ -472,13 +479,12 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   case CallFault::BadValue:
   case CallFault::TooLarge:
   case CallFault::ResultTooLarge:
+    m_bytes.clear();
     handle.state = step.stateWhenNone;
     outcomeSlot = Refusal(DetailOf(fault));
     return true;
   }
 
-  // The call is made, and costs the bytes of its message.
-  m_stepCount = SaturatingAdd(m_stepCount, m_bytes.size());
   if (!call.hasCallee)
   {
     m_calls.push_back(std::move(call));
@@ -486,7 +492,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
     _outResult = RunResult{.status = RunStatus::CallsOut, .value = 0, .fault = {}};
     return false;
   }
-  if (!m_members[call.callee].Enter(functionNumber, call.calleeSlots))
+  if (!EnterFunction(call.callee, functionNumber, call.calleeSlots))
   {
     _outResult = StopAsFault(call.callee, FaultKind::FrameSlotsExceeded, functionNumber, 0, 0);
     return false;
@@ -496,13 +502,27 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   return true;
 }
 
-bool Instance::FinishCall(std::uint64_t _returned, RunResult& _outResult) noexcept
+bool Instance::EnterFunction(std::uint32_t _componentIndex, std::uint32_t _functionNumber,
+                             std::span<const std::uint64_t> _arguments) noexcept
+{
+  Member& member = m_members[_componentIndex];
+  if (!member.Enter(_functionNumber, _arguments))
+  {
+    return false;
+  }
+  m_stepCount = SaturatingAdd(m_stepCount, member.Definition().Functions()[_functionNumber - 1].slotCount);
+  return true;
+}
+
+bool Instance::FinishCall(const MemberRun& _run, RunResult& _outResult) noexcept
 {
   if (m_calls.empty())
   {
-    // A function that was entered by its number: what it returned is the answer.
+    // A function that was entered by its number: what it returned is the answer, and it has no bytes. Those in
+    // hand are of a call the function made, and are no one's to read.
+    m_bytes.clear();
     m_state = InstanceState::Idle;
-    _outResult = RunResult{.status = RunStatus::Returned, .value = _returned, .fault = {}};
+    _outResult = RunResult{.status = RunStatus::Returned, .value = _run.value, .fault = {}};
     return false;
   }
 
@@ -511,79 +531,128 @@ bool Instance::FinishCall(std::uint64_t _returned, RunResult& _outResult) noexce
   const CallRecord& call = m_calls.back();
   const Member& callee = m_members[call.callee];
   const ComponentInterface& entry = callee.Definition().Interfaces()[call.calleeInterface];
-  const std::uint32_t detail = static_cast<std::uint32_t>(_returned >> 32u);
+  const std::uint32_t detail = static_cast<std::uint32_t>(_run.value >> 32u);
   const CallFault fault = EncodeAnswer(entry.description, entry.description.operations[call.operation],
                                        std::span<const std::uint64_t>(call.calleeSlots).subspan(1), callee.OwnMemory(), m_bytes);
+  if (fault != CallFault::None)
+  {
+    // What the function left is not the operation's results: a `bool` that is neither 0 nor 1, or more elements
+    // than the room it was told. It has broken the interface, and across a fused link that stops the instance, at
+    // the instruction that returned.
+    m_bytes.clear();
+    _outResult = StopAsFault(call.callee, FaultKind::BadAnswer, _run.functionNumber, _run.instructionIndex, 0);
+    return false;
+  }
+  // An answer costs its bytes, whoever it is for.
+  m_stepCount = SaturatingAdd(m_stepCount, m_bytes.size());
   if (call.hasCaller)
   {
-    return DeliverAnswer(fault, detail, m_bytes, _outResult);
+    const std::uint32_t calleeIndex = call.callee;
+    const CallFault delivery = DeliverAnswer(Outcome::Done, detail, m_bytes);
+    if (delivery == CallFault::None)
+    {
+      return true;
+    }
+    // The runtime wrote these bytes from the description the caller reads them by, so this is not reached. It
+    // stops the instance all the same.
+    _outResult = delivery == CallFault::OutsideMemory || delivery == CallFault::ReadOnlyMemory
+                   ? StopAtCaller(delivery)
+                   : StopAsFault(calleeIndex, FaultKind::BadAnswer, _run.functionNumber, _run.instructionIndex, 0);
+    return false;
   }
 
   // The call came from outside: the answer stays in hand for whoever made it.
-  const std::uint64_t word =
-    fault == CallFault::None ? PCode::MakeResultWord(Outcome::Done, PassedDetail(detail)) : Refusal(DetailOf(fault));
   m_calls.pop_back();
   m_state = InstanceState::Idle;
-  _outResult = RunResult{.status = RunStatus::Returned, .value = word, .fault = {}};
+  _outResult = RunResult{.status = RunStatus::Returned, .value = PCode::MakeResultWord(Outcome::Done, PassedDetail(detail)), .fault = {}};
   return false;
 }
 
-bool Instance::AnswerPending(std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept
+AnswerStatus Instance::AnswerPending(Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept
 {
   if (m_state != InstanceState::CallingOut)
   {
-    return false;
+    return AnswerStatus::NoCallPending;
   }
-  m_state = InstanceState::InCall;
-  RunResult result;
-  // When this stops the instance, the next Run says so.
-  static_cast<void>(DeliverAnswer(CallFault::None, _detail, _answer, result));
-  return true;
+  const std::uint32_t number = static_cast<std::uint32_t>(_outcome);
+  if (number < PCode::OUTCOME_FIRST || number > PCode::OUTCOME_LAST)
+  {
+    return AnswerStatus::NotAnOutcome;
+  }
+  switch (PCode::EffectOf(_outcome))
+  {
+  case PCode::Effect::Done:
+    break;
+  case PCode::Effect::None:
+    if (!_answer.empty())
+    {
+      return AnswerStatus::BadAnswer;
+    }
+    break;
+  case PCode::Effect::Unknown:
+    // After such an outcome a handle allows only what resolves it, which is a splittable link's to carry.
+    return AnswerStatus::UnknownNotBuilt;
+  }
+
+  switch (DeliverAnswer(_outcome, _detail, _answer))
+  {
+  case CallFault::None:
+    m_stepCount = SaturatingAdd(m_stepCount, _answer.size());
+    m_state = InstanceState::InCall;
+    return AnswerStatus::Delivered;
+  case CallFault::OutsideMemory:
+    // The addresses were checked when the call was made and nothing has changed them, so this is not reached. It
+    // stops the instance all the same, and the next Run says so.
+    static_cast<void>(StopAtCaller(CallFault::OutsideMemory));
+    return AnswerStatus::Delivered;
+  case CallFault::ReadOnlyMemory:
+    static_cast<void>(StopAtCaller(CallFault::ReadOnlyMemory));
+    return AnswerStatus::Delivered;
+  case CallFault::BadValue:
+  case CallFault::TooLarge:
+  case CallFault::ResultTooLarge:
+    break;
+  }
+  return AnswerStatus::BadAnswer;
 }
 
-bool Instance::DeliverAnswer(CallFault _farSideFault, std::uint32_t _detail, std::span<const std::uint8_t> _answer,
-                             RunResult& _outResult) noexcept
+CallFault Instance::DeliverAnswer(Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept
 {
-  const CallRecord call = std::move(m_calls.back());
-  m_calls.pop_back();
+  const CallRecord& call = m_calls.back();
   Member& caller = m_members[call.caller];
   const ComponentInterface& entry = caller.Definition().Interfaces()[call.callerInterface];
   const PCode::OperationDescription& operation = entry.description.operations[call.operation];
   // The caller has not run since it made the call, so its slots are as the call left them.
   const std::span<std::uint64_t> slots = caller.Slots();
-  const std::span<const std::uint64_t> values =
-    slots.subspan(call.resultSlot + std::size_t{2}, entry.operationSlotCounts[call.operation] - 1);
 
-  CallFault fault = _farSideFault;
-  if (fault == CallFault::None)
+  // Results come with an effect of *done* and with no other: otherwise the caller's memory is as it was.
+  const bool isDone = PCode::EffectOf(_outcome) == PCode::Effect::Done;
+  if (isDone)
   {
-    fault = DecodeAnswer(entry.description, operation, _answer, values, caller.OwnMemory());
-  }
-  if (fault == CallFault::OutsideMemory || fault == CallFault::ReadOnlyMemory)
-  {
-    // The addresses were checked when the call was made and nothing has changed them, so this is not reached. It
-    // stops the instance all the same, and never writes where it was not let.
-    const FaultKind kind = fault == CallFault::OutsideMemory ? FaultKind::OutsideMemory : FaultKind::ReadOnlyMemory;
-    _outResult = StopAsFault(call.caller, kind, call.callerFunction, call.callerInstruction, 0);
-    return false;
+    const std::span<const std::uint64_t> values =
+      slots.subspan(call.resultSlot + std::size_t{2}, entry.operationSlotCounts[call.operation] - 1);
+    const CallFault fault = DecodeAnswer(entry.description, operation, _answer, values, caller.OwnMemory());
+    if (fault != CallFault::None)
+    {
+      return fault;
+    }
   }
 
-  // The handle's protocol goes by the effect: *done*, or *none* for an answer that was refused.
+  // The handle's protocol goes by the effect.
   Handle& handle = m_handles[call.caller][call.handleNumber - std::size_t{1}];
   const PCode::ProtocolStep step = entry.description.ProtocolOf(operation)[handle.state];
-  if (fault == CallFault::None)
-  {
-    m_stepCount = SaturatingAdd(m_stepCount, _answer.size());
-    handle.state = step.stateWhenDone;
-    slots[call.resultSlot] = PCode::MakeResultWord(Outcome::Done, PassedDetail(_detail));
-  }
-  else
-  {
-    handle.state = step.stateWhenNone;
-    slots[call.resultSlot] = Refusal(DetailOf(fault));
-  }
+  handle.state = isDone ? step.stateWhenDone : step.stateWhenNone;
+  slots[call.resultSlot] = PCode::MakeResultWord(_outcome, PassedDetail(_detail));
   m_current = call.caller;
-  return true;
+  m_calls.pop_back();
+  return CallFault::None;
+}
+
+RunResult Instance::StopAtCaller(CallFault _fault) noexcept
+{
+  const CallRecord& call = m_calls.back();
+  const FaultKind kind = _fault == CallFault::OutsideMemory ? FaultKind::OutsideMemory : FaultKind::ReadOnlyMemory;
+  return StopAsFault(call.caller, kind, call.callerFunction, call.callerInstruction, 0);
 }
 
 } // namespace Neuron::Runtime

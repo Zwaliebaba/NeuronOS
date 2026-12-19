@@ -354,7 +354,7 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
     }
     if (!isValid)
     {
-      _outMessage.clear();
+      // The buffer keeps its length: the work was done, and whoever counts steps counts it.
       return CallFault::BadValue;
     }
     slot += SlotsOfParameter(parameter);
@@ -373,8 +373,9 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
 
 CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationDescription& _operation,
                         std::span<const std::uint8_t> _message, const Memory& _memory, std::uint64_t _callAreaBytes,
-                        std::span<std::uint64_t> _outSlots) noexcept
+                        std::span<std::uint64_t> _outSlots, std::uint64_t& _outAreaBytes) noexcept
 {
+  _outAreaBytes = 0;
   if (_outSlots.size() != ValueSlotCount(_interface, _operation))
   {
     return CallFault::BadValue;
@@ -455,7 +456,9 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
     return CallFault::BadValue;
   }
 
-  // Everything is checked. What arrives is written whole: the bytes of a block that no run covers are zero.
+  // Everything is checked. What arrives is written whole: the bytes of a block that no run covers are zero. The
+  // bytes written are counted, and are never more than the call area.
+  std::uint64_t areaBytes = 0;
   const std::uint8_t* packed = _message.data();
   slot = 0;
   for (const ValueDescription& parameter : parameters)
@@ -472,6 +475,7 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
       std::uint8_t* const to = _memory.At(_outSlots[slot]);
       std::memset(to, 0, static_cast<std::size_t>(count * element.memoryBytes));
       Unpack(element, count, packed, to);
+      areaBytes += count * element.memoryBytes;
     }
     packed += count * element.callBytes;
     slot += SlotsOfParameter(parameter);
@@ -484,13 +488,16 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
     if (room != 0)
     {
       std::memset(_memory.At(_outSlots[slot]), 0, static_cast<std::size_t>(room * element.memoryBytes));
+      areaBytes += room * element.memoryBytes;
     }
     if (result.shape == ValueShape::CountedArray)
     {
       std::memset(_memory.At(_outSlots[slot + 2]), 0, CALL_COUNT_BYTES);
+      areaBytes += CALL_COUNT_BYTES;
     }
     slot += SlotsOfResult(result);
   }
+  _outAreaBytes = areaBytes;
   return CallFault::None;
 }
 

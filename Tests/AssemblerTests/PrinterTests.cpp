@@ -254,22 +254,28 @@ public:
 
   TEST_METHOD(ACallIsPrintedByNameOnlyWhenTheNameSaysWhichIsMeant)
   {
-    const std::string printed =
-      ExpectRoundTrip(".version 1\n"
-                      ".interface Log fused import\n  .operation Write write\n.end\n"
-                      ".interface Log splittable import\n  .operation Write write\n.end\n"
-                      ".interface Twice fused import\n  .operation Do write\n  .operation Do read\n  .operation Other read\n.end\n"
-                      ".function F params 0 slots 2\n"
-                      "    calli s1, 0\n"      // Log, the first of two
-                      "    calli s1, 65536\n"  // Log, the second
-                      "    calli s1, 131072\n" // Twice.Do, the first of two
-                      "    calli s1, 131074\n" // Twice.Other
-                      "    retryi s1, 131074\n"
-                      "    calli s1, 131075\n" // an operation Twice does not have
-                      "    calli s1, 196608\n" // an interface that is not there
-                      ".end\n");
-    Assert::IsTrue(Contains(printed, "    calli s1, 0\n    calli s1, 65536\n    calli s1, 131072\n    calli s1, Twice.Other\n"
-                                     "    retryi s1, Twice.Other\n    calli s1, 131075\n    calli s1, 196608\n"));
+    const std::string printed = ExpectRoundTrip(".version 1\n"
+                                                ".interface Log fused import\n  .operation Write write\n.end\n"
+                                                ".interface Log splittable import\n  .operation Write write\n.end\n"
+                                                ".interface Pair fused import\n  .operation Do write\n  .operation Other read\n.end\n"
+                                                ".function F params 0 slots 2\n"
+                                                "    calli s1, 0\n"      // Log, the first of two
+                                                "    calli s1, 65536\n"  // Log, the second
+                                                "    calli s1, 131072\n" // Pair.Do
+                                                "    calli s1, 131073\n" // Pair.Other
+                                                "    retryi s1, 131073\n"
+                                                "    calli s1, 131074\n" // an operation Pair does not have
+                                                "    calli s1, 196608\n" // an interface that is not there
+                                                ".end\n");
+    Assert::IsTrue(Contains(printed, "    calli s1, 0\n    calli s1, 65536\n    calli s1, Pair.Do\n    calli s1, Pair.Other\n"
+                                     "    retryi s1, Pair.Other\n    calli s1, 131074\n    calli s1, 196608\n"));
+  }
+
+  TEST_METHOD(AnInterfaceWithTwoOperationsOfOneNameIsNotPrinted)
+  {
+    // The assembler writes it, for the verifier to refuse, and the description is not one the reader takes.
+    ExpectPrintFault(PrintFault::InterfaceDescriptionBad,
+                     AssembleText(".version 1\n.interface Twice fused import\n  .operation Do write\n  .operation Do read\n.end\n"));
   }
 
   TEST_METHOD(AHandlesInterfaceIsPrintedByNameOrByPlace)
@@ -408,8 +414,10 @@ public:
     ExpectPrintFault(PrintFault::WrongExportCount, AssembleText(".version 1\n.interface A fused export\n.operation F write\n.end\n"));
     ExpectPrintFault(PrintFault::WrongExportCount,
                      AssembleText(".version 1\n.interface A fused export\n.operation F write\n.export 1\n.export 1\n.end\n"));
+    // The operations of an interface that is not exported have none: two here where one is wanted.
     ExpectPrintFault(PrintFault::WrongExportCount,
-                     AssembleText(".version 1\n.interface A fused import\n.operation F write\n.export 1\n.end\n"));
+                     AssembleText(".version 1\n.interface A fused import\n.operation F write\n.end\n"
+                                  ".interface B fused export\n.operation G write\n.export 1\n.export 1\n.end\n"));
   }
 
   TEST_METHOD(FunctionsThatDoNotFollowOneAnother)

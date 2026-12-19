@@ -9,7 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
+#include <string>
 #include <string_view>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -237,6 +239,59 @@ public:
     const Bytes withNul = Bytes{'a', 0, 'b'};
     Assert::IsFalse(PCode::IsIdentifier(withNul));
     Assert::IsFalse(PCode::IsIdentifier(std::span<const std::uint8_t>{}));
+  }
+
+  TEST_METHOD(NoTwoOperationsOfAnInterfaceHaveOneName)
+  {
+    const auto withOperations = [](std::initializer_list<std::string_view> _names)
+    {
+      Bytes bytes = Start(1, 1, 1, static_cast<std::uint32_t>(_names.size()), 0, "Thing");
+      for (const std::string_view name : _names)
+      {
+        bytes = Join({bytes, Operation(name, 2, 0, 0), Step(1, 0, 0)});
+      }
+      return bytes;
+    };
+    ExpectFault(PCode::DescriptionFault::OperationNameRepeated, withOperations({"Do", "Do"}));
+    ExpectFault(PCode::DescriptionFault::OperationNameRepeated, withOperations({"Open", "Read", "Close", "Read"}));
+    ExpectFault(PCode::DescriptionFault::OperationNameRepeated, withOperations({"A", "B", "C", "D", "E", "A"}));
+    // Names are bytes: another case is another name, and so is a name that only begins like one.
+    ExpectAccepted(withOperations({"Do", "do", "DO", "Do_", "D"}));
+    // The interface's own name is not an operation's, and a word C keeps for itself is not looked for.
+    ExpectAccepted(withOperations({"Thing", "while", "int"}));
+    // Another fault is found first: the name is the last thing looked at.
+    ExpectFault(PCode::DescriptionFault::TrailingBytes, Join({withOperations({"Do", "Do"}), U8(0)}));
+  }
+
+  TEST_METHOD(ARepeatedNameIsFoundAmongAsManyOperationsAsThereCanBe)
+  {
+    // 65,535 operations, the most a description counts, each with a name of its own but for the last, which is the
+    // first again. This is quick only if no name is held against every other.
+    const std::uint32_t count = 65535;
+    const auto nameOf = [](std::uint32_t _index)
+    {
+      std::string name = "Op";
+      for (std::uint32_t rest = _index; rest != 0; rest /= 26u)
+      {
+        name.push_back(static_cast<char>('a' + (rest % 26u)));
+      }
+      return name;
+    };
+    Bytes bytes = Start(1, 1, 1, count, 0, "Wide");
+    for (std::uint32_t index = 0; index < count; ++index)
+    {
+      const Bytes operation = Join({Operation(nameOf(index), 2, 0, 0), Step(1, 0, 0)});
+      bytes.insert(bytes.end(), operation.begin(), operation.end());
+    }
+    ExpectAccepted(bytes);
+
+    Bytes repeated = Start(1, 1, 1, count, 0, "Wide");
+    for (std::uint32_t index = 0; index < count; ++index)
+    {
+      const Bytes operation = Join({Operation(nameOf(index + 1 == count ? 0 : index), 2, 0, 0), Step(1, 0, 0)});
+      repeated.insert(repeated.end(), operation.begin(), operation.end());
+    }
+    ExpectFault(PCode::DescriptionFault::OperationNameRepeated, repeated);
   }
 
   TEST_METHOD(AnOperationIsAReadOrAWrite)

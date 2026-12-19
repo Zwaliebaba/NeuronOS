@@ -6,8 +6,10 @@
 //
 // The reader refuses whatever the encoding does not allow, and a description it accepts has exactly one spelling:
 // a byte that carries no meaning is zero, and things of one kind that lie side by side are one run. So one interface
-// has one hash (AGENTS.md R21). What it can't know from one description alone, the verifier checks: that the hashes
-// an interface names are all different, and what a component does with the interface.
+// has one hash (AGENTS.md R21). A name is shaped like a C identifier and no two operations of an interface share
+// one, since a C header is what an interface is written as; a word C keeps for itself is not looked for. What the
+// reader can't know from one description alone, the verifier checks: that the hashes an interface names are all
+// different, and what a component does with the interface.
 //
 // A description that is read holds views of the bytes it was read from, which must outlive it. The fields have
 // defaults only so that an empty one holds no value its type does not have; a description means something once the
@@ -52,7 +54,8 @@ enum class DescriptionFault : std::uint32_t
   RunsNotMerged,        // two runs of one kind side by side, which must be written as one
   NamedInterfaceOrder,  // named interfaces that are not listed in the order they are first named
   NamedInterfaceUnused, // a named interface that no value names
-  TrailingBytes         // bytes after the last operation
+  TrailingBytes,        // bytes after the last operation
+  OperationNameRepeated // two operations of the interface with one name
 };
 
 /// Some number of the same kind of thing, side by side in memory.

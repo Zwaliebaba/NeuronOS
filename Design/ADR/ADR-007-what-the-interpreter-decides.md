@@ -1,8 +1,8 @@
 # ADR-007 — What the interpreter decides where the design is silent
 
 **Status:** in force in the code. Settled while writing the interpreter, from
-[Components.md](../Components.md); for the owner to confirm. Nothing here was measured: where a
-choice is about speed, it says so.
+[Components.md](../Components.md); for the owner to confirm, but for the one point marked
+*(owner)*. Nothing here was measured: where a choice is about speed, it says so.
 
 ## Context
 
@@ -16,6 +16,12 @@ the same on every machine (AGENTS.md R21, R27).
 **Steps and the pause**
 
 - **A step is counted for every instruction that begins**, including one that stops the instance.
+- **A count that is full stays full.** Every addition to it stops at 2⁶⁴−1, the one for an
+  instruction as much as the one for a length. A run whose count is full is paused wherever steps
+  are charged, whatever its budget, so it still goes forward and is never out of the runtime's
+  hands. The count for an instruction first wrapped to zero, after which a budget meant nothing
+  for 2⁶⁴ steps; `compare` over a large memory fills the count quickly, since it adds its whole
+  length. The independent review found that.
 - **A block instruction adds its length only when it does its work.** One that stops the instance
   adds nothing, and one of no bytes adds nothing. `compare` adds its whole length wherever the
   first difference lies, so the count does not depend on how a machine compares bytes.
@@ -28,9 +34,12 @@ the same on every machine (AGENTS.md R21, R27).
 - **Where an instance pauses is not part of P-code.** The count is exact and the same everywhere;
   the pause is the runtime's own business, and an instance can't see it. A test runs one program
   whole and a step at a time and compares the result, the memory and the count.
-- **Zeroing a new frame is not charged.** A call costs one step whatever the frame's size, which
-  is at most 65,536 slots. The work is bounded and the count stays simple; it is noted for the
-  owner because it is work an app gets for one step.
+- *(owner, 2026-12-19)* **A frame costs its slots when it is made.** `call`, `callp` and `callpv`
+  add the slot count of the function they enter, once its frame has fit, and so does entering a
+  function from outside. A call that stops the instance adds nothing. A frame was first free: a
+  call cost one step whatever its size, which is up to 65,536 slots that the runtime zeroes. The
+  independent review counted that as work an app got for one step, and the owner's answer is
+  that the count shows everything the runtime writes.
 
 **Faults**
 
@@ -64,6 +73,12 @@ the same on every machine (AGENTS.md R21, R27).
 - **A conversion is only asked of C++ where C++ defines it.** A floating-point number is held
   against the limits of the integer type before it is converted, and a binary64 number against
   the largest binary32 number before it is rounded to one.
+- **A floating-point division by zero is worked out, not asked of C++**, which leaves it
+  undefined though binary arithmetic defines it: zero or what is not a number, divided by zero,
+  is not a number, and anything else is infinity with the sign the two give it. The header also
+  asserts that `float` and `double` are binary32 and binary64. The division was first left to the
+  processor, which gave the same answers on every compiler tried; the independent review pointed
+  out that nothing but the processor said so.
 - **An unsigned 64-bit integer is converted through the signed conversion**, which is one
   instruction of the processor and rounds once: below 2⁶³ directly; from there up, by halving it
   with the lost bit kept as a mark, converting, and doubling. The other way, 2⁶³ is taken off

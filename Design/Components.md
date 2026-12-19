@@ -201,21 +201,26 @@ against the size of a component or against work for the compiler, their size win
 - **Every instance has a step counter**, charged at each jump, each call and each return. For the
   same component and the same inputs it reads the same on every machine, which wall-clock time never
   does.
-- **A charge is the number of instructions executed since the last one.** So the counter is an
-  exact count of the instructions an instance has run, and a long stretch without a jump is not
-  free. An instruction that works on a length, such as copying a block, adds that length.
-- **A call across an interface costs one step and the bytes of its values**, those of the message
-  and those of its answer. The encoding is canonical, so that is the same on every machine, and
-  an app can't have the runtime do a great deal of work for one step. Waiting for the other side
-  costs nothing here: that is what the deadline is for. A message is counted when the call is
-  made and an answer when it is delivered, so a call the runtime refuses costs its one step
+- **A charge is the number of instructions executed since the last one.** So a long stretch
+  without a jump is not free.
+- **An instruction also costs what the runtime writes for it** *(owner's decision, 2026-12-19)*.
+  An instruction that works on a length, such as copying a block, adds that length, and a call
+  adds the slots of the frame it makes, which the runtime zeroes. So the counter is the
+  instructions an instance has run and the memory the runtime touched for them, and no single
+  instruction buys an amount of work that the count does not show.
+- **A call across an interface costs its instruction and everything the runtime writes for it**:
+  the bytes of the message, the bytes of the other side's call area that the message is laid out
+  in, zeros included, the frame of the function that is entered, and the bytes of the answer. The
+  encoding is canonical, so that is the same on every machine. Waiting for the other side costs
+  nothing here: that is what the deadline is for. A call the runtime refuses costs what had been
+  written when it was refused: its one step if that was nothing, and otherwise the bytes too
   ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
 - **The budget is looked at where steps are charged, and after an instruction that works on a
   length** ([ADR-007](ADR/ADR-007-what-the-interpreter-decides.md)). A run may so count more than
   its budget, by what lies before the next such place. The count itself is exact: an instruction
-  that stops the instance is counted, and adds no length.
+  that stops the instance is counted, and adds nothing more.
 - **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to
   stop it. Straight-line code ends and every loop jumps, so no instance holds its process longer
   than the runtime lets it.
@@ -295,8 +300,10 @@ confirm. Nothing in it has been measured.
   | 5 | A call through a pointer that names no function, or one that takes or returns something else |
   | 6 | A call back, across a fused link, into a component that was waiting |
   | 7 | The app stopped itself with `stop` |
+  | 8 | An answer, across a fused link, that is not the operation's results |
 
-- **A fault is reported as its kind, the function's number and the instruction's index.** For
+- **A fault is reported as its kind, the function's number and the instruction's index.** Kind 8
+  is reported in the component that gave the answer, at the instruction that returned it. For
   kind 7 the report also carries the number from `stop`, which is the app's own and which
   NeuronCore does not read. So an app can't make a fault look like one the runtime raised. The
   number that `end` reports is the app's own in the same way.
@@ -685,8 +692,11 @@ This is what the compiler writes and what the runtime is given: one file for one
   behalf of another.
 - **A result always fits, because the interface makes it so.** An operation that returns a counted
   array takes the room there is as a parameter, which the other side sees and must keep to. If
-  it returns more, it has broken the interface: the caller gets *rejected* with a detail, and
-  nothing is delivered. Nothing is ever cut short, and no call exists only to ask for a size.
+  it returns more, it has broken the interface, and nothing is delivered. Across a fused link
+  that is a fault of the instance, of kind 8 *(owner's decision, 2026-12-19)*: the two components
+  are one instance, the work was done, and telling the caller *rejected* would say that nothing
+  happened. Across a splittable link the caller gets *rejected* with a detail *(follows)*.
+  Nothing is ever cut short, and no call exists only to ask for a size.
 - **One decoder in the runtime turns a message into arguments, driven by the interface's table.**
   Packing is not left to code the compiler writes into each component: the runtime trusts no
   compiler (AGENTS.md R27), and one decoder is one thing to verify and to fuzz.
@@ -843,14 +853,16 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 
 - **`a` receives the outcome and its detail.** The low half is the outcome as a number, 1 to 14 in
   the order of the table in [Failure.md](Failure.md#outcomes). The upper half is the detail: a
-  32-bit number, zero when there is none. Across a fused link the outcome is *done*, or *rejected*
-  when the runtime refused the call.
+  32-bit number, zero when there is none. Across a fused link to another component the outcome
+  is *done*, or *rejected* when the runtime refused the call. An interface the runtime itself
+  provides answers with any of the outcomes whose effect is known, and with a detail of the
+  interface's own *(owner's decision, 2026-12-19)*: a console that is gone can say so.
 - **A detail is a number and nothing more.** Each interface defines its own as an enum, and
   NeuronCore keeps a range for the ones it gives itself, such as a call out of order, a number
   that names no handle, a result too large and a fault on the other side. No memory is written for
   a detail, and it can't carry text.
 - **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
-  was.
+  was, and an answer whose effect is *none* carries no results.
 - **An exported function is called with the same slots**, less the time to wait, which the runtime
   keeps. Those slots are its parameters, it returns a value, and the verifier checks both against
   the operation it is exported for. The addresses it is given lie in the component's **call area**.
@@ -944,9 +956,9 @@ attribute; for any other compiler, to nothing.
 | 5 | `NcDetailUnresolved` | rejected | The handle has a write whose outcome is unknown, and the call does not resolve it |
 | 6 | `NcDetailNothingToRetry` | rejected | `retryi` on a handle with no such write |
 | 7 | `NcDetailRetryDiffers` | rejected | `retryi` with a call that differs from the one it repeats |
-| 8 | `NcDetailBadValue` | rejected | A `bool` that is neither 0 nor 1 |
+| 8 | `NcDetailBadValue` | rejected | The call's values are not the operation's: a `bool` that is neither 0 nor 1, or bytes that are not its parameters, too few or too many |
 | 9 | `NcDetailTooLarge` | rejected | The call's values do not fit the other side's call area |
-| 10 | `NcDetailResultTooLarge` | rejected | The other side returned more than the room it was given |
+| 10 | `NcDetailResultTooLarge` | rejected | Across a splittable link, the other side returned more than the room it was given. Across a fused link that is a fault |
 | 11 | `NcDetailCapabilityInvalid` | rejected | The capability is not valid |
 | 12 | `NcDetailCapabilityExpired` | rejected | The capability has expired |
 | 13 | `NcDetailCapabilityRevoked` | rejected | The capability was revoked |
@@ -1085,9 +1097,13 @@ owner to confirm.
   the number itself may be written, so that a test can name what is not there.
 - **A name is letters, digits and underscores, and does not begin with a digit.** Functions and
   data labels share their names, since either may stand where a number does, and none is written
-  like a slot. A label of a function belongs to that function. Two interfaces may have one name,
-  as two operations of an interface may; such a name can't then be used to say which is meant.
-- **The assembler refuses a text of more than 16 MiB and a component of more than 64 MiB.**
+  like a slot. A label of a function belongs to that function. Two interfaces may have one name;
+  such a name can't then be used to say which is meant. Two operations of an interface may not
+  *(owner's decision, 2026-12-19)*: the assembler writes such an interface, and the verifier
+  refuses it.
+- **The assembler refuses a text of more than 16 MiB and a component of more than 64 MiB.** So a
+  component is printed, and assembles again to the same bytes, when its text is within that
+  ceiling; one whose text would be longer is not printed at all, and is never printed in part.
 
 **What a field may be**
 
@@ -1105,7 +1121,9 @@ owner to confirm.
 
 A number must fit its field: a 16-bit field takes 0 to 65,535, and `k` takes −2,147,483,648 to
 4,294,967,295, whichever way the instruction reads it. A floating-point number is only its bits,
-so `1.5` fits no `k`.
+so `1.5` fits no `k`. It is written only where bits are what is wanted: as `const32`'s `k`, after
+`=`, in `.constant`, and in `.f32` and `.f64`. Anywhere else it is refused, though its bits would
+fit.
 
 **Directives for the component**
 
@@ -1141,7 +1159,7 @@ Functions are numbered from 1 in the order they are written.
 | `.bytes "text"` | The bytes of the text, with `\n`, `\0`, `\\`, `\"` and `\xNN`. No zero byte is added |
 | `.zero n` | `n` zero bytes |
 | `.align n` | Zero bytes up to an address that is a multiple of `n` |
-| `.address name` | The 8-byte address of a data label, or the number of a function |
+| `.address name` | The 8-byte address of a data label, or the number of a function. A number may be written in place of the name, as everywhere |
 
 The read-only data comes first, from address 65,536. The memory image ends with the last byte
 written, and the rest of the memory is zero.
@@ -1157,7 +1175,7 @@ written, and the rest of the memory is zero.
 | `.protocol never` | The call is allowed in no state |
 | `.param shape …` | A parameter. See below |
 | `.result shape …` | A result, in the same way |
-| `.export function` | In an exported interface: the function that carries out this operation, by its name or its number. The exports section is these lines in the order they are written |
+| `.export function` | In an exported interface, and refused in any other: the function that carries out this operation, by its name or its number. The exports section is these lines in the order they are written |
 | `.end` | Ends the interface |
 
 A parameter or result is written as one of:
@@ -1165,7 +1183,7 @@ A parameter or result is written as one of:
 | Written | Means |
 |---|---|
 | `value kind` | One number: `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `bool`, `f32` or `f64` |
-| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, `self`, or an interface's place in this file counted from 0, for when two have one name |
+| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, `self`, or an interface's place in this file counted from 0, for when two have one name. The interface's own name or place means `self`, and is written as it |
 | `block size { kind*count @place, … }` | A block of `size` bytes, as its runs. A run of handles is `handle mode name*count @place` |
 | `array size { kind*count @place, … }` | A counted array whose element is `size` bytes |
 

@@ -18,7 +18,8 @@ enum class FaultKind : std::uint32_t
   FrameSlotsExceeded = 4, // a call whose frame did not fit in the frame slots
   BadFunctionPointer = 5, // a call through a pointer that names no function, or one that takes or returns something else
   CallBack = 6,           // a call back, across a fused link, into a component that was waiting
-  Stopped = 7             // the app stopped itself with `stop`
+  Stopped = 7,            // the app stopped itself with `stop`
+  BadAnswer = 8           // an answer, across a fused link, that is not the operation's results
 };
 
 } // namespace Neuron::PCode

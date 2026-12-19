@@ -76,8 +76,9 @@ struct EncodedInterface
 
 /// Encodes every interface handed in, in the order they stand. One that passes handles of another holds the
 /// other's hash, so the other is encoded first, whatever the order; the interfaces one names are numbered from 1 in
-/// the order its values first name them. No description is larger than `_descriptionBytesMax`.
+/// the order its values first name them. An interface is its hash: one that is in the set twice is named once,
+/// through whichever of its places. All the descriptions together are no larger than `_bytesMax`.
 [[nodiscard]] std::expected<std::vector<EncodedInterface>, WriteError> EncodeInterfaces(std::span<const InterfaceParts> _interfaces,
-                                                                                        std::size_t _descriptionBytesMax) noexcept;
+                                                                                        std::size_t _bytesMax) noexcept;
 
 } // namespace Neuron::ComponentWriter

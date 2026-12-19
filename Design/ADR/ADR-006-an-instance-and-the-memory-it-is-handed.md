@@ -30,7 +30,12 @@ answer all three, and the port, confinement and IPC that will sit on top of it a
   them are set aside when the instance starts, as the design says.
 - **The record of each call that has not returned is kept beside the frame slots**, never in the
   instance's memory. Every function has at least one slot (ADR-004), so there are never more such
-  records than frame slots, and the same ceiling bounds both.
+  records than frame slots, and the same ceiling bounds both. **Room for all of them is set aside
+  at the start, with the slots.** A record is 8 bytes, so a frame slot costs 16 bytes of the
+  machine's memory, known before the instance runs, and nothing is allocated while it runs. The
+  records were first allocated as calls went deeper, at 24 bytes each: a deep recursion then cost
+  four times what its component declared, and ended as a fault or as a dead process depending on
+  what memory the machine had left. The independent review found that.
 - **An instance points to its component and to its memory, and owns neither.** Both must outlive
   it. Two instances of one component share the component's bytes and nothing else. *Since
   ADR-009* the same holds for each component of an instance.

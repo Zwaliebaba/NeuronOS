@@ -1,6 +1,7 @@
 // Assembler/Lexer.cpp
 #include "pch.h"
 #include "Assembler/Lexer.h"
+#include "Assembler/Assembler.h"
 
 #include <bit>
 #include <charconv>
@@ -425,6 +426,11 @@ AssembleFault LexLine(std::string_view _line, std::vector<Token>& _outTokens) no
       }
       token.text = _line.substr(position, 1);
       ++position;
+    }
+    // A line is as long as the text may be, and a token in the list is far larger than one in the text.
+    if (_outTokens.size() == ASSEMBLER_LINE_TOKEN_COUNT_MAX)
+    {
+      return AssembleFault::TooLarge;
     }
     _outTokens.push_back(token);
   }

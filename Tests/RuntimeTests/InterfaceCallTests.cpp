@@ -156,6 +156,17 @@ public:
     Assert::AreEqual(std::uint64_t{2}, ServiceCalls(group));
   }
 
+  TEST_METHOD(AFunctionEnteredByItsNumberKeepsNoBytesOfACallItMade)
+  {
+    // The service's answer to the client passed through the instance. It is the client's, and whoever entered the
+    // client's function by its number is handed what that function returned and nothing else.
+    Group group(ClientAndService());
+    Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_ADD), {HANDLE, 0x1111111111111111u, 0x2222222222222222u, RESULT}));
+    Assert::AreEqual(std::uint64_t{0x3333333333333333u}, group.U64At(CLIENT, RESULT));
+    ExpectState(InstanceState::Idle, group);
+    Assert::IsTrue(group.Instance().AnswerBytes().empty());
+  }
+
   TEST_METHOD(BytesCrossAsACountedArray)
   {
     Group group(ClientAndService());
@@ -235,7 +246,7 @@ public:
     Assert::AreEqual(std::uint64_t{9}, ServiceCalls(group));
   }
 
-  TEST_METHOD(MoreElementsThanThereWasRoomForRejectsTheCallAndDeliversNothing)
+  TEST_METHOD(AsManyElementsAsThereWasRoomForComeBack)
   {
     Group group(ClientAndService());
     std::vector<std::uint8_t>& client = group.Memory(CLIENT);
@@ -248,35 +259,58 @@ public:
     Assert::AreEqual(std::uint64_t{0x7777777700000003u}, group.U64At(CLIENT, count));
     Assert::AreEqual(std::uint64_t{0x7777777777000000u}, group.U64At(CLIENT, RESULT));
 
-    // Five into room for four: the service ran, and the caller's memory is as it was.
-    Fill(client, RESULT, 16, 0x55);
-    Fill(client, count, 8, 0x55);
-    Assert::AreEqual(RejectedFor(Detail::ResultTooLarge), group.Returns(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, 5, RESULT, 4, count}));
-    Assert::AreEqual(std::uint64_t{0x5555555555555555u}, group.U64At(CLIENT, count));
-    Assert::AreEqual(std::uint64_t{0x5555555555555555u}, group.U64At(CLIENT, RESULT));
-    Assert::AreEqual(std::uint64_t{2}, ServiceCalls(group));
-
     // Exactly the room is fine, and the room is the low half of its slot.
+    Fill(client, RESULT, 16, 0x55);
     Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, 4, RESULT, 0xFFFFFFFF00000004u, count}));
     Assert::AreEqual(std::uint64_t{0x5555555500000000u}, group.U64At(CLIENT, RESULT));
-    Assert::AreEqual(RejectedFor(Detail::ResultTooLarge),
-                     group.Returns(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, 0xFFFFFFFFu, RESULT, 4, count}));
+    Assert::AreEqual(std::uint64_t{0x7777777700000004u}, group.U64At(CLIENT, count));
   }
 
-  TEST_METHOD(ABoolThatIsNeitherZeroNorOneRejectsTheCall)
+  TEST_METHOD(MoreElementsThanThereWasRoomForStopTheInstanceAndDeliverNothing)
+  {
+    // The service has broken the interface, and across a fused link that is a fault where it returned: Fill's `ret`
+    // is its instruction 3. The caller's memory is as it was.
+    for (const std::uint64_t said : {std::uint64_t{5}, std::uint64_t{0xFFFFFFFFu}})
+    {
+      Group group(ClientAndService());
+      std::vector<std::uint8_t>& client = group.Memory(CLIENT);
+      const std::uint64_t count = BASE + 2000;
+      Fill(client, RESULT, 16, 0x55);
+      Fill(client, count, 8, 0x55);
+      const Runtime::RunResult result = group.Call(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, said, RESULT, 4, count});
+      ExpectFaultIn(result, SERVICE, FaultKind::BadAnswer, FunctionOf(SERVICE_FILL), 3);
+      ExpectState(InstanceState::Faulted, group);
+      Assert::AreEqual(std::uint64_t{0x5555555555555555u}, group.U64At(CLIENT, count));
+      Assert::AreEqual(std::uint64_t{0x5555555555555555u}, group.U64At(CLIENT, RESULT));
+      Assert::AreEqual(std::uint64_t{1}, ServiceCalls(group));
+      Assert::IsTrue(group.Instance().AnswerBytes().empty());
+      // It stays stopped.
+      ExpectFaultIn(group.Instance().Run(NO_BUDGET), SERVICE, FaultKind::BadAnswer, FunctionOf(SERVICE_FILL), 3);
+    }
+  }
+
+  TEST_METHOD(ABoolThatComesBackAsNeitherZeroNorOneStopsTheInstance)
   {
     Group group(ClientAndService());
     std::vector<std::uint8_t>& client = group.Memory(CLIENT);
 
-    // Coming back: the service returns the byte it is given as a bool.
+    // The service returns the byte it is given as a bool.
     Fill(client, RESULT, 8, 0x77);
     Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_TRUTH), {HANDLE, 1, RESULT}));
     Assert::AreEqual(std::uint64_t{0x7777777777777701u}, group.U64At(CLIENT, RESULT));
     Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_TRUTH), {HANDLE, 0x100, RESULT}));
     Assert::AreEqual(std::uint64_t{0x7777777777777700u}, group.U64At(CLIENT, RESULT));
+    // A byte that is no bool is the service's fault, where it returned: Truth's `ret` is its instruction 2.
     Fill(client, RESULT, 8, 0x77);
-    Assert::AreEqual(RejectedFor(Detail::BadValue), group.Returns(CLIENT, FunctionOf(SERVICE_TRUTH), {HANDLE, 2, RESULT}));
+    ExpectFaultIn(group.Call(CLIENT, FunctionOf(SERVICE_TRUTH), {HANDLE, 2, RESULT}), SERVICE, FaultKind::BadAnswer,
+                  FunctionOf(SERVICE_TRUTH), 2);
     Assert::AreEqual(std::uint64_t{0x7777777777777777u}, group.U64At(CLIENT, RESULT));
+    ExpectState(InstanceState::Faulted, group);
+  }
+
+  TEST_METHOD(ABoolThatIsNeitherZeroNorOneRejectsTheCall)
+  {
+    Group group(ClientAndService());
 
     // Going over: the call is refused before the service is entered.
     Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_FLAG), {HANDLE, 1, RESULT}));
@@ -429,59 +463,73 @@ public:
     }
   }
 
-  TEST_METHOD(ACallCostsOneStepAndTheBytesOfItsMessageAndItsAnswer)
+  TEST_METHOD(ACallCostsItsInstructionAndEverythingTheRuntimeWritesForIt)
   {
+    // The frames here: a client function of n passed slots has 2n + 1, the service's Add has 6, SumBytes 7 and Fill
+    // 6, and CountCall, which each of those calls, has 2.
     {
-      // Add: 6 instructions in the client and 10 in the service, 16 bytes over and 8 back.
+      // Add: 6 instructions in the client and 10 in the service, in frames of 9, 6 and 2 slots. 16 bytes over, the
+      // 8 of the call area that are zeroed for the result, and 8 back.
       Group group(ClientAndService());
       Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_ADD), {HANDLE, 3, 4, RESULT}));
-      Assert::AreEqual(std::uint64_t{6 + 10 + 16 + 8}, group.Instance().StepCount());
-      // A call that is refused before it is made costs its instruction and nothing more.
+      Assert::AreEqual(std::uint64_t{6 + 10 + (9 + 6 + 2) + 16 + 8 + 8}, group.Instance().StepCount());
+      // A call that is refused before anything is copied costs its instruction and nothing more: here with the 6
+      // instructions and the frame of the function that makes it.
       Assert::AreEqual(RejectedFor(Detail::NoSuchHandle), group.Returns(CLIENT, FunctionOf(SERVICE_ADD), {0, 3, 4, RESULT}));
-      Assert::AreEqual(std::uint64_t{40 + 6}, group.Instance().StepCount());
+      Assert::AreEqual(std::uint64_t{65 + 6 + 9}, group.Instance().StepCount());
       Assert::AreEqual(RejectedFor(Detail::NothingToRetry), group.Returns(CLIENT, CLIENT_RETRY_ADD, {HANDLE, 3, 4, RESULT}));
-      Assert::AreEqual(std::uint64_t{46 + 6}, group.Instance().StepCount());
+      Assert::AreEqual(std::uint64_t{80 + 6 + 9}, group.Instance().StepCount());
     }
     {
-      // SumBytes over 4 bytes: 6 in the client, 11 and 5 for each byte in the service, a count and 4 bytes over,
-      // 8 back.
+      // SumBytes over 4 bytes: 6 in the client, 11 and 5 for each byte in the service, in frames of 9, 7 and 2. A
+      // count and 4 bytes over; in the call area the 4 bytes and the 8 for the result; 8 back.
       Group group(ClientAndService());
       Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_SUM_BYTES), {HANDLE, BASE + 512, 4, RESULT}));
-      Assert::AreEqual(std::uint64_t{6 + 11 + (5 * 4) + (4 + 4) + 8}, group.Instance().StepCount());
+      Assert::AreEqual(std::uint64_t{6 + 11 + (5 * 4) + (9 + 7 + 2) + (4 + 4) + (4 + 8) + 8}, group.Instance().StepCount());
     }
     {
-      // A bool that refuses the call on its way over: 5 instructions in the client, and no bytes.
+      // Fill with four bytes: 7 in the client and 9 in the service, in frames of 11, 6 and 2. A number and the room
+      // over, 4 bytes each; in the call area the room and its count; a count and 4 bytes back.
       Group group(ClientAndService());
-      Assert::AreEqual(RejectedFor(Detail::BadValue), group.Returns(CLIENT, FunctionOf(SERVICE_FLAG), {HANDLE, 2, RESULT}));
-      Assert::AreEqual(std::uint64_t{5}, group.Instance().StepCount());
-      // Values that do not fit: the same.
-      Assert::AreEqual(RejectedFor(Detail::TooLarge),
-                       group.Returns(CLIENT, FunctionOf(SERVICE_SUM_BYTES), {HANDLE, BASE + 2048, 300, RESULT}));
-      Assert::AreEqual(std::uint64_t{5 + 6}, group.Instance().StepCount());
-    }
-    {
-      // An answer that is refused: 7 instructions in the client, 8 bytes over, 9 instructions in the service, and
-      // the answer, which was not delivered, costs nothing.
-      Group group(ClientAndService());
-      Assert::AreEqual(RejectedFor(Detail::ResultTooLarge),
-                       group.Returns(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, 5, RESULT, 4, BASE + 2000}));
-      Assert::AreEqual(std::uint64_t{7 + 8 + 9}, group.Instance().StepCount());
-      // The same call with an answer that is delivered: a count and 4 bytes more.
       Assert::AreEqual(DONE, group.Returns(CLIENT, FunctionOf(SERVICE_FILL), {HANDLE, 4, RESULT, 4, BASE + 2000}));
-      Assert::AreEqual(std::uint64_t{24 + 7 + 8 + 9 + 8}, group.Instance().StepCount());
+      Assert::AreEqual(std::uint64_t{7 + 9 + (11 + 6 + 2) + (4 + 4) + (4 + 4) + (4 + 4)}, group.Instance().StepCount());
     }
+  }
+
+  TEST_METHOD(ACallTheRuntimeRefusesCostsTheBytesItHadWritten)
+  {
+    Group group(ClientAndService());
+    // A bool that refuses the call on its way over: 5 instructions in a frame of 7 slots, and the one byte the
+    // message would have been, which was being written when it was seen.
+    Assert::AreEqual(RejectedFor(Detail::BadValue), group.Returns(CLIENT, FunctionOf(SERVICE_FLAG), {HANDLE, 2, RESULT}));
+    Assert::AreEqual(std::uint64_t{5 + 7 + 1}, group.Instance().StepCount());
+    // A message that can't fit the call area whatever it holds is counted before it is written, and is never
+    // written: 6 instructions in a frame of 9, and no bytes.
+    Assert::AreEqual(RejectedFor(Detail::TooLarge),
+                     group.Returns(CLIENT, FunctionOf(SERVICE_SUM_BYTES), {HANDLE, BASE + 2048, 300, RESULT}));
+    Assert::AreEqual(std::uint64_t{13 + 6 + 9}, group.Instance().StepCount());
+    // One that could have fit is written, 4 bytes of count and 256 bytes, and then does not fit beside the 8 for the
+    // result: nothing of the call area is written.
+    Assert::AreEqual(RejectedFor(Detail::TooLarge),
+                     group.Returns(CLIENT, FunctionOf(SERVICE_SUM_BYTES), {HANDLE, BASE + 2048, 256, RESULT}));
+    Assert::AreEqual(std::uint64_t{28 + 6 + 9 + 260}, group.Instance().StepCount());
+    Assert::AreEqual(std::uint64_t{0}, ServiceCalls(group));
   }
 
   TEST_METHOD(ACallAndTheReturnFromItArePlacesToPause)
   {
-    // Add with one step at a time. The run stops after each instruction that charges: the `calli`, with the 16
-    // bytes of its message; the service's `call`; the `retv` back from it; the service's `ret`, with the 8 bytes of
-    // the answer; and then the client's own `ret` ends the call.
+    // Add with one step at a time. Entering the client's function makes its frame of 9 slots. Then the run stops
+    // after each instruction that charges: the `calli` after four `mov`s, with the 16 bytes of its message, the 8 of
+    // the call area and the service's frame of 6 slots; the service's `call`, with a frame of 2; the `retv` back from
+    // it, after 5 instructions; the service's `ret`, after 4, with the 8 bytes of the answer; and then the client's
+    // own `ret` ends the call.
     Group group(ClientAndService());
     const std::vector<std::uint64_t> arguments = {HANDLE, 3, 4, RESULT};
     Assert::AreEqual(static_cast<std::uint32_t>(Runtime::EnterStatus::Entered),
                      static_cast<std::uint32_t>(group.Instance().Enter(CLIENT, FunctionOf(SERVICE_ADD), arguments)));
-    for (const std::uint64_t steps : {std::uint64_t{21}, std::uint64_t{22}, std::uint64_t{27}, std::uint64_t{39}})
+    Assert::AreEqual(std::uint64_t{9}, group.Instance().StepCount());
+    for (const std::uint64_t steps :
+         {std::uint64_t{9 + 5 + 16 + 8 + 6}, std::uint64_t{44 + 1 + 2}, std::uint64_t{47 + 5}, std::uint64_t{52 + 4 + 8}})
     {
       Assert::AreEqual(static_cast<std::uint32_t>(RunStatus::Paused), static_cast<std::uint32_t>(group.Instance().Run(1).status));
       Assert::AreEqual(steps, group.Instance().StepCount());
@@ -490,7 +538,7 @@ public:
     const Runtime::RunResult result = group.Instance().Run(1);
     Assert::AreEqual(static_cast<std::uint32_t>(RunStatus::Returned), static_cast<std::uint32_t>(result.status));
     Assert::AreEqual(DONE, result.value);
-    Assert::AreEqual(std::uint64_t{40}, group.Instance().StepCount());
+    Assert::AreEqual(std::uint64_t{65}, group.Instance().StepCount());
     Assert::AreEqual(std::uint64_t{7}, group.U64At(CLIENT, RESULT));
   }
 
@@ -509,9 +557,11 @@ public:
       const std::vector<std::vector<std::uint64_t>> calls = {
         {FunctionOf(SERVICE_SUM_BYTES), HANDLE, BASE + 512, 64, RESULT},
         {FunctionOf(SERVICE_ADD), HANDLE, 3, 4, RESULT + 8},
-        {FunctionOf(SERVICE_FILL), HANDLE, 5, RESULT + 16, 4, BASE + 2000},
+        {FunctionOf(SERVICE_FILL), HANDLE, 4, RESULT + 16, 4, BASE + 2000},
         {FunctionOf(SERVICE_LAYOUT), HANDLE, BASE + 600, BASE + 700, 5, RESULT + 64, 8, BASE + 2008},
         {FunctionOf(SERVICE_ADD), 0, 3, 4, RESULT + 8},
+        // Refused after its message was written: 256 bytes do not fit the call area beside the result.
+        {FunctionOf(SERVICE_SUM_BYTES), HANDLE, BASE + 2048, 256, RESULT},
       };
       for (const std::vector<std::uint64_t>& call : calls)
       {
@@ -535,7 +585,7 @@ public:
     std::vector<std::uint8_t> wholeService;
     std::vector<std::uint64_t> wholeValues;
     run(NO_BUDGET, wholeClient, wholeService, wholeValues);
-    Assert::AreEqual(std::size_t{6}, wholeValues.size());
+    Assert::AreEqual(std::size_t{7}, wholeValues.size());
     for (const std::uint64_t budget : {std::uint64_t{1}, std::uint64_t{2}, std::uint64_t{7}, std::uint64_t{16}, std::uint64_t{1000}})
     {
       std::vector<std::uint8_t> client;

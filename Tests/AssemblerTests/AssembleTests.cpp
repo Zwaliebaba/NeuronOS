@@ -407,6 +407,18 @@ public:
     Assert::AreEqual(std::uint64_t{16}, HeaderOf(file).readOnlyBytes);
   }
 
+  TEST_METHOD(AnAddressMayBeWrittenAsTheNumberItIs)
+  {
+    // Eight bytes as they are, whatever they point at: the same as `.u64` writes.
+    const Bytes file = AssembleText(".version 1\n.rodata\n"
+                                    ".address 65552\n"
+                                    ".address 0\n"
+                                    ".address 0xFFFFFFFFFFFFFFFF\n");
+    const Bytes expected{0x10, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    Assert::IsTrue(ImageOf(file) == expected);
+    Assert::IsTrue(file == AssembleText(".version 1\n.rodata\n.u64 65552\n.u64 0\n.u64 0xFFFFFFFFFFFFFFFF\n"));
+  }
+
   TEST_METHOD(TheImageEndsWithTheLastByteWritten)
   {
     Assert::AreEqual(std::uint64_t{0}, HeaderOf(AssembleText(".version 1\n.rodata\n.data\n")).memoryImageBytes);

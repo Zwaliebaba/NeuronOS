@@ -1,7 +1,8 @@
 # ADR-009 — Calls across an interface, as far as one instance goes
 
-**Status:** in force in the code. Seven points are the owner's decisions of 2026-12-19 and are
-marked *(owner)*. Everything else was settled while building, from
+**Status:** in force in the code. Ten points are the owner's decisions of 2026-12-19 and are
+marked *(owner)*; three of them answer the independent review and changed what was first built,
+and each says so. Everything else was settled while building, from
 [Components.md](../Components.md#interfaces), and is for the owner to confirm. This is the least
 reviewed part of the design, so the list is long on purpose.
 
@@ -63,13 +64,16 @@ the call area, or when a call's bytes are counted.
    the called function runs.** An array of no elements, and room for none, has no address to
    check.
 8. *Too large*: the message is larger than the far side could take whatever it held (below).
-9. *Bad value*: a bool among the values is neither 0 nor 1.
+9. *Bad value*: the values are not the operation's. From a component that is a bool that is
+   neither 0 nor 1, since everything else about a message the runtime writes itself. In a
+   message from outside it is also bytes that are too few or too many. The design's table of
+   details said only the bool, and says both now *(owner)*.
 10. *Too large*: the values do not fit the called component's call area.
 
 - **A fault is reported at the `calli`**, in the component that made the call.
 - **From point 7 on the protocol had allowed the call**, so a refusal is a call with no effect and
-  the handle moves to the state its protocol names for that. The same holds for an answer the
-  runtime refuses. A call that was carried out moves it to the state for *done*.
+  the handle moves to the state its protocol names for that. A call that was carried out moves
+  it to the state for *done*.
 - **A count, and the room for a counted array, are the low 32 bits of their slot.** A bool is the
   low byte of its slot, and a number goes out as the low bytes of its slot.
 
@@ -90,10 +94,12 @@ the first checks everything and writes nothing, and the second can't fail.
 - **Into the caller's memory only what was returned is written**: the bytes a result's runs cover
   and not the bytes between them, and of a counted array the elements that came back, then the
   count. A result that is refused writes nothing.
-- **A count larger than the room is *result too large***, and an answer that is not exactly the
-  operation's results — cut short, with bytes left over, with a bool that is neither — is *bad
-  value*. An answer is checked whoever produced it: the bytes a called component left in its call
-  area are trusted no more than the bytes a provided interface hands back (AGENTS.md R27).
+- **An answer is checked whoever produced it**: the bytes a called component left in its call
+  area are trusted no more than the bytes a provided interface hands back (AGENTS.md R27). To
+  the decoder a count larger than the room is *result too large*, and an answer that is not
+  exactly the operation's results — cut short, with bytes left over, with a bool that is
+  neither — is *bad value*. What follows from either is under *What comes back*, below:
+  neither reaches a caller as a detail any more.
 - **A message's ceiling is known before it is built** (AGENTS.md R16). Across a fused link it is
   the called component's call area plus 8 bytes for each parameter, since a number takes none of
   the area; a message over that could not fit whatever it held. For a provided interface it is
@@ -108,6 +114,14 @@ the first checks everything and writes nothing, and the second can't fail.
   exported function names is ignored. Its detail reaches the caller if it is zero or 256 and up,
   and a detail from 1 to 255 becomes zero.
 - *(owner)* **An exported function's first slot is zero for now.**
+- *(owner)* **A called component whose answer is not the operation's results stops the
+  instance**, as fault 8, *bad answer*. The report names the called component, its exported
+  function and the instruction that returned, for a caller that is a component and for a call
+  from outside alike. Nothing is delivered and no handle moves, since the instance is over. At
+  first the caller got *rejected* with detail 8 or 10 and ran on. The independent review held
+  that against the design: the called function had run, and whatever it wrote to its own memory
+  stayed written, so *rejected*, whose effect is *none*, was untrue. Caller and called are one
+  instance and fail as one. Details 8 and 10 for an answer are left to a splittable link.
 - **A fault in any component stops the whole instance, and `end` in any component ends it.** The
   report says which component.
 - **An exported function whose frame does not fit is fault 4 in the called component**, at its
@@ -115,9 +129,25 @@ the first checks everything and writes nothing, and the second can't fail.
 
 **Steps**
 
-- **`calli` is one step, like any instruction.** The bytes of the message are added when the call
-  is made, and the bytes of the answer when it is delivered. A call that is refused adds no
-  bytes, and neither does an answer that is refused.
+*(owner)* **A call costs everything the runtime writes for it.** The first build counted the
+bytes of the message and of the answer and nothing else; the independent review listed what the
+runtime did besides for the same price, and the owner's answer is that all of it is counted.
+
+- **`calli` is one step, like any instruction.**
+- **The bytes of the message are added once the runtime has written them**, whether or not the
+  call then goes on. A call that ends at points 1 to 8 has written nothing and costs its step.
+  One refused at point 9 or 10 costs the bytes of its message as well: at point 9 the buffer
+  was made and was being filled when the bad value was met, and its whole length is counted,
+  so the count does not depend on where in the message the value stood.
+- **The bytes of the called component's call area that the message is laid out in are added when
+  it is**: the blocks and arrays among the parameters, the room for each result, and the count
+  after the room for a counted array. Zeros are written like anything else and are counted.
+- **The frame of the exported function costs its slots**, as any frame does
+  ([ADR-007](ADR-007-what-the-interpreter-decides.md)).
+- **The bytes of the answer are added when the runtime has read them out of the called
+  component**, or when the embedding program's answer is taken.
+- **A call from outside costs the same**: its message, the call area it is laid out in, the
+  frame, and the answer. A message from outside that is refused leaves the count as it was.
 - **The budget is looked at after a call across an interface and after the return from one**, as
   it is after any call and return.
 
@@ -125,16 +155,32 @@ the first checks everything and writes nothing, and the second can't fail.
 
 - **A provided interface is named by its hash, with the largest message it takes.** A call of one
   stops `Run` with *calls out*. The program reads the call — which component, which handle, which
-  operation, and the message's bytes — and answers it with a detail and the results as bytes.
-  Until it does, the instance does nothing else.
-- **A provided interface is a fused link**: its answer is *done*, its detail is held to the same
-  rule as a component's, and its bytes go through the same decoder.
+  operation, and the message's bytes — and answers it with an outcome, a detail and the results
+  as bytes. Until it does, the instance does nothing else.
+- *(owner)* **A provided interface answers with any outcome whose effect is known.** *Done* and
+  *not yet synced* come with the operation's results, and the handle moves to the state for
+  *done*. An outcome whose effect is *none* comes with no bytes, and the handle moves to the
+  state for that. The detail is held to the same rule as a component's: zero or 256 and up
+  passes, and 1 to 255 becomes zero. At first a provided interface could only answer *done*,
+  which left a console that is gone with nothing true to say.
+- **An outcome whose effect is unknown is not taken**: *not confirmed*, *timed out* and *needs
+  checking*. After one of those a handle has a write to resolve and `retryi` has something to
+  repeat, and neither is built. This narrows the owner's answer, and is this ADR's.
+- **An answer that can't be taken is refused to the embedding program, and the call stays
+  pending**: a number that is no outcome, bytes that are not the operation's results, bytes with
+  an outcome that carries none. Nothing has changed, and the program may answer again. It is
+  not a fault of the instance: the embedding program is the runtime's own side, and a mistake
+  there is not the app's. Results whose address the caller can't take would stop the instance at
+  the `calli`; the check made before the call leaves that branch unreachable, as before.
 - **An exported operation can be called from outside**, by the component, the interface's place
   and the operation, with the values as a message. The answer's bytes stay in hand until the next
   call is entered. The program outside holds whatever handle and protocol state there is: the
-  instance keeps none for it, and counts no bytes for it.
+  instance keeps none for it.
 - **Entering a function by its number stays**, as the runtime's own door
-  ([ADR-006](ADR-006-an-instance-and-the-memory-it-is-handed.md)).
+  ([ADR-006](ADR-006-an-instance-and-the-memory-it-is-handed.md)). Such a function hands back
+  what it returned and no bytes. The bytes of a call it made across an interface are that
+  component's, and are dropped when it returns; they were first left in hand, where the program
+  outside could read them as if they were an answer. The independent review found that.
 
 **In the code**
 
@@ -161,12 +207,16 @@ g++ at `-O2`, in the container. MSVC builds and runs them in CI only.
 - **Handles and protocols** (`HandleTests`): an interface of three states listed twice, with
   every refusal tried before and after each move of the state.
 - **The two doors** (`ProvidedInterfaceTests`): a console the test provides, behind one component
-  and behind two; answers that are not the operation's results; calls from outside, good and bad.
+  and behind two; each outcome it may answer with and each it may not; answers that are not the
+  operation's results, and that the call is still pending after one; calls from outside, good
+  and bad.
 - **Starting** (`InstanceStartTests`): every refused start, and that it wrote nothing.
 
 Two things were measured beyond the suite, both in the container and neither part of the tree.
+Each was measured on the first build, and again after the changes that answer the independent
+review; the figures say which.
 
-**Mutation.** A script changed `Runtime/Instance.cpp` and `Runtime/CallValues.cpp` one line at a
+**Mutation, on the first build.** A script changed `Runtime/Instance.cpp` and `Runtime/CallValues.cpp` one line at a
 time — a comparison turned, a condition forced, a statement removed, a constant changed — and ran
 the suite against each under the sanitizers: 769 changes, of which 26 did not compile. The first
 run killed 689 and let 54 through. Twenty of those were gaps in the tests and are closed: the
@@ -184,22 +234,40 @@ instead of run by run, and copies of no bytes (8); the overflow of a byte count 
 which needs a memory no machine has (6); conversions the compiler makes anyway (5); a flag set
 on a call from outside that nothing reads (2); and a saturating sum at exactly its limit (1).
 
+**Mutation, after the review's changes.** The same script, with rules added for what is new: 818
+changes, of which 35 did not compile. The run killed 738 and let 45 through. One was a gap, in
+the new code: nothing held a handle's state after a provided interface answered with an outcome
+of no effect. A door of three states does now. The 44 that remain change nothing a test could
+see: the branches that stop the instance on an answer's address, or on an answer the runtime
+wrote itself, which the check before the call makes unreachable, and the two fields only they
+read (18); a path that copies plain bytes in one piece instead of run by run, copies of no
+bytes, and a look for bools where there are none (8); the overflow of a byte count past 64 bits
+(6); conversions the compiler makes anyway (5); bytes cleared that nothing could have read (3);
+a flag set on a call from outside that nothing reads (2); the detail for *result too large*,
+which no call is refused with any more (1); and a saturating sum at exactly its limit (1).
+
 **Fuzzing**, with libFuzzer under AddressSanitizer and UndefinedBehaviorSanitizer:
 
 - *The decoder*: an operation written from the input, then every direction of the copying with
-  slots and bytes from the input. 1.5 million runs in 3 minutes, no finding. It holds, among
+  slots and bytes from the input. 1.5 million runs in 3 minutes on the first build and 2.6
+  million in 7 minutes after the review's changes, no finding. It holds, among
   others, that a refusal writes nothing, that what was decoded encodes back to the same bytes,
   and — in the last 1.1 million of those runs — that once a message has been made from a
   call's slots, no answer to it stops the caller on an address: that is the claim the
-  unreachable branch above rests on.
+  unreachable branch above rests on. The later run also holds that a message that is refused
+  counts no bytes of the call area, and that no more is counted than the area has.
 - *The instance*: two components written from the input, each importing from the other and from
   the embedding program, their code arbitrary but accepted by the verifier; calls entered from
   outside, and every call out answered with bytes from the input. Each input is run whole and
   run a few steps at a time, and the two must agree on every result, fault, answer, call out,
-  step and byte of both memories. 320,000 runs in 15 minutes with the generator as it now is,
-  and 170,000 with an earlier one, no finding. Its corpus was counted for what it reaches: calls
-  across the fused link that return, calls out from behind it, calls back, faults in either
-  component, and runs that end.
+  step and byte of both memories. On the first build 320,000 runs in 15 minutes with the
+  generator as it then was, and 170,000 with an earlier one, no finding. Its corpus was counted
+  for what it reaches: calls across the fused link that return, calls out from behind it, calls
+  back, faults in either component, and runs that end. After the review's changes 288,000 runs
+  in 15 minutes, no finding, with the outcome of each answer taken from the input as well — any
+  of the fourteen, and numbers that are none — and two more things held: an answer that is not
+  taken changes neither the state nor the step count, and a pending call always takes an answer
+  of no effect and no bytes.
 
 Neither target is in the tree: where a fuzz project goes, and how CI runs one, is still to be
 settled (AGENTS.md §3).
@@ -210,8 +278,15 @@ settled (AGENTS.md §3).
   its caller, and a detail from 1 to 255 is dropped, so "the call I made for you was rejected"
   reaches its caller only as a detail of the interface's own. That follows from the owner's rule
   above; it is written here because the first component that wraps another will meet it.
-- **A provided interface can only answer *done***. Whether the embedding program may answer
-  *rejected* — a console that is gone — is not decided.
+- **A provided interface can't give a detail from 1 to 255**, so it can't say that a capability
+  has expired or was revoked, which are NeuronCore's own details 12 and 13. The rule that drops
+  them was made for a component, which must not be able to speak as the runtime. A provided
+  interface is the runtime. To settle with the first real one.
+- **An outcome whose effect is unknown, from a provided interface**, waits for `retryi`.
+- **On a splittable interface the slot after the handle is the time to wait**, and the decoder
+  reads the first parameter there. Nothing reaches that today, since an instance with a
+  splittable interface is not started; the first splittable link has to move the parameters up
+  by one. The independent review found it.
 - **A call from outside is not held to a ceiling of its own**: its bytes are already in memory
   when it arrives. The port will need one where they come off a channel.
 - **Points 6 and 7 could be the other way round.** A call with a bad address made to a component

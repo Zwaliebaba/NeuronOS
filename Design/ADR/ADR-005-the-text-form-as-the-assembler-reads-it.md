@@ -1,8 +1,8 @@
 # ADR-005 — The text form as the assembler reads it
 
 **Status:** in force in the code. Where the tests' text lives was decided by the owner on
-2026-12-19. The rest was settled while writing the assembler and its printer, and is for the
-owner to confirm.
+2026-12-19, and so were the points marked *(owner)*, which answer the independent review. The
+rest was settled while writing the assembler and its printer, and is for the owner to confirm.
 
 ## Context
 
@@ -37,13 +37,30 @@ by calling the assembler's core. Nothing is assembled when the solution is built
 - **`.memory`, `.frames` and `.callarea` left out mean zero.** `.version` alone is a whole text.
 - **A label may stand on the line of what it labels**, as the draft's own example writes it.
 - **A number may be written wherever a name stands for one**: a function in `call` and
-  `.export`, a jump's target, an entry of the constants section. That is what lets a text name a
-  function, an instruction or an entry that is not there.
+  `.export`, a jump's target, an entry of the constants section, and *(owner)* the eight bytes
+  of `.address`, which first took a name only. That is what lets a text name a function, an
+  instruction or an entry that is not there.
+- *(owner)* **A handle whose interface is written as the name or the place of the interface it
+  stands in means `self`**, and gives the same bytes. It was first refused as an interface
+  that names itself, which left one thing with a spelling the assembler would not read.
 
 **What a text may not say.** The assembler refuses a text it can't read, a name nothing has or
 that two things have, a number that does not fit its field, and interfaces that pass handles of
 each other in a circle, for which no hashes exist. It refuses nothing because the verifier would:
 those are the verifier's rules, and a test needs a component that breaks each.
+
+*(owner)* Two things it read at first, it now refuses, since neither is a way to write a
+component that some other line does not write better:
+
+- **A floating-point number where bits are not what is wanted.** `1.5f` is 32 bits and fit any
+  `k`, and `0.0` fit any field at all, so `ld8u s1, s2, 0.0` assembled. A floating-point number
+  is taken as `const32`'s `k`, after `=`, in `.constant`, and in `.f32` and `.f64`, and nowhere
+  else. `const64` is not among them: it widens `k` as a signed number, which is not what the
+  bits of a binary32 number mean. That last reading is this ADR's and not the owner's.
+- **`.export` in an interface that is not exported.** It wrote an entry of the exports section
+  that belonged to no operation the verifier counts. A component with exports that are not one
+  for each operation is still written, with two `.export` lines for one operation or none, or
+  with `.header exports`.
 
 **Names.** Functions and data labels share one set of names, since either may stand where a
 number does. A label of a function belongs to that function. No name is written like a slot.
@@ -51,13 +68,31 @@ number does. A label of a function belongs to that function. No name is written 
 **Ceilings.** A text of more than 16 MiB and a component of more than 64 MiB are refused
 (AGENTS.md R16), and the memory image is not written out before its size is known to fit. They
 are named constants in `Assembler/Assembler.h`, chosen as far above anything a test or an app
-needs, not measured.
+needs, not measured. Two more came from the independent review, which found a text of 16 MiB
+that made the assembler hold over a gigabyte. A line has at most 2²⁰ tokens: a value of 65,535
+runs is written on one line, at up to eight tokens a run, and a token in memory is many times
+its size in the text. And what the protocols of all interfaces come to, three bytes for each
+operation in each state, is held against the component's ceiling before any of it is built,
+since a short line for an operation stands for up to 255 states. Measured on the review's
+inputs, with clang at `-O2` on Linux: 943 MB, 1.27 GB and 1.6 GB before, and 103, 89 and 112 MiB
+after, most of which is the text itself.
+
+**The tool's files.** `PasmTool` removes what it wrote when a write fails, so that half a file
+is not left for a later step to find; it ends with 1 when the console does not take what it
+prints; and it refuses to write to the path it read from. Two spellings of one path are not told
+apart. The review found all three.
 
 **The printer.** It refuses bytes that have no text form and prints everything else, including a
 component the verifier refuses where it can: a word that is no instruction as `.word`, and a
 jump, a call or an export that names nothing as its number. For a component the verifier
-accepts, what it prints assembles to the same bytes. `PasmTool print` assembles what it printed
-and says so when the bytes differ. The printer reads bytes from anywhere, so it is a parser in
+accepts, what it prints assembles to the same bytes. *(owner)* That holds for a component whose
+text is within the assembler's 16 MiB: a larger one is not printed at all, and Components.md
+now says so. A component's text is as a rule longer than its bytes, so the ceiling on text is the
+one a large component meets first. An operation is printed by
+its name wherever its interface's name says which interface is meant; the printer no longer
+asks whether the operation's own name does, since a description in which two operations share
+one is not read ([ADR-004](ADR-004-what-the-verifier-refuses.md)). `PasmTool print` assembles
+what it printed and says so when the bytes differ. The printer reads bytes from anywhere, so it is a parser in
 the sense of AGENTS.md §3 and gets a fuzz target with the first fuzz project.
 
 ## What this forecloses

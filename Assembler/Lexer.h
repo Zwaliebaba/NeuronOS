@@ -40,7 +40,8 @@ struct Token
   bool isNegative = false; // Integer: written with a minus sign and not zero
 };
 
-/// Splits a line into tokens, up to its end or a `;` outside a text. The tokens are views of `_line`.
+/// Splits a line into tokens, up to its end or a `;` outside a text. The tokens are views of `_line`. A line of
+/// more than ASSEMBLER_LINE_TOKEN_COUNT_MAX tokens is too large.
 [[nodiscard]] AssembleFault LexLine(std::string_view _line, std::vector<Token>& _outTokens) noexcept;
 
 /// Turns the inside of a text token into its bytes, appending them. False for an escape the text form does not have.

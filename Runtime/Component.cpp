@@ -184,7 +184,8 @@ VerifyError Component::VerifyFile() noexcept
   {
     return Fault(VerifyFault::SizesOverflow);
   }
-  // From here on every size in the header is no larger than the file, which the caller bounded.
+  // From here on every section's size in the header is no larger than the file, which the caller bounded. The
+  // memory, the call area and the frame slots are sizes of another kind: nothing here is sized by them.
   if (m_layout.fileBytes != m_file.size())
   {
     return Fault(VerifyFault::WrongFileSize);
@@ -235,15 +236,15 @@ VerifyError Component::VerifyInterfaces() noexcept
   std::vector<PCode::InterfaceSectionEntry> entries;
   const PCode::InterfaceSectionFault sectionFault =
     PCode::ReadInterfaceSection(Section(m_layout.interfaceOffset, m_header.interfaceBytes), entries);
+  if (sectionFault == PCode::InterfaceSectionFault::TooManyEntries)
+  {
+    return Fault(VerifyFault::TooManyInterfaces);
+  }
   if (sectionFault != PCode::InterfaceSectionFault::None)
   {
     VerifyError error = Fault(VerifyFault::InterfaceSectionBad);
     error.detail = static_cast<std::uint32_t>(sectionFault);
     return error;
-  }
-  if (entries.size() > PCode::INTERFACE_COUNT_MAX)
-  {
-    return Fault(VerifyFault::TooManyInterfaces);
   }
 
   std::uint32_t importCount = 0;

@@ -3,8 +3,10 @@
 // The line lexer of the text form (Design/Components.md, "The text form", "What a field may be").
 #include "pch.h"
 #include "Assembler/Lexer.h"
+#include "Assembler/Assembler.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -157,6 +159,19 @@ public:
     // The nearest binary32 number to one tenth, which is not the nearest binary64 number cut short.
     Assert::AreEqual(std::uint64_t{0x3DCCCCCD}, Number("0.1f").bits);
     Assert::AreEqual(0x3FB999999999999Au, Number("0.1").bits);
+  }
+
+  TEST_METHOD(ALineOfMoreTokensThanTheCeilingIsTooLarge)
+  {
+    // A comma is the smallest token. A line is as long as the text may be, so the list of its tokens has a ceiling
+    // of its own.
+    std::string line(Assembler::ASSEMBLER_LINE_TOKEN_COUNT_MAX, ',');
+    Assert::AreEqual(Assembler::ASSEMBLER_LINE_TOKEN_COUNT_MAX, Lex(line).size());
+    line.push_back(',');
+    ExpectLexFault(Assembler::AssembleFault::TooLarge, line);
+    // What follows a comment is no token.
+    line.insert(line.size() - 1, ";");
+    Assert::AreEqual(Assembler::ASSEMBLER_LINE_TOKEN_COUNT_MAX, Lex(line).size());
   }
 
   TEST_METHOD(ANumberThatIsNotOne)
