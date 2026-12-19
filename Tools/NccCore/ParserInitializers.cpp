@@ -55,7 +55,7 @@ bool ConvertsExactly(const TypeTable& _types, std::uint64_t _bits, TypeId _from,
   {
     return true;
   }
-  magnitude >>= std::countr_zero(magnitude);
+  magnitude >>= static_cast<unsigned int>(std::countr_zero(magnitude));
   return std::bit_width(magnitude) <= (toIsSingle ? 24 : 53);
 }
 
