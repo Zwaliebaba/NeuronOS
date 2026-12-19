@@ -247,9 +247,11 @@ Tests/
 
 If a build error tempts you to change the toolset, lower the language standard, turn off `/permissive-` or silence a warning, **stop and report instead.**
 
-**Debug and Release are aligned by rule, not by luck.** Every setting that is not *about* optimization reads identically in both. The two differ in exactly four things: `Optimization`, `_DEBUG` against `NDEBUG`, `FunctionLevelLinking` with `IntrinsicFunctions`, and the linker's folding and LTCG switches. The `.vcxproj` text spells those four through a few more MSBuild properties — `UseDebugLibraries`, `RuntimeLibrary` as the debug or release CRT, `LinkIncremental`, `WholeProgramOptimization`, `EnableCOMDATFolding`, `OptimizeReferences` — and that list, as a named constant in the checker, is the whole of what may differ. Both have debug information. `Build/CheckProjectFiles.py` fails the build when anything else drifts apart, and adding a third configuration is a decision (an ADR).
+**Debug and Release are aligned by rule, not by luck.** Every setting that is not *about* optimization reads identically in both. The two differ in exactly four things: `Optimization`, `_DEBUG` against `NDEBUG`, `FunctionLevelLinking` with `IntrinsicFunctions`, and the linker's folding and LTCG switches. The `.vcxproj` text spells those four through a few more MSBuild properties — `UseDebugLibraries`, `RuntimeLibrary` as the debug or release CRT, `LinkIncremental`, `WholeProgramOptimization`, `EnableCOMDATFolding`, `OptimizeReferences` — and that list, as a named constant in the checker, is the whole of what may differ. Both have debug information. `Build/CheckProjectFiles.py` fails the build when anything else drifts apart, and adding a configuration is a decision (an ADR).
 
-That check matters more than it looks, because **CI builds Debug only** (§6). Release is compiled by whoever needs it, and a Release that quietly lost an include directory or sat on an older language standard would not be discovered until then. The static check stands in for that. It does not stand in for *running* Release: undefined behavior that only the optimizer exposes is the commonest Release-only bug there is, and MSVC has no sanitizer that finds it. If you change something that could plausibly break only under optimization — the interpreter, an encoding, arithmetic at the edges, cryptography — build and test Release yourself and say so.
+That check matters more than it looks, because **CI does not build Release** (§6). Release is compiled by whoever needs it, and a Release that quietly lost an include directory or sat on an older language standard would not be discovered until then. The static check stands in for that. It does not stand in for *running* Release: undefined behavior that only the optimizer exposes is the commonest Release-only bug there is, and MSVC has no sanitizer that finds it. If you change something that could plausibly break only under optimization — the interpreter, an encoding, arithmetic at the edges, cryptography — build and test Release yourself and say so.
+
+**There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-012](Design/ADR/ADR-012-the-suites-under-addresssanitizer.md)). Each library and each test suite has it, and the one application does not. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on.
 
 **Build through the solution, never a `.vcxproj` directly.** Output paths and the include directory are anchored on `$(SolutionDir)`, and MSBuild defines `SolutionDir` only for a solution build. `msbuild Broker\Broker.vcxproj` resolves every one of those paths against the *project* folder instead. **It does not fail — that is the problem.** Output lands in the wrong place, and the next solution build links against whichever copy is staler. To build one project, use `/t:<Project>` on the solution.
 
@@ -262,6 +264,9 @@ msbuild NeuronCore.slnx /t:Runtime /p:Configuration=Debug /p:Platform=x64 /m /no
 
 # Release, before you claim anything about it.
 msbuild NeuronCore.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
+
+# The libraries and the suites under AddressSanitizer, one project at a time (ADR-012).
+msbuild NeuronCore.slnx /p:Configuration=Asan /p:Platform=x64 /m:1 /v:minimal /nologo
 ```
 
 **Run the tests.** There are four kinds:
@@ -271,7 +276,7 @@ msbuild NeuronCore.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /
 - **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by a reference compiler for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines. **Which reference compiler is not decided** ([`Design/Components.md`](Design/Components.md#deferred)): it was clang on Linux, where C's types have the sizes P-code gives them, and every C compiler on Windows makes `long` 32 bits.
 - **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, an executable built with `/fsanitize=fuzzer` and `/fsanitize=address`, and CI runs each one for a bounded time. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. MSVC calls its libFuzzer support experimental; how the fuzz projects are laid out is settled with the first one.
 
-**What MSVC cannot check, and what stands in for it.** MSVC has AddressSanitizer and no other sanitizer: nothing reports signed overflow, an out-of-range shift or a misaligned access at run time. So the code that must have no undefined behavior (R21, R27) gets it from how it is written — unsigned arithmetic, explicit range checks before a shift or a division — and from tests of exactly those edges, not from a tool. Whether the unit suites run under AddressSanitizer, and as what configuration, is an ADR taken with the first suite, on evidence that it works under `vstest.console.exe`.
+**What MSVC cannot check, and what stands in for it.** MSVC has AddressSanitizer and no other sanitizer: nothing reports signed overflow, an out-of-range shift or a misaligned access at run time. So the code that must have no undefined behavior (R21, R27) gets it from how it is written — unsigned arithmetic, explicit range checks before a shift or a division — and from tests of exactly those edges, not from a tool. What MSVC does have, AddressSanitizer, runs every unit suite in CI as the `Asan` configuration ([ADR-012](Design/ADR/ADR-012-the-suites-under-addresssanitizer.md)). A report ends the suite's process at the first bad access, so the rest of that suite does not run: fix the access, then run again.
 
 **`vstest.console.exe` reports "no tests found" as a pass.** An empty suite is therefore worse than no suite: it is a green check mark over code nobody exercised. Every test suite ships a placeholder `SuiteSmoke` for exactly this reason; delete it when the first real test lands, and never before. CI fails when the build produced no suite at all, and a system test that produced no result line is a failure.
 
@@ -395,11 +400,12 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has two jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has three jobs:
 
 | Job | Steps |
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
+| **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
 | **Linux** | `CheckFormat.py`, on the pinned clang-format |
 
 **CI does not build Release** (owner decision, 2026-12-19). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for it is the static alignment check in `CheckProjectFiles.py` (§3) and a Release build by whoever makes a claim about Release.
@@ -421,7 +427,7 @@ The Windows job runs on the Visual Studio 2026 image, named outright as `windows
 - [ ] Includes are spelled from the root, nothing reaches across a layer (§2), and nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13).
 - [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters` of every project involved. A new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or the change adds none.
 - [ ] No project's `LanguageStandard`, `ConformanceMode`, `WarningLevel`, `TreatWarningAsError` or floating-point setting was changed, and no warning was silenced.
-- [ ] Debug and Release still differ in exactly four things.
+- [ ] Debug and Release still differ in exactly four things, and `Asan` differs from Debug only in what the sanitizer needs.
 - [ ] No third-party code and no package (R14). Cryptography meets R15, including the known-answer tests.
 - [ ] A size that came from outside is checked against a ceiling before anything is allocated for it (R16).
 - [ ] Anything that may cross the network travels in the NeuronCore protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Nothing in the runtime relies on what the compiler would or would not emit (R27). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25). Every hash is taken with its kind, and no format fixes the size or the algorithm of a key or a signature (R28).

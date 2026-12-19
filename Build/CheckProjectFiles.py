@@ -2,7 +2,7 @@
 """Build/CheckProjectFiles.py: the build shape, the project registries and the rules clang-tidy cannot see.
 
 AGENTS.md §1 (R2, R7, R11), §2 (the project graph, flat directories, includes spelled from the root, the
-HeaderFilterRegex registry), §3 (the settings every project carries; Debug and Release aligned by rule), R12 and R13
+HeaderFilterRegex registry), §3 (the settings every project carries; Debug, Release and Asan aligned by rule), R12 and R13
 (platform headers stay in a port) and §6 (keep the project files honest). It runs first in CI because it is seconds
 and it catches what would otherwise surface as a confusing build failure or, worse, a build that passes against a
 stale object. Nothing beyond the Python standard library.
@@ -12,13 +12,14 @@ Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <
 
 The fourteen rules, in the order they run:
 
-  Shape           Every .vcxproj: x64 only; v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
+  Shape           Every .vcxproj: x64 only; Debug and Release, and Asan for the suites and every library (ADR-012);
+                  v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
                   unit-test include for a test suite; none of the Windows macro family in PreprocessorDefinitions;
                   OutDir anchored on $(SolutionDir); debug information for anything that links.
   Alignment       Debug and Release differ only in ALLOWED_TO_DIFFER (the machine-readable form of AGENTS.md §3) and
-                  in _DEBUG versus NDEBUG.
+                  in _DEBUG versus NDEBUG. Asan is Debug plus exactly SANITIZER_SETTINGS, and only Asan sets those.
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists.
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
@@ -44,7 +45,8 @@ The fourteen rules, in the order they run:
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, by its directory,
                   and matches a header directly inside every project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 platform
-                  and only the Debug and Release build types; no two projects share a GUID.
+                  and only the Debug, Release and Asan build types; a project with no Asan configuration is mapped to
+                  Debug and not built in Asan; no two projects share a GUID.
 """
 import argparse
 import os
@@ -81,6 +83,7 @@ PROJECTS = {
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
 APPLICATION_PROJECTS = {"PasmTool"}
+SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
@@ -113,6 +116,18 @@ ALLOWED_DEPENDENCIES = {
 PLATFORM_SUBDIRECTORIES = {}
 
 CONFIGURATIONS = ("Debug|x64", "Release|x64")
+
+# ADR-012: a third configuration, for running the test suites under AddressSanitizer. It is Debug with /fsanitize=address
+# and with what MSVC requires beside it: no /RTC, no incremental link and no Edit and Continue (/ZI). Every library a
+# suite links carries it too, or the code under test would not be instrumented; an application does not.
+SANITIZER_CONFIGURATION = "Asan|x64"
+SANITIZER_SETTINGS = {
+  ("Property", "EnableASAN"): "true",
+  ("Property", "LinkIncremental"): "false",
+  ("ClCompile", "BasicRuntimeChecks"): "Default",
+  ("ClCompile", "DebugInformationFormat"): "ProgramDatabase",
+}
+ALL_CONFIGURATIONS = CONFIGURATIONS + (SANITIZER_CONFIGURATION,)
 
 # AGENTS.md §3: the four things Debug and Release differ in, as the MSBuild properties that spell them.
 ALLOWED_TO_DIFFER = {
@@ -250,8 +265,8 @@ class Project:
     self.filters_path = self.directory / f"{name}.vcxproj.filters"
     self.relative = relative(self.path)
     self.configurations = []
-    self.properties = {configuration: {} for configuration in CONFIGURATIONS}
-    self.definitions = {configuration: {} for configuration in CONFIGURATIONS}
+    self.properties = {configuration: {} for configuration in ALL_CONFIGURATIONS}
+    self.definitions = {configuration: {} for configuration in ALL_CONFIGURATIONS}
     self.items = {}  # item type -> list of (include, metadata dict)
     self.references = []  # (Include, Project GUID text)
     self.filter_items = set()
@@ -273,12 +288,12 @@ class Project:
       if kind == "ItemGroup" and element.get("Label") == "ProjectConfigurations":
         self.configurations = [child.get("Include") for child in element if tag(child) == "ProjectConfiguration"]
       elif kind == "PropertyGroup":
-        for configuration in CONFIGURATIONS:
+        for configuration in ALL_CONFIGURATIONS:
           if condition_matches(condition, configuration, self.findings, self.relative):
             for child in element:
               self.properties[configuration][tag(child)] = (child.text or "").strip()
       elif kind == "ItemDefinitionGroup":
-        for configuration in CONFIGURATIONS:
+        for configuration in ALL_CONFIGURATIONS:
           if condition_matches(condition, configuration, self.findings, self.relative):
             for item in element:
               metadata = self.definitions[configuration].setdefault(tag(item), {})
@@ -319,6 +334,9 @@ class Project:
   def metadata(self, item, name, configuration="Debug|x64"):
     return self.definitions[configuration].get(item, {}).get(name)
 
+  def expected_configurations(self):
+    return ALL_CONFIGURATIONS if self.name in SANITIZED_PROJECTS else CONFIGURATIONS
+
   def guid(self):
     match = GUID.match(self.property("ProjectGuid") or "")
     return match.group(1) if match else None
@@ -353,9 +371,10 @@ def split_list(value):
 def check_shape(project, findings):
   rule = "Shape"
   path = project.relative
-  if sorted(project.configurations) != sorted(CONFIGURATIONS):
-    findings.add(rule, path,
-                 f"project configurations are {project.configurations}; only Debug|x64 and Release|x64 exist")
+  configurations = project.expected_configurations()
+  if sorted(project.configurations) != sorted(configurations):
+    findings.add(rule, path, f"project configurations are {project.configurations}; they must be {list(configurations)} "
+                             "(§3, ADR-012)")
   if project.name in TEST_PROJECTS:
     configuration_type, subsystem = "DynamicLibrary", "Windows"
     if project.property("ProjectSubType") != "NativeUnitTestProject":
@@ -366,7 +385,7 @@ def check_shape(project, findings):
   else:
     configuration_type, subsystem = "StaticLibrary", None
   expected_properties = {"PlatformToolset": "v145", "CharacterSet": "Unicode", "ConfigurationType": configuration_type}
-  for configuration in CONFIGURATIONS:
+  for configuration in configurations:
     for name, expected in expected_properties.items():
       actual = project.property(name, configuration)
       if actual != expected:
@@ -381,7 +400,7 @@ def check_shape(project, findings):
     "PrecompiledHeader": "Use",
     "PrecompiledHeaderFile": PRECOMPILED_HEADER,
   }
-  for configuration in CONFIGURATIONS:
+  for configuration in configurations:
     for name, expected in expected_compile.items():
       actual = project.metadata("ClCompile", name, configuration)
       if actual != expected:
@@ -398,13 +417,13 @@ def check_shape(project, findings):
         findings.add(rule, path, f"Link.GenerateDebugInformation is not true in {configuration}; both "
                                  "configurations have debug information (§3)")
   defines = set()
-  for configuration in CONFIGURATIONS:
+  for configuration in configurations:
     defines |= set(split_list(project.metadata("ClCompile", "PreprocessorDefinitions", configuration)))
   leaked = sorted(defines & WINDOWS_MACRO_FAMILY)
   if leaked:
     findings.add(rule, path,
                  f"PreprocessorDefinitions defines {leaked}; the port's own header owns the Windows macro family (§4)")
-  for configuration in CONFIGURATIONS:
+  for configuration in configurations:
     entries = project.include_directories(configuration)
     solution_entries = [entry for entry in entries if entry in SOLUTION_INCLUDE]
     if len(solution_entries) != 1:
@@ -435,6 +454,18 @@ def check_shape(project, findings):
 def check_alignment(project, findings):
   rule = "Alignment"
   path = project.relative
+  for (item, name), expected in sorted(SANITIZER_SETTINGS.items()):
+    for configuration in CONFIGURATIONS:
+      value = project.properties[configuration].get(name) if item == "Property" else project.metadata(item, name, configuration)
+      if name == "EnableASAN" and value is not None:
+        findings.add(rule, path, f"EnableASAN is set in {configuration}; only Asan is sanitized (ADR-012)")
+    if project.name in SANITIZED_PROJECTS:
+      value = (project.properties[SANITIZER_CONFIGURATION].get(name) if item == "Property"
+               else project.metadata(item, name, SANITIZER_CONFIGURATION))
+      if value != expected:
+        findings.add(rule, path, f"{item}.{name} is {value!r} in Asan, must be {expected!r} (ADR-012)")
+  if project.name in SANITIZED_PROJECTS:
+    check_sanitizer_alignment(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
   for name in sorted(set(debug) | set(release)):
     if debug.get(name) != release.get(name) and ("Property", name) not in ALLOWED_TO_DIFFER:
@@ -458,6 +489,23 @@ def check_alignment(project, findings):
       if (item, name) not in ALLOWED_TO_DIFFER:
         findings.add(rule, path,
                      f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Release (§3)")
+
+
+def check_sanitizer_alignment(project, findings):
+  """Asan is Debug plus SANITIZER_SETTINGS, and nothing else: the trial measures the sanitizer, not a drift."""
+  rule = "Alignment"
+  path = project.relative
+  debug, asan = project.properties["Debug|x64"], project.properties[SANITIZER_CONFIGURATION]
+  for name in sorted(set(debug) | set(asan)):
+    if debug.get(name) != asan.get(name) and ("Property", name) not in SANITIZER_SETTINGS:
+      findings.add(rule, path, f"property {name} is {debug.get(name)!r} in Debug and {asan.get(name)!r} in Asan")
+  debug_items, asan_items = project.definitions["Debug|x64"], project.definitions[SANITIZER_CONFIGURATION]
+  for item in sorted(set(debug_items) | set(asan_items)):
+    left, right = debug_items.get(item, {}), asan_items.get(item, {})
+    for name in sorted(set(left) | set(right)):
+      if left.get(name) != right.get(name) and (item, name) not in SANITIZER_SETTINGS:
+        findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Asan "
+                                 "(ADR-012)")
 
 
 def check_registration(project, findings):
@@ -778,9 +826,22 @@ def check_solution(projects, findings):
   platforms = {element.get("Name") for element in root.iter("Platform")}
   if platforms != {"x64"}:
     findings.add(rule, SOLUTION, f"platforms are {sorted(platforms)}; x64 is the only platform (§3)")
-  build_types = {element.get("Name") for element in root.iter("BuildType")}
-  if build_types != {"Debug", "Release"}:
-    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug and Release only (§3)")
+  configurations = root.find("Configurations")
+  build_types = {element.get("Name") for element in (configurations if configurations is not None else []) if
+                 element.tag == "BuildType"}
+  if build_types != {"Debug", "Release", "Asan"}:
+    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug, Release and Asan only (§3, ADR-012)")
+  sanitizer_name = SANITIZER_CONFIGURATION.split("|")[0]
+  for element in root.iter("Project"):
+    name = expected.get(element.get("Path", "").replace("\\", "/"))
+    if name is None:
+      continue
+    rules = {(child.tag, child.get("Solution"), child.get("Project")) for child in element}
+    wanted = set() if name in SANITIZED_PROJECTS else {("BuildType", f"{sanitizer_name}|*", "Debug"),
+                                                       ("Build", f"{sanitizer_name}|*", "false")}
+    if rules != wanted:
+      findings.add(rule, SOLUTION, f"{name} has the configuration rules {sorted(rules)}; it must have "
+                                   f"{sorted(wanted)} (ADR-012)")
   seen = {}
   for name, guid in sorted(guid_by_name.items()):
     if guid is None:
