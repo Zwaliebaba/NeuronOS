@@ -646,9 +646,9 @@ int main(void)
       conditional += std::to_string(LEVELS - 1 - level);
       conditional += " ? ";
     }
-    parentheses += "0";
+    parentheses += '0';
     parentheses.append(LEVELS, ')');
-    conditional += "0";
+    conditional += '0';
     for (std::uint32_t level = 0; level < LEVELS; ++level)
     {
       conditional += " : 1)";
