@@ -12,8 +12,8 @@
   <Folder Name="/Tools/">
     <Project Path="Tools/ComponentWriter/ComponentWriter.vcxproj" Id="39dcd668-a884-48bd-b6a1-b45ea1f77a8e" />
     <Project Path="Tools/Assembler/Assembler.vcxproj" Id="360b8dd5-be79-4906-9fa5-cd9332d3978b" />
-    <Project Path="Tools/PasmTool/PasmTool.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e">
-      <!-- Asan is for running the test suites (ADR-013): PasmTool has no such configuration and is not built in it. -->
+    <Project Path="Tools/Pasm/Pasm.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e">
+      <!-- Asan is for running the test suites (ADR-013): Pasm has no such configuration and is not built in it. -->
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
     </Project>

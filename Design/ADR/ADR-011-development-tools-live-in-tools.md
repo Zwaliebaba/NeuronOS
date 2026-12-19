@@ -1,7 +1,8 @@
 # ADR-011 — Development tools live in `Tools/`
 
 **Status:** accepted by the owner, 2026-12-19: that `ComponentWriter`, `Assembler` and the
-compiler move to `Tools/`, and that `PasmTool` moves with them. The rest follows from that and
+compiler move to `Tools/`, and that `Pasm` moves with them (it was `PasmTool` then, and was renamed
+`Pasm` by the owner's decision of the same day). The rest follows from that and
 from the rules already in AGENTS.md §2, and is for the owner to confirm.
 
 ## Context
@@ -9,14 +10,14 @@ from the rules already in AGENTS.md §2, and is for the owner to confirm.
 Every project that was not a test suite sat at the top level
 ([ADR-001](ADR-001-the-first-projects.md)). Four of the seven are what a NeuronCore installation
 is made of, or will be linked into it: `CoreLibrary`, `Crypto`, `PCode` and `Runtime`. The other
-three write components and never ship: `ComponentWriter`, `Assembler` and `PasmTool`. The compiler
+three write components and never ship: `ComponentWriter`, `Assembler` and `Pasm`. The compiler
 is being built, and brings a core and a front of its own. At the top level nothing told the two
 kinds apart, and the list was about to grow on the side that does not ship.
 
 ## Decision
 
 - **A development tool's project is a directory inside `Tools/`**: `Tools/ComponentWriter`,
-  `Tools/Assembler`, `Tools/PasmTool`, and the compiler's core and front when they come. That
+  `Tools/Assembler`, `Tools/Pasm`, and the compiler's core and front when they come. That
   includes a library only such tools use, which is what `ComponentWriter` is
   ([ADR-010](ADR-010-one-writer-of-a-component.md)).
 - **`Tools/` is a grouping, as `Tests/` is.** It holds one directory per project and nothing else:

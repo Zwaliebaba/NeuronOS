@@ -75,7 +75,7 @@ PROJECTS = {
   "Runtime": "Runtime",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
-  "PasmTool": "Tools/PasmTool",
+  "Pasm": "Tools/Pasm",
   "NccCore": "Tools/NccCore",
   "Ncc": "Tools/Ncc",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
@@ -88,12 +88,12 @@ PROJECTS = {
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"PasmTool", "Ncc"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc"}
 SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
-TOOL_FRONT_PROJECTS = {"PasmTool", "Ncc"}
+TOOL_FRONT_PROJECTS = {"Pasm", "Ncc"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
@@ -104,7 +104,7 @@ ALLOWED_DEPENDENCIES = {
   # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
   "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
   "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
-  "PasmTool": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "Pasm": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The compiler's core writes a component through the same writer as the assembler, and never meets the assembler.
   "NccCore": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   "Ncc": {"NccCore", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
