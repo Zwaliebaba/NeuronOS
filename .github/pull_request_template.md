@@ -14,27 +14,28 @@
 
 ## How it was verified
 
-<!-- Be specific and be honest. "Builds clean, not run" and "builds and runs on Linux" are different
-     claims. Say which platforms and configurations you built, and which platform you ran it on. -->
+<!-- Be specific and be honest. "Builds clean, not run", "built by CI only" and "builds and runs on
+     Windows 11" are different claims. Say which configurations you built, and where. -->
 
-- [ ] `python Build/Build.py` — X64, Debug **and** Release
-- [ ] `python Build/Build.py test` — unit tests and system tests pass, and none of the suites is empty
-- [ ] `python Build/CheckTree.py`
-- [ ] `python Build/CheckFormat.py`
-- [ ] `python Build/RunClangTidy.py`
-- [ ] Ran it on the platform (**required** if this touches a port, confinement, IPC or the session)
+- [ ] `msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=x64` — clean
+- [ ] Release built and tested locally (CI does not build it — AGENTS.md §6)
+- [ ] Every test suite runs and passes, and none of them is empty
+- [ ] `python Build\CheckProjectFiles.py`
+- [ ] `python Build\CheckFormat.py`
+- [ ] `python Build\RunClangTidy.py`
+- [ ] Ran it, and on which version of Windows (**required** if this touches a port, confinement, IPC or the session)
 
 <!-- A checker that is not written yet is not a box to tick. Strike it and say so below. -->
 
 ## Conformance
 
-- [ ] Naming follows AGENTS.md §1 — module word first, `_` on parameters, `g_` on statics,
-      `UPPER_CASE` constants, `PascalCase` enumerators prefixed with their type, no `I`/`C`/`Base`/`_t`
-- [ ] Includes are spelled from the repository root; nothing reaches across a layer (§2); nothing outside a port includes a platform's header (R12)
-- [ ] A new component is in the driver's table **and** `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
-- [ ] No compiler flag from §3 changed or dropped, no warning silenced
-- [ ] Debug and Release still differ in exactly two things
-- [ ] No third-party code (R14); cryptography meets R15, known-answer tests included
+- [ ] Naming follows AGENTS.md §1 — `_` on parameters, `m_` on class state, `g_`/`sm_` on statics,
+      `UPPER_CASE` constants, `PascalCase` enumerators in an `enum class`, no `I`/`C`/`Base`/`_t`
+- [ ] Includes are spelled from the repository root; nothing reaches across a layer (§2); nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13)
+- [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters`; a new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
+- [ ] No setting from §3 changed or dropped, no warning silenced
+- [ ] Debug and Release still differ in exactly four things
+- [ ] No third-party code and no package (R14); cryptography meets R15, known-answer tests included
 - [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes belong to a durable intent (R22), data leaves only through the egress check (R23), no interface offered to an app names anything on the platform (R26), replicated logic is deterministic (R21)
 - [ ] Every new parser of bytes from another machine or from storage has a fuzz target
 - [ ] Only the lines the task required were changed

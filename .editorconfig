@@ -1,12 +1,13 @@
 # Baseline whitespace, so an editor gets it right before clang-format runs.
 #
-# /.clang-format is the AUTHORITY for C layout (AGENTS.md §4). This file exists for the formats
-# clang-format does not cover — assembly, linker scripts, Python, YAML, Markdown — and, for C,
-# repeats only the two numbers an editor needs before the first save. Where the two disagree,
-# clang-format wins; keep IndentWidth and ColumnLimit in step with it.
+# /.clang-format is the AUTHORITY for C++ layout (AGENTS.md §4). This file exists for the formats
+# clang-format does not cover — P-code's text form, MSBuild XML, Python, YAML, Markdown — and, for
+# C++ and an app's C, repeats only the two numbers an editor needs before the first save. Where the
+# two disagree, clang-format wins; keep IndentWidth and ColumnLimit in step with it.
 #
 # LF everywhere, on every machine (AGENTS.md §4). /.gitattributes says the same thing to git; change
-# one, change the other in the same commit.
+# one, change the other in the same commit. Visual Studio honors this file and keeps the line
+# endings a file already has.
 
 root = true
 
@@ -19,15 +20,18 @@ indent_style = space
 indent_size = 2
 
 # Mirrors /.clang-format's IndentWidth and ColumnLimit.
-[*.{c,h}]
+[*.{cpp,h,c}]
 indent_size = 2
 max_line_length = 140
 
-# Assembly, linker scripts and P-code in its text form are hand-written source next to the C that calls them, and read best
-# at the same width. clang-format does not touch them, so this is all the layout they get.
-[*.{S,ld,pasm}]
+# P-code in its text form is hand-written source next to the C++ that runs it, and reads best at
+# the same width. clang-format does not touch it, so this is all the layout it gets.
+[*.pasm]
 indent_size = 2
 max_line_length = 140
+
+[*.{vcxproj,filters,slnx,props,targets}]
+indent_size = 2
 
 [*.json]
 indent_size = 2
@@ -38,9 +42,6 @@ indent_size = 2
 [*.py]
 indent_size = 2
 max_line_length = 120
-
-[*.sh]
-indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false

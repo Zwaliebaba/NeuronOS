@@ -46,7 +46,7 @@ principals with their own budgets, permissions and audit trail.
 ## The architecture
 
 A **runtime**, an **object store**, an **identity broker** and a **placement scheduler**, written
-in C and running as ordinary, confined processes on the **platform** — the operating system
+in C++ and running as ordinary, confined processes on the **platform** — the operating system
 underneath ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)). Three contracts
 keep NeuronCore the same everywhere: the one an app sees, the one between two machines, and the one
 between NeuronCore and the platform, which is implemented once per platform
@@ -61,8 +61,8 @@ between NeuronCore and the platform, which is implemented once per platform
   central and edge nodes that person runs active objects on. Sharing with other people, and the open
   internet, are later extensions, and the first design stays extensible towards them rather than
   designing for them.
-- **On Linux and Windows first.** Those are the first two platforms. macOS and phones are later
-  ports ([Platform.md](Platform.md#deferred)).
+- **On Windows first.** For now it is the only platform. Linux is the next port, and macOS and
+  phones are later ones ([Platform.md](Platform.md#deferred)).
 - **Sealed from the platform.** An app sees only NeuronCore objects and interfaces. It can't open a
   file from the platform's folders or save one there, and getting data in and out is a later design
   ([Platform.md](Platform.md#sealed-from-the-platform)).
@@ -88,9 +88,10 @@ between NeuronCore and the platform, which is implemented once per platform
      broker, the runtime and the session are the processes they will be on any machine; what each
      leaves out or fakes in this stage is listed in
      [ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of).
-  2. **On two platforms.** A Linux machine stands in as the center and a Windows machine as the
-     edge, with a link between them that can be cut. The same signed component runs on both, which
-     is what shows that nothing in an app or on the wire knows which platform is underneath
+  2. **On two machines.** One stands in as the center and one as the edge, with a link between
+     them that can be cut, and the same signed component runs on both. For now both run Windows.
+     When a second port exists the center becomes a machine on that platform, which is what shows
+     that nothing in an app or on the wire knows which platform is underneath
      ([Platform.md](Platform.md#the-prototype)).
 
   Mock outside systems are not in either stage: they need a third machine, agents and the effects

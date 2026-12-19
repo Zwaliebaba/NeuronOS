@@ -83,9 +83,9 @@ another. P-code already counts an instance's steps, and can pause it when a budg
 | **A storage node** | No | Ciphertext only | the off-site backup |
 | **A relay** | No | Nothing. It passes on traffic it can't read. | a machine that forwards between two of yours that can't reach each other directly |
 
-**Every machine in this table runs NeuronCore**, on Linux or on Windows, and is reached in its
-protocol over UDP. Which platform a machine has is not visible to the others and plays no part in
-placement *(follows)*. Nothing else is reachable in the first design
+**Every machine in this table runs NeuronCore**, on a platform that has a port, and is reached in
+its protocol over UDP. Which platform a machine has is not visible to the others and plays no part
+in placement *(follows)*. Nothing else is reachable in the first design
 ([Vision.md](Vision.md#scope-of-the-first-design)).
 
 Untrusted compute sees everything it is given, so [egress](#egress) decides what it may be given at
@@ -214,7 +214,7 @@ instructions is added later where measurements show speed matters, and is an ADR
 measurements in it ([Components.md](Components.md#p-code)).
 
 The runtime is a service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)): an ordinary process
-on the platform, written in freestanding C that is the same on every platform
+on the platform, written in C++ that is the same on every platform
 ([Platform.md](Platform.md#building-for-a-platform)). Its interpreter runs in each instance's
 process, and the service keeps what a fault there must not reach: the handles, their protocol
 states and the instance's label ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).

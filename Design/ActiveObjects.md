@@ -237,7 +237,7 @@ Active objects are part of the first prototype
 ([Vision.md](Vision.md#scope-of-the-first-design)). Two machines are enough: one stands in as the
 center and one as the edge. In the prototype's first stage they are two installations on a
 development machine, each a set of processes, talking over UDP on a link that can be cut; in its
-second stage they are a Linux machine and a Windows machine
+second stage they are two machines
 ([Platform.md](Platform.md#the-prototype)). The four steps are the same in both.
 
 1. A merge active object is hosted on both, and an object decided by the central machine on that

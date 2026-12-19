@@ -1,38 +1,42 @@
-# Build output (AGENTS.md §2). Build/Build.py writes everything it produces -- objects, images,
-# generated source, test results, the compilation database -- under Out/, and nothing anywhere else.
-Out/
+# Build output (AGENTS.md §2). MSBuild writes what it links to x64/<Configuration>/ at the
+# repository root, and each project's intermediates to its own x64/ folder.
+x64/
+[Dd]ebug/
+[Rr]elease/
+*.obj
+*.iobj
+*.ipdb
+*.pdb
+*.ilk
+*.pch
+*.lib
+*.exp
+*.tlog
+*.lastbuildstate
+*.binlog
 
-# Belt and braces for the things a hand-run tool may drop beside the source instead.
-*.o
-*.d
-*.a
-*.elf
-*.efi
-*.img
-*.iso
-*.map
-compile_commands.json
-
-# Run and test logs.
+# Test results and logs.
+[Tt]est[Rr]esult*/
+*.trx
 *.log
-serial*.txt
 
-# clangd's index.
-.cache/
-.clangd-index/
+# Visual Studio state. The solution and the project files are committed; these are not.
+.vs/
+*.user
+*.suo
+*.aps
+*.VC.db
+*.VC.opendb
+ipch/
 
 # Python.
 __pycache__/
 *.pyc
 .venv/
 
-# Editor and IDE state. Visual Studio opens a folder without a project and still leaves this.
-.vs/
-*.user
+# Editors and operating system litter.
 *.swp
 *~
-
-# Operating system litter.
 Thumbs.db
 desktop.ini
 .DS_Store
