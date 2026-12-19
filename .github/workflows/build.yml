@@ -27,7 +27,7 @@ name: Build
 # undefined behavior that only the optimizer exposes is found by whoever builds Release, and MSVC
 # has no sanitizer that finds it. Before claiming anything about Release, build and test it.
 #
-# AND ASAN, the suites under AddressSanitizer (owner decision, 2026-12-19; ADR-012). It is Debug
+# AND ASAN, the suites under AddressSanitizer (owner decision, 2026-12-19; ADR-013). It is Debug
 # with /fsanitize=address, in a job of its own so that it runs beside the Debug job and not after
 # it. It builds the libraries and the suites and runs the suites; the checkers run once, in the
 # Debug job. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
@@ -202,7 +202,7 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
 
-      # One project at a time (ADR-012). MSBuild copies the AddressSanitizer runtime beside every
+      # One project at a time (ADR-013). MSBuild copies the AddressSanitizer runtime beside every
       # suite it builds, all six share one output directory, and in a parallel build two copies of
       # the one file collide: the loser retries with MSB3026, which /warnaserror makes fatal.
       - name: Build

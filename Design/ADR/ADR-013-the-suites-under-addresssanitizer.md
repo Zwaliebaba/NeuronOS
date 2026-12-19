@@ -1,4 +1,4 @@
-# ADR-012 — The suites under AddressSanitizer
+# ADR-013 — The suites under AddressSanitizer
 
 **Status:** accepted by the owner, 2026-12-19: that a third configuration, `Asan`, is tried for
 the test suites, that CI runs it, and that this record is written from what the trial showed. The

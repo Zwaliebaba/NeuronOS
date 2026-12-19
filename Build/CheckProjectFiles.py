@@ -12,7 +12,7 @@ Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <
 
 The fourteen rules, in the order they run:
 
-  Shape           Every .vcxproj: x64 only; Debug and Release, and Asan for the suites and every library (ADR-012);
+  Shape           Every .vcxproj: x64 only; Debug and Release, and Asan for the suites and every library (ADR-013);
                   v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
@@ -117,7 +117,7 @@ PLATFORM_SUBDIRECTORIES = {}
 
 CONFIGURATIONS = ("Debug|x64", "Release|x64")
 
-# ADR-012: a third configuration, for running the test suites under AddressSanitizer. It is Debug with /fsanitize=address
+# ADR-013: a third configuration, for running the test suites under AddressSanitizer. It is Debug with /fsanitize=address
 # and with what MSVC requires beside it: no /RTC, no incremental link and no Edit and Continue (/ZI). Every library a
 # suite links carries it too, or the code under test would not be instrumented; an application does not.
 SANITIZER_CONFIGURATION = "Asan|x64"
@@ -374,7 +374,7 @@ def check_shape(project, findings):
   configurations = project.expected_configurations()
   if sorted(project.configurations) != sorted(configurations):
     findings.add(rule, path, f"project configurations are {project.configurations}; they must be {list(configurations)} "
-                             "(§3, ADR-012)")
+                             "(§3, ADR-013)")
   if project.name in TEST_PROJECTS:
     configuration_type, subsystem = "DynamicLibrary", "Windows"
     if project.property("ProjectSubType") != "NativeUnitTestProject":
@@ -458,12 +458,12 @@ def check_alignment(project, findings):
     for configuration in CONFIGURATIONS:
       value = project.properties[configuration].get(name) if item == "Property" else project.metadata(item, name, configuration)
       if name == "EnableASAN" and value is not None:
-        findings.add(rule, path, f"EnableASAN is set in {configuration}; only Asan is sanitized (ADR-012)")
+        findings.add(rule, path, f"EnableASAN is set in {configuration}; only Asan is sanitized (ADR-013)")
     if project.name in SANITIZED_PROJECTS:
       value = (project.properties[SANITIZER_CONFIGURATION].get(name) if item == "Property"
                else project.metadata(item, name, SANITIZER_CONFIGURATION))
       if value != expected:
-        findings.add(rule, path, f"{item}.{name} is {value!r} in Asan, must be {expected!r} (ADR-012)")
+        findings.add(rule, path, f"{item}.{name} is {value!r} in Asan, must be {expected!r} (ADR-013)")
   if project.name in SANITIZED_PROJECTS:
     check_sanitizer_alignment(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
@@ -505,7 +505,7 @@ def check_sanitizer_alignment(project, findings):
     for name in sorted(set(left) | set(right)):
       if left.get(name) != right.get(name) and (item, name) not in SANITIZER_SETTINGS:
         findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Asan "
-                                 "(ADR-012)")
+                                 "(ADR-013)")
 
 
 def check_registration(project, findings):
@@ -830,7 +830,7 @@ def check_solution(projects, findings):
   build_types = {element.get("Name") for element in (configurations if configurations is not None else []) if
                  element.tag == "BuildType"}
   if build_types != {"Debug", "Release", "Asan"}:
-    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug, Release and Asan only (§3, ADR-012)")
+    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug, Release and Asan only (§3, ADR-013)")
   sanitizer_name = SANITIZER_CONFIGURATION.split("|")[0]
   for element in root.iter("Project"):
     name = expected.get(element.get("Path", "").replace("\\", "/"))
@@ -841,7 +841,7 @@ def check_solution(projects, findings):
                                                        ("Build", f"{sanitizer_name}|*", "false")}
     if rules != wanted:
       findings.add(rule, SOLUTION, f"{name} has the configuration rules {sorted(rules)}; it must have "
-                                   f"{sorted(wanted)} (ADR-012)")
+                                   f"{sorted(wanted)} (ADR-013)")
   seen = {}
   for name, guid in sorted(guid_by_name.items()):
     if guid is None:
