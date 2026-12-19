@@ -11,8 +11,7 @@
 # ── Status: CI gates this over the whole tree ──────────────────────────────────────────────
 #
 # `.github/workflows/build.yml` runs clang-tidy on the Windows job, after the build, over every
-# hand-written translation unit in the tree (AGENTS.md §6) -- from the moment
-# Build/RunClangTidy.py exists, which it does not yet, so the step is guarded until it does. It
+# hand-written translation unit in the tree (AGENTS.md §6), through Build/RunClangTidy.py. It
 # runs through clang's MSVC driver (`--driver-mode=cl`) against the same switches the .vcxproj
 # files set, because the alternative -- GNU driver mode against the Windows SDK -- disagrees with
 # MSVC in both directions and reports defects that are not there.
@@ -20,7 +19,7 @@
 # clang-tidy is a CHECKER here and nothing else. The compiler is MSVC (AGENTS.md §3); clang reads
 # the code a second time, which is also the only other C++ front end that ever sees it.
 #
-# This repository is GREENFIELD, and at the time of writing it holds no C++ at all. Nothing is
+# This repository is GREENFIELD. Nothing is
 # grandfathered, a whole-tree pass comes back clean, and a finding is therefore a defect rather
 # than archaeology. That is a claim CI keeps true from the first translation unit onwards; it is
 # not a claim about how careful anyone was. When it breaks, fix the code — do not narrow the
@@ -29,8 +28,11 @@
 # Run it yourself, on the files you wrote, before you push. From a Developer PowerShell (the
 # INCLUDE variable is what makes the CRT and the Windows SDK visible to clang):
 #
-#   clang-tidy --quiet Broker/YourNewFile.cpp -- --driver-mode=cl /std:c++23 /EHsc `
+#   clang-tidy --quiet Broker/YourNewFile.cpp -- --driver-mode=cl /std:c++23preview /EHsc `
 #     /DUNICODE /D_UNICODE /D_DEBUG /I .
+#
+# `/std:c++23preview`, not the projects' `/std:c++23`: clang's MSVC driver silently ignores the
+# latter and parses as an older standard, so both spell the same C++23 in the words each accepts.
 #
 # THE VERSION MATTERS, and it is PINNED: `CLANG_TIDY_VERSION` in .github/workflows/build.yml,
 # installed from pip so that the same binary is available on any machine. "Clean" is always clean
@@ -45,7 +47,7 @@
 # Rules of AGENTS.md §1 this file cannot express — R2's banned type affixes and `_t`, R7's file
 # names and .vcxproj/.filters registration, R11's standing spelling families, and §2's directory
 # shape and root-relative includes — are checked by Build/CheckProjectFiles.py, which runs in the
-# same CI job that builds, once somebody writes it (AGENTS.md §6). A check that exists somewhere is
+# same CI job that builds (AGENTS.md §6). A check that exists somewhere is
 # worth more than a rule everyone is asked to remember.
 #
 # An app's C (AGENTS.md §1, "C for apps") is NOT linted by this file. Its naming differs in four
@@ -97,20 +99,28 @@ WarningsAsErrors: '*'
 # quietest way to lose a gate, which is why Build/CheckProjectFiles.py is to compare this list
 # against the solution rather than trusting anyone to remember.
 #
-# Only the `<Something>Tests` convention is seeded, because that is all this repository has agreed
-# on so far. The first project to be created adds its own name here, as
-# `(Broker|[A-Za-z0-9]+Tests)`. The project that implements the platform contract is the one
-# exception to the flat rule: it has a directory per platform (AGENTS.md §2), and it adds that
-# optional level for itself, and only for itself, when it is created.
+# It names the six projects that are not test suites, one by one, and every test suite through the
+# `<Something>Tests` convention. Build/CheckProjectFiles.py reads this line and fails when a project
+# of the tree is not named here, or a header directly inside one is not matched. The project that
+# implements the platform contract is the one exception to the flat rule: it has a directory per
+# platform (AGENTS.md §2), and it adds that optional level for itself, and only for itself, when it
+# is created.
 #
 # [/\\], not '/'. On Windows the paths arrive with backslashes, so a filter anchored on a forward
 # slash matches no header at all and silently suppresses every in-build diagnostic. The pattern
 # matches headers sitting DIRECTLY in a project folder, which is every hand-written one
 # (AGENTS.md §2's flat-directory rule). A bare `.*` would also match build output, the CRT and the
 # Windows SDK, and most of what it reported would be from headers nobody here wrote.
-HeaderFilterRegex: '(^|[/\\])([A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
+HeaderFilterRegex: '(^|[/\\])(Library|Crypto|PCode|Runtime|Assembler|PasmTool|[A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
 
 CheckOptions:
+  # ── Errors: nothing throws, and an allocation that fails ends the process (ADR-002) ───────
+  # bugprone-exception-escape reports a `noexcept` function that an exception can leave. That is
+  # exactly the rule here, with one decided exception: the standard library reports an allocation
+  # that fails by throwing, and letting that end the process is the decision, not an oversight. So
+  # those three types are ignored and every other exception is still a finding.
+  - { key: bugprone-exception-escape.IgnoredExceptions,            value: 'bad_alloc,bad_array_new_length,length_error' }
+
   # ── Types: PascalCase, no prefix of any kind (R2, R5) ──────────────────────────────
   - { key: readability-identifier-naming.NamespaceCase,            value: CamelCase  }
   - { key: readability-identifier-naming.ClassCase,                value: CamelCase  }

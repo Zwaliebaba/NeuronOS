@@ -4,14 +4,14 @@ Operating instructions for every agent (and human) writing code in this reposito
 
 This repository is **NeuronCore**, a greenfield computing layer written in C++23, and a hobby project with one developer. It is internet-native, and it is not an operating system: a runtime, an object store and an identity broker run as ordinary, confined processes on the operating system a machine already has — the **platform** — above one narrow interface that is implemented once per platform. **For now it runs on Windows only**, and it is built with MSVC through MSBuild, from a Visual Studio solution. Apps are P-code: C compiled by a compiler that is written here. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
 
-**The tree is empty.** This repository holds this file, the design documents in `Design/`, the root configuration files, `.gitignore` and `.github/` — no solution, no project, no source. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean — trivially today, and by conformance from then on.
+**The tree is young.** It holds the solution, the first projects ([§2](#2-repository-shape)) and the checkers, and little code yet. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean, by conformance.
 
 **Where these rules come from.** The naming, formatting and build rules are those of two sibling C++ repositories: `Nomad-Commander`, which is greenfield like this one and is the closer model, and `Outpost.Warzone`, where the formatter and linter settings were measured against roughly 223,000 lines. Engine code is meant to read the same in all three. Those trees are Windows games. **None of their design, decisions or plan came across.** A decision taken there binds nothing here.
 
 **What is authoritative, in order:**
 
 1. **This file** — conformance: naming, style, build settings, and how to work here.
-2. **`Design/ADR/`** — engineering decisions taken while building, one file per decision (§6). **There are none yet**; numbering starts at `ADR-001` in this repository and does not continue another's.
+2. **`Design/ADR/`** — engineering decisions taken while building, one file per decision (§6). Numbering starts at `ADR-001` in this repository and does not continue another's.
 3. **The surrounding code** — for anything neither of the above covers, match the file you are editing.
 
 **`Design/` sits alongside rather than above.** It says what is built, and this file says how. `Design/Vision.md` is the owner's statement of the target. Design documents for each topic follow it, and its list of open topics is not a list of decisions. A task that needs a design answer the vision does not give asks the owner, and gets the answer written down before the code is.
@@ -171,13 +171,27 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 | R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry | `Build/CheckProjectFiles.py`, gated in CI |
 | R4, R5's `enum class`, R6, R9, R10, and all of [C for apps](#c-for-apps) | Review. Check your own diff against the table before handing it back. |
 
-**Neither checker exists yet** (§6). `.clang-tidy` is configured, and it gates the moment there is a project to run it over. `Build/CheckProjectFiles.py` still has to be written, and until it is, the rules in its row are review's job and nobody else's. A rule nobody can run is a rule that rots, so writing that checker is early work rather than housekeeping.
+**Both checkers gate in CI** (§6). A rule nobody can run is a rule that rots, so a rule that moves into either checker's row gets its check in the same change, and `python Build\CheckProjectFiles.py --list-rules` says what the second one covers.
 
 ---
 
 ## 2. Repository shape
 
-The concrete project list is settled when the first project is created, and recorded here and in an ADR at that point. Until then, these are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core and the assembler, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md)). None of them touches the platform, so there is no port and no service yet.
+
+```
+Library                 ← routines that know no layer
+├── Crypto              ← references Library
+├── PCode               ← references Library: what P-code is, as data
+│   ├── Runtime         ← references PCode, Crypto, Library: verifier, interpreter
+│   └── Assembler       ← references PCode, Crypto, Library: the assembler's core
+│       └── PasmTool    ← the assembler's front, an executable
+
+LibraryTests, CryptoTests, PCodeTests, RuntimeTests, AssemblerTests
+                        ← one suite per library; RuntimeTests may also use Assembler
+```
+
+`Runtime` and `Assembler` never meet, and `PasmTool` is the only project here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 
@@ -244,8 +258,6 @@ msbuild NeuronCore.slnx /t:Runtime /p:Configuration=Debug /p:Platform=x64 /m /no
 # Release, before you claim anything about it.
 msbuild NeuronCore.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
 ```
-
-**The solution does not exist yet.** The commands above are what it must answer to when it is created, because CI calls it by that name.
 
 **Run the tests.** There are four kinds:
 
@@ -374,7 +386,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **Keep the project files honest.** Adding, removing or moving a source file means editing the owning `.vcxproj` **and** its `.filters`, and a new project means the `.slnx` and `.clang-tidy`'s `HeaderFilterRegex` as well. `python Build\CheckProjectFiles.py` is the cheapest way to catch a half-done move.
 
-**Write the tooling early.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on, and **none of them exists yet.** Until each one lands, the rules it would enforce are review's job — which is exactly why they are early work rather than housekeeping. The sibling repository `Nomad-Commander` has all three scripts for the same toolchain; they are the model, written again here and not copied in without the owner saying so.
+**The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
 **What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has two jobs:
 
@@ -387,7 +399,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
-**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** Each gate is guarded on the file it needs — the checker script, or the solution — so the workflow is honest about today's empty tree and starts gating the moment that file lands. The guards are the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
+**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** The solution and the three scripts exist, so none of today's steps is guarded. A step added before its input exists — the first fuzz target, the first system test — is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
 **CI is the only build an agent in a Linux container gets** (§3). Push, and read the Windows job before you claim anything about the code.
 
@@ -407,7 +419,7 @@ The Windows job runs on the Visual Studio 2026 image, named outright as `windows
 - [ ] A size that came from outside is checked against a ceiling before anything is allocated for it (R16).
 - [ ] Anything that may cross the network travels in the NeuronCore protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Nothing in the runtime relies on what the compiler would or would not emit (R27). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25).
 - [ ] Every new parser of bytes from another machine or from storage has a fuzz target (§3).
-- [ ] The checkers pass — or, for one not yet written, the report says which and why.
+- [ ] The checkers pass — or the report says which you could not run and why.
 - [ ] It builds Debug|x64 and every test suite runs and passes — or the report says that only CI built it. Release was built and tested if the change could break only under optimization (§3), and the report says which you built.
 - [ ] If it touches a port, confinement, IPC or the session, it was **run**, not just built, and the report says on which version of Windows.
 - [ ] `Design/ADR/` has a new file if the change *was* a decision.

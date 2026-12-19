@@ -7,12 +7,10 @@ name: Build
 # Every step that has something to run BLOCKS. Nothing here is `continue-on-error`, and a script
 # that exists and fails fails the build.
 #
-# But this repository is a clean start: there is no solution, no project and no checker script in
-# it yet, and a gate that cannot run must not be dressed up as a gate that passed. So each step is
-# guarded on the file it needs -- the checker script or the solution -- and a step whose input is
-# absent is SKIPPED and says so in the log. The moment the file lands, the step starts gating with
-# no edit here. Remove a guard once its input is permanently there; never add one to get past a
-# red build.
+# The solution and the three checker scripts are in the tree, so no step is guarded on its input
+# any more. A step whose input does not exist yet is guarded on that file and SKIPPED, never faked
+# and never `continue-on-error`: the next one to need that is the first fuzz target or system test.
+# Remove such a guard once its input is permanently there; never add one to get past a red build.
 #
 # ── What this builds ───────────────────────────────────────────────────────────────────────
 #
@@ -134,13 +132,11 @@ jobs:
       # directory clang-tidy will never see, an include that reaches across a layer, or Debug and
       # Release drifting apart.
       - name: Check the build shape and the project registries
-        if: hashFiles('Build/CheckProjectFiles.py') != ''
         shell: pwsh
         run: python Build\CheckProjectFiles.py
 
       # /warnaserror covers MSBuild's own warnings; /WX for the compiler is set in the projects.
       - name: Build
-        if: hashFiles('NeuronCore.slnx') != ''
         shell: pwsh
         run: |
           msbuild $env:SOLUTION `
@@ -152,7 +148,6 @@ jobs:
       # found" as a pass, so an empty result is turned into a failure here: a solution with no test
       # suite at all is not a solution that passed its tests (AGENTS.md §3).
       - name: Run the unit tests
-        if: hashFiles('NeuronCore.slnx') != ''
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -168,7 +163,6 @@ jobs:
       # After the build, so that a compile error is reported as a compile error rather than as
       # forty linter findings about a file that does not parse.
       - name: Run clang-tidy
-        if: hashFiles('Build/RunClangTidy.py') != ''
         shell: pwsh
         run: python Build\RunClangTidy.py
 
@@ -234,5 +228,4 @@ jobs:
           python --version
 
       - name: Check formatting
-        if: hashFiles('Build/CheckFormat.py') != ''
         run: python Build/CheckFormat.py

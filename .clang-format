@@ -26,9 +26,8 @@
 # argument list in different places. CheckFormat.py is to print the version it used and say so
 # when it is not the pinned one; the Linux job is the answer that counts.
 #
-# THAT SCRIPT IS NOT WRITTEN YET, and the CI step is guarded until it is. Nothing about the
-# settings below is provisional, though: they are what the tree is formatted to from its first
-# line, and the guard comes off the moment Build/CheckFormat.py lands.
+# Nothing about the settings below is provisional: they are what the tree is formatted to from
+# its first line.
 #
 # Keep ColumnLimit and IndentWidth in step with /.editorconfig; if you change one, change the other
 # in the same commit or they start lying to each other.
