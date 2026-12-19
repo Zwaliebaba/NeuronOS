@@ -352,6 +352,9 @@ private:
   [[nodiscard]] Result<void> ParseStructBody(TypeId _record, const Place& _place);
   [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
+  [[nodiscard]] Result<void> AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members);
+  [[nodiscard]] bool HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept;
+  [[nodiscard]] bool FindMemberPath(const std::vector<Member>& _members, std::string_view _name, std::vector<Member>& _path) const;
   [[nodiscard]] Result<TypeId> ParseEnumSpecifier(Specifiers& _specifiers);
   [[nodiscard]] Result<void> ParseEnumBody(TypeId _enum, bool _isFixed);
   [[nodiscard]] Result<Declarator> ParseDeclarator(bool _abstractAllowed);

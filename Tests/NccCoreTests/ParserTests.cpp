@@ -896,9 +896,16 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a : 3; };");
   }
 
-  TEST_METHOD(AnonymousMemberIsNotSupportedYet)
+  TEST_METHOD(AnonymousMemberIsFoundThroughItsRecord)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { struct { int a; }; };");
+    const auto parsed = ParseText("struct S { int k; union { struct { int a; long b; }; char c; }; } s;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(24, parsed->program.types.SizeOf(Find(*parsed, "s")->type));
+    ExpectParses("struct S { struct { int a; }; } s; void f_(void) { s.a = 1; }");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { int a; struct { int a; }; };");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { struct { int a; }; int a; };");
+    ExpectFault(CompileFault::BadMember, 1, "struct S { struct { int a; }; } s; void f_(void) { s.b = 1; }");
+    ExpectFault(CompileFault::ExpectedToken, 1, "struct S { int; int a; };");
   }
 
   TEST_METHOD(FlexibleArrayMemberIsNotSupportedYet)
@@ -906,9 +913,19 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int n; int a[]; };");
   }
 
-  TEST_METHOD(UnionIsNotSupportedYet)
+  TEST_METHOD(UnionMembersShareTheirPlace)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "union U { int a; long b; };");
+    const auto parsed = ParseText("union U { char c; int i; long l; short s[5]; } u;");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* decl = Find(*parsed, "u");
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.SizeOf(decl->type));
+    Assert::AreEqual<std::uint64_t>(8, parsed->program.types.AlignOf(decl->type));
+    for (const Member& member : parsed->program.types.RecordOf(decl->type).members)
+    {
+      Assert::AreEqual<std::uint64_t>(0, member.offsetBytes);
+    }
+    ExpectFault(CompileFault::Redeclared, 2, "union U { int a; };\nstruct U { int a; };");
+    ExpectFault(CompileFault::Redeclared, 2, "struct U { int a; };\nunion U *p;");
   }
 
   TEST_METHOD(FloatingTypesAreNotSupportedYet)

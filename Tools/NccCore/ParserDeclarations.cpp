@@ -111,7 +111,7 @@ Result<Specifiers> ParserState::ParseSpecifiers(SpecifierContext _context)
   words.typePlace = specifiers.place;
   while (true)
   {
-    if (IsWord("struct") || IsWord("enum"))
+    if (IsWord("struct") || IsWord("union") || IsWord("enum"))
     {
       if (const Result<void> tag = ParseTagSpecifier(specifiers, words); !tag)
       {
@@ -144,7 +144,7 @@ Result<void> ParserState::ParseTagSpecifier(Specifiers& _specifiers, SpecifierWo
     return Fault(CompileFault::BadDeclarationSpecifiers, place);
   }
   _words.typePlace = place;
-  const Result<TypeId> type = IsWord("struct") ? ParseStructSpecifier(_specifiers) : ParseEnumSpecifier(_specifiers);
+  const Result<TypeId> type = IsWord("enum") ? ParseEnumSpecifier(_specifiers) : ParseStructSpecifier(_specifiers);
   if (!type)
   {
     return Failure(type.error());
@@ -247,8 +247,8 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return true;
   }
   if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
-      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "union" ||
-      text == "alignas" || text == "_Alignas")
+      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "alignas" ||
+      text == "_Alignas")
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
@@ -389,6 +389,8 @@ Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
 
 Result<TypeId> ParserState::ParseStructHead(Specifiers& _specifiers, Place& _tagPlace)
 {
+  const bool isUnion = IsWord("union");
+  const TypeKind kind = isUnion ? TypeKind::Union : TypeKind::Struct;
   const Place structPlace = Take().place;
   Result<Attributes> attributes = ParseAttributeSequence();
   if (!attributes)
@@ -432,14 +434,14 @@ Result<TypeId> ParserState::ParseStructHead(Specifiers& _specifiers, Place& _tag
   }
   if (record != NO_TYPE)
   {
-    if (T().KindOf(record) != TypeKind::Struct)
+    if (T().KindOf(record) != kind)
     {
       return Fault(CompileFault::Redeclared, _tagPlace);
     }
   }
   else
   {
-    record = T().NewRecord(false, tag, m_unit, _tagPlace);
+    record = T().NewRecord(isUnion, tag, m_unit, _tagPlace);
     if (!tag.empty())
     {
       CurrentScope().tags[tag] = record;
@@ -545,14 +547,59 @@ Result<void> ParserState::ParseMemberDeclaration(std::vector<Member>& _members)
   }
   if (IsPunct(Punctuator::Semicolon))
   {
-    if (!(specifiers->declaresTag && specifiers->tagIsNamed))
+    if (specifiers->declaresTag && !specifiers->tagIsNamed)
     {
-      return Fault(CompileFault::NotSupportedYet, specifiers->place); // an anonymous member
+      return AddAnonymousMember(*specifiers, _members);
+    }
+    if (!specifiers->declaresTag)
+    {
+      return FaultHere(CompileFault::ExpectedToken);
     }
     Take();
     return {};
   }
   return ParseMemberDeclarators(*specifiers, _members);
+}
+
+Result<void> ParserState::AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members)
+{
+  // `struct { int a; };` or `union { ... };` inside a record: its members are found as if they were the outer
+  // record's own, and it is initialized as one member.
+  const Result<TypeId> base = BaseType(_specifiers);
+  if (!base)
+  {
+    return Failure(base.error());
+  }
+  if (!T().IsRecord(*base) || !T().IsComplete(*base) || _specifiers.storage != StorageClass::None)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
+  }
+  for (const Member& inner : T().RecordOf(*base).members)
+  {
+    if (!inner.name.empty() && HasMemberNamed(_members, inner.name))
+    {
+      return Fault(CompileFault::Redeclared, _specifiers.place);
+    }
+  }
+  Member member;
+  member.type = *base;
+  _members.push_back(member);
+  Take(); // `;`
+  return {};
+}
+
+bool ParserState::HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept
+{
+  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX.
+  for (const Member& member : _members)
+  {
+    if (member.name == _name ||
+        (member.name.empty() && T().IsRecord(member.type) && HasMemberNamed(T().RecordOf(member.type).members, _name)))
+    {
+      return true;
+    }
+  }
+  return false;
 }
 
 Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members)
@@ -612,12 +659,9 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
     {
       return size;
     }
-    for (const Member& other : _members)
+    if (HasMemberNamed(_members, declarator->name))
     {
-      if (other.name == declarator->name)
-      {
-        return Fault(CompileFault::Redeclared, declarator->place);
-      }
+      return Fault(CompileFault::Redeclared, declarator->place);
     }
     Member member;
     member.name = declarator->name;

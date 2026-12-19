@@ -503,21 +503,49 @@ Result<ExprId> ParserState::BuildMember(ExprId _base, bool _isArrow, const Token
   {
     return Fault(CompileFault::IncompleteType, _place);
   }
-  for (const Member& member : record.members)
+  // The member, found through any anonymous members it is in: each step of the path is one Member node.
+  std::vector<Member> path;
+  if (!FindMemberPath(record.members, _name.text, path))
   {
-    if (member.name == _name.text)
+    return Fault(CompileFault::BadMember, _name.place);
+  }
+  std::uint32_t qualifiers = T().Get(recordType).qualifiers;
+  for (const Member& member : path)
+  {
+    Expr expr;
+    expr.kind = ExprKind::Member;
+    expr.type = T().Qualified(member.type, qualifiers);
+    expr.isLvalue = E(base).isLvalue;
+    expr.first = base;
+    expr.value = member.offsetBytes;
+    expr.place = _place;
+    base = NewExpr(expr);
+    qualifiers = T().Get(E(base).type).qualifiers;
+  }
+  return base;
+}
+
+bool ParserState::FindMemberPath(const std::vector<Member>& _members, std::string_view _name, std::vector<Member>& _path) const
+{
+  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX.
+  for (const Member& member : _members)
+  {
+    if (!member.name.empty() && member.name == _name)
     {
-      Expr expr;
-      expr.kind = ExprKind::Member;
-      expr.type = T().Qualified(member.type, T().Get(recordType).qualifiers);
-      expr.isLvalue = E(base).isLvalue;
-      expr.first = base;
-      expr.value = member.offsetBytes;
-      expr.place = _place;
-      return NewExpr(expr);
+      _path.push_back(member);
+      return true;
+    }
+    if (member.name.empty() && T().IsRecord(member.type))
+    {
+      _path.push_back(member);
+      if (FindMemberPath(T().RecordOf(member.type).members, _name, _path))
+      {
+        return true;
+      }
+      _path.pop_back();
     }
   }
-  return Fault(CompileFault::BadMember, _name.place);
+  return false;
 }
 
 Result<ExprId> ParserState::BuildCall(ExprId _callee, const std::vector<ExprId>& _arguments, const Place& _place)
