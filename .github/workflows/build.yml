@@ -31,10 +31,12 @@ name: Build
 #
 # ── What is pinned, and what is not ────────────────────────────────────────────────────────
 #
-# THE COMPILER IS NOT PINNED beyond PlatformToolset (v145) in the .vcxproj files. It is whatever
-# Visual Studio the runner image carries, and a wrong image pin trades a floating toolchain for a
-# build that does not run at all. The Windows job PRINTS what it got, so "it broke and nothing
-# changed" has somewhere to look.
+# THE RUNNER IS THE VISUAL STUDIO 2026 IMAGE, named outright (owner decision, 2026-12-19):
+# `windows-2025-vs2026`, not `windows-latest`. The two are the same image today, but `-latest` is
+# moved to the next one over a month or two with no edit here, and the toolset the projects ask for
+# (v145, AGENTS.md §3) is Visual Studio 2026's. The label fixes the Visual Studio release and not
+# the update: the image is rebuilt weekly and MSVC moves with it, so the Windows job PRINTS what it
+# got, and "it broke and nothing changed" has somewhere to look.
 #
 # THE TWO CHECKERS ARE PINNED, to the patch release, because each changes its answers between
 # releases: clang-format breaks a long argument list in a different place, and clang-tidy grows
@@ -74,7 +76,7 @@ env:
 jobs:
   windows:
     name: Debug|x64
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
     timeout-minutes: 30
 
     env:
