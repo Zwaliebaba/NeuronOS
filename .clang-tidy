@@ -30,7 +30,7 @@
 # Run it yourself, on the files you wrote, before you push (build first; the database is written
 # by the build):
 #
-#   clang-tidy --quiet -p Out Kernel/YourNewFile.c
+#   clang-tidy --quiet -p Out Wasm/YourNewFile.c
 #
 # THE VERSION MATTERS, and it is PINNED: the whole LLVM toolchain is one release, the number in
 # `LLVM_VERSION` in .github/workflows/build.yml (AGENTS.md §3). "Clean" is always clean *under
@@ -46,7 +46,7 @@
 # than a rule everyone is asked to remember.
 #
 # readability-identifier-length is deliberately NOT enabled. Its defaults reject the domain
-# vocabulary a kernel is written in — x, y, i, _n, _a, _b — and short names here are precise, not
+# vocabulary systems code is written in — x, y, i, _n, _a, _b — and short names here are precise, not
 # lazy.
 
 Checks: >
@@ -59,20 +59,20 @@ Checks: >
 
 # `-clang-analyzer-optin.performance.Padding` is a judgement call, not a mechanical exclusion. It
 # is an OPT-IN analyzer that arrives with clang-tidy's defaults because this list does not begin
-# with `-*`. System-call ABI structs, wire and disk records, page-table entries and structs shared
-# with assembly have layouts that are load-bearing, and reordering fields to save padding is
-# exactly the change this repository must not make casually.
+# with `-*`. Wire and disk records, IPC messages and the structs a platform's own interface
+# defines have layouts that are load-bearing, and reordering fields to save padding is exactly the
+# change this repository must not make casually.
 #
 # `-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling` is off because, in C
 # mode, it reports every memcpy and memset and recommends memcpy_s -- C11 Annex K, which no
 # freestanding environment has and which this tree will not grow (AGENTS.md R13, R14). Bounds are
-# checked by the code and by the host tests' AddressSanitizer, not by a different spelling of the
+# checked by the code and by the unit tests' AddressSanitizer, not by a different spelling of the
 # same call.
 #
-# `-bugprone-narrowing-conversions` is off because narrowing is pervasive and deliberate in a
-# kernel: a 64-bit address to a page-table index, a 64-bit length to a 32-bit wire field, a
-# register to the byte it holds. It would fire on most of the paging and encoding code, where the
-# narrowing IS the design. Where a narrowing could lose information, check it explicitly.
+# `-bugprone-narrowing-conversions` is off because narrowing is pervasive and deliberate in
+# systems code: a 64-bit length to a 32-bit wire field, a 64-bit Wasm value to the 32-bit one an
+# instruction asks for, a word to the byte it holds. It would fire on most of the encoding and
+# interpreter code, where the narrowing IS the design. Where a narrowing could lose information, check it explicitly.
 #
 # NOTE ON THE FORMAT: `Checks:` is a FOLDED scalar, so a `#` line indented under it is not a
 # comment — it folds into the value and corrupts the check list. Every comment belongs here.
@@ -89,15 +89,17 @@ WarningsAsErrors: '*'
 #
 # Only the `<Something>Tests` convention is seeded, because that is all this repository has agreed
 # on so far. The first component to be created adds its own name here, as
-# `(Kernel|[A-Za-z0-9]+Tests)`.
+# `(Wasm|[A-Za-z0-9]+Tests)`. The component that implements the platform contract is the one
+# exception to the flat rule: it has a directory per platform (AGENTS.md §2), and it adds that
+# optional level for itself, and only for itself, when it is created.
 #
 # [/\\], not '/'. On Windows the paths arrive with backslashes, so a filter anchored on a forward
 # slash matches no header at all and silently suppresses every in-build diagnostic. The pattern
-# matches headers sitting DIRECTLY in a component folder, or directly in its Arch/<Arch>/
-# folder, which is every hand-written one (AGENTS.md §2's flat-directory rule). A bare `.*` would
+# matches headers sitting DIRECTLY in a component folder, which is every hand-written one
+# (AGENTS.md §2's flat-directory rule). A bare `.*` would
 # also match generated code under Out/ and the compiler's own headers, and most of what it
 # reported would be from headers nobody here wrote.
-HeaderFilterRegex: '(^|[/\\])([A-Za-z0-9]+Tests)[/\\](Arch[/\\][A-Za-z0-9]+[/\\])?[A-Za-z0-9]+\.h$'
+HeaderFilterRegex: '(^|[/\\])([A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
 
 CheckOptions:
   # ── Types: PascalCase, no prefix of any kind (R2, R5) ──────────────────────────────

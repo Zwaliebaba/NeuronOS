@@ -42,9 +42,9 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
   ([Workspace.md](Workspace.md#sensitivity)).
 
 **An active object is not a *service*.** In [AGENTS.md §2](../AGENTS.md#2-repository-shape) a service
-is a user-space process of the operating system itself: the Wasm runtime, the object store, the
-identity broker, a driver. An active object is something those services run. The two words are kept
-apart, in prose and in names.
+is a process of NeuronOS itself: the Wasm runtime, the object store, the identity broker. An
+active object is something those services run. The two words are kept apart, in prose and in
+names.
 
 ## Where it runs
 
@@ -206,12 +206,14 @@ are unchanged and are exercised against the mocks
 Active objects are part of the first prototype
 ([Vision.md](Vision.md#scope-of-the-first-design)). Two machines are enough: one stands in as the
 center and one as the edge. In the prototype's first stage they are two processes on a development
-machine, talking over UDP on a link that can be cut; in its second stage they are two QEMU guests.
-The four steps are the same in both.
+machine, talking over UDP on a link that can be cut; in its second stage they are a Linux machine
+and a Windows machine ([Platform.md](Platform.md#the-prototype)). The four steps are the same in
+both.
 
-1. A merge active object is hosted on both, and an object decided by the central guest on that one.
+1. A merge active object is hosted on both, and an object decided by the central machine on that
+   one.
 2. The network between them is cut.
-3. The edge guest keeps answering calls to the merge object, shown as *not yet synced*. Its call to
+3. The edge machine keeps answering calls to the merge object, shown as *not yet synced*. Its call to
    the central object ends as *unreachable*, and the intent stays pending on the edge object.
 4. The network returns. The merge object reconciles. The edge host activates its object again, and
    the pending intent completes once.

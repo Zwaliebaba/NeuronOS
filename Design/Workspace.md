@@ -143,7 +143,7 @@ Because the journal is in one place, in order:
 
 ### Audit trail
 
-**The OS writes the audit trail, not the agent.** The identity broker and the runtime see every
+**NeuronOS writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
 The trail is complete for everything that passes those points, even when an agent is buggy, and
 costs nothing extra, because the broker sees those uses anyway.
@@ -199,7 +199,9 @@ a mock on a machine labelled untrusted, and the rules are exercised against the 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **Drawing and input.** How a view draws: the graphics and window system, input, fonts and
-  accessibility.
+  accessibility, on a surface the port provides or with each platform's own controls
+  ([Platform.md](Platform.md#deferred)). A view can't reach the platform's files, clipboard or
+  devices in the first design ([Platform.md](Platform.md#sealed-from-the-platform)).
 - **The view–work split in code.** One component exporting both parts, or two components.
 - **Task lifecycle.** Creating, finishing and archiving a task, and searching old tasks.
 - **Notifications.** How a task asks for your attention, including agent approval requests.

@@ -13,7 +13,7 @@ Out/
 *.map
 compile_commands.json
 
-# QEMU and test-run logs.
+# Run and test logs.
 *.log
 serial*.txt
 

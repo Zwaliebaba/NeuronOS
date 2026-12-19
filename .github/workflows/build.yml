@@ -20,11 +20,16 @@ name: Build
 # ── What this builds ───────────────────────────────────────────────────────────────────────
 #
 # X64, in BOTH Debug and Release, each built and tested (AGENTS.md §3). C compiles in seconds, and
-# undefined behavior that only the optimizer exposes is the commonest Release-only kernel bug, so
+# undefined behavior that only the optimizer exposes is the commonest Release-only bug in C, so
 # the second configuration is cheap and earns its place. Format and clang-tidy do not depend on
 # the configuration and run on the Debug leg only.
 #
-# X64 ONLY, for now. Arm64 joins the matrix when its port starts, as one more entry, not a new job.
+# X64 ONLY, for now. Arm64 joins the matrix when it is first built, as one more entry, not a new
+# job.
+#
+# LINUX ONLY, for now. NeuronOS runs on a platform, and Linux and Windows are the first two
+# (Design/Platform.md). The Windows port lands together with a Windows job here, because a port CI
+# never built is a port nobody knows works (AGENTS.md §6).
 #
 # ── Why one LLVM, pinned to the patch release ──────────────────────────────────────────────
 #
@@ -42,8 +47,8 @@ name: Build
 # the same compiler. The tarball is ~2 GB: it is verified against the published SHA-256, only the
 # tools named below are unpacked, and the result is cached, so only the first run pays for it.
 #
-# QEMU and its UEFI firmware come from apt and are not pinned: they are tools the tests run on,
-# not a compiler whose output changes. The toolchain step prints what it got.
+# The runner image is not pinned: it is the platform the tests run on, not a compiler whose
+# output changes. The toolchain step prints what it got.
 
 on:
   push:
@@ -115,13 +120,6 @@ jobs:
       - name: Put LLVM on the PATH
         run: echo "$HOME/llvm/bin" >> "$GITHUB_PATH"
 
-      # Only once there is something to boot.
-      - name: Install QEMU and UEFI firmware
-        if: hashFiles('Build/Build.py') != ''
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
-
       - name: Record the toolchain
         run: |
           echo "runner image : ${ImageOS:-unknown} / ${ImageVersion:-unknown}"
@@ -130,8 +128,8 @@ jobs:
           ld.lld --version
           clang-tidy --version
           clang-format --version
-          echo "--- qemu ---"
-          qemu-system-x86_64 --version 2>/dev/null || echo "not installed (nothing to boot yet)"
+          echo "--- platform ---"
+          uname -srm
           echo "--- python ---"
           python --version
 
@@ -150,9 +148,10 @@ jobs:
         if: hashFiles('Build/Build.py') != ''
         run: python Build/Build.py --arch "$ARCH" --config "$CONFIG"
 
-      # Host tests under AddressSanitizer and UBSan, then boot tests in QEMU under a hard timeout.
-      # The driver fails a suite that ran zero tests and a boot that produced no result line: a
-      # runner reporting "no tests found" as a pass is a green check over code nobody exercised.
+      # Unit tests under AddressSanitizer and UBSan, then system tests -- real installations started
+      # on this machine -- under a hard timeout. The driver fails a suite that ran zero tests and a
+      # system test that produced no result line: a runner reporting "no tests found" as a pass is
+      # a green check over code nobody exercised.
       - name: Run the tests
         if: hashFiles('Build/Build.py') != ''
         run: python Build/Build.py test --arch "$ARCH" --config "$CONFIG"

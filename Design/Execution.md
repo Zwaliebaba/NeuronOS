@@ -3,7 +3,8 @@
 **Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
 [walkthroughs](Walkthroughs.md) and after the external architecture review; nodes, storage
 nodes and the closed world were added with walkthrough 3, and walkthrough 4 said what the egress
-check goes by. It covers the scope set in
+check goes by. On 2026-12-19 the kernel was dropped, and instances are kept apart by confined
+processes on the platform ([Platform.md](Platform.md)). It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
 principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
 
@@ -29,15 +30,23 @@ written down so that they can be challenged.
   *receives* is decided when it starts, and may be narrower.
 - **The runtime supports one pinned profile** of the Component Model, WIT and the Canonical ABI — a
   narrow subset, named in an ADR and checked against the public conformance tests for it
-  *(review)*. Those tests are development material, not part of any image, so R14 allows them.
+  *(review)*. Those tests are development material, not part of anything NeuronOS ships, so R14
+  allows them.
 
 ## Instances
 
 An **instance** is a component, the capabilities it was handed, and the machine it runs on.
 
-- **Each instance runs in its own process** in the first prototype *(review)*, so the kernel, not
-  the runtime, keeps instances apart. Several instances inside one runtime process may come later,
-  where measurements show it is worth it.
+- **Each instance runs in its own process** *(review)*, so the platform, and not the runtime alone,
+  keeps instances apart. The process is confined: it holds no socket, can open no file and holds no
+  key, and reaches everything through the channels it was handed
+  ([Platform.md](Platform.md#confinement)). Several instances inside one process may come later,
+  where measurements show it is worth it; that would be a new decision, because the egress check
+  rests on this one.
+
+  *Changed 2026-12-19:* this first said the kernel keeps instances apart, in the first prototype
+  only. With the kernel dropped, the confined process is what the capability rule and the egress
+  check stand on, so it is no longer a prototype shortcut.
 - **No state lives only in an instance.** Everything an app needs to keep is written to objects.
 - **Moving an instance means restarting it elsewhere.** The instance stops on one machine and starts
   fresh on another, and its state is already wherever its objects are. There is no live migration.
@@ -75,8 +84,10 @@ another.
 | **A storage node** | No | Ciphertext only | the off-site backup |
 | **A relay** | No | Nothing. It passes on traffic it can't read. | a machine that forwards between two of yours that can't reach each other directly |
 
-**Every machine in this table runs NeuronOS** and is reached in its protocol over UDP. Nothing else
-is reachable in the first design ([Vision.md](Vision.md#scope-of-the-first-design)).
+**Every machine in this table runs NeuronOS**, on Linux or on Windows, and is reached in its
+protocol over UDP. Which platform a machine has is not visible to the others and plays no part in
+placement *(follows)*. Nothing else is reachable in the first design
+([Vision.md](Vision.md#scope-of-the-first-design)).
 
 Untrusted compute sees everything it is given, so [egress](#egress) decides what it may be given at
 all. What it is given is content, never an object's key ([Objects.md](Objects.md#encryption-and-keys)).
@@ -194,14 +205,15 @@ policy and only then commits them ([Failure.md](Failure.md#evidence-for-results)
 (AGENTS.md R14), and easy to make deterministic. A compiler is added later where measurements show
 speed matters, and is an ADR with those measurements in it.
 
-The runtime is a user-space service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)), not part of the
-kernel.
+The runtime is a service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)): an ordinary process
+on the platform, written in freestanding C that is the same on every platform
+([Platform.md](Platform.md#building-for-a-platform)).
 
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The WIT interfaces the OS offers** to components, and the pinned Component Model profile.
+- **The WIT interfaces NeuronOS offers** to components, and the pinned Component Model profile.
 - **Formats.** The component manifest format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.

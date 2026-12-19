@@ -28,7 +28,7 @@ The vision says that partition, latency and partial trust are visible in the API
 ## Outcomes
 
 An operation that may involve another machine ends in exactly one of these. The set is **fixed by
-the OS**. An app may attach its own typed detail to a failure, but cannot add a kind, so every
+NeuronOS**. An app may attach its own typed detail to a failure, but cannot add a kind, so every
 caller handles every kind.
 
 **Every outcome states plainly what happened to the effect** *(review)*: *none* (nothing happened),
