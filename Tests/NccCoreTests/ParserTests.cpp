@@ -2205,14 +2205,16 @@ public:
 
   TEST_METHOD(ModerateNestingStillParses)
   {
-    ExpectParses("int x = " + Repeat("(", 100) + "1" + Repeat(")", 100) + ";");
-    ExpectParses("void g(void) " + Repeat("{", 100) + Repeat("}", 100));
-    ExpectParses("int " + Repeat("*", 100) + "p;");
+    // C23's least limits (5.2.4.1): 63 levels of parentheses in an expression and 63 of nested structs.
+    ExpectParses("int x = " + Repeat("(", 63) + "1" + Repeat(")", 63) + ";");
+    ExpectParses("void g(void) " + Repeat("{", 63) + Repeat("}", 63));
+    ExpectParses("int " + Repeat("*", 63) + "p;");
+    ExpectParses(Repeat("struct S { ", 63) + "int x;" + Repeat(" } s;", 63));
   }
 
   TEST_METHOD(TheCeilingItselfIsAccepted)
   {
-    ExpectParses("int " + Repeat("*", 200) + "p;");
+    ExpectParses("int " + Repeat("*", NESTING_DEPTH_MAX - 8) + "p;");
   }
 
   TEST_METHOD(GarbageDoesNotCrash)

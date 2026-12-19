@@ -149,7 +149,13 @@ Chosen while building:
 16. Stage 1 has no heap: `heapBytes` is zero, and the library has no allocator.
 17. `offsetof` is the classic `&((type*)0)->member`, which ncc accepts where a constant is not required. It can't
     size an array or label a `case`.
-18. A program's arguments reach it as one counted array of bytes. That is the shape of `NcProgramRun`, which the
+18. How deeply anything may nest is 96 levels, `NESTING_DEPTH_MAX`. The parser and the generator recurse once for
+    each level, and a thread on Windows has 1 MiB of stack: at 256 levels the suite's test host overflowed it in CI's
+    Debug build. At 96 the deepest input, structs nested in structs, needs 294 KiB built by g++ at -O0 on Linux,
+    measured with `ulimit -s`; MSVC's own figure is not measured. 96 is above C23's least limits for nested
+    parentheses and structs, 63, and below its limit for nested blocks, 127. Meeting that one would mean a parser
+    and a generator that do not recurse.
+19. A program's arguments reach it as one counted array of bytes. That is the shape of `NcProgramRun`, which the
     owner has not seen.
 
 ## What this forecloses

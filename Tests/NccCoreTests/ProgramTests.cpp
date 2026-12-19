@@ -8,6 +8,7 @@
 #include "Tests/NccCoreTests/RunProgram.h"
 
 #include "Crypto/HashKind.h"
+#include "Tools/NccCore/Program.h"
 
 #include <cstdint>
 #include <string>
@@ -624,6 +625,33 @@ int main(void)
 )C");
     Assert::IsTrue(run.end == ProgramEnd::Faulted);
     Assert::IsTrue(run.fault.kind == PCode::FaultKind::ReadOnlyMemory);
+  }
+
+  TEST_METHOD(NestingNearTheCeilingCompilesAndRuns)
+  {
+    // The generator calls itself once for each level, as the parser does, so the deepest program the parser takes
+    // is compiled and run as well: parentheses, a chain of operators, blocks and conditionals.
+    constexpr std::uint32_t LEVELS = NccCore::NESTING_DEPTH_MAX - 8;
+    std::string parentheses;
+    std::string chain = "1";
+    std::string blocks;
+    std::string conditional = "0";
+    for (std::uint32_t level = 0; level < LEVELS; ++level)
+    {
+      parentheses = "(" + parentheses + "1 + ";
+      chain += " + 1";
+      blocks += "{ ";
+      conditional = "(level > " + std::to_string(level) + " ? " + conditional + " : 1)";
+    }
+    parentheses += "0";
+    for (std::uint32_t level = 0; level < LEVELS; ++level)
+    {
+      parentheses += ")";
+    }
+    const std::string body = "int main(void)\n{\n  long level = 1000;\n  long sum = " + parentheses + ";\n  long run = " + chain + ";\n  " +
+                             blocks + "sum += 1; " + std::string(LEVELS, '}') + "\n  long chosen = " + conditional +
+                             ";\n  PrintNumber(sum);\n  PrintNumber(run);\n  PrintNumber(chosen);\n  return 0;\n}\n";
+    AssertReturned(RunWithPrelude(body), std::to_string(LEVELS + 1) + "\n" + std::to_string(LEVELS + 1) + "\n0\n");
   }
 
   TEST_METHOD(DividingByZeroFaults)

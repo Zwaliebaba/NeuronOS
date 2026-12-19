@@ -37,8 +37,11 @@ using DeclId = std::uint32_t;
 inline constexpr std::uint32_t NO_NODE = 0xFFFFFFFFu; // no expression, statement, declaration or initializer
 
 /// How deeply an expression, a statement or a declarator may nest (Design/Compiler.md, "Errors and ceilings"). The
-/// parser and the generator call themselves once for each level.
-inline constexpr std::uint32_t NESTING_DEPTH_MAX = 256;
+/// parser and the generator call themselves once for each level, so this is what keeps a compile inside a thread's
+/// stack, which is 1 MiB on Windows. At 96 the deepest input, structs nested in structs, needs 294 KiB of stack built
+/// by g++ at -O0 on Linux (measured with `ulimit -s`); at 256 it needed 717 KiB, and MSVC's Debug build overflowed.
+/// It is above C23's least limits for parentheses and nested structs, 63, and below the one for blocks, 127 (ADR-012).
+inline constexpr std::uint32_t NESTING_DEPTH_MAX = 96;
 
 enum class ExprKind : std::uint8_t
 {
