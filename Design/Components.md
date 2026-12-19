@@ -1,6 +1,7 @@
 # Components, P-code and the compiler
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+**Status:** first design, agreed with the owner; last changed 2026-12-19. Four sections are drafts
+that the owner has not yet reviewed, and each says so at its head. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Execution.md](Execution.md),
 [Failure.md](Failure.md), [ActiveObjects.md](ActiveObjects.md) and [Platform.md](Platform.md).
 
@@ -34,9 +35,13 @@ suite and more than one compiler to compare. P-code has only what is written her
 
 - **Every component is P-code**, and the same bytes on every platform
   ([Platform.md](Platform.md#three-contracts)). No app is native code.
-- **Each instance has one flat memory.** A pointer in the app's C is an offset into it, and the
+- **Each component has one flat memory.** A pointer in the app's C is an address in it, and the
   runtime checks every access against its bounds. A fault in an app's own code can corrupt that
-  instance's memory and nothing else.
+  component's memory and nothing else.
+- **An instance usually holds one component, and then the two words mean the same.** An instance
+  that holds several, joined by fused links ([Components and links](#components-and-links)), holds
+  a memory, a table of handles and a set of frame slots for each. Where this document says "the
+  instance's memory", it means the memory of the component whose code is running.
 - **A handle is not memory** *(follows)*. In the app it is a number that names an entry in a table
   the runtime keeps for that instance. An app can copy the number and can make numbers up, and all
   it can ever name that way is something it was already handed.
@@ -90,8 +95,8 @@ against the size of a component or against work for the compiler, their size win
 **Instructions**
 
 - **An instruction is one 64-bit word, in one of two forms.** Both begin with a 16-bit opcode. One
-  continues with three 16-bit slot numbers, the other with one slot number and a 32-bit constant.
-  No bit is spare.
+  continues with three 16-bit fields, the other with one 16-bit field and a 32-bit constant. A
+  field most often names a slot. No bit is spare.
 - **A function has at most 65,536 slots** *(follows)*. A function that needs more is the compiler's
   to deal with, by reusing slots or by keeping values in memory.
 - **Every word in a function is an instruction** *(follows)*. A constant too wide for the word is
@@ -144,8 +149,9 @@ against the size of a component or against work for the compiler, their size win
   is no more than the memory's size less the width. An address below the start wraps to a huge
   number in that subtraction and fails the same comparison.
 - **The first bytes of the memory can't be written.** The component declares how many, and the
-  compiler puts string literals and `const` objects there. A store, a `fill` or the receiving
-  side of a `copy` that touches one of those bytes stops the instance; reading them is ordinary.
+  compiler puts string literals and `const` objects there. A store, a `fill`, the receiving
+  side of a `copy`, or a result that a call across an interface would write, stops the instance if
+  it touches one of those bytes; reading them is ordinary.
   So a write through a pointer to something constant stops at once, as it does in NeuronCore's
   own code (AGENTS.md R18).
 - **What this costs is paid in a later translation to the machine's own instructions**
@@ -188,8 +194,9 @@ against the size of a component or against work for the compiler, their size win
 
 **Counting steps**
 
-- **Every instance has a step counter**, charged at each jump and each call. For the same component
-  and the same inputs it reads the same on every machine, which wall-clock time never does.
+- **Every instance has a step counter**, charged at each jump, each call and each return. For the
+  same component and the same inputs it reads the same on every machine, which wall-clock time never
+  does.
 - **A charge is the number of instructions executed since the last one.** So the counter is an
   exact count of the instructions an instance has run, and a long stretch without a jump is not
   free. An instruction that works on a length, such as copying a block, adds that length.
@@ -225,11 +232,8 @@ against the size of a component or against work for the compiler, their size win
   closed, so the source is at hand. The interpreter and the verifier carry no history, which is
   the point.
 - **A rebuilt component is a different component** *(follows)*. Its hash changes, so everything
-  that names a component by hash has to be made again: its manifest, and each decision that
-  placed or hosted the old one.
-- **A result recorded under an older version can no longer be checked by re-running it**
-  *(follows)* ([Execution.md](Execution.md#checking-results-by-re-running)). Whatever needed that
-  check has to have had it before the change.
+  that names a component by hash has to be made again: the manifest of every app that uses it, and
+  each decision that placed or hosted the old one.
 - **An app's manifest may name a build of each component for more than one version of P-code.**
   Each device runs the build that its runtime matches. For a change of version the new builds are
   published beside the old, your devices change one by one, and the old builds are dropped
@@ -237,8 +241,10 @@ against the size of a component or against work for the compiler, their size win
 - **Two builds of one component are meant to behave the same, and only the compiler's tests say
   that they do** *(follows)*. They are different bytes under different hashes, and nothing in the
   runtime compares them.
-- **A result can be re-run only on a device of the version it was made under** *(follows)*. During
-  a changeover that is some of your devices and not all.
+- **A result can be re-run only on a device of the version it was made under** *(follows)*
+  ([Execution.md](Execution.md#checking-results-by-re-running)). During a changeover that is some
+  of your devices and not all, and afterwards it is none: whatever needed that check has to have
+  had it before the old version is gone.
 
 ## The instructions
 
@@ -251,7 +257,8 @@ against the size of a component or against work for the compiler, their size win
   32-bit constant** of the other form, which has room for one slot beside it. An instruction that
   uses fewer fields than its form has leaves the rest zero, and the verifier checks that. Where a
   field holds a number and not a slot — a function's number, a count of parameters, an offset — its
-  row says so.
+  row says so. An instruction whose row shows `k` is in the form with the constant, and every
+  other is in the form with three fields.
 - **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end
   of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
@@ -387,7 +394,7 @@ Every instruction in this group charges the step counter.
 | 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it returns nothing, `c` is zero and unused |
 | 73 | `callp` | `a` `b` `c` | Call the function whose number is in slot `a`, with `b` parameters copied from the slots after `a`, and put its result in `c`. Stops unless that function exists, takes `b` parameters and returns a value |
 | 74 | `callpv` | `a` `b` | The same for a function that returns nothing. Stops unless that function exists, takes `b` parameters and returns nothing |
-| 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them. The arguments are in the slots after `a`, and the outcome is put in `a` |
+| 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them, both from 0. The arguments are in the slots after `a`, and the outcome is put in `a` |
 | 76 | `retryi` | `a` `k` | Make the same call again, under the intent of the write on that handle whose outcome is still unknown. The slots are as for `calli`. *Rejected* if there is no such write or the call differs from it |
 | 77 | `ret` | `a` | Return `a` to the caller |
 | 78 | `retv` | — | Return nothing |
@@ -398,8 +405,9 @@ Every instruction in this group charges the step counter.
 
 `n` is a number from 0 to 65,535 written in the instruction, not a slot. Numbers in memory are
 little-endian and need no alignment. Every access is checked, and stops the instance if any byte of
-it is outside the memory. A `copy`, `fill` or `compare` of no bytes touches nothing and never stops,
-whatever its addresses are, and such a `compare` gives 0.
+it is outside the memory, or if it writes a byte that can't be written. A `copy`, `fill` or
+`compare` of no bytes touches nothing and never stops, whatever its addresses are, and such a
+`compare` gives 0.
 
 | No. | Name | Fields | What it does |
 |---|---|---|---|
@@ -498,7 +506,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   | Function count | 4 | At most 65,535 |
   | Instruction count | 8 | |
   | Constant count | 8 | |
-  | Memory image size | 8 | In bytes, and no more than the memory size |
+  | Memory image size | 8 | In bytes, and no more than the memory size less the call area |
 
 - **A section begins where the one before it ends** *(follows)*, rounded up to 8 bytes, and the file
   ends where the last one does. So sections can't overlap, can't leave a gap and can't run past
@@ -521,8 +529,8 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **That object holds each function's name, the source file and line each instruction came
   from, and the names of data labels.** It holds no variable and no type, so it can say where a
   fault happened and can't show a value.
-- **A stop is reported as a function's number and an instruction's index** *(follows)*, which that
-  object turns back into a name and a line.
+- **A fault is reported as its kind, a function's number and an instruction's index**
+  ([The instructions](#the-instructions)), which that object turns back into a name and a line.
 - **Links are in the app's manifest.** A component states only what it imports and exports. The
   manifest of an app lists its components by hash, with a build for each version of P-code it is
   published for, and each link between them with its kind. One component can then be replaced, or
@@ -573,13 +581,15 @@ This is what the compiler writes and what the runtime is given: one file for one
   ships. It includes the same headers as the interpreter and the verifier, so the list of
   instructions has one source.
 - **It is therefore not an independent check** *(follows)*. A wrong number in a header they share
-  is wrong in both, and only a known-answer test written out as bytes would show it.
+  is wrong in both. So one test holds every instruction's number, and a small whole component,
+  written out as bytes and not assembled: without it, a number could change, which is a change
+  of P-code's version, and every test would still pass.
 - **What the text form is for** *(follows)*: tests of the interpreter and the verifier that can be
   read, a runtime that can be built and run before the compiler exists, and a way to look at
   what the compiler wrote.
-- **It is the largest single piece of work in the project.** That is known and accepted, and it
-  stands in front of the prototype's first stage: the demonstrator's component is C, built by this
-  compiler.
+- **The compiler is the largest single piece of work in the project.** That is known and accepted,
+  and it stands in front of the prototype's first stage: the demonstrator's component is C, built by
+  this compiler.
 - **The interpreter and the verifier are tested on their own, below the compiler.** Every
   instruction has known-answer tests, including each case in which it stops the instance, and every
   rule of the verifier has a component that it refuses. They are written in P-code's text form and
@@ -610,13 +620,13 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **What may be a parameter or a result is a short list:**
   - a fixed-width integer, a `bool`, an enum that states its type, a `float` or a `double`;
   - a handle;
-  - a struct or an array of fixed size made only of the above;
+  - a struct or an array of fixed size made only of the above, or of such structs and arrays;
   - a pointer with a count, meaning that many of any of the above. Bytes passed this way are how
     text and blobs cross.
-- **Nothing nests further** *(follows)*. No struct holds a pointer and no counted array holds
-  another, so the runtime's decoder is a loop over a flat table and never follows a pointer it
-  found inside data. Data shaped like a tree is flattened by the app, or stored as an object and
-  passed as a handle.
+- **Nothing of varying size nests** *(follows)*. No struct holds a pointer other than a handle, and
+  no counted array holds another, so the runtime's decoder is a loop over a flat table and never
+  follows a pointer it found inside data. Data shaped like a tree is flattened by the app, or stored
+  as an object and passed as a handle.
 - **Text has a length and no closing zero byte** *(follows)*. A C string becomes a pointer and a
   count at the interface.
 - **The compiler writes the interface into the component** *(follows)*, in one canonical encoding,
@@ -651,7 +661,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   named by the hash of its canonical encoding; the operation; the intent it belongs to, or the mark
   that it is a read; what is left of the deadline; the capability — a handle's number on a channel,
   the token and its chain in a datagram; and the values. Its answer carries the effect, the
-  outcome, a typed detail, and evidence where there is any
+  outcome, a detail, and evidence where there is any
   ([Failure.md](Failure.md#outcomes)).
 
 ## The interface's encoding
@@ -673,7 +683,7 @@ little-endian, and nothing in a description or in a call's values is padded.
 
 - **`calli` names an interface by its place in this list**, counted from 0.
 - **A component is handed one handle for each import when it starts**, and their numbers are 1, 2,
-  3 and so on in the order of this list. Handle number 0 is never a handle.
+  3 and so on in the order the imports stand in this list. Handle number 0 is never a handle.
 - **The description is read by a parser**, unlike the code, so it has a fuzz target (AGENTS.md §3).
 
 **An interface's description** — these bytes are what is hashed to name the interface.
@@ -706,8 +716,8 @@ little-endian, and nothing in a description or in a call's values is padded.
 - **The protocol goes by the effect, not by each outcome.** Every outcome already states its effect
   ([Failure.md](Failure.md#outcomes)). *Done* and *none* each name the next state, and *unknown*
   always leaves only the calls that resolve the intent ([Handles and protocol
-  state](#handles-and-protocol-state)). A call across a fused link has no outcome and counts as
-  *done*.
+  state](#handles-and-protocol-state)). A call across a fused link is *done* unless the runtime
+  refused it, and a refused call is *none*.
 - **A deadline and an intent are not listed as parameters.** Every operation of a splittable
   interface takes a deadline, and every write on one belongs to an intent, so the link kind and
   the operation's kind already say so.
@@ -797,8 +807,8 @@ Handles are left out of the bytes and listed beside them, in the order they are 
   a detail, and it can't carry text.
 - **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
   was.
-- **An exported function is called with the same slots**, less the deadline and the intent, which
-  the runtime keeps. The addresses it is given lie in the component's **call area**.
+- **An exported function is called with the same slots**, less the time to wait, which the runtime
+  keeps. The addresses it is given lie in the component's **call area**.
 - **A component declares a call area: the last bytes of its memory**, as many as its header says.
   For each call that enters it, the runtime puts the blocks and arrays that arrive there, and
   sets aside the room for what goes back. A component handles one call at a time, so one area is
@@ -1157,9 +1167,9 @@ the calls in between.
   session that must be opened before it is read, and can't be read after it is closed, says so in
   its header.
 - **The state after a call depends on the call and on its effect**: *done* or *none*
-  ([Failure.md](Failure.md#outcomes)). A failed *open* leaves the handle closed. So a protocol is
-  a table of state, call and effect. It does not tell one outcome from another with the same
-  effect, and a new outcome changes no protocol.
+  ([Failure.md](Failure.md#outcomes)). A failed *open* leaves the handle in the state it was in. So
+  a protocol is a table of state, call and effect. It does not tell one outcome from another with
+  the same effect, and a new outcome changes no protocol.
 - **The runtime keeps the state and enforces it.** A call that the handle's state does not allow is
   refused before it reaches whatever is behind the handle.
 - **A refused call returns *rejected***, with nothing done ([Failure.md](Failure.md#outcomes)), and
@@ -1191,8 +1201,8 @@ the calls in between.
   needs no guard against that ([ActiveObjects.md](ActiveObjects.md#calls)).
 - **A call that can't be started in time is answered *busy*** *(follows)*, as an activation answers
   it ([Failure.md](Failure.md#outcomes)). A call back into a component that is itself waiting can
-  never start. Across a splittable link it gets *busy*. A fused link has no outcomes, so there it
-  is a fault, and the instance stops.
+  never start. Across a splittable link it gets *busy*. Across a fused link, where nothing is waited
+  for and nothing will change, it is a fault, and the instance stops.
 - **A component that faults while serving a call across a splittable link is answered for by its
   runtime, at once.** If the call had sent no write of its own, nothing happened anywhere and the
   caller gets *not committed*. If it had, the caller gets *needs checking*
@@ -1204,9 +1214,11 @@ the calls in between.
 
   | Kind | What it means |
   |---|---|
-  | **Fused** | The two components always run together, on one machine. A call across the link is a plain call. |
+  | **Fused** | The two components always run together, in one instance. A call across the link takes no deadline and waits on nothing. Its values are still copied, and its outcome is *done* unless the runtime refused it. |
   | **Splittable** | The two components may run on different machines. Every operation across the link takes a deadline and returns one of the fixed outcomes, whether or not the two are together right now. |
 
+- **An interface the runtime itself provides on the machine an instance runs on is fused in the
+  same sense**: the console is one. Nothing is on its far side but the runtime.
 - **A call never changes kind when a component moves.** This is the point of declaring it. If a
   plain call could silently become a network call, the network would be hidden again, which the
   failure model forbids (AGENTS.md R20). A splittable link is written for the worst case from the
@@ -1230,6 +1242,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
 - **Looking an outcome up** when a retry is no longer allowed.
+- **A handle given with a call whose effect is not *done***: who holds it afterwards.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
