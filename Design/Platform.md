@@ -237,8 +237,9 @@ defended against from outside.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
   calls or its system libraries, its sockets, its key store. A port is the one place a platform's
   own headers are included.
-- **x86_64 is the first processor.** No code is expected to depend on the processor; if some must,
-  that is an ADR.
+- **It is built for x86_64 and arm64, and run on x86_64** *(owner's decision; ADR-016)*. No code
+  is expected to depend on the processor; if some must, that is an ADR. Until the suites run on
+  arm64, nothing here is known to work there.
 
 ## The prototype
 

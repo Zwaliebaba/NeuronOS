@@ -1,6 +1,7 @@
-# Build output (AGENTS.md §2). MSBuild writes what it links to x64/<Configuration>/ at the
-# repository root, and each project's intermediates to its own x64/ folder.
+# Build output (AGENTS.md §2). MSBuild writes what it links to <Platform>/<Configuration>/ at the
+# repository root, and each project's intermediates to its own <Platform>/ folder.
 x64/
+ARM64/
 [Dd]ebug/
 [Rr]elease/
 *.obj
