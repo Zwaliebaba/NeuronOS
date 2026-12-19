@@ -1,15 +1,20 @@
 # The compiler
 
-**Status:** a draft for the owner's review, written 2026-12-19. Nothing in it has been built or
-measured. Two points are the owner's decisions of that day and are marked *(owner)*. Everything
-else is proposed here, and the points that need the owner are gathered in
+**Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
+the same day, after the tools moved to `Tools/`. Nothing in it has been built or measured. Four
+points are the owner's decisions of that day and are marked *(owner)*. Everything else is
+proposed here, and the points that need the owner are gathered in
 [Open, for the owner](#open-for-the-owner). It builds on [Components.md](Components.md), which says
 what the compiler accepts and what it writes, and on
 [ADR-004](ADR/ADR-004-what-the-verifier-refuses.md),
-[ADR-009](ADR/ADR-009-calls-across-an-interface.md) and
-[ADR-010](ADR/ADR-010-one-writer-of-a-component.md).
+[ADR-009](ADR/ADR-009-calls-across-an-interface.md),
+[ADR-010](ADR/ADR-010-one-writer-of-a-component.md) and
+[ADR-011](ADR/ADR-011-development-tools-live-in-tools.md).
 
 ## What this document is for
+
+*(owner)* **The compiler is called ncc.** That is the command a developer types, and the name it
+goes by in prose.
 
 [Components.md](Components.md#the-compiler) settles the two ends: ordinary C23 goes in, and one
 component file comes out. It says nothing of what lies between. This document does: the phases,
@@ -36,6 +41,10 @@ interface ([Components.md](Components.md#writing-an-interface)).
   a jump, every index is widened and scaled each time, and nothing is kept from one statement to
   the next. The [example](#an-example) shows it. How much slower that is has not been measured,
   and optimization stays deferred ([Components.md](Components.md#deferred)).
+- **Slots cost steps as well as room.** A call is charged one step for each slot of the frame it
+  makes, which the runtime zeroes ([Components.md](Components.md#the-p-code-machine), *Counting
+  steps*). A compiler that gives every local a slot of its own for the whole function pays that
+  at every call, and an app's budget is counted in those steps.
 - **The same sources give the same component, byte for byte.** A manifest names a component by
   its hash, so a build that differed from one run to the next would make a different component
   each time. Nothing in the core reads a clock, a path of the machine it runs on, or an order
@@ -46,15 +55,29 @@ interface ([Components.md](Components.md#writing-an-interface)).
 
 ## Where it lives
 
-Three projects, added when the first code is written and not before. Adding them is an edit to
-AGENTS.md §2, ADR-001's table, the checker's graph, the solution and `.clang-tidy` in one change
-(AGENTS.md §6).
+Three projects, added when the first code is written and not before.
 
-| Project | Kind | Holds | May depend on |
-|---|---|---|---|
-| `Compiler` | static library, `Neuron::Compiler` | The core: sources in memory to a component's bytes in memory | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
-| `Tests/CompilerTests` | unit-test DLL | The suite. It also runs what it compiled | `Compiler` and what it may depend on, and `Runtime` |
-| The front | executable | Reads the source files, calls the core, writes the component | `Compiler` and what it may depend on |
+| Project | Directory | Kind | Holds | May depend on |
+|---|---|---|---|---|
+| `Compiler` | `Tools/Compiler` | static library, `Neuron::Compiler` | The core: sources in memory to a component's bytes in memory | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Ncc` | `Tools/Ncc` | executable, `Neuron::Ncc` | ncc's front: reads the source files, calls the core, writes the component | `Compiler` and what it may depend on |
+| `CompilerTests` | `Tests/CompilerTests` | unit-test DLL | The suite. It also runs what it compiled | `Compiler` and what it may depend on, and `Runtime` |
+
+- *(owner)* **The compiler's core and its front are development tools, and live in `Tools/`**
+  ([ADR-011](ADR/ADR-011-development-tools-live-in-tools.md)), beside `ComponentWriter`, the
+  assembler and `PasmTool`. Their suite is in `Tests/`, where every suite is. Their namespaces
+  are named for the project, `Neuron::Compiler` and `Neuron::Ncc`, and not for the directory.
+- **Adding them is one change** (AGENTS.md §6): the directories; `NeuronCore.slnx`, with the two
+  tools in its `/Tools/` folder and the suite in `/Tests/`; `.clang-tidy`'s `HeaderFilterRegex`,
+  which names each tool by its directory, `Tools[/\\]Compiler`; and in
+  `Build/CheckProjectFiles.py` the directories in `PROJECTS`, the edges in
+  `ALLOWED_DEPENDENCIES`, and `Ncc` in `APPLICATION_PROJECTS` and `TOOL_FRONT_PROJECTS`.
+  AGENTS.md §2 and ADR-001's table name every project, so they change with it.
+- **The front's project is `Ncc`, and the command is `ncc`.** A project and its directory are
+  PascalCase, with an acronym written as a word (AGENTS.md R4, R7), so the build makes `Ncc.exe`.
+  Windows looks a command up without regard to case, so typing `ncc` runs it, and no rule is bent
+  to spell the file in lower case. The core keeps the name of what it is, `Compiler`, as the
+  assembler's core is `Assembler` and its front `PasmTool`.
 
 - *(owner)* **The compiler writes a component through `ComponentWriter`, and by no other way**
   ([ADR-010](ADR/ADR-010-one-writer-of-a-component.md)). It hands over finished parts: each
@@ -74,7 +97,7 @@ AGENTS.md §2, ADR-001's table, the checker's graph, the solution and `.clang-ti
 The core is one function. This shows its shape and is not its final spelling.
 
 ```cpp
-// Compiler/Compiler.h
+// Tools/Compiler/Compiler.h
 namespace Neuron::Compiler
 {
 
@@ -228,7 +251,9 @@ An instance's memory has one size and begins at address 65,536
   taken, or if it is an array, a struct or a union.
 - **Each local has a slot of its own for the whole function.** The slots that expressions need
   are taken and given back as a stack, and are free again when the statement ends. The
-  function's slot count is the most that were in use at once.
+  function's slot count is the most that were in use at once. Every call of the function costs
+  that many steps, so the count is kept as low as this scheme allows and no lower: reusing the
+  slot of a local whose life has ended is an optimization, and deferred.
 - **A function that needs more than 65,536 slots is refused**, in the first version. Components.md
   leaves it to the compiler to reuse slots or keep values in memory instead. A function that
   large has not been met.
@@ -353,6 +378,10 @@ what the compiler makes of it.
 - **An operation's name, in the description, is the function's whole name**: `JournalOpen`, not
   `Open`. A rule that cut the interface's name off the front would be one more thing that had to
   be the same everywhere, and the name is part of the hash ([Open](#open-for-the-owner)).
+- **No two operations of an interface have one name, and no name is a keyword of C.** The
+  verifier refuses the first ([ADR-004](ADR/ADR-004-what-the-verifier-refuses.md)) and leaves the
+  second to the compiler. Both hold by construction here: an operation's name is the name of a C
+  function, which is unique among the external names and can't be a keyword.
 - **A component exports an interface when its sources define every operation of it**, and
   imports one when they call an operation and define none. Defining some and not others is an
   error. An interface that is neither is listed only if another one names it.
@@ -376,6 +405,19 @@ what the compiler makes of it.
   `NcResult` it wrote as one slot. Reordering the slots, the stack's address and the result that
   C returns through memory are all dealt with there, so the C function is an ordinary function
   that the component's own code may also call.
+- **The slot the handle arrives in is zero for now, and the function overwrites it** with the top
+  of the stack. What a component is told about its caller waits for handles as values
+  ([Components.md](Components.md#the-compiler)).
+- **Of the `NcResult` an exported function returns, only the detail reaches the caller**, and
+  only when it is zero or 256 and up. Across a fused link a call that was carried out is *done*,
+  whatever outcome the C function named ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
+  The compiler passes the result on as the function wrote it and adds no rule of its own.
+- **An answer that is not the operation's results stops the instance**, with fault 8, at the
+  instruction that returned it ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)): a `bool`
+  result that is neither 0 nor 1, or a counted array whose count is more than its room. The
+  compiler stores a `bool` as 0 or 1, so only code that writes the bytes through another type, or
+  a count it did not check, reaches it. The runtime makes that check, and the compiler adds none
+  to the function it writes.
 - **The handle for an import is a number the compiler knows**: imports are numbered from 1 in
   the order their interfaces are first declared in the files as given. The source asks for it
   through one marker of the NeuronCore header, drafted here as `NC_IMPORT(Type)`, which the
@@ -467,8 +509,9 @@ This is the draft for that ADR.
   stands where the drafted headers already put its macro, which C23's grammar allows.
 - **An attribute may name a parameter that comes after it**, as `NC_COUNT(_byteCount)` does. The
   compiler keeps the attribute's tokens and reads them when the parameter list is complete.
-- **The compiler defines one macro that no other compiler does**, and the NeuronCore header goes
-  by it to choose between the attributes and nothing.
+- **ncc defines one macro that no other compiler does, `__NCC__`**, and the NeuronCore header goes
+  by it to choose between the attributes and nothing. A name that begins with two underscores is
+  the implementation's to define, which ncc is.
 - **Some instructions have no spelling in C**, and the library needs them. Each is a function
   declared in one header of the library and marked as built in, and a call of it becomes the
   instruction:
@@ -569,15 +612,13 @@ stage. A later stage adds language and adds no phase.
    together. Moving that header into `PCode` would give one definition and no test to keep.
 5. **The attributes, the macro that names this compiler, and the built-in functions**
    ([above](#what-the-compiler-knows-beyond-a-header)). Their spellings are drafts.
-6. **The name of the front.** `PasmTool` is named for its file's ending, and a C file's ending
-   gives no name.
-7. **Components.md says nothing stops the core from being compiled to P-code later.** That was
+6. **Components.md says nothing stops the core from being compiled to P-code later.** That was
    written before NeuronCore's own code moved to C++. The core is C++23 with the standard
    library, and the compiler in this tree compiles C. Either the sentence goes, or the compiler
    is to be written in the C it accepts, which would be a different project.
-8. **The reference compiler.** Still open, and the tests above are the weaker kind until it is
+7. **The reference compiler.** Still open, and the tests above are the weaker kind until it is
    decided.
-9. **One interface, imported and exported by one component.** The runtime allows it. In C the
+8. **One interface, imported and exported by one component.** The runtime allows it. In C the
    operation is one function name, which can't be both defined here and called through a handle.
    Proposed: not offered until something needs it.
 
