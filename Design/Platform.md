@@ -53,7 +53,8 @@ of them, and the other documents point here.
 | Process | One per | Holds | Checks and decides |
 |---|---|---|---|
 | **Launcher** | installation | Nothing once the services run | Starts the services, each confined to its row, and hands each its channels to the others. |
-| **Identity broker** | installation | The device's signing key and working key, the key that unwraps object keys, every socket, the session | Whether a signer was a member at the log position it cites, and where its cut is. A token's chain, holder and expiry. Freshness. The egress check. It signs what this device sends. |
+| **Identity broker** | installation | The device's signing key and working key, the key that unwraps object keys, the session and its keys. No socket. | Whether a signer was a member at the log position it cites, and where its cut is. A token's chain, holder and expiry. Freshness. The egress check. It signs and seals what this device sends. |
+| **Network gate** | installation | Every socket, and one channel, to the identity broker. No key of yours and no key of a session. | Whether a datagram is well-formed as far as that can be told without a key. Whether its sender can be reached at the address it claims. How much it holds for one sender. Nothing about authority. |
 | **Object store** | installation | The byte stores. Ciphertext only, as a storage node holds. | The durability order. That a chunk matches its name and a version its manifest. The order of writes to an object this device decides. |
 | **Runtime** | installation | For each instance: its table of handles, each handle's protocol state, its sensitivity label and its queue of calls. The content key of each object an instance has open, unwrapped for it by the broker. | Verifies a component. Starts and stops instances. Refuses a call the handle does not allow. Works out the intent a call belongs to. Computes a merge object's value from the changes the broker admits. |
 | **Placement scheduler** | installation | The description of your machines, as this device holds it | Ranks the machines that may run a piece of work ([Execution.md](Execution.md#placement)). It decides nothing about what may leave. |
@@ -62,8 +63,10 @@ of them, and the other documents point here.
 The identity broker, the object store, the runtime and the placement scheduler are the
 **services**.
 
-- **The session with other machines runs inside the identity broker's process** *(follows)*,
-  because that is the only process that holds sockets ([Confinement](#confinement)).
+- **The identity broker is two programs** *(owner's decision, 2026-12-19)*: the service in the
+  table, which holds the keys, and the **network gate**, which holds the sockets
+  ([The network gate](#the-network-gate)). The session with other machines is the broker's: it
+  agrees the session's keys and seals what is sent. The gate carries datagrams and can read none.
 - **Each app instance is a process of its own** ([Execution.md](Execution.md#instances)), and it is
   [confined](#confinement).
 - **The runtime is two programs** *(follows)*: the service in the table, and the interpreter that
@@ -135,9 +138,10 @@ by keeping each process to what it was handed.
 - **An app instance's process holds no socket, can open no file and holds no key.** It reaches
   everything through the one IPC channel it was handed when it started, and names each capability
   it was handed by a number (AGENTS.md R19, R26).
-- **Only the identity broker's process holds sockets, and the keys that sign and unwrap.**
-  Everything that leaves the machine therefore passes the broker, which is where the egress check
-  is made ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
+- **Only the network gate's process holds sockets, and only the identity broker's holds the keys
+  that sign and unwrap.** The gate is handed nothing to send except by the broker, so everything
+  that leaves the machine still passes the broker, which is where the egress check is made
+  ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
   ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
 - **The port does the confining**, with what its platform offers: an AppContainer on Windows, and
@@ -153,6 +157,39 @@ by keeping each process to what it was handed.
 
 Apps and agents are still trusted for now ([Identity.md](Identity.md#trust-and-threats)).
 Confinement puts the structure in place; it is not a claim that a hostile app is contained.
+
+### The network gate
+
+**The process that reads what strangers send holds no key** *(owner's decision, 2026-12-19)*.
+Anyone who can reach a machine can send it a datagram, so the code that first reads one is the most
+exposed code in NeuronCore, and it is written here (AGENTS.md R14). In one process with the
+device's keys, a single fault in it would hand over the working key, the use of both hardware keys
+and every socket at once. So the sockets and the keys are in two processes, and this is decided
+before the IPC and the first port are written, because it changes what the launcher hands to whom.
+
+- **The gate holds every socket and no key** *(follows)*: not the device's signing key, not the
+  working key, not the unwrapping key, and not a session's key. It is confined like every other
+  process, and it is handed one channel, to the broker.
+- **Coming in, the gate checks what can be checked without a key** *(follows)*: that a datagram is
+  well-formed as far as its header, that its sender has answered from the address it claims
+  ([Vision.md](Vision.md#open-topics)), and that the pieces of a split message stay inside a stated
+  bound (AGENTS.md R16). It passes on whole messages and nothing else.
+- **The broker authenticates before it parses** *(follows)*. Of what the gate passes on, the broker
+  reads the fixed-size fields a handshake needs, and beyond those only what it has first checked
+  under a session's key. Nothing of varying shape that a stranger wrote is parsed in the process
+  that holds the keys.
+- **Going out, the broker seals and the gate sends** *(follows)*. The gate adds nothing and changes
+  nothing. It has nothing to send that the broker did not give it, which is what keeps the egress
+  check whole.
+- **A gate that has been taken over is a relay, and no more** *(follows)*. It sees which machines
+  talk, when and how much ([Objects.md](Objects.md#what-encryption-doesnt-hide)), and it can drop,
+  delay and repeat what passes through it. It can't read it, forge it or sign anything.
+- **The gate keeps one secret of its own**, for the answers by which a sender shows it is at its
+  address. It is made from the port's randomness when the gate starts and is never stored. It is
+  not a key of yours and proves nothing about you.
+- **The first stage has the gate as a process from the start** *(follows)*. That stage's session
+  has no encryption ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), so
+  there the gate sees what it carries, and the stub says so.
 
 ## Sealed from the platform
 
@@ -232,7 +269,12 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Hardware keys on each platform**: how the device key is made and used, how a security key is
   reached, and what a machine without key hardware does — a container, and many rented machines.
   The algorithms both platforms' key hardware can sign with constrain the choice in
-  [Identity.md](Identity.md#deferred).
+  [Identity.md](Identity.md#deferred). To be shown on real hardware before the defences against
+  theft are relied on: that a device key "can only be used while the device is unlocked"
+  ([Identity.md](Identity.md#principals)). A phone's key hardware gives that. A TPM under Windows
+  does not by itself: a key with no secret of its own can be used by whoever starts the machine,
+  from any system they start it with, unless the disk is encrypted by the platform or the key is
+  tied to a secret from sign-in that the TPM itself guards against guessing.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
 - **Display and input**: whether NeuronCore draws everything itself on a surface, or uses each
@@ -250,8 +292,15 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   all. What a phone can do as a narrow client before its platform has a port is an open topic
   ([Vision.md](Vision.md#open-topics)).
 - **Import and export** between NeuronCore and the platform.
-- **Other programs under your account**, and whether anything can be done about them.
-- **Keys and sockets in one process.** The identity broker holds the keys and also reads datagrams
-  that strangers can send. Splitting the two, so that the process that parses what arrives holds
-  no key and can only pass on what the broker has already sealed, is to be weighed with the IPC
-  design.
+- **Other programs under your account**, and whether anything can be done about them. This is the
+  commonest attack on a desktop, far commoner than a stolen bag: a program that runs as you can read
+  the working key out of the broker's memory and the content keys out of the runtime's, and can ask
+  the hardware keys to sign and unwrap. [Vision.md](Vision.md#scope-of-the-first-design) lists it
+  as never in scope and this document lists it as deferred, and the two are made to agree when it
+  is taken up. What a platform offers is part of the question: on Windows, running the services
+  under an account of their own, and the platform's own ways of closing a process's memory to
+  others.
+- **The network gate in detail**: the messages between the gate and the broker, which are settled
+  with the IPC; how much the gate holds for one sender and for all of them; and whether a
+  session's keys should sit in a third process, so that the process holding the device's keys
+  opens no datagram at all.
