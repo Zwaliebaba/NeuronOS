@@ -1,28 +1,23 @@
 # Components, P-code and the compiler
 
-**Status:** first design, agreed with the owner on 2026-12-19. It follows from decisions taken that
-day: apps are no longer Wasm components but P-code, an instruction set of NeuronOS's own; a compiler
-written here turns C into P-code, for apps only; an app is written in ordinary C and each instance
-has one flat memory; an interface is a C header with attributes, which replaces WIT; a handle has
-protocol states that the runtime enforces; and an app is a set of shared-nothing components whose
-links are declared fused or splittable. The last two ideas come from Microsoft's Singularity. It
-covers the scope set in [Vision.md](Vision.md#scope-of-the-first-design), and builds on
-[Execution.md](Execution.md), [Failure.md](Failure.md), [ActiveObjects.md](ActiveObjects.md) and
-[Platform.md](Platform.md).
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Execution.md](Execution.md),
+[Failure.md](Failure.md), [ActiveObjects.md](ActiveObjects.md) and [Platform.md](Platform.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
 
 ## Why
 
-Apps were Wasm components with WIT interfaces. Wasm's Component Model exists so that programs in
-many languages, from many vendors, can call each other. NeuronOS is a closed world with one language
-and one owner, so that is a cost without a use here. An instruction set and a compiler of its own
-let NeuronOS say things that WIT can't: that a value is a capability, that calls on it come in an
-order, and that a call between two parts of an app may cross the network.
+NeuronOS has an instruction set and a compiler of its own. The usual choice would be WebAssembly
+and its Component Model, which exist so that programs in many languages, from many vendors, can
+call each other. NeuronOS is a closed world with one language and one owner, so that is a cost
+without a use here. Its own instruction set and compiler let it say what a general one can't: that
+a value is a capability, that calls on it come in an order, and that a call between two parts of
+an app may cross the network.
 
-What is given up is an outside reference. Wasm has a published specification and a public test
-suite, and a second compiler to compare against. P-code has only what is written here
+What is given up is an outside reference. WebAssembly has a published specification, a public test
+suite and more than one compiler to compare. P-code has only what is written here
 ([The compiler](#the-compiler)).
 
 ## Words

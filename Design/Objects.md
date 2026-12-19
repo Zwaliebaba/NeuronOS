@@ -1,18 +1,12 @@
 # Objects, sync and consistency
 
-**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after
-walkthroughs 1 and 2 ([Walkthroughs.md](Walkthroughs.md)), after the external architecture
-review, and again when the off-site backup moved from cloud storage to a storage node
-([Walkthroughs.md](Walkthroughs.md), walkthrough 3). Walkthrough 4 changed the backup manifests,
-what a manifest records for each chunk, and what happens when a deciding device is removed. It
-covers the scope set in
-[Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
 [Identity.md](Identity.md) for principals, keys and capabilities.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
-above them. Entries marked *(review)* were adopted from the external architecture review. Both are
-written down so that they can be challenged.
+above them. They are written down so that they can be challenged.
 
 ## What an object is
 
@@ -28,7 +22,7 @@ There are no paths and no files. All state is objects, of two kinds:
   to. Every past version stays
   reachable until history is pruned (deferred).
 
-**Every version has a manifest** *(review)*. It is signed, and it binds together everything needed
+**Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
 encoding version, and the chunks in order, each with its address and the **key epoch** and writer it
 was encrypted under *(follows)*. A version reuses the unchanged chunks of earlier ones, which other
@@ -39,13 +33,13 @@ from one version as if they were another's.
 **Encodings are versioned.** Every manifest, change and chunk states the version of the encoding it
 uses. A device that meets a version it doesn't support says so — *unsupported version* — rather than
 guessing, and canonical encodings are checked to be byte-identical on x86_64 and arm64 before any
-wire compatibility is claimed *(review)*.
+wire compatibility is claimed.
 
 **Names replace paths.** A *petname map* is an object that maps human names to heads: "Thesis draft"
 to a document. A folder is a petname map, and so is anything else that groups objects. Because it
 is an object, it syncs and merges like everything else.
 
-**An app is an object too, but its identity doesn't depend on storage** *(review)*. A component
+**An app is an object too, but its identity doesn't depend on storage.** A component
 is stored and synced like any blob. Its identity, though, is the **hash of the component itself**,
 unencrypted, and that hash is what its publisher signs. How the bytes happen to be encrypted for
 storage on a particular device never changes which app it is.
@@ -65,7 +59,7 @@ storage on a particular device never changes which app it is.
   for the new one.
 - **Chunks are stored encrypted, and named by the hash of their ciphertext.** Any device, including
   one that does not hold the key, can then check that what it stores and sends is intact.
-- **Several devices can write one object at once without ever reusing a nonce** *(review)*. Each
+- **Several devices can write one object at once without ever reusing a nonce.** Each
   writer encrypts under its own subkey, derived from the object's key for that epoch and the
   writer's device identity. Two devices writing the same object concurrently therefore never encrypt
   under the same key and nonce, which is the one mistake that breaks the encryption outright. The
@@ -89,7 +83,7 @@ is untrusted storage, and it needed no new encryption ([Off-site backup](#off-si
 
 ### What encryption doesn't hide
 
-Encryption hides content, not everything about it *(review)*. Whoever stores or carries your
+Encryption hides content, not everything about it. Whoever stores or carries your
 objects can still see:
 
 | Who | Can see |
@@ -102,7 +96,7 @@ Content, names and the structure inside objects stay hidden from all three.
 
 ## Durability
 
-**A write is accepted only once it will survive a crash** *(review)*. A device makes a local write
+**A write is accepted only once it will survive a crash.** A device makes a local write
 durable in a fixed order:
 
 1. The **chunks** it needs.
@@ -129,7 +123,7 @@ The vision's thesis is that the machine is a cache, and devices take one of thre
   phone when the train loses signal. Large blobs arrive in the background on an unmetered
   connection. A finished task falls back to ordinary caching. Tasks are described in
   [Workspace.md](Workspace.md#tasks-not-apps).
-- **"Ready offline" means verified, not hoped** *(review)*. A task is shown as *ready offline* on a
+- **"Ready offline" means verified, not hoped.** A task is shown as *ready offline* on a
   device only once every object and component it needs is stored there and checked against its
   manifest. Until then it shows how far along it is.
 - **Pinning has a budget.** Each device has a storage budget for pinning. A task that doesn't fit is
@@ -149,9 +143,6 @@ runs NeuronOS and speaks its protocol, so no other protocol is needed to reach i
 ([Vision.md](Vision.md#scope-of-the-first-design)). It can be a machine you rent or one somebody
 else runs; it is trusted the same either way.
 
-*Changed 2026-12-06:* this first said "ordinary cloud storage". Cloud storage is only reachable over
-HTTPS, which NeuronOS does not speak.
-
 - **What it holds:** encrypted chunks, named by the hash of their ciphertext; the manifests and
   signed changes; your signed key-event log; your recovery key, still locked for the root security
   keys; and the **backup manifests** described below. No content in it is readable without a root
@@ -164,7 +155,7 @@ HTTPS, which NeuronOS does not speak.
 ### Backup manifests and the checkpoint
 
 Signatures prove that what arrived is authentic, **not that it is the latest**. An old, authentic
-backup and a current one look the same from the inside. Two things close that gap *(review)*:
+backup and a current one look the same from the inside. Two things close that gap:
 
 - **A chain of backup manifests per home device.** Each home device, after pushing what is new,
   adds a signed backup manifest to **its own chain**: a **generation number** that only ever
@@ -238,7 +229,7 @@ hadn't seen, are held for your review** in every mode, rather than merged or dro
 ### The deciding device is fixed
 
 **An object's deciding device changes only when a root key removes it, and the same goes for a
-single writer** *(review)*. Handing the role to another device while the old one is only cut off,
+single writer.** Handing the role to another device while the old one is only cut off,
 not gone, would let both put writes in order, and two callers could each be told they hold the same
 lock or the last unit of the same budget.
 
@@ -252,10 +243,6 @@ If a deciding device is lost:
    them and intents still pending against them stay valid.
 4. Anything the removed device decided above the cut — which a device that was cut off with it may
    still hold — is held for your review, like any other work above a cut.
-
-*Changed 2026-12-06:* this first said that a new object carried on, without saying who created it.
-Two devices apart from each other could each have made one, which is the double ordering a fixed
-deciding device exists to prevent ([Walkthroughs.md](Walkthroughs.md), gap AA).
 
 The removal is what fences the old device off, and the one heir it names is what keeps the order
 single: every device that has the removal agrees who decides now. **This is not failover.** Nothing

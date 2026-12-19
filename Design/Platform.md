@@ -1,23 +1,18 @@
 # The platform
 
-**Status:** first design, agreed with the owner on 2026-12-19. It follows from decisions taken that
-day: NeuronOS is not an operating system of its own but a layer on the one you already have; the
-capability microkernel is dropped; Linux and Windows are the first two platforms; there are three
-separate contracts, one of them between NeuronOS and the platform; every app instance runs in its
-own confined process; an app can reach nothing on the platform; and the layer may call only what
-the platform itself documents and ships. It covers the scope set in
-[Vision.md](Vision.md#scope-of-the-first-design), and the other design documents build on it.
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design), and the other design documents build on it.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
 
 ## Why
 
-NeuronOS was first designed as an operating system of its own, with a microkernel underneath.
-Nothing in its five characteristics needs a new kernel. A kernel does need a boot loader, drivers, a
-network stack and a storage layout before any of the ideas can be shown, and it runs only on
-machines that were set aside for it. So NeuronOS is now a layer that runs on the operating system a
-machine already has. What that gives up is written under [What is trusted](#what-is-trusted).
+NeuronOS is a layer on the operating system a machine already has, not an operating system of its
+own. Nothing in its five characteristics needs a kernel. A kernel would need a boot loader, drivers,
+a network stack and a storage layout before any of the ideas could be shown, and it would run only
+on machines set aside for it. What running on someone else's operating system costs is written
+under [What is trusted](#what-is-trusted).
 
 ## Words
 
@@ -94,13 +89,11 @@ port.
   contract defines.
 - **A port is mechanism, not policy.** It decides nothing about authority, sensitivity or
   placement.
-- **The contract does not have to be something a kernel of ours could implement.** The kernel is
-  dropped, not postponed.
 
 ## Confinement
 
-Capabilities and the egress check were going to be enforced by the kernel. They are now enforced by
-keeping each process to what it was handed.
+NeuronOS has no kernel of its own to enforce capabilities and the egress check. They are enforced
+by keeping each process to what it was handed.
 
 - **An app instance's process holds no socket, can open no file and holds no key.** It reaches
   everything through the IPC channels it was handed when it started, one for each capability

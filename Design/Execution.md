@@ -1,27 +1,20 @@
 # Execution and placement
 
-**Status:** first design, agreed with the owner on 2026-12-06, revised the same day after the
-[walkthroughs](Walkthroughs.md) and after the external architecture review; nodes, storage
-nodes and the closed world were added with walkthrough 3, and walkthrough 4 said what the egress
-check goes by. On 2026-12-19 the kernel was dropped, and instances are kept apart by confined
-processes on the platform ([Platform.md](Platform.md)); and apps became P-code compiled from C,
-with interfaces written as headers ([Components.md](Components.md)). It covers the scope set in
-[Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
-principals, capabilities and trust, and on [Objects.md](Objects.md) for state.
+**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Identity.md](Identity.md) for
+principals, capabilities and trust, on [Objects.md](Objects.md) for state, on
+[Platform.md](Platform.md) for what keeps instances apart, and on [Components.md](Components.md)
+for what an app is made of.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
-above them. Entries marked *(review)* were adopted from the external architecture review. Both are
-written down so that they can be challenged.
+above them. They are written down so that they can be challenged.
 
 ## Components
 
 - **An app is one or more components of P-code**, compiled from C by NeuronOS's own compiler
   ([Components.md](Components.md)). A component is stored and synced like any other object. Its
   identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
-
-  *Changed 2026-12-19:* an app was a Wasm component with WIT interfaces. NeuronOS is a closed world
-  with one language, so what Wasm's Component Model is for was a cost without a use here.
-- **It comes with a manifest** *(review)* naming its publisher, its version, the hash of the
+- **It comes with a manifest** naming its publisher, its version, the hash of the
   component, and the interfaces it asks for. The publisher signs the manifest.
 - **The signature is checked, and the component is verified, before it runs.** Apps are trusted
   for now ([Identity.md](Identity.md#trust-and-threats)), and for now the only accepted publisher is
@@ -40,16 +33,12 @@ written down so that they can be challenged.
 
 An **instance** is a component, the capabilities it was handed, and the machine it runs on.
 
-- **Each instance runs in its own process** *(review)*, so the platform, and not the runtime alone,
-  keeps instances apart. The process is confined: it holds no socket, can open no file and holds no
-  key, and reaches everything through the channels it was handed
+- **Each instance runs in its own process**, so the platform, and not the runtime alone, keeps
+  instances apart. The process is confined: it holds no socket, can open no file and holds no key,
+  and reaches everything through the channels it was handed
   ([Platform.md](Platform.md#confinement)). Several instances inside one process may come later,
   where measurements show it is worth it; that would be a new decision, because the egress check
   rests on this one.
-
-  *Changed 2026-12-19:* this first said the kernel keeps instances apart, in the first prototype
-  only. With the kernel dropped, the confined process is what the capability rule and the egress
-  check stand on, so it is no longer a prototype shortcut.
 - **No state lives only in an instance.** Everything an app needs to keep is written to objects.
 - **An instance holds one component, or several joined by fused links** *(follows)*. An app whose
   components are joined by splittable links runs as several instances, each placed on its own
@@ -70,7 +59,7 @@ An **instance** is a component, the capabilities it was handed, and the machine 
 - **An instance can be started by a call.** An object bound to a component is an *active object*:
   calling it starts an instance on one of its hosts, and the instance stops when idle
   ([ActiveObjects.md](ActiveObjects.md)).
-- **Siblings can't both cause the same outside effect** *(review)*. An effect outside your devices
+- **Siblings can't both cause the same outside effect.** An effect outside your devices
   is dispatched only through the task's effects journal, on one deciding device, under one intent
   ID ([Workspace.md](Workspace.md#the-effects-journal)). A sibling that can't reach that device gets
   *not committed*, not a second booking.
@@ -96,8 +85,9 @@ placement *(follows)*. Nothing else is reachable in the first design
 ([Vision.md](Vision.md#scope-of-the-first-design)).
 
 Untrusted compute sees everything it is given, so [egress](#egress) decides what it may be given at
-all. What it is given is content, never an object's key ([Objects.md](Objects.md#encryption-and-keys)).
-Every untrusted machine declares the **region** it runs in, so residency can be checked *(review)*.
+all. What it is given is content, never an object's key
+([Objects.md](Objects.md#encryption-and-keys)). Every untrusted machine declares the **region** it
+runs in, so residency can be checked.
 
 ## Placement
 
@@ -136,18 +126,17 @@ moment data is sent.
 
 ## Egress
 
-**Every byte that leaves your devices passes an egress check, on the device sending it, at the moment
-it is sent** *(review)*. That covers content sent to untrusted compute, prompts sent to a cloud
-model, data sent to an outside system, and anything derived from your objects — summaries, results,
-logs and diagnostics. The identity broker makes the check, and no other path out exists
-(AGENTS.md R23).
+**Every byte that leaves your devices passes an egress check, on the device sending it, at the
+moment it is sent.** That covers content sent to untrusted compute, prompts sent to a cloud model,
+data sent to an outside system, and anything derived from your objects — summaries, results, logs
+and diagnostics. The identity broker makes the check, and no other path out exists (AGENTS.md R23).
 
 In the first design a cloud model and an outside system are **mocks**: NeuronOS machines labelled as
 untrusted compute or as an outside system, because nothing else is reachable
 ([ActiveObjects.md](ActiveObjects.md#a-closed-world)). The check is the same for a mock as it would
 be for the real thing.
 
-- **Each object belongs to exactly one task, and has that task's sensitivity** *(review)*. Another
+- **Each object belongs to exactly one task, and has that task's sensitivity.** Another
   task may refer to it, but can't change how sensitive it is. That gives every object one
   sensitivity, decided in one place.
 - **Anything derived from your objects is at least as sensitive as the most sensitive thing it was
@@ -197,10 +186,10 @@ whose results are to be checked must run deterministically**:
 - It is given no wall-clock time and no randomness, or only values recorded and replayed with its
   inputs.
 - Every answer it got from a host call is recorded with the result, so the re-run is given exactly
-  the same ones *(review)*.
+  the same ones.
 - P-code itself leaves nothing open: every instruction has one defined result, and there are no
   threads inside an instance ([Components.md](Components.md#p-code)).
-- **A re-run causes no outside effects** *(review)*. It runs with no capability for any, so checking
+- **A re-run causes no outside effects.** It runs with no capability for any, so checking
   a result can never book a second hotel.
 
 Results from untrusted compute are **proposals**: a device of yours checks them against the caller's
