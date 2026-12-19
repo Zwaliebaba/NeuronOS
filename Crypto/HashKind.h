@@ -1,0 +1,41 @@
+// Crypto/HashKind.h
+//
+// The one way to the hash of a thing (AGENTS.md R28, ADR-008). What is hashed is never a thing's bare bytes: it is
+// the thing's kind, from the one list below, followed by its bytes. So the hash of one kind of thing is never the
+// hash of another, whatever its bytes are, and a signature made over one can't be passed off as a signature on
+// another (Design/Objects.md, "What an object is").
+#pragma once
+
+#include "Crypto/Hash256.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace Neuron::Crypto
+{
+
+// A kind goes in front of the bytes as this many bytes, little-endian.
+inline constexpr std::size_t HASH_KIND_BYTES = 4;
+
+/// What a hash names. The numbers are the owner's (2026-12-19), in the order Design/Objects.md lists the kinds, and
+/// none of them ever changes: a kind says what a thing is, and is not the version of its encoding. Zero is never a
+/// kind.
+enum class HashKind : std::uint32_t
+{
+  Blob = 1,
+  Chunk = 2,
+  Change = 3,
+  Manifest = 4,
+  KeyEvent = 5,
+  EpochRecord = 6,
+  Component = 7,
+  Interface = 8
+};
+
+/// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four
+/// bytes followed by `_bytes`. There is no default kind. The kind is what the caller knows the bytes to be, and is
+/// never read from the bytes or from another machine.
+[[nodiscard]] Hash256 HashOf(HashKind _kind, std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Crypto

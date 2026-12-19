@@ -7,6 +7,7 @@
 #include "CoreLibrary/CheckedMath.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "Crypto/ConstantTime.h"
+#include "Crypto/HashKind.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceSection.h"
 #include "PCode/Opcode.h"
@@ -263,7 +264,7 @@ VerifyError Component::VerifyInterfaces() noexcept
     {
       return InterfaceFault(VerifyFault::InterfaceDescriptionBad, index, static_cast<std::uint32_t>(descriptionFault));
     }
-    entry.hash = Crypto::Blake2b256(entries[index].description);
+    entry.hash = Crypto::HashOf(Crypto::HashKind::Interface, entries[index].description);
     for (const PCode::OperationDescription& operation : entry.description.operations)
     {
       entry.operationSlotCounts.push_back(OperationSlotCount(entry.description, operation));

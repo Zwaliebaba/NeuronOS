@@ -4,6 +4,7 @@
 // walk all 122 instructions with one table-driven component each; the rest are the instructions a row of the
 // design's tables can't describe in full.
 #include "pch.h"
+#include "Crypto/HashKind.h"
 #include "PCode/Instruction.h"
 #include "PCode/Opcode.h"
 #include "Runtime/Component.h"
@@ -67,7 +68,7 @@ std::uint64_t Constant(Opcode _opcode, std::uint32_t _a, std::uint32_t _k)
 Bytes WithCode(const std::vector<std::uint64_t>& _code, std::uint32_t _slotCount = SLOT_COUNT, std::uint32_t _returnsValue = 0)
 {
   const Bytes child = Start(1, 1, 0, 0, "Child");
-  const Crypto::Hash256 childHash = Crypto::Blake2b256(child);
+  const Crypto::Hash256 childHash = Crypto::HashOf(Crypto::HashKind::Interface, child);
 
   ComponentBytes parts;
   parts.interfaces.push_back(
@@ -417,7 +418,7 @@ public:
     // An interface that is only named can be called: that is what its handles are for.
     ComponentBytes parts;
     const Bytes target = Join({Start(1, 1, 1, 0, "Target"), Operation("Go", 0, 0), Allowed()});
-    const Crypto::Hash256 targetHash = Crypto::Blake2b256(target);
+    const Crypto::Hash256 targetHash = Crypto::HashOf(Crypto::HashKind::Interface, target);
     parts.interfaces.push_back({1, Join({Start(1, 1, 1, 1, "Source"), Bytes(targetHash.begin(), targetHash.end()), Operation("Get", 0, 1),
                                          Allowed(), OneHandle(1)})});
     parts.interfaces.push_back({3, target});

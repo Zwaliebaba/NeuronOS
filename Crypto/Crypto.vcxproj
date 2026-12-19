@@ -80,11 +80,14 @@
     </ClCompile>
     <ClCompile Include="Blake2b.cpp" />
     <ClCompile Include="ConstantTime.cpp" />
+    <ClCompile Include="HashKind.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Blake2b.h" />
     <ClInclude Include="ConstantTime.h" />
+    <ClInclude Include="Hash256.h" />
+    <ClInclude Include="HashKind.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">

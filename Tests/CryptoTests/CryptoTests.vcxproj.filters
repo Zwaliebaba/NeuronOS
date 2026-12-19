@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Blake2bTests.cpp" />
     <ClCompile Include="ConstantTimeTests.cpp" />
+    <ClCompile Include="HashKindTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

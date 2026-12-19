@@ -8,9 +8,9 @@ and it catches what would otherwise surface as a confusing build failure or, wor
 stale object. Nothing beyond the Python standard library.
 
 Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <message>`; 2 on a usage error.
-`--list-rules` prints the thirteen rules.
+`--list-rules` prints the fourteen rules.
 
-The thirteen rules, in the order they run:
+The fourteen rules, in the order they run:
 
   Shape           Every .vcxproj: x64 only; v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
@@ -38,6 +38,8 @@ The thirteen rules, in the order they run:
                   project of the tree by its path and its ProjectGuid.
   PlatformHeaders Outside a port's platform directory and a test suite, no Windows SDK header (R12); outside those
                   and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers that reach the platform (R13).
+  OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
+                  Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, and matches a header
                   directly inside every project directory.
   Solution        NeuronCore.slnx lists exactly the eleven projects with their ProjectGuids, only the x64 platform
@@ -173,6 +175,14 @@ PLATFORM_STANDARD_HEADERS = {
   "thread", "mutex", "shared_mutex", "condition_variable", "future", "semaphore", "latch", "barrier", "stop_token",
   "threads.h", "chrono", "ctime", "time.h", "random", "locale", "clocale", "locale.h",
 }
+
+# R28: nothing is hashed as bare bytes. The primitive's header is for the project that holds it and for the suite
+# that runs its known answers; everything else reaches a hash through the function that takes the kind. A header of
+# Crypto never includes it either, or it would arrive in every project behind that header's back.
+BARE_HASH_HEADER = "Crypto/Blake2b.h"
+BARE_HASH_PROJECT = "Crypto"
+BARE_HASH_SUITE = "CryptoTests"
+KINDED_HASH_HEADER = "Crypto/HashKind.h"
 
 QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
 ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
@@ -660,6 +670,16 @@ def check_includes_and_edges(projects, findings):
           findings.add("Edges", location,
                        f'includes "{include}" from {owner}; {project.name} may include only from {sorted(allowed)} '
                        "(§2)", line)
+        if include == BARE_HASH_HEADER and not bare_hash_allowed(project, path):
+          findings.add("OneHash", location,
+                       f'includes "{BARE_HASH_HEADER}", the hash of bare bytes; take a hash through '
+                       f'"{KINDED_HASH_HEADER}", which wants its kind (R28)', line)
+
+
+def bare_hash_allowed(project, path):
+  if project.name == BARE_HASH_SUITE:
+    return True
+  return project.name == BARE_HASH_PROJECT and path.suffix == ".cpp"
 
 
 def check_angle_include(project, path, include, location, line, findings):
@@ -748,7 +768,7 @@ def check_solution(projects, findings):
 def list_rules():
   in_rules = False
   for line in __doc__.splitlines():
-    if line.startswith("The thirteen rules"):
+    if line.startswith("The fourteen rules"):
       in_rules = True
       continue
     if in_rules and line.strip():
@@ -757,7 +777,7 @@ def list_rules():
 
 def main():
   parser = argparse.ArgumentParser(description="Check the build shape, the project registries and the naming rules.")
-  parser.add_argument("--list-rules", action="store_true", help="print the thirteen rules and exit")
+  parser.add_argument("--list-rules", action="store_true", help="print the fourteen rules and exit")
   arguments = parser.parse_args()
   if arguments.list_rules:
     list_rules()

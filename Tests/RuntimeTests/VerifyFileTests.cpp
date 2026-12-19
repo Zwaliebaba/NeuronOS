@@ -4,7 +4,7 @@
 // rule a component, written out as bytes, that breaks it and nothing else, and beside it the nearest one that keeps
 // it. The rules about instructions are in VerifyCodeTests.cpp.
 #include "pch.h"
-#include "Crypto/Blake2b.h"
+#include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceDescription.h"
@@ -51,7 +51,7 @@ ComponentBytes Smallest()
 
 Bytes HashOf(const Bytes& _description)
 {
-  const Crypto::Hash256 hash = Crypto::Blake2b256(_description);
+  const Crypto::Hash256 hash = Crypto::HashOf(Crypto::HashKind::Interface, _description);
   return Bytes(hash.begin(), hash.end());
 }
 

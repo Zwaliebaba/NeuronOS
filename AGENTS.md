@@ -168,7 +168,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 | Rule | Enforced by |
 |---|---|
 | The naming table's casing and prefixes, R1, R3, R5's template parameters, R8 | [`.clang-tidy`](.clang-tidy), gated in CI over the whole tree |
-| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry | `Build/CheckProjectFiles.py`, gated in CI |
+| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry, R28's one way to a hash | `Build/CheckProjectFiles.py`, gated in CI |
 | R4, R5's `enum class`, R6, R9, R10, and all of [C for apps](#c-for-apps) | Review. Check your own diff against the table before handing it back. |
 
 **Both checkers gate in CI** (§6). A rule nobody can run is a rule that rots, so a rule that moves into either checker's row gets its check in the same change, and `python Build\CheckProjectFiles.py --list-rules` says what the second one covers.

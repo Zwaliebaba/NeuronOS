@@ -4,7 +4,7 @@
 // and a call of one of its operations (Design/Components.md, "The text form", "The interface's encoding").
 #include "pch.h"
 #include "Assembler/Assembler.h"
-#include "Crypto/Blake2b.h"
+#include "Crypto/HashKind.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceDescription.h"
 #include "PCode/InterfaceEncoding.h"
@@ -28,7 +28,7 @@ namespace
 
 bool IsHashOf(std::span<const std::uint8_t> _hash, std::span<const std::uint8_t> _description)
 {
-  const Crypto::Hash256 expected = Crypto::Blake2b256(_description);
+  const Crypto::Hash256 expected = Crypto::HashOf(Crypto::HashKind::Interface, _description);
   return std::ranges::equal(_hash, expected);
 }
 

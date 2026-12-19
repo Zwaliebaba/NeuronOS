@@ -9,7 +9,7 @@
 #include "Assembler/Lexer.h"
 #include "CoreLibrary/ByteWriter.h"
 #include "CoreLibrary/LittleEndian.h"
-#include "Crypto/Blake2b.h"
+#include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceEncoding.h"
@@ -1425,7 +1425,7 @@ bool TextAssembler::EncodeDescription(std::uint32_t _interfaceIndex, std::span<c
     return FailAt(AssembleFault::TooLarge, entry.line);
   }
   m_descriptions[_interfaceIndex] = writer.TakeBytes();
-  m_hashes[_interfaceIndex] = Crypto::Blake2b256(m_descriptions[_interfaceIndex]);
+  m_hashes[_interfaceIndex] = Crypto::HashOf(Crypto::HashKind::Interface, m_descriptions[_interfaceIndex]);
   return true;
 }
 

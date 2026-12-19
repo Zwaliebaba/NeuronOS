@@ -8,7 +8,7 @@
 // run from that copy as it is: there is no decoded form of an instruction.
 #pragma once
 
-#include "Crypto/Blake2b.h"
+#include "Crypto/Hash256.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/InterfaceDescription.h"
 #include "PCode/InterfaceEncoding.h"
@@ -26,7 +26,7 @@ namespace Neuron::Runtime
 struct ComponentInterface
 {
   PCode::InterfaceRole role = PCode::InterfaceRole::Imported;
-  Crypto::Hash256 hash{};                         // of the description's bytes: the interface's name
+  Crypto::Hash256 hash{};                         // of its kind and its description: the interface's name
   PCode::InterfaceDescription description;        // views of the component's own copy of its file
   std::vector<std::uint32_t> namedInterfaces;     // for each interface this one names, in its order: its place in the list
   std::vector<std::uint32_t> operationSlotCounts; // for each operation: the slots a call passes, less the time to wait

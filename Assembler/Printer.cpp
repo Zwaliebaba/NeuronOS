@@ -3,7 +3,7 @@
 #include "Assembler/Printer.h"
 #include "Assembler/Assembler.h"
 #include "CoreLibrary/LittleEndian.h"
-#include "Crypto/Blake2b.h"
+#include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceDescription.h"
@@ -219,7 +219,7 @@ PrintFault ComponentPrinter::ReadInterfaces() noexcept
     {
       return PrintFault::InterfaceDescriptionBad;
     }
-    hashes.push_back(Crypto::Blake2b256(m_entries[index].description));
+    hashes.push_back(Crypto::HashOf(Crypto::HashKind::Interface, m_entries[index].description));
     if (m_entries[index].role == PCode::InterfaceRole::Exported)
     {
       exportCount += m_descriptions[index].operations.size();

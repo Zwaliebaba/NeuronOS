@@ -1,6 +1,6 @@
 // Tests/CryptoTests/Blake2bTests.cpp
 //
-// Known answers for BLAKE2b (AGENTS.md R15, ADR-002). The first is RFC 7693's own, from its appendix A. The RFC
+// Known answers for BLAKE2b (AGENTS.md R15, ADR-003). The first is RFC 7693's own, from its appendix A. The RFC
 // publishes no other answer for a message without a key, so the rest were produced by CPython's hashlib, which is
 // the BLAKE2 authors' implementation and shares nothing with the one under test. They cover the sizes where the
 // block handling changes: empty, one byte, and one byte either side of one, two and eight blocks.
@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -152,12 +153,50 @@ public:
     Assert::IsFalse(Crypto::Blake2b256(message) == shorter);
   }
 
+  TEST_METHOD(AMessageInTwoPartsHashesAsOneWhereverItIsDivided)
+  {
+    // The sizes where the handling of blocks changes, divided at every place there is: so the first part ends
+    // inside a block, on the edge of one, and several blocks in, and either part is empty.
+    for (const std::size_t byteCount : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{127}, std::size_t{128},
+                                        std::size_t{129}, std::size_t{255}, std::size_t{256}, std::size_t{257}, std::size_t{400}})
+    {
+      const std::vector<std::uint8_t> message = Sequence(byteCount);
+      const std::span<const std::uint8_t> whole(message);
+      for (const std::size_t hashBytes : {std::size_t{1}, std::size_t{32}, std::size_t{64}})
+      {
+        const std::vector<std::uint8_t> expected = HashOf(whole, hashBytes);
+        for (std::size_t firstBytes = 0; firstBytes <= byteCount; ++firstBytes)
+        {
+          std::vector<std::uint8_t> hash(hashBytes);
+          Assert::IsTrue(Crypto::Blake2b(whole.first(firstBytes), whole.subspan(firstBytes), hash));
+          Assert::IsTrue(hash == expected);
+        }
+      }
+    }
+  }
+
+  TEST_METHOD(TwoPartsThatDoNotLieTogetherHashAsOne)
+  {
+    // Each part in storage of its own, with nothing shared and nothing in between.
+    const std::vector<std::uint8_t> message = Sequence(300);
+    const std::vector<std::uint8_t> first(message.begin(), message.begin() + 4);
+    const std::vector<std::uint8_t> second(message.begin() + 4, message.end());
+    Crypto::Hash256 hash{};
+    Assert::IsTrue(Crypto::Blake2b(first, second, hash));
+    Assert::IsTrue(hash == Crypto::Blake2b256(message));
+    // The order of the parts is the order of the message.
+    Assert::IsTrue(Crypto::Blake2b(second, first, hash));
+    Assert::IsFalse(hash == Crypto::Blake2b256(message));
+  }
+
   TEST_METHOD(RefusesAResultSizeItDoesNotHave)
   {
     std::array<std::uint8_t, 65> tooLarge{};
     tooLarge.fill(0xEE);
     Assert::IsFalse(Crypto::Blake2b(ABC, tooLarge));
     Assert::IsFalse(Crypto::Blake2b(ABC, std::span<std::uint8_t>{}));
+    Assert::IsFalse(Crypto::Blake2b(ABC, ABC, tooLarge));
+    Assert::IsFalse(Crypto::Blake2b(ABC, ABC, std::span<std::uint8_t>{}));
     for (const std::uint8_t byte : tooLarge)
     {
       Assert::IsTrue(byte == 0xEE);
