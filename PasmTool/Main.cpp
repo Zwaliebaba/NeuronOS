@@ -13,9 +13,8 @@
 #include "Assembler/Printer.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
-#include <fstream>
-#include <ios>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,43 +27,56 @@ constexpr int EXIT_DONE = 0;
 constexpr int EXIT_NOT_RUN = 1;
 constexpr int EXIT_REFUSED = 2;
 
-// Files are read and written through std::filebuf and messages through <cstdio>, and not through the stream
-// classes: a stream can be told to report a failure by throwing, and nothing here throws (ADR-002).
+// Files are read and written through <cstdio>, and not through the stream classes or std::filebuf: a stream can be
+// told to report a failure by throwing and a filebuf asks the locale for a facet, which throws when there is none,
+// and nothing here throws (ADR-002).
 
-// A file's bytes as they are, in one direction. MSVC's open modes are plain ints, so they are joined as unsigned.
-[[nodiscard]] std::ios::openmode BinaryMode(std::ios::openmode _direction) noexcept
-{
-  return static_cast<std::ios::openmode>(static_cast<unsigned>(_direction) | static_cast<unsigned>(std::ios::binary));
-}
+constexpr std::size_t READ_CHUNK_BYTES = 65536;
 
 void Say(std::string_view _what, const char* _path)
 {
   std::fprintf(stderr, "PasmTool: %.*s %s\n", static_cast<int>(_what.size()), _what.data(), _path);
 }
 
+// Opens a file for its bytes as they are. Null when it can't be opened.
+[[nodiscard]] std::FILE* OpenFile(const char* _path, const char* _mode) noexcept
+{
+  std::FILE* file = nullptr;
+  return fopen_s(&file, _path, _mode) == 0 ? file : nullptr;
+}
+
 // Reads a whole file, and no more of it than `_maxBytes`. False when it can't be opened or read, or is larger.
 [[nodiscard]] bool ReadFile(const char* _path, std::size_t _maxBytes, std::string& _outBytes)
 {
-  std::filebuf file;
-  if (file.open(_path, BinaryMode(std::ios::in)) == nullptr)
+  std::FILE* file = OpenFile(_path, "rb");
+  if (file == nullptr)
   {
     Say("can't open", _path);
     return false;
   }
-  // The size first, so that nothing is allocated for a file larger than the assembler takes (AGENTS.md R16).
-  const std::streamoff sizeBytes = file.pubseekoff(0, std::ios::end, std::ios::in);
-  if (sizeBytes < 0 || std::streamoff(file.pubseekpos(0, std::ios::in)) != 0)
+  // A chunk at a time, so that what is allocated follows what was read and never a size the file claims, and so
+  // that reading stops one chunk past what the assembler takes (AGENTS.md R16).
+  std::string bytes;
+  bool isWhole = false;
+  while (bytes.size() <= _maxBytes)
   {
-    Say("can't read", _path);
-    return false;
+    const std::size_t sizeBefore = bytes.size();
+    bytes.resize(sizeBefore + READ_CHUNK_BYTES);
+    const std::size_t readBytes = std::fread(bytes.data() + sizeBefore, 1, READ_CHUNK_BYTES, file);
+    bytes.resize(sizeBefore + readBytes);
+    if (readBytes < READ_CHUNK_BYTES)
+    {
+      isWhole = std::ferror(file) == 0;
+      break;
+    }
   }
-  if (static_cast<std::uintmax_t>(sizeBytes) > _maxBytes)
+  (void)std::fclose(file);
+  if (bytes.size() > _maxBytes)
   {
     Say("is larger than the assembler takes:", _path);
     return false;
   }
-  std::string bytes(static_cast<std::size_t>(sizeBytes), '\0');
-  if (file.sgetn(bytes.data(), sizeBytes) != sizeBytes)
+  if (!isWhole)
   {
     Say("can't read", _path);
     return false;
@@ -75,12 +87,15 @@ void Say(std::string_view _what, const char* _path)
 
 [[nodiscard]] bool WriteFile(const char* _path, std::string_view _bytes)
 {
-  std::filebuf file;
-  const std::streamsize sizeBytes = static_cast<std::streamsize>(_bytes.size());
-  // Each step is tried even after one failed, so that the file is closed whatever happened.
-  const bool isOpen = file.open(_path, BinaryMode(std::ios::out)) != nullptr;
-  const bool isWritten = isOpen && file.sputn(_bytes.data(), sizeBytes) == sizeBytes;
-  const bool isClosed = isOpen && file.close() != nullptr;
+  std::FILE* file = OpenFile(_path, "wb");
+  if (file == nullptr)
+  {
+    Say("can't write", _path);
+    return false;
+  }
+  // The file is closed whatever the write did, and a close that fails is a write that failed.
+  const bool isWritten = std::fwrite(_bytes.data(), 1, _bytes.size(), file) == _bytes.size();
+  const bool isClosed = std::fclose(file) == 0;
   if (!isWritten || !isClosed)
   {
     Say("can't write", _path);
