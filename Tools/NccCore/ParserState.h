@@ -33,6 +33,11 @@ inline constexpr std::uint64_t OBJECT_SIZE_MAX_BYTES = std::uint64_t{1} << 48u;
 /// `_value` as the integer type `_type` holds it: its low bits, sign-extended or zero-extended to 64 bits.
 [[nodiscard]] std::uint64_t NormalizeInteger(const TypeTable& _types, std::uint64_t _value, TypeId _type) noexcept;
 
+/// The value `_bits` of the arithmetic type `_from` converted to the arithmetic type `_to`, as the instructions the
+/// generator emits for it would convert it (Design/Components.md, "The P-code machine"): rounded to nearest, a
+/// floating number saturating into an integer, and a result that is not a number given its one bit pattern.
+[[nodiscard]] std::uint64_t ConvertConstant(const TypeTable& _types, std::uint64_t _bits, TypeId _from, TypeId _to) noexcept;
+
 enum class StorageClass : std::uint8_t
 {
   None,
@@ -159,6 +164,8 @@ struct SpecifierWords
   int signedCount = 0;
   int unsignedCount = 0;
   int boolCount = 0;
+  int floatCount = 0;
+  int doubleCount = 0;
   bool hasOther = false; // a struct, an enum or a typedef name
   bool sawAuto = false;
   Place autoPlace;
@@ -443,6 +450,7 @@ private:
   [[nodiscard]] Result<void> CheckModifiable(ExprId _lvalue, const Place& _place) const noexcept;
   [[nodiscard]] Result<void> CheckPointeeComplete(TypeId _pointer, const Place& _place) const noexcept;
   [[nodiscard]] ExprId MakeInteger(std::uint64_t _value, TypeId _type, const Place& _place);
+  [[nodiscard]] ExprId MakeFloating(std::uint64_t _bits, TypeId _type, const Place& _place);
   [[nodiscard]] ExprId MakeUnary(ExprKind _kind, TypeId _type, ExprId _first, const Place& _place);
   [[nodiscard]] ExprId ConvertTo(ExprId _value, TypeId _type);
   [[nodiscard]] bool IsNullPointerConstant(ExprId _value) const noexcept;

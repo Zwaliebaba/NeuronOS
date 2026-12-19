@@ -171,8 +171,9 @@ public:
   [[nodiscard]] std::uint64_t SizeOf(TypeId _type) const noexcept;
   [[nodiscard]] std::uint32_t AlignOf(TypeId _type) const noexcept;
 
-  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept; // bool, the char types, the integers, enums
-  [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;  // an integer type that is signed; an enum by its underlying
+  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums
+  [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;   // an integer type that is signed; an enum by its underlying
+  [[nodiscard]] bool IsFloating(TypeId _type) const noexcept; // float, double, long double
   [[nodiscard]] bool IsArithmetic(TypeId _type) const noexcept;
   [[nodiscard]] bool IsScalar(TypeId _type) const noexcept; // arithmetic, a pointer, or nullptr_t
   [[nodiscard]] bool IsPointer(TypeId _type) const noexcept;

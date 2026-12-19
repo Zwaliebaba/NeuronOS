@@ -362,6 +362,18 @@ private:
     }
   }
 
+  /// Whether a value of `_type` is a floating number in its slot; and whether it is binary32.
+  bool IsFloatingValue(TypeId _type) const noexcept
+  {
+    const TypeKind kind = BasicKind(_type);
+    return kind == TypeKind::Float || kind == TypeKind::Double || kind == TypeKind::LongDouble;
+  }
+
+  bool IsSingle(TypeId _type) const noexcept
+  {
+    return BasicKind(_type) == TypeKind::Float;
+  }
+
   std::uint64_t PointeeBytes(TypeId _pointer) const noexcept
   {
     return m_types.SizeOf(m_types.Get(m_types.Unqualified(_pointer)).target);
@@ -581,7 +593,18 @@ private:
       }
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
+      if (IsFloatingValue(_from))
+      {
+        // Zero is zero whatever its sign, and what is not a number is not zero: `fne` against the zero bits.
+        EmitF(IsSingle(_from) ? Opcode::FNe32 : Opcode::FNe64, _target, _source, zero);
+        return;
+      }
       EmitF(Is64(_from) ? Opcode::Ne64 : Opcode::Ne32, _target, _source, zero);
+      return;
+    }
+    if (IsFloatingValue(_to) || IsFloatingValue(_from))
+    {
+      ConvertFloating(_target, _source, _from, _to);
       return;
     }
     if (Is64(_to))
@@ -626,10 +649,74 @@ private:
     }
   }
 
+  /// A conversion to or from a floating type (Design/Compiler.md, "Instructions"). An integer narrower than int is
+  /// converted through int, which its slot already holds it as; a floating number becomes one narrower than int through
+  /// a signed 32-bit integer, which is then narrowed as an integer would be.
+  void ConvertFloating(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
+  {
+    const TypeKind from = BasicKind(_from);
+    const TypeKind to = BasicKind(_to);
+    if (IsFloatingValue(_from) && IsFloatingValue(_to))
+    {
+      if (IsSingle(_from) == IsSingle(_to))
+      {
+        if (_target != _source)
+        {
+          EmitF(Opcode::Mov, _target, _source, 0);
+        }
+        return;
+      }
+      EmitF(IsSingle(_from) ? Opcode::F32To64 : Opcode::F64To32, _target, _source, 0);
+      return;
+    }
+    if (IsFloatingValue(_to))
+    {
+      const bool single = IsSingle(_to);
+      Opcode opcode = single ? Opcode::I32SToF32 : Opcode::I32SToF64;
+      if (Is64(_from))
+      {
+        opcode = IsSigned(_from) ? (single ? Opcode::I64SToF32 : Opcode::I64SToF64) : (single ? Opcode::I64UToF32 : Opcode::I64UToF64);
+      }
+      else if (from == TypeKind::UnsignedInt)
+      {
+        opcode = single ? Opcode::I32UToF32 : Opcode::I32UToF64;
+      }
+      EmitF(opcode, _target, _source, 0);
+      return;
+    }
+    const bool single = IsSingle(_from);
+    switch (to)
+    {
+    case TypeKind::Long:
+    case TypeKind::LongLong:
+      EmitF(single ? Opcode::F32ToI64S : Opcode::F64ToI64S, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedLong:
+    case TypeKind::UnsignedLongLong:
+      EmitF(single ? Opcode::F32ToI64U : Opcode::F64ToI64U, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedInt:
+      EmitF(single ? Opcode::F32ToI32U : Opcode::F64ToI32U, _target, _source, 0);
+      return;
+    default:
+      break;
+    }
+    EmitF(single ? Opcode::F32ToI32S : Opcode::F64ToI32S, _target, _source, 0);
+    if (to != TypeKind::Int)
+    {
+      Convert(_target, _target, m_types.Basic(TypeKind::Int), _to); // a char or a short is narrowed again
+    }
+  }
+
   // ---- Operators ----
 
   void Arithmetic(Operator _op, std::uint16_t _target, std::uint16_t _left, std::uint16_t _right, TypeId _type) noexcept
   {
+    if (IsFloatingValue(_type))
+    {
+      FloatingArithmetic(_op, _target, _left, _right, IsSingle(_type));
+      return;
+    }
     const bool is64 = Is64(_type);
     const bool isSigned = IsSigned(_type);
     const auto pick = [&](Opcode _op32, Opcode _op64) noexcept { return is64 ? _op64 : _op32; };
@@ -690,6 +777,54 @@ private:
       break;
     case Operator::None:
       break;
+    }
+    EmitF(opcode, _target, left, right);
+  }
+
+  void FloatingArithmetic(Operator _op, std::uint16_t _target, std::uint16_t _left, std::uint16_t _right, bool _single) noexcept
+  {
+    const auto pick = [&](Opcode _op32, Opcode _op64) noexcept { return _single ? _op32 : _op64; };
+    std::uint16_t left = _left;
+    std::uint16_t right = _right;
+    Opcode opcode = Opcode::FAdd64;
+    switch (_op)
+    {
+    case Operator::Add:
+      opcode = pick(Opcode::FAdd32, Opcode::FAdd64);
+      break;
+    case Operator::Subtract:
+      opcode = pick(Opcode::FSub32, Opcode::FSub64);
+      break;
+    case Operator::Multiply:
+      opcode = pick(Opcode::FMul32, Opcode::FMul64);
+      break;
+    case Operator::Divide:
+      opcode = pick(Opcode::FDiv32, Opcode::FDiv64);
+      break;
+    case Operator::Equal:
+      opcode = pick(Opcode::FEq32, Opcode::FEq64);
+      break;
+    case Operator::NotEqual:
+      opcode = pick(Opcode::FNe32, Opcode::FNe64);
+      break;
+    case Operator::Less:
+      opcode = pick(Opcode::FLt32, Opcode::FLt64);
+      break;
+    case Operator::LessEqual:
+      opcode = pick(Opcode::FLe32, Opcode::FLe64);
+      break;
+    case Operator::Greater:
+      opcode = pick(Opcode::FLt32, Opcode::FLt64);
+      std::swap(left, right);
+      break;
+    case Operator::GreaterEqual:
+      opcode = pick(Opcode::FLe32, Opcode::FLe64);
+      std::swap(left, right);
+      break;
+    default:
+      // The parser gives a floating type to no other operator.
+      Fault(CompileFault::NotSupportedYet, m_place);
+      return;
     }
     EmitF(opcode, _target, left, right);
   }
@@ -776,6 +911,23 @@ private:
     const std::uint16_t temporary = AllocateSlot();
     Value(_expr, temporary, _depth + 1);
     return temporary;
+  }
+
+  /// A scalar as `jz` and `jnz` test it, which is whether its slot is zero. A floating number is compared with zero
+  /// first, so that minus zero is false and what is not a number is true.
+  std::uint16_t Condition(ExprId _expr, std::uint32_t _depth) noexcept
+  {
+    const TypeId type = ExprOf(_expr).type;
+    const std::uint16_t value = Operand(_expr, _depth);
+    if (!IsFloatingValue(type))
+    {
+      return value;
+    }
+    const std::uint16_t zero = AllocateSlot();
+    const std::uint16_t test = AllocateSlot();
+    EmitK(Opcode::Const32, zero, 0);
+    EmitF(IsSingle(type) ? Opcode::FNe32 : Opcode::FNe64, test, value, zero);
+    return test;
   }
 
   /// Where an lvalue, or a value of struct type, is.
@@ -919,6 +1071,7 @@ private:
     switch (_expr.kind)
     {
     case ExprKind::Integer:
+    case ExprKind::Floating:
       EmitConstant(_target, _expr.value, Is64(_expr.type));
       return;
     case ExprKind::Load:
@@ -979,6 +1132,15 @@ private:
     case ExprKind::Negate:
     {
       const std::uint16_t value = Operand(_expr.first, _depth);
+      if (IsFloatingValue(_expr.type))
+      {
+        // The sign bit flipped, and nothing else (Design/Compiler.md, "Instructions").
+        const std::uint16_t sign = AllocateSlot();
+        const bool single = IsSingle(_expr.type);
+        EmitConstant(sign, single ? 0x80000000ull : 0x8000000000000000ull, !single);
+        EmitF(single ? Opcode::Xor32 : Opcode::Xor64, _target, value, sign);
+        return;
+      }
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
       EmitF(Is64(_expr.type) ? Opcode::Sub64 : Opcode::Sub32, _target, zero, value);
@@ -1002,10 +1164,16 @@ private:
     }
     case ExprKind::LogicalNot:
     {
+      const TypeId operandType = ExprOf(_expr.first).type;
       const std::uint16_t value = Operand(_expr.first, _depth);
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
-      EmitF(Is64(ExprOf(_expr.first).type) ? Opcode::Eq64 : Opcode::Eq32, _target, value, zero);
+      if (IsFloatingValue(operandType))
+      {
+        EmitF(IsSingle(operandType) ? Opcode::FEq32 : Opcode::FEq64, _target, value, zero);
+        return;
+      }
+      EmitF(Is64(operandType) ? Opcode::Eq64 : Opcode::Eq32, _target, value, zero);
       return;
     }
     case ExprKind::Binary:
@@ -1175,6 +1343,14 @@ private:
         EmitF(Opcode::Xor32, value, value, one);
       }
     }
+    else if (IsFloatingValue(type))
+    {
+      // One added or taken away as a floating number of the type: 1.0f is 0x3F800000, 1.0 is 0x3FF0000000000000.
+      const bool single = IsSingle(type);
+      const std::uint16_t one = AllocateSlot();
+      EmitConstant(one, single ? 0x3F800000ull : 0x3FF0000000000000ull, !single);
+      FloatingArithmetic(isIncrement ? Operator::Add : Operator::Subtract, value, value, one, single);
+    }
     else
     {
       EmitK(Is64(type) ? Opcode::AddI64 : Opcode::AddI32, value, isIncrement ? 1u : 0xFFFFFFFFu);
@@ -1201,7 +1377,7 @@ private:
   {
     const std::uint32_t otherwise = NewLabel();
     const std::uint32_t done = NewLabel();
-    const std::uint16_t condition = Operand(_expr.first, _depth);
+    const std::uint16_t condition = Condition(_expr.first, _depth);
     Jump(Opcode::Jz, condition, otherwise);
     const bool hasValue = _target != NO_SLOT && !m_types.IsVoid(_expr.type);
     const std::uint32_t result = hasValue ? AllocateSlot() : NO_SLOT;
@@ -1226,9 +1402,9 @@ private:
     const std::uint32_t done = NewLabel();
     const Opcode test = isAnd ? Opcode::Jz : Opcode::Jnz;
     const std::uint32_t mark = m_nextSlot;
-    Jump(test, Operand(_expr.first, _depth), decided);
+    Jump(test, Condition(_expr.first, _depth), decided);
     m_nextSlot = mark;
-    Jump(test, Operand(_expr.second, _depth), decided);
+    Jump(test, Condition(_expr.second, _depth), decided);
     m_nextSlot = mark;
     const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
     EmitK(Opcode::Const32, result, isAnd ? 1u : 0u);
@@ -1473,6 +1649,20 @@ private:
       }
       return;
     }
+    if (_name == "sqrt" || _name == "sqrtf")
+    {
+      // `fsqrt64` and `fsqrt32`, for a declaration of the type math.h gives each: one argument and a result of the type.
+      const TypeKind kind = _name == "sqrt" ? TypeKind::Double : TypeKind::Float;
+      if (_expr.argumentCount != 1 || BasicKind(_expr.type) != kind || BasicKind(ExprOf(argument(0)).type) != kind)
+      {
+        Fault(CompileFault::BadBuiltIn, _expr.place);
+        return;
+      }
+      const std::uint16_t value = Operand(argument(0), _depth);
+      const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+      EmitF(kind == TypeKind::Double ? Opcode::FSqrt64 : Opcode::FSqrt32, result, value, 0);
+      return;
+    }
     // The block routines: their three arguments side by side.
     const std::uint16_t run = AllocateSlots(3);
     for (std::uint32_t index = 0; index < 3; ++index)
@@ -1532,7 +1722,7 @@ private:
     case StmtKind::If:
     {
       const std::uint32_t otherwise = NewLabel();
-      Jump(Opcode::Jz, Operand(stmt.expr, _depth), otherwise);
+      Jump(Opcode::Jz, Condition(stmt.expr, _depth), otherwise);
       m_nextSlot = mark;
       Statement(stmt.body, _depth + 1);
       if (stmt.otherwise == NO_NODE)
@@ -1552,7 +1742,7 @@ private:
       const Targets targets{NewLabel(), NewLabel()};
       m_targets[_stmt] = targets;
       Bind(targets.continueLabel);
-      Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+      Jump(Opcode::Jz, Condition(stmt.expr, _depth), targets.breakLabel);
       m_nextSlot = mark;
       Statement(stmt.body, _depth + 1);
       Jump(Opcode::Jmp, 0, targets.continueLabel);
@@ -1567,7 +1757,7 @@ private:
       Bind(top);
       Statement(stmt.body, _depth + 1);
       Bind(targets.continueLabel);
-      Jump(Opcode::Jnz, Operand(stmt.expr, _depth), top);
+      Jump(Opcode::Jnz, Condition(stmt.expr, _depth), top);
       Bind(targets.breakLabel);
       break;
     }
@@ -1581,7 +1771,7 @@ private:
       Bind(top);
       if (stmt.expr != NO_NODE)
       {
-        Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+        Jump(Opcode::Jz, Condition(stmt.expr, _depth), targets.breakLabel);
         m_nextSlot = loopMark;
       }
       Statement(stmt.body, _depth + 1);

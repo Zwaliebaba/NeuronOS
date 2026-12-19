@@ -458,10 +458,15 @@ bool TypeTable::IsSigned(TypeId _type) const noexcept
   }
 }
 
-bool TypeTable::IsArithmetic(TypeId _type) const noexcept
+bool TypeTable::IsFloating(TypeId _type) const noexcept
 {
   const TypeKind kind = m_types[_type].kind;
-  return IsInteger(_type) || kind == TypeKind::Float || kind == TypeKind::Double || kind == TypeKind::LongDouble;
+  return kind == TypeKind::Float || kind == TypeKind::Double || kind == TypeKind::LongDouble;
+}
+
+bool TypeTable::IsArithmetic(TypeId _type) const noexcept
+{
+  return IsInteger(_type) || IsFloating(_type);
 }
 
 bool TypeTable::IsScalar(TypeId _type) const noexcept

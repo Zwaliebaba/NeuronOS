@@ -68,8 +68,12 @@ std::uint8_t ScalarKind(const TypeTable& _types, TypeId _type) noexcept
   case TypeKind::UnsignedLong:
   case TypeKind::UnsignedLongLong:
     return static_cast<std::uint8_t>(ValueKind::U64);
+  case TypeKind::Float:
+    return static_cast<std::uint8_t>(ValueKind::F32);
+  case TypeKind::Double:
+    return static_cast<std::uint8_t>(ValueKind::F64);
   default:
-    return 0;
+    return 0; // long double too: an interface names a float or a double (Design/Components.md, "Writing an interface")
   }
 }
 

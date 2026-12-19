@@ -6,9 +6,60 @@
 #include "Tools/NccCore/ParserState.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 
 namespace Neuron::NccCore
 {
+
+namespace
+{
+
+/// Whether the value `_bits` of the arithmetic type `_from` is exactly a value of the arithmetic type `_to`, as C23
+/// 6.7.1 asks of a constexpr object's initializer. A floating number that is not a number is one of every floating type.
+bool ConvertsExactly(const TypeTable& _types, std::uint64_t _bits, TypeId _from, TypeId _to) noexcept
+{
+  const bool fromIsFloating = _types.IsFloating(_types.Unqualified(_from));
+  const bool toIsFloating = _types.IsFloating(_types.Unqualified(_to));
+  const bool fromIsSingle = _types.KindOf(_types.Unqualified(_from)) == TypeKind::Float;
+  const bool toIsSingle = _types.KindOf(_types.Unqualified(_to)) == TypeKind::Float;
+  const auto valueOf = [](std::uint64_t _value, bool _isSingle) noexcept
+  { return _isSingle ? static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(_value))) : std::bit_cast<double>(_value); };
+  if (fromIsFloating && toIsFloating)
+  {
+    const double source = valueOf(_bits, fromIsSingle);
+    const double converted = valueOf(ConvertConstant(_types, _bits, _from, _to), toIsSingle);
+    return source == converted || (std::isnan(source) && std::isnan(converted));
+  }
+  if (fromIsFloating)
+  {
+    // To an integer: a whole number inside the type's range. Every bound below is a power of two, which a double holds.
+    const double source = valueOf(_bits, fromIsSingle);
+    if (!std::isfinite(source) || std::trunc(source) != source)
+    {
+      return false;
+    }
+    if (_types.KindOf(_types.Unqualified(_to)) == TypeKind::Bool)
+    {
+      return source == 0 || source == 1;
+    }
+    const auto bits = static_cast<int>(_types.SizeOf(_to) * 8);
+    const double limit = std::ldexp(1.0, _types.IsSigned(_to) ? bits - 1 : bits);
+    const double lowest = _types.IsSigned(_to) ? -limit : 0.0;
+    return source >= lowest && source < limit;
+  }
+  // An integer to a floating number: its magnitude without its trailing zero bits fits the significand.
+  const bool isNegative = _types.IsSigned(_from) && static_cast<std::int64_t>(_bits) < 0;
+  std::uint64_t magnitude = isNegative ? std::uint64_t{0} - _bits : _bits;
+  if (magnitude == 0)
+  {
+    return true;
+  }
+  magnitude >>= std::countr_zero(magnitude);
+  return std::bit_width(magnitude) <= (toIsSingle ? 24 : 53);
+}
+
+} // namespace
 
 bool ParserState::IsCharacterArray(TypeId _type) const noexcept
 {
@@ -126,10 +177,11 @@ bool ParserState::IsAddressConstant(ExprId _value) const noexcept
 
 Result<void> ParserState::CheckStaticPiece(ExprId _value, TypeId _type, const Place& _place) const noexcept
 {
-  if (T().IsInteger(_type))
+  if (T().IsArithmetic(_type))
   {
+    // An arithmetic constant expression (C23 6.6), in which floating numbers may be anywhere.
     std::uint64_t value = 0;
-    switch (EvaluateInteger(m_program, _value, value))
+    switch (EvaluateArithmetic(m_program, _value, value))
     {
     case ConstantStatus::Constant:
       return {};
@@ -701,7 +753,35 @@ Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral
       return Fault(CompileFault::BadInitializer, startPlace);
     }
     InitPiece& piece = state.pieces[0];
-    if (T().IsInteger(piece.type))
+    if (T().IsFloating(piece.type) || (T().IsInteger(piece.type) && E(piece.value).kind == ExprKind::Convert && !IsCast(piece.value) &&
+                                       T().IsFloating(E(E(piece.value).first).type)))
+    {
+      // C23 6.7.1: a floating value, or one converted to or from a floating type without a cast, must be exactly what
+      // it was.
+      const Expr& written = E(piece.value);
+      std::uint64_t value = 0;
+      if (written.kind == ExprKind::Convert && !IsCast(piece.value) && T().IsArithmetic(E(written.first).type))
+      {
+        std::uint64_t source = 0;
+        if (EvaluateArithmetic(m_program, written.first, source) == ConstantStatus::Constant &&
+            !ConvertsExactly(T(), source, E(written.first).type, piece.type))
+        {
+          return Fault(CompileFault::OutOfRange, startPlace);
+        }
+      }
+      switch (EvaluateArithmetic(m_program, piece.value, value))
+      {
+      case ConstantStatus::Constant:
+        piece.value =
+          T().IsFloating(piece.type) ? MakeFloating(value, piece.type, equalsPlace) : MakeInteger(value, piece.type, equalsPlace);
+        break;
+      case ConstantStatus::DividesByZero:
+        return Fault(CompileFault::ConstantDividesByZero, startPlace);
+      case ConstantStatus::NotConstant:
+        return Fault(CompileFault::NotConstant, startPlace);
+      }
+    }
+    else if (T().IsInteger(piece.type))
     {
       std::uint64_t value = 0;
       // C23 6.7.1: the value of a constexpr object's initializer must be one its type holds.

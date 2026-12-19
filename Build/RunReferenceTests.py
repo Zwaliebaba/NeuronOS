@@ -16,7 +16,8 @@ The lines, at the top of the file, before anything that is not a comment:
 Nothing else is printed: standard error must stay empty. argv[0] is "program", as the suite passes it.
 
 clang builds with C's types laid out as P-code lays them out: 64-bit Linux, where long is 64 bits, and with
--mlong-double-64, since P-code's long double is double. Each program is built twice, at -O0 and at -O2, both under
+-mlong-double-64, since P-code's long double is double, and -ffp-contract=off, since P-code rounds every operation and
+never fuses a multiply and an add (ADR-020). Each program is built twice, at -O0 and at -O2, both under
 AddressSanitizer and UndefinedBehaviorSanitizer with recovery off, so that a program that leaves what C defines fails
 here rather than giving an answer two compilers happen to share.
 
@@ -42,6 +43,7 @@ EXPECT = re.compile(r"^// expect (arguments|status|output):(?: (.*))?$")
 COMMON_FLAGS = [
   "-std=c23",
   "-mlong-double-64",
+  "-ffp-contract=off",
   "-Wall",
   "-Wextra",
   "-Werror",
