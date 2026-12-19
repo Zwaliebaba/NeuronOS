@@ -167,7 +167,7 @@ jobs:
         run: python Build\RunClangTidy.py
 
       - name: Temporary, frame sizes and the tests of NccCoreTests that crash
-        if: failure()
+        if: always()
         shell: pwsh
         run: |
           $dumpbin = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
@@ -188,20 +188,14 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
           $suite = (Resolve-Path "x64\$env:CONFIGURATION\NccCoreTests.dll").Path
-          $tests = @()
-          foreach ($file in Get-ChildItem Tests\NccCoreTests -Filter *.cpp) {
-            $class = ''
-            foreach ($line in Get-Content $file.FullName) {
-              if ($line -match 'TEST_CLASS\((\w+)\)') { $class = $Matches[1] }
-              if ($line -match 'TEST_METHOD\((\w+)\)' -and $class -in 'PreprocessorTests', 'ParserHostileInputTests', 'ProgramTests') { $tests += $Matches[1] }
-            }
-          }
+          $tests = @('TenThousandOpenParenthesesAreRefused', 'TenThousandNestedStructsAreRefused', 'ModerateNestingStillParses', 'DeeplyNestedParenthesesInAnIfEndInAFault', 'TheConditionDepthCeilingIsExact', 'NestingNearTheCeilingCompilesAndRuns', 'TenThousandOpenBracesAreRefused', 'TenThousandNestedDeclaratorParenthesesAreRefused')
           Write-Output "===== RUNNING $($tests.Count) tests one at a time"
           foreach ($test in $tests) {
             $null = & $vstest $suite /Platform:x64 "/Tests:$test" 2>&1
             if ($LASTEXITCODE -ne 0) { Write-Output "CRASHED $test exit $LASTEXITCODE" }
           }
           Write-Output "===== DONE"
+          exit 0
 
       - name: Upload the build log
         if: always()
