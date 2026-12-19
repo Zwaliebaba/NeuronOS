@@ -188,7 +188,7 @@ CoreLibrary             ← routines that know no layer
 Tools/                  ← what writes a component: development tools, which never ship
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
-│   │   └── PasmTool    ← the assembler's front, an executable
+│   │   └── Pasm        ← the assembler's front, an executable
 │   └── NccCore         ← references ComponentWriter, PCode, Crypto, CoreLibrary: ncc's core, C to a component
 │       └── Ncc         ← ncc's front, an executable: the ncc command
 
@@ -202,7 +202,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC; no pr
 └── Libc                ← the C library an app links, as C
 ```
 
-`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `PasmTool` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 

@@ -67,7 +67,7 @@ Three projects, added when the first code is written and not before.
 
 - *(owner)* **The compiler's core and its front are development tools, and live in `Tools/`**
   ([ADR-011](ADR/ADR-011-development-tools-live-in-tools.md)), beside `ComponentWriter`, the
-  assembler and `PasmTool`. Their suite is in `Tests/`, where every suite is. Their namespaces
+  assembler and `Pasm`. Their suite is in `Tests/`, where every suite is. Their namespaces
   are named for the project, `Neuron::NccCore` and `Neuron::Ncc`, and not for the directory.
 - **Adding them is one change** (AGENTS.md §6): the directories; `NeuronCore.slnx`, with the two
   tools in its `/Tools/` folder and the suite in `/Tests/`; `.clang-tidy`'s `HeaderFilterRegex`,
@@ -94,10 +94,10 @@ Three projects, added when the first code is written and not before.
 - **`NccCore` does not depend on `Runtime` or on `Assembler`.** A test that compiles a program
   and runs it lives in `NccCoreTests`, which is allowed `Runtime` for that, as `RuntimeTests`
   is allowed `Assembler` ([ADR-001](ADR/ADR-001-the-first-projects.md)).
-- **Looking at what the compiler wrote needs nothing new.** `PasmTool print` prints any
+- **Looking at what the compiler wrote needs nothing new.** `Pasm print` prints any
   component as text ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)).
 - **The front is the only part that touches a file** (AGENTS.md R13). It has no suite of its own,
-  like `PasmTool`.
+  like `Pasm`.
 
 The core is one function. This shows its shape and is not its final spelling.
 

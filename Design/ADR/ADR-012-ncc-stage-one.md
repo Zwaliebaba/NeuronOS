@@ -31,7 +31,7 @@ goes through `NcConsoleWrite` and the library's `stdout`.
 
   Each source named is a translation unit. Every `.h` file under an include directory is offered to `#include`,
   and the directories are searched in the order given. A file is named by its path as written, with `/` between
-  its parts. The exit codes are those of `PasmTool`: 0 done, 1 not run, 2 refused. A refusal prints
+  its parts. The exit codes are those of `Pasm`: 0 done, 1 not run, 2 refused. A refusal prints
   `file(line,column): what`.
 - **`Tests/NccCoreTests`** is the suite. It may also use `Runtime`, because it verifies and runs every program it
   compiles, as `RuntimeTests` may use `Assembler`.
