@@ -2,8 +2,8 @@
 //
 // The line lexer of the text form (Design/Components.md, "The text form", "What a field may be").
 #include "pch.h"
-#include "Assembler/Lexer.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Lexer.h"
+#include "Tools/Assembler/Assembler.h"
 
 #include <cstdint>
 #include <string>

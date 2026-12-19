@@ -1,4 +1,4 @@
-// ComponentWriter/InterfaceParts.h
+// Tools/ComponentWriter/InterfaceParts.h
 //
 // An interface as a front holds it — the assembler from the text form, the compiler from a C header — and the one
 // function that turns a set of them into descriptions in the canonical encoding (Design/Components.md, "The
@@ -7,7 +7,7 @@
 // for the verifier to refuse.
 #pragma once
 
-#include "ComponentWriter/WriteFault.h"
+#include "Tools/ComponentWriter/WriteFault.h"
 #include "Crypto/Hash256.h"
 
 #include <cstddef>

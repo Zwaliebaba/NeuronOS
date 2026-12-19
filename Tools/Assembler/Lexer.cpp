@@ -1,7 +1,7 @@
-// Assembler/Lexer.cpp
+// Tools/Assembler/Lexer.cpp
 #include "pch.h"
-#include "Assembler/Lexer.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Lexer.h"
+#include "Tools/Assembler/Assembler.h"
 
 #include <bit>
 #include <charconv>

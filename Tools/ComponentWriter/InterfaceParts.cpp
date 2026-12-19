@@ -1,6 +1,6 @@
-// ComponentWriter/InterfaceParts.cpp
+// Tools/ComponentWriter/InterfaceParts.cpp
 #include "pch.h"
-#include "ComponentWriter/InterfaceParts.h"
+#include "Tools/ComponentWriter/InterfaceParts.h"
 #include "CoreLibrary/ByteWriter.h"
 #include "Crypto/ConstantTime.h"
 #include "Crypto/HashKind.h"

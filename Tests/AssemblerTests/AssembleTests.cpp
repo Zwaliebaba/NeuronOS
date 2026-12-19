@@ -3,7 +3,7 @@
 // What the assembler writes for the component's own directives, for functions and their instructions, for data
 // and for the constants section (Design/Components.md, "The text form", "The component file").
 #include "pch.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Assembler.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/Opcode.h"

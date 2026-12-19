@@ -4,8 +4,8 @@
 // component that breaks a rule can be written as text, and whatever the verifier accepts prints as text that
 // assembles to the same bytes (Design/Components.md, "The text form").
 #include "pch.h"
-#include "Assembler/Assembler.h"
-#include "Assembler/Printer.h"
+#include "Tools/Assembler/Assembler.h"
+#include "Tools/Assembler/Printer.h"
 #include "Runtime/Component.h"
 #include "Tests/RuntimeTests/ComponentBytes.h"
 #include "Tests/RuntimeTests/VerifyHelpers.h"

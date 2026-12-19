@@ -1,16 +1,16 @@
-// Assembler/Assembler.cpp
+// Tools/Assembler/Assembler.cpp
 //
 // Two passes over the text. The first reads every directive, counts each function's instructions and collects
 // every name, so that a name may be used before the line that gives it. The second reads the instructions again
 // and encodes them. Nothing is kept for an instruction between the two, so what the assembler holds is bounded by
 // the text and by the component it writes.
 #include "pch.h"
-#include "Assembler/Assembler.h"
-#include "Assembler/Lexer.h"
-#include "ComponentWriter/ComponentParts.h"
-#include "ComponentWriter/ConstantPool.h"
-#include "ComponentWriter/InterfaceParts.h"
-#include "ComponentWriter/WriteFault.h"
+#include "Tools/Assembler/Assembler.h"
+#include "Tools/Assembler/Lexer.h"
+#include "Tools/ComponentWriter/ComponentParts.h"
+#include "Tools/ComponentWriter/ConstantPool.h"
+#include "Tools/ComponentWriter/InterfaceParts.h"
+#include "Tools/ComponentWriter/WriteFault.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"

@@ -4,8 +4,8 @@
 // will make one, is a file the verifier accepts, with the interface the writer encoded under the hash the writer
 // gave it, and it runs.
 #include "pch.h"
-#include "ComponentWriter/ComponentParts.h"
-#include "ComponentWriter/InterfaceParts.h"
+#include "Tools/ComponentWriter/ComponentParts.h"
+#include "Tools/ComponentWriter/InterfaceParts.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceEncoding.h"

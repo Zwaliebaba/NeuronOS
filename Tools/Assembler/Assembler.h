@@ -1,4 +1,4 @@
-// Assembler/Assembler.h
+// Tools/Assembler/Assembler.h
 //
 // The assembler's core: the text form of P-code to the bytes of a component file (Design/Components.md, "The text
 // form"). It touches no platform: a text comes in as a buffer and a component goes out as one, and reading and
@@ -9,7 +9,7 @@
 // verifier's tests need one for every rule.
 #pragma once
 
-#include "Assembler/AssembleFault.h"
+#include "Tools/Assembler/AssembleFault.h"
 
 #include <cstddef>
 #include <cstdint>

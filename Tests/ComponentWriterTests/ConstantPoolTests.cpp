@@ -3,7 +3,7 @@
 // The constants section as a front builds it: equal numbers asked for share an entry, an entry added as it is stays
 // where it was put, and a full pool takes no more.
 #include "pch.h"
-#include "ComponentWriter/ConstantPool.h"
+#include "Tools/ComponentWriter/ConstantPool.h"
 
 #include <cstddef>
 #include <cstdint>

@@ -1,6 +1,6 @@
-// ComponentWriter/ComponentParts.cpp
+// Tools/ComponentWriter/ComponentParts.cpp
 #include "pch.h"
-#include "ComponentWriter/ComponentParts.h"
+#include "Tools/ComponentWriter/ComponentParts.h"
 #include "CoreLibrary/ByteWriter.h"
 
 #include <array>

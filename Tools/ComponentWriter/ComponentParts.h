@@ -1,4 +1,4 @@
-// ComponentWriter/ComponentParts.h
+// Tools/ComponentWriter/ComponentParts.h
 //
 // A component as its parts, and the one function that writes them as a component file (Design/Components.md, "The
 // component file"). The assembler and the compiler both write a component through here, so that the file has one
@@ -6,7 +6,7 @@
 // holds a file to; what the parts say is written as given.
 #pragma once
 
-#include "ComponentWriter/WriteFault.h"
+#include "Tools/ComponentWriter/WriteFault.h"
 #include "PCode/ComponentFile.h"
 
 #include <cstddef>

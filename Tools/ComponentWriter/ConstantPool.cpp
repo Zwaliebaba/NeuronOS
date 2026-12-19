@@ -1,6 +1,6 @@
-// ComponentWriter/ConstantPool.cpp
+// Tools/ComponentWriter/ConstantPool.cpp
 #include "pch.h"
-#include "ComponentWriter/ConstantPool.h"
+#include "Tools/ComponentWriter/ConstantPool.h"
 
 #include <algorithm>
 #include <limits>
