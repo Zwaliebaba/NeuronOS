@@ -166,17 +166,19 @@ jobs:
         shell: pwsh
         run: python Build\RunClangTidy.py
 
-      - name: Temporary, run NccCoreTests one class at a time
+      - name: Temporary, the stack of NccCoreTests' crashes under cdb
         if: failure()
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          $suite = "x64\$env:CONFIGURATION\NccCoreTests.dll"
-          foreach ($class in 'TypeTableTests', 'PreprocessorTests', 'ParserLiteralTests', 'ParserExpressionTests', 'ParserConstantTests', 'ParserDeclarationTests', 'ParserStatementTests', 'ParserInitializerTests', 'ParserInterfaceTests', 'ParserHostileInputTests', 'ProgramTests') {
-            Write-Output "===== $class"
-            & $vstest $suite /Platform:x64 "/TestCaseFilter:FullyQualifiedName~$class" 2>&1 | Select-Object -Last 25
-            Write-Output "===== $class exit $LASTEXITCODE"
+          $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Output "cdb: $cdb"
+          $suite = (Resolve-Path "x64\$env:CONFIGURATION\NccCoreTests.dll").Path
+          $symbols = (Resolve-Path "x64\$env:CONFIGURATION").Path
+          foreach ($test in 'FollowingANullPointerFaults', 'ALongChainOfMacrosIsExpanded', 'TenThousandOpenParenthesesAreRefused') {
+            Write-Output "===== $test"
+            & $cdb.FullName -o -G -y "$symbols" -c "sxd av; sxe -c2 `".echo CRASH; .lines -e; .ecxr; kpn 50; q`" av; sxe -c2 `".echo OVERFLOW; .ecxr; kpn 50; q`" sov; g" $vstest $suite /Platform:x64 "/Tests:$test" 2>&1 | Select-String -Pattern 'CRASH|OVERFLOW|^[0-9a-f]{2} |Passed|Failed|Total|NccCore|Runtime|exception|Exception' | Select-Object -First 80
           }
 
       - name: Upload the build log
