@@ -529,7 +529,7 @@ This is the draft for that ADR.
   | The bit counts of `<stdbit.h>` | `clz`, `ctz`, `popcnt` |
   | The upper half of a product | `mulhs64`, `mulhu64` |
   | The last step of `exit`; `abort` | `end`; `stop` |
-  | `va_start`, `va_arg`, `va_copy` | Reading the slot of further arguments, and loads |
+  | `va_start` and `va_arg`, as `__nc_va_start` and `__nc_va_arg` | Reading the slot of further arguments; a load and a step of 8 ([ADR-019](ADR/ADR-019-stage-2a-library.md)) |
   | The handle of an import | Its number |
   | Where the heap begins and ends: `__nc_heap_begin`, `__nc_heap_end` | Two addresses the compiler knows ([ADR-017](ADR/ADR-017-the-allocator.md)) |
 
@@ -565,6 +565,9 @@ stage. A later stage adds language and adds no phase.
 - **Stage 2a's language follows the reference compiler where C leaves a choice**: unions, bit-fields,
   designators, compound literals and `alignas`, with the ceilings each needs
   ([ADR-018](ADR/ADR-018-stage-2a-language.md)).
+- **Stage 2a's `printf` fails on what it cannot print**: a floating conversion returns a negative
+  number until stage 2b. `va_list` points into the block of further arguments, and the library has
+  one locale and no `errno` yet ([ADR-019](ADR/ADR-019-stage-2a-library.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and

@@ -7,7 +7,7 @@
 #include <stdlib.h>
 
 // The magnitude of LONG_MIN and of LLONG_MIN, which is one more than their largest values.
-constexpr unsigned long long NEGATIVE_LIMIT = 9223372036854775808ULL;
+constexpr unsigned long long NC_LIBC_NEGATIVE_LIMIT = 9223372036854775808ULL;
 
 /// The value of a digit in any base up to 36, or 36 if the character is not a digit at all.
 static unsigned int DigitValue(int _character)
@@ -125,11 +125,11 @@ long long strtoll(const char* restrict _text, char** restrict _end, int _base)
   const unsigned long long magnitude = ReadMagnitude(_text, _end, _base, &negative, &overflow);
   if (negative)
   {
-    if (overflow || magnitude > NEGATIVE_LIMIT)
+    if (overflow || magnitude > NC_LIBC_NEGATIVE_LIMIT)
     {
       return LLONG_MIN;
     }
-    return magnitude == NEGATIVE_LIMIT ? LLONG_MIN : -(long long)magnitude;
+    return magnitude == NC_LIBC_NEGATIVE_LIMIT ? LLONG_MIN : -(long long)magnitude;
   }
   if (overflow || magnitude > (unsigned long long)LLONG_MAX)
   {
