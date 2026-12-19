@@ -170,14 +170,14 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          $dumpbin = Get-Command dumpbin.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          Write-Output "dumpbin: $($dumpbin.Source)"
+          $dumpbin = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
+          Write-Output "dumpbin: $dumpbin $(Test-Path $dumpbin)"
           foreach ($obj in 'ParserExpressions', 'ParserStatements', 'ParserDeclarations', 'Preprocessor', 'FunctionGenerator', 'ConstantEvaluator') {
             Write-Output "===== FRAMES $obj"
             $path = Get-ChildItem -Recurse -Filter "$obj.obj" Tools\NccCore | Select-Object -First 1
             $label = ''
             $taken = $true
-            foreach ($line in (& $dumpbin.Source /nologo /disasm:nobytes $path.FullName)) {
+            foreach ($line in (& $dumpbin /nologo /disasm:nobytes $path.FullName)) {
               if ($line -match '^(\S.*):$') { $label = $Matches[1]; $taken = $false; continue }
               if (-not $taken -and $line -match 'sub\s+rsp,|chkstk|mov\s+eax,') {
                 Write-Output ("FRAME {0} :: {1}" -f $line.Trim(), $label)
