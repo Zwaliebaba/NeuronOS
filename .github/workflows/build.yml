@@ -157,7 +157,7 @@ jobs:
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
           $suites | ForEach-Object { Write-Output "suite: $_" }
-          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults /Diag:TestResults\diag\vstest.log
           if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
 
       # After the build, so that a compile error is reported as a compile error rather than as
