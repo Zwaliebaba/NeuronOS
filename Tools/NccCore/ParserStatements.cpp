@@ -77,6 +77,7 @@ Result<StmtId> ParserState::ParseCompound(bool _newScope)
 
 Result<void> ParserState::ParseBlockItem(std::vector<StmtId>& _children)
 {
+  // On the stack once for each level of nested blocks: a declaration, and attributes, are ParseDeclarationItem's.
   if (IsName() && IsPunct(Punctuator::Colon, 1))
   {
     const Result<StmtId> labeled = ParseLabeled();
@@ -87,36 +88,17 @@ Result<void> ParserState::ParseBlockItem(std::vector<StmtId>& _children)
     _children.push_back(*labeled);
     return {};
   }
-  if (IsAttributeStart())
+  if (IsAttributeStart() || StartsDeclaration())
   {
-    const Place place = Peek().place;
-    Result<Attributes> attributes = ParseAttributeSequence();
-    if (!attributes)
+    const Result<bool> declared = ParseDeclarationItem(_children);
+    if (!declared)
     {
-      return Failure(attributes.error());
+      return Failure(declared.error());
     }
-    if (IsPunct(Punctuator::Semicolon))
+    if (*declared)
     {
-      if (const Result<void> checked = CheckAttributes(*attributes, AttributePlace::Other); !checked)
-      {
-        return checked;
-      }
-      Take();
-      _children.push_back(NewStmt(StmtKind::Null, place));
       return {};
     }
-    if (StartsDeclaration())
-    {
-      return ParseDeclaration(&_children, std::move(*attributes));
-    }
-    if (const Result<void> checked = CheckAttributes(*attributes, AttributePlace::Other); !checked)
-    {
-      return checked;
-    }
-  }
-  else if (StartsDeclaration())
-  {
-    return ParseDeclaration(&_children, Attributes{});
   }
   const Result<StmtId> statement = ParseStatement();
   if (!statement)
@@ -125,6 +107,44 @@ Result<void> ParserState::ParseBlockItem(std::vector<StmtId>& _children)
   }
   _children.push_back(*statement);
   return {};
+}
+
+Result<bool> ParserState::ParseDeclarationItem(std::vector<StmtId>& _children)
+{
+  // True when the item is done: a declaration, or attributes alone. False when a statement follows the attributes.
+  Attributes leading;
+  if (IsAttributeStart())
+  {
+    const Place place = Peek().place;
+    Result<Attributes> attributes = ParseAttributeSequence();
+    if (!attributes)
+    {
+      return Failure(attributes.error());
+    }
+    if (!IsPunct(Punctuator::Semicolon) && StartsDeclaration())
+    {
+      leading = std::move(*attributes);
+    }
+    else
+    {
+      if (const Result<void> checked = CheckAttributes(*attributes, AttributePlace::Other); !checked)
+      {
+        return Failure(checked.error());
+      }
+      if (!IsPunct(Punctuator::Semicolon))
+      {
+        return false;
+      }
+      Take();
+      _children.push_back(NewStmt(StmtKind::Null, place));
+      return true;
+    }
+  }
+  if (const Result<void> declaration = ParseDeclaration(&_children, std::move(leading)); !declaration)
+  {
+    return Failure(declaration.error());
+  }
+  return true;
 }
 
 Result<StmtId> ParserState::ParseLabelBody()
@@ -592,95 +612,142 @@ Result<StmtId> ParserState::ParseGoto()
 
 Result<StmtId> ParserState::ParseStatement()
 {
+  // On the stack once for each level of nesting, so it holds the recursion and nothing else: which statement this is
+  // is StartOfStatement's (ADR-012, the nesting ceiling).
   if (const Result<void> nesting = EnterNesting(Peek().place); !nesting)
   {
     return Failure(nesting.error());
   }
   const DepthScope scope(m_depth);
+  switch (StartOfStatement())
+  {
+  case StatementStart::Attributes:
+    return ParseAttributedStatement();
+  case StatementStart::Labeled:
+    return ParseLabeled();
+  case StatementStart::If:
+    return ParseIf();
+  case StatementStart::While:
+    return ParseWhile();
+  case StatementStart::Do:
+    return ParseDoWhile();
+  case StatementStart::For:
+    return ParseFor();
+  case StatementStart::Switch:
+    return ParseSwitch();
+  case StatementStart::Case:
+    return ParseCase();
+  case StatementStart::Default:
+    return ParseDefault();
+  case StatementStart::Break:
+    return ParseJump(StmtKind::Break);
+  case StatementStart::Continue:
+    return ParseJump(StmtKind::Continue);
+  case StatementStart::Return:
+    return ParseReturn();
+  case StatementStart::Goto:
+    return ParseGoto();
+  case StatementStart::Compound:
+    return ParseCompound(true);
+  case StatementStart::Null:
+    return NewStmt(StmtKind::Null, Take().place);
+  case StatementStart::Expression:
+    break;
+  }
+  return ParseExpressionStatement();
+}
+
+StatementStart ParserState::StartOfStatement() const noexcept
+{
   if (IsAttributeStart())
   {
-    const Place place = Peek().place;
-    const Result<Attributes> attributes = ParseAttributeSequence();
-    if (!attributes)
-    {
-      return Failure(attributes.error());
-    }
-    if (const Result<void> checked = CheckAttributes(*attributes, AttributePlace::Other); !checked)
-    {
-      return Failure(checked.error());
-    }
-    if (IsPunct(Punctuator::Semicolon))
-    {
-      Take();
-      return NewStmt(StmtKind::Null, place);
-    }
-    return ParseStatement();
+    return StatementStart::Attributes;
   }
   const Token& token = Peek();
   if (token.kind == TokenKind::Identifier)
   {
     if (IsName() && IsPunct(Punctuator::Colon, 1))
     {
-      return ParseLabeled();
+      return StatementStart::Labeled;
     }
     const std::string_view text = token.text;
     if (text == "if")
     {
-      return ParseIf();
+      return StatementStart::If;
     }
     if (text == "while")
     {
-      return ParseWhile();
+      return StatementStart::While;
     }
     if (text == "do")
     {
-      return ParseDoWhile();
+      return StatementStart::Do;
     }
     if (text == "for")
     {
-      return ParseFor();
+      return StatementStart::For;
     }
     if (text == "switch")
     {
-      return ParseSwitch();
+      return StatementStart::Switch;
     }
     if (text == "case")
     {
-      return ParseCase();
+      return StatementStart::Case;
     }
     if (text == "default")
     {
-      return ParseDefault();
+      return StatementStart::Default;
     }
     if (text == "break")
     {
-      return ParseJump(StmtKind::Break);
+      return StatementStart::Break;
     }
     if (text == "continue")
     {
-      return ParseJump(StmtKind::Continue);
+      return StatementStart::Continue;
     }
     if (text == "return")
     {
-      return ParseReturn();
+      return StatementStart::Return;
     }
     if (text == "goto")
     {
-      return ParseGoto();
+      return StatementStart::Goto;
     }
   }
   else if (token.kind == TokenKind::Punctuator)
   {
     if (token.punctuator == Punctuator::LeftBrace)
     {
-      return ParseCompound(true);
+      return StatementStart::Compound;
     }
     if (token.punctuator == Punctuator::Semicolon)
     {
-      return NewStmt(StmtKind::Null, Take().place);
+      return StatementStart::Null;
     }
   }
-  return ParseExpressionStatement();
+  return StatementStart::Expression;
+}
+
+Result<StmtId> ParserState::ParseAttributedStatement()
+{
+  const Place place = Peek().place;
+  const Result<Attributes> attributes = ParseAttributeSequence();
+  if (!attributes)
+  {
+    return Failure(attributes.error());
+  }
+  if (const Result<void> checked = CheckAttributes(*attributes, AttributePlace::Other); !checked)
+  {
+    return Failure(checked.error());
+  }
+  if (IsPunct(Punctuator::Semicolon))
+  {
+    Take();
+    return NewStmt(StmtKind::Null, place);
+  }
+  return ParseStatement();
 }
 
 } // namespace Neuron::NccCore

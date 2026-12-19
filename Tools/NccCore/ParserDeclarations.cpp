@@ -102,223 +102,244 @@ Result<void> ParserState::ParseStaticAssert()
 
 Result<Specifiers> ParserState::ParseSpecifiers(SpecifierContext _context)
 {
+  // On the stack once for each level of struct nesting, so it holds the loop and the recursion and nothing else: what
+  // a word means is TakeSpecifierWord's, and the type the words make ResolveSpecifiers' (ADR-012, the nesting ceiling).
   Specifiers specifiers;
   specifiers.place = Peek().place;
-  int voidCount = 0;
-  int charCount = 0;
-  int shortCount = 0;
-  int intCount = 0;
-  int longCount = 0;
-  int signedCount = 0;
-  int unsignedCount = 0;
-  int boolCount = 0;
-  bool hasOther = false;
-  bool sawAuto = false;
-  Place autoPlace;
-  Place typePlace = specifiers.place;
-  bool hasTypeWord = false;
-  TypeId otherType = NO_TYPE;
-
+  SpecifierWords words;
+  words.typePlace = specifiers.place;
   while (true)
   {
-    if (IsAttributeStart())
+    if (IsWord("struct") || IsWord("enum"))
     {
-      Result<Attributes> attributes = ParseAttributeSequence();
-      if (!attributes)
+      if (const Result<void> tag = ParseTagSpecifier(specifiers, words); !tag)
       {
-        return Failure(attributes.error());
+        return Failure(tag.error());
       }
-      MergeAttributes(specifiers.attributes, std::move(*attributes));
       continue;
     }
-    const Token& token = Peek();
-    if (token.kind != TokenKind::Identifier)
+    const Result<bool> taken = TakeSpecifierWord(_context, specifiers, words);
+    if (!taken)
+    {
+      return Failure(taken.error());
+    }
+    if (!*taken)
     {
       break;
     }
-    const std::string_view text = token.text;
-    const Place place = token.place;
-    const Failure bad = Fault(CompileFault::BadDeclarationSpecifiers, place);
-
-    auto setStorage = [&](StorageClass _storage) -> Result<void>
-    {
-      if ((_context != SpecifierContext::Declaration && !(_context == SpecifierContext::Parameter && _storage == StorageClass::Register)) ||
-          specifiers.storage != StorageClass::None)
-      {
-        return bad;
-      }
-      specifiers.storage = _storage;
-      specifiers.storagePlace = place;
-      Take();
-      return {};
-    };
-
-    if (text == "typedef" || text == "extern" || text == "static" || text == "auto" || text == "register")
-    {
-      StorageClass storage = StorageClass::Typedef;
-      if (text == "extern")
-      {
-        storage = StorageClass::Extern;
-      }
-      else if (text == "static")
-      {
-        storage = StorageClass::Static;
-      }
-      else if (text == "auto")
-      {
-        storage = StorageClass::Auto;
-        sawAuto = true;
-        autoPlace = place;
-      }
-      else if (text == "register")
-      {
-        storage = StorageClass::Register;
-      }
-      if (const Result<void> set = setStorage(storage); !set)
-      {
-        return Failure(set.error());
-      }
-      continue;
-    }
-    if (text == "constexpr")
-    {
-      if (_context != SpecifierContext::Declaration || specifiers.isConstexpr)
-      {
-        return bad;
-      }
-      specifiers.isConstexpr = true;
-      specifiers.constexprPlace = place;
-      Take();
-      continue;
-    }
-    if (text == "thread_local" || text == "_Thread_local")
-    {
-      return Fault(CompileFault::NotSupportedYet, place);
-    }
-    if (text == "inline" || text == "_Noreturn")
-    {
-      if (_context != SpecifierContext::Declaration)
-      {
-        return bad;
-      }
-      (text == "inline" ? specifiers.isInline : specifiers.isNoreturn) = true;
-      Take();
-      continue;
-    }
-    if (text == "const" || text == "volatile" || text == "restrict")
-    {
-      specifiers.qualifiers |= text == "const" ? QUALIFIER_CONST : (text == "volatile" ? QUALIFIER_VOLATILE : QUALIFIER_RESTRICT);
-      Take();
-      continue;
-    }
-    if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
-        text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "union" ||
-        text == "alignas" || text == "_Alignas")
-    {
-      return Fault(CompileFault::NotSupportedYet, place);
-    }
-    const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
-                            text == "unsigned" || text == "bool" || text == "_Bool";
-    if (isBaseWord)
-    {
-      if (hasOther)
-      {
-        return bad;
-      }
-      if (!hasTypeWord)
-      {
-        typePlace = place;
-        hasTypeWord = true;
-      }
-      ++(text == "void"       ? voidCount
-         : text == "char"     ? charCount
-         : text == "short"    ? shortCount
-         : text == "int"      ? intCount
-         : text == "long"     ? longCount
-         : text == "signed"   ? signedCount
-         : text == "unsigned" ? unsignedCount
-                              : boolCount);
-      Take();
-      continue;
-    }
-    if (text == "struct" || text == "enum")
-    {
-      if (hasOther || hasTypeWord)
-      {
-        return bad;
-      }
-      typePlace = place;
-      const Result<TypeId> type = text == "struct" ? ParseStructSpecifier(specifiers) : ParseEnumSpecifier(specifiers);
-      if (!type)
-      {
-        return Failure(type.error());
-      }
-      otherType = *type;
-      hasOther = true;
-      continue;
-    }
-    if (IsName() && !hasOther && !hasTypeWord && IsTypedefName(text))
-    {
-      otherType = D(LookupName(text)).type;
-      typePlace = place;
-      hasOther = true;
-      Take();
-      continue;
-    }
-    break;
   }
-
-  const Failure invalid = Fault(CompileFault::BadDeclarationSpecifiers, typePlace);
-  if (hasOther)
+  if (const Result<void> resolved = ResolveSpecifiers(_context, specifiers, words); !resolved)
   {
-    specifiers.type = otherType;
+    return Failure(resolved.error());
   }
-  else if (hasTypeWord)
+  return specifiers;
+}
+
+Result<void> ParserState::ParseTagSpecifier(Specifiers& _specifiers, SpecifierWords& _words)
+{
+  const Place place = Peek().place;
+  if (_words.hasOther || _words.hasTypeWord)
   {
-    if (signedCount > 1 || unsignedCount > 1 || (signedCount > 0 && unsignedCount > 0) || voidCount > 1 || charCount > 1 ||
-        shortCount > 1 || intCount > 1 || boolCount > 1 || longCount > 2)
+    return Fault(CompileFault::BadDeclarationSpecifiers, place);
+  }
+  _words.typePlace = place;
+  const Result<TypeId> type = IsWord("struct") ? ParseStructSpecifier(_specifiers) : ParseEnumSpecifier(_specifiers);
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  _words.otherType = *type;
+  _words.hasOther = true;
+  return {};
+}
+
+Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifiers& _specifiers, SpecifierWords& _words)
+{
+  if (IsAttributeStart())
+  {
+    Result<Attributes> attributes = ParseAttributeSequence();
+    if (!attributes)
+    {
+      return Failure(attributes.error());
+    }
+    MergeAttributes(_specifiers.attributes, std::move(*attributes));
+    return true;
+  }
+  const Token& token = Peek();
+  if (token.kind != TokenKind::Identifier)
+  {
+    return false;
+  }
+  const std::string_view text = token.text;
+  const Place place = token.place;
+  const Failure bad = Fault(CompileFault::BadDeclarationSpecifiers, place);
+
+  auto setStorage = [&](StorageClass _storage) -> Result<void>
+  {
+    if ((_context != SpecifierContext::Declaration && !(_context == SpecifierContext::Parameter && _storage == StorageClass::Register)) ||
+        _specifiers.storage != StorageClass::None)
+    {
+      return bad;
+    }
+    _specifiers.storage = _storage;
+    _specifiers.storagePlace = place;
+    Take();
+    return {};
+  };
+
+  if (text == "typedef" || text == "extern" || text == "static" || text == "auto" || text == "register")
+  {
+    StorageClass storage = StorageClass::Typedef;
+    if (text == "extern")
+    {
+      storage = StorageClass::Extern;
+    }
+    else if (text == "static")
+    {
+      storage = StorageClass::Static;
+    }
+    else if (text == "auto")
+    {
+      storage = StorageClass::Auto;
+      _words.sawAuto = true;
+      _words.autoPlace = place;
+    }
+    else if (text == "register")
+    {
+      storage = StorageClass::Register;
+    }
+    if (const Result<void> set = setStorage(storage); !set)
+    {
+      return Failure(set.error());
+    }
+    return true;
+  }
+  if (text == "constexpr")
+  {
+    if (_context != SpecifierContext::Declaration || _specifiers.isConstexpr)
+    {
+      return bad;
+    }
+    _specifiers.isConstexpr = true;
+    _specifiers.constexprPlace = place;
+    Take();
+    return true;
+  }
+  if (text == "thread_local" || text == "_Thread_local")
+  {
+    return Fault(CompileFault::NotSupportedYet, place);
+  }
+  if (text == "inline" || text == "_Noreturn")
+  {
+    if (_context != SpecifierContext::Declaration)
+    {
+      return bad;
+    }
+    (text == "inline" ? _specifiers.isInline : _specifiers.isNoreturn) = true;
+    Take();
+    return true;
+  }
+  if (text == "const" || text == "volatile" || text == "restrict")
+  {
+    _specifiers.qualifiers |= text == "const" ? QUALIFIER_CONST : (text == "volatile" ? QUALIFIER_VOLATILE : QUALIFIER_RESTRICT);
+    Take();
+    return true;
+  }
+  if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
+      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "union" ||
+      text == "alignas" || text == "_Alignas")
+  {
+    return Fault(CompileFault::NotSupportedYet, place);
+  }
+  const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
+                          text == "unsigned" || text == "bool" || text == "_Bool";
+  if (isBaseWord)
+  {
+    if (_words.hasOther)
+    {
+      return bad;
+    }
+    if (!_words.hasTypeWord)
+    {
+      _words.typePlace = place;
+      _words.hasTypeWord = true;
+    }
+    ++(text == "void"       ? _words.voidCount
+       : text == "char"     ? _words.charCount
+       : text == "short"    ? _words.shortCount
+       : text == "int"      ? _words.intCount
+       : text == "long"     ? _words.longCount
+       : text == "signed"   ? _words.signedCount
+       : text == "unsigned" ? _words.unsignedCount
+                            : _words.boolCount);
+    Take();
+    return true;
+  }
+  if (IsName() && !_words.hasOther && !_words.hasTypeWord && IsTypedefName(text))
+  {
+    _words.otherType = D(LookupName(text)).type;
+    _words.typePlace = place;
+    _words.hasOther = true;
+    Take();
+    return true;
+  }
+  return false;
+}
+
+Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifiers& _specifiers, const SpecifierWords& _words)
+{
+  const Failure invalid = Fault(CompileFault::BadDeclarationSpecifiers, _words.typePlace);
+  if (_words.hasOther)
+  {
+    _specifiers.type = _words.otherType;
+  }
+  else if (_words.hasTypeWord)
+  {
+    if (_words.signedCount > 1 || _words.unsignedCount > 1 || (_words.signedCount > 0 && _words.unsignedCount > 0) ||
+        _words.voidCount > 1 || _words.charCount > 1 || _words.shortCount > 1 || _words.intCount > 1 || _words.boolCount > 1 ||
+        _words.longCount > 2)
     {
       return invalid;
     }
-    const bool isSigned = signedCount > 0;
-    const bool isUnsigned = unsignedCount > 0;
-    const int sign = signedCount + unsignedCount;
+    const bool isSigned = _words.signedCount > 0;
+    const bool isUnsigned = _words.unsignedCount > 0;
+    const int sign = _words.signedCount + _words.unsignedCount;
     TypeKind kind = TypeKind::Int;
-    if (voidCount > 0)
+    if (_words.voidCount > 0)
     {
-      if (charCount + shortCount + intCount + longCount + sign + boolCount > 0)
+      if (_words.charCount + _words.shortCount + _words.intCount + _words.longCount + sign + _words.boolCount > 0)
       {
         return invalid;
       }
       kind = TypeKind::Void;
     }
-    else if (boolCount > 0)
+    else if (_words.boolCount > 0)
     {
-      if (charCount + shortCount + intCount + longCount + sign > 0)
+      if (_words.charCount + _words.shortCount + _words.intCount + _words.longCount + sign > 0)
       {
         return invalid;
       }
       kind = TypeKind::Bool;
     }
-    else if (charCount > 0)
+    else if (_words.charCount > 0)
     {
-      if (shortCount + intCount + longCount > 0)
+      if (_words.shortCount + _words.intCount + _words.longCount > 0)
       {
         return invalid;
       }
       kind = isSigned ? TypeKind::SignedChar : (isUnsigned ? TypeKind::UnsignedChar : TypeKind::Char);
     }
-    else if (shortCount > 0)
+    else if (_words.shortCount > 0)
     {
-      if (longCount > 0)
+      if (_words.longCount > 0)
       {
         return invalid;
       }
       kind = isUnsigned ? TypeKind::UnsignedShort : TypeKind::Short;
     }
-    else if (longCount > 0)
+    else if (_words.longCount > 0)
     {
-      if (longCount == 2)
+      if (_words.longCount == 2)
       {
         kind = isUnsigned ? TypeKind::UnsignedLongLong : TypeKind::LongLong;
       }
@@ -331,25 +352,41 @@ Result<Specifiers> ParserState::ParseSpecifiers(SpecifierContext _context)
     {
       kind = isUnsigned ? TypeKind::UnsignedInt : TypeKind::Int;
     }
-    specifiers.type = T().Basic(kind);
+    _specifiers.type = T().Basic(kind);
   }
   else
   {
-    if (sawAuto && _context == SpecifierContext::Declaration)
+    if (_words.sawAuto && _context == SpecifierContext::Declaration)
     {
-      return Fault(CompileFault::NotSupportedYet, autoPlace);
+      return Fault(CompileFault::NotSupportedYet, _words.autoPlace);
     }
-    return Fault(CompileFault::BadDeclarationSpecifiers, specifiers.place);
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
   }
-  specifiers.hasType = true;
-  if ((specifiers.qualifiers & QUALIFIER_RESTRICT) != 0 && !T().IsPointer(specifiers.type))
+  _specifiers.hasType = true;
+  if ((_specifiers.qualifiers & QUALIFIER_RESTRICT) != 0 && !T().IsPointer(_specifiers.type))
   {
-    return Fault(CompileFault::BadDeclarationSpecifiers, specifiers.place);
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
   }
-  return specifiers;
+  return {};
 }
 
 Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
+{
+  // On the stack once for each level of struct nesting: the head is ParseStructHead's (ADR-012).
+  Place tagPlace;
+  const Result<TypeId> record = ParseStructHead(_specifiers, tagPlace);
+  if (!record || !IsPunct(Punctuator::LeftBrace))
+  {
+    return record;
+  }
+  if (const Result<void> body = ParseStructBody(*record, tagPlace); !body)
+  {
+    return Failure(body.error());
+  }
+  return record;
+}
+
+Result<TypeId> ParserState::ParseStructHead(Specifiers& _specifiers, Place& _tagPlace)
 {
   const Place structPlace = Take().place;
   Result<Attributes> attributes = ParseAttributeSequence();
@@ -362,10 +399,10 @@ Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
     return Failure(checked.error());
   }
   std::string_view tag;
-  Place tagPlace = structPlace;
+  _tagPlace = structPlace;
   if (IsName())
   {
-    tagPlace = Peek().place;
+    _tagPlace = Peek().place;
     tag = Take().text;
   }
   const bool hasBody = IsPunct(Punctuator::LeftBrace);
@@ -396,12 +433,12 @@ Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
   {
     if (T().KindOf(record) != TypeKind::Struct)
     {
-      return Fault(CompileFault::Redeclared, tagPlace);
+      return Fault(CompileFault::Redeclared, _tagPlace);
     }
   }
   else
   {
-    record = T().NewRecord(false, tag, m_unit, tagPlace);
+    record = T().NewRecord(false, tag, m_unit, _tagPlace);
     if (!tag.empty())
     {
       CurrentScope().tags[tag] = record;
@@ -441,15 +478,11 @@ Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
   {
     if (T().RecordOf(record).isComplete)
     {
-      return Fault(CompileFault::Redefined, tagPlace);
+      return Fault(CompileFault::Redefined, _tagPlace);
     }
     if (T().RecordOf(record).interfaceMarker.isInterface)
     {
       return FaultHere(CompileFault::BadInterface);
-    }
-    if (const Result<void> body = ParseStructBody(record, tagPlace); !body)
-    {
-      return Failure(body.error());
     }
   }
   return record;
@@ -470,103 +503,9 @@ Result<void> ParserState::ParseStructBody(TypeId _record, const Place& _place)
     {
       return FaultHere(CompileFault::ExpectedToken);
     }
-    if (IsWord("static_assert") || IsWord("_Static_assert"))
+    if (const Result<void> member = ParseMemberDeclaration(members); !member)
     {
-      if (const Result<void> assertion = ParseStaticAssert(); !assertion)
-      {
-        return assertion;
-      }
-      continue;
-    }
-    const Result<Specifiers> specifiers = ParseSpecifiers(SpecifierContext::Member);
-    if (!specifiers)
-    {
-      return Failure(specifiers.error());
-    }
-    if (IsPunct(Punctuator::Semicolon))
-    {
-      if (!(specifiers->declaresTag && specifiers->tagIsNamed))
-      {
-        return Fault(CompileFault::NotSupportedYet, specifiers->place); // an anonymous member
-      }
-      Take();
-      continue;
-    }
-    const Result<TypeId> base = BaseType(*specifiers);
-    if (!base)
-    {
-      return Failure(base.error());
-    }
-    while (true)
-    {
-      if (IsPunct(Punctuator::Colon))
-      {
-        return FaultHere(CompileFault::NotSupportedYet); // a bit-field
-      }
-      const Result<Declarator> declarator = ParseDeclarator(false);
-      if (!declarator)
-      {
-        return Failure(declarator.error());
-      }
-      if (IsPunct(Punctuator::Colon))
-      {
-        return FaultHere(CompileFault::NotSupportedYet); // a bit-field
-      }
-      const Result<TypeId> type = ApplyDeclarator(*base, *declarator, false);
-      if (!type)
-      {
-        return Failure(type.error());
-      }
-      Attributes all = specifiers->attributes;
-      MergeAttributes(all, Attributes(declarator->attributes));
-      if (const Result<void> checked = CheckAttributes(all, AttributePlace::Other); !checked)
-      {
-        return checked;
-      }
-      if (!declarator->ops.empty() && declarator->ops.back().kind == OpKind::Function)
-      {
-        if (const Result<void> checked = CheckAttributes(declarator->ops.back().attributes, AttributePlace::Other); !checked)
-        {
-          return checked;
-        }
-      }
-      const Type typeInfo = T().Get(*type);
-      if (typeInfo.kind == TypeKind::Function)
-      {
-        return Fault(CompileFault::IncompatibleTypes, declarator->place);
-      }
-      if (typeInfo.kind == TypeKind::Array && typeInfo.count == ARRAY_COUNT_UNKNOWN)
-      {
-        return Fault(CompileFault::NotSupportedYet, declarator->place); // a flexible array member
-      }
-      if (!T().IsComplete(*type))
-      {
-        return Fault(CompileFault::IncompleteType, declarator->place);
-      }
-      if (const Result<void> size = CheckObjectSize(*type, declarator->place); !size)
-      {
-        return size;
-      }
-      for (const Member& other : members)
-      {
-        if (other.name == declarator->name)
-        {
-          return Fault(CompileFault::Redeclared, declarator->place);
-        }
-      }
-      Member member;
-      member.name = declarator->name;
-      member.type = *type;
-      members.push_back(member);
-      if (!IsPunct(Punctuator::Comma))
-      {
-        break;
-      }
-      Take();
-    }
-    if (const Result<Place> semicolon = Expect(Punctuator::Semicolon); !semicolon)
-    {
-      return Failure(semicolon.error());
+      return member;
     }
   }
   const Place closePlace = Take().place;
@@ -586,6 +525,112 @@ Result<void> ParserState::ParseStructBody(TypeId _record, const Place& _place)
   if (hasConst)
   {
     m_constRecords.insert(T().Get(_record).index);
+  }
+  return {};
+}
+
+Result<void> ParserState::ParseMemberDeclaration(std::vector<Member>& _members)
+{
+  // On the stack once for each level of struct nesting, as the specifiers are: the declarators are
+  // ParseMemberDeclarators' (ADR-012).
+  if (IsWord("static_assert") || IsWord("_Static_assert"))
+  {
+    return ParseStaticAssert();
+  }
+  const Result<Specifiers> specifiers = ParseSpecifiers(SpecifierContext::Member);
+  if (!specifiers)
+  {
+    return Failure(specifiers.error());
+  }
+  if (IsPunct(Punctuator::Semicolon))
+  {
+    if (!(specifiers->declaresTag && specifiers->tagIsNamed))
+    {
+      return Fault(CompileFault::NotSupportedYet, specifiers->place); // an anonymous member
+    }
+    Take();
+    return {};
+  }
+  return ParseMemberDeclarators(*specifiers, _members);
+}
+
+Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members)
+{
+  const Result<TypeId> base = BaseType(_specifiers);
+  if (!base)
+  {
+    return Failure(base.error());
+  }
+  while (true)
+  {
+    if (IsPunct(Punctuator::Colon))
+    {
+      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
+    }
+    const Result<Declarator> declarator = ParseDeclarator(false);
+    if (!declarator)
+    {
+      return Failure(declarator.error());
+    }
+    if (IsPunct(Punctuator::Colon))
+    {
+      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
+    }
+    const Result<TypeId> type = ApplyDeclarator(*base, *declarator, false);
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    Attributes all = _specifiers.attributes;
+    MergeAttributes(all, Attributes(declarator->attributes));
+    if (const Result<void> checked = CheckAttributes(all, AttributePlace::Other); !checked)
+    {
+      return checked;
+    }
+    if (!declarator->ops.empty() && declarator->ops.back().kind == OpKind::Function)
+    {
+      if (const Result<void> checked = CheckAttributes(declarator->ops.back().attributes, AttributePlace::Other); !checked)
+      {
+        return checked;
+      }
+    }
+    const Type typeInfo = T().Get(*type);
+    if (typeInfo.kind == TypeKind::Function)
+    {
+      return Fault(CompileFault::IncompatibleTypes, declarator->place);
+    }
+    if (typeInfo.kind == TypeKind::Array && typeInfo.count == ARRAY_COUNT_UNKNOWN)
+    {
+      return Fault(CompileFault::NotSupportedYet, declarator->place); // a flexible array member
+    }
+    if (!T().IsComplete(*type))
+    {
+      return Fault(CompileFault::IncompleteType, declarator->place);
+    }
+    if (const Result<void> size = CheckObjectSize(*type, declarator->place); !size)
+    {
+      return size;
+    }
+    for (const Member& other : _members)
+    {
+      if (other.name == declarator->name)
+      {
+        return Fault(CompileFault::Redeclared, declarator->place);
+      }
+    }
+    Member member;
+    member.name = declarator->name;
+    member.type = *type;
+    _members.push_back(member);
+    if (!IsPunct(Punctuator::Comma))
+    {
+      break;
+    }
+    Take();
+  }
+  if (const Result<Place> semicolon = Expect(Punctuator::Semicolon); !semicolon)
+  {
+    return Failure(semicolon.error());
   }
   return {};
 }
@@ -821,6 +866,8 @@ bool ParserState::IsNestedDeclaratorStart() const noexcept
 
 Result<Declarator> ParserState::ParseDeclarator(bool _abstractAllowed)
 {
+  // On the stack once for each level of parentheses, so it holds the recursion and little else: the pointers before
+  // and the suffixes after are in the functions below it (ADR-012, the nesting ceiling).
   if (const Result<void> nesting = EnterNesting(Peek().place); !nesting)
   {
     return Failure(nesting.error());
@@ -829,6 +876,49 @@ Result<Declarator> ParserState::ParseDeclarator(bool _abstractAllowed)
   Declarator declarator;
   declarator.place = Peek().place;
   std::vector<DeclaratorOp> prefix;
+  if (const Result<void> pointers = ParseDeclaratorPointers(prefix); !pointers)
+  {
+    return Failure(pointers.error());
+  }
+  std::vector<DeclaratorOp> inner;
+  if (IsName())
+  {
+    if (const Result<void> named = ParseDeclaratorName(declarator); !named)
+    {
+      return Failure(named.error());
+    }
+  }
+  else if (IsPunct(Punctuator::LeftParenthesis) && IsNestedDeclaratorStart())
+  {
+    Take();
+    Result<Declarator> nested = ParseDeclarator(_abstractAllowed);
+    if (!nested)
+    {
+      return nested;
+    }
+    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+    {
+      return Failure(close.error());
+    }
+    declarator.name = nested->name;
+    declarator.place = nested->place;
+    declarator.hasName = nested->hasName;
+    declarator.attributes = std::move(nested->attributes);
+    inner = std::move(nested->ops);
+  }
+  else if (!_abstractAllowed)
+  {
+    return FaultHere(CompileFault::ExpectedToken);
+  }
+  if (const Result<void> finished = FinishDeclarator(declarator, prefix, inner); !finished)
+  {
+    return Failure(finished.error());
+  }
+  return declarator;
+}
+
+Result<void> ParserState::ParseDeclaratorPointers(std::vector<DeclaratorOp>& _prefix)
+{
   while (IsPunct(Punctuator::Star))
   {
     DeclaratorOp op;
@@ -858,52 +948,34 @@ Result<Declarator> ParserState::ParseDeclarator(bool _abstractAllowed)
         break;
       }
     }
-    if (prefix.size() >= NESTING_DEPTH_MAX)
+    if (_prefix.size() >= NESTING_DEPTH_MAX)
     {
       return Fault(CompileFault::NestedTooDeeply, op.place);
     }
-    prefix.push_back(std::move(op));
+    _prefix.push_back(std::move(op));
   }
+  return {};
+}
 
-  std::vector<DeclaratorOp> inner;
-  if (IsName())
+Result<void> ParserState::ParseDeclaratorName(Declarator& _declarator)
+{
+  _declarator.place = Peek().place;
+  _declarator.name = Take().text;
+  _declarator.hasName = true;
+  if (IsAttributeStart())
   {
-    declarator.place = Peek().place;
-    declarator.name = Take().text;
-    declarator.hasName = true;
-    if (IsAttributeStart())
+    Result<Attributes> attributes = ParseAttributeSequence();
+    if (!attributes)
     {
-      Result<Attributes> attributes = ParseAttributeSequence();
-      if (!attributes)
-      {
-        return Failure(attributes.error());
-      }
-      declarator.attributes = std::move(*attributes);
+      return Failure(attributes.error());
     }
+    _declarator.attributes = std::move(*attributes);
   }
-  else if (IsPunct(Punctuator::LeftParenthesis) && IsNestedDeclaratorStart())
-  {
-    Take();
-    Result<Declarator> nested = ParseDeclarator(_abstractAllowed);
-    if (!nested)
-    {
-      return nested;
-    }
-    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
-    {
-      return Failure(close.error());
-    }
-    declarator.name = nested->name;
-    declarator.place = nested->place;
-    declarator.hasName = nested->hasName;
-    declarator.attributes = std::move(nested->attributes);
-    inner = std::move(nested->ops);
-  }
-  else if (!_abstractAllowed)
-  {
-    return FaultHere(CompileFault::ExpectedToken);
-  }
+  return {};
+}
 
+Result<void> ParserState::FinishDeclarator(Declarator& _declarator, std::vector<DeclaratorOp>& _prefix, std::vector<DeclaratorOp>& _inner)
+{
   std::vector<DeclaratorOp> suffix;
   while (true)
   {
@@ -940,25 +1012,25 @@ Result<Declarator> ParserState::ParseDeclarator(bool _abstractAllowed)
     }
     const Place opPlace = op.place;
     suffix.push_back(std::move(op));
-    if (prefix.size() + suffix.size() > NESTING_DEPTH_MAX)
+    if (_prefix.size() + suffix.size() > NESTING_DEPTH_MAX)
     {
       return Fault(CompileFault::NestedTooDeeply, opPlace);
     }
   }
-  declarator.ops = std::move(prefix);
+  _declarator.ops = std::move(_prefix);
   for (auto op = suffix.rbegin(); op != suffix.rend(); ++op)
   {
-    declarator.ops.push_back(std::move(*op));
+    _declarator.ops.push_back(std::move(*op));
   }
-  for (DeclaratorOp& op : inner)
+  for (DeclaratorOp& op : _inner)
   {
-    declarator.ops.push_back(std::move(op));
+    _declarator.ops.push_back(std::move(op));
   }
-  if (declarator.ops.size() > NESTING_DEPTH_MAX)
+  if (_declarator.ops.size() > NESTING_DEPTH_MAX)
   {
-    return Fault(CompileFault::NestedTooDeeply, declarator.place);
+    return Fault(CompileFault::NestedTooDeeply, _declarator.place);
   }
-  return declarator;
+  return {};
 }
 
 Result<void> ParserState::ParseArraySuffix(DeclaratorOp& _op)

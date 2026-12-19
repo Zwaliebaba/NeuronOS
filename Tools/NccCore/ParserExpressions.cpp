@@ -125,6 +125,46 @@ bool IsAssignmentPunctuator(Punctuator _punctuator) noexcept
   }
 }
 
+/// Whether `_punctuator` begins a unary operator (C23 6.5.4).
+bool IsUnaryPunctuator(Punctuator _punctuator) noexcept
+{
+  switch (_punctuator)
+  {
+  case Punctuator::PlusPlus:
+  case Punctuator::MinusMinus:
+  case Punctuator::Ampersand:
+  case Punctuator::Star:
+  case Punctuator::Plus:
+  case Punctuator::Minus:
+  case Punctuator::Tilde:
+  case Punctuator::Exclamation:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Whether `_token` begins a postfix operator (C23 6.5.3).
+bool IsPostfixStart(const Token& _token) noexcept
+{
+  if (_token.kind != TokenKind::Punctuator)
+  {
+    return false;
+  }
+  switch (_token.punctuator)
+  {
+  case Punctuator::LeftBracket:
+  case Punctuator::LeftParenthesis:
+  case Punctuator::Dot:
+  case Punctuator::Arrow:
+  case Punctuator::PlusPlus:
+  case Punctuator::MinusMinus:
+    return true;
+  default:
+    return false;
+  }
+}
+
 } // namespace
 
 // ---- small builders --------------------------------------------------------------------------------------------------
@@ -885,11 +925,19 @@ Result<ExprId> ParserState::BuildConditional(ExprId _condition, ExprId _second, 
 
 Result<ExprId> ParserState::ParseExpression()
 {
-  Result<ExprId> first = ParseAssignment();
-  if (!first)
+  // This function and the four below it are on the stack once for each level of nesting, so each holds its recursion
+  // and nothing else: what an operator builds is in the function named for it (ADR-012, the nesting ceiling).
+  const Result<ExprId> first = ParseAssignment();
+  if (!first || !IsPunct(Punctuator::Comma))
   {
     return first;
   }
+  return ParseCommaOperators(*first);
+}
+
+Result<ExprId> ParserState::ParseCommaOperators(ExprId _first)
+{
+  Result<ExprId> first = _first;
   while (IsPunct(Punctuator::Comma))
   {
     const Place place = Take().place;
@@ -926,15 +974,16 @@ Result<ExprId> ParserState::ParseExpression()
 Result<ExprId> ParserState::ParseAssignment()
 {
   const Result<ExprId> left = ParseConditional();
-  if (!left)
+  if (!left || Peek().kind != TokenKind::Punctuator || !IsAssignmentPunctuator(Peek().punctuator))
   {
     return left;
   }
+  return ParseAssignmentOperator(*left);
+}
+
+Result<ExprId> ParserState::ParseAssignmentOperator(ExprId _left)
+{
   const Token& token = Peek();
-  if (token.kind != TokenKind::Punctuator || !IsAssignmentPunctuator(token.punctuator))
-  {
-    return left;
-  }
   const Punctuator punctuator = token.punctuator;
   const Place place = Take().place;
   if (const Result<void> nesting = EnterNesting(place); !nesting)
@@ -947,7 +996,7 @@ Result<ExprId> ParserState::ParseAssignment()
   {
     return right;
   }
-  const Result<ExprId> built = BuildAssignment(punctuator, *left, *right, place);
+  const Result<ExprId> built = BuildAssignment(punctuator, _left, *right, place);
   if (!built)
   {
     return built;
@@ -966,6 +1015,11 @@ Result<ExprId> ParserState::ParseConditional()
   {
     return condition;
   }
+  return ParseConditionalOperator(*condition);
+}
+
+Result<ExprId> ParserState::ParseConditionalOperator(ExprId _condition)
+{
   const Place place = Take().place;
   const Result<ExprId> second = ParseExpression();
   if (!second)
@@ -986,7 +1040,7 @@ Result<ExprId> ParserState::ParseConditional()
   {
     return third;
   }
-  const Result<ExprId> built = BuildConditional(*condition, *second, *third, place);
+  const Result<ExprId> built = BuildConditional(_condition, *second, *third, place);
   if (!built)
   {
     return built;
@@ -1000,35 +1054,35 @@ Result<ExprId> ParserState::ParseConditional()
 
 Result<ExprId> ParserState::ParseBinary(int _minimumPrecedence)
 {
+  // _minimumPrecedence is at least 1, and an operator that is not binary has precedence 0.
   Result<ExprId> left = ParseCast();
-  if (!left)
+  while (left && PrecedenceOf(Peek()) >= _minimumPrecedence)
   {
-    return left;
+    left = ParseBinaryOperator(*left);
   }
-  while (true)
+  return left;
+}
+
+Result<ExprId> ParserState::ParseBinaryOperator(ExprId _left)
+{
+  const int precedence = PrecedenceOf(Peek());
+  const Punctuator punctuator = Peek().punctuator;
+  const Place place = Take().place;
+  const Result<ExprId> right = ParseBinary(precedence + 1);
+  if (!right)
   {
-    const int precedence = PrecedenceOf(Peek());
-    if (precedence == 0 || precedence < _minimumPrecedence)
-    {
-      return left;
-    }
-    const Punctuator punctuator = Peek().punctuator;
-    const Place place = Take().place;
-    const Result<ExprId> right = ParseBinary(precedence + 1);
-    if (!right)
-    {
-      return right;
-    }
-    left = BuildBinary(punctuator, *left, *right, place);
-    if (!left)
-    {
-      return left;
-    }
-    if (const Result<void> height = CheckHeight(place); !height)
-    {
-      return Failure(height.error());
-    }
+    return right;
   }
+  const Result<ExprId> built = BuildBinary(punctuator, _left, *right, place);
+  if (!built)
+  {
+    return built;
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  return built;
 }
 
 Result<ExprId> ParserState::ParseCast()
@@ -1040,32 +1094,39 @@ Result<ExprId> ParserState::ParseCast()
   const DepthScope scope(m_depth);
   if (IsPunct(Punctuator::LeftParenthesis) && StartsTypeName(1))
   {
-    const Place open = Take().place;
-    const Result<TypeId> type = ParseTypeName();
-    if (!type)
-    {
-      return Failure(type.error());
-    }
-    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
-    {
-      return Failure(close.error());
-    }
-    if (IsPunct(Punctuator::LeftBrace))
-    {
-      return Fault(CompileFault::NotSupportedYet, open); // a compound literal
-    }
-    const Result<ExprId> operand = ParseCast();
-    if (!operand)
-    {
-      return operand;
-    }
-    return BuildCast(*type, *operand, open);
+    return ParseCastOperator();
   }
   return ParseUnary();
 }
 
+Result<ExprId> ParserState::ParseCastOperator()
+{
+  const Place open = Take().place;
+  const Result<TypeId> type = ParseTypeName();
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (IsPunct(Punctuator::LeftBrace))
+  {
+    return Fault(CompileFault::NotSupportedYet, open); // a compound literal
+  }
+  const Result<ExprId> operand = ParseCast();
+  if (!operand)
+  {
+    return operand;
+  }
+  return BuildCast(*type, *operand, open);
+}
+
 Result<ExprId> ParserState::ParseUnary()
 {
+  // This frame is on the stack once for each level of nesting, so it holds the recursion and nothing else: what an
+  // operator builds is BuildUnaryOperator's (ADR-012, the nesting ceiling).
   const Token& token = Peek();
   if (token.kind == TokenKind::Identifier)
   {
@@ -1079,18 +1140,14 @@ Result<ExprId> ParserState::ParseUnary()
     }
     return ParsePostfix();
   }
-  if (token.kind != TokenKind::Punctuator)
+  if (token.kind != TokenKind::Punctuator || !IsUnaryPunctuator(token.punctuator))
   {
     return ParsePostfix();
   }
   const Punctuator punctuator = token.punctuator;
-  const Place place = token.place;
-  switch (punctuator)
+  const Place place = Take().place;
+  if (punctuator == Punctuator::PlusPlus || punctuator == Punctuator::MinusMinus)
   {
-  case Punctuator::PlusPlus:
-  case Punctuator::MinusMinus:
-  {
-    Take();
     if (const Result<void> nesting = EnterNesting(place); !nesting)
     {
       return Failure(nesting.error());
@@ -1103,56 +1160,49 @@ Result<ExprId> ParserState::ParseUnary()
     }
     return BuildIncrement(punctuator == Punctuator::PlusPlus ? ExprKind::PreIncrement : ExprKind::PreDecrement, *operand, place);
   }
-  case Punctuator::Ampersand:
-  case Punctuator::Star:
-  case Punctuator::Plus:
-  case Punctuator::Minus:
-  case Punctuator::Tilde:
-  case Punctuator::Exclamation:
+  const Result<ExprId> operand = ParseCast();
+  if (!operand)
   {
-    Take();
-    const Result<ExprId> operand = ParseCast();
-    if (!operand)
-    {
-      return operand;
-    }
-    if (punctuator == Punctuator::Ampersand)
-    {
-      return BuildAddressOf(*operand, place);
-    }
-    if (punctuator == Punctuator::Star)
-    {
-      return BuildDereference(*operand, place);
-    }
-    const Result<ExprId> value = Value(*operand);
-    if (!value)
-    {
-      return value;
-    }
-    const TypeId type = E(*value).type;
-    if (punctuator == Punctuator::Exclamation)
-    {
-      if (!T().IsScalar(type))
-      {
-        return Fault(CompileFault::IncompatibleTypes, place);
-      }
-      return MakeUnary(ExprKind::LogicalNot, T().Basic(TypeKind::Int), *value, place);
-    }
-    if (!T().IsInteger(type))
-    {
-      return Fault(CompileFault::IncompatibleTypes, place);
-    }
-    const TypeId promoted = T().Promoted(type);
-    const ExprId converted = ConvertTo(*value, promoted);
-    if (punctuator == Punctuator::Plus)
-    {
-      return converted;
-    }
-    return MakeUnary(punctuator == Punctuator::Minus ? ExprKind::Negate : ExprKind::BitNot, promoted, converted, place);
+    return operand;
   }
-  default:
-    return ParsePostfix();
+  return BuildUnaryOperator(punctuator, *operand, place);
+}
+
+Result<ExprId> ParserState::BuildUnaryOperator(Punctuator _punctuator, ExprId _operand, const Place& _place)
+{
+  if (_punctuator == Punctuator::Ampersand)
+  {
+    return BuildAddressOf(_operand, _place);
   }
+  if (_punctuator == Punctuator::Star)
+  {
+    return BuildDereference(_operand, _place);
+  }
+  const Result<ExprId> value = Value(_operand);
+  if (!value)
+  {
+    return value;
+  }
+  const TypeId type = E(*value).type;
+  if (_punctuator == Punctuator::Exclamation)
+  {
+    if (!T().IsScalar(type))
+    {
+      return Fault(CompileFault::IncompatibleTypes, _place);
+    }
+    return MakeUnary(ExprKind::LogicalNot, T().Basic(TypeKind::Int), *value, _place);
+  }
+  if (!T().IsInteger(type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  const TypeId promoted = T().Promoted(type);
+  const ExprId converted = ConvertTo(*value, promoted);
+  if (_punctuator == Punctuator::Plus)
+  {
+    return converted;
+  }
+  return MakeUnary(_punctuator == Punctuator::Minus ? ExprKind::Negate : ExprKind::BitNot, promoted, converted, _place);
 }
 
 Result<ExprId> ParserState::ParseSizeof()
@@ -1264,125 +1314,132 @@ Result<ExprId> ParserState::ParseImport()
 
 Result<ExprId> ParserState::ParsePostfix()
 {
+  // On the stack once for each level of nesting, so it holds the recursion and nothing else (ADR-012).
   Result<ExprId> current = ParsePrimary();
-  if (!current)
+  while (current && IsPostfixStart(Peek()))
   {
-    return current;
+    current = ParsePostfixOperator(*current);
   }
-  while (true)
+  return current;
+}
+
+Result<ExprId> ParserState::ParsePostfixOperator(ExprId _operand)
+{
+  const Token& token = Peek();
+  const Place place = token.place;
+  Result<ExprId> built = Fault(CompileFault::UnexpectedToken, place);
+  switch (token.punctuator)
   {
-    const Token& token = Peek();
-    if (token.kind != TokenKind::Punctuator)
+  case Punctuator::LeftBracket:
+    built = ParseSubscript(_operand, place);
+    break;
+  case Punctuator::LeftParenthesis:
+    built = ParseCallArguments(_operand, place);
+    break;
+  case Punctuator::Dot:
+  case Punctuator::Arrow:
+  {
+    const bool isArrow = token.punctuator == Punctuator::Arrow;
+    Take();
+    if (!IsName())
     {
-      return current;
+      return FaultHere(CompileFault::ExpectedToken);
     }
-    const Place place = token.place;
-    switch (token.punctuator)
+    const Token name = Take();
+    built = BuildMember(_operand, isArrow, name, place);
+    break;
+  }
+  case Punctuator::PlusPlus:
+  case Punctuator::MinusMinus:
+  {
+    const ExprKind kind = token.punctuator == Punctuator::PlusPlus ? ExprKind::PostIncrement : ExprKind::PostDecrement;
+    Take();
+    built = BuildIncrement(kind, _operand, place);
+    break;
+  }
+  default:
+    break;
+  }
+  if (!built)
+  {
+    return built;
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  return built;
+}
+
+Result<ExprId> ParserState::ParseSubscript(ExprId _base, const Place& _place)
+{
+  Take();
+  const Result<ExprId> indexRaw = ParseExpression();
+  if (!indexRaw)
+  {
+    return indexRaw;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightBracket); !close)
+  {
+    return Failure(close.error());
+  }
+  const Result<ExprId> base = Value(_base);
+  if (!base)
+  {
+    return base;
+  }
+  const Result<ExprId> index = Value(*indexRaw);
+  if (!index)
+  {
+    return index;
+  }
+  Result<ExprId> sum = Fault(CompileFault::IncompatibleTypes, _place);
+  if (T().IsPointer(E(*base).type) && T().IsInteger(E(*index).type))
+  {
+    sum = BuildPointerAdd(*base, *index, false, _place);
+  }
+  else if (T().IsInteger(E(*base).type) && T().IsPointer(E(*index).type))
+  {
+    sum = BuildPointerAdd(*index, *base, false, _place);
+  }
+  if (!sum)
+  {
+    return sum;
+  }
+  return BuildDereference(*sum, _place);
+}
+
+Result<ExprId> ParserState::ParseCallArguments(ExprId _callee, const Place& _place)
+{
+  Take();
+  std::vector<ExprId> arguments;
+  if (!IsPunct(Punctuator::RightParenthesis))
+  {
+    while (true)
     {
-    case Punctuator::LeftBracket:
-    {
+      const Result<ExprId> raw = ParseAssignment();
+      if (!raw)
+      {
+        return raw;
+      }
+      const Result<ExprId> argument = Value(*raw);
+      if (!argument)
+      {
+        return argument;
+      }
+      arguments.push_back(*argument);
+      if (!IsPunct(Punctuator::Comma))
+      {
+        break;
+      }
       Take();
-      const Result<ExprId> indexRaw = ParseExpression();
-      if (!indexRaw)
-      {
-        return indexRaw;
-      }
-      if (const Result<Place> close = Expect(Punctuator::RightBracket); !close)
-      {
-        return Failure(close.error());
-      }
-      const Result<ExprId> base = Value(*current);
-      if (!base)
-      {
-        return base;
-      }
-      const Result<ExprId> index = Value(*indexRaw);
-      if (!index)
-      {
-        return index;
-      }
-      Result<ExprId> sum = Fault(CompileFault::IncompatibleTypes, place);
-      if (T().IsPointer(E(*base).type) && T().IsInteger(E(*index).type))
-      {
-        sum = BuildPointerAdd(*base, *index, false, place);
-      }
-      else if (T().IsInteger(E(*base).type) && T().IsPointer(E(*index).type))
-      {
-        sum = BuildPointerAdd(*index, *base, false, place);
-      }
-      if (!sum)
-      {
-        return sum;
-      }
-      current = BuildDereference(*sum, place);
-      break;
-    }
-    case Punctuator::LeftParenthesis:
-    {
-      Take();
-      std::vector<ExprId> arguments;
-      if (!IsPunct(Punctuator::RightParenthesis))
-      {
-        while (true)
-        {
-          const Result<ExprId> raw = ParseAssignment();
-          if (!raw)
-          {
-            return raw;
-          }
-          const Result<ExprId> argument = Value(*raw);
-          if (!argument)
-          {
-            return argument;
-          }
-          arguments.push_back(*argument);
-          if (!IsPunct(Punctuator::Comma))
-          {
-            break;
-          }
-          Take();
-        }
-      }
-      if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
-      {
-        return Failure(close.error());
-      }
-      current = BuildCall(*current, arguments, place);
-      break;
-    }
-    case Punctuator::Dot:
-    case Punctuator::Arrow:
-    {
-      const bool isArrow = token.punctuator == Punctuator::Arrow;
-      Take();
-      if (!IsName())
-      {
-        return FaultHere(CompileFault::ExpectedToken);
-      }
-      const Token name = Take();
-      current = BuildMember(*current, isArrow, name, place);
-      break;
-    }
-    case Punctuator::PlusPlus:
-    case Punctuator::MinusMinus:
-    {
-      const ExprKind kind = token.punctuator == Punctuator::PlusPlus ? ExprKind::PostIncrement : ExprKind::PostDecrement;
-      Take();
-      current = BuildIncrement(kind, *current, place);
-      break;
-    }
-    default:
-      return current;
-    }
-    if (!current)
-    {
-      return current;
-    }
-    if (const Result<void> height = CheckHeight(place); !height)
-    {
-      return Failure(height.error());
     }
   }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  return BuildCall(_callee, arguments, _place);
 }
 
 Result<ExprId> ParserState::ParseIdentifier()
@@ -1465,6 +1522,26 @@ Result<ExprId> ParserState::ParseStringLiteral()
 
 Result<ExprId> ParserState::ParsePrimary()
 {
+  // On the stack once for each level of parentheses, so it holds the recursion and nothing else (ADR-012).
+  if (!IsPunct(Punctuator::LeftParenthesis))
+  {
+    return ParseLeaf();
+  }
+  Take();
+  const Result<ExprId> inner = ParseExpression();
+  if (!inner)
+  {
+    return inner;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  return inner;
+}
+
+Result<ExprId> ParserState::ParseLeaf()
+{
   const Token& token = Peek();
   const Place place = token.place;
   switch (token.kind)
@@ -1492,23 +1569,7 @@ Result<ExprId> ParserState::ParsePrimary()
   case TokenKind::String:
     return ParseStringLiteral();
   case TokenKind::Punctuator:
-  {
-    if (token.punctuator != Punctuator::LeftParenthesis)
-    {
-      return Fault(CompileFault::UnexpectedToken, place);
-    }
-    Take();
-    const Result<ExprId> inner = ParseExpression();
-    if (!inner)
-    {
-      return inner;
-    }
-    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
-    {
-      return Failure(close.error());
-    }
-    return inner;
-  }
+    return Fault(CompileFault::UnexpectedToken, place);
   case TokenKind::Identifier:
   {
     if (token.text == "true" || token.text == "false")

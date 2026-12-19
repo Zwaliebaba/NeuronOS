@@ -35,8 +35,9 @@ inline constexpr std::size_t TRANSLATION_UNIT_TOKENS_MAX = std::size_t{4} * 1024
 /// The most tokens one macro call may expand to, after every rescan.
 inline constexpr std::size_t MACRO_EXPANSION_TOKENS_MAX = std::size_t{1} * 1024 * 1024;
 
-/// How deeply the expression of an `#if` may nest.
-inline constexpr std::uint32_t CONDITION_DEPTH_MAX = 256;
+/// How deeply the expression of an `#if` may nest: above the 63 levels of parentheses C23 asks an implementation to take, and, like
+/// NESTING_DEPTH_MAX, low enough that the recursion fits a thread's stack in a Debug build (ADR-012).
+inline constexpr std::uint32_t CONDITION_DEPTH_MAX = 96;
 
 /// The fixed texts of `__DATE__` and `__TIME__`, the same in every build (C23 6.10.10.1 lets an implementation
 /// give a valid date and time when it has none).

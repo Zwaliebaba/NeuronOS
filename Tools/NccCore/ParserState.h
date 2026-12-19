@@ -127,6 +127,46 @@ struct Declarator
   std::vector<DeclaratorOp> ops;
 };
 
+/// What a statement is, from its first tokens.
+enum class StatementStart : std::uint8_t
+{
+  Attributes,
+  Labeled,
+  If,
+  While,
+  Do,
+  For,
+  Switch,
+  Case,
+  Default,
+  Break,
+  Continue,
+  Return,
+  Goto,
+  Compound,
+  Null,
+  Expression
+};
+
+/// The words of a run of declaration specifiers that ParseSpecifiers has read so far.
+struct SpecifierWords
+{
+  int voidCount = 0;
+  int charCount = 0;
+  int shortCount = 0;
+  int intCount = 0;
+  int longCount = 0;
+  int signedCount = 0;
+  int unsignedCount = 0;
+  int boolCount = 0;
+  bool hasOther = false; // a struct, an enum or a typedef name
+  bool sawAuto = false;
+  Place autoPlace;
+  Place typePlace;
+  bool hasTypeWord = false;
+  TypeId otherType = NO_TYPE;
+};
+
 enum class SpecifierContext : std::uint8_t
 {
   Declaration,
@@ -304,11 +344,21 @@ private:
   [[nodiscard]] Result<void> ParseDeclaration(std::vector<StmtId>* _statements, Attributes _leading);
   [[nodiscard]] Result<void> ParseStaticAssert();
   [[nodiscard]] Result<Specifiers> ParseSpecifiers(SpecifierContext _context);
+  [[nodiscard]] Result<void> ParseTagSpecifier(Specifiers& _specifiers, SpecifierWords& _words);
+  [[nodiscard]] Result<bool> TakeSpecifierWord(SpecifierContext _context, Specifiers& _specifiers, SpecifierWords& _words);
+  [[nodiscard]] Result<void> ResolveSpecifiers(SpecifierContext _context, Specifiers& _specifiers, const SpecifierWords& _words);
   [[nodiscard]] Result<TypeId> ParseStructSpecifier(Specifiers& _specifiers);
+  [[nodiscard]] Result<TypeId> ParseStructHead(Specifiers& _specifiers, Place& _tagPlace);
   [[nodiscard]] Result<void> ParseStructBody(TypeId _record, const Place& _place);
+  [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
+  [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] Result<TypeId> ParseEnumSpecifier(Specifiers& _specifiers);
   [[nodiscard]] Result<void> ParseEnumBody(TypeId _enum, bool _isFixed);
   [[nodiscard]] Result<Declarator> ParseDeclarator(bool _abstractAllowed);
+  [[nodiscard]] Result<void> ParseDeclaratorPointers(std::vector<DeclaratorOp>& _prefix);
+  [[nodiscard]] Result<void> ParseDeclaratorName(Declarator& _declarator);
+  [[nodiscard]] Result<void> FinishDeclarator(Declarator& _declarator, std::vector<DeclaratorOp>& _prefix,
+                                              std::vector<DeclaratorOp>& _inner);
   [[nodiscard]] Result<void> ParseArraySuffix(DeclaratorOp& _op);
   [[nodiscard]] Result<void> ParseFunctionSuffix(DeclaratorOp& _op);
   [[nodiscard]] Result<ParameterInfo> ParseParameter();
@@ -326,13 +376,23 @@ private:
 
   // ---- ParserExpressions.cpp -------------------------------------------------------------------------------------
   [[nodiscard]] Result<ExprId> ParseExpression();
+  [[nodiscard]] Result<ExprId> ParseCommaOperators(ExprId _first);
   [[nodiscard]] Result<ExprId> ParseAssignment();
+  [[nodiscard]] Result<ExprId> ParseAssignmentOperator(ExprId _left);
   [[nodiscard]] Result<ExprId> ParseConditional();
+  [[nodiscard]] Result<ExprId> ParseConditionalOperator(ExprId _condition);
   [[nodiscard]] Result<ExprId> ParseBinary(int _minimumPrecedence);
+  [[nodiscard]] Result<ExprId> ParseBinaryOperator(ExprId _left);
   [[nodiscard]] Result<ExprId> ParseCast();
+  [[nodiscard]] Result<ExprId> ParseCastOperator();
   [[nodiscard]] Result<ExprId> ParseUnary();
+  [[nodiscard]] Result<ExprId> BuildUnaryOperator(Punctuator _punctuator, ExprId _operand, const Place& _place);
   [[nodiscard]] Result<ExprId> ParsePostfix();
+  [[nodiscard]] Result<ExprId> ParsePostfixOperator(ExprId _operand);
+  [[nodiscard]] Result<ExprId> ParseSubscript(ExprId _base, const Place& _place);
+  [[nodiscard]] Result<ExprId> ParseCallArguments(ExprId _callee, const Place& _place);
   [[nodiscard]] Result<ExprId> ParsePrimary();
+  [[nodiscard]] Result<ExprId> ParseLeaf(); // a primary expression that is not in parentheses
   [[nodiscard]] Result<ExprId> ParseIdentifier();
   [[nodiscard]] Result<ExprId> ParseStringLiteral();
   [[nodiscard]] Result<ExprId> ParseSizeof();
@@ -386,8 +446,11 @@ private:
 
   // ---- ParserStatements.cpp --------------------------------------------------------------------------------------
   [[nodiscard]] Result<StmtId> ParseStatement();
+  [[nodiscard]] StatementStart StartOfStatement() const noexcept;
+  [[nodiscard]] Result<StmtId> ParseAttributedStatement();
   [[nodiscard]] Result<StmtId> ParseCompound(bool _newScope);
   [[nodiscard]] Result<void> ParseBlockItem(std::vector<StmtId>& _children);
+  [[nodiscard]] Result<bool> ParseDeclarationItem(std::vector<StmtId>& _children);
   [[nodiscard]] Result<StmtId> ParseLabeled();
   [[nodiscard]] Result<StmtId> ParseLabelBody();
   [[nodiscard]] Result<StmtId> ParseExpressionStatement();
