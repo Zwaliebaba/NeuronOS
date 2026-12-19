@@ -107,6 +107,12 @@ against the size of a component or against work for the compiler, their size win
 - **An address is 64 bits.** So is a C pointer in an app.
 - **The data model is LP64 on every platform**: `int` is 32 bits, `long` and a pointer are 64. An
   app's types have the same sizes on Windows as on Linux, whatever the platform's own C does.
+- **An instance's memory has one size, which its component declares.** It has exactly that from
+  start to stop and never grows, so how much an instance can take is known before it starts
+  (AGENTS.md R16), and the bound in every check is a constant.
+- **A generous size costs little** *(follows)*: the platform backs only the pages an instance has
+  touched. An app that needs more than it declared gets a refusal from its own allocator, which is
+  part of the app, and what it does then is its own business.
 - **An access is allowed when it lies wholly inside the memory**, and the check is made so that it
   can't overflow *(follows)*: the access is no wider than the memory, and its address is no more
   than the memory's size less the width.
@@ -130,11 +136,21 @@ against the size of a component or against work for the compiler, their size win
   *(follows)*.
 - **A result that is not a number has one bit pattern**, the same for every operation on every
   machine.
+- **Converting a floating-point number to an integer saturates.** A number too large gives the
+  largest integer of that type, one too small gives the smallest, and one that is not a number
+  gives zero. C leaves all three undefined, and the processors disagree.
+- **`long double` is `double`.** It is binary64, and there are no instructions for anything wider.
+  For the comparison with clang ([The compiler](#the-compiler)), clang is told the same on x86-64
+  *(follows)*. It refuses that for arm64, where a test that uses the type is therefore not
+  compared.
 
 **Counting steps**
 
 - **Every instance has a step counter**, charged at each jump and each call. For the same component
   and the same inputs it reads the same on every machine, which wall-clock time never does.
+- **A charge is the number of instructions executed since the last one.** So the counter is an
+  exact count of the instructions an instance has run, and a long stretch without a jump is not
+  free. An instruction that works on a length, such as copying a block, adds that length.
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
 - **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to stop
@@ -275,12 +291,11 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The component format**: how P-code, the interface and the links are laid out, and how the
   manifest signs them ([Execution.md](Execution.md#deferred)).
 - **The verifier's rules**, written so that each can be tested.
-- **The rest of floating point**: the one bit pattern itself, what converting a number that is out
-  of range gives, what `long double` is, and the routines such as square root.
-- **An instance's memory**: its size, whether it grows, and how the component says what it starts
-  with.
-- **What a step is**: what each charge amounts to, what work the runtime does for a call across an
-  interface costs, and how deep calls may go.
+- **The rest of floating point**: the one bit pattern itself, and the routines such as square root.
+- **An instance's memory**: the unit its size is declared in, the largest size allowed, and how the
+  component says what it starts with.
+- **What the runtime's own work costs in steps**, for a call across an interface, and how deep
+  calls may go.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
