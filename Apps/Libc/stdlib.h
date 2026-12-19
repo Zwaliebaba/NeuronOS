@@ -1,4 +1,5 @@
-// stdlib.h — the library's, stage 2a (Design/Compiler.md, "The stages"): the allocator, conversions of text to integers, absolute values, and ending a program.
+// stdlib.h — the library's, stages 2a and 2b (Design/Compiler.md, "The stages"): the allocator, conversions of text to
+// numbers, absolute values, and ending a program.
 #pragma once
 
 #include <stddef.h>
@@ -22,6 +23,16 @@ long strtol(const char* restrict _text, char** restrict _end, int _base);
 unsigned long strtoul(const char* restrict _text, char** restrict _end, int _base);
 long long strtoll(const char* restrict _text, char** restrict _end, int _base);
 unsigned long long strtoull(const char* restrict _text, char** restrict _end, int _base);
+
+/// The conversions of text to floating point (C23 7.24.1.5): white space, a sign, then a decimal or hexadecimal number, INF
+/// or INFINITY, or NAN with an optional (n-char-sequence), in any case. The result is rounded once, to the nearest, ties
+/// to even, from the exact value, and a float is never made by way of a double. A number too large is infinity and one
+/// too small is a subnormal or zero, with the sign, and errno is not set. With nothing to convert the result is 0 and
+/// `*_end` is `_text`. A NAN that follows a '-' has its sign bit set.
+double strtod(const char* restrict _text, char** restrict _end);
+float strtof(const char* restrict _text, char** restrict _end);
+long double strtold(const char* restrict _text, char** restrict _end);
+double atof(const char* _text);
 
 int atoi(const char* _text);
 long atol(const char* _text);

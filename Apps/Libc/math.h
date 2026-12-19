@@ -1,0 +1,158 @@
+// math.h — the library's, stage 2b (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one
+// correctly rounded operation. sqrt is an instruction, and the rest of the mathematics (exp, log, pow, the
+// trigonometric functions, fma, hypot, cbrt) comes with stage 3. The rounding mode is always to nearest, there are no
+// exception flags, and errno is not set, which this library does not have: where C says it is, the value C returns is
+// all there is.
+#pragma once
+
+#include <stddef.h>
+
+#include "Nc/Nc.h"
+
+#define HUGE_VAL ((double)(1.0f / 0.0f))
+#define HUGE_VALF (1.0f / 0.0f)
+#define HUGE_VALL ((long double)(1.0f / 0.0f))
+#define INFINITY (1.0f / 0.0f)
+#define NAN (0.0f / 0.0f)
+
+// The same numbers as the platform the reference compiler runs on gives them.
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+
+#define FP_ILOGB0 (-2147483647 - 1)
+#define FP_ILOGBNAN (-2147483647 - 1)
+
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling 0
+
+typedef float float_t;
+typedef double double_t;
+
+/// The classes of a number, and the sign of one, for the macros below, which choose between the two by size.
+int NcLibcClassifyFloat(float _value);
+int NcLibcClassifyDouble(double _value);
+int NcLibcSignBitFloat(float _value);
+int NcLibcSignBitDouble(double _value);
+int NcLibcIsUnordered(double _left, double _right);
+int NcLibcIsLessGreater(double _left, double _right);
+
+#define fpclassify(x) (sizeof(x) == sizeof(float) ? NcLibcClassifyFloat((float)(x)) : NcLibcClassifyDouble((double)(x)))
+#define isfinite(x) (fpclassify(x) >= FP_ZERO)
+#define isinf(x) (fpclassify(x) == FP_INFINITE)
+#define isnan(x) (fpclassify(x) == FP_NAN)
+#define isnormal(x) (fpclassify(x) == FP_NORMAL)
+#define signbit(x) (sizeof(x) == sizeof(float) ? NcLibcSignBitFloat((float)(x)) : NcLibcSignBitDouble((double)(x)))
+
+// A comparison with a number that is not a number is false and raises nothing here, so these are the operators.
+#define isgreater(x, y) ((x) > (y))
+#define isgreaterequal(x, y) ((x) >= (y))
+#define isless(x, y) ((x) < (y))
+#define islessequal(x, y) ((x) <= (y))
+#define islessgreater(x, y) NcLibcIsLessGreater((double)(x), (double)(y))
+#define isunordered(x, y) NcLibcIsUnordered((double)(x), (double)(y))
+
+/// The square root is an instruction, correctly rounded.
+NC_BUILTIN double sqrt(double _value);
+NC_BUILTIN float sqrtf(float _value);
+long double sqrtl(long double _value);
+
+double fabs(double _value);
+float fabsf(float _value);
+long double fabsl(long double _value);
+double copysign(double _magnitude, double _sign);
+float copysignf(float _magnitude, float _sign);
+long double copysignl(long double _magnitude, long double _sign);
+
+/// To an integer, in the direction the name says. `round` goes half away from zero, `roundeven`, `rint` and `nearbyint`
+/// half to even.
+double floor(double _value);
+float floorf(float _value);
+long double floorl(long double _value);
+double ceil(double _value);
+float ceilf(float _value);
+long double ceill(long double _value);
+double trunc(double _value);
+float truncf(float _value);
+long double truncl(long double _value);
+double round(double _value);
+float roundf(float _value);
+long double roundl(long double _value);
+double roundeven(double _value);
+float roundevenf(float _value);
+long double roundevenl(long double _value);
+double rint(double _value);
+float rintf(float _value);
+long double rintl(long double _value);
+double nearbyint(double _value);
+float nearbyintf(float _value);
+long double nearbyintl(long double _value);
+
+/// To an integer type. A value outside the type's range gives its largest or smallest value, and not a number gives 0, as
+/// the conversion of P-code does.
+long lrint(double _value);
+long lrintf(float _value);
+long lrintl(long double _value);
+long long llrint(double _value);
+long long llrintf(float _value);
+long long llrintl(long double _value);
+long lround(double _value);
+long lroundf(float _value);
+long lroundl(long double _value);
+long long llround(double _value);
+long long llroundf(float _value);
+long long llroundl(long double _value);
+
+/// The remainders are exact. `remquo` gives the low three bits of the quotient, with its sign.
+double fmod(double _left, double _right);
+float fmodf(float _left, float _right);
+long double fmodl(long double _left, long double _right);
+double remainder(double _left, double _right);
+float remainderf(float _left, float _right);
+long double remainderl(long double _left, long double _right);
+double remquo(double _left, double _right, int* _quotient);
+float remquof(float _left, float _right, int* _quotient);
+long double remquol(long double _left, long double _right, int* _quotient);
+
+double modf(double _value, double* _whole);
+float modff(float _value, float* _whole);
+long double modfl(long double _value, long double* _whole);
+double frexp(double _value, int* _exponent);
+float frexpf(float _value, int* _exponent);
+long double frexpl(long double _value, int* _exponent);
+double ldexp(double _value, int _exponent);
+float ldexpf(float _value, int _exponent);
+long double ldexpl(long double _value, int _exponent);
+double scalbn(double _value, int _exponent);
+float scalbnf(float _value, int _exponent);
+long double scalbnl(long double _value, int _exponent);
+double scalbln(double _value, long _exponent);
+float scalblnf(float _value, long _exponent);
+long double scalblnl(long double _value, long _exponent);
+
+int ilogb(double _value);
+int ilogbf(float _value);
+int ilogbl(long double _value);
+double logb(double _value);
+float logbf(float _value);
+long double logbl(long double _value);
+
+double nextafter(double _from, double _toward);
+float nextafterf(float _from, float _toward);
+long double nextafterl(long double _from, long double _toward);
+double nexttoward(double _from, long double _toward);
+float nexttowardf(float _from, long double _toward);
+long double nexttowardl(long double _from, long double _toward);
+
+double fmin(double _left, double _right);
+float fminf(float _left, float _right);
+long double fminl(long double _left, long double _right);
+double fmax(double _left, double _right);
+float fmaxf(float _left, float _right);
+long double fmaxl(long double _left, long double _right);
+double fdim(double _left, double _right);
+float fdimf(float _left, float _right);
+long double fdiml(long double _left, long double _right);
