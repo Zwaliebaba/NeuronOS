@@ -10,13 +10,13 @@ above them. They are written down so that they can be challenged.
 
 ## Why
 
-NeuronOS is not only a place where your data lives. It also has to *deliver* something: code that
+NeuronCore is not only a place where your data lives. It also has to *deliver* something: code that
 runs where it is needed, on a well-connected machine in a datacenter and on small machines near
 where things happen, working together.
 
 The usual shape for that is the microservice: a long-running process with a network address, found
 through a directory, protected by a mesh that adds identity, authorization, retries and timeouts.
-NeuronOS does not import that shape, because each of those additions is already a primitive here:
+NeuronCore does not import that shape, because each of those additions is already a primitive here:
 principals, capabilities, intents and deadlines. What is missing is only a way to **run an object**.
 
 ## What an active object is
@@ -40,8 +40,8 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
 - **It belongs to exactly one task**, as every object does, and has that task's sensitivity
   ([Workspace.md](Workspace.md#sensitivity)).
 
-**An active object is not a *service*.** A service is a process of NeuronOS itself, and
-[Platform.md](Platform.md#what-neuronos-is-on-a-machine) lists them. An active object is something
+**An active object is not a *service*.** A service is a process of NeuronCore itself, and
+[Platform.md](Platform.md#what-neuroncore-is-on-a-machine) lists them. An active object is something
 those services run. The two words are kept apart, in prose and in names.
 
 ## Where it runs
@@ -87,10 +87,10 @@ A **node** is a machine of yours that exists to host active objects.
 *Node* on its own always means one of these. A *storage node* is a different thing: it is not yours
 and holds only ciphertext ([Objects.md](Objects.md#off-site-backup)).
 
-A node is one of your devices ([Identity.md](Identity.md#principals)): it has its own hardware-backed
-key and is delegated to in your key-event log. It is headless: it is paired with a code
-([Identity.md](Identity.md#pairing-a-headless-device)), it is added and removed with a root key like
-every device, and it never suspends another device
+A node is one of your devices ([Identity.md](Identity.md#principals)): it has its own
+hardware-backed key and is delegated to in your key-event log. It is headless: it is paired with a
+code ([Identity.md](Identity.md#pairing-a-headless-device)), it is added and removed with a root key
+like every device, and it never suspends another device
 ([Identity.md](Identity.md#device-lifecycle)). The event that adds it records whether it stands
 **on your premises or is rented**. Nobody is there to unlock a node, so it unlocks itself when it
 starts; a stolen node works for whoever holds it until you suspend it.
@@ -218,12 +218,12 @@ outcomes (AGENTS.md R22). The ones a caller meets:
 
 ## A closed world
 
-Every caller and every host is a machine running NeuronOS, reached in its own protocol over UDP
+Every caller and every host is a machine running NeuronCore, reached in its own protocol over UDP
 ([Vision.md](Vision.md#scope-of-the-first-design)). Nothing else can call an active object, and an
 active object can call nothing else.
 
 A hotel, a bank or a cloud AI model is therefore **not reachable in the first design**. Where a
-scenario needs one, it is a **mock**: a NeuronOS machine labelled as an outside system or as
+scenario needs one, it is a **mock**: a NeuronCore machine labelled as an outside system or as
 untrusted compute, behaving as that party would. The rules for outside systems and untrusted compute
 are unchanged and are exercised against the mocks
 ([Failure.md](Failure.md#outside-systems)).
@@ -286,4 +286,4 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The interface as a header.** How an active object's exports are written, how a caller's handle
   to one looks, and which protocol states that handle has
   ([Components.md](Components.md#handles-and-protocol-state)).
-- **Reaching anything that is not NeuronOS.** Not part of this design.
+- **Reaching anything that is not NeuronCore.** Not part of this design.

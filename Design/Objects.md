@@ -165,8 +165,8 @@ The vision's thesis is that the machine is a cache, and devices take one of thre
 ## Off-site backup
 
 Home devices hold full copies, but they can all be in one house. So your objects are also backed up
-to a **storage node somewhere else, which is trusted with nothing**. A storage node is a machine that
-runs NeuronOS and speaks its protocol, so no other protocol is needed to reach it
+to a **storage node somewhere else, which is trusted with nothing**. A storage node is a machine
+that runs NeuronCore and speaks its protocol, so no other protocol is needed to reach it
 ([Vision.md](Vision.md#scope-of-the-first-design)). It can be a machine you rent or one somebody
 else runs; it is trusted the same either way.
 
@@ -237,8 +237,8 @@ a change that arrives twice or out of order is applied once.
 ## Consistency
 
 **Every head declares, when it is created, how it reconciles, and the choice never changes.**
-Changing it means making a new object. This is the vision's "NeuronOS exposes the consistency choice".
-There are three modes, a fourth that is deferred, and one exception:
+Changing it means making a new object. This is the vision's "NeuronCore exposes the consistency
+choice". There are three modes, a fourth that is deferred, and one exception:
 
 | Mode | For | Rule | During a partition |
 |---|---|---|---|
@@ -303,8 +303,8 @@ result that stays *not confirmed* until the other side confirms it
 
 ## CRDT types
 
-**NeuronOS provides a fixed set of CRDT types, and apps build their data out of them.** Every device
-then merges with the same well-tested code, and two devices can't disagree because of a buggy
+**NeuronCore provides a fixed set of CRDT types, and apps build their data out of them.** Every
+device then merges with the same well-tested code, and two devices can't disagree because of a buggy
 app-supplied merge.
 
 - **Register** — a single value. Concurrent writes keep both values until one is chosen, so nothing
@@ -356,8 +356,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   including a new device that asks for the backup before it is in your key-event log.
 - **Key epochs in detail.** The format of an epoch's record, and how long the records of old
   epochs are kept.
-- **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and what
-  gives way when it is full.
+- **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
+  what gives way when it is full.
 - **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are
   shown to you.
 - **App-supplied merge functions**, if the fixed set proves too small.

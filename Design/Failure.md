@@ -16,9 +16,9 @@ The vision says that partition, latency and partial trust are visible in the API
   reports *which* kind of not-happening occurred.
 - **Latency:** every operation that may leave the machine takes a **deadline**. The shared
   description of your machines ([Execution.md](Execution.md#placement)) gives the expected latency
-  before a call is made, not only after it is late. A deadline bounds how long the caller waits, **not
-  when the effect happens**: an effect can still land after the caller has stopped waiting, which is
-  why intents exist ([below](#intents-and-safe-retries)).
+  before a call is made, not only after it is late. A deadline bounds how long the caller waits,
+  **not when the effect happens**: an effect can still land after the caller has stopped waiting,
+  which is why intents exist ([below](#intents-and-safe-retries)).
 - **Partial trust:** a result carries evidence of how it was produced, and the caller says what
   evidence it needs.
 
@@ -26,7 +26,7 @@ The vision says that partition, latency and partial trust are visible in the API
 
 An operation that may involve another machine ends in exactly one of these. An operation across a
 splittable link between two components of one app is such an operation, wherever the two are
-running ([Components.md](Components.md#components-and-links)). The set is **fixed by NeuronOS**.
+running ([Components.md](Components.md#components-and-links)). The set is **fixed by NeuronCore**.
 An app may attach its own typed detail to a failure, but cannot add a kind, so every caller
 handles every kind.
 
@@ -117,14 +117,14 @@ different IDs. So retries rest on **intents**:
 
 ### Outside systems
 
-**No outside system is reachable in the first design.** NeuronOS speaks only its own protocol over
+**No outside system is reachable in the first design.** NeuronCore speaks only its own protocol over
 UDP ([Vision.md](Vision.md#scope-of-the-first-design)), and the systems below speak HTTPS. The rules
-in this section are kept, and are exercised against **mocks**: NeuronOS machines labelled as outside
-systems, which behave as the authority over their own effects. Reaching a real one is not part of
-this design.
+in this section are kept, and are exercised against **mocks**: NeuronCore machines labelled as
+outside systems, which behave as the authority over their own effects. Reaching a real one is not
+part of this design.
 
-A hotel, a bank or an airline doesn't run NeuronOS. It is the authority over its own effects, and it
-keeps our guarantees only as far as it promises to. Each interface to an outside system therefore
+A hotel, a bank or an airline doesn't run NeuronCore. It is the authority over its own effects, and
+it keeps our guarantees only as far as it promises to. Each interface to an outside system therefore
 declares:
 
 - **Whether it honors an idempotency key**, and if so, its scope and how long the provider remembers
@@ -154,10 +154,10 @@ policies have names, from strongest to weakest:
 | **Attested** | A fresh attestation, for this component and these inputs, that passes the attestation policy |
 | **Signed** | The executing machine's signature over this component, these inputs and this result |
 
-A result whose evidence falls short is not returned; the call fails as *not trusted*. **Even a result
-that qualifies is a proposal**: a device of yours checks it against the caller's policy and only then
-commits it into your objects. Meeting a policy says how the result was made, not that it suits every
-use, so the policy is chosen per use, not per machine.
+A result whose evidence falls short is not returned; the call fails as *not trusted*. **Even a
+result that qualifies is a proposal**: a device of yours checks it against the caller's policy and
+only then commits it into your objects. Meeting a policy says how the result was made, not that it
+suits every use, so the policy is chosen per use, not per machine.
 
 ## Showing it to you
 

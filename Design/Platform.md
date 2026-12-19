@@ -8,7 +8,7 @@ above them. They are written down so that they can be challenged.
 
 ## Why
 
-NeuronOS is a layer on the operating system a machine already has, not an operating system of its
+NeuronCore is a layer on the operating system a machine already has, not an operating system of its
 own. Nothing in its five characteristics needs a kernel. A kernel would need a boot loader, drivers,
 a network stack and a storage layout before any of the ideas could be shown, and it would run only
 on machines set aside for it. What running on someone else's operating system costs is written
@@ -16,7 +16,7 @@ under [What is trusted](#what-is-trusted).
 
 ## Words
 
-- **The platform** is the operating system NeuronOS runs on. The first two are Linux and Windows.
+- **The platform** is the operating system NeuronCore runs on. The first two are Linux and Windows.
 - **A port** is the code that implements the [platform contract](#the-platform-contract) for one
   platform.
 
@@ -27,13 +27,13 @@ two unreadable.
 
 ## Three contracts
 
-NeuronOS is the same on every platform because three things are fixed, each on its own.
+NeuronCore is the same on every platform because three things are fixed, each on its own.
 
 | Contract | Between | What fixes it |
 |---|---|---|
-| **The app contract** | an app and NeuronOS | P-code, and the interfaces NeuronOS offers, written as C headers ([Components.md](Components.md)) |
-| **The machine contract** | two machines | The NeuronOS protocol over UDP and the canonical encodings (AGENTS.md R21, R24) |
-| **The platform contract** | NeuronOS and the platform | One narrow interface, implemented once per platform ([below](#the-platform-contract)) |
+| **The app contract** | an app and NeuronCore | P-code, and the interfaces NeuronCore offers, written as C headers ([Components.md](Components.md)) |
+| **The machine contract** | two machines | The NeuronCore protocol over UDP and the canonical encodings (AGENTS.md R21, R24) |
+| **The platform contract** | NeuronCore and the platform | One narrow interface, implemented once per platform ([below](#the-platform-contract)) |
 
 - **An app, a signed change and a datagram are the same bytes on every platform.** A component built
   once runs on Linux and on Windows, and a Linux machine and a Windows machine are peers like any
@@ -44,7 +44,7 @@ NeuronOS is the same on every platform because three things are fixed, each on i
 - **Each contract has its own version** *(follows)*. A new port changes none of them, and a change
   to the platform contract changes nothing an app or another machine can see.
 
-## What NeuronOS is on a machine
+## What NeuronCore is on a machine
 
 **A set of ordinary processes**, run under one account of the platform. This table is the one list
 of them, and the other documents point here.
@@ -78,13 +78,13 @@ The identity broker, the object store, the runtime and the placement scheduler a
   some to another machine. This lets the fewest processes see what your objects say.
 - **The workspace is an object, not a service** ([Workspace.md](Workspace.md#the-workspace)). What
   draws it is decided with display and input.
-- **The processes talk over an IPC of NeuronOS's own**, carried on a channel the port provides. Its
-  messages are the same on every platform, and what a call carries is the same on a channel as in
-  a datagram ([Components.md](Components.md#what-a-call-carries)).
-- **A device is one installation** *(follows)*: NeuronOS installed under one account on one machine,
-  with its own device key ([Identity.md](Identity.md#principals)). Two accounts on one machine are
-  two devices. Copying an installation's files to another machine does not copy the device, because
-  the device key stays in the hardware it was made in.
+- **The processes talk over an IPC of NeuronCore's own**, carried on a channel the port provides.
+  Its messages are the same on every platform, and what a call carries is the same on a channel as
+  in a datagram ([Components.md](Components.md#what-a-call-carries)).
+- **A device is one installation** *(follows)*: NeuronCore installed under one account on one
+  machine, with its own device key ([Identity.md](Identity.md#principals)). Two accounts on one
+  machine are two devices. Copying an installation's files to another machine does not copy the
+  device, because the device key stays in the hardware it was made in.
 - **A node is the same thing without anyone sitting at it** *(follows)*: a Linux server in a
   datacenter, or a small machine at a site ([ActiveObjects.md](ActiveObjects.md#nodes)).
 
@@ -102,7 +102,7 @@ port.
 | **Network** | UDP datagrams over IPv4 and IPv6, and nothing else (AGENTS.md R24) |
 | **Storage** | Byte stores private to the installation, which only grow: a record is appended and flushed, and is durable when the port says it is — whole, or absent after a crash ([Objects.md](Objects.md#durability)) |
 | **Hardware keys** | Making keys that can't be exported, for the device: one to sign with and one to unwrap with. And reaching a security key, for the root keys ([Identity.md](Identity.md#principals)) |
-| **IPC** | A channel between two NeuronOS processes on one machine |
+| **IPC** | A channel between two NeuronCore processes on one machine |
 | **Display and input** | A surface to draw on, and the keys and pointer ([Deferred](#deferred)) |
 | **A console** | Lines of text out, for a machine with no display: a pairing code, a log |
 
@@ -128,7 +128,7 @@ port.
 
 ## Confinement
 
-NeuronOS has no kernel of its own to enforce capabilities and the egress check. They are enforced
+NeuronCore has no kernel of its own to enforce capabilities and the egress check. They are enforced
 by keeping each process to what it was handed.
 
 - **An app instance's process holds no socket, can open no file and holds no key.** It reaches
@@ -138,7 +138,7 @@ by keeping each process to what it was handed.
   Everything that leaves the machine therefore passes the broker, which is where the egress check
   is made ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
-  ([What NeuronOS is on a machine](#what-neuronos-is-on-a-machine)).
+  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
 - **The port does the confining**, with what its platform offers: seccomp and Landlock on Linux, an
   AppContainer on Windows. Each port's ADR says what its mechanism stops and what it does not.
 - **A port that can't confine a process is not a port** *(follows)*. Confinement is part of the
@@ -153,15 +153,16 @@ Confinement puts the structure in place; it is not a claim that a hostile app is
 
 ## Sealed from the platform
 
-- **An app sees only NeuronOS objects and interfaces.** No interface offered to an app names a file,
-  a folder, the clipboard, a printer, a camera or another program of the platform (AGENTS.md R26).
+- **An app sees only NeuronCore objects and interfaces.** No interface offered to an app names a
+  file, a folder, the clipboard, a printer, a camera or another program of the platform (AGENTS.md
+  R26).
 - **So the first design can't open a file from the platform's folders, and can't save one there**
   *(follows)*. Getting data in and out is a later design.
 - **The display, the keyboard and the pointer are the exception** *(follows)*. A view is drawn and
   takes input, or nothing could be used. What is on the screen can be captured by other programs of
   the platform, which is not defended against.
 
-The reason is the egress rule. A bridge to the platform is a way for data to leave NeuronOS's
+The reason is the egress rule. A bridge to the platform is a way for data to leave NeuronCore's
 control without leaving the machine: once it is in an ordinary folder, any program can send it
 anywhere.
 
@@ -171,17 +172,18 @@ Running on a platform means trusting it. The first design does **not** defend ag
 
 - **The platform itself**: its kernel, drivers, system libraries and firmware.
 - **Whoever administers the machine.** An administrator can read the memory of any process.
-- **Other programs running under your account** *(follows)*. They can read what NeuronOS stores and
-  can interfere with its processes. What NeuronOS stores is encrypted, and the device key can't be
-  copied out of its hardware, but a program that controls a NeuronOS process can use both.
+- **Other programs running under your account** *(follows)*. They can read what NeuronCore stores
+  and can interfere with its processes. What NeuronCore stores is encrypted, and the device key
+  can't be copied out of its hardware, but a program that controls a NeuronCore process can use
+  both.
 
 What still holds is everything that rests on cryptography and not on the machine underneath: a lost
 or stolen device, losing every device, a stolen node, untrusted storage for the backup, and
 untrusted compute ([Identity.md](Identity.md#trust-and-threats)).
 
-**No ambient authority is true inside NeuronOS, and stops at its edge.** The platform has accounts,
-paths and an administrator. None of them is visible from inside, and none of them is defended
-against from outside.
+**No ambient authority is true inside NeuronCore, and stops at its edge.** The platform has
+accounts, paths and an administrator. None of them is visible from inside, and none of them is
+defended against from outside.
 
 ## Building for a platform
 
@@ -212,7 +214,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   calls directly or through the C library the distribution ships; on Windows, which system
   libraries. Where a platform's headers and link libraries come from when the toolchain is LLVM
   alone is part of it.
-- **The IPC** between NeuronOS's processes: its framing, how a call is cancelled, and how
+- **The IPC** between NeuronCore's processes: its framing, how a call is cancelled, and how
   backpressure works. What a call carries is settled
   ([Components.md](Components.md#what-a-call-carries)), and a channel is handed over only when a
   process starts.
@@ -222,9 +224,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   reached, and what a machine without key hardware does — a container, and many rented machines.
   The algorithms both platforms' key hardware can sign with constrain the choice in
   [Identity.md](Identity.md#deferred).
-- **Installing and updating**: how NeuronOS gets onto a machine, how a release is signed and checked,
-  a floor below which nothing rolls back, and what the platform's own signing rules demand.
-- **Display and input**: whether NeuronOS draws everything itself on a surface, or uses each
+- **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
+  checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
+- **Display and input**: whether NeuronCore draws everything itself on a surface, or uses each
   platform's own controls. The first is one code base and is weak on accessibility and text input;
   the second is one interface per platform.
 - **A simulated platform**: a port for tests that cuts links, stops processes, skews clocks and
@@ -238,7 +240,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   whether a UDP datagram can be received there, and whether downloaded code may run at all. What a
   phone can do as a narrow client before its platform has a port is an open topic
   ([Vision.md](Vision.md#open-topics)).
-- **Import and export** between NeuronOS and the platform.
+- **Import and export** between NeuronCore and the platform.
 - **Other programs under your account**, and whether anything can be done about them.
 - **Keys and sockets in one process.** The identity broker holds the keys and also reads datagrams
   that strangers can send. Splitting the two, so that the process that parses what arrives holds

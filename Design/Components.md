@@ -9,9 +9,9 @@ above them. They are written down so that they can be challenged.
 
 ## Why
 
-NeuronOS has an instruction set and a compiler of its own. The usual choice would be WebAssembly
+NeuronCore has an instruction set and a compiler of its own. The usual choice would be WebAssembly
 and its Component Model, which exist so that programs in many languages, from many vendors, can
-call each other. NeuronOS is a closed world with one language and one owner, so that is a cost
+call each other. NeuronCore is a closed world with one language and one owner, so that is a cost
 without a use here. Its own instruction set and compiler let it say what a general one can't: that
 a value is a capability, that calls on it come in an order, and that a call between two parts of
 an app may cross the network.
@@ -59,16 +59,16 @@ suite and more than one compiler to compare. P-code has only what is written her
 
 ## The compiler
 
-- **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronOS itself
-  — the services, the ports, the runtime and the compiler — is C built with LLVM.
+- **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronCore
+  itself — the services, the ports, the runtime and the compiler — is C built with LLVM.
 - **It accepts ordinary C**, the same C23 the rest of the tree is written in, with pointers and
   casts. What makes an app safe to run is the flat memory and the runtime's checks, not a
   restriction on the language.
-- **What NeuronOS adds to C is in headers** wherever it can be: types, and attributes the compiler
-  understands ([Interfaces](#interfaces)). The compiler is dedicated to NeuronOS, so it may know
+- **What NeuronCore adds to C is in headers** wherever it can be: types, and attributes the compiler
+  understands ([Interfaces](#interfaces)). The compiler is dedicated to NeuronCore, so it may know
   more than a header can say, and each such addition is an ADR.
 - **The routines a C library would provide to an app are written here** *(follows)*, as they are
-  for NeuronOS itself (AGENTS.md R14).
+  for NeuronCore itself (AGENTS.md R14).
 - **clang is the reference it is tested against** *(follows)*. A test program is built twice — by
   the compiler into P-code and run on the interpreter, and by clang into the machine's own
   instructions — and the two must print the same. That checks the compiler and the interpreter
@@ -90,7 +90,7 @@ suite and more than one compiler to compare. P-code has only what is written her
   types they pass. There is no second interface language and no generated binding.
 - **Attributes say what C can't.** They mark a type as a [handle](#handles-and-protocol-state), give
   a handle its protocol, and say whether a [link](#components-and-links) is fused or splittable.
-  Each is written through a macro from one NeuronOS header, which expands to nothing for a
+  Each is written through a macro from one NeuronCore header, which expands to nothing for a
   compiler that does not know the attribute. The same header then compiles under clang for the
   reference run, where an unknown attribute would otherwise be an error.
 - **Its interface is a component's request for authority.** What it imports lists what it needs.
@@ -190,10 +190,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   has.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
-- **The interfaces NeuronOS offers** to components.
+- **The interfaces NeuronCore offers** to components.
 - **How a refused call reaches the app**: stopping the instance, or an outcome it can handle.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
-- **Where the compiler runs**: as a development tool only, or also inside NeuronOS as a component.
+- **Where the compiler runs**: as a development tool only, or also inside NeuronCore as a component.
 - **Debugging** an app.
 - **Upgrades**: a new version of one component of an app while the others stay.

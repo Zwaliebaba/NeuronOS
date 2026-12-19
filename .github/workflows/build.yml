@@ -27,7 +27,7 @@ name: Build
 # X64 ONLY, for now. Arm64 joins the matrix when it is first built, as one more entry, not a new
 # job.
 #
-# LINUX ONLY, for now. NeuronOS runs on a platform, and Linux and Windows are the first two
+# LINUX ONLY, for now. NeuronCore runs on a platform, and Linux and Windows are the first two
 # (Design/Platform.md). The Windows port lands together with a Windows job here, because a port CI
 # never built is a port nobody knows works (AGENTS.md §6).
 #

@@ -10,7 +10,7 @@ above them. They are written down so that they can be challenged.
 
 ## The model
 
-Everything in NeuronOS is built from three primitives:
+Everything in NeuronCore is built from three primitives:
 
 | Primitive | Means | Example |
 |---|---|---|
@@ -65,14 +65,14 @@ You (person)            identifier = hash of the inception event
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
   useless without its PIN, which the key itself locks after a few wrong attempts.
-- **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronOS
+- **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronCore
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
   ([Objects.md](Objects.md#encryption-and-keys)). Neither is ever exported, and each can only be
   used while the device is unlocked. In the prototype software keys stand in; that tests the
   software path only, not physical custody. The person's log delegates to the device: "this key
-  acts for me". A device is one installation of NeuronOS, under one account on one machine
-  ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
+  acts for me". A device is one installation of NeuronCore, under one account on one machine
+  ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).
 - **A device does its everyday signing with a working key.** Hardware signs slowly, far too slowly
   to sign every change and every call. So the hardware key signs only a certificate for a
   short-lived **working key**, held in software while the device is unlocked, and the working key
@@ -159,9 +159,9 @@ on. Everything else takes a root key.
 
 ### When a suspension bites
 
-A suspension can't take effect on a device that hasn't heard of it yet. So "at once" means: **on each
-device, from the moment that device learns of it** — it then refuses the suspended device's calls
-and holds its work above the cut. What happens before that depends on the kind of authority:
+A suspension can't take effect on a device that hasn't heard of it yet. So "at once" means: **on
+each device, from the moment that device learns of it** — it then refuses the suspended device's
+calls and holds its work above the cut. What happens before that depends on the kind of authority:
 
 - **A device's own work rests on membership, not on a clock.** A change or a call signed by a device
   is judged from your key-event log alone: was the signer a device of yours at the log position it
@@ -305,8 +305,8 @@ bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
 
 ## Recovery from total loss
 
-If every device is gone — a fire at home while your bag is stolen — a surviving root key is enough to
-get everything back, **provided the backup can be shown to be current**:
+If every device is gone — a fire at home while your bag is stolen — a surviving root key is enough
+to get everything back, **provided the backup can be shown to be current**:
 
 1. **On a new device, a root key restores your identity.** The key-event log is fetched from the
    off-site backup ([Objects.md](Objects.md#off-site-backup)). Its signatures and hash links show
@@ -337,9 +337,9 @@ remedies:
 - **A lost root key** is removed by the other one, and a replacement is added. The recovery key is
   re-locked for the replacement.
 - **A recovery key that may have been disclosed** — because a root key and its PIN were both stolen,
-  say — is **rotated**: a new recovery key, and a new key epoch for every object, so new versions are
-  wrapped only for the new one. Backups taken before the rotation stay readable to whoever has the
-  old recovery key, which is the accepted limit.
+  say — is **rotated**: a new recovery key, and a new key epoch for every object, so new versions
+  are wrapped only for the new one. Backups taken before the rotation stay readable to whoever has
+  the old recovery key, which is the accepted limit.
 
 ## Capabilities
 
@@ -351,7 +351,7 @@ rights or gain caveats, never the reverse.
 |---|---|---|---|
 | **Read** an object | For a device, the object's key for an epoch, wrapped for that device. An agent or an active object has no key: it reads through a handle, on a machine that holds the wrapped key. | Without the key there is nothing to read | For a device, a new epoch whose key is not wrapped for it. For an agent or an active object, expiry or a revoker. |
 | **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, is a link on its signer's chain, and cites the log position its signer knew. Replicas admit it if the signer had the authority there and the change is on the chain at or below any cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
-| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an entry in a table the runtime keeps for one instance, reachable only over the one channel that instance was handed ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)). | The identity broker checks the chain, and the runtime turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
+| **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an entry in a table the runtime keeps for one instance, reachable only over the one channel that instance was handed ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)). | The identity broker checks the chain, and the runtime turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
 
 **A token is bound to its holder.** It names the holder — a device, or an agent or active object
 that a device signs for — and every call that presents it is signed by that device's working key,

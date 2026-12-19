@@ -142,7 +142,7 @@ Because the journal is in one place, in order:
 
 ### Audit trail
 
-**NeuronOS writes the audit trail, not the agent.** The identity broker and the runtime see every
+**NeuronCore writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
 The trail is complete for everything that passes those points, even when an agent is buggy, and
 costs nothing extra, because the broker sees those uses anyway.

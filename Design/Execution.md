@@ -11,7 +11,7 @@ above them. They are written down so that they can be challenged.
 
 ## Components
 
-- **An app is one or more components of P-code**, compiled from C by NeuronOS's own compiler
+- **An app is one or more components of P-code**, compiled from C by NeuronCore's own compiler
   ([Components.md](Components.md)). A component is stored and synced like any other object. Its
   identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
 - **It comes with a manifest** naming its publisher, its version, the hash of the
@@ -79,7 +79,7 @@ another.
 | **A storage node** | No | Ciphertext only | the off-site backup |
 | **A relay** | No | Nothing. It passes on traffic it can't read. | a machine that forwards between two of yours that can't reach each other directly |
 
-**Every machine in this table runs NeuronOS**, on Linux or on Windows, and is reached in its
+**Every machine in this table runs NeuronCore**, on Linux or on Windows, and is reached in its
 protocol over UDP. Which platform a machine has is not visible to the others and plays no part in
 placement *(follows)*. Nothing else is reachable in the first design
 ([Vision.md](Vision.md#scope-of-the-first-design)).
@@ -91,10 +91,10 @@ runs in, so residency can be checked.
 
 ## Placement
 
-**The device you start an app on decides where it runs.** There is no central scheduler, so placement
-works offline and has no single point of failure. To decide, each device reads a shared description
-of your machines: their hardware, region, measured latency, cost and current energy state. That
-description is itself a merged object, synced across your devices.
+**The device you start an app on decides where it runs.** There is no central scheduler, so
+placement works offline and has no single point of failure. To decide, each device reads a shared
+description of your machines: their hardware, region, measured latency, cost and current energy
+state. That description is itself a merged object, synced across your devices.
 
 **What a machine *is* does not come from that description** *(follows)*. Whether a machine is yours,
 its role, and whether a node is on your premises or rented are root-signed facts in your key-event
@@ -112,8 +112,8 @@ A placement is made in two steps:
      ([ActiveObjects.md](ActiveObjects.md#nodes)).
    - The machine has any hardware the component requires, such as a GPU.
    - The capabilities the instance needs are valid there.
-2. **The remaining candidates are ranked** by latency, cost and energy, with weights you set. Weights
-   can depend on the situation: a phone on battery weights energy more heavily.
+2. **The remaining candidates are ranked** by latency, cost and energy, with weights you set.
+   Weights can depend on the situation: a phone on battery weights energy more heavily.
 
 **"Run where the data is"** is the default ranking, and it settles most cases by itself.
 
@@ -131,8 +131,8 @@ moment it is sent.** That covers content sent to untrusted compute, prompts sent
 data sent to an outside system, and anything derived from your objects — summaries, results, logs
 and diagnostics. The identity broker makes the check, and no other path out exists (AGENTS.md R23).
 
-In the first design a cloud model and an outside system are **mocks**: NeuronOS machines labelled as
-untrusted compute or as an outside system, because nothing else is reachable
+In the first design a cloud model and an outside system are **mocks**: NeuronCore machines labelled
+as untrusted compute or as an outside system, because nothing else is reachable
 ([ActiveObjects.md](ActiveObjects.md#a-closed-world)). The check is the same for a mock as it would
 be for the real thing.
 
@@ -213,13 +213,13 @@ The runtime is a service ([AGENTS.md §2](../AGENTS.md#2-repository-shape)): an 
 on the platform, written in freestanding C that is the same on every platform
 ([Platform.md](Platform.md#building-for-a-platform)). Its interpreter runs in each instance's
 process, and the service keeps what a fault there must not reach: the handles, their protocol
-states and the instance's label ([Platform.md](Platform.md#what-neuronos-is-on-a-machine)).
+states and the instance's label ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).
 
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The interfaces NeuronOS offers** to components, and P-code's instruction set
+- **The interfaces NeuronCore offers** to components, and P-code's instruction set
   ([Components.md](Components.md#deferred)).
 - **Formats.** The component manifest format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
