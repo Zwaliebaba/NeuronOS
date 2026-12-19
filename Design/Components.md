@@ -174,7 +174,10 @@ against the size of a component or against work for the compiler, their size win
   no other rounding mode and there are no exception flags, so C's `<fenv.h>` has nothing to control
   *(follows)*.
 - **A result that is not a number has one bit pattern**, the same for every operation on every
-  machine.
+  machine: `7FF8000000000000` for binary64 and `7FC00000` for binary32, the quiet one with its
+  sign bit clear. arm64 gives that by itself; on x86-64 the interpreter rewrites what the
+  processor gives. A compiler test must not print such a value *(follows)*, because clang's
+  program on x86-64 would print it with a minus sign.
 - **Converting a floating-point number to an integer saturates.** A number too large gives the
   largest integer of that type, one too small gives the smallest, and one that is not a number
   gives zero. C leaves all three undefined, and the processors disagree.
@@ -190,6 +193,10 @@ against the size of a component or against work for the compiler, their size win
 - **A charge is the number of instructions executed since the last one.** So the counter is an
   exact count of the instructions an instance has run, and a long stretch without a jump is not
   free. An instruction that works on a length, such as copying a block, adds that length.
+- **A call across an interface costs one step and the bytes of its values**, those of the message
+  and those of its answer. The encoding is canonical, so that is the same on every machine, and
+  an app can't have the runtime do a great deal of work for one step. Waiting for the other side
+  costs nothing here: that is what the deadline is for.
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
 - **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to
@@ -550,7 +557,8 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **The interpreter and the verifier are tested on their own, below the compiler.** Every
   instruction has known-answer tests, including each case in which it stops the instance, and
   every rule of the verifier has a component that it refuses. They are written out as encoded
-  instructions in the unit tests. No program whose behavior C defines reaches an oversized shift
+  instructions in the unit tests, built there by helper functions in C. P-code has no text form
+  and there is no assembler. No program whose behavior C defines reaches an oversized shift
   or a division by zero, so the comparison with clang never tests what the runtime's promise of
   one defined result rests on (AGENTS.md R27).
 
@@ -654,7 +662,7 @@ little-endian, and nothing in a description or in a call's values is padded.
 | Named interface count | 1 | How many other interfaces its values name |
 | Name length | 1 | 1 to 255 |
 | Name | | The interface's name: the bytes of a C identifier |
-| Named interfaces | | The hash of each, in the order they are first named |
+| Named interfaces | 32 each | The hash of each ([Objects.md](Objects.md#what-an-object-is)), in the order they are first named |
 | Operations | | Each as below, in the header's order |
 
 **An operation**
@@ -861,8 +869,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
 - **The verifier's rules**, written so that each can be tested.
-- **The rest of floating point**: the one bit pattern itself, and the routines such as square root.
-- **What the runtime's own work costs in steps**, for a call across an interface.
+- **The rest of floating point**: the routines an app's library provides, such as rounding to a
+  whole number.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
