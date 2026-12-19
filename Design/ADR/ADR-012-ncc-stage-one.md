@@ -67,9 +67,10 @@ goes through `NcConsoleWrite` and the library's `stdout`.
 - **A program is a component that exports `NcProgram`.** `NcProgramRun(handle, arguments, argumentBytes,
   &status)` hands it its arguments: a 32-bit count, then that many strings, each ending in a zero. `Start.c`
   builds `argv` from them (at most 255) and calls `main`. It flushes `stdout` and returns `main`'s status.
-- **`exit(status)` flushes and ends the instance with `end`**, and `abort()` ends it with `stop 6`. A status the
-  compiler can't work out is reduced modulo 256 with `and32` and reported by `end` from its slot
-  ([ADR-014](ADR-014-end-takes-its-status-from-a-slot.md)); a constant one is reported as it is.
+- **`exit(status)` flushes and ends the instance with `end`**, and `abort()` ends it with `stop 6`. The status is
+  reported modulo 256 whether or not it is a constant: one the compiler can't work out is reduced
+  with `and32`, and `end` reports it from its slot
+  ([ADR-014](ADR-014-end-takes-its-status-from-a-slot.md)).
 - **`NcProgram` is exported only when `main` is defined**, so a component with no `main` is a library of
   interfaces like any other.
 

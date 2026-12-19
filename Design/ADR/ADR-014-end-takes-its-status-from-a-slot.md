@@ -29,12 +29,13 @@ owner kept the chain for stage 1 and asked for a change to P-code that removes i
   old form kept `k` in the bits that are now `b` and `c`, and kept `a` zero. An old `end` with any
   status but 0 is refused by the verifier as an unused field that is not zero, and an old `end 0`
   reads as `end s0`, which every function has.
-- **Bringing the status down to what a host can report is not P-code's business.** A process on
-  Windows or on Linux reports 8 bits, so `exit(300)` reports 44 there and 300 here. ncc keeps
-  what ADR-012 gave a status it can't work out, modulo 256, now as `and32` before `end`. A
-  constant status is reported as it is. A compiler test that compares the status of a program
-  with a reference compiler's keeps the status between 0 and 255, or reduces it to 8 bits
-  itself.
+- **Bringing the status down to what a host can report is not P-code's business; it is the
+  compiler's.** A process on Windows or on Linux reports 8 bits, and `end` reports 32. ncc
+  reports every status modulo 256, as a process would (owner decision, 2026-12-19): one it can't
+  work out through `and32` before `end`, and a constant one already reduced in its `const32`.
+  Before, a constant reached `end` unreduced; only a direct call of the built-in `__nc_end` writes
+  one, since `exit` passes its status on as a parameter, so no program's status changed. `stop`'s
+  number is not reduced.
 - **The text form follows the table**: `end s4`. The assembler refuses `end 4` as an operand of
   the wrong kind.
 
@@ -43,9 +44,10 @@ owner kept the chain for stage 1 and asked for a change to P-code that removes i
 The row in `PCode/Instruction.cpp` and in the instruction table of
 [Components.md](../Components.md#the-instructions); the interpreter, which reads the slot; ncc,
 which no longer writes the chain; ADR-012's account of `exit`, which says what it writes now; and
-the tests that wrote `end` with a constant, in PCodeTests, RuntimeTests and AssemblerTests. One test
-is new, that `end` reports the low half of a slot, whether it was written by `const64` or came in as
-a parameter; and the assembler's test of operands of the wrong kind now refuses `end 4`. One count
+the tests that wrote `end` with a constant, in PCodeTests, RuntimeTests and AssemblerTests. Two tests
+are new: that `end` reports the low half of a slot, whether it was written by `const64` or came in as
+a parameter; and that ncc reports `__nc_end(300)` as 44. The assembler's test of operands of the
+wrong kind now refuses `end 4`. One count
 of steps grew by one, for the `const32` that now comes before an `end`.
 
 ## What this forecloses

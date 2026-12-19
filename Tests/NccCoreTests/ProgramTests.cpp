@@ -573,6 +573,19 @@ int main(void)
     Assert::AreEqual(std::int64_t{44}, run.status);
   }
 
+  TEST_METHOD(EndReportsAConstantStatusModulo256)
+  {
+    // exit's status reaches `end` as a parameter; only a direct call of the built-in writes a constant.
+    const ProgramRun run = RunProgram(R"C(#include "NcLibc.h"
+int main(void)
+{
+  __nc_end(300);
+}
+)C");
+    Assert::IsTrue(run.end == ProgramEnd::Ended);
+    Assert::AreEqual(std::int64_t{44}, run.status);
+  }
+
   TEST_METHOD(AbortStopsTheInstance)
   {
     const ProgramRun run = RunProgram(R"C(#include <stdio.h>
