@@ -104,13 +104,24 @@ against the size of a component or against work for the compiler, their size win
 
 - **Frames and return addresses are not in the instance's memory.** The interpreter keeps them. A
   fault in an app's own code can corrupt its data, and can never change where a call returns.
-- **How deep calls may go has a bound**, and passing it stops the instance *(follows)* (AGENTS.md
-  R16).
+- **A call copies a run of slots.** The instruction names the function, the first of a run of the
+  caller's slots, and a slot for the result. As many slots as the function has parameters are
+  copied into the first slots of the new frame, and returning copies one slot back.
+- **A function returns one value or none** *(follows)*. A struct comes back through memory, and so
+  do the arguments of a function that takes a varying number of them. Both are the compiler's
+  work, and the runtime sees only slots and stores.
+- **A component declares how many slots its frames may take in all**, as it declares its memory.
+  That many are set aside when the instance starts, and a call whose frame does not fit stops the
+  instance. So how deep calls go is bounded, known before the start and the same on every machine
+  (AGENTS.md R16).
 - **A local whose address is taken lives in the instance's memory** *(follows)*, on a stack the
   compiler lays out there. The runtime knows nothing of that stack: it is data like any other.
 - **A function pointer is an index into the component's table of functions.** A call through one
-  checks that the index is in the table and that the function there has the type the call
-  expects, and stops the instance otherwise.
+  checks that the index is in the table, that the function there takes as many slots as the call
+  passes, and that it returns a value if the call expects one. Otherwise the instance stops.
+- **That check knows nothing of C's types.** It is what keeps the frames sound and no more. A call
+  through a pointer of the wrong type with the right count goes through, and what it corrupts is
+  that app's own data.
 
 **Memory and C's types**
 
@@ -134,6 +145,13 @@ against the size of a component or against work for the compiler, their size win
   out for a 64-bit Linux machine *(follows)*, so the comparison with clang
   ([The compiler](#the-compiler)) can cover programs whose output depends on layout. On Windows
   clang's `long` is 32 bits, so a test that depends on its width is compared on Linux only.
+
+- **Three instructions work on a block of memory: copy, fill and compare.** Each takes addresses
+  and a length and checks its ranges once. C copies structs constantly, and a loop of single
+  loads and stores in an interpreter is many times slower.
+- **A block instruction that would leave the memory stops the instance before it writes a byte**
+  *(follows)*, and a copy whose two ranges overlap gives what copying through a third place would.
+  Each has one result, like every other instruction.
 
 **Arithmetic**
 
@@ -319,7 +337,8 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The list of instructions**, and the number each has.
+- **The list of instructions**, the number each has, and how the fields of the word are used by
+  those that need more than three, such as a call through a pointer and a compare of two blocks.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
 - **The component format**: how P-code, the interface and the links are laid out, and how the
@@ -328,8 +347,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The rest of floating point**: the one bit pattern itself, and the routines such as square root.
 - **An instance's memory**: the unit its size is declared in, the largest size allowed, and how the
   component says what it starts with.
-- **What the runtime's own work costs in steps**, for a call across an interface, and how deep
-  calls may go.
+- **What the runtime's own work costs in steps**, for a call across an interface.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
