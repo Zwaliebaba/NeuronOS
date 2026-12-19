@@ -452,6 +452,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   | Zero | 4 | Must be zero |
   | Memory size | 8 | The instance's memory, in bytes |
   | Read-only size | 8 | How many bytes at the start of the memory can't be written; no more than the memory image size |
+  | Call area size | 8 | How many bytes at the end of the memory the runtime uses for the values of a call that enters the component |
   | Frame slots | 8 | How many slots the instance's frames may take in all |
   | Interface size | 8 | In bytes |
   | Export count | 4 | |
@@ -582,6 +583,134 @@ This is what the compiler writes and what the runtime is given: one file for one
   outcome, a typed detail, and evidence where there is any
   ([Failure.md](Failure.md#outcomes)).
 
+## The interface's encoding
+
+**This section is a draft for the owner's review.** It follows from [Interfaces](#interfaces) and
+[What a call carries](#what-a-call-carries); nothing in it has been built. Every number is
+little-endian, and nothing in a description or in a call's values is padded.
+
+**The interface section of a component file**
+
+| Field | Bytes | What it is |
+|---|---|---|
+| Interface count | 4 | How many entries follow |
+| Zero | 4 | Must be zero |
+| *for each interface:* | | |
+| Role | 4 | 1 imported, 2 exported, 3 only named by another interface in this list |
+| Description size | 4 | In bytes |
+| Description | | See below; then zero bytes up to a multiple of 8 |
+
+- **`calli` names an interface by its place in this list**, counted from 0.
+- **A component is handed one handle for each import when it starts**, and their numbers are 1, 2,
+  3 and so on in the order of this list. Handle number 0 is never a handle.
+- **The description is read by a parser**, unlike the code, so it has a fuzz target (AGENTS.md §3).
+
+**An interface's description** — these bytes are what is hashed to name the interface.
+
+| Field | Bytes | What it is |
+|---|---|---|
+| Encoding version | 4 | The version of this encoding |
+| Link kind | 1 | 1 fused, 2 splittable |
+| State count | 1 | How many protocol states the handle has: 1 to 254. A handle starts in state 0 |
+| Operation count | 2 | |
+| Named interface count | 1 | How many other interfaces its values name |
+| Name length | 1 | 1 to 255 |
+| Name | | The interface's name: the bytes of a C identifier |
+| Named interfaces | | The hash of each, in the order they are first named |
+| Operations | | Each as below, in the header's order |
+
+**An operation**
+
+| Field | Bytes | What it is |
+|---|---|---|
+| Name length | 1 | 1 to 255 |
+| Name | | The bytes of a C identifier |
+| Kind | 1 | 1 a read, free of side effects (AGENTS.md R22); 2 a write |
+| Parameter count | 1 | |
+| Result count | 1 | |
+| Protocol | 3 for each state | Whether the call is allowed in that state (0 or 1); the state after it when its effect is *done*; the state after it when its effect is *none*. 255 as a state means the handle is closed |
+| Parameters | | Each a value, as below |
+| Results | | Each a value, as below |
+
+- **The protocol goes by the effect, not by each outcome.** Every outcome already states its effect
+  ([Failure.md](Failure.md#outcomes)). *Done* and *none* each name the next state, and *unknown*
+  always leaves only the calls that resolve the intent ([Handles and protocol
+  state](#handles-and-protocol-state)). A call across a fused link has no outcome and counts as
+  *done*.
+- **A deadline and an intent are not listed as parameters.** Every operation of a splittable
+  interface takes a deadline, and every write on one belongs to an intent, so the link kind and
+  the operation's kind already say so.
+
+**A value** — one parameter or one result.
+
+| Field | Bytes | What it is |
+|---|---|---|
+| Shape | 1 | 1 one number or handle; 2 a block of fixed size; 3 a counted array |
+| Element size | 4 | The bytes one element takes in a component's memory, as C lays it out. Zero for shape 1 |
+| Run count | 2 | How many runs follow: exactly 1 for shape 1 |
+| Runs | 12 each | As below, in order of their place |
+
+**A run** — some number of the same kind of thing, side by side in memory.
+
+| Field | Bytes | What it is |
+|---|---|---|
+| Kind | 1 | See the table below |
+| Handle mode | 1 | For a handle: 1 lent for the call, 2 given for good. Otherwise zero |
+| Handle's interface | 2 | For a handle: 0 this interface, otherwise the place of a named interface, from 1. Otherwise zero |
+| Count | 4 | How many, at least 1 |
+| Place | 4 | Where the first one lies in the element, in bytes |
+
+| Kind | What | Bytes in memory | Bytes in a call |
+|---|---|---|---|
+| 1, 2, 3, 4 | Unsigned integer of 8, 16, 32, 64 bits | 1, 2, 4, 8 | the same |
+| 5, 6, 7, 8 | Signed integer of 8, 16, 32, 64 bits | 1, 2, 4, 8 | the same |
+| 9 | `bool` | 1 | 1; any byte but 0 or 1 makes the call *rejected* |
+| 10, 11 | `float`, `double` | 4, 8 | the same bits |
+| 12 | Handle | 4 | none: it goes in the list of handles |
+
+- **A struct is its runs.** The description holds where each run lies and not how the struct was
+  nested, so the decoder walks one flat list. The runs lie in rising order, none overlaps another
+  and none passes the element's size, and the verifier checks all three.
+- **An enum is the integer it states**, and its names are not in the description.
+- **The places come from the compiler and are part of the hash.** They are the same for every
+  component, because the data model is one ([The P-code machine](#the-p-code-machine)). A wrong
+  place can only make the runtime read the wrong bytes of the component that gave it.
+- **An interface can't name itself through another** *(follows)*. It names others by their hashes,
+  so two interfaces that each pass a handle to the other can't both be written down. An interface
+  may pass handles to itself.
+
+**A call's values** — the bytes of a message, and of its answer.
+
+| For each parameter, or each result, in order | Bytes |
+|---|---|
+| Shape 1 or 2 | Each run in order, each thing in it at its size in a call |
+| Shape 3 | The count, 4 bytes; then that many elements, each as its runs |
+| A counted-array result, in the call | The room there is, 4 bytes, counted in elements |
+
+Handles are left out of the bytes and listed beside them, in the order they are met.
+
+**What `calli` reads from the slots after `a`**, in this order:
+
+| Slots | What |
+|---|---|
+| 1 | The number of the handle the call is made on |
+| 1, on a splittable interface | The deadline, as the nanoseconds that are left |
+| 1, for a write on a splittable interface | The address of the intent |
+| For each parameter | Shape 1: the number or the handle, 1 slot. Shape 2: its address, 1 slot. Shape 3: its address and its count, 2 slots |
+| For each result | Shape 1 or 2: the address to write it to, 1 slot. Shape 3: the address, the room there is, and the address of a 32-bit count to write, 3 slots |
+
+- **`a` receives the outcome as a number**, 1 to 14 in the order of the table in
+  [Failure.md](Failure.md#outcomes). Across a fused link it is always 1.
+- **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
+  was.
+- **An exported function is called with the same slots**, less the deadline and the intent, which
+  the runtime keeps. The addresses it is given lie in the component's **call area**.
+- **A component declares a call area: the last bytes of its memory**, as many as its header says.
+  For each call that enters it, the runtime puts the blocks and arrays that arrive there, and
+  sets aside the room for what goes back. A component handles one call at a time, so one area is
+  enough, and nothing is allocated in it on anyone's behalf. A call whose values don't fit is
+  *rejected*.
+
 ## Handles and protocol state
 
 A handle already has a lifetime: once it is closed, using it fails. A protocol adds the order of
@@ -653,12 +782,12 @@ the calls in between.
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **The numbers `stop` and `end` report**, and what the caller of an instance is told of each.
-- **What `calli` passes**: how its slots become the call's message, which waits for the
-  interface's canonical encoding.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
-- **The bytes of the interface's canonical encoding**, which the component file carries, and of a
-  call's values.
+- **The intent as an app holds it**, and the detail and the evidence that come with an outcome:
+  how each is laid out and where `calli` puts it.
+- **How an exported function learns what is left of its deadline**, to pass it on.
+- **The largest message**, in bytes and in handles.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
