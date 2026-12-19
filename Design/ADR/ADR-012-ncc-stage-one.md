@@ -6,7 +6,7 @@ Release has not been built. On 2026-12-19 the owner decided four
 things: build stage 1 of [Compiler.md](../Compiler.md#the-stages); take the draft's proposals for its open points;
 put the sources of apps in `Apps/Nc/` and `Apps/Libc/`; and land the work in the pull request that holds the draft.
 Every proposal that was taken, and every choice made while building that the draft did not settle, is listed under
-[For the owner to confirm](#for-the-owner-to-confirm). None of them is decided until the owner says so.
+[Confirmed by the owner](#confirmed-by-the-owner), and the owner confirmed all of them as written on 2026-12-19.
 
 ## Context
 
@@ -110,7 +110,16 @@ the test. The test then compares what the program printed and how it ended. One 
 `NcConsole` written out from Components.md's tables, and requires the compiler to give the same bytes. Another
 compiles twice and compares.
 
-## For the owner to confirm
+## Confirmed by the owner
+
+The owner confirmed every point below as written on 2026-12-19. Three of them come with what follows from them:
+
+- **Point 12** stands for stage 1 only. An `end` that takes its status from a slot is asked of P-code, as a change
+  of its own with its own ADR, and the chain in `Apps/Libc/Exit.c` goes when that lands.
+- **Point 18** is a known gap: nested blocks stop at 96 where C23's least limit is 127. Closing it would need a
+  parser and a generator that do not recurse, and nothing asks for that yet.
+- **Point 3**: the front takes the sizes from its command line when the first app needs sizes other than the
+  defaults, so that the switches are spelled against a need.
 
 Taken from the draft (Compiler.md, [Open](../Compiler.md#open-for-the-owner)):
 
