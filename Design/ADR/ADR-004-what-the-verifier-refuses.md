@@ -56,6 +56,20 @@ applies them. Those the design states outright are not repeated here. The ones i
   returned is decided with calls across an interface, in the ADR that lands with them.
 - **`ret` and `retv` are checked wherever they stand**, not only as a function's last
   instruction.
+- *(owner, 2026-12-19)* **The constants section holds each number once, in the order the code
+  first loads it, and every entry is loaded.** The code is read in the order it stands — function
+  after function, instruction after instruction — and the first `constw` of each entry must name
+  the next entry not yet loaded: one that stands further on is *constant out of order*, reported
+  at that instruction. An entry no `constw` names is *constant unused*, and an entry whose number
+  an earlier entry already holds is *constant repeated*; each is reported with its index, and
+  where several entries break one rule the first is reported. A compiler that asks for a
+  constant's index as it emits the code gets this order without trying, and so does the
+  assembler's `=`. The search for a repeat sorts the numbers with their places, so it is not a
+  comparison of each with each.
+- *(owner, 2026-12-19)* **The memory image does not end in a zero byte past its read-only part.**
+  The memory is zero past the image, so a zero at its end could be stated or not: one component,
+  two files. The read-only part keeps its zeros, since its size says which bytes can't be
+  written. *Image ends in zero* is checked with the rest of the memory's sizes.
 
 How the verifier is built:
 
@@ -74,6 +88,9 @@ How the verifier is built:
 
 - A function of no slots, which a compiler could otherwise emit for an empty `void f(void)`. It
   emits one slot.
+- A constants section laid out by anything but first use — sorted, grouped by function, or
+  shared between components — and a constant written for a load that was later optimized away.
+  A compiler that drops code drops its constants with it, and numbers what remains again.
 - A component of more than 65,536 interfaces, or one that calls an interface it exports without
   also importing it.
 - Borrowing the bytes of a component in place, without a copy. A file mapped read-only by the
@@ -86,7 +103,7 @@ How the verifier is built:
   hashes compared in constant time. These are public names and no secret depends on them, and
   the comparison that decides whether two are the same is still the constant-time one; the order
   only says where to look.
-- **Not canonical, and known:** the constants section may hold an entry twice or one that no
-  instruction loads, and a memory image may end in zeros it did not need to state. Both are the
-  compiler's choice today. Making them canonical is a rule for the compiler and a check here, and
-  is left until the compiler exists.
+- **Every part of a component now has one accepted spelling.** The constants section and the
+  memory image were the last parts with more than one, and were left so at first, as the
+  compiler's choice; the owner decided to demand one spelling before the compiler exists rather
+  than after.

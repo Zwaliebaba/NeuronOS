@@ -42,4 +42,13 @@ inline void ExpectFaultAt(Runtime::VerifyFault _expected, std::uint32_t _functio
   Assert::AreEqual(_instructionIndex, error.instructionIndex);
 }
 
+/// A fault in the constants section, with the entry it was found at.
+inline void ExpectConstantFault(Runtime::VerifyFault _expected, std::uint64_t _constantIndex, const Bytes& _file)
+{
+  using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+  const Runtime::VerifyError error = VerifyBytes(_file);
+  Assert::AreEqual(static_cast<std::uint32_t>(_expected), static_cast<std::uint32_t>(error.fault));
+  Assert::AreEqual(_constantIndex, error.constantIndex);
+}
+
 } // namespace Neuron::RuntimeTests

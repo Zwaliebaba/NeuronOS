@@ -190,14 +190,14 @@ public:
 
   /// Answers the pending call with one of the fixed outcomes and a detail (ADR-009). The results, as bytes in the
   /// interface's encoding, come with an outcome whose effect is *done* and with no other; the handle goes to the
-  /// state its protocol names for that effect. A detail the runtime keeps for itself becomes zero. An answer that
-  /// is refused changes nothing: the call is still pending, and the component never sees it. An outcome that
-  /// leaves the effect unknown is refused for now, because what a handle allows after one belongs to a splittable
-  /// link.
+  /// state its protocol names for that effect. The detail reaches the caller as it is, NeuronCore's own details
+  /// included, since a provided interface is the runtime's own side. An answer that is refused changes nothing:
+  /// the call is still pending, and the component never sees it. An outcome that leaves the effect unknown is
+  /// refused for now, because what a handle allows after one belongs to a splittable link.
   [[nodiscard]] AnswerStatus AnswerPending(PCode::Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept;
 
   /// The results of the operation that has returned, in the interface's encoding. Good until the next call is
-  /// entered, and empty unless the outcome was *done*.
+  /// entered, and empty unless the outcome's effect was *done*.
   [[nodiscard]] std::span<const std::uint8_t> AnswerBytes() const noexcept;
 
   [[nodiscard]] InstanceState State() const noexcept;
@@ -247,8 +247,8 @@ private:
   [[nodiscard]] bool EnterFunction(std::uint32_t _componentIndex, std::uint32_t _functionNumber,
                                    std::span<const std::uint64_t> _arguments) noexcept;
 
-  // Hands the innermost call's answer to the component that made it. Everything is checked first: when the answer
-  // is not None, nothing has changed and the call is still the innermost.
+  // Hands the innermost call's answer to the component that made it, with the detail as the caller is to see it.
+  // Everything is checked first: when the answer is not None, nothing has changed and the call is still the innermost.
   [[nodiscard]] CallFault DeliverAnswer(PCode::Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer) noexcept;
   RunResult StopAtCaller(CallFault _fault) noexcept;
 

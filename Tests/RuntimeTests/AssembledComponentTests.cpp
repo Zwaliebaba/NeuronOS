@@ -134,9 +134,9 @@ public:
     Assert::AreEqual<std::uint64_t>(4096, component.Header().memoryBytes);
     Assert::AreEqual<std::uint64_t>(64, component.Header().frameSlotCount);
     Assert::AreEqual<std::uint64_t>(256, component.Header().callAreaBytes);
-    // "adder", and after it zeros up to a multiple of 8 and the count of calls.
+    // "adder" and nothing after it: the count of calls starts at zero, and so does the memory past the image.
     Assert::AreEqual<std::uint64_t>(5, component.Header().readOnlyBytes);
-    Assert::AreEqual<std::size_t>(16, component.MemoryImage().size());
+    Assert::AreEqual<std::size_t>(5, component.MemoryImage().size());
 
     Assert::AreEqual<std::size_t>(1, component.Interfaces().size());
     const Runtime::ComponentInterface& adder = component.Interfaces()[0];
@@ -171,7 +171,7 @@ public:
     ExpectTextRefused(Runtime::VerifyFault::WrongFileSize, good + ".header image 8\n");
     ExpectTextRefused(Runtime::VerifyFault::CallAreaExceedsMemory, good + ".header callarea 4097\n");
     ExpectTextRefused(Runtime::VerifyFault::ReadOnlyExceedsImage, good + ".header readonly 1\n");
-    ExpectTextRefused(Runtime::VerifyFault::ImageExceedsMemory, ".version 1\n.memory 4\n.data\n.zero 5\n");
+    ExpectTextRefused(Runtime::VerifyFault::ImageExceedsMemory, ".version 1\n.memory 4\n.data\n.zero 4\n.u8 1\n");
     ExpectTextRefused(Runtime::VerifyFault::InterfaceDescriptionBad, ".version 1\n.interface T fused import\n  .states 0\n.end\n");
     ExpectTextRefused(Runtime::VerifyFault::WrongExportCount, ".version 1\n.interface T fused export\n  .operation F write\n.end\n");
     ExpectTextRefused(Runtime::VerifyFault::ExportNoSuchFunction,
@@ -318,20 +318,20 @@ again:
     ExpectOneSpelling(file);
   }
 
-  TEST_METHOD(ConstantsThatAreNotWhatTheAssemblerWouldMakeHaveOneSpelling)
+  TEST_METHOD(ConstantsThatAreNotWhatTheAssemblerWouldMakeAreRefused)
   {
-    // An entry twice, and one nothing uses: the verifier accepts both, and `=` would have written neither.
-    ExpectOneSpelling(AssembleText(R"pasm(
-.version 1
-.constant 9
-.constant 9
-.constant 3
-.function F params 0 slots 2
-    constw s1, 1
-    constw s1, 0
-    retv
-.end
-)pasm"));
+    // `=` writes each number once, in the order the code first loads it; `.constant` is for writing the rest.
+    const std::string_view head = ".version 1\n.function F params 0 slots 2\n";
+    ExpectOneSpelling(AssembleText(std::string(head) + "    constw s1, =3\n    constw s1, =9\n    constw s1, =3\n    retv\n.end\n"));
+    ExpectFaultAt(Runtime::VerifyFault::ConstantOutOfOrder, 1, 0,
+                  AssembleText(".version 1\n.constant 9\n.constant 3\n" + std::string(head.substr(11)) +
+                               "    constw s1, 1\n    constw s1, 0\n    retv\n.end\n"));
+    ExpectConstantFault(
+      Runtime::VerifyFault::ConstantUnused, 1,
+      AssembleText(".version 1\n.constant 9\n.constant 3\n" + std::string(head.substr(11)) + "    constw s1, 0\n    retv\n.end\n"));
+    ExpectConstantFault(Runtime::VerifyFault::ConstantRepeated, 1,
+                        AssembleText(".version 1\n.constant 9\n.constant 9\n" + std::string(head.substr(11)) +
+                                     "    constw s1, 0\n    constw s1, 1\n    retv\n.end\n"));
   }
 
   TEST_METHOD(AComponentWrittenAsBytesHasOneSpellingToo)
@@ -341,12 +341,14 @@ again:
     component.callAreaBytes = 64;
     component.readOnlyBytes = 2;
     component.memoryImage = {'h', 'i', 0, 0, 7};
-    component.constants = {5, 5, 0xFFFFFFFFFFFFFFFFu};
+    component.constants = {5, 7, 0xFFFFFFFFFFFFFFFFu};
     component.interfaces.push_back({1, Join({Start(1, 1, 1, 0, "Console"), Operation("Write", 1, 0), Allowed(), ArrayOfU8()})});
     component.interfaces.push_back({2, Join({Start(1, 1, 1, 0, "Service"), Operation("Run", 0, 0), Allowed()})});
     component.exports = {1};
     // The call's result goes to s1, and the handle and the array's address and count are in the three slots after it.
-    component.functions.push_back({5, 1, 1, {0x0000000200010004u, 0x000000000001004Bu, 0x000000000000004Du}});
+    // Before it, `constw s1, 0`, `constw s1, 1` and `constw s1, 2`: each entry is loaded, and in its order.
+    component.functions.push_back(
+      {5, 1, 1, {0x0000000000010004u, 0x0000000100010004u, 0x0000000200010004u, 0x000000000001004Bu, 0x000000000000004Du}});
     ExpectOneSpelling(component.Build());
   }
 };

@@ -251,6 +251,27 @@ public:
     ExpectFault(VerifyFault::ReadOnlyExceedsImage, parts.Build());
   }
 
+  TEST_METHOD(TheImageDoesNotEndInAZeroPastItsReadOnlyPart)
+  {
+    // Memory past the image is zero already, so a zero at the image's end is a second spelling of the same
+    // component. The read-only part is kept whole: its size says where writing faults.
+    ComponentBytes parts = Smallest();
+    parts.memoryImage = {0xEE, 0};
+    ExpectFault(VerifyFault::ImageEndsInZero, parts.Build());
+    parts.memoryImage = {0};
+    ExpectFault(VerifyFault::ImageEndsInZero, parts.Build());
+    parts.memoryImage = {0, 0xEE};
+    ExpectAccepted(parts.Build());
+    parts.memoryImage = {0xEE, 0};
+    parts.readOnlyBytes = 2;
+    ExpectAccepted(parts.Build());
+    parts.memoryImage = {0, 0, 0};
+    parts.readOnlyBytes = 3;
+    ExpectAccepted(parts.Build());
+    parts.readOnlyBytes = 2;
+    ExpectFault(VerifyFault::ImageEndsInZero, parts.Build());
+  }
+
   // ── The interfaces ────────────────────────────────────────────────────────────────────────────────────────────
 
   TEST_METHOD(AnInterfaceSectionThatDoesNotSplitIsRefused)

@@ -388,8 +388,9 @@ public:
     {
       Assert::AreEqual(PCode::MakeResultWord(outcome, 300), read(outcome, 300, {}));
       Assert::AreEqual(PCode::MakeResultWord(outcome, 0), read(outcome, 0, {}));
-      // A detail NeuronCore keeps for itself is not a provided interface's to give, whatever the outcome.
-      Assert::AreEqual(PCode::MakeResultWord(outcome, 0), read(outcome, static_cast<std::uint32_t>(Detail::NoSuchHandle), {}));
+      // A provided interface is the runtime's own side, so NeuronCore's details are its to give.
+      Assert::AreEqual(PCode::MakeResultWord(outcome, static_cast<std::uint32_t>(Detail::NoSuchHandle)),
+                       read(outcome, static_cast<std::uint32_t>(Detail::NoSuchHandle), {}));
     }
     Assert::AreEqual(std::uint64_t{0x7777777777777777u}, group.U64At(0, ROOM));
     Assert::AreEqual(std::uint64_t{0x7777777777777777u}, group.U64At(0, COUNT));
@@ -462,8 +463,10 @@ public:
     Assert::AreEqual(DONE, AnswerAndReturn(group, 0, {0, 0, 0, 0}));
   }
 
-  TEST_METHOD(AProvidedInterfaceGivesADetailOfItsOwnAndNoOther)
+  TEST_METHOD(AProvidedInterfaceGivesAnyDetail)
   {
+    // A provided interface is the runtime's own side, so the numbers NeuronCore keeps for itself are its to give
+    // as well as an interface's own: what it says reaches the caller as it is.
     Group group = AppAndConsole();
     const auto write = [&group](std::uint32_t _detail)
     {
@@ -475,10 +478,9 @@ public:
     Assert::AreEqual(DoneWith(256), write(256));
     Assert::AreEqual(DoneWith(300), write(300));
     Assert::AreEqual(DoneWith(0xFFFFFFFFu), write(0xFFFFFFFFu));
-    // The numbers NeuronCore keeps for itself are not a provided interface's to give either.
-    Assert::AreEqual(DONE, write(1));
-    Assert::AreEqual(DONE, write(static_cast<std::uint32_t>(Detail::Faulted)));
-    Assert::AreEqual(DONE, write(255));
+    Assert::AreEqual(DoneWith(1), write(1));
+    Assert::AreEqual(DoneWith(static_cast<std::uint32_t>(Detail::Faulted)), write(static_cast<std::uint32_t>(Detail::Faulted)));
+    Assert::AreEqual(DoneWith(255), write(255));
   }
 
   TEST_METHOD(AMessageLargerThanTheProvidedInterfaceTakesRejectsTheCall)
@@ -588,17 +590,18 @@ public:
     Assert::AreEqual(std::uint64_t{20 + 4 + 1 + 4 + 1}, group.Instance().StepCount());
     ExpectState(InstanceState::Idle, group);
 
-    // A detail the runtime keeps for itself stops at the first link.
+    // A detail the runtime keeps for itself is the console's to give, since it is the runtime's own side, and the
+    // middle's to see. It is not the middle's to give, so it stops at the link between the two components.
     Enter(group, 0, 1, {HANDLE, BASE + 64});
     static_cast<void>(RunToCall(group));
     Assert::AreEqual(DONE, AnswerAndReturn(group, 14, {0, 0, 0, 0}));
-    // And an outcome that is not *done* is the middle's to see: it returns the *busy* it got, which its caller reads
-    // as done, because the call of the middle was carried out. The detail is the console's own, so it goes on, and
-    // the middle wrote nothing to the room for its result.
+    // An outcome whose effect is none goes on too: the middle returns the *busy* it got, with the console's own
+    // detail, and has no results to give, so the top's room for the size is as it was.
+    std::fill_n(group.Memory(0).begin() + 64, 8, std::uint8_t{0x77});
     Enter(group, 0, 1, {HANDLE, BASE + 64});
     static_cast<void>(RunToCall(group));
-    Assert::AreEqual(DoneWith(300), AnswerAndReturn(group, Outcome::Busy, 300, {}));
-    Assert::AreEqual(std::uint64_t{0}, group.U64At(0, BASE + 64));
+    Assert::AreEqual(PCode::MakeResultWord(Outcome::Busy, 300), AnswerAndReturn(group, Outcome::Busy, 300, {}));
+    Assert::AreEqual(std::uint64_t{0x7777777777777777u}, group.U64At(0, BASE + 64));
   }
 };
 
@@ -767,10 +770,19 @@ public:
       return result.value;
     };
     Assert::AreEqual(DONE, answer(1));
-    Assert::AreEqual(DONE, answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 9)));
-    Assert::AreEqual(DoneWith(300), answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 300)));
+    Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Rejected, 0), answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 9)));
+    Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Rejected, 300), answer(PCode::MakeResultWord(PCode::Outcome::Rejected, 300)));
     Assert::AreEqual(DONE, answer(DoneWith(255)));
     Assert::AreEqual(DoneWith(256), answer(DoneWith(256)));
+    // An outcome whose effect is unknown, or a number that is no outcome, breaks the interface: a fault at Answer's
+    // `ret`, its instruction 1, with no answer handed out.
+    for (const std::uint64_t returned : {std::uint64_t{0}, std::uint64_t{13}, std::uint64_t{15}})
+    {
+      Group faulting = ServiceAlone();
+      ExpectEntered(CallIn(faulting, SERVICE_ANSWER, OneNumber(returned)));
+      ExpectFaultIn(faulting.Instance().Run(NO_BUDGET), 0, FaultKind::BadAnswer, FunctionOf(SERVICE_ANSWER), 1);
+      Assert::IsTrue(faulting.Instance().AnswerBytes().empty());
+    }
   }
 
   TEST_METHOD(ResultsThatBreakTheInterfaceStopTheInstanceAndAreNotHandedOut)

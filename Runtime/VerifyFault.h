@@ -28,6 +28,7 @@ enum class VerifyFault : std::uint32_t
   CallAreaExceedsMemory, // a call area larger than the memory
   ImageExceedsMemory,    // an image larger than the memory less the call area
   ReadOnlyExceedsImage,  // a read-only part larger than the image
+  ImageEndsInZero,       // a last byte of the image, past the read-only part, that is zero: the memory is zero there anyway
 
   // The interfaces.
   InterfaceSectionBad,       // the section does not split into entries; `detail` is the InterfaceSectionFault
@@ -58,11 +59,16 @@ enum class VerifyFault : std::uint32_t
   NoSuchFunction,       // a call of a function that is not in the table
   JumpOutsideFunction,  // a jump to no instruction of its function
   NoSuchConstant,       // an entry that is not in the constants section
+  ConstantOutOfOrder,   // an entry loaded before one that stands ahead of it: the entries are in the order first loaded
   NoSuchInterface,      // a call across an interface that is not in the list
   InterfaceNotCallable, // a call across an interface the component exports
   NoSuchOperation,      // an operation the interface does not have
   WrongReturn,          // `ret` in a function that returns nothing, or `retv` in one that returns a value
-  FunctionDoesNotEnd    // a last instruction that is not `jmp`, `ret`, `retv`, `stop` or `end`
+  FunctionDoesNotEnd,   // a last instruction that is not `jmp`, `ret`, `retv`, `stop` or `end`
+
+  // The constants section, once the whole code is read.
+  ConstantUnused,  // an entry no instruction loads
+  ConstantRepeated // an entry that holds the same number as one before it
 };
 
 /// A refusal, and where in the component it was found. A field that does not apply is zero.
@@ -74,6 +80,7 @@ struct VerifyError
   std::uint32_t interfaceIndex = 0;   // from 0: the interface's place in the list
   std::uint32_t exportIndex = 0;      // from 0: the export's place in the exports section
   std::uint32_t detail = 0;           // the fault a reader in PCode gave, as its number
+  std::uint64_t constantIndex = 0;    // from 0: the entry of the constants section
 };
 
 } // namespace Neuron::Runtime
