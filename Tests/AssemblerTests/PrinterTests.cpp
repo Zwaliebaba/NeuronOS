@@ -3,8 +3,8 @@
 // The printer: a component back in the text form (Design/Components.md, "The text form"). What it prints assembles
 // to the bytes it was given, and it refuses bytes that have no text form.
 #include "pch.h"
-#include "Assembler/Assembler.h"
-#include "Assembler/Printer.h"
+#include "Tools/Assembler/Assembler.h"
+#include "Tools/Assembler/Printer.h"
 #include "PCode/Instruction.h"
 #include "PCode/Opcode.h"
 #include "Tests/AssemblerTests/AssembleHelpers.h"

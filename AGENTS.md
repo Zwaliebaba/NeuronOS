@@ -72,7 +72,7 @@ clang-tidy can require an *absent* prefix but cannot see a *present* suffix, so 
 - `.cpp` and `.h` for C++. Template implementations live in the header.
 - `.c` and `.h` for an app's C ([C for apps](#c-for-apps)).
 - `.pasm` for P-code in its text form ([`Design/Components.md`](Design/Components.md#the-text-form)).
-- `.py` for scripts under `Build/` and `Tools/`.
+- `.py` for scripts under `Build/`.
 - `.slnx`, `.vcxproj`, `.vcxproj.filters` and `.props` for the build.
 
 `.hpp`, `.cc`, `.cxx`, `.inl`, `.asm` and `.S` are not used. The exceptions are the names MSBuild and the Visual Studio wizards expect: `pch.h` and `pch.cpp`.
@@ -183,10 +183,12 @@ These are the standing constraints any layout has to satisfy. They follow from t
 CoreLibrary             ← routines that know no layer
 ├── Crypto              ← references CoreLibrary
 ├── PCode               ← references CoreLibrary: what P-code is, as data
-│   ├── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
-│   └── ComponentWriter ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
-│       └── Assembler   ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
-│           └── PasmTool ← the assembler's front, an executable
+│   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
+
+Tools/                  ← what writes a component: development tools, which never ship
+├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
+│   └── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
+│       └── PasmTool    ← the assembler's front, an executable
 
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, ComponentWriterTests, AssemblerTests
@@ -205,14 +207,15 @@ Tests/
 
 **The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its only platform is `x64`. A library is a static-library project, a service or a tool is an executable project, and a test suite is a native unit-test project. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, or inside `Tests/` if it is a test suite.
+**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its only platform is `x64`. A library is a static-library project, a service or a tool is an executable project, and a test suite is a native unit-test project. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, or inside `Tests/` if it is a test suite.
 
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
 - **`<Project>/<Platform>/`** holds the code for one platform: `Windows/` today. Only the project that implements the platform contract has such a directory, and only the files in it include the platform's headers. Platform-neutral code never includes a header from inside one. It calls the port through the platform contract's headers. That is what keeps the next platform a port rather than a rewrite.
+- **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler with its front when it comes. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
 - **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19).
 
-**Includes are spelled from the repository root.** Write `#include "Broker/CapTable.h"`, even from inside `Broker/`. The repository root, as `$(SolutionDir)`, is the only include directory a project adds for project headers. That makes every edge in the tree greppable: a `#include` of a platform's header outside a port, or of one service's header in another, is a layering violation you can see in the diff. A test suite's own header is spelled from the root like any other: `#include "Tests/PCodeTests/DescriptionBytes.h"`. The one exception is `#include "pch.h"`, which is each project's own and comes first in every `.cpp`, as MSVC requires.
+**Includes are spelled from the repository root.** Write `#include "Broker/CapTable.h"`, even from inside `Broker/`. The repository root, as `$(SolutionDir)`, is the only include directory a project adds for project headers. That makes every edge in the tree greppable: a `#include` of a platform's header outside a port, or of one service's header in another, is a layering violation you can see in the diff. A test suite's own header is spelled from the root like any other, `#include "Tests/PCodeTests/DescriptionBytes.h"`, and so is a development tool's: `#include "Tools/Assembler/Assembler.h"`. The one exception is `#include "pch.h"`, which is each project's own and comes first in every `.cpp`, as MSVC requires.
 
 **Keep the project files honest.** A file that compiles locally but is missing from its project fails only in CI — or worse, links a stale object nobody notices. What links into what is the project references in the `.vcxproj` files and nowhere else. A project that is missing from `.clang-tidy`'s `HeaderFilterRegex` is a project whose headers are unchecked, and `Build/CheckProjectFiles.py` compares the two.
 
@@ -314,7 +317,7 @@ python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE mu
 
 **The platform is the floor.** A port may call what Windows itself documents and ships — its system libraries, its sockets, its key store — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)). `RuntimeLibrary` is left at MSBuild's default, the C runtime as a DLL, until installing is designed ([`Design/Platform.md`](Design/Platform.md#deferred)); that default needs the Visual C++ redistributable on a machine, which is a thing installed beside, so it is a known open point and not a decision.
 
-**It binds what we ship, not what a development tool needs.** Python, clang-format and clang-tidy never ship, so a script under `Build/` or `Tools/` that needs a Python package does not reopen this rule. Third-party *content* — fonts, icons, sounds — is a different question, and it is the owner's: anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
+**It binds what we ship, not what a development tool needs.** Python, clang-format and clang-tidy never ship, so a script under `Build/` that needs a Python package does not reopen this rule. Third-party *content* — fonts, icons, sounds — is a different question, and it is the owner's: anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
 
 **Write from the specification, not from someone else's implementation.** Reading other implementations to understand a specification is how anyone learns one. Code transcribed from another implementation is still that implementation's code, under its licence, whatever its variables are called now.
 

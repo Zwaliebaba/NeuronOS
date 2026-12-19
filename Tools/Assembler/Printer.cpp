@@ -1,7 +1,7 @@
-// Assembler/Printer.cpp
+// Tools/Assembler/Printer.cpp
 #include "pch.h"
-#include "Assembler/Printer.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Printer.h"
+#include "Tools/Assembler/Assembler.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"

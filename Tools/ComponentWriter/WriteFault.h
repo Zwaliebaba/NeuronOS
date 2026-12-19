@@ -1,4 +1,4 @@
-// ComponentWriter/WriteFault.h
+// Tools/ComponentWriter/WriteFault.h
 //
 // Why the writer wrote nothing. The writer checks only what it must to write the bytes it was asked for: that every
 // count fits the field it goes in, that what names another thing names one that is there, and that the result is no

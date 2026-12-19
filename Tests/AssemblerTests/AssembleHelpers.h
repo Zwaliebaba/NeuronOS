@@ -5,7 +5,7 @@
 #pragma once
 
 #include "CppUnitTest.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Assembler.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "PCode/ComponentFile.h"
 #include "PCode/InterfaceDescription.h"

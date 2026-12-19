@@ -1,4 +1,4 @@
-// Assembler/AssembleFault.h
+// Tools/Assembler/AssembleFault.h
 //
 // Why the assembler refused a text (Design/Components.md, "The text form"). The assembler writes what it is told,
 // including a component the verifier will refuse, so these are faults of the text and never of the component.

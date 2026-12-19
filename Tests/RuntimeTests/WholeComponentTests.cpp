@@ -4,8 +4,8 @@
 // (Design/Components.md, "The compiler"; ADR-001). The verifier, the interpreter and the assembler share one list of
 // numbers, so they can agree with each other and still be wrong: this is what they are held against.
 #include "pch.h"
-#include "Assembler/Assembler.h"
-#include "Assembler/Printer.h"
+#include "Tools/Assembler/Assembler.h"
+#include "Tools/Assembler/Printer.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "Runtime/Component.h"
 #include "Tests/RuntimeTests/ComponentBytes.h"

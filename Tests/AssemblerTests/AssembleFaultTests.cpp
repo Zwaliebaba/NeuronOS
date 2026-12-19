@@ -3,8 +3,8 @@
 // Every way the assembler refuses a text, and the line it says the fault is on. The assembler writes a component
 // the verifier will refuse when it is told to, so each of these is a fault of the text itself.
 #include "pch.h"
-#include "Assembler/AssembleFault.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/AssembleFault.h"
+#include "Tools/Assembler/Assembler.h"
 #include "Tests/AssemblerTests/AssembleHelpers.h"
 
 #include <algorithm>

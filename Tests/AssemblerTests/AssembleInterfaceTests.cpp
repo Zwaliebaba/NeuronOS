@@ -3,7 +3,7 @@
 // What the assembler writes for an interface: its description, the hashes of the interfaces it names, its exports,
 // and a call of one of its operations (Design/Components.md, "The text form", "The interface's encoding").
 #include "pch.h"
-#include "Assembler/Assembler.h"
+#include "Tools/Assembler/Assembler.h"
 #include "Crypto/HashKind.h"
 #include "PCode/Instruction.h"
 #include "PCode/InterfaceDescription.h"

@@ -1,4 +1,4 @@
-// Assembler/Printer.h
+// Tools/Assembler/Printer.h
 //
 // Prints a component back in the text form (Design/Components.md, "The text form"). A component holds no names, so
 // a function is printed as `f` and its number and a label as `L` and its instruction's index. For a component the

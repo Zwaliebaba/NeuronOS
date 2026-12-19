@@ -1,4 +1,4 @@
-// PasmTool/Main.cpp
+// Tools/PasmTool/Main.cpp
 //
 // The front of the assembler (AGENTS.md §2, R13): the one place here that reads and writes files. It hands the
 // bytes of a file to the Assembler library, which touches no platform, and writes what comes back.
@@ -9,8 +9,8 @@
 // It ends with 0 when it did what was asked, 1 when it was asked wrongly or a file could not be read or written,
 // and 2 when the assembler refused the input.
 #include "pch.h"
-#include "Assembler/Assembler.h"
-#include "Assembler/Printer.h"
+#include "Tools/Assembler/Assembler.h"
+#include "Tools/Assembler/Printer.h"
 
 #include <algorithm>
 #include <cstddef>

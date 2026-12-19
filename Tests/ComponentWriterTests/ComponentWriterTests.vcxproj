@@ -93,7 +93,7 @@
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\ComponentWriter\ComponentWriter.vcxproj">
+    <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
       <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\PCode\PCode.vcxproj">

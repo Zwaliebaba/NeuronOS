@@ -1,10 +1,10 @@
-// Assembler/Lexer.h
+// Tools/Assembler/Lexer.h
 //
 // Splits one line of the text form into tokens (Design/Components.md, "The text form"). A token is a view of the
 // line, or a number already read; nothing here knows what a line means.
 #pragma once
 
-#include "Assembler/AssembleFault.h"
+#include "Tools/Assembler/AssembleFault.h"
 
 #include <cstdint>
 #include <string_view>

@@ -3,8 +3,8 @@
 // The component file as the writer writes it (Design/Components.md, "The component file"): the smallest one byte for
 // byte, one with every section against where the header says each lies, and what the writer refuses.
 #include "pch.h"
-#include "ComponentWriter/ComponentParts.h"
-#include "ComponentWriter/WriteFault.h"
+#include "Tools/ComponentWriter/ComponentParts.h"
+#include "Tools/ComponentWriter/WriteFault.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "PCode/ComponentFile.h"
 

@@ -67,7 +67,7 @@ number does. A label of a function belongs to that function. No name is written 
 
 **Ceilings.** A text of more than 16 MiB and a component of more than 64 MiB are refused
 (AGENTS.md R16), and the memory image is not written out before its size is known to fit. They
-are named constants in `Assembler/Assembler.h`, chosen as far above anything a test or an app
+are named constants in `Tools/Assembler/Assembler.h`, chosen as far above anything a test or an app
 needs, not measured. Two more came from the independent review, which found a text of 16 MiB
 that made the assembler hold over a gigabyte. A line has at most 2²⁰ tokens: a value of 65,535
 runs is written on one line, at up to eight tokens a run, and a token in memory is many times

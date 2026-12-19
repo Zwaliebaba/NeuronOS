@@ -4,8 +4,8 @@
 // interface's encoding"): against bytes written out by hand, the hash that names it, the order and the numbering of
 // the interfaces one names, and everything the writer refuses.
 #include "pch.h"
-#include "ComponentWriter/InterfaceParts.h"
-#include "ComponentWriter/WriteFault.h"
+#include "Tools/ComponentWriter/InterfaceParts.h"
+#include "Tools/ComponentWriter/WriteFault.h"
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
 #include "PCode/InterfaceEncoding.h"

@@ -1,4 +1,4 @@
-// ComponentWriter/ConstantPool.h
+// Tools/ComponentWriter/ConstantPool.h
 //
 // The constants section while a front builds it (Design/Components.md, "The component file"): 64-bit numbers that
 // `constw` names by their place. Equal numbers asked for share one entry.
