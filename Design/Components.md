@@ -518,6 +518,9 @@ This is what the compiler writes and what the runtime is given: one file for one
   component and which names it by its hash. The component holds only what runs. A build with
   that object and one without are the same component, with the same hash and the same signature,
   and no device has to carry the source's details in order to run it.
+- **That object holds each function's name, the source file and line each instruction came
+  from, and the names of data labels.** It holds no variable and no type, so it can say where a
+  fault happened and can't show a value.
 - **A stop is reported as a function's number and an instruction's index** *(follows)*, which that
   object turns back into a name and a line.
 - **Links are in the app's manifest.** A component states only what it imports and exports. The
@@ -801,6 +804,9 @@ Handles are left out of the bytes and listed beside them, in the order they are 
   sets aside the room for what goes back. A component handles one call at a time, so one area is
   enough, and nothing is allocated in it on anyone's behalf. A call whose values don't fit is
   *rejected*.
+- **Nothing else limits how large a call may be.** A component that is to receive large values
+  declares a large call area, within what its device allows, and between machines the session
+  splits a large message. Bulk data is meant to travel as an object passed by its handle.
 - **What arrives in the call area is gone when the call returns** *(follows)*. A component copies
   what it means to keep. The largest call it can take is fixed when it is built.
 
@@ -939,6 +945,51 @@ NcResult JournalClose(Journal* _journal, uint64_t _waitNanoseconds) NC_WRITE
 - **The markers come after the parameters and not before the function.** Both places are legal C23.
   This one is the one the repository's formatter lays out readably without being told about the
   macros.
+
+**What a program with `main` uses** — a draft of two interfaces NeuronCore offers. It compiles and
+is formatted like the example above.
+
+```c
+// What a program with main uses. A draft of two interfaces NeuronCore offers.
+#pragma once
+
+#include <stdint.h>
+
+#include "Nc/Nc.h"
+
+typedef enum NcConsoleStream : uint32_t
+{
+  NcConsoleStreamOutput = 1,
+  NcConsoleStreamError = 2
+} NcConsoleStream;
+
+/// Where a program's output goes. Fused: the console is on the machine the instance runs on.
+struct NC_INTERFACE(NC_FUSED) NcConsole;
+typedef struct NcConsole NcConsole;
+
+NcResult NcConsoleWrite(NcConsole* _console, NcConsoleStream _stream, const uint8_t* _bytes NC_COUNT(_byteCount),
+                        uint32_t _byteCount) NC_WRITE;
+
+/// What the compiler exports for a source that defines main.
+struct NC_INTERFACE(NC_FUSED) NcProgram;
+typedef struct NcProgram NcProgram;
+
+// The arguments are bytes, each argument ended by a zero byte. The status is what main returned.
+NcResult NcProgramRun(NcProgram* _program, const uint8_t* _arguments NC_COUNT(_argumentBytes), uint32_t _argumentBytes,
+                      int32_t* _outStatus) NC_WRITE;
+```
+
+- **The console takes output and gives no input.** Two streams, so that a test can compare what a
+  program printed without its diagnostics. Reading from standard input reports its end at once.
+- **Both are fused**, so neither call takes a deadline. A console is on the machine its instance
+  runs on.
+- **A program's arguments are one array of bytes**, from which the app's library builds `argc` and
+  `argv`. There is no environment: `getenv` finds nothing.
+- **Its status reaches whoever started it in one of two ways** *(follows)*: as the operation's
+  result when `main` returns, or as the number `end` reports when the program calls `exit`
+  further down.
+- **A program has no files** *(follows)*. Its library has `printf` and its kind, and no `fopen`: an
+  app reaches nothing on the platform (AGENTS.md R26).
 
 ## The text form
 
@@ -1179,7 +1230,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
 - **Looking an outcome up** when a retry is no longer allowed.
-- **The largest message**, in bytes and in handles.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
@@ -1192,6 +1242,5 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
-- **The interface that exports `main`, and the console's**, among the interfaces NeuronCore offers.
 - **Debugging** an app.
 - **Upgrades**: a new version of one component of an app while the others stay.
