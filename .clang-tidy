@@ -114,6 +114,13 @@ WarningsAsErrors: '*'
 HeaderFilterRegex: '(^|[/\\])(Library|Crypto|PCode|Runtime|Assembler|PasmTool|[A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
 
 CheckOptions:
+  # ── Errors: nothing throws, and an allocation that fails ends the process (ADR-002) ───────
+  # bugprone-exception-escape reports a `noexcept` function that an exception can leave. That is
+  # exactly the rule here, with one decided exception: the standard library reports an allocation
+  # that fails by throwing, and letting that end the process is the decision, not an oversight. So
+  # those three types are ignored and every other exception is still a finding.
+  - { key: bugprone-exception-escape.IgnoredExceptions,            value: 'bad_alloc,bad_array_new_length,length_error' }
+
   # ── Types: PascalCase, no prefix of any kind (R2, R5) ──────────────────────────────
   - { key: readability-identifier-naming.NamespaceCase,            value: CamelCase  }
   - { key: readability-identifier-naming.ClassCase,                value: CamelCase  }

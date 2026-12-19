@@ -27,6 +27,10 @@ R13), where an allocation that fails throws `std::bad_alloc`.
   throwing.
 - **Exception handling stays enabled in the compiler**, because the standard library and the
   unit-test framework are written for it.
+- **clang-tidy holds the line.** Its `bugprone-exception-escape` check reports any `noexcept`
+  function that an exception can leave. `.clang-tidy` tells it to ignore the three types the
+  standard library throws when an allocation fails — `bad_alloc`, `bad_array_new_length` and
+  `length_error` — and nothing else, so any other exception that could escape is a finding.
 
 ## What this forecloses
 
