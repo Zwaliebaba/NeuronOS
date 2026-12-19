@@ -166,20 +166,42 @@ jobs:
         shell: pwsh
         run: python Build\RunClangTidy.py
 
-      - name: Temporary, the stack of NccCoreTests' crashes under cdb
+      - name: Temporary, frame sizes and the tests of NccCoreTests that crash
         if: failure()
         shell: pwsh
         run: |
+          $dumpbin = Get-Command dumpbin.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          Write-Output "dumpbin: $($dumpbin.Source)"
+          foreach ($obj in 'ParserExpressions', 'ParserStatements', 'ParserDeclarations', 'Preprocessor', 'FunctionGenerator', 'ConstantEvaluator') {
+            Write-Output "===== FRAMES $obj"
+            $path = Get-ChildItem -Recurse -Filter "$obj.obj" Tools\NccCore | Select-Object -First 1
+            $label = ''
+            $taken = $true
+            foreach ($line in (& $dumpbin.Source /nologo /disasm:nobytes $path.FullName)) {
+              if ($line -match '^(\S.*):$') { $label = $Matches[1]; $taken = $false; continue }
+              if (-not $taken -and $line -match 'sub\s+rsp,|chkstk|mov\s+eax,') {
+                Write-Output ("FRAME {0} :: {1}" -f $line.Trim(), $label)
+                if ($line -match 'sub\s+rsp,') { $taken = $true }
+              }
+            }
+          }
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          Write-Output "cdb: $cdb"
           $suite = (Resolve-Path "x64\$env:CONFIGURATION\NccCoreTests.dll").Path
-          $symbols = (Resolve-Path "x64\$env:CONFIGURATION").Path
-          foreach ($test in 'FollowingANullPointerFaults', 'ALongChainOfMacrosIsExpanded', 'TenThousandOpenParenthesesAreRefused') {
-            Write-Output "===== $test"
-            & $cdb.FullName -o -G -y "$symbols" -c "sxd av; sxe -c2 `".echo CRASH; .lines -e; .ecxr; kpn 50; q`" av; sxe -c2 `".echo OVERFLOW; .ecxr; kpn 50; q`" sov; g" $vstest $suite /Platform:x64 "/Tests:$test" 2>&1 | Select-String -Pattern 'CRASH|OVERFLOW|!|Passed |Failed |Total tests|ExceptionAddress|ExceptionCode|second chance' | Select-String -NotMatch -Pattern 'first chance|ModLoad' | Select-Object -First 200
+          $tests = @()
+          foreach ($file in Get-ChildItem Tests\NccCoreTests -Filter *.cpp) {
+            $class = ''
+            foreach ($line in Get-Content $file.FullName) {
+              if ($line -match 'TEST_CLASS\((\w+)\)') { $class = $Matches[1] }
+              if ($line -match 'TEST_METHOD\((\w+)\)' -and $class -in 'PreprocessorTests', 'ParserHostileInputTests', 'ProgramTests') { $tests += $Matches[1] }
+            }
           }
+          Write-Output "===== RUNNING $($tests.Count) tests one at a time"
+          foreach ($test in $tests) {
+            $null = & $vstest $suite /Platform:x64 "/Tests:$test" 2>&1
+            if ($LASTEXITCODE -ne 0) { Write-Output "CRASHED $test exit $LASTEXITCODE" }
+          }
+          Write-Output "===== DONE"
 
       - name: Upload the build log
         if: always()
