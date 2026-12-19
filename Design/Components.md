@@ -213,6 +213,205 @@ against the size of a component or against work for the compiler, their size win
   *(follows)*. Between the first device that changes and the last, a component runs only on the
   devices whose runtime matches it. How a change is rolled out is deferred.
 
+## The instructions
+
+**This list is a draft for the owner's review.** It follows from the decisions in
+[The P-code machine](#the-p-code-machine); nothing in it has been built or measured.
+
+- **There are 120 instructions, numbered from 1 in the order below.** Number 0 is never an
+  instruction, so a word of zeros is not code.
+- **`a`, `b` and `c` are slots**, the three 16-bit fields of the word in that order. **`k` is the
+  32-bit constant** of the other form, which has room for one slot beside it. An instruction that
+  uses fewer fields than its form has leaves the rest zero, and the verifier checks that. Where a
+  field holds a number and not a slot — a function's number, a count of parameters, an offset — its
+  row says so.
+- **A function's last instruction is `jmp`, `ret`, `retv` or `stop`**, so running off the end of a
+  function can't happen. `ret` appears only in a function that returns a value, and `retv` only
+  in one that does not.
+- **Three instructions find a further value in the slot after one they name**: `callp` and `calli`
+  their arguments, and `compare` its second address. That is how an instruction that needs four
+  things fits in three fields without a second word.
+- **There is no jump through a table.** A `switch` is a chain of comparisons until measurements say
+  otherwise.
+
+**Moving and constants**
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 1 | `mov` | `a` `b` | `a` = `b`, all 64 bits |
+| 2 | `const32` | `a` `k` | `a` = `k`, upper half zero |
+| 3 | `const64` | `a` `k` | `a` = `k` widened to 64 bits as a signed number |
+| 4 | `constw` | `a` `k` | `a` = entry `k` of the constants section |
+
+**Integer arithmetic**
+
+An instruction whose name ends in `32` reads the low half of its slots and writes its result with
+the upper half zero. A shift uses `c` modulo 32 or 64.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 5 | `add32` | `a` `b` `c` | `a` = `b` + `c` |
+| 6 | `add64` | `a` `b` `c` | `a` = `b` + `c` |
+| 7 | `sub32` | `a` `b` `c` | `a` = `b` − `c` |
+| 8 | `sub64` | `a` `b` `c` | `a` = `b` − `c` |
+| 9 | `mul32` | `a` `b` `c` | `a` = `b` × `c`, low bits |
+| 10 | `mul64` | `a` `b` `c` | `a` = `b` × `c`, low bits |
+| 11 | `divs32` | `a` `b` `c` | `a` = `b` ÷ `c`, signed, rounded towards zero; stops if `c` is zero |
+| 12 | `divs64` | `a` `b` `c` | `a` = `b` ÷ `c`, signed, rounded towards zero; stops if `c` is zero |
+| 13 | `divu32` | `a` `b` `c` | `a` = `b` ÷ `c`, unsigned; stops if `c` is zero |
+| 14 | `divu64` | `a` `b` `c` | `a` = `b` ÷ `c`, unsigned; stops if `c` is zero |
+| 15 | `rems32` | `a` `b` `c` | `a` = remainder of `b` ÷ `c`, signed, with the sign of `b`; stops if `c` is zero |
+| 16 | `rems64` | `a` `b` `c` | `a` = remainder of `b` ÷ `c`, signed, with the sign of `b`; stops if `c` is zero |
+| 17 | `remu32` | `a` `b` `c` | `a` = remainder of `b` ÷ `c`, unsigned; stops if `c` is zero |
+| 18 | `remu64` | `a` `b` `c` | `a` = remainder of `b` ÷ `c`, unsigned; stops if `c` is zero |
+| 19 | `and32` | `a` `b` `c` | `a` = `b` and `c`, bit by bit |
+| 20 | `and64` | `a` `b` `c` | `a` = `b` and `c`, bit by bit |
+| 21 | `or32` | `a` `b` `c` | `a` = `b` or `c`, bit by bit |
+| 22 | `or64` | `a` `b` `c` | `a` = `b` or `c`, bit by bit |
+| 23 | `xor32` | `a` `b` `c` | `a` = `b` exclusive-or `c`, bit by bit |
+| 24 | `xor64` | `a` `b` `c` | `a` = `b` exclusive-or `c`, bit by bit |
+| 25 | `shl32` | `a` `b` `c` | `a` = `b` shifted left by `c` |
+| 26 | `shl64` | `a` `b` `c` | `a` = `b` shifted left by `c` |
+| 27 | `shrs32` | `a` `b` `c` | `a` = `b` shifted right by `c`, copying the sign bit |
+| 28 | `shrs64` | `a` `b` `c` | `a` = `b` shifted right by `c`, copying the sign bit |
+| 29 | `shru32` | `a` `b` `c` | `a` = `b` shifted right by `c`, filling with zero |
+| 30 | `shru64` | `a` `b` `c` | `a` = `b` shifted right by `c`, filling with zero |
+| 31 | `addi32` | `a` `k` | `a` = `a` + `k`, with `k` taken as a signed number |
+| 32 | `addi64` | `a` `k` | `a` = `a` + `k`, with `k` taken as a signed number |
+| 33 | `clz32` | `a` `b` | `a` = the number of zero bits above the highest one bit of `b`; the width if `b` is zero |
+| 34 | `clz64` | `a` `b` | `a` = the number of zero bits above the highest one bit of `b`; the width if `b` is zero |
+| 35 | `ctz32` | `a` `b` | `a` = the number of zero bits below the lowest one bit of `b`; the width if `b` is zero |
+| 36 | `ctz64` | `a` `b` | `a` = the number of zero bits below the lowest one bit of `b`; the width if `b` is zero |
+| 37 | `popcnt32` | `a` `b` | `a` = the number of one bits in `b` |
+| 38 | `popcnt64` | `a` `b` | `a` = the number of one bits in `b` |
+| 39 | `mulhs64` | `a` `b` `c` | `a` = the upper 64 bits of the 128-bit product `b` × `c`, signed |
+| 40 | `mulhu64` | `a` `b` `c` | `a` = the upper 64 bits of the 128-bit product `b` × `c`, unsigned |
+
+**Widening**
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 41 | `sext8to32` | `a` `b` | `a` = the low 8 bits of `b` as a signed number, in 32 bits |
+| 42 | `sext16to32` | `a` `b` | `a` = the low 16 bits of `b` as a signed number, in 32 bits |
+| 43 | `sext8to64` | `a` `b` | `a` = the low 8 bits of `b` as a signed number, in 64 bits |
+| 44 | `sext16to64` | `a` `b` | `a` = the low 16 bits of `b` as a signed number, in 64 bits |
+| 45 | `sext32to64` | `a` `b` | `a` = the low 32 bits of `b` as a signed number, in 64 bits |
+| 46 | `zext8` | `a` `b` | `a` = the low 8 bits of `b`, the rest zero |
+| 47 | `zext16` | `a` `b` | `a` = the low 16 bits of `b`, the rest zero |
+| 48 | `zext32` | `a` `b` | `a` = the low 32 bits of `b`, the rest zero |
+
+**Comparing**
+
+There is no "greater than": the compiler swaps the two slots. When either number is not a number,
+`fne` gives 1 and the other three give 0.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 49 | `eq32` | `a` `b` `c` | `a` = 1 if `b` equals `c`, otherwise 0 |
+| 50 | `eq64` | `a` `b` `c` | `a` = 1 if `b` equals `c`, otherwise 0 |
+| 51 | `ne32` | `a` `b` `c` | `a` = 1 if `b` differs from `c`, otherwise 0 |
+| 52 | `ne64` | `a` `b` `c` | `a` = 1 if `b` differs from `c`, otherwise 0 |
+| 53 | `lts32` | `a` `b` `c` | `a` = 1 if `b` < `c`, signed, otherwise 0 |
+| 54 | `lts64` | `a` `b` `c` | `a` = 1 if `b` < `c`, signed, otherwise 0 |
+| 55 | `ltu32` | `a` `b` `c` | `a` = 1 if `b` < `c`, unsigned, otherwise 0 |
+| 56 | `ltu64` | `a` `b` `c` | `a` = 1 if `b` < `c`, unsigned, otherwise 0 |
+| 57 | `les32` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, signed, otherwise 0 |
+| 58 | `les64` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, signed, otherwise 0 |
+| 59 | `leu32` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, unsigned, otherwise 0 |
+| 60 | `leu64` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, unsigned, otherwise 0 |
+| 61 | `feq32` | `a` `b` `c` | `a` = 1 if `b` equals `c`, as floating-point numbers, otherwise 0 |
+| 62 | `feq64` | `a` `b` `c` | `a` = 1 if `b` equals `c`, as floating-point numbers, otherwise 0 |
+| 63 | `fne32` | `a` `b` `c` | `a` = 1 if `b` differs from `c`, as floating-point numbers, otherwise 0 |
+| 64 | `fne64` | `a` `b` `c` | `a` = 1 if `b` differs from `c`, as floating-point numbers, otherwise 0 |
+| 65 | `flt32` | `a` `b` `c` | `a` = 1 if `b` < `c`, as floating-point numbers, otherwise 0 |
+| 66 | `flt64` | `a` `b` `c` | `a` = 1 if `b` < `c`, as floating-point numbers, otherwise 0 |
+| 67 | `fle32` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, as floating-point numbers, otherwise 0 |
+| 68 | `fle64` | `a` `b` `c` | `a` = 1 if `b` ≤ `c`, as floating-point numbers, otherwise 0 |
+
+**Jumps, calls and stopping**
+
+A jump's `k` is the index of an instruction in the same function, counted from the function's first.
+Every instruction in this group charges the step counter.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 69 | `jmp` | `k` | Go to instruction `k` |
+| 70 | `jz` | `a` `k` | Go to instruction `k` if all 64 bits of `a` are zero |
+| 71 | `jnz` | `a` `k` | Go to instruction `k` if any bit of `a` is one |
+| 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it returns nothing, `c` is zero and unused |
+| 73 | `callp` | `a` `b` `c` | Call the function whose number is in slot `a`, with `b` parameters copied from the slots after `a`, and put its result in `c`. Stops unless that function exists, takes `b` parameters and returns a value |
+| 74 | `callpv` | `a` `b` | The same for a function that returns nothing. Stops unless that function exists, takes `b` parameters and returns nothing |
+| 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them. The arguments are in the slots after `a`, and the outcome is put in `a` |
+| 76 | `ret` | `a` | Return `a` to the caller |
+| 77 | `retv` | — | Return nothing |
+| 78 | `stop` | `k` | Stop the instance, reporting `k` |
+
+**Memory**
+
+`n` is a number from 0 to 65,535 written in the instruction, not a slot. Numbers in memory are
+little-endian and need no alignment. Every access is checked, and stops the instance if any byte of
+it is outside the memory.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 79 | `ld8u` | `a` `b` `n` | `a` = the 8 bits, the rest zero, at address `b` + `n` |
+| 80 | `ld8s` | `a` `b` `n` | `a` = the 8 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 81 | `ld16u` | `a` `b` `n` | `a` = the 16 bits, the rest zero, at address `b` + `n` |
+| 82 | `ld16s` | `a` `b` `n` | `a` = the 16 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 83 | `ld32u` | `a` `b` `n` | `a` = the 32 bits, the rest zero, at address `b` + `n` |
+| 84 | `ld32s` | `a` `b` `n` | `a` = the 32 bits as a signed number, in 64 bits, at address `b` + `n` |
+| 85 | `ld64` | `a` `b` `n` | `a` = the 64 bits, at address `b` + `n` |
+| 86 | `st8` | `a` `b` `n` | Write the low 8 bits of `a` at address `b` + `n` |
+| 87 | `st16` | `a` `b` `n` | Write the low 16 bits of `a` at address `b` + `n` |
+| 88 | `st32` | `a` `b` `n` | Write the low 32 bits of `a` at address `b` + `n` |
+| 89 | `st64` | `a` `b` `n` | Write `a` at address `b` + `n` |
+| 90 | `copy` | `a` `b` `c` | Copy `c` bytes from address `b` to address `a`. The two may overlap |
+| 91 | `fill` | `a` `b` `c` | Write the low 8 bits of `b` into `c` bytes starting at address `a` |
+| 92 | `compare` | `a` `b` `c` | Compare `c` bytes at the address in `b` with `c` bytes at the address in the slot after `b`, as unsigned bytes. `a` = 0 if they are equal; otherwise 1 if the first differing byte is larger in the first block, and the 32-bit number −1 if it is smaller |
+
+**Floating-point arithmetic**
+
+Each result is the exact one rounded to nearest, ties to even. A result that is not a number is the
+one bit pattern. Dividing by zero does not stop the instance: it gives infinity, or not a number, as
+IEEE 754 says. Changing or clearing the sign needs no instruction of its own: it is `xor` or `and`
+on the bits.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 93 | `fadd32` | `a` `b` `c` | `a` = `b` + `c` |
+| 94 | `fadd64` | `a` `b` `c` | `a` = `b` + `c` |
+| 95 | `fsub32` | `a` `b` `c` | `a` = `b` − `c` |
+| 96 | `fsub64` | `a` `b` `c` | `a` = `b` − `c` |
+| 97 | `fmul32` | `a` `b` `c` | `a` = `b` × `c` |
+| 98 | `fmul64` | `a` `b` `c` | `a` = `b` × `c` |
+| 99 | `fdiv32` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 100 | `fdiv64` | `a` `b` `c` | `a` = `b` ÷ `c` |
+| 101 | `fsqrt32` | `a` `b` | `a` = the square root of `b` |
+| 102 | `fsqrt64` | `a` `b` | `a` = the square root of `b` |
+
+**Converting**
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 103 | `f32to64` | `a` `b` | `a` = the binary32 number `b` as binary64 |
+| 104 | `f64to32` | `a` `b` | `a` = the binary64 number `b` rounded to binary32 |
+| 105 | `i32stof32` | `a` `b` | `a` = the signed 32-bit integer `b` as binary32, rounded |
+| 106 | `i32utof32` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary32, rounded |
+| 107 | `i64stof32` | `a` `b` | `a` = the signed 64-bit integer `b` as binary32, rounded |
+| 108 | `i64utof32` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary32, rounded |
+| 109 | `i32stof64` | `a` `b` | `a` = the signed 32-bit integer `b` as binary64, rounded |
+| 110 | `i32utof64` | `a` `b` | `a` = the unsigned 32-bit integer `b` as binary64, rounded |
+| 111 | `i64stof64` | `a` `b` | `a` = the signed 64-bit integer `b` as binary64, rounded |
+| 112 | `i64utof64` | `a` `b` | `a` = the unsigned 64-bit integer `b` as binary64, rounded |
+| 113 | `f32toi32s` | `a` `b` | `a` = the binary32 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 114 | `f32toi32u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 115 | `f32toi64s` | `a` `b` | `a` = the binary32 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 116 | `f32toi64u` | `a` `b` | `a` = the binary32 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+| 117 | `f64toi32s` | `a` `b` | `a` = the binary64 number `b` as a signed 32-bit integer, rounded towards zero and saturating |
+| 118 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
+| 119 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
+| 120 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+
 ## The component file
 
 This is what the compiler writes and what the runtime is given: one file for one component.
@@ -408,8 +607,8 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The list of instructions**, the number each has, and how the fields of the word are used by
-  those that need more than three, such as a call through a pointer and a compare of two blocks.
+- **What `calli` passes**: how its slots become the call's message, which waits for the
+  interface's canonical encoding.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
 - **The interface's canonical encoding**, which the component file carries, and how an instruction
