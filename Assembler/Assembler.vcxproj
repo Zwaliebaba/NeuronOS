@@ -78,20 +78,29 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="AssemblerSmoke.cpp" />
+    <ClCompile Include="AssembleFault.cpp" />
+    <ClCompile Include="Assembler.cpp" />
+    <ClCompile Include="Lexer.cpp" />
+    <ClCompile Include="Printer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="AssemblerSmoke.h" />
+    <ClInclude Include="AssembleFault.h" />
+    <ClInclude Include="Assembler.h" />
+    <ClInclude Include="Lexer.h" />
+    <ClInclude Include="Printer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\PCode\PCode.vcxproj">
       <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\Library\Library.vcxproj">
+    <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">
       <Project>{2A897A72-114B-4D8C-A457-1FE73485CD71}</Project>
     </ProjectReference>
   </ItemGroup>

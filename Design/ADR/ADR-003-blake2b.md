@@ -10,14 +10,19 @@ A hash names an interface by its canonical encoding and a component by its file
 ([Components.md](../Components.md#interfaces)), and the design fixes it as BLAKE2b with a 32-byte
 result. Cryptography is written here (AGENTS.md R14, R15), and an algorithm is recorded by ADR.
 
+This ADR is about the primitive, which hashes the bytes it is given. What is hashed to name a thing
+is its kind followed by its bytes, and that is [ADR-008](ADR-008-a-hash-and-its-kind.md).
+
 ## Decision
 
 - **BLAKE2b as RFC 7693 specifies it**, sequential, with no key. The size of the result, 1 to 64
   bytes, is part of the function, as the RFC has it: a shorter result is a different hash and not
-  the front of a longer one. `Neuron::Crypto::Blake2b256` is the 32-byte one that the design means
-  by "a hash".
-- **The whole message is given at once.** Everything hashed so far is already in memory: an
-  interface's description, a component's file.
+  the front of a longer one. `Neuron::Crypto::Blake2b256` is the 32-byte one, and the design's
+  "hash" of a thing is that function over the thing's kind and its bytes
+  ([ADR-008](ADR-008-a-hash-and-its-kind.md)).
+- **The whole message is given at once**, as one run of bytes or as two that are hashed as if
+  they were one. Everything hashed so far is already in memory: an interface's description, a
+  component's file.
 - **Written from the RFC**, using its names, and not from another implementation.
 - **Nothing depends on the message but the result.** There is no branch, loop bound or memory index
   that a byte of the message decides. BLAKE2b is built that way; the code does not undo it.
@@ -41,5 +46,5 @@ result. Cryptography is written here (AGENTS.md R14, R15), and an algorithm is r
 
 - **BLAKE2b with a key** — a MAC — is not here. Adding it is new cryptographic code that handles a
   secret: it needs the wipe R15 asks for, and the RFC's appendix E becomes its known answer.
-- **Hashing in pieces** is not here. Something too large to hold in memory needs it, and gets it
-  with tests of its own.
+- **Hashing in pieces** is not here, beyond the two parts [ADR-008](ADR-008-a-hash-and-its-kind.md)
+  added. Something too large to hold in memory needs it, and gets it with tests of its own.

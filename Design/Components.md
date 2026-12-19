@@ -97,8 +97,10 @@ against the size of a component or against work for the compiler, their size win
 - **An instruction is one 64-bit word, in one of two forms.** Both begin with a 16-bit opcode. One
   continues with three 16-bit fields, the other with one 16-bit field and a 32-bit constant. A
   field most often names a slot. No bit is spare.
-- **A function has at most 65,536 slots** *(follows)*. A function that needs more is the compiler's
-  to deal with, by reusing slots or by keeping values in memory.
+- **A function has from 1 to 65,536 slots.** A function that needs more is the compiler's to deal
+  with, by reusing slots or by keeping values in memory. One that declares none is refused: every
+  call then takes at least one of the instance's frame slots, so the frame slots a component
+  declares also bound how deep its calls go.
 - **Every word in a function is an instruction** *(follows)*. A constant too wide for the word is
   kept in a table beside the code and loaded by its index. So "a jump lands on an instruction" is
   a check of a number against a range, and nothing else.
@@ -205,9 +207,15 @@ against the size of a component or against work for the compiler, their size win
 - **A call across an interface costs one step and the bytes of its values**, those of the message
   and those of its answer. The encoding is canonical, so that is the same on every machine, and
   an app can't have the runtime do a great deal of work for one step. Waiting for the other side
-  costs nothing here: that is what the deadline is for.
+  costs nothing here: that is what the deadline is for. A message is counted when the call is
+  made and an answer when it is delivered, so a call the runtime refuses costs its one step
+  ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
 - **When the budget runs out the instance is paused, not stopped.** It is intact, at the instruction
   it had reached, and the runtime decides: more steps, or stop it.
+- **The budget is looked at where steps are charged, and after an instruction that works on a
+  length** ([ADR-007](ADR/ADR-007-what-the-interpreter-decides.md)). A run may so count more than
+  its budget, by what lies before the next such place. The count itself is exact: an instruction
+  that stops the instance is counted, and adds no length.
 - **The same pause is how the runtime interrupts an instance** *(follows)*, for a deadline or to
   stop it. Straight-line code ends and every loop jumps, so no instance holds its process longer
   than the runtime lets it.
@@ -221,6 +229,10 @@ against the size of a component or against work for the compiler, their size win
 - **The format puts no limit on a component's memory, frame slots or call area.** Each device has
   ceilings of its own, and a component that declares more than a device allows is not started
   there: placement passes that device by ([Execution.md](Execution.md#placement)).
+- **Whoever starts an instance hands in its memory and states the ceiling for its frame slots**
+  ([ADR-006](ADR/ADR-006-an-instance-and-the-memory-it-is-handed.md)). The runtime sizes nothing
+  by a number a component declares before it has held that number against a ceiling
+  (AGENTS.md R16).
 - **A component may therefore run on some of your devices and not on others** *(follows)*. What a
   device's ceilings are is still deferred, with the other ceilings
   ([Execution.md](Execution.md#instances)).
@@ -250,8 +262,10 @@ against the size of a component or against work for the compiler, their size win
 
 ## The instructions
 
-**This list is a draft for the owner's review.** It follows from the decisions in
-[The P-code machine](#the-p-code-machine); nothing in it has been built or measured.
+**The interpreter in this tree runs this list as it is written here.** It follows from the
+decisions in [The P-code machine](#the-p-code-machine). What writing the interpreter settled
+beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), and is for the owner to
+confirm. Nothing in it has been measured.
 
 - **There are 122 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
@@ -393,7 +407,7 @@ Every instruction in this group charges the step counter.
 | 69 | `jmp` | `k` | Go to instruction `k` |
 | 70 | `jz` | `a` `k` | Go to instruction `k` if all 64 bits of `a` are zero |
 | 71 | `jnz` | `a` `k` | Go to instruction `k` if any bit of `a` is one |
-| 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it returns nothing, `c` is zero and unused |
+| 72 | `call` | `a` `b` `c` | Call function number `a`, with its parameters copied from the slots starting at `b`, and put its result in `c`. If it takes no parameters, `b` is zero and unused, and if it returns nothing, so is `c` |
 | 73 | `callp` | `a` `b` `c` | Call the function whose number is in slot `a`, with `b` parameters copied from the slots after `a`, and put its result in `c`. Stops unless that function exists, takes `b` parameters and returns a value |
 | 74 | `callpv` | `a` `b` | The same for a function that returns nothing. Stops unless that function exists, takes `b` parameters and returns nothing |
 | 75 | `calli` | `a` `k` | Call across an interface: operation `k` modulo 65,536 of interface `k` ÷ 65,536, as the interface section numbers them, both from 0. The arguments are in the slots after `a`, and the outcome is put in `a` |
@@ -407,7 +421,8 @@ Every instruction in this group charges the step counter.
 
 `n` is a number from 0 to 65,535 written in the instruction, not a slot. Numbers in memory are
 little-endian and need no alignment. Every access is checked, and stops the instance if any byte of
-it is outside the memory, or if it writes a byte that can't be written. A `copy`, `fill` or
+it is outside the memory, or if it writes a byte that can't be written; one that is outside the
+memory is that kind of fault, whatever else is true of it. A `copy`, `fill` or
 `compare` of no bytes touches nothing and never stops, whatever its addresses are, and such a
 `compare` gives 0.
 
@@ -501,7 +516,7 @@ This is what the compiler writes and what the runtime is given: one file for one
   | Mark | 8 | The bytes `NCPCODE` and a zero byte |
   | P-code version | 4 | The one version this component was built for |
   | Zero | 4 | Must be zero |
-  | Memory size | 8 | The instance's memory, in bytes |
+  | Memory size | 8 | The instance's memory, in bytes. Every byte of it has an address, so it is no more than 2⁶⁴ − 1 − 65,536 |
   | Read-only size | 8 | How many bytes at the start of the memory can't be written; no more than the memory image size |
   | Call area size | 8 | How many bytes at the end of the memory the runtime uses for the values of a call that enters the component |
   | Frame slots | 8 | How many slots the instance's frames may take in all |
@@ -558,6 +573,12 @@ This is what the compiler writes and what the runtime is given: one file for one
   text in memory into a component's bytes in memory, so it is unit-tested and fuzzed like the
   rest. The front reads and writes the files, with the part of the standard library that only a
   port, a test and a tool's front may use (AGENTS.md R13). The assembler is built the same way.
+- **The compiler and the assembler write a component through one library.** It takes the parts of
+  a component and returns the bytes: the file's header and sections, each interface's description
+  in [its encoding](#the-interfaces-encoding) with the hash that names it, and the constants. So
+  an interface has one encoding whichever of the two built the component, and the same hash. The
+  library judges nothing: what a component may be is the verifier's to say
+  ([ADR-010](ADR/ADR-010-one-writer-of-a-component.md)).
 - **It runs as a development tool, for now.** Nothing in the core stops it from being compiled to
   P-code later and run inside NeuronCore.
 - **A source that defines `main` gets it exported** through a small standard interface with one
@@ -601,10 +622,12 @@ This is what the compiler writes and what the runtime is given: one file for one
   this compiler.
 - **The interpreter and the verifier are tested on their own, below the compiler.** Every
   instruction has known-answer tests, including each case in which it stops the instance, and every
-  rule of the verifier has a component that it refuses. They are written in P-code's text form and
-  assembled when the tests are built. No program whose behavior C defines reaches an oversized shift
-  or a division by zero, so the comparison with a reference never tests what the runtime's promise
-  of one defined result rests on (AGENTS.md R27).
+  rule of the verifier has a component that it refuses. They are written in P-code's text form, as
+  text in the test's own source, and assembled when the test runs
+  ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)); a rule that only a
+  misshapen file breaks has its component written out as bytes. No program whose behavior C
+  defines reaches an oversized shift or a division by zero, so the comparison with a reference
+  never tests what the runtime's promise of one defined result rests on (AGENTS.md R27).
 
 ## Interfaces
 
@@ -691,7 +714,15 @@ little-endian, and nothing in a description or in a call's values is padded.
 | Description size | 4 | In bytes |
 | Description | | See below; then zero bytes up to a multiple of 8 |
 
-- **`calli` names an interface by its place in this list**, counted from 0.
+- **`calli` names an interface by its place in this list**, counted from 0. It has 16 bits for
+  that, so a component lists at most 65,536 interfaces *(follows)*.
+- **A component calls what it imports and what is only named, and never what it exports**
+  *(follows)*. A handle of an interface it also offers to others is a handle of an import, and the
+  interface is then in the list twice, once in each role.
+- **Every interface that a listed one names is in the list too**, so the runtime has the
+  description of every handle a call can carry. An entry of role 3 is there for that reason and
+  no other: something in the list names it, and no other entry is the same interface. The same
+  interface may be imported more than once, and each import is handed a handle of its own.
 - **A component is handed one handle for each import when it starts**, and their numbers are 1, 2,
   3 and so on in the order the imports stand in this list. Handle number 0 is never a handle.
 - **The description is read by a parser**, unlike the code, so it has a fuzz target (AGENTS.md §3).
@@ -720,7 +751,7 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
 | Kind | 1 | 1 a read, free of side effects (AGENTS.md R22); 2 a write |
 | Parameter count | 1 | |
 | Result count | 1 | |
-| Protocol | 3 for each state | Whether the call is allowed in that state (0 or 1); the state after it when its effect is *done*; the state after it when its effect is *none*. 255 as a state means the handle is closed |
+| Protocol | 3 for each state | Whether the call is allowed in that state (0 or 1); the state after it when its effect is *done*; the state after it when its effect is *none*. 255 as a state means the handle is closed. For a call that is not allowed both states mean nothing, and are zero |
 | Parameters | | Each a value, as below |
 | Results | | Each a value, as below |
 
@@ -780,7 +811,9 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
 
 - **A struct is its runs.** The description holds where each run lies and not how the struct was
   nested, so the decoder walks one flat list. The runs lie in rising order, none overlaps another
-  and none passes the element's size, and the verifier checks all three.
+  and none passes the element's size, and the verifier checks all three. Two runs of one kind that
+  lie side by side are written as one run, so that a struct has one description and an interface
+  one hash.
 - **An enum is the integer it states**, and its names are not in the description.
 - **The places come from the compiler and are part of the hash.** They are the same for every
   component, because the data model is one ([The P-code machine](#the-p-code-machine)). A wrong
@@ -819,12 +852,32 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 - **Results are written only when the effect is *done***. Otherwise the caller's memory is as it
   was.
 - **An exported function is called with the same slots**, less the time to wait, which the runtime
-  keeps. The addresses it is given lie in the component's **call area**.
+  keeps. Those slots are its parameters, it returns a value, and the verifier checks both against
+  the operation it is exported for. The addresses it is given lie in the component's **call area**.
+- **Its first slot, the handle, is zero for now** *(owner's decision, 2026-12-19)*. What a
+  component is told about who called it waits for handles as values.
+- **Of what an exported function returns, only the detail is its to give** *(owner's decision,
+  2026-12-19)*. Across a fused link a call that was carried out is *done*, whatever outcome the
+  function names. Its detail reaches the caller if it is zero or one of the interface's own, 256
+  and up; a number NeuronCore keeps for itself, 1 to 255, becomes zero.
+- **A number that arrives in a slot is widened as the load instructions widen what they read**
+  *(owner's decision, 2026-12-19)*: an unsigned one with zeros, a signed one with its sign, a bool
+  as 0 or 1, and a 32-bit float as its bits with zeros above.
+- **The addresses of a call's results are checked before the call is made** *(owner's decision,
+  2026-12-19)*, with the addresses of its parameters. One that is outside the caller's memory, or
+  where it can't write, stops the instance at the `calli` with nothing done, rather than after the
+  other side has run.
 - **A component declares a call area: the last bytes of its memory**, as many as its header says.
   For each call that enters it, the runtime puts the blocks and arrays that arrive there, and
   sets aside the room for what goes back. A component handles one call at a time, so one area is
   enough, and nothing is allocated in it on anyone's behalf. A call whose values don't fit is
   *rejected*.
+- **The values lie in the call area in the order the operation lists them, each at the next address
+  that is a multiple of 8** *(owner's decision, 2026-12-19)*: the parameters that are blocks and
+  arrays, then the room for each result, and after the room for a counted array the 4 bytes its
+  count is written to. A value that arrives has zeros between its runs. **The room for results is
+  zero before the function runs**, so a function that writes nothing returns zeros and never what
+  an earlier call left there ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)).
 - **Nothing else limits how large a call may be.** A component that is to receive large values
   declares a large call area, within what its device allows, and between machines the session
   splits a large message. Bulk data is meant to travel as an object passed by its handle.
@@ -1015,18 +1068,26 @@ NcResult NcProgramRun(NcProgram* _program, const uint8_t* _arguments NC_COUNT(_a
 
 ## The text form
 
-**This section is a draft for the owner's review.** There is no assembler yet, so nothing below has
-been run.
+**The assembler in this tree reads this form as it is written here.** What writing it added to
+the draft is in [ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md), and is for the
+owner to confirm.
 
-- **One line is one thing**: an instruction, a directive or a label. A `;` begins a comment that
-  runs to the end of the line. Blank lines and indentation mean nothing.
+- **One line is one thing**: an instruction, a directive or a label. A label may also stand in
+  front of the instruction or the directive it names, on the same line. A `;` begins a comment
+  that runs to the end of the line. Blank lines and indentation mean nothing.
 - **An instruction is its name from [The instructions](#the-instructions) and its fields in the
   table's order**, separated by commas.
 - **The assembler works out everything that can be counted**: each section's size in the header,
   the numbers of functions, the places of data, the read-only size, the constants section and the
   hash of each interface. What it is told is only what can't be derived.
 - **It can also be made to write a component that is wrong**, because the verifier's tests need
-  one for every rule. Two directives exist only for that.
+  one for every rule. Two directives exist only for that, and wherever a name stands for a number
+  the number itself may be written, so that a test can name what is not there.
+- **A name is letters, digits and underscores, and does not begin with a digit.** Functions and
+  data labels share their names, since either may stand where a number does, and none is written
+  like a slot. A label of a function belongs to that function. Two interfaces may have one name,
+  as two operations of an interface may; such a name can't then be used to say which is meant.
+- **The assembler refuses a text of more than 16 MiB and a component of more than 64 MiB.**
 
 **What a field may be**
 
@@ -1035,22 +1096,27 @@ been run.
 | `s0` to `s65535` | A slot |
 | `42`, `-7`, `0x2A` | A number |
 | `1.5f`, `1.5` | The bits of a binary32, or of a binary64, number |
-| `'A'` | The number of one character |
+| `'A'` | The number of one character, with the escapes of `.bytes` and `\'` |
 | a label in the function, as a jump's `k` | The index of the instruction after that label |
 | a function's name, in `call` or as a number | That function's number |
 | a data label, as a number | The address of that data |
-| `Interface.Operation`, as `calli`'s `k` | That interface's place and that operation's number |
-| `=` and a number, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry |
+| `Interface.Operation`, as `calli`'s or `retryi`'s `k` | That interface's place and that operation's number |
+| `=` and a number or a name, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry, and the entries are in the order they are first used |
+
+A number must fit its field: a 16-bit field takes 0 to 65,535, and `k` takes −2,147,483,648 to
+4,294,967,295, whichever way the instruction reads it. A floating-point number is only its bits,
+so `1.5` fits no `k`.
 
 **Directives for the component**
 
 | Directive | What it does |
 |---|---|
 | `.version n` | The P-code version. Must come first |
-| `.memory n` | The instance's memory, in bytes |
-| `.frames n` | The frame slots |
-| `.callarea n` | The call area, in bytes |
-| `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only |
+| `.memory n` | The instance's memory, in bytes. Left out, zero |
+| `.frames n` | The frame slots. Left out, zero |
+| `.callarea n` | The call area, in bytes. Left out, zero |
+| `.constant n` | One entry of the constants section as it is, ahead of the entries `=` makes. `constw` then names it by its index. For a constants section that `=` would not have written |
+| `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only. The fields are `mark`, `version`, `zero`, `memory`, `readonly`, `callarea`, `frames`, `interface`, `exports`, `functions`, `instructions`, `constants` and `image` |
 
 **Directives for functions**
 
@@ -1074,7 +1140,7 @@ Functions are numbered from 1 in the order they are written.
 | `.f32`, `.f64` | Floating-point numbers |
 | `.bytes "text"` | The bytes of the text, with `\n`, `\0`, `\\`, `\"` and `\xNN`. No zero byte is added |
 | `.zero n` | `n` zero bytes |
-| `.align n` | Zero bytes up to a multiple of `n` |
+| `.align n` | Zero bytes up to an address that is a multiple of `n` |
 | `.address name` | The 8-byte address of a data label, or the number of a function |
 
 The read-only data comes first, from address 65,536. The memory image ends with the last byte
@@ -1085,12 +1151,13 @@ written, and the rest of the memory is zero.
 | Directive | What it does |
 |---|---|
 | `.interface name kind role` | Begins an interface. `kind` is `fused` or `splittable`; `role` is `import`, `export` or `named` |
-| `.states n` | How many protocol states. Left out, one |
+| `.states n` | How many protocol states. Left out, one. It comes before the first operation |
 | `.operation name kind` | Begins an operation. `kind` is `read` or `write` |
 | `.protocol from done none` | The call is allowed in state `from`; the states after it. `closed` stands for 255. Left out, allowed in every state and changing none |
+| `.protocol never` | The call is allowed in no state |
 | `.param shape …` | A parameter. See below |
 | `.result shape …` | A result, in the same way |
-| `.export function` | In an exported interface: the function that carries out this operation |
+| `.export function` | In an exported interface: the function that carries out this operation, by its name or its number. The exports section is these lines in the order they are written |
 | `.end` | Ends the interface |
 
 A parameter or result is written as one of:
@@ -1098,8 +1165,8 @@ A parameter or result is written as one of:
 | Written | Means |
 |---|---|
 | `value kind` | One number: `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `bool`, `f32` or `f64` |
-| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, or `self` |
-| `block size { kind*count @place, … }` | A block of `size` bytes, as its runs |
+| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, `self`, or an interface's place in this file counted from 0, for when two have one name |
+| `block size { kind*count @place, … }` | A block of `size` bytes, as its runs. A run of handles is `handle mode name*count @place` |
 | `array size { kind*count @place, … }` | A counted array whose element is `size` bytes |
 
 **An example**
@@ -1164,11 +1231,24 @@ done:
 .end
 ```
 
+- **An interface that names another holds the other's hash**, so the assembler writes the other's
+  description first, wherever it stands in the text. Interfaces that pass handles of each other in
+  a circle have no hashes, and the text is refused.
 - **The assembler prints a component back in this form.** A component holds no names, so without
   its object of names and source lines a function is printed as `f1`, a label as `L` and its
-  instruction's index, and a data label not at all.
-- **Assembling what was printed gives the same bytes** *(follows)*, since a component has one
-  spelling. That is a test the tool runs on itself.
+  instruction's index, and a data label not at all: the memory image is printed as its bytes. An
+  interface and an operation have their names, and are printed by them where the name says which
+  is meant, and by number where it does not.
+- **A word that no instruction's line gives back is printed as `.word`**, and a constants section
+  that `=` would not have written is printed as `.constant` lines, with each `constw` naming its
+  entry by index.
+- **Assembling what was printed gives the same bytes** *(follows)* for every component the
+  verifier accepts, since a component has one spelling. That is a test the tool runs on itself:
+  it says so when the bytes differ, which only happens for a component no verifier accepts.
+- **The printer refuses bytes that have no text form**: a file whose sections are not where its
+  header says, an interface section that can't be read, exports that are not one for each
+  operation of each exported interface, and functions that do not follow one another through the
+  whole of the code.
 
 ## Handles and protocol state
 

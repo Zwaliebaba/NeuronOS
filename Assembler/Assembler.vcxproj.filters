@@ -2,10 +2,16 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="AssemblerSmoke.cpp" />
+    <ClCompile Include="AssembleFault.cpp" />
+    <ClCompile Include="Assembler.cpp" />
+    <ClCompile Include="Lexer.cpp" />
+    <ClCompile Include="Printer.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="AssemblerSmoke.h" />
+    <ClInclude Include="AssembleFault.h" />
+    <ClInclude Include="Assembler.h" />
+    <ClInclude Include="Lexer.h" />
+    <ClInclude Include="Printer.h" />
   </ItemGroup>
 </Project>
