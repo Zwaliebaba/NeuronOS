@@ -1,0 +1,1604 @@
+// Tools/NccCore/ParserExpressions.cpp
+//
+// Expressions (C23 6.5): typed as they are read, every conversion a node, every read of an lvalue a Load (Program.h).
+#include "pch.h"
+#include "Tools/NccCore/ParserLiterals.h"
+#include "Tools/NccCore/ParserState.h"
+
+namespace Neuron::NccCore
+{
+
+namespace
+{
+
+int PrecedenceOf(const Token& _token) noexcept
+{
+  if (_token.kind != TokenKind::Punctuator)
+  {
+    return 0;
+  }
+  switch (_token.punctuator)
+  {
+  case Punctuator::BarBar:
+    return 1;
+  case Punctuator::AmpersandAmpersand:
+    return 2;
+  case Punctuator::Bar:
+    return 3;
+  case Punctuator::Caret:
+    return 4;
+  case Punctuator::Ampersand:
+    return 5;
+  case Punctuator::EqualEqual:
+  case Punctuator::ExclamationEqual:
+    return 6;
+  case Punctuator::Less:
+  case Punctuator::Greater:
+  case Punctuator::LessEqual:
+  case Punctuator::GreaterEqual:
+    return 7;
+  case Punctuator::LessLess:
+  case Punctuator::GreaterGreater:
+    return 8;
+  case Punctuator::Plus:
+  case Punctuator::Minus:
+    return 9;
+  case Punctuator::Star:
+  case Punctuator::Slash:
+  case Punctuator::Percent:
+    return 10;
+  default:
+    return 0;
+  }
+}
+
+/// The operator a binary or compound-assignment punctuator stands for.
+Operator OperatorOf(Punctuator _punctuator) noexcept
+{
+  switch (_punctuator)
+  {
+  case Punctuator::Plus:
+  case Punctuator::PlusEqual:
+    return Operator::Add;
+  case Punctuator::Minus:
+  case Punctuator::MinusEqual:
+    return Operator::Subtract;
+  case Punctuator::Star:
+  case Punctuator::StarEqual:
+    return Operator::Multiply;
+  case Punctuator::Slash:
+  case Punctuator::SlashEqual:
+    return Operator::Divide;
+  case Punctuator::Percent:
+  case Punctuator::PercentEqual:
+    return Operator::Remainder;
+  case Punctuator::LessLess:
+  case Punctuator::LessLessEqual:
+    return Operator::ShiftLeft;
+  case Punctuator::GreaterGreater:
+  case Punctuator::GreaterGreaterEqual:
+    return Operator::ShiftRight;
+  case Punctuator::Ampersand:
+  case Punctuator::AmpersandEqual:
+    return Operator::BitAnd;
+  case Punctuator::Bar:
+  case Punctuator::BarEqual:
+    return Operator::BitOr;
+  case Punctuator::Caret:
+  case Punctuator::CaretEqual:
+    return Operator::BitXor;
+  case Punctuator::EqualEqual:
+    return Operator::Equal;
+  case Punctuator::ExclamationEqual:
+    return Operator::NotEqual;
+  case Punctuator::Less:
+    return Operator::Less;
+  case Punctuator::LessEqual:
+    return Operator::LessEqual;
+  case Punctuator::Greater:
+    return Operator::Greater;
+  case Punctuator::GreaterEqual:
+    return Operator::GreaterEqual;
+  default:
+    return Operator::None;
+  }
+}
+
+bool IsAssignmentPunctuator(Punctuator _punctuator) noexcept
+{
+  switch (_punctuator)
+  {
+  case Punctuator::Equal:
+  case Punctuator::StarEqual:
+  case Punctuator::SlashEqual:
+  case Punctuator::PercentEqual:
+  case Punctuator::PlusEqual:
+  case Punctuator::MinusEqual:
+  case Punctuator::LessLessEqual:
+  case Punctuator::GreaterGreaterEqual:
+  case Punctuator::AmpersandEqual:
+  case Punctuator::CaretEqual:
+  case Punctuator::BarEqual:
+    return true;
+  default:
+    return false;
+  }
+}
+
+} // namespace
+
+// ---- small builders --------------------------------------------------------------------------------------------------
+
+ExprId ParserState::MakeInteger(std::uint64_t _value, TypeId _type, const Place& _place)
+{
+  Expr expr;
+  expr.kind = ExprKind::Integer;
+  expr.type = _type;
+  expr.value = T().IsInteger(_type) ? NormalizeInteger(T(), _value, _type) : _value;
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+ExprId ParserState::MakeUnary(ExprKind _kind, TypeId _type, ExprId _first, const Place& _place)
+{
+  Expr expr;
+  expr.kind = _kind;
+  expr.type = _type;
+  expr.first = _first;
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+ExprId ParserState::ConvertTo(ExprId _value, TypeId _type)
+{
+  if (E(_value).type == _type)
+  {
+    return _value;
+  }
+  return MakeUnary(ExprKind::Convert, _type, _value, E(_value).place);
+}
+
+bool ParserState::IsNullPointerConstant(ExprId _value) const noexcept
+{
+  const Expr& expr = E(_value);
+  if (expr.type == NO_TYPE)
+  {
+    return false;
+  }
+  if (T().KindOf(expr.type) == TypeKind::Nullptr)
+  {
+    return true;
+  }
+  std::uint64_t value = 0;
+  if (T().IsInteger(expr.type))
+  {
+    return EvaluateInteger(m_program, _value, value) == ConstantStatus::Constant && value == 0;
+  }
+  if (expr.kind == ExprKind::Convert && T().IsPointer(expr.type))
+  {
+    const Type& target = T().Get(T().Get(expr.type).target);
+    if (target.kind == TypeKind::Void && target.qualifiers == 0 && E(expr.first).type != NO_TYPE && T().IsInteger(E(expr.first).type))
+    {
+      return EvaluateInteger(m_program, expr.first, value) == ConstantStatus::Constant && value == 0;
+    }
+  }
+  return false;
+}
+
+bool ParserState::ArePointeesCompatible(TypeId _left, TypeId _right)
+{
+  return T().AreCompatible(StripQualifiers(T().Get(_left).target), StripQualifiers(T().Get(_right).target));
+}
+
+bool ParserState::IsPointerAssignable(TypeId _left, TypeId _right)
+{
+  const TypeId leftTarget = T().Get(_left).target;
+  const TypeId rightTarget = T().Get(_right).target;
+  if ((EffectiveQualifiers(rightTarget) & static_cast<std::uint8_t>(~EffectiveQualifiers(leftTarget))) != 0)
+  {
+    return false;
+  }
+  const bool leftIsVoid = T().IsVoid(leftTarget);
+  const bool rightIsVoid = T().IsVoid(rightTarget);
+  if (leftIsVoid || rightIsVoid)
+  {
+    const TypeId other = leftIsVoid ? rightTarget : leftTarget;
+    return T().KindOf(other) != TypeKind::Function;
+  }
+  return ArePointeesCompatible(_left, _right);
+}
+
+Result<void> ParserState::CheckPointeeComplete(TypeId _pointer, const Place& _place) const noexcept
+{
+  const TypeId target = T().Get(_pointer).target;
+  if (T().IsVoid(target) || T().KindOf(target) == TypeKind::Function)
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  if (!T().IsComplete(target))
+  {
+    return Fault(CompileFault::IncompleteType, _place);
+  }
+  return {};
+}
+
+Result<void> ParserState::CheckModifiable(ExprId _lvalue, const Place& _place) const noexcept
+{
+  const Expr& expr = E(_lvalue);
+  if (!expr.isLvalue)
+  {
+    return Fault(CompileFault::NotAnLvalue, _place);
+  }
+  if (T().KindOf(expr.type) == TypeKind::Array)
+  {
+    return Fault(CompileFault::NotModifiable, _place);
+  }
+  if (!T().IsComplete(expr.type))
+  {
+    return Fault(CompileFault::IncompleteType, _place);
+  }
+  if ((EffectiveQualifiers(expr.type) & QUALIFIER_CONST) != 0 || HasConstMember(expr.type))
+  {
+    return Fault(CompileFault::NotModifiable, _place);
+  }
+  return {};
+}
+
+bool ParserState::IsNodiscardCall(ExprId _expr) const noexcept
+{
+  const Expr& expr = E(_expr);
+  if (expr.kind != ExprKind::Call)
+  {
+    return false;
+  }
+  const Expr& callee = E(expr.first);
+  if (callee.kind == ExprKind::FunctionAddress && D(callee.decl).isNodiscard)
+  {
+    return true;
+  }
+  return T().IsRecord(expr.type) && T().RecordOf(expr.type).isNodiscard;
+}
+
+// ---- value conversions -----------------------------------------------------------------------------------------------
+
+Result<ExprId> ParserState::Value(ExprId _raw)
+{
+  const Expr expr = E(_raw);
+  if (IsDesignator(_raw))
+  {
+    return _raw;
+  }
+  const Type type = T().Get(expr.type);
+  if (type.kind == TypeKind::Array)
+  {
+    return MakeUnary(ExprKind::ArrayToPointer, T().PointerTo(type.target), _raw, expr.place);
+  }
+  if (!expr.isLvalue)
+  {
+    if (expr.kind == ExprKind::Member && !T().IsRecord(expr.type))
+    {
+      return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+    }
+    return _raw;
+  }
+  if (!T().IsComplete(expr.type))
+  {
+    return Fault(CompileFault::IncompleteType, expr.place);
+  }
+  return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+}
+
+Result<ExprId> ParserState::ConvertAssign(ExprId _value, TypeId _target, const Place& _place)
+{
+  const TypeId target = T().Unqualified(_target);
+  const TypeId source = E(_value).type;
+  if (source == target)
+  {
+    return _value;
+  }
+  const TypeKind targetKind = T().KindOf(target);
+  const TypeKind sourceKind = T().KindOf(source);
+  if (T().IsInteger(target))
+  {
+    if (T().IsInteger(source) || (targetKind == TypeKind::Bool && (sourceKind == TypeKind::Pointer || sourceKind == TypeKind::Nullptr)))
+    {
+      return ConvertTo(_value, target);
+    }
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  if (targetKind == TypeKind::Pointer)
+  {
+    if (IsNullPointerConstant(_value))
+    {
+      return ConvertTo(_value, target);
+    }
+    if (sourceKind == TypeKind::Pointer && IsPointerAssignable(target, source))
+    {
+      return ConvertTo(_value, target);
+    }
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  if (T().IsRecord(target) && T().IsRecord(source) && T().AreCompatible(T().Unqualified(source), target))
+  {
+    return _value;
+  }
+  return Fault(CompileFault::IncompatibleTypes, _place);
+}
+
+Result<ExprId> ParserState::BuildCast(TypeId _type, ExprId _raw, const Place& _place)
+{
+  const Result<ExprId> value = Value(_raw);
+  if (!value)
+  {
+    return value;
+  }
+  const TypeId target = T().Unqualified(_type);
+  const TypeId source = E(*value).type;
+  if (!T().IsVoid(target) && (!T().IsScalar(target) || !T().IsScalar(source)))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  const ExprId converted = ConvertTo(*value, target);
+  if (converted != *value && converted >= m_expressionBase && converted - m_expressionBase < m_expressionInfo.size())
+  {
+    m_expressionInfo[converted - m_expressionBase].isCast = true;
+  }
+  return converted;
+}
+
+// ---- operators -------------------------------------------------------------------------------------------------------
+
+Result<ExprId> ParserState::BuildPointerAdd(ExprId _pointer, ExprId _index, bool _negate, const Place& _place)
+{
+  if (const Result<void> complete = CheckPointeeComplete(E(_pointer).type, _place); !complete)
+  {
+    return Failure(complete.error());
+  }
+  ExprId index = ConvertTo(_index, T().Basic(TypeKind::Long));
+  if (_negate)
+  {
+    index = MakeUnary(ExprKind::Negate, T().Basic(TypeKind::Long), index, _place);
+  }
+  Expr expr;
+  expr.kind = ExprKind::PointerAdd;
+  expr.type = E(_pointer).type;
+  expr.first = _pointer;
+  expr.second = index;
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::BuildDereference(ExprId _operand, const Place& _place)
+{
+  const Result<ExprId> value = Value(_operand);
+  if (!value)
+  {
+    return value;
+  }
+  const TypeId type = E(*value).type;
+  if (!T().IsPointer(type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  const TypeId target = T().Get(type).target;
+  if (T().KindOf(target) == TypeKind::Function)
+  {
+    SetDesignator(*value, true);
+    return *value;
+  }
+  if (T().IsVoid(target))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  Expr expr;
+  expr.kind = ExprKind::Dereference;
+  expr.type = target;
+  expr.isLvalue = true;
+  expr.first = *value;
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::BuildAddressOf(ExprId _operand, const Place& _place)
+{
+  const Expr operand = E(_operand);
+  if (IsDesignator(_operand))
+  {
+    // `&f` is `f` as a value: a new node, which is no designator.
+    Expr copy = operand;
+    copy.place = _place;
+    const ExprId id = NewExpr(copy);
+    SetDesignator(id, false);
+    return id;
+  }
+  if (!operand.isLvalue)
+  {
+    return Fault(CompileFault::NotAnLvalue, _place);
+  }
+  ExprId root = _operand;
+  while (E(root).kind == ExprKind::Member && E(E(root).first).isLvalue)
+  {
+    root = E(root).first;
+  }
+  if (E(root).kind == ExprKind::Object)
+  {
+    if (m_registerDecls.contains(E(root).decl))
+    {
+      return Fault(CompileFault::NotAnLvalue, _place);
+    }
+    D(E(root).decl).isAddressTaken = true;
+  }
+  return MakeUnary(ExprKind::AddressOf, T().PointerTo(operand.type), _operand, _place);
+}
+
+Result<ExprId> ParserState::BuildMember(ExprId _base, bool _isArrow, const Token& _name, const Place& _place)
+{
+  ExprId base = _base;
+  if (_isArrow)
+  {
+    const Result<ExprId> value = Value(_base);
+    if (!value)
+    {
+      return value;
+    }
+    const TypeId pointer = E(*value).type;
+    if (!T().IsPointer(pointer) || !T().IsRecord(T().Get(pointer).target))
+    {
+      return Fault(CompileFault::BadMember, _place);
+    }
+    const Result<ExprId> dereference = BuildDereference(*value, _place);
+    if (!dereference)
+    {
+      return dereference;
+    }
+    base = *dereference;
+  }
+  const TypeId recordType = E(base).type;
+  if (!T().IsRecord(recordType))
+  {
+    return Fault(CompileFault::BadMember, _place);
+  }
+  const Record& record = T().RecordOf(recordType);
+  if (!record.isComplete)
+  {
+    return Fault(CompileFault::IncompleteType, _place);
+  }
+  for (const Member& member : record.members)
+  {
+    if (member.name == _name.text)
+    {
+      Expr expr;
+      expr.kind = ExprKind::Member;
+      expr.type = T().Qualified(member.type, T().Get(recordType).qualifiers);
+      expr.isLvalue = E(base).isLvalue;
+      expr.first = base;
+      expr.value = member.offsetBytes;
+      expr.place = _place;
+      return NewExpr(expr);
+    }
+  }
+  return Fault(CompileFault::BadMember, _name.place);
+}
+
+Result<ExprId> ParserState::BuildCall(ExprId _callee, const std::vector<ExprId>& _arguments, const Place& _place)
+{
+  const Result<ExprId> callee = Value(_callee);
+  if (!callee)
+  {
+    return callee;
+  }
+  const TypeId pointer = E(*callee).type;
+  if (!T().IsPointer(pointer) || T().KindOf(T().Get(pointer).target) != TypeKind::Function)
+  {
+    return Fault(CompileFault::BadCall, _place);
+  }
+  const TypeId function = T().Get(pointer).target;
+  const Signature signature = T().SignatureOf(function);
+  if (signature.isVariadic)
+  {
+    return Fault(CompileFault::NotSupportedYet, _place);
+  }
+  if (signature.parameters.size() != _arguments.size())
+  {
+    return Fault(CompileFault::BadCall, _place);
+  }
+  std::vector<ExprId> converted;
+  converted.reserve(_arguments.size());
+  for (std::size_t index = 0; index < _arguments.size(); ++index)
+  {
+    const Result<ExprId> argument = ConvertAssign(_arguments[index], signature.parameters[index], E(_arguments[index]).place);
+    if (!argument)
+    {
+      return argument;
+    }
+    converted.push_back(*argument);
+  }
+  Expr expr;
+  expr.kind = ExprKind::Call;
+  expr.type = T().Unqualified(T().Get(function).target);
+  expr.first = *callee;
+  expr.place = _place;
+  expr.argumentFirst = static_cast<std::uint32_t>(m_program.arguments.size());
+  expr.argumentCount = static_cast<std::uint32_t>(converted.size());
+  m_program.arguments.insert(m_program.arguments.end(), converted.begin(), converted.end());
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::BuildIncrement(ExprKind _kind, ExprId _operand, const Place& _place)
+{
+  if (const Result<void> modifiable = CheckModifiable(_operand, _place); !modifiable)
+  {
+    return Failure(modifiable.error());
+  }
+  const TypeId type = T().Unqualified(E(_operand).type);
+  if (T().IsPointer(type))
+  {
+    if (const Result<void> complete = CheckPointeeComplete(type, _place); !complete)
+    {
+      return Failure(complete.error());
+    }
+  }
+  else if (!T().IsInteger(type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  return MakeUnary(_kind, type, _operand, _place);
+}
+
+Result<ExprId> ParserState::BuildComparison(Operator _operator, ExprId _left, ExprId _right, const Place& _place)
+{
+  const TypeId leftType = E(_left).type;
+  const TypeId rightType = E(_right).type;
+  const bool isEquality = _operator == Operator::Equal || _operator == Operator::NotEqual;
+  TypeId operand = NO_TYPE;
+  if (T().IsInteger(leftType) && T().IsInteger(rightType))
+  {
+    operand = T().CommonArithmetic(leftType, rightType);
+  }
+  else
+  {
+    const bool leftIsPointer = T().IsPointer(leftType);
+    const bool rightIsPointer = T().IsPointer(rightType);
+    const bool leftIsNull = IsNullPointerConstant(_left);
+    const bool rightIsNull = IsNullPointerConstant(_right);
+    if (leftIsPointer && rightIsPointer)
+    {
+      const TypeId leftTarget = T().Get(leftType).target;
+      const TypeId rightTarget = T().Get(rightType).target;
+      const bool leftIsFunction = T().KindOf(leftTarget) == TypeKind::Function;
+      const bool rightIsFunction = T().KindOf(rightTarget) == TypeKind::Function;
+      if (leftIsFunction || rightIsFunction)
+      {
+        if (!isEquality || !ArePointeesCompatible(leftType, rightType))
+        {
+          return Fault(CompileFault::IncompatibleTypes, _place);
+        }
+        operand = leftType;
+      }
+      else if (T().IsVoid(leftTarget) || T().IsVoid(rightTarget))
+      {
+        operand = T().IsVoid(leftTarget) ? leftType : rightType;
+      }
+      else if (ArePointeesCompatible(leftType, rightType))
+      {
+        operand = leftType;
+      }
+      else
+      {
+        return Fault(CompileFault::IncompatibleTypes, _place);
+      }
+    }
+    else if (isEquality && leftIsPointer && rightIsNull)
+    {
+      operand = leftType;
+    }
+    else if (isEquality && rightIsPointer && leftIsNull)
+    {
+      operand = rightType;
+    }
+    else if (isEquality && leftIsNull && rightIsNull)
+    {
+      operand = T().PointerTo(T().Basic(TypeKind::Void));
+    }
+    else
+    {
+      return Fault(CompileFault::IncompatibleTypes, _place);
+    }
+  }
+  Expr expr;
+  expr.kind = ExprKind::Binary;
+  expr.op = _operator;
+  expr.type = T().Basic(TypeKind::Int);
+  expr.first = ConvertTo(_left, operand);
+  expr.second = ConvertTo(_right, operand);
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::BuildBinary(Punctuator _operator, ExprId _rawLeft, ExprId _rawRight, const Place& _place)
+{
+  const Result<ExprId> leftValue = Value(_rawLeft);
+  if (!leftValue)
+  {
+    return leftValue;
+  }
+  const Result<ExprId> rightValue = Value(_rawRight);
+  if (!rightValue)
+  {
+    return rightValue;
+  }
+  const ExprId left = *leftValue;
+  const ExprId right = *rightValue;
+  const TypeId leftType = E(left).type;
+  const TypeId rightType = E(right).type;
+  const bool leftIsInteger = T().IsInteger(leftType);
+  const bool rightIsInteger = T().IsInteger(rightType);
+  const Failure incompatible = Fault(CompileFault::IncompatibleTypes, _place);
+  const Operator op = OperatorOf(_operator);
+
+  auto arithmetic = [&]() -> Result<ExprId>
+  {
+    const TypeId common = T().CommonArithmetic(leftType, rightType);
+    Expr expr;
+    expr.kind = ExprKind::Binary;
+    expr.op = op;
+    expr.type = common;
+    expr.first = ConvertTo(left, common);
+    expr.second = ConvertTo(right, common);
+    expr.place = _place;
+    return NewExpr(expr);
+  };
+
+  switch (_operator)
+  {
+  case Punctuator::AmpersandAmpersand:
+  case Punctuator::BarBar:
+  {
+    if (!T().IsScalar(leftType) || !T().IsScalar(rightType))
+    {
+      return incompatible;
+    }
+    Expr expr;
+    expr.kind = _operator == Punctuator::AmpersandAmpersand ? ExprKind::LogicalAnd : ExprKind::LogicalOr;
+    expr.type = T().Basic(TypeKind::Int);
+    expr.first = left;
+    expr.second = right;
+    expr.place = _place;
+    return NewExpr(expr);
+  }
+  case Punctuator::EqualEqual:
+  case Punctuator::ExclamationEqual:
+  case Punctuator::Less:
+  case Punctuator::Greater:
+  case Punctuator::LessEqual:
+  case Punctuator::GreaterEqual:
+    return BuildComparison(op, left, right, _place);
+  case Punctuator::LessLess:
+  case Punctuator::GreaterGreater:
+  {
+    if (!leftIsInteger || !rightIsInteger)
+    {
+      return incompatible;
+    }
+    const TypeId promoted = T().Promoted(leftType);
+    Expr expr;
+    expr.kind = ExprKind::Binary;
+    expr.op = op;
+    expr.type = promoted;
+    expr.first = ConvertTo(left, promoted);
+    expr.second = ConvertTo(right, promoted);
+    expr.place = _place;
+    return NewExpr(expr);
+  }
+  case Punctuator::Plus:
+    if (leftIsInteger && rightIsInteger)
+    {
+      return arithmetic();
+    }
+    if (T().IsPointer(leftType) && rightIsInteger)
+    {
+      return BuildPointerAdd(left, right, false, _place);
+    }
+    if (leftIsInteger && T().IsPointer(rightType))
+    {
+      return BuildPointerAdd(right, left, false, _place);
+    }
+    return incompatible;
+  case Punctuator::Minus:
+    if (leftIsInteger && rightIsInteger)
+    {
+      return arithmetic();
+    }
+    if (T().IsPointer(leftType) && rightIsInteger)
+    {
+      return BuildPointerAdd(left, right, true, _place);
+    }
+    if (T().IsPointer(leftType) && T().IsPointer(rightType))
+    {
+      if (const Result<void> complete = CheckPointeeComplete(leftType, _place); !complete)
+      {
+        return Failure(complete.error());
+      }
+      if (!ArePointeesCompatible(leftType, rightType))
+      {
+        return incompatible;
+      }
+      Expr expr;
+      expr.kind = ExprKind::PointerDifference;
+      expr.type = T().Basic(TypeKind::Long);
+      expr.first = left;
+      expr.second = right;
+      expr.place = _place;
+      return NewExpr(expr);
+    }
+    return incompatible;
+  default:
+    if (!leftIsInteger || !rightIsInteger)
+    {
+      return incompatible;
+    }
+    return arithmetic();
+  }
+}
+
+Result<ExprId> ParserState::BuildAssignment(Punctuator _operator, ExprId _left, ExprId _right, const Place& _place)
+{
+  if (const Result<void> modifiable = CheckModifiable(_left, _place); !modifiable)
+  {
+    return Failure(modifiable.error());
+  }
+  const Result<ExprId> rightValue = Value(_right);
+  if (!rightValue)
+  {
+    return rightValue;
+  }
+  const TypeId leftType = T().Unqualified(E(_left).type);
+  const TypeId rightType = E(*rightValue).type;
+  Expr expr;
+  expr.type = leftType;
+  expr.first = _left;
+  expr.place = _place;
+  if (_operator == Punctuator::Equal)
+  {
+    const Result<ExprId> converted = ConvertAssign(*rightValue, leftType, _place);
+    if (!converted)
+    {
+      return converted;
+    }
+    expr.kind = ExprKind::Assign;
+    expr.second = *converted;
+    return NewExpr(expr);
+  }
+  const Operator op = OperatorOf(_operator);
+  expr.kind = ExprKind::CompoundAssign;
+  expr.op = op;
+  if (T().IsPointer(leftType) && (op == Operator::Add || op == Operator::Subtract) && T().IsInteger(rightType))
+  {
+    if (const Result<void> complete = CheckPointeeComplete(leftType, _place); !complete)
+    {
+      return Failure(complete.error());
+    }
+    expr.operationType = leftType;
+    expr.second = ConvertTo(*rightValue, T().Basic(TypeKind::Long));
+    return NewExpr(expr);
+  }
+  if (!T().IsInteger(leftType) || !T().IsInteger(rightType))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  expr.operationType =
+    (op == Operator::ShiftLeft || op == Operator::ShiftRight) ? T().Promoted(leftType) : T().CommonArithmetic(leftType, rightType);
+  expr.second = ConvertTo(*rightValue, expr.operationType);
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::BuildConditional(ExprId _condition, ExprId _second, ExprId _third, const Place& _place)
+{
+  const Result<ExprId> condition = Value(_condition);
+  const Result<ExprId> second = condition ? Value(_second) : condition;
+  const Result<ExprId> third = second ? Value(_third) : second;
+  if (!third)
+  {
+    return third;
+  }
+  if (!T().IsScalar(E(*condition).type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  const TypeId secondType = E(*second).type;
+  const TypeId thirdType = E(*third).type;
+  TypeId type = NO_TYPE;
+  if (T().IsInteger(secondType) && T().IsInteger(thirdType))
+  {
+    type = T().CommonArithmetic(secondType, thirdType);
+  }
+  else if (T().IsRecord(secondType) && T().IsRecord(thirdType))
+  {
+    if (!T().AreCompatible(T().Unqualified(secondType), T().Unqualified(thirdType)))
+    {
+      return Fault(CompileFault::IncompatibleTypes, _place);
+    }
+    type = T().Unqualified(secondType);
+  }
+  else if (T().IsVoid(secondType) && T().IsVoid(thirdType))
+  {
+    type = T().Basic(TypeKind::Void);
+  }
+  else
+  {
+    const bool secondIsPointer = T().IsPointer(secondType);
+    const bool thirdIsPointer = T().IsPointer(thirdType);
+    if (secondIsPointer && thirdIsPointer)
+    {
+      const TypeId secondTarget = T().Get(secondType).target;
+      const TypeId thirdTarget = T().Get(thirdType).target;
+      const std::uint8_t qualifiers = EffectiveQualifiers(secondTarget) | EffectiveQualifiers(thirdTarget);
+      if (T().KindOf(secondTarget) == TypeKind::Function || T().KindOf(thirdTarget) == TypeKind::Function)
+      {
+        if (!ArePointeesCompatible(secondType, thirdType))
+        {
+          return Fault(CompileFault::IncompatibleTypes, _place);
+        }
+        type = secondType;
+      }
+      else if (T().IsVoid(secondTarget) || T().IsVoid(thirdTarget))
+      {
+        type = T().PointerTo(T().Qualified(T().Basic(TypeKind::Void), qualifiers));
+      }
+      else if (ArePointeesCompatible(secondType, thirdType))
+      {
+        type = T().PointerTo(T().Qualified(StripQualifiers(secondTarget), qualifiers));
+      }
+      else
+      {
+        return Fault(CompileFault::IncompatibleTypes, _place);
+      }
+    }
+    else if (secondIsPointer && IsNullPointerConstant(*third))
+    {
+      type = secondType;
+    }
+    else if (thirdIsPointer && IsNullPointerConstant(*second))
+    {
+      type = thirdType;
+    }
+    else if (T().KindOf(secondType) == TypeKind::Nullptr && T().KindOf(thirdType) == TypeKind::Nullptr)
+    {
+      type = secondType;
+    }
+    else
+    {
+      return Fault(CompileFault::IncompatibleTypes, _place);
+    }
+  }
+  Expr expr;
+  expr.kind = ExprKind::Conditional;
+  expr.type = type;
+  expr.first = *condition;
+  expr.second = ConvertTo(*second, type);
+  expr.third = ConvertTo(*third, type);
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
+// ---- the grammar -----------------------------------------------------------------------------------------------------
+
+Result<ExprId> ParserState::ParseExpression()
+{
+  Result<ExprId> first = ParseAssignment();
+  if (!first)
+  {
+    return first;
+  }
+  while (IsPunct(Punctuator::Comma))
+  {
+    const Place place = Take().place;
+    const Result<ExprId> left = Value(*first);
+    if (!left)
+    {
+      return left;
+    }
+    const Result<ExprId> rightRaw = ParseAssignment();
+    if (!rightRaw)
+    {
+      return rightRaw;
+    }
+    const Result<ExprId> right = Value(*rightRaw);
+    if (!right)
+    {
+      return right;
+    }
+    Expr expr;
+    expr.kind = ExprKind::Comma;
+    expr.type = E(*right).type;
+    expr.first = *left;
+    expr.second = *right;
+    expr.place = place;
+    first = NewExpr(expr);
+    if (const Result<void> height = CheckHeight(place); !height)
+    {
+      return Failure(height.error());
+    }
+  }
+  return first;
+}
+
+Result<ExprId> ParserState::ParseAssignment()
+{
+  const Result<ExprId> left = ParseConditional();
+  if (!left)
+  {
+    return left;
+  }
+  const Token& token = Peek();
+  if (token.kind != TokenKind::Punctuator || !IsAssignmentPunctuator(token.punctuator))
+  {
+    return left;
+  }
+  const Punctuator punctuator = token.punctuator;
+  const Place place = Take().place;
+  if (const Result<void> nesting = EnterNesting(place); !nesting)
+  {
+    return Failure(nesting.error());
+  }
+  const DepthScope scope(m_depth);
+  const Result<ExprId> right = ParseAssignment();
+  if (!right)
+  {
+    return right;
+  }
+  const Result<ExprId> built = BuildAssignment(punctuator, *left, *right, place);
+  if (!built)
+  {
+    return built;
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  return built;
+}
+
+Result<ExprId> ParserState::ParseConditional()
+{
+  const Result<ExprId> condition = ParseBinary(1);
+  if (!condition || !IsPunct(Punctuator::Question))
+  {
+    return condition;
+  }
+  const Place place = Take().place;
+  const Result<ExprId> second = ParseExpression();
+  if (!second)
+  {
+    return second;
+  }
+  if (const Result<Place> colon = Expect(Punctuator::Colon); !colon)
+  {
+    return Failure(colon.error());
+  }
+  if (const Result<void> nesting = EnterNesting(place); !nesting)
+  {
+    return Failure(nesting.error());
+  }
+  const DepthScope scope(m_depth);
+  const Result<ExprId> third = ParseConditional();
+  if (!third)
+  {
+    return third;
+  }
+  const Result<ExprId> built = BuildConditional(*condition, *second, *third, place);
+  if (!built)
+  {
+    return built;
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  return built;
+}
+
+Result<ExprId> ParserState::ParseBinary(int _minimumPrecedence)
+{
+  Result<ExprId> left = ParseCast();
+  if (!left)
+  {
+    return left;
+  }
+  while (true)
+  {
+    const int precedence = PrecedenceOf(Peek());
+    if (precedence == 0 || precedence < _minimumPrecedence)
+    {
+      return left;
+    }
+    const Punctuator punctuator = Peek().punctuator;
+    const Place place = Take().place;
+    const Result<ExprId> right = ParseBinary(precedence + 1);
+    if (!right)
+    {
+      return right;
+    }
+    left = BuildBinary(punctuator, *left, *right, place);
+    if (!left)
+    {
+      return left;
+    }
+    if (const Result<void> height = CheckHeight(place); !height)
+    {
+      return Failure(height.error());
+    }
+  }
+}
+
+Result<ExprId> ParserState::ParseCast()
+{
+  if (const Result<void> nesting = EnterNesting(Peek().place); !nesting)
+  {
+    return Failure(nesting.error());
+  }
+  const DepthScope scope(m_depth);
+  if (IsPunct(Punctuator::LeftParenthesis) && StartsTypeName(1))
+  {
+    const Place open = Take().place;
+    const Result<TypeId> type = ParseTypeName();
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+    {
+      return Failure(close.error());
+    }
+    if (IsPunct(Punctuator::LeftBrace))
+    {
+      return Fault(CompileFault::NotSupportedYet, open); // a compound literal
+    }
+    const Result<ExprId> operand = ParseCast();
+    if (!operand)
+    {
+      return operand;
+    }
+    return BuildCast(*type, *operand, open);
+  }
+  return ParseUnary();
+}
+
+Result<ExprId> ParserState::ParseUnary()
+{
+  const Token& token = Peek();
+  if (token.kind == TokenKind::Identifier)
+  {
+    if (token.text == "sizeof")
+    {
+      return ParseSizeof();
+    }
+    if (token.text == "alignof" || token.text == "_Alignof")
+    {
+      return ParseAlignof();
+    }
+    return ParsePostfix();
+  }
+  if (token.kind != TokenKind::Punctuator)
+  {
+    return ParsePostfix();
+  }
+  const Punctuator punctuator = token.punctuator;
+  const Place place = token.place;
+  switch (punctuator)
+  {
+  case Punctuator::PlusPlus:
+  case Punctuator::MinusMinus:
+  {
+    Take();
+    if (const Result<void> nesting = EnterNesting(place); !nesting)
+    {
+      return Failure(nesting.error());
+    }
+    const DepthScope scope(m_depth);
+    const Result<ExprId> operand = ParseUnary();
+    if (!operand)
+    {
+      return operand;
+    }
+    return BuildIncrement(punctuator == Punctuator::PlusPlus ? ExprKind::PreIncrement : ExprKind::PreDecrement, *operand, place);
+  }
+  case Punctuator::Ampersand:
+  case Punctuator::Star:
+  case Punctuator::Plus:
+  case Punctuator::Minus:
+  case Punctuator::Tilde:
+  case Punctuator::Exclamation:
+  {
+    Take();
+    const Result<ExprId> operand = ParseCast();
+    if (!operand)
+    {
+      return operand;
+    }
+    if (punctuator == Punctuator::Ampersand)
+    {
+      return BuildAddressOf(*operand, place);
+    }
+    if (punctuator == Punctuator::Star)
+    {
+      return BuildDereference(*operand, place);
+    }
+    const Result<ExprId> value = Value(*operand);
+    if (!value)
+    {
+      return value;
+    }
+    const TypeId type = E(*value).type;
+    if (punctuator == Punctuator::Exclamation)
+    {
+      if (!T().IsScalar(type))
+      {
+        return Fault(CompileFault::IncompatibleTypes, place);
+      }
+      return MakeUnary(ExprKind::LogicalNot, T().Basic(TypeKind::Int), *value, place);
+    }
+    if (!T().IsInteger(type))
+    {
+      return Fault(CompileFault::IncompatibleTypes, place);
+    }
+    const TypeId promoted = T().Promoted(type);
+    const ExprId converted = ConvertTo(*value, promoted);
+    if (punctuator == Punctuator::Plus)
+    {
+      return converted;
+    }
+    return MakeUnary(punctuator == Punctuator::Minus ? ExprKind::Negate : ExprKind::BitNot, promoted, converted, place);
+  }
+  default:
+    return ParsePostfix();
+  }
+}
+
+Result<ExprId> ParserState::ParseSizeof()
+{
+  const Place place = Take().place;
+  TypeId type = NO_TYPE;
+  if (IsPunct(Punctuator::LeftParenthesis) && StartsTypeName(1))
+  {
+    Take();
+    const Result<TypeId> named = ParseTypeName();
+    if (!named)
+    {
+      return Failure(named.error());
+    }
+    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+    {
+      return Failure(close.error());
+    }
+    type = *named;
+  }
+  else
+  {
+    if (const Result<void> nesting = EnterNesting(place); !nesting)
+    {
+      return Failure(nesting.error());
+    }
+    const DepthScope scope(m_depth);
+    const Result<ExprId> operand = ParseUnary();
+    if (!operand)
+    {
+      return operand;
+    }
+    if (IsDesignator(*operand))
+    {
+      return Fault(CompileFault::IncompatibleTypes, place);
+    }
+    type = E(*operand).type;
+  }
+  if (T().KindOf(type) == TypeKind::Function)
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  if (!T().IsComplete(type))
+  {
+    return Fault(CompileFault::IncompleteType, place);
+  }
+  return MakeInteger(T().SizeOf(type), T().Basic(TypeKind::UnsignedLong), place);
+}
+
+Result<ExprId> ParserState::ParseAlignof()
+{
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  if (!StartsTypeName())
+  {
+    return FaultHere(CompileFault::ExpectedToken);
+  }
+  const Result<TypeId> type = ParseTypeName();
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (T().KindOf(*type) == TypeKind::Function)
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  if (!T().IsComplete(*type))
+  {
+    return Fault(CompileFault::IncompleteType, place);
+  }
+  return MakeInteger(T().AlignOf(*type), T().Basic(TypeKind::UnsignedLong), place);
+}
+
+Result<ExprId> ParserState::ParseImport()
+{
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Place typePlace = Peek().place;
+  const Result<TypeId> type = ParseTypeName();
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!T().IsRecord(*type) || !T().RecordOf(*type).interfaceMarker.isInterface)
+  {
+    return Fault(CompileFault::BadInterface, typePlace);
+  }
+  Expr expr;
+  expr.kind = ExprKind::ImportHandle;
+  expr.type = T().PointerTo(T().Unqualified(*type));
+  expr.operationType = T().Unqualified(*type);
+  expr.place = place;
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::ParsePostfix()
+{
+  Result<ExprId> current = ParsePrimary();
+  if (!current)
+  {
+    return current;
+  }
+  while (true)
+  {
+    const Token& token = Peek();
+    if (token.kind != TokenKind::Punctuator)
+    {
+      return current;
+    }
+    const Place place = token.place;
+    switch (token.punctuator)
+    {
+    case Punctuator::LeftBracket:
+    {
+      Take();
+      const Result<ExprId> indexRaw = ParseExpression();
+      if (!indexRaw)
+      {
+        return indexRaw;
+      }
+      if (const Result<Place> close = Expect(Punctuator::RightBracket); !close)
+      {
+        return Failure(close.error());
+      }
+      const Result<ExprId> base = Value(*current);
+      if (!base)
+      {
+        return base;
+      }
+      const Result<ExprId> index = Value(*indexRaw);
+      if (!index)
+      {
+        return index;
+      }
+      Result<ExprId> sum = Fault(CompileFault::IncompatibleTypes, place);
+      if (T().IsPointer(E(*base).type) && T().IsInteger(E(*index).type))
+      {
+        sum = BuildPointerAdd(*base, *index, false, place);
+      }
+      else if (T().IsInteger(E(*base).type) && T().IsPointer(E(*index).type))
+      {
+        sum = BuildPointerAdd(*index, *base, false, place);
+      }
+      if (!sum)
+      {
+        return sum;
+      }
+      current = BuildDereference(*sum, place);
+      break;
+    }
+    case Punctuator::LeftParenthesis:
+    {
+      Take();
+      std::vector<ExprId> arguments;
+      if (!IsPunct(Punctuator::RightParenthesis))
+      {
+        while (true)
+        {
+          const Result<ExprId> raw = ParseAssignment();
+          if (!raw)
+          {
+            return raw;
+          }
+          const Result<ExprId> argument = Value(*raw);
+          if (!argument)
+          {
+            return argument;
+          }
+          arguments.push_back(*argument);
+          if (!IsPunct(Punctuator::Comma))
+          {
+            break;
+          }
+          Take();
+        }
+      }
+      if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+      {
+        return Failure(close.error());
+      }
+      current = BuildCall(*current, arguments, place);
+      break;
+    }
+    case Punctuator::Dot:
+    case Punctuator::Arrow:
+    {
+      const bool isArrow = token.punctuator == Punctuator::Arrow;
+      Take();
+      if (!IsName())
+      {
+        return FaultHere(CompileFault::ExpectedToken);
+      }
+      const Token name = Take();
+      current = BuildMember(*current, isArrow, name, place);
+      break;
+    }
+    case Punctuator::PlusPlus:
+    case Punctuator::MinusMinus:
+    {
+      const ExprKind kind = token.punctuator == Punctuator::PlusPlus ? ExprKind::PostIncrement : ExprKind::PostDecrement;
+      Take();
+      current = BuildIncrement(kind, *current, place);
+      break;
+    }
+    default:
+      return current;
+    }
+    if (!current)
+    {
+      return current;
+    }
+    if (const Result<void> height = CheckHeight(place); !height)
+    {
+      return Failure(height.error());
+    }
+  }
+}
+
+Result<ExprId> ParserState::ParseIdentifier()
+{
+  const Token token = Take();
+  const DeclId id = LookupName(token.text);
+  if (id == NO_NODE)
+  {
+    return Fault(CompileFault::UndeclaredName, token.place);
+  }
+  const Decl decl = D(id);
+  Expr expr;
+  expr.place = token.place;
+  switch (decl.kind)
+  {
+  case DeclKind::Object:
+    expr.kind = ExprKind::Object;
+    expr.type = decl.type;
+    expr.isLvalue = true;
+    expr.decl = id;
+    return NewExpr(expr);
+  case DeclKind::Function:
+  {
+    if (decl.isBuiltIn && !IsPunct(Punctuator::LeftParenthesis))
+    {
+      return Fault(CompileFault::BadBuiltIn, token.place);
+    }
+    expr.kind = ExprKind::FunctionAddress;
+    expr.type = T().PointerTo(decl.type);
+    expr.decl = id;
+    const ExprId made = NewExpr(expr);
+    SetDesignator(made, true);
+    return made;
+  }
+  case DeclKind::EnumConstant:
+    return MakeInteger(static_cast<std::uint64_t>(decl.value), decl.type, token.place);
+  case DeclKind::Typedef:
+    break;
+  }
+  return Fault(CompileFault::UnexpectedToken, token.place);
+}
+
+Result<std::uint32_t> ParserState::ReadStrings(Place& _place)
+{
+  _place = Peek().place;
+  std::string bytes;
+  while (Peek().kind == TokenKind::String)
+  {
+    const Token token = Take();
+    if (const auto appended = AppendStringLiteral(token.text, bytes); !appended)
+    {
+      return Fault(appended.error(), token.place);
+    }
+  }
+  bytes.push_back('\0');
+  StringLiteral literal;
+  literal.type = T().ArrayOf(T().Basic(TypeKind::Char), bytes.size());
+  literal.bytes = std::move(bytes);
+  literal.place = _place;
+  m_program.strings.push_back(std::move(literal));
+  return static_cast<std::uint32_t>(m_program.strings.size() - 1);
+}
+
+Result<ExprId> ParserState::ParseStringLiteral()
+{
+  Place place;
+  const Result<std::uint32_t> index = ReadStrings(place);
+  if (!index)
+  {
+    return Failure(index.error());
+  }
+  Expr expr;
+  expr.kind = ExprKind::String;
+  expr.type = m_program.strings[*index].type;
+  expr.isLvalue = true;
+  expr.value = *index;
+  expr.place = place;
+  return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::ParsePrimary()
+{
+  const Token& token = Peek();
+  const Place place = token.place;
+  switch (token.kind)
+  {
+  case TokenKind::Number:
+  {
+    const auto literal = ReadIntegerLiteral(token.text);
+    if (!literal)
+    {
+      return Fault(literal.error(), place);
+    }
+    Take();
+    return MakeInteger(literal->value, T().Basic(literal->kind), place);
+  }
+  case TokenKind::Character:
+  {
+    const auto value = ReadCharacterLiteral(token.text);
+    if (!value)
+    {
+      return Fault(value.error(), place);
+    }
+    Take();
+    return MakeInteger(static_cast<std::uint64_t>(static_cast<std::int64_t>(*value)), T().Basic(TypeKind::Int), place);
+  }
+  case TokenKind::String:
+    return ParseStringLiteral();
+  case TokenKind::Punctuator:
+  {
+    if (token.punctuator != Punctuator::LeftParenthesis)
+    {
+      return Fault(CompileFault::UnexpectedToken, place);
+    }
+    Take();
+    const Result<ExprId> inner = ParseExpression();
+    if (!inner)
+    {
+      return inner;
+    }
+    if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+    {
+      return Failure(close.error());
+    }
+    return inner;
+  }
+  case TokenKind::Identifier:
+  {
+    if (token.text == "true" || token.text == "false")
+    {
+      Take();
+      return MakeInteger(token.text == "true" ? 1 : 0, T().Basic(TypeKind::Bool), place);
+    }
+    if (token.text == "nullptr")
+    {
+      Take();
+      return MakeInteger(0, T().Basic(TypeKind::Nullptr), place);
+    }
+    if (token.text == "__nc_import")
+    {
+      return ParseImport();
+    }
+    if (token.text == "_Generic")
+    {
+      return Fault(CompileFault::NotSupportedYet, place);
+    }
+    if (IsName())
+    {
+      return ParseIdentifier();
+    }
+    return Fault(CompileFault::UnexpectedToken, place);
+  }
+  case TokenKind::End:
+    break;
+  }
+  return Fault(CompileFault::UnexpectedToken, place);
+}
+
+Result<ConstantValue> ParserState::ParseConstantExpression()
+{
+  const Place place = Peek().place;
+  const Result<ExprId> raw = ParseConditional();
+  if (!raw)
+  {
+    return Failure(raw.error());
+  }
+  const Result<ExprId> value = Value(*raw);
+  if (!value)
+  {
+    return Failure(value.error());
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  ConstantValue constant;
+  constant.type = E(*value).type;
+  constant.place = place;
+  if (!T().IsInteger(constant.type))
+  {
+    return Fault(CompileFault::NotConstant, place);
+  }
+  switch (EvaluateInteger(m_program, *value, constant.value))
+  {
+  case ConstantStatus::Constant:
+    return constant;
+  case ConstantStatus::DividesByZero:
+    return Fault(CompileFault::ConstantDividesByZero, place);
+  case ConstantStatus::NotConstant:
+    break;
+  }
+  return Fault(CompileFault::NotConstant, place);
+}
+
+Result<ExprId> ParserState::ParseCondition()
+{
+  const Place place = Peek().place;
+  const Result<ExprId> raw = ParseExpression();
+  if (!raw)
+  {
+    return raw;
+  }
+  const Result<ExprId> value = Value(*raw);
+  if (!value)
+  {
+    return value;
+  }
+  if (const Result<void> height = CheckHeight(place); !height)
+  {
+    return Failure(height.error());
+  }
+  if (!T().IsScalar(E(*value).type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  return value;
+}
+
+} // namespace Neuron::NccCore

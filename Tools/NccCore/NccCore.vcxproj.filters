@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="CompileFault.cpp" />
+    <ClCompile Include="Compiler.cpp" />
+    <ClCompile Include="ConstantEvaluator.cpp" />
+    <ClCompile Include="FunctionGenerator.cpp" />
+    <ClCompile Include="InterfaceShape.cpp" />
+    <ClCompile Include="Parser.cpp" />
+    <ClCompile Include="ParserAttributes.cpp" />
+    <ClCompile Include="ParserDeclarations.cpp" />
+    <ClCompile Include="ParserExpressions.cpp" />
+    <ClCompile Include="ParserInitializers.cpp" />
+    <ClCompile Include="ParserLiterals.cpp" />
+    <ClCompile Include="ParserStatements.cpp" />
+    <ClCompile Include="PreprocessingLexer.cpp" />
+    <ClCompile Include="Preprocessor.cpp" />
+    <ClCompile Include="ProgramLayout.cpp" />
+    <ClCompile Include="TypeTable.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="CompileFault.h" />
+    <ClInclude Include="Compiler.h" />
+    <ClInclude Include="FunctionGenerator.h" />
+    <ClInclude Include="InterfaceShape.h" />
+    <ClInclude Include="Parser.h" />
+    <ClInclude Include="ParserLiterals.h" />
+    <ClInclude Include="ParserState.h" />
+    <ClInclude Include="PreprocessingLexer.h" />
+    <ClInclude Include="Preprocessor.h" />
+    <ClInclude Include="Program.h" />
+    <ClInclude Include="ProgramLayout.h" />
+    <ClInclude Include="Source.h" />
+    <ClInclude Include="Token.h" />
+    <ClInclude Include="TypeTable.h" />
+  </ItemGroup>
+</Project>

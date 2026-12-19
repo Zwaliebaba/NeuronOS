@@ -1,0 +1,85 @@
+// Tools/NccCore/Compiler.h
+//
+// ncc's core as one function (Design/Compiler.md, "Where it lives"): every source file at once, in memory, to one
+// component's bytes, in memory. It reads no file, no clock and nothing of the machine it runs on (AGENTS.md R13), and
+// the same sources and options give the same bytes.
+#pragma once
+
+#include "Tools/NccCore/CompileFault.h"
+#include "Tools/NccCore/Source.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Neuron::NccCore
+{
+
+/// The most files a set may hold, and the most bytes they may hold together (AGENTS.md R16).
+inline constexpr std::size_t SOURCE_FILES_MAX = 65536;
+inline constexpr std::size_t SOURCE_BYTES_MAX = std::size_t{256} * 1024 * 1024;
+
+/// The most bytes a component ncc writes may hold, and the most its memory may be.
+inline constexpr std::size_t COMPONENT_BYTES_MAX = std::size_t{256} * 1024 * 1024;
+inline constexpr std::uint64_t MEMORY_BYTES_MAX = std::uint64_t{1} << 32;
+
+/// The defaults for what a build states and ncc can't work out (Design/Compiler.md, "The memory"). They are proposals,
+/// for the owner to confirm, chosen before any program has been measured.
+inline constexpr std::uint64_t STACK_BYTES_DEFAULT = 256 * 1024;
+inline constexpr std::uint64_t CALL_AREA_BYTES_DEFAULT = 64 * 1024;
+inline constexpr std::uint64_t FRAME_SLOT_COUNT_DEFAULT = 262144;
+
+/// Memory is given out in units of this many bytes.
+inline constexpr std::uint64_t MEMORY_GRANULE_BYTES = 4096;
+
+/// What a build states because it can't be worked out. Zero means: work it out, or take the default.
+struct CompileOptions
+{
+  std::span<const std::string_view> includeDirectories; // where `#include` looks, after the includer's directory
+  std::uint64_t stackBytes = 0;
+  std::uint64_t heapBytes = 0; // stage 1 has no allocator: zero means none
+  std::uint64_t frameSlotCount = 0;
+  std::uint64_t callAreaBytes = 0;
+};
+
+/// The name of a function ncc wrote, by its number. A function ncc made itself for an exported operation has the
+/// operation's name and `isExportEntry`.
+struct FunctionName
+{
+  std::uint32_t number = 0;
+  std::string name;
+  bool isExportEntry = false;
+  std::vector<Place> places; // for each of its words, the place in the source it was written for
+};
+
+/// The name of an object, or of a string literal, in the memory, and its address.
+struct DataName
+{
+  std::string name; // empty for a string literal
+  std::uint64_t address = 0;
+  std::uint64_t sizeBytes = 0;
+};
+
+/// Each function's name and each word's place, and each piece of data's name (Design/Compiler.md, "Names and lines").
+/// A Place's file is the index of the file in the source set.
+struct NameTable
+{
+  std::vector<FunctionName> functions;
+  std::vector<DataName> data;
+};
+
+struct CompileOutput
+{
+  std::vector<std::uint8_t> component;
+  NameTable names;
+};
+
+/// Compiles every file of `_sources` whose `isCompiled` is set, as one component.
+[[nodiscard]] std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _sources,
+                                                                 const CompileOptions& _options) noexcept;
+
+} // namespace Neuron::NccCore

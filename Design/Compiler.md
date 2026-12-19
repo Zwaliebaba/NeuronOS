@@ -1,7 +1,9 @@
 # The compiler
 
 **Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
-the same day, after the tools moved to `Tools/`. Nothing in it has been built or measured. Five
+the same day, after the tools moved to `Tools/`. Stage 1 is built the same day, and
+[ADR-012](ADR/ADR-012-ncc-stage-one.md) records what was built, what it took from this draft, and
+what it chose where this draft was silent; nothing in it has been measured. Five
 points are the owner's decisions of that day and are marked *(owner)*. Everything else is
 proposed here, and the points that need the owner are gathered in
 [Open, for the owner](#open-for-the-owner). It builds on [Components.md](Components.md), which says
@@ -635,8 +637,8 @@ Decided later. Not to be read as decided by omission.
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
 - **How an app asks for a retry**, and everything else a splittable link needs from C.
-- **Where the headers for apps and the library's sources live in the tree**, and how the solution
-  builds an app (AGENTS.md §3).
+- **How the solution builds an app** (AGENTS.md §3). Where the headers for apps and the library's
+  sources live is `Apps/` ([ADR-012](ADR/ADR-012-ncc-stage-one.md)).
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.

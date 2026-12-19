@@ -1,0 +1,592 @@
+// Tools/NccCore/TypeTable.cpp
+#include "pch.h"
+#include "Tools/NccCore/TypeTable.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+namespace Neuron::NccCore
+{
+
+namespace
+{
+
+/// The kind that stands in the table's key for a qualified type, which no TypeKind is.
+constexpr std::uint8_t QUALIFIED_KEY = 0xFF;
+
+constexpr std::uint64_t SIZE_MAX_BYTES = std::numeric_limits<std::uint64_t>::max();
+
+constexpr std::uint8_t QUALIFIER_MASK = QUALIFIER_CONST | QUALIFIER_VOLATILE | QUALIFIER_RESTRICT;
+
+/// The multiple of `_alignment` that is at least `_value`, or false when it does not fit 64 bits.
+bool AlignUp(std::uint64_t _value, std::uint64_t _alignment, std::uint64_t& _out) noexcept
+{
+  const std::uint64_t remainder = _value % _alignment;
+  if (remainder == 0)
+  {
+    _out = _value;
+    return true;
+  }
+  const std::uint64_t padding = _alignment - remainder;
+  if (_value > SIZE_MAX_BYTES - padding)
+  {
+    return false;
+  }
+  _out = _value + padding;
+  return true;
+}
+
+std::uint64_t SaturatingMultiply(std::uint64_t _left, std::uint64_t _right) noexcept
+{
+  if (_left == 0 || _right == 0)
+  {
+    return 0;
+  }
+  if (_left > SIZE_MAX_BYTES / _right)
+  {
+    return SIZE_MAX_BYTES;
+  }
+  return _left * _right;
+}
+
+/// The rank of an integer kind that integer promotion leaves: int, long, long long.
+int RankOf(TypeKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case TypeKind::Long:
+  case TypeKind::UnsignedLong:
+    return 2;
+  case TypeKind::LongLong:
+  case TypeKind::UnsignedLongLong:
+    return 3;
+  default:
+    return 1;
+  }
+}
+
+bool IsUnsignedKind(TypeKind _kind) noexcept
+{
+  return _kind == TypeKind::UnsignedInt || _kind == TypeKind::UnsignedLong || _kind == TypeKind::UnsignedLongLong;
+}
+
+TypeKind UnsignedOf(TypeKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case TypeKind::Long:
+    return TypeKind::UnsignedLong;
+  case TypeKind::LongLong:
+    return TypeKind::UnsignedLongLong;
+  default:
+    return TypeKind::UnsignedInt;
+  }
+}
+
+} // namespace
+
+TypeTable::TypeTable() noexcept
+{
+  for (std::uint32_t kind = 0; kind <= static_cast<std::uint32_t>(TypeKind::Nullptr); ++kind)
+  {
+    Type type;
+    type.kind = static_cast<TypeKind>(kind);
+    type.unqualified = kind;
+    m_types.push_back(type);
+  }
+}
+
+TypeId TypeTable::Basic(TypeKind _kind) const noexcept
+{
+  return static_cast<TypeId>(_kind);
+}
+
+TypeId TypeTable::Qualified(TypeId _type, std::uint8_t _qualifiers) noexcept
+{
+  const Type source = m_types[_type];
+  const std::uint8_t added = _qualifiers & QUALIFIER_MASK;
+  if (source.kind == TypeKind::Array)
+  {
+    return ArrayOf(Qualified(source.target, added), source.count);
+  }
+  const std::uint8_t combined = source.qualifiers | added;
+  if (combined == source.qualifiers)
+  {
+    return _type;
+  }
+  const auto key = std::make_tuple(QUALIFIED_KEY, combined, source.unqualified, std::uint64_t{0});
+  const auto found = m_derived.find(key);
+  if (found != m_derived.end())
+  {
+    return found->second;
+  }
+  Type type = m_types[source.unqualified];
+  type.qualifiers = combined;
+  type.unqualified = source.unqualified;
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  m_types.push_back(type);
+  m_derived.emplace(key, id);
+  return id;
+}
+
+TypeId TypeTable::PointerTo(TypeId _target) noexcept
+{
+  const auto key = std::make_tuple(static_cast<std::uint8_t>(TypeKind::Pointer), std::uint8_t{0}, _target, std::uint64_t{0});
+  const auto found = m_derived.find(key);
+  if (found != m_derived.end())
+  {
+    return found->second;
+  }
+  Type type;
+  type.kind = TypeKind::Pointer;
+  type.target = _target;
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_types.push_back(type);
+  m_derived.emplace(key, id);
+  return id;
+}
+
+TypeId TypeTable::ArrayOf(TypeId _element, std::uint64_t _count) noexcept
+{
+  const auto key = std::make_tuple(static_cast<std::uint8_t>(TypeKind::Array), std::uint8_t{0}, _element, _count);
+  const auto found = m_derived.find(key);
+  if (found != m_derived.end())
+  {
+    return found->second;
+  }
+  Type type;
+  type.kind = TypeKind::Array;
+  type.target = _element;
+  type.count = _count;
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_types.push_back(type);
+  m_derived.emplace(key, id);
+  return id;
+}
+
+TypeId TypeTable::FunctionOf(TypeId _returns, std::vector<TypeId> _parameters, bool _isVariadic) noexcept
+{
+  auto key = std::make_tuple(_returns, std::move(_parameters), _isVariadic);
+  const auto found = m_functions.find(key);
+  if (found != m_functions.end())
+  {
+    return found->second;
+  }
+  Signature signature;
+  signature.parameters = std::get<1>(key);
+  signature.isVariadic = _isVariadic;
+  Type type;
+  type.kind = TypeKind::Function;
+  type.target = _returns;
+  type.index = static_cast<std::uint32_t>(m_signatures.size());
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_signatures.push_back(std::move(signature));
+  m_types.push_back(type);
+  m_functions.emplace(std::move(key), id);
+  return id;
+}
+
+TypeId TypeTable::NewRecord(bool _isUnion, std::string_view _tag, std::uint32_t _unit, Place _place) noexcept
+{
+  Record record;
+  record.tag = _tag;
+  record.isUnion = _isUnion;
+  record.unit = _unit;
+  record.place = _place;
+  Type type;
+  type.kind = _isUnion ? TypeKind::Union : TypeKind::Struct;
+  type.index = static_cast<std::uint32_t>(m_records.size());
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_records.push_back(std::move(record));
+  m_types.push_back(type);
+  return id;
+}
+
+TypeId TypeTable::NewEnum(std::string_view _tag, std::uint32_t _unit, Place _place) noexcept
+{
+  EnumInfo info;
+  info.tag = _tag;
+  info.unit = _unit;
+  info.place = _place;
+  Type type;
+  type.kind = TypeKind::Enum;
+  type.index = static_cast<std::uint32_t>(m_enums.size());
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_enums.push_back(std::move(info));
+  m_types.push_back(type);
+  return id;
+}
+
+bool TypeTable::CompleteRecord(TypeId _record, std::vector<Member> _members) noexcept
+{
+  const bool isUnion = m_types[_record].kind == TypeKind::Union;
+  std::uint64_t offset = 0;
+  std::uint64_t largest = 0;
+  std::uint64_t alignment = 1;
+  for (Member& member : _members)
+  {
+    const std::uint64_t memberSize = SizeOf(member.type);
+    const std::uint64_t memberAlign = AlignOf(member.type);
+    alignment = std::max(alignment, memberAlign);
+    if (isUnion)
+    {
+      member.offsetBytes = 0;
+      largest = std::max(largest, memberSize);
+      continue;
+    }
+    std::uint64_t aligned = 0;
+    if (!AlignUp(offset, memberAlign, aligned) || aligned > SIZE_MAX_BYTES - memberSize)
+    {
+      return false;
+    }
+    member.offsetBytes = aligned;
+    offset = aligned + memberSize;
+  }
+  std::uint64_t total = 0;
+  if (!AlignUp(isUnion ? largest : offset, alignment, total))
+  {
+    return false;
+  }
+  Record& record = m_records[m_types[_record].index];
+  record.members = std::move(_members);
+  record.sizeBytes = total;
+  record.alignBytes = static_cast<std::uint32_t>(alignment);
+  record.isComplete = true;
+  return true;
+}
+
+const Type& TypeTable::Get(TypeId _type) const noexcept
+{
+  return m_types[_type];
+}
+
+Record& TypeTable::RecordOf(TypeId _type) noexcept
+{
+  return m_records[m_types[_type].index];
+}
+
+const Record& TypeTable::RecordOf(TypeId _type) const noexcept
+{
+  return m_records[m_types[_type].index];
+}
+
+EnumInfo& TypeTable::EnumOf(TypeId _type) noexcept
+{
+  return m_enums[m_types[_type].index];
+}
+
+const EnumInfo& TypeTable::EnumOf(TypeId _type) const noexcept
+{
+  return m_enums[m_types[_type].index];
+}
+
+const Signature& TypeTable::SignatureOf(TypeId _type) const noexcept
+{
+  return m_signatures[m_types[_type].index];
+}
+
+std::size_t TypeTable::Count() const noexcept
+{
+  return m_types.size();
+}
+
+TypeId TypeTable::Unqualified(TypeId _type) const noexcept
+{
+  return m_types[_type].unqualified;
+}
+
+TypeKind TypeTable::KindOf(TypeId _type) const noexcept
+{
+  return m_types[_type].kind;
+}
+
+bool TypeTable::IsComplete(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Void:
+  case TypeKind::Function:
+    return false;
+  case TypeKind::Array:
+    return type.count != ARRAY_COUNT_UNKNOWN && IsComplete(type.target);
+  case TypeKind::Struct:
+  case TypeKind::Union:
+    return m_records[type.index].isComplete;
+  case TypeKind::Enum:
+    return m_enums[type.index].isComplete;
+  default:
+    return true;
+  }
+}
+
+std::uint64_t TypeTable::SizeOf(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Void:
+  case TypeKind::Function:
+    return 0;
+  case TypeKind::Bool:
+  case TypeKind::Char:
+  case TypeKind::SignedChar:
+  case TypeKind::UnsignedChar:
+    return 1;
+  case TypeKind::Short:
+  case TypeKind::UnsignedShort:
+    return 2;
+  case TypeKind::Int:
+  case TypeKind::UnsignedInt:
+  case TypeKind::Float:
+    return 4;
+  case TypeKind::Long:
+  case TypeKind::UnsignedLong:
+  case TypeKind::LongLong:
+  case TypeKind::UnsignedLongLong:
+  case TypeKind::Double:
+  case TypeKind::LongDouble:
+  case TypeKind::Nullptr:
+  case TypeKind::Pointer:
+    return 8;
+  case TypeKind::Enum:
+  {
+    const EnumInfo& info = m_enums[type.index];
+    return info.underlying == NO_TYPE ? 0 : SizeOf(info.underlying);
+  }
+  case TypeKind::Array:
+    if (type.count == ARRAY_COUNT_UNKNOWN)
+    {
+      return 0;
+    }
+    return SaturatingMultiply(SizeOf(type.target), type.count);
+  case TypeKind::Struct:
+  case TypeKind::Union:
+    return m_records[type.index].sizeBytes;
+  }
+  return 0;
+}
+
+std::uint32_t TypeTable::AlignOf(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Void:
+  case TypeKind::Function:
+    return 1;
+  case TypeKind::Enum:
+  {
+    const EnumInfo& info = m_enums[type.index];
+    return info.underlying == NO_TYPE ? 1 : AlignOf(info.underlying);
+  }
+  case TypeKind::Array:
+    return AlignOf(type.target);
+  case TypeKind::Struct:
+  case TypeKind::Union:
+    return m_records[type.index].alignBytes;
+  default:
+    return static_cast<std::uint32_t>(SizeOf(_type));
+  }
+}
+
+bool TypeTable::IsInteger(TypeId _type) const noexcept
+{
+  const TypeKind kind = m_types[_type].kind;
+  return (kind >= TypeKind::Bool && kind <= TypeKind::UnsignedLongLong) || kind == TypeKind::Enum;
+}
+
+bool TypeTable::IsSigned(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Char:
+  case TypeKind::SignedChar:
+  case TypeKind::Short:
+  case TypeKind::Int:
+  case TypeKind::Long:
+  case TypeKind::LongLong:
+    return true;
+  case TypeKind::Enum:
+  {
+    const EnumInfo& info = m_enums[type.index];
+    return info.underlying != NO_TYPE && IsSigned(info.underlying);
+  }
+  default:
+    return false;
+  }
+}
+
+bool TypeTable::IsArithmetic(TypeId _type) const noexcept
+{
+  const TypeKind kind = m_types[_type].kind;
+  return IsInteger(_type) || kind == TypeKind::Float || kind == TypeKind::Double || kind == TypeKind::LongDouble;
+}
+
+bool TypeTable::IsScalar(TypeId _type) const noexcept
+{
+  const TypeKind kind = m_types[_type].kind;
+  return IsArithmetic(_type) || kind == TypeKind::Pointer || kind == TypeKind::Nullptr;
+}
+
+bool TypeTable::IsPointer(TypeId _type) const noexcept
+{
+  return m_types[_type].kind == TypeKind::Pointer;
+}
+
+bool TypeTable::IsRecord(TypeId _type) const noexcept
+{
+  const TypeKind kind = m_types[_type].kind;
+  return kind == TypeKind::Struct || kind == TypeKind::Union;
+}
+
+bool TypeTable::IsVoid(TypeId _type) const noexcept
+{
+  return m_types[_type].kind == TypeKind::Void;
+}
+
+TypeId TypeTable::Promoted(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Bool:
+  case TypeKind::Char:
+  case TypeKind::SignedChar:
+  case TypeKind::UnsignedChar:
+  case TypeKind::Short:
+  case TypeKind::UnsignedShort:
+    return Basic(TypeKind::Int);
+  case TypeKind::Enum:
+  {
+    const EnumInfo& info = m_enums[type.index];
+    return info.underlying == NO_TYPE ? Basic(TypeKind::Int) : Promoted(info.underlying);
+  }
+  case TypeKind::Int:
+  case TypeKind::UnsignedInt:
+  case TypeKind::Long:
+  case TypeKind::UnsignedLong:
+  case TypeKind::LongLong:
+  case TypeKind::UnsignedLongLong:
+  case TypeKind::Float:
+  case TypeKind::Double:
+  case TypeKind::LongDouble:
+    return Basic(type.kind);
+  default:
+    return type.unqualified;
+  }
+}
+
+TypeId TypeTable::CommonArithmetic(TypeId _left, TypeId _right) const noexcept
+{
+  const TypeId left = Promoted(_left);
+  const TypeId right = Promoted(_right);
+  const TypeKind leftKind = m_types[left].kind;
+  const TypeKind rightKind = m_types[right].kind;
+  if (leftKind == TypeKind::LongDouble || rightKind == TypeKind::LongDouble)
+  {
+    return Basic(TypeKind::LongDouble);
+  }
+  if (leftKind == TypeKind::Double || rightKind == TypeKind::Double)
+  {
+    return Basic(TypeKind::Double);
+  }
+  if (leftKind == TypeKind::Float || rightKind == TypeKind::Float)
+  {
+    return Basic(TypeKind::Float);
+  }
+  if (leftKind == rightKind)
+  {
+    return left;
+  }
+  const bool leftUnsigned = IsUnsignedKind(leftKind);
+  const bool rightUnsigned = IsUnsignedKind(rightKind);
+  if (leftUnsigned == rightUnsigned)
+  {
+    return RankOf(leftKind) >= RankOf(rightKind) ? left : right;
+  }
+  const TypeKind unsignedKind = leftUnsigned ? leftKind : rightKind;
+  const TypeKind signedKind = leftUnsigned ? rightKind : leftKind;
+  if (RankOf(unsignedKind) >= RankOf(signedKind))
+  {
+    return Basic(unsignedKind);
+  }
+  if (SizeOf(Basic(signedKind)) > SizeOf(Basic(unsignedKind)))
+  {
+    return Basic(signedKind);
+  }
+  return Basic(UnsignedOf(signedKind));
+}
+
+bool TypeTable::AreCompatible(TypeId _left, TypeId _right) const noexcept
+{
+  if (_left == _right)
+  {
+    return true;
+  }
+  const Type& left = m_types[_left];
+  const Type& right = m_types[_right];
+  if (left.qualifiers != right.qualifiers)
+  {
+    return false;
+  }
+  if (left.unqualified == right.unqualified)
+  {
+    return true;
+  }
+  // An enum is compatible with its underlying type, and with nothing else but itself.
+  if (left.kind == TypeKind::Enum && right.kind != TypeKind::Enum)
+  {
+    const EnumInfo& info = m_enums[left.index];
+    return info.underlying != NO_TYPE && m_types[info.underlying].unqualified == right.unqualified;
+  }
+  if (right.kind == TypeKind::Enum && left.kind != TypeKind::Enum)
+  {
+    const EnumInfo& info = m_enums[right.index];
+    return info.underlying != NO_TYPE && m_types[info.underlying].unqualified == left.unqualified;
+  }
+  if (left.kind != right.kind)
+  {
+    return false;
+  }
+  switch (left.kind)
+  {
+  case TypeKind::Pointer:
+    return AreCompatible(left.target, right.target);
+  case TypeKind::Array:
+    return AreCompatible(left.target, right.target) &&
+           (left.count == right.count || left.count == ARRAY_COUNT_UNKNOWN || right.count == ARRAY_COUNT_UNKNOWN);
+  case TypeKind::Function:
+  {
+    if (!AreCompatible(left.target, right.target))
+    {
+      return false;
+    }
+    const Signature& leftSignature = m_signatures[left.index];
+    const Signature& rightSignature = m_signatures[right.index];
+    if (leftSignature.isVariadic != rightSignature.isVariadic || leftSignature.parameters.size() != rightSignature.parameters.size())
+    {
+      return false;
+    }
+    for (std::size_t index = 0; index < leftSignature.parameters.size(); ++index)
+    {
+      if (!AreCompatible(m_types[leftSignature.parameters[index]].unqualified, m_types[rightSignature.parameters[index]].unqualified))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+} // namespace Neuron::NccCore
