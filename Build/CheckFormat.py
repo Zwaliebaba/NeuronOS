@@ -42,9 +42,9 @@ def pinned_version():
 
 
 def collect_files():
-  """Every .cpp, .h and .c under the project directories, skipping build output."""
+  """Every .cpp, .h and .c under the project directories and Apps/, skipping build output."""
   files = []
-  for directory in Registry.PROJECTS.values():
+  for directory in [*Registry.PROJECTS.values(), Registry.APPS_DIRECTORY]:
     root = ROOT / directory
     if not root.is_dir():
       continue

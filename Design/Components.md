@@ -573,6 +573,8 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronCore
   itself — the services, the port, the runtime, the compiler and the assembler — is C++23 built
   with MSVC (AGENTS.md §3).
+- **The compiler is called ncc**, and how it is built is drafted in [Compiler.md](Compiler.md),
+  for the owner's review.
 - **It accepts ordinary C**, as C23, with pointers and casts. Apps are the only C in the tree.
   What makes an app safe to run is the flat memory and the runtime's checks, not a restriction on
   the language.

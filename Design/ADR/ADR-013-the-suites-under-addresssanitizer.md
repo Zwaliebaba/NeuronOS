@@ -29,8 +29,9 @@ vstest's test host is, may misreport or crash. Only a run could say which of the
   or Release.
 - **It is for the suites, so every library they link carries it too.** A suite whose library
   is not instrumented tests its own code and nothing else. `CoreLibrary`, `Crypto`, `PCode`,
-  `Runtime`, `ComponentWriter`, `Assembler` and the six suites have it. `PasmTool`, the one
-  application, does not: in the solution's `Asan` it is mapped to its Debug and not built.
+  `Runtime`, `ComponentWriter`, `Assembler`, `NccCore` and the seven suites have it. The
+  applications, `PasmTool` and `Ncc`, do not: in the solution's `Asan` each is mapped to its
+  Debug and not built. (The trial below ran before `NccCore` landed, with six suites.)
 - **CI runs it as a job of its own**, `Asan|x64`, beside the Debug job: it builds the solution
   in `Asan` and runs each suite on its own through `vstest.console.exe`, so that the job names
   the suite a report came from. The checkers run once, in the Debug job.

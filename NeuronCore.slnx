@@ -17,6 +17,12 @@
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
     </Project>
+    <Project Path="Tools/NccCore/NccCore.vcxproj" Id="c48d0e08-e72c-4704-8f08-c62e03369140" />
+    <Project Path="Tools/Ncc/Ncc.vcxproj" Id="d467066e-c001-41b5-a5f0-af89ad6dbd03">
+      <!-- Asan is for running the test suites (ADR-013): Ncc has no such configuration and is not built in it. -->
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/CoreLibraryTests/CoreLibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597" />
@@ -25,5 +31,6 @@
     <Project Path="Tests/RuntimeTests/RuntimeTests.vcxproj" Id="bc34dbb4-a724-4f1b-84ad-c023e1229a4a" />
     <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a" />
     <Project Path="Tests/ComponentWriterTests/ComponentWriterTests.vcxproj" Id="1c76984e-2186-42fc-aa97-fa625e880a45" />
+    <Project Path="Tests/NccCoreTests/NccCoreTests.vcxproj" Id="aaabc94e-f53b-4267-9493-dfbda5e9b1cc" />
   </Folder>
 </Solution>

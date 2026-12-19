@@ -20,7 +20,7 @@ runtime to get it.
 
 ## Decision
 
-Thirteen projects, each a flat directory with one namespace inside `Neuron` (AGENTS.md R9): at the
+Sixteen projects, each a flat directory with one namespace inside `Neuron` (AGENTS.md R9): at the
 top level, inside `Tools/` for a development tool
 ([ADR-011](ADR-011-development-tools-live-in-tools.md)), or inside `Tests/` for a test suite.
 
@@ -33,7 +33,9 @@ top level, inside `Tools/` for a development tool
 | `ComponentWriter` | static library | `Neuron::ComponentWriter` | The one writer of a component: parts in, bytes out ([ADR-010](ADR-010-one-writer-of-a-component.md)). In `Tools/` | `PCode`, `Crypto`, `CoreLibrary` |
 | `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back. In `Tools/` | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
 | `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else. In `Tools/` | `Assembler`, `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
-| `CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `ComponentWriterTests`, `AssemblerTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on |
+| `NccCore` | static library | `Neuron::NccCore` | ncc's core: C sources in memory to a component's bytes ([ADR-012](ADR-012-ncc-stage-one.md)). In `Tools/` | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Ncc` | executable | `Neuron::Ncc` | ncc's front, the `ncc` command: reads and writes files, and nothing else. In `Tools/` | `NccCore`, `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
+| `CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `ComponentWriterTests`, `AssemblerTests`, `NccCoreTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on; `NccCoreTests` also `Runtime` |
 
 - **`PCode` is the one source of P-code's numbers for native code.** The interpreter, the verifier
   and the assembler include it. Because they share it, it proves nothing about the numbers

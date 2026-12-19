@@ -168,7 +168,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 | Rule | Enforced by |
 |---|---|
 | The naming table's casing and prefixes, R1, R3, R5's template parameters, R8 | [`.clang-tidy`](.clang-tidy), gated in CI over the whole tree |
-| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry, R28's one way to a hash | `Build/CheckProjectFiles.py`, gated in CI |
+| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry, R28's one way to a hash, the shape of `Apps/` | `Build/CheckProjectFiles.py`, gated in CI |
 | R4, R5's `enum class`, R6, R9, R10, and all of [C for apps](#c-for-apps) | Review. Check your own diff against the table before handing it back. |
 
 **Both checkers gate in CI** (§6). A rule nobody can run is a rule that rots, so a rule that moves into either checker's row gets its check in the same change, and `python Build\CheckProjectFiles.py --list-rules` says what the second one covers.
@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component and the assembler, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). None of them touches the platform, so there is no port and no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)). None of them touches the platform, so there is no port and no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -187,15 +187,22 @@ CoreLibrary             ← routines that know no layer
 
 Tools/                  ← what writes a component: development tools, which never ship
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
-│   └── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
-│       └── PasmTool    ← the assembler's front, an executable
+│   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
+│   │   └── PasmTool    ← the assembler's front, an executable
+│   └── NccCore         ← references ComponentWriter, PCode, Crypto, CoreLibrary: ncc's core, C to a component
+│       └── Ncc         ← ncc's front, an executable: the ncc command
 
 Tests/
-├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, ComponentWriterTests, AssemblerTests
-                        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter
+├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, ComponentWriterTests, AssemblerTests, NccCoreTests
+                        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+                          and NccCoreTests Runtime, which runs what it compiles
+
+Apps/                   ← an app's C, compiled by ncc and never by MSVC; no project
+├── Nc                  ← the C headers NeuronCore offers an app
+└── Libc                ← the C library an app links, as C
 ```
 
-`Runtime` never meets `Assembler` or `ComponentWriter`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `PasmTool` is the only project here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `PasmTool` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 
@@ -212,8 +219,9 @@ Tests/
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
 - **`<Project>/<Platform>/`** holds the code for one platform: `Windows/` today. Only the project that implements the platform contract has such a directory, and only the files in it include the platform's headers. Platform-neutral code never includes a header from inside one. It calls the port through the platform contract's headers. That is what keeps the next platform a port rather than a rewrite.
-- **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler with its front when it comes. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
+- **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler, ncc, with its front. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
 - **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19).
+- **`Apps/<Name>/`** is a directory of an app's C, flat like the rest: `.c` and `.h` files, PascalCase, with the C standard's own header names kept in `Apps/Libc`. It belongs to no project: ncc compiles it and MSVC never does. `Apps/` is a grouping like `Tests/`, holding directories and nothing else, and `Build/CheckProjectFiles.py` holds its shape ([ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)).
 
 **Includes are spelled from the repository root.** Write `#include "Broker/CapTable.h"`, even from inside `Broker/`. The repository root, as `$(SolutionDir)`, is the only include directory a project adds for project headers. That makes every edge in the tree greppable: a `#include` of a platform's header outside a port, or of one service's header in another, is a layering violation you can see in the diff. A test suite's own header is spelled from the root like any other, `#include "Tests/PCodeTests/DescriptionBytes.h"`, and so is a development tool's: `#include "Tools/Assembler/Assembler.h"`. The one exception is `#include "pch.h"`, which is each project's own and comes first in every `.cpp`, as MSVC requires.
 
@@ -251,7 +259,7 @@ If a build error tempts you to change the toolset, lower the language standard, 
 
 That check matters more than it looks, because **CI does not build Release** (§6). Release is compiled by whoever needs it, and a Release that quietly lost an include directory or sat on an older language standard would not be discovered until then. The static check stands in for that. It does not stand in for *running* Release: undefined behavior that only the optimizer exposes is the commonest Release-only bug there is, and MSVC has no sanitizer that finds it. If you change something that could plausibly break only under optimization — the interpreter, an encoding, arithmetic at the edges, cryptography — build and test Release yourself and say so.
 
-**There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). Each library and each test suite has it, and the one application does not. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on.
+**There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). Each library and each test suite has it, and an application does not. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on.
 
 **Build through the solution, never a `.vcxproj` directly.** Output paths and the include directory are anchored on `$(SolutionDir)`, and MSBuild defines `SolutionDir` only for a solution build. `msbuild Broker\Broker.vcxproj` resolves every one of those paths against the *project* folder instead. **It does not fail — that is the problem.** Output lands in the wrong place, and the next solution build links against whichever copy is staler. To build one project, use `/t:<Project>` on the solution.
 

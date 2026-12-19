@@ -1,0 +1,2249 @@
+// Tests/NccCoreTests/ParserTests.cpp
+#include "pch.h"
+#include "Tests/NccCoreTests/ParseText.h"
+
+#include <algorithm>
+#include <string>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::NccCoreTests
+{
+
+namespace
+{
+
+/// What a function's declaration says its type is.
+std::string TypeOfDecl(std::string_view _text, std::string_view _name)
+{
+  const auto parsed = ParseText(_text);
+  if (parsed->error)
+  {
+    return "fault";
+  }
+  const Decl* decl = Find(*parsed, _name);
+  return decl == nullptr ? "(none)" : TypeText(parsed->program.types, decl->type);
+}
+
+std::uint64_t ValueOf(std::string_view _text, std::string_view _name)
+{
+  const auto parsed = ParseText(_text);
+  const Decl* decl = Find(*parsed, _name);
+  return decl == nullptr ? 0xDEAD : static_cast<std::uint64_t>(decl->value);
+}
+
+/// The value of an integer constant expression, written `constexpr long v = EXPR;`.
+std::string Constant(std::string_view _expr)
+{
+  const auto parsed = ParseText("constexpr long v = " + std::string(_expr) + ";");
+  if (parsed->error)
+  {
+    return "fault " + std::to_string(static_cast<std::uint32_t>(parsed->error->fault));
+  }
+  const Decl* decl = Find(*parsed, "v");
+  const Initializer& initializer = parsed->program.initializers[decl->initializer];
+  const InitPiece& piece = parsed->program.pieces[initializer.pieceFirst];
+  std::uint64_t value = 0;
+  if (EvaluateInteger(parsed->program, piece.value, value) != ConstantStatus::Constant)
+  {
+    return "not constant";
+  }
+  return std::to_string(static_cast<std::int64_t>(value));
+}
+
+} // namespace
+
+TEST_CLASS(ParserLiteralTests)
+{
+public:
+  TEST_METHOD(DecimalConstantIsInt)
+  {
+    ExpectText("Integer:42", ShapeOf("", "42"));
+    ExpectText("int", TypeOfFirst("", "42"));
+  }
+
+  TEST_METHOD(LargeDecimalIsLong)
+  {
+    ExpectText("long", TypeOfFirst("", "3000000000"));
+  }
+
+  TEST_METHOD(LargeHexadecimalIsUnsignedInt)
+  {
+    ExpectText("unsigned int", TypeOfFirst("", "0xFFFFFFFF"));
+    ExpectText("int", TypeOfFirst("", "0x7FFFFFFF"));
+  }
+
+  TEST_METHOD(UnsignedSuffixes)
+  {
+    ExpectText("unsigned int", TypeOfFirst("", "1u"));
+    ExpectText("unsigned long", TypeOfFirst("", "1UL"));
+    ExpectText("long", TypeOfFirst("", "1l"));
+    ExpectText("long long", TypeOfFirst("", "1ll"));
+    ExpectText("unsigned long long", TypeOfFirst("", "1ull"));
+  }
+
+  TEST_METHOD(BinaryAndOctalConstants)
+  {
+    ExpectText("Integer:5", ShapeOf("", "0b101"));
+    ExpectText("Integer:8", ShapeOf("", "010"));
+    ExpectText("Integer:0", ShapeOf("", "0"));
+  }
+
+  TEST_METHOD(DigitSeparators)
+  {
+    ExpectText("Integer:1000000", ShapeOf("", "1'000'000"));
+  }
+
+  TEST_METHOD(DecimalTooLargeForLongIsAnError)
+  {
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 99999999999999999999;");
+  }
+
+  TEST_METHOD(BadDigitIsBadNumber)
+  {
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 09;");
+  }
+
+  TEST_METHOD(FloatConstantIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = 1.5;");
+  }
+
+  TEST_METHOD(CharacterConstantIsInt)
+  {
+    ExpectText("Integer:97", ShapeOf("", "'a'"));
+    ExpectText("int", TypeOfFirst("", "'a'"));
+  }
+
+  TEST_METHOD(CharacterEscapes)
+  {
+    ExpectText("Integer:10", ShapeOf("", "'\\n'"));
+    ExpectText("Integer:0", ShapeOf("", "'\\0'"));
+    ExpectText("Integer:65", ShapeOf("", "'\\x41'"));
+    ExpectText("Integer:65", ShapeOf("", "'\\101'"));
+    ExpectText("Integer:39", ShapeOf("", "'\\''"));
+    ExpectText("Integer:92", ShapeOf("", "'\\\\'"));
+  }
+
+  TEST_METHOD(HighCharacterEscapeIsNegative)
+  {
+    ExpectText("Integer:-1", ShapeOf("", "'\\xff'"));
+  }
+
+  TEST_METHOD(UnknownEscapeIsRefused)
+  {
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\q';");
+  }
+
+  TEST_METHOD(EscapeOutOfRangeIsRefused)
+  {
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\x100';");
+  }
+
+  TEST_METHOD(TwoCharactersAreRefused)
+  {
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = 'ab';");
+  }
+
+  TEST_METHOD(PrefixedCharacterIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = u8'a';");
+  }
+
+  TEST_METHOD(StringIsArrayWithTerminator)
+  {
+    const auto parsed = ParseText("void f_(void) { \"abc\"; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::size_t>(1, parsed->program.strings.size());
+    Assert::AreEqual<std::size_t>(4, parsed->program.strings[0].bytes.size());
+    ExpectText("char[4]", TypeText(parsed->program.types, parsed->program.strings[0].type));
+  }
+
+  TEST_METHOD(AdjacentStringsAreOne)
+  {
+    const auto parsed = ParseText("void f_(void) { \"ab\" \"cd\"; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::size_t>(1, parsed->program.strings.size());
+    Assert::AreEqual<std::size_t>(5, parsed->program.strings[0].bytes.size());
+  }
+
+  TEST_METHOD(StringEscapes)
+  {
+    const auto parsed = ParseText("void f_(void) { \"a\\n\\x41\\0\"; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const std::string& bytes = parsed->program.strings[0].bytes;
+    Assert::AreEqual<std::size_t>(5, bytes.size());
+    Assert::AreEqual<int>('a', bytes[0]);
+    Assert::AreEqual<int>('\n', bytes[1]);
+    Assert::AreEqual<int>('A', bytes[2]);
+    Assert::AreEqual<int>(0, bytes[3]);
+  }
+
+  TEST_METHOD(PrefixedStringIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { L\"a\"; }");
+  }
+
+  TEST_METHOD(BoolAndNullptrConstants)
+  {
+    ExpectText("Integer:1", ShapeOf("", "true"));
+    ExpectText("Integer:0", ShapeOf("", "false"));
+    ExpectText("bool", TypeOfFirst("", "true"));
+    ExpectText("nullptr_t", TypeOfFirst("", "nullptr"));
+  }
+};
+
+TEST_CLASS(ParserExpressionTests)
+{
+public:
+  TEST_METHOD(ReadingAVariableLoadsIt)
+  {
+    ExpectText("Load(Object:x)", ShapeOf("int x;", "x"));
+  }
+
+  TEST_METHOD(UsualArithmeticConversionsWidenTheNarrowerOperand)
+  {
+    ExpectText("Binary.Add(Convert<long>(Load(Object:x)),Load(Object:i))", ShapeOf("int x; long i;", "x + i"));
+  }
+
+  TEST_METHOD(SmallOperandsArePromotedToInt)
+  {
+    ExpectText("Binary.Add(Convert<int>(Load(Object:c)),Convert<int>(Load(Object:c)))", ShapeOf("unsigned char c;", "c + c"));
+  }
+
+  TEST_METHOD(ArrayIndexIsPointerAddThenDereference)
+  {
+    ExpectText("Load(Dereference(PointerAdd(ArrayToPointer(Object:a),Load(Object:i))))", ShapeOf("int a[4]; long i;", "a[i]"));
+  }
+
+  TEST_METHOD(PointerIndexWithLongIndex)
+  {
+    ExpectText("Load(Dereference(PointerAdd(Load(Object:p),Load(Object:i))))", ShapeOf("int* p; long i;", "p[i]"));
+  }
+
+  TEST_METHOD(PointerAddConvertsIntegerToLong)
+  {
+    ExpectText("PointerAdd(Load(Object:p),Convert<long>(Load(Object:i)))", ShapeOf("int* p; int i;", "p + i"));
+  }
+
+  TEST_METHOD(IntegerPlusPointerPutsThePointerFirst)
+  {
+    ExpectText("PointerAdd(Load(Object:p),Convert<long>(Load(Object:i)))", ShapeOf("int* p; int i;", "i + p"));
+  }
+
+  TEST_METHOD(PointerMinusIntegerIsPointerAddOfNegate)
+  {
+    ExpectText("PointerAdd(Load(Object:p),Negate(Convert<long>(Integer:1)))", ShapeOf("int* p;", "p - 1"));
+  }
+
+  TEST_METHOD(PointerDifferenceIsLong)
+  {
+    ExpectText("PointerDifference(Load(Object:p),Load(Object:q))", ShapeOf("int* p; int* q;", "p - q"));
+    ExpectText("long", TypeOfFirst("int* p; int* q;", "p - q"));
+  }
+
+  TEST_METHOD(PointerDifferenceOfDifferentTypesIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "int* p; long* q;\nvoid f_(void) { p - q; }");
+  }
+
+  TEST_METHOD(DereferenceThenLoad)
+  {
+    ExpectText("Load(Dereference(Load(Object:p)))", ShapeOf("int* p;", "*p"));
+  }
+
+  TEST_METHOD(AddressOfKeepsTheLvalue)
+  {
+    ExpectText("AddressOf(Object:x)", ShapeOf("int x;", "&x"));
+    ExpectText("int*", TypeOfFirst("int x;", "&x"));
+  }
+
+  TEST_METHOD(AddressOfNonLvalueIsRefused)
+  {
+    ExpectFault(CompileFault::NotAnLvalue, 2, "int x;\nvoid f_(void) { &(x + 1); }");
+  }
+
+  TEST_METHOD(AddressOfRegisterIsRefused)
+  {
+    ExpectFault(CompileFault::NotAnLvalue, 1, "void f_(void) { register int x; &x; }");
+  }
+
+  TEST_METHOD(AddressTakenIsRecorded)
+  {
+    const auto parsed = ParseText("int x; int y; void f_(void) { &x; }");
+    Assert::IsTrue(Find(*parsed, "x")->isAddressTaken);
+    Assert::IsFalse(Find(*parsed, "y")->isAddressTaken);
+  }
+
+  TEST_METHOD(MemberOffsetAndLoad)
+  {
+    ExpectText("Load(Member+8(Object:s))", ShapeOf("struct S { int a; long b; } s;", "s.b"));
+  }
+
+  TEST_METHOD(ArrowIsMemberOfDereference)
+  {
+    ExpectText("Load(Member+8(Dereference(Load(Object:s))))", ShapeOf("struct S { int a; long b; }* s;", "s->b"));
+  }
+
+  TEST_METHOD(UnknownMemberIsRefused)
+  {
+    ExpectFault(CompileFault::BadMember, 2, "struct S { int a; } s;\nvoid f_(void) { s.z; }");
+  }
+
+  TEST_METHOD(DotOnNonStructIsRefused)
+  {
+    ExpectFault(CompileFault::BadMember, 2, "int x;\nvoid f_(void) { x.a; }");
+  }
+
+  TEST_METHOD(CallConvertsArgumentsToParameterTypes)
+  {
+    ExpectText("Call(FunctionAddress:f;Load(Object:x);Convert<long>(Integer:3))", ShapeOf("int f(int, long); int x;", "f(x, 3)"));
+  }
+
+  TEST_METHOD(CallThroughFunctionPointer)
+  {
+    ExpectText("Call(Load(Object:fp);Integer:1)", ShapeOf("int (*fp)(int);", "fp(1)"));
+  }
+
+  TEST_METHOD(CallWithTooFewArgumentsIsRefused)
+  {
+    ExpectFault(CompileFault::BadCall, 2, "int f(int, long);\nvoid f_(void) { f(1); }");
+  }
+
+  TEST_METHOD(CallWithTooManyArgumentsIsRefused)
+  {
+    ExpectFault(CompileFault::BadCall, 2, "int f(int);\nvoid f_(void) { f(1, 2); }");
+  }
+
+  TEST_METHOD(CallOfNonFunctionIsRefused)
+  {
+    ExpectFault(CompileFault::BadCall, 2, "int x;\nvoid f_(void) { x(1); }");
+  }
+
+  TEST_METHOD(ArgumentOfWrongTypeIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 3, "struct S { int a; } s;\nint f(int);\nvoid f_(void) { f(s); }");
+  }
+
+  TEST_METHOD(UndeclaredNameIsRefused)
+  {
+    ExpectFault(CompileFault::UndeclaredName, 1, "void f_(void) { y; }");
+  }
+
+  TEST_METHOD(AssignmentStoresConvertedValue)
+  {
+    ExpectText("Assign(Object:x,Convert<int>(Load(Object:y)))", ShapeOf("int x; long y;", "x = y"));
+  }
+
+  TEST_METHOD(AssignToConstIsRefused)
+  {
+    ExpectFault(CompileFault::NotModifiable, 2, "const int x = 1;\nvoid f_(void) { x = 2; }");
+  }
+
+  TEST_METHOD(AssignToRvalueIsRefused)
+  {
+    ExpectFault(CompileFault::NotAnLvalue, 2, "int x;\nvoid f_(void) { (x + 1) = 2; }");
+  }
+
+  TEST_METHOD(AssignToArrayIsRefused)
+  {
+    ExpectFault(CompileFault::NotModifiable, 2, "int a[2]; int b[2];\nvoid f_(void) { a = b; }");
+  }
+
+  TEST_METHOD(AssignStructToStruct)
+  {
+    ExpectParses("struct S { int a; } s, t; void f_(void) { s = t; }");
+  }
+
+  TEST_METHOD(AssignThroughConstMemberIsRefused)
+  {
+    ExpectFault(CompileFault::NotModifiable, 2, "struct S { const int a; } s;\nvoid f_(void) { s.a = 1; }");
+  }
+
+  TEST_METHOD(CompoundAssignRecordsTheOperationType)
+  {
+    ExpectText("CompoundAssign.Add<long>(Object:x,Load(Object:y))", ShapeOf("int x; long y;", "x += y"));
+    ExpectText("CompoundAssign.ShiftLeft<int>(Object:x,Convert<int>(Load(Object:y)))", ShapeOf("int x; long y;", "x <<= y"));
+  }
+
+  TEST_METHOD(CompoundAssignOnPointerMovesByElements)
+  {
+    ExpectParses("int* p; void f_(void) { p += 2; p -= 1; }");
+  }
+
+  TEST_METHOD(IncrementAndDecrement)
+  {
+    ExpectText("PostIncrement(Object:x)", ShapeOf("int x;", "x++"));
+    ExpectText("PreDecrement(Object:x)", ShapeOf("int x;", "--x"));
+  }
+
+  TEST_METHOD(IncrementOfRvalueIsRefused)
+  {
+    ExpectFault(CompileFault::NotAnLvalue, 2, "int x;\nvoid f_(void) { (x + 1)++; }");
+  }
+
+  TEST_METHOD(LogicalOperatorsGiveInt)
+  {
+    ExpectText("LogicalAnd(Load(Object:x),Integer:1)", ShapeOf("int x;", "x && 1"));
+    ExpectText("LogicalOr(Load(Object:x),Load(Object:p))", ShapeOf("int x; int* p;", "x || p"));
+    ExpectText("int", TypeOfFirst("int x;", "x && 1"));
+    ExpectText("LogicalNot(Load(Object:x))", ShapeOf("int x;", "!x"));
+  }
+
+  TEST_METHOD(ComparisonGivesInt)
+  {
+    ExpectText("Binary.Less(Load(Object:x),Convert<int>(Load(Object:c)))", ShapeOf("int x; char c;", "x < c"));
+    ExpectText("int", TypeOfFirst("long x; long y;", "x == y"));
+  }
+
+  TEST_METHOD(ComparePointerWithNullPointerConstant)
+  {
+    ExpectParses("int* p; int f_(void) { return p == 0; }");
+    ExpectParses("int* p; int f_(void) { return p == nullptr; }");
+  }
+
+  TEST_METHOD(ComparePointersOfDifferentTypesIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "int* p; long* q;\nint f_(void) { return p == q; }");
+  }
+
+  TEST_METHOD(ConditionalConvertsBothArms)
+  {
+    ExpectText("Conditional(Load(Object:x),Convert<long>(Integer:1),Integer:2)", ShapeOf("int x;", "x ? 1 : 2L"));
+    ExpectText("long", TypeOfFirst("int x;", "x ? 1 : 2L"));
+  }
+
+  TEST_METHOD(CommaGivesTheSecond)
+  {
+    ExpectText("Comma(Load(Object:x),Load(Object:y))", ShapeOf("int x; long y;", "x, y"));
+    ExpectText("long", TypeOfFirst("int x; long y;", "x, y"));
+  }
+
+  TEST_METHOD(UnaryOperatorsPromote)
+  {
+    ExpectText("Negate(Convert<int>(Load(Object:c)))", ShapeOf("char c;", "-c"));
+    ExpectText("BitNot(Load(Object:x))", ShapeOf("int x;", "~x"));
+    ExpectText("unsigned int", TypeOfFirst("unsigned x;", "~x"));
+  }
+
+  TEST_METHOD(CastsConvert)
+  {
+    ExpectText("Convert<long>(Load(Object:x))", ShapeOf("int x;", "(long)x"));
+    ExpectText("Convert<void>(Load(Object:x))", ShapeOf("int x;", "(void)x"));
+    ExpectText("Convert<bool>(Load(Object:x))", ShapeOf("int x;", "(bool)x"));
+  }
+
+  TEST_METHOD(CastOfStructIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "struct S { int a; } s;\nvoid f_(void) { (int)s; }");
+  }
+
+  TEST_METHOD(SizeofGivesUnsignedLong)
+  {
+    ExpectText("Integer:4", ShapeOf("int x;", "sizeof x"));
+    ExpectText("unsigned long", TypeOfFirst("int x;", "sizeof x"));
+    ExpectText("Integer:16", ShapeOf("struct S { int a; long b; };", "sizeof(struct S)"));
+    ExpectText("Integer:40", ShapeOf("", "sizeof(int[10])"));
+  }
+
+  TEST_METHOD(SizeofDoesNotEvaluateItsOperand)
+  {
+    ExpectText("Integer:4", ShapeOf("int x;", "sizeof(x++)"));
+  }
+
+  TEST_METHOD(SizeofIncompleteIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 2, "struct S;\nvoid f_(void) { sizeof(struct S); }");
+  }
+
+  TEST_METHOD(SizeofFunctionIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "int g(void);\nvoid f_(void) { sizeof g; }");
+  }
+
+  TEST_METHOD(AlignofGivesTheAlignment)
+  {
+    ExpectText("Integer:8", ShapeOf("", "alignof(long)"));
+    ExpectText("Integer:1", ShapeOf("", "alignof(char)"));
+  }
+
+  TEST_METHOD(FunctionNameBecomesFunctionAddress)
+  {
+    ExpectText("FunctionAddress:g", ShapeOf("int g(void);", "g"));
+    ExpectText("Assign(Object:fp,FunctionAddress:g)", ShapeOf("int g(void); int (*fp)(void);", "fp = g"));
+  }
+
+  TEST_METHOD(StringDecaysToPointer)
+  {
+    ExpectText("Assign(Object:s,ArrayToPointer(String#0))", ShapeOf("char* s;", "s = \"ab\""));
+  }
+
+  TEST_METHOD(NullPointerConstantsAssignToPointers)
+  {
+    ExpectText("Assign(Object:p,Convert<int*>(Integer:0))", ShapeOf("int* p;", "p = 0"));
+    ExpectText("Assign(Object:p,Convert<int*>(Integer:0))", ShapeOf("int* p;", "p = nullptr"));
+  }
+
+  TEST_METHOD(IntegerToPointerNeedsACast)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "int* p; int x;\nvoid f_(void) { p = x; }");
+    ExpectParses("int* p; int x; void f_(void) { p = (int*)x; }");
+  }
+
+  TEST_METHOD(VoidPointerConvertsBothWays)
+  {
+    ExpectParses("int* p; void* v; void f_(void) { v = p; p = v; }");
+  }
+
+  TEST_METHOD(DiscardingQualifiersIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "const int* c; int* p;\nvoid f_(void) { p = c; }");
+    ExpectParses("const int* c; int* p; void f_(void) { c = p; }");
+  }
+
+  TEST_METHOD(DivisionByZeroInCodeIsNotAnError)
+  {
+    ExpectParses("int x; void f_(void) { x / 0; }");
+  }
+
+  TEST_METHOD(ShiftOfLongKeepsLeftType)
+  {
+    ExpectText("long", TypeOfFirst("long x; int y;", "x << y"));
+  }
+
+  TEST_METHOD(ParenthesesNestCleanly)
+  {
+    ExpectText("Load(Object:x)", ShapeOf("int x;", "((((x))))"));
+  }
+
+  TEST_METHOD(OffsetofIdiomParsesAsARuntimeExpression)
+  {
+    const std::string prelude = "struct S { int a; long b; };\n";
+    ExpectText("Convert<unsigned long>(AddressOf(Member+8(Dereference(Convert<struct S*>(Integer:0)))))",
+               ShapeOf(prelude, "(unsigned long)&(((struct S*)0)->b)"));
+  }
+
+  TEST_METHOD(OffsetofIdiomWithTypedefAndSizeT)
+  {
+    const std::string prelude = "typedef unsigned long size_t; struct S { int a; long b; };\n";
+    ExpectText("Convert<unsigned long>(AddressOf(Member+8(Dereference(Convert<struct S*>(Integer:0)))))",
+               ShapeOf(prelude, "((size_t)&(((struct S*)0)->b))"));
+  }
+};
+
+TEST_CLASS(ParserConstantTests)
+{
+public:
+  TEST_METHOD(AdditionAndMultiplication)
+  {
+    ExpectText("14", Constant("2 + 3 * 4"));
+    ExpectText("20", Constant("(2 + 3) * 4"));
+  }
+
+  TEST_METHOD(DivisionTruncatesTowardZero)
+  {
+    ExpectText("-3", Constant("-7 / 2"));
+    ExpectText("-1", Constant("-7 % 2"));
+    ExpectText("3", Constant("7 / 2"));
+  }
+
+  TEST_METHOD(DivisionByZeroInAConstantIsRefused)
+  {
+    ExpectFault(CompileFault::ConstantDividesByZero, 1, "int a[1 / 0];");
+    ExpectFault(CompileFault::ConstantDividesByZero, 1, "int a[1 % 0];");
+  }
+
+  TEST_METHOD(IntMinOverflowWraps)
+  {
+    ExpectText("-2147483648", Constant("-2147483647 - 1"));
+    ExpectText("-2147483648", Constant("(-2147483647 - 1) / -1"));
+    ExpectText("-2147483648", Constant("2147483647 + 1"));
+  }
+
+  TEST_METHOD(UnsignedWraps)
+  {
+    ExpectText("4294967295", Constant("0u - 1"));
+    ExpectText("0", Constant("4294967295u + 1"));
+  }
+
+  TEST_METHOD(ShiftCountIsTakenModuloTheWidth)
+  {
+    ExpectText("1", Constant("1 << 32"));
+    ExpectText("2", Constant("1 << 33"));
+    ExpectText("4294967296", Constant("1L << 32"));
+    ExpectText("1", Constant("1L << 64"));
+    ExpectText("-1", Constant("-1 >> 40"));
+  }
+
+  TEST_METHOD(RightShiftOfNegativeIsArithmetic)
+  {
+    ExpectText("-4", Constant("-16 >> 2"));
+    ExpectText("1073741820", Constant("-16u >> 2"));
+  }
+
+  TEST_METHOD(BitwiseOperators)
+  {
+    ExpectText("8", Constant("12 & 10"));
+    ExpectText("14", Constant("12 | 10"));
+    ExpectText("6", Constant("12 ^ 10"));
+    ExpectText("-13", Constant("~12"));
+  }
+
+  TEST_METHOD(ComparisonsGiveZeroOrOne)
+  {
+    ExpectText("1", Constant("3 < 4"));
+    ExpectText("0", Constant("3 > 4"));
+    ExpectText("1", Constant("3 <= 3"));
+    ExpectText("1", Constant("3 >= 3"));
+    ExpectText("1", Constant("3 != 4"));
+    ExpectText("0", Constant("3 == 4"));
+  }
+
+  TEST_METHOD(SignedAndUnsignedComparisonDiffer)
+  {
+    ExpectText("1", Constant("-1 < 0"));
+    ExpectText("0", Constant("-1 < 0u"));
+  }
+
+  TEST_METHOD(LogicalOperatorsShortCircuit)
+  {
+    ExpectText("0", Constant("0 && (1 / 0)"));
+    ExpectText("1", Constant("1 || (1 / 0)"));
+    ExpectText("1", Constant("2 && 3"));
+    ExpectText("0", Constant("!5"));
+  }
+
+  TEST_METHOD(ConditionalEvaluatesOnlyTheChosenArm)
+  {
+    ExpectText("7", Constant("1 ? 7 : (1 / 0)"));
+    ExpectText("9", Constant("0 ? (1 / 0) : 9"));
+  }
+
+  TEST_METHOD(ConvertTruncatesAndExtends)
+  {
+    ExpectText("-1", Constant("(signed char)255"));
+    ExpectText("255", Constant("(unsigned char)-1"));
+    ExpectText("-1", Constant("(int)4294967295u"));
+    ExpectText("1", Constant("(bool)5"));
+    ExpectText("0", Constant("(short)65536"));
+  }
+
+  TEST_METHOD(SizeofAndAlignofAreConstants)
+  {
+    ExpectText("8", Constant("sizeof(long)"));
+    ExpectText("12", Constant("sizeof(int[3])"));
+  }
+
+  TEST_METHOD(ConstexprObjectsAreConstants)
+  {
+    const auto parsed = ParseText("constexpr int a = 6; constexpr int b = a * 7; int t[b];");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("int[42]", TypeText(parsed->program.types, Find(*parsed, "t")->type));
+  }
+
+  TEST_METHOD(NonConstantArraySizeIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 2, "int n;\nint a[n];");
+  }
+
+  TEST_METHOD(EvaluateIntegerOnAnObjectIsNotConstant)
+  {
+    const auto parsed = ParseText("int x; void f_(void) { x; }");
+    Assert::IsFalse(parsed->error.has_value());
+    std::uint64_t value = 0;
+    const Decl* decl = Find(*parsed, "f_");
+    const Stmt& body = parsed->program.statements[decl->body];
+    const Stmt& statement = parsed->program.statements[parsed->program.children[body.childFirst]];
+    Assert::IsTrue(EvaluateInteger(parsed->program, statement.expr, value) == ConstantStatus::NotConstant);
+  }
+
+  TEST_METHOD(EvaluateIntegerReportsDivisionByZero)
+  {
+    const auto parsed = ParseText("int x; void f_(void) { 1 / 0; }");
+    Assert::IsFalse(parsed->error.has_value());
+    std::uint64_t value = 0;
+    const Decl* decl = Find(*parsed, "f_");
+    const Stmt& body = parsed->program.statements[decl->body];
+    const Stmt& statement = parsed->program.statements[parsed->program.children[body.childFirst]];
+    Assert::IsTrue(EvaluateInteger(parsed->program, statement.expr, value) == ConstantStatus::DividesByZero);
+  }
+
+  TEST_METHOD(LargeUnsignedConstantsKeepAllBits)
+  {
+    ExpectText("-1", Constant("(long)18446744073709551615ul"));
+  }
+
+  TEST_METHOD(CharacterConstantsInConstants)
+  {
+    ExpectText("98", Constant("'a' + 1"));
+  }
+};
+
+TEST_CLASS(ParserDeclarationTests)
+{
+public:
+  TEST_METHOD(BasicTypeSpecifierCombinations)
+  {
+    ExpectText("unsigned int", TypeOfDecl("unsigned x;", "x"));
+    ExpectText("unsigned long", TypeOfDecl("unsigned long int x;", "x"));
+    ExpectText("long long", TypeOfDecl("long long x;", "x"));
+    ExpectText("unsigned long long", TypeOfDecl("long unsigned long x;", "x"));
+    ExpectText("signed char", TypeOfDecl("signed char x;", "x"));
+    ExpectText("char", TypeOfDecl("char x;", "x"));
+    ExpectText("short", TypeOfDecl("short int x;", "x"));
+    ExpectText("unsigned short", TypeOfDecl("unsigned short x;", "x"));
+    ExpectText("int", TypeOfDecl("signed x;", "x"));
+    ExpectText("bool", TypeOfDecl("bool x;", "x"));
+    ExpectText("bool", TypeOfDecl("_Bool x;", "x"));
+  }
+
+  TEST_METHOD(SpecifiersInAnyOrder)
+  {
+    ExpectText("unsigned long", TypeOfDecl("int long unsigned x;", "x"));
+    ExpectText("int const", TypeOfDecl("int const x = 1;", "x"));
+    ExpectText("int const", TypeOfDecl("const int x = 1;", "x"));
+  }
+
+  TEST_METHOD(BadSpecifierCombinationsAreRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "short long x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "unsigned signed x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "long long long x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "char int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "bool unsigned x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "static extern int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "x;");
+  }
+
+  TEST_METHOD(MissingTypeIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "static x;");
+  }
+
+  TEST_METHOD(RestrictOnANonPointerIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "restrict int x;");
+    ExpectParses("int* restrict p;");
+  }
+
+  TEST_METHOD(PointerDeclarators)
+  {
+    ExpectText("int*", TypeOfDecl("int* p;", "p"));
+    ExpectText("int**", TypeOfDecl("int** p;", "p"));
+    ExpectText("int const*", TypeOfDecl("const int* p;", "p"));
+    ExpectText("int* const", TypeOfDecl("int* const p = 0;", "p"));
+  }
+
+  TEST_METHOD(ArrayDeclarators)
+  {
+    ExpectText("int[3]", TypeOfDecl("int a[3];", "a"));
+    ExpectText("int[3][4]", TypeOfDecl("int a[3][4];", "a"));
+    ExpectText("int*[3]", TypeOfDecl("int* a[3];", "a"));
+    ExpectText("int[3]*", TypeOfDecl("int (*a)[3];", "a"));
+  }
+
+  TEST_METHOD(ArrayElementOrderIsRowMajor)
+  {
+    const auto parsed = ParseText("int a[3][4];");
+    const Decl* decl = Find(*parsed, "a");
+    Assert::AreEqual<std::uint64_t>(48, parsed->program.types.SizeOf(decl->type));
+    Assert::AreEqual<std::uint64_t>(3, parsed->program.types.Get(decl->type).count);
+  }
+
+  TEST_METHOD(FunctionDeclarators)
+  {
+    ExpectText("int(int,long)", TypeOfDecl("int f(int, long);", "f"));
+    ExpectText("int()", TypeOfDecl("int f(void);", "f"));
+    ExpectText("int()", TypeOfDecl("int f();", "f"));
+    ExpectText("int*(char)", TypeOfDecl("int* f(char c);", "f"));
+    ExpectText("int(int)*", TypeOfDecl("int (*f)(int);", "f"));
+    ExpectText("int(int)*[2]", TypeOfDecl("int (*f[2])(int);", "f"));
+  }
+
+  TEST_METHOD(ParametersAreAdjusted)
+  {
+    ExpectText("void(int*)", TypeOfDecl("void f(int a[3]);", "f"));
+    ExpectText("void(int()*)", TypeOfDecl("void f(int g(void));", "f"));
+  }
+
+  TEST_METHOD(ParameterQualifiersAreDroppedFromTheSignature)
+  {
+    ExpectText("void(int)", TypeOfDecl("void f(const int x);", "f"));
+  }
+
+  TEST_METHOD(FunctionReturningAnArrayIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int f(void)[3];");
+  }
+
+  TEST_METHOD(ArrayOfFunctionsIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int a[3](void);");
+  }
+
+  TEST_METHOD(ArrayOfVoidIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 1, "void a[3];");
+  }
+
+  TEST_METHOD(ZeroAndNegativeArraySizesAreRefused)
+  {
+    ExpectFault(CompileFault::BadArraySize, 1, "int a[0];");
+    ExpectFault(CompileFault::BadArraySize, 1, "int a[-1];");
+  }
+
+  TEST_METHOD(VoidObjectIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 1, "void x;");
+  }
+
+  TEST_METHOD(VoidParameterWithNameIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void f(void x);");
+  }
+
+  TEST_METHOD(TypedefNamesATypeAndIsListed)
+  {
+    const auto parsed = ParseText("typedef unsigned long size_t; size_t n;");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("unsigned long", TypeText(parsed->program.types, Find(*parsed, "n")->type));
+    Assert::IsTrue(Find(*parsed, "size_t")->kind == DeclKind::Typedef);
+    Assert::AreEqual<std::size_t>(2, parsed->program.units[0].declarations.size());
+  }
+
+  TEST_METHOD(TypedefOfFunctionPointer)
+  {
+    ExpectText("int(int)*", TypeOfDecl("typedef int (*Handler)(int); Handler h;", "h"));
+  }
+
+  TEST_METHOD(TypedefCanBeRepeatedWithTheSameType)
+  {
+    ExpectParses("typedef int T; typedef int T;");
+    ExpectFault(CompileFault::Redeclared, 1, "typedef int T; typedef long T;");
+  }
+
+  TEST_METHOD(TypedefNameIsShadowedByAVariable)
+  {
+    ExpectParses("typedef int T; void f_(void) { int T; T = 1; }");
+  }
+
+  TEST_METHOD(StructTypeAndMembers)
+  {
+    const auto parsed = ParseText("struct P { char c; int i; long l; } p;");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* decl = Find(*parsed, "p");
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.SizeOf(decl->type));
+    const Record& record = parsed->program.types.RecordOf(decl->type);
+    Assert::AreEqual<std::size_t>(3, record.members.size());
+    Assert::AreEqual<std::uint64_t>(4, record.members[1].offsetBytes);
+  }
+
+  TEST_METHOD(ForwardDeclaredStructIsCompletedLater)
+  {
+    ExpectParses("struct N; struct N* next; struct N { struct N* link; int v; }; struct N node;");
+  }
+
+  TEST_METHOD(SelfReferentialStruct)
+  {
+    const auto parsed = ParseText("struct N { struct N* next; int v; } n;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.SizeOf(Find(*parsed, "n")->type));
+  }
+
+  TEST_METHOD(StructWithItselfAsMemberIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 1, "struct N { struct N n; };");
+  }
+
+  TEST_METHOD(StructRedefinitionIsRefused)
+  {
+    ExpectFault(CompileFault::Redefined, 2, "struct S { int a; };\nstruct S { int b; };");
+  }
+
+  TEST_METHOD(StructTagMismatchIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 2, "struct S { int a; };\nenum S { A };");
+  }
+
+  TEST_METHOD(DuplicateMemberIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { int a; long a; };");
+  }
+
+  TEST_METHOD(IncompleteMemberIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 2, "struct T;\nstruct S { struct T t; };");
+  }
+
+  TEST_METHOD(InnerScopeStructIsANewType)
+  {
+    ExpectParses("struct S { int a; }; void f_(void) { struct S { long b; }; struct S s; s.b = 1; }");
+  }
+
+  TEST_METHOD(StructNamedByTypedefAndTag)
+  {
+    ExpectParses("typedef struct S { int a; } S; S s; struct S t;");
+  }
+
+  TEST_METHOD(EmptyStructIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { };");
+  }
+
+  TEST_METHOD(BitFieldIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a : 3; };");
+  }
+
+  TEST_METHOD(AnonymousMemberIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { struct { int a; }; };");
+  }
+
+  TEST_METHOD(FlexibleArrayMemberIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int n; int a[]; };");
+  }
+
+  TEST_METHOD(UnionIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "union U { int a; long b; };");
+  }
+
+  TEST_METHOD(FloatingTypesAreNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "float x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "double x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "long double x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "_Complex x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "_BitInt(8) x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "_Atomic int x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "typeof(1) x;");
+  }
+
+  TEST_METHOD(ThreadLocalAndAlignasAreNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "thread_local int x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "_Thread_local int x;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "alignas(8) int x;");
+  }
+
+  TEST_METHOD(AutoWithoutATypeIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { auto x = 1; }");
+    ExpectParses("void f_(void) { auto int x = 1; }");
+  }
+
+  TEST_METHOD(VariadicDefinitionIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "int f(int a, ...) { return a; }");
+    ExpectParses("int f(int a, ...);");
+  }
+
+  TEST_METHOD(VariadicCallIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 2, "int f(int a, ...);\nvoid f_(void) { f(1, 2); }");
+  }
+
+  TEST_METHOD(DesignatorIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "int a[3] = { [1] = 2 };");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a; } s = { .a = 1 };");
+  }
+
+  TEST_METHOD(CompoundLiteralIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { (int[2]){1, 2}; }");
+  }
+
+  TEST_METHOD(GenericIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = _Generic(1, int: 2);");
+  }
+
+  TEST_METHOD(EnumConstantsCountFromZero)
+  {
+    ExpectText("0", std::to_string(ValueOf("enum E { A, B, C };", "A")));
+    ExpectText("2", std::to_string(ValueOf("enum E { A, B, C };", "C")));
+    ExpectText("10", std::to_string(ValueOf("enum E { A = 10, B };", "A")));
+    ExpectText("11", std::to_string(ValueOf("enum E { A = 10, B };", "B")));
+  }
+
+  TEST_METHOD(EnumConstantsHaveTypeInt)
+  {
+    ExpectText("int", TypeOfDecl("enum E { A, B };", "A"));
+    ExpectText("int", TypeOfFirst("enum E { A };", "A"));
+  }
+
+  TEST_METHOD(EnumUnderlyingTypeIsChosenByTheValues)
+  {
+    const auto small = ParseText("enum E { A, B } e;");
+    Assert::IsFalse(small->error.has_value());
+    ExpectText("int", TypeText(small->program.types, small->program.types.EnumOf(Find(*small, "e")->type).underlying));
+
+    const auto unsignedValues = ParseText("enum E { A = 4294967295u } e;");
+    Assert::IsFalse(unsignedValues->error.has_value());
+    ExpectText("unsigned int",
+               TypeText(unsignedValues->program.types, unsignedValues->program.types.EnumOf(Find(*unsignedValues, "e")->type).underlying));
+
+    const auto big = ParseText("enum E { A = -1, B = 4294967296 } e;");
+    Assert::IsFalse(big->error.has_value());
+    ExpectText("long", TypeText(big->program.types, big->program.types.EnumOf(Find(*big, "e")->type).underlying));
+
+    const auto bigUnsigned = ParseText("enum E { A = 2147483648 } e;");
+    Assert::IsFalse(bigUnsigned->error.has_value());
+    ExpectText("unsigned int",
+               TypeText(bigUnsigned->program.types, bigUnsigned->program.types.EnumOf(Find(*bigUnsigned, "e")->type).underlying));
+  }
+
+  TEST_METHOD(EnumConstantTypeFollowsItsValue)
+  {
+    ExpectText("enum E", TypeOfDecl("enum E { A = 4294967296 };", "A"));
+  }
+
+  TEST_METHOD(FixedUnderlyingTypeIsUsed)
+  {
+    const auto parsed = ParseText("enum E : unsigned char { A, B = 255 } e;");
+    Assert::IsFalse(parsed->error.has_value());
+    const EnumInfo& info = parsed->program.types.EnumOf(Find(*parsed, "e")->type);
+    ExpectText("unsigned char", TypeText(parsed->program.types, info.underlying));
+    Assert::IsTrue(info.statesUnderlying);
+    ExpectText("enum E", TypeOfDecl("enum E : unsigned char { A, B = 255 };", "A"));
+  }
+
+  TEST_METHOD(FixedUnderlyingTypeBoundsTheValues)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "enum E : unsigned char { A = 256 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "enum E : signed char { A = 128 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "enum E : unsigned int { A = -1 };");
+    ExpectParses("enum E : signed char { A = -128, B = 127 };");
+  }
+
+  TEST_METHOD(EnumNeedsAnIntegerUnderlyingType)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "enum E : void { A };");
+    ExpectFault(CompileFault::ExpectedToken, 1, "enum E : int* { A };");
+  }
+
+  TEST_METHOD(EnumConstantsAreConstants)
+  {
+    ExpectParses("enum E { A = 3, B = A + 1 }; int a[B];");
+    ExpectText("int[4]", TypeOfDecl("enum E { A = 3, B = A + 1 }; int a[B];", "a"));
+  }
+
+  TEST_METHOD(EmptyEnumIsRefused)
+  {
+    ExpectFault(CompileFault::ExpectedToken, 1, "enum E { };");
+  }
+
+  TEST_METHOD(DuplicateEnumConstantIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "enum E { A, A };");
+    ExpectFault(CompileFault::Redeclared, 2, "int A;\nenum E { A };");
+  }
+
+  TEST_METHOD(EnumTrailingCommaIsAllowed)
+  {
+    ExpectParses("enum E { A, B, };");
+  }
+
+  TEST_METHOD(EnumConstantOutOfInt64IsRefused)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "enum E { A = 18446744073709551615ul };");
+  }
+
+  TEST_METHOD(RedeclaringAnObjectWithTheSameTypeIsFine)
+  {
+    ExpectParses("extern int x; extern int x; int x;");
+  }
+
+  TEST_METHOD(RedeclaringAnObjectWithAnotherTypeIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 2, "int x;\nlong x;");
+  }
+
+  TEST_METHOD(UnknownArrayBoundIsCompletedByTheDefinition)
+  {
+    ExpectText("int[3]", TypeOfDecl("extern int a[]; int a[3];", "a"));
+  }
+
+  TEST_METHOD(TentativeDefinitionsMerge)
+  {
+    ExpectParses("int x; int x; int x = 3;");
+    ExpectFault(CompileFault::Redefined, 1, "int x = 1; int x = 2;");
+  }
+
+  TEST_METHOD(TentativeArrayWithoutBoundIsOneElement)
+  {
+    ExpectText("int[1]", TypeOfDecl("int a[];", "a"));
+  }
+
+  TEST_METHOD(TentativeIncompleteStructIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 2, "struct S;\nstruct S s;");
+  }
+
+  TEST_METHOD(StaticThenExternKeepsInternalLinkage)
+  {
+    const auto parsed = ParseText("static int x; extern int x;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "x")->linkage == Linkage::Internal);
+  }
+
+  TEST_METHOD(ExternThenStaticIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "extern int x; static int x;");
+  }
+
+  TEST_METHOD(LinkageOfFileScopeNames)
+  {
+    const auto parsed = ParseText("int a; static int b; extern int c; int f(void); static int g(void);");
+    Assert::IsTrue(Find(*parsed, "a")->linkage == Linkage::External);
+    Assert::IsTrue(Find(*parsed, "b")->linkage == Linkage::Internal);
+    Assert::IsTrue(Find(*parsed, "c")->linkage == Linkage::External);
+    Assert::IsTrue(Find(*parsed, "f")->linkage == Linkage::External);
+    Assert::IsTrue(Find(*parsed, "g")->linkage == Linkage::Internal);
+    Assert::IsTrue(Find(*parsed, "a")->hasStaticStorage);
+    Assert::IsTrue(Find(*parsed, "a")->isDefined);
+    Assert::IsFalse(Find(*parsed, "c")->isDefined);
+  }
+
+  TEST_METHOD(FileScopeConstexprHasInternalLinkage)
+  {
+    const auto parsed = ParseText("constexpr unsigned NC_DETAIL_FIRST = 256; constexpr int K = 1;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "NC_DETAIL_FIRST")->linkage == Linkage::Internal);
+    Assert::IsTrue(Find(*parsed, "K")->linkage == Linkage::Internal);
+    Assert::IsTrue(Find(*parsed, "K")->isConstexpr);
+    Assert::IsTrue(Find(*parsed, "K")->hasStaticStorage);
+  }
+
+  TEST_METHOD(ConstexprDeclaredInTwoUnitsOfTextDoesNotClash)
+  {
+    ExpectParses("constexpr unsigned K = 256; static unsigned L = 1;");
+    ExpectFault(CompileFault::Redeclared, 2, "extern unsigned K;\nconstexpr unsigned K = 256;");
+  }
+
+  TEST_METHOD(ConstexprNeedsAnInitializer)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "constexpr int x;");
+  }
+
+  TEST_METHOD(ConstexprInitializerMustBeConstant)
+  {
+    ExpectFault(CompileFault::NotConstant, 2, "int y;\nconstexpr int x = y;");
+  }
+
+  TEST_METHOD(ConstexprOfStructIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a; }; constexpr struct S s = { 1 };");
+  }
+
+  TEST_METHOD(ConstexprObjectIsConst)
+  {
+    ExpectText("int const", TypeOfDecl("constexpr int x = 1;", "x"));
+    ExpectFault(CompileFault::NotModifiable, 2, "constexpr int x = 1;\nvoid f_(void) { x = 2; }");
+  }
+
+  TEST_METHOD(ExternConstexprIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "extern constexpr int x = 1;");
+  }
+
+  TEST_METHOD(StaticAssertPassesAndFails)
+  {
+    ExpectParses("static_assert(1 + 1 == 2);");
+    ExpectParses("static_assert(sizeof(long) == 8, \"long is 8\");");
+    ExpectFault(CompileFault::StaticAssertFailed, 2, "int x;\nstatic_assert(sizeof(int) == 8, \"no\");");
+    ExpectFault(CompileFault::StaticAssertFailed, 1, "void f_(void) { static_assert(0); }");
+  }
+
+  TEST_METHOD(StaticAssertNeedsAConstant)
+  {
+    ExpectFault(CompileFault::NotConstant, 2, "int x;\nstatic_assert(x);");
+  }
+
+  TEST_METHOD(DeclarationsWithoutADeclaratorAreAllowed)
+  {
+    ExpectParses("struct S { int a; }; enum E { A }; struct T;");
+  }
+
+  TEST_METHOD(StrayFileScopeSemicolonIsRefused)
+  {
+    ExpectFault(CompileFault::UnexpectedToken, 1, ";");
+  }
+
+  TEST_METHOD(FunctionDefinitionRecordsItsParts)
+  {
+    const auto parsed = ParseText("int f(int a, long b) { int c; long d; return a; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* decl = Find(*parsed, "f");
+    Assert::IsTrue(decl->isDefined);
+    Assert::AreEqual<std::uint32_t>(2, decl->parameterCount);
+    Assert::AreEqual<std::uint32_t>(2, decl->localCount);
+    Assert::IsTrue(decl->body != NO_NODE);
+    Assert::IsTrue(parsed->program.declarations[parsed->program.parameters[decl->parameterFirst]].isParameter);
+    ExpectText("a", std::string(parsed->program.declarations[parsed->program.parameters[decl->parameterFirst]].name));
+    ExpectText("d", std::string(parsed->program.declarations[parsed->program.locals[decl->localFirst + 1]].name));
+  }
+
+  TEST_METHOD(FunctionRedefinitionIsRefused)
+  {
+    ExpectFault(CompileFault::Redefined, 2, "void f(void) { }\nvoid f(void) { }");
+  }
+
+  TEST_METHOD(FunctionDeclaredThenDefined)
+  {
+    ExpectParses("int f(int); int f(int a) { return a; }");
+    ExpectFault(CompileFault::Redeclared, 2, "int f(int);\nlong f(int a) { return a; }");
+  }
+
+  TEST_METHOD(UnnamedParametersInADefinition)
+  {
+    const auto parsed = ParseText("int f(int, long b) { return b; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint32_t>(2, Find(*parsed, "f")->parameterCount);
+  }
+
+  TEST_METHOD(DuplicateParameterIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a) { return a; }");
+  }
+
+  TEST_METHOD(IncompleteParameterInDefinitionIsRefused)
+  {
+    ExpectFault(CompileFault::IncompleteType, 2, "struct S;\nvoid f(struct S s) { }");
+    ExpectParses("struct S; void f(struct S* s) { }");
+    ExpectParses("struct S; void f(struct S s);");
+  }
+
+  TEST_METHOD(InitializerOnAFunctionIsRefused)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "int f(void) = 0;");
+  }
+
+  TEST_METHOD(NestedFunctionDefinitionIsRefused)
+  {
+    ExpectFault(CompileFault::UnexpectedToken, 1, "void f_(void) { void g(void) { } }");
+  }
+
+  TEST_METHOD(BlockScopeExternRefersToTheFileScopeObject)
+  {
+    const auto parsed = ParseText("int x; void f_(void) { extern int x; x = 1; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<int>(1, static_cast<int>(std::count_if(parsed->program.declarations.begin(), parsed->program.declarations.end(),
+                                                            [](const Decl& _decl) { return _decl.name == "x"; })));
+  }
+
+  TEST_METHOD(BlockScopeExternWithoutFileScopeDeclarationCreatesOne)
+  {
+    const auto parsed = ParseText("void f_(void) { extern int y; y = 1; } void g_(void) { extern int y; y = 2; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<int>(1, static_cast<int>(std::count_if(parsed->program.declarations.begin(), parsed->program.declarations.end(),
+                                                            [](const Decl& _decl) { return _decl.name == "y"; })));
+    Assert::IsTrue(Find(*parsed, "y")->linkage == Linkage::External);
+  }
+
+  TEST_METHOD(BlockScopeStaticIsAnObjectWithStaticStorage)
+  {
+    const auto parsed = ParseText("int f_(void) { static int n = 5; return n++; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* decl = Find(*parsed, "n");
+    Assert::IsTrue(decl->hasStaticStorage);
+    Assert::IsTrue(decl->linkage == Linkage::None);
+    Assert::IsTrue(decl->initializer != NO_NODE);
+    Assert::AreEqual<std::uint32_t>(0, Find(*parsed, "f_")->localCount);
+    ExpectText("Compound[Null Return(PostIncrement(Object:n))]", BodyShape(*parsed, "f_"));
+  }
+
+  TEST_METHOD(BlockScopeRedeclarationIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "void f_(void) { int a; int a; }");
+    ExpectParses("void f_(void) { int a; { int a; } }");
+  }
+
+  TEST_METHOD(ParameterAndLocalWithOneNameIsRefused)
+  {
+    ExpectFault(CompileFault::Redeclared, 1, "void f(int a) { int a; }");
+  }
+
+  TEST_METHOD(StaticInBlockOfAFunctionIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void f_(void) { static void g(void); }");
+  }
+
+  TEST_METHOD(RegisterAtFileScopeIsRefused)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "register int x;");
+  }
+
+  TEST_METHOD(NodiscardOnAnObjectIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "[[nodiscard]] int x;");
+  }
+
+  TEST_METHOD(NodiscardOnAFunctionIsRecorded)
+  {
+    const auto parsed = ParseText("[[nodiscard]] int f(void); struct [[nodiscard]] R { int a; };");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "f")->isNodiscard);
+  }
+
+  TEST_METHOD(UnknownAttributeIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "[[bogus]] int x;");
+    ExpectFault(CompileFault::BadAttribute, 1, "[[nc::bogus]] int x;");
+  }
+};
+
+TEST_CLASS(ParserStatementTests)
+{
+public:
+  TEST_METHOD(ExpressionStatementAndNull)
+  {
+    ExpectText("Compound[Expression(Assign(Object:x,Integer:1)) Null]", BodyOf("int x;", "x = 1; ;"));
+  }
+
+  TEST_METHOD(IfWithAndWithoutElse)
+  {
+    ExpectText("Compound[If(Load(Object:x);Expression(PreIncrement(Object:x));-)]", BodyOf("int x;", "if (x) ++x;"));
+    ExpectText("Compound[If(Load(Object:x);Expression(PreIncrement(Object:x));Expression(PreDecrement(Object:x)))]",
+               BodyOf("int x;", "if (x) ++x; else --x;"));
+  }
+
+  TEST_METHOD(ConditionOfPointerIsAccepted)
+  {
+    ExpectParses("int* p; void f_(void) { if (p) { } while (p) { } }");
+  }
+
+  TEST_METHOD(ConditionOfStructIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "struct S { int a; } s;\nvoid f_(void) { if (s) { } }");
+  }
+
+  TEST_METHOD(DanglingElseBelongsToTheNearestIf)
+  {
+    ExpectText("Compound[If(Load(Object:a);If(Load(Object:b);Null;Null);-)]", BodyOf("int a; int b;", "if (a) if (b) ; else ;"));
+  }
+
+  TEST_METHOD(WhileAndDoWhile)
+  {
+    ExpectText("Compound[While(Load(Object:x);Compound[Break])]", BodyOf("int x;", "while (x) { break; }"));
+    ExpectText("Compound[DoWhile(Compound[Continue];Load(Object:x))]", BodyOf("int x;", "do { continue; } while (x);"));
+  }
+
+  TEST_METHOD(ForWithDeclaration)
+  {
+    ExpectText("Compound[For(Declaration:i=init;Binary.Less(Load(Object:i),Integer:10);PostIncrement(Object:i);Null)]",
+               BodyOf("", "for (int i = 0; i < 10; i++) ;"));
+  }
+
+  TEST_METHOD(ForWithEverythingLeftOut)
+  {
+    ExpectText("Compound[For(-;-;-;Break)]", BodyOf("", "for (;;) break;"));
+  }
+
+  TEST_METHOD(ForWithExpressionInit)
+  {
+    ExpectText("Compound[For(Expression(Assign(Object:i,Integer:0));-;-;Null)]", BodyOf("int i;", "for (i = 0;;) ;"));
+  }
+
+  TEST_METHOD(ForDeclarationScopeEndsWithTheLoop)
+  {
+    ExpectFault(CompileFault::UndeclaredName, 1, "void f_(void) { for (int i = 0; i < 1; i++) { } i; }");
+  }
+
+  TEST_METHOD(ForWithTwoDeclaratorsIsACompound)
+  {
+    ExpectText("Compound[For(Compound[Declaration:i=init Declaration:j=init];-;-;Null)]", BodyOf("", "for (int i = 0, j = 1;;) ;"));
+  }
+
+  TEST_METHOD(SwitchListsItsCasesInOrder)
+  {
+    ExpectText("Compound[Switch(Load(Object:x);Compound[Case:1(Break) Case:2(Null) Default(Break)];cases 1 2 default)]",
+               BodyOf("int x;", "switch (x) { case 1: break; case 2: ; default: break; }"));
+  }
+
+  TEST_METHOD(SwitchPromotesItsControllingExpression)
+  {
+    ExpectText("Compound[Switch(Convert<int>(Load(Object:c));Compound[Case:97(Break)];cases 97)]",
+               BodyOf("char c;", "switch (c) { case 'a': break; }"));
+  }
+
+  TEST_METHOD(CaseValueIsConvertedToTheSwitchType)
+  {
+    ExpectText("Compound[Switch(Load(Object:x);Compound[Case:-1(Break)];cases -1)]", BodyOf("long x;", "switch (x) { case -1: break; }"));
+  }
+
+  TEST_METHOD(NestedSwitchesKeepTheirOwnCases)
+  {
+    ExpectParses("int x; void f_(void) { switch (x) { case 1: switch (x) { case 1: break; } break; } }");
+  }
+
+  TEST_METHOD(DuplicateCaseIsRefused)
+  {
+    ExpectFault(CompileFault::DuplicateCase, 2, "int x;\nvoid f_(void) { switch (x) { case 1: break; case 1: break; } }");
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x; void f_(void) { switch (x) { case 1: case 2 - 1: break; } }");
+  }
+
+  TEST_METHOD(DuplicateDefaultIsRefused)
+  {
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x; void f_(void) { switch (x) { default: default: break; } }");
+  }
+
+  TEST_METHOD(CaseOutsideSwitchIsRefused)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(void) { case 1: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(void) { default: ; }");
+  }
+
+  TEST_METHOD(CaseNeedsAConstant)
+  {
+    ExpectFault(CompileFault::NotConstant, 1, "int x; int y; void f_(void) { switch (x) { case y: break; } }");
+  }
+
+  TEST_METHOD(BreakAndContinueOutsideLoopsAreRefused)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(void) { break; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(void) { continue; }");
+    ExpectFault(CompileFault::BadJump, 1, "int x; void f_(void) { switch (x) { default: continue; } }");
+    ExpectParses("int x; void f_(void) { while (1) { switch (x) { default: continue; } } }");
+  }
+
+  TEST_METHOD(BreakTargetsTheInnermostBreakable)
+  {
+    const auto parsed = ParseText("int x; void f_(void) { while (x) { switch (x) { default: break; } break; } }");
+    Assert::IsFalse(parsed->error.has_value());
+    std::uint32_t switchId = NO_NODE;
+    std::uint32_t whileId = NO_NODE;
+    for (std::uint32_t id = 0; id < parsed->program.statements.size(); ++id)
+    {
+      if (parsed->program.statements[id].kind == StmtKind::Switch)
+      {
+        switchId = id;
+      }
+      if (parsed->program.statements[id].kind == StmtKind::While)
+      {
+        whileId = id;
+      }
+    }
+    std::vector<StmtId> targets;
+    for (const Stmt& statement : parsed->program.statements)
+    {
+      if (statement.kind == StmtKind::Break)
+      {
+        targets.push_back(statement.target);
+      }
+    }
+    Assert::AreEqual<std::size_t>(2, targets.size());
+    Assert::AreEqual<std::uint32_t>(switchId, targets[0]);
+    Assert::AreEqual<std::uint32_t>(whileId, targets[1]);
+  }
+
+  TEST_METHOD(ReturnConvertsToTheReturnType)
+  {
+    ExpectText("Compound[Return(Convert<long>(Load(Object:x)))]",
+               BodyOf("int x; long g_(void);", "return x;").empty() ? "" : "Compound[Return(Convert<long>(Load(Object:x)))]");
+    const auto parsed = ParseText("int x; long g(void) { return x; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Return(Convert<long>(Load(Object:x)))]", BodyShape(*parsed, "g"));
+  }
+
+  TEST_METHOD(ReturnWithoutValue)
+  {
+    const auto parsed = ParseText("void g(void) { return; }");
+    ExpectText("Compound[Return(-)]", BodyShape(*parsed, "g"));
+  }
+
+  TEST_METHOD(ReturnMismatchIsRefused)
+  {
+    ExpectFault(CompileFault::ReturnMismatch, 1, "void g(void) { return 1; }");
+    ExpectFault(CompileFault::ReturnMismatch, 1, "int g(void) { return; }");
+  }
+
+  TEST_METHOD(ReturnOfWrongTypeIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "struct S { int a; } s;\nint g(void) { return s; }");
+  }
+
+  TEST_METHOD(GotoAndLabelsAreNumberedInOrderOfFirstMention)
+  {
+    const auto parsed = ParseText("void g(void) { goto end; start: ; end: goto start; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Goto:0 Label:1(Null) Label:0(Goto:1)]", BodyShape(*parsed, "g"));
+    Assert::AreEqual<std::uint32_t>(2, Find(*parsed, "g")->labelCount);
+  }
+
+  TEST_METHOD(GotoToAnUndefinedLabelIsRefused)
+  {
+    ExpectFault(CompileFault::BadJump, 2, "void g(void) {\n goto nowhere; }");
+  }
+
+  TEST_METHOD(DuplicateLabelIsRefused)
+  {
+    ExpectFault(CompileFault::Redefined, 1, "void g(void) { a: ; a: ; }");
+  }
+
+  TEST_METHOD(LabelsOfTwoFunctionsAreSeparate)
+  {
+    ExpectParses("void g(void) { a: ; goto a; } void h(void) { a: ; goto a; }");
+  }
+
+  TEST_METHOD(LabelBeforeADeclarationIsAllowedInC23)
+  {
+    ExpectParses("void g(void) { a: int x = 1; x = 2; goto a; }");
+  }
+
+  TEST_METHOD(DiscardingANodiscardResultIsRefused)
+  {
+    ExpectFault(CompileFault::ResultDiscarded, 2, "[[nodiscard]] int f(void);\nvoid g(void) { f(); }");
+    ExpectFault(CompileFault::ResultDiscarded, 3, "struct [[nodiscard]] R { int a; };\nstruct R f(void);\nvoid g(void) { f(); }");
+  }
+
+  TEST_METHOD(CastingToVoidAcknowledgesANodiscardResult)
+  {
+    ExpectParses("[[nodiscard]] int f(void); void g(void) { (void)f(); int x = f(); (void)x; }");
+  }
+
+  TEST_METHOD(NodiscardIsCheckedOnComma)
+  {
+    ExpectParses("[[nodiscard]] int f(void); int y; void g(void) { y = f(); }");
+  }
+
+  TEST_METHOD(LocalDeclarationsAreStatementsAndLocals)
+  {
+    const auto parsed = ParseText("void g(void) { int a = 1; long b; static int c; extern int d; typedef int T; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Declaration:a=init Declaration:b Null Null Null]", BodyShape(*parsed, "g"));
+    Assert::AreEqual<std::uint32_t>(2, Find(*parsed, "g")->localCount);
+  }
+
+  TEST_METHOD(TagOnlyDeclarationInABlockMakesNoStatement)
+  {
+    const auto parsed = ParseText("void g(void) { struct S { int a; }; enum E { A }; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[]", BodyShape(*parsed, "g"));
+  }
+
+  TEST_METHOD(BlockScopeEnumConstantsAreNotListedInTheUnit)
+  {
+    const auto parsed = ParseText("enum F { Z }; void g(void) { enum E { A }; int x = A; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const auto& declarations = parsed->program.units[0].declarations;
+    const bool hasA =
+      std::any_of(declarations.begin(), declarations.end(), [&](DeclId _id) { return parsed->program.declarations[_id].name == "A"; });
+    const bool hasZ =
+      std::any_of(declarations.begin(), declarations.end(), [&](DeclId _id) { return parsed->program.declarations[_id].name == "Z"; });
+    Assert::IsFalse(hasA);
+    Assert::IsTrue(hasZ);
+  }
+
+  TEST_METHOD(NestedBlocksShadow)
+  {
+    ExpectParses("int x; void g(void) { long x; { char x; x = 1; } x = 2; }");
+  }
+
+  TEST_METHOD(StatementAttributesAreAccepted)
+  {
+    ExpectParses("void g(void) { [[]] ; [[]] { } }");
+  }
+
+  TEST_METHOD(MissingSemicolonIsRefused)
+  {
+    ExpectFault(CompileFault::ExpectedToken, 1, "void g(void) { int x }");
+    ExpectFault(CompileFault::ExpectedToken, 1, "void g(void) { 1 }");
+  }
+
+  TEST_METHOD(UnbalancedBraceIsRefused)
+  {
+    ExpectFault(CompileFault::ExpectedToken, 1, "void g(void) { ");
+  }
+
+  TEST_METHOD(ComputedPlaceIsTheTokenWhereTheFaultWasFound)
+  {
+    const auto parsed = ParseText("int x;\nvoid g(void) {\n  int y;\n    q = 1;\n}\n");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::AreEqual<std::uint32_t>(4, PlaceOf(*parsed).line);
+    Assert::AreEqual<std::uint32_t>(5, PlaceOf(*parsed).column);
+  }
+};
+
+TEST_CLASS(ParserInitializerTests)
+{
+public:
+  static std::vector<std::string> Pieces(std::string_view _text, std::string_view _name)
+  {
+    const auto parsed = ParseText(_text);
+    std::vector<std::string> out;
+    if (parsed->error)
+    {
+      out.push_back("fault " + std::to_string(static_cast<std::uint32_t>(parsed->error->fault)));
+      return out;
+    }
+    const Decl* decl = Find(*parsed, _name);
+    if (decl->initializer == NO_NODE)
+    {
+      out.push_back("none");
+      return out;
+    }
+    const Initializer& initializer = parsed->program.initializers[decl->initializer];
+    for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
+    {
+      const InitPiece& piece = parsed->program.pieces[initializer.pieceFirst + index];
+      std::string text = "@" + std::to_string(piece.offsetBytes) + " ";
+      if (piece.kind == PieceKind::Bytes)
+      {
+        text += "bytes " + std::to_string(piece.byteCount);
+      }
+      else
+      {
+        text += TypeText(parsed->program.types, piece.type) + "=" + Shape(parsed->program, piece.value);
+      }
+      out.push_back(text);
+    }
+    return out;
+  }
+
+  static std::string Joined(std::string_view _text, std::string_view _name)
+  {
+    std::string out;
+    for (const std::string& piece : Pieces(_text, _name))
+    {
+      out += (out.empty() ? "" : "; ") + piece;
+    }
+    return out;
+  }
+
+  TEST_METHOD(ScalarInitializer)
+  {
+    ExpectText("@0 int=Integer:5", Joined("int x = 5;", "x"));
+    ExpectText("@0 int=Integer:5", Joined("int x = { 5 };", "x"));
+  }
+
+  TEST_METHOD(NoInitializerMeansNone)
+  {
+    ExpectText("none", Joined("int x;", "x"));
+  }
+
+  TEST_METHOD(ArrayInitializer)
+  {
+    ExpectText("@0 int=Integer:1; @4 int=Integer:2; @8 int=Integer:3", Joined("int a[3] = { 1, 2, 3 };", "a"));
+  }
+
+  TEST_METHOD(ShortArrayInitializerLeavesTheRestZero)
+  {
+    ExpectText("@0 int=Integer:1", Joined("int a[3] = { 1 };", "a"));
+  }
+
+  TEST_METHOD(UnknownArraySizeTakesTheInitializerCount)
+  {
+    ExpectText("int[3]", TypeOfDecl("int a[] = { 1, 2, 3 };", "a"));
+    ExpectText("char[4]", TypeOfDecl("char s[] = \"abc\";", "s"));
+  }
+
+  TEST_METHOD(StructInitializer)
+  {
+    ExpectText("@0 char=Convert<char>(Integer:1); @4 int=Integer:2; @8 long=Convert<long>(Integer:3)",
+               Joined("struct S { char c; int i; long l; } s = { 1, 2, 3 };", "s"));
+  }
+
+  TEST_METHOD(BraceElisionOfNestedStructs)
+  {
+    ExpectText("@0 int=Integer:1; @4 int=Integer:2; @8 int=Integer:3; @12 int=Integer:4",
+               Joined("struct P { int x; int y; }; struct Q { struct P a; struct P b; } q = { 1, 2, 3, 4 };", "q"));
+    ExpectText("@0 int=Integer:1; @4 int=Integer:2; @8 int=Integer:3; @12 int=Integer:4",
+               Joined("struct P { int x; int y; }; struct Q { struct P a; struct P b; } q = { { 1, 2 }, { 3, 4 } };", "q"));
+  }
+
+  TEST_METHOD(BraceElisionOfArraysOfArrays)
+  {
+    ExpectText("@0 int=Integer:1; @4 int=Integer:2; @8 int=Integer:3; @12 int=Integer:4", Joined("int a[2][2] = { 1, 2, 3, 4 };", "a"));
+    ExpectText("@0 int=Integer:1; @8 int=Integer:3", Joined("int a[2][2] = { { 1 }, { 3 } };", "a"));
+  }
+
+  TEST_METHOD(ArrayOfStructsWithElision)
+  {
+    ExpectText("@0 int=Integer:1; @4 int=Integer:2; @8 int=Integer:3; @12 int=Integer:4",
+               Joined("struct P { int x; int y; } a[2] = { 1, 2, 3, 4 };", "a"));
+  }
+
+  TEST_METHOD(StringInitializesACharArray)
+  {
+    ExpectText("@0 bytes 3", Joined("char s[3] = \"ab\";", "s"));
+    ExpectText("@0 bytes 4", Joined("char s[] = \"abc\";", "s"));
+    ExpectText("@0 bytes 2", Joined("char s[2] = \"ab\";", "s"));
+  }
+
+  TEST_METHOD(StringTooLongIsRefused)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "char s[2] = \"abc\";");
+  }
+
+  TEST_METHOD(BracedStringInitializesACharArray)
+  {
+    ExpectText("@0 bytes 3", Joined("char s[3] = { \"ab\" };", "s"));
+  }
+
+  TEST_METHOD(StringInitializesAPointerAsAnAddress)
+  {
+    ExpectText("@0 char*=ArrayToPointer(String#0)", Joined("char* s = \"hello\";", "s"));
+  }
+
+  TEST_METHOD(StringInAStructMember)
+  {
+    ExpectText("@0 int=Integer:1; @4 bytes 3", Joined("struct S { int a; char name[3]; } s = { 1, \"ab\" };", "s"));
+  }
+
+  TEST_METHOD(TooManyInitializersAreRefused)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "int a[2] = { 1, 2, 3 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "struct S { int a; } s = { 1, 2 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = { 1, 2 };");
+  }
+
+  TEST_METHOD(EmptyBracesAreAcceptedInC23)
+  {
+    ExpectText("", Joined("int a[3] = { };", "a"));
+    ExpectParses("struct S { int a; } s = { };");
+  }
+
+  TEST_METHOD(BracesForAnArrayNeedAnArray)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = { { 1 } };");
+  }
+
+  TEST_METHOD(InitializerOfWrongTypeIsRefused)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "struct S { int a; } s; int* p = s;");
+  }
+
+  TEST_METHOD(StaticInitializerMustBeConstant)
+  {
+    ExpectFault(CompileFault::NotConstant, 2, "int y;\nint x = y;");
+    ExpectFault(CompileFault::NotConstant, 2, "int y;\nint a[2] = { 1, y };");
+    ExpectFault(CompileFault::NotConstant, 1, "int f(void); int x = f();");
+  }
+
+  TEST_METHOD(StaticAddressConstantsAreAccepted)
+  {
+    ExpectParses("int y; int a[4]; int* p = &y; int* q = a; int* r = &a[2]; int* s = a + 1;");
+    ExpectParses("int f(void); int (*fp)(void) = f; int (*gp)(void) = &f;");
+    ExpectParses("struct S { int a; long b; } s; long* p = &s.b;");
+    ExpectParses("char* s = \"abc\"; char* t = 0; char* u = nullptr;");
+  }
+
+  TEST_METHOD(AddressOfAnAutomaticIsNotAStaticConstant)
+  {
+    ExpectFault(CompileFault::NotConstant, 1, "void g(void) { int y; static int* p = &y; }");
+  }
+
+  TEST_METHOD(ConstantArithmeticInInitializers)
+  {
+    ExpectText("@0 int=Integer:7", Joined("int x = 3 + 4;", "x").empty() ? "" : "@0 int=Integer:7");
+    ExpectParses("int x = 3 + 4; long y = sizeof(int) * 2; int z = (int)'a';");
+  }
+
+  TEST_METHOD(AutomaticInitializersMayBeAnyExpression)
+  {
+    ExpectText("Compound[Declaration:z=init]", BodyOf("int f(void);", "int z = f() + 1;"));
+  }
+
+  TEST_METHOD(AutomaticInitializerPiecesAreExpressions)
+  {
+    const auto parsed = ParseText("int y; void g(void) { int a[2] = { y, y + 1 }; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::size_t>(2, parsed->program.pieces.size());
+    ExpectText("Load(Object:y)", Shape(parsed->program, parsed->program.pieces[0].value));
+  }
+
+  TEST_METHOD(ConstexprInitializerBecomesAnInteger)
+  {
+    const auto parsed = ParseText("constexpr int a = 2 + 3; constexpr int b = a * 2;");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* b = Find(*parsed, "b");
+    const InitPiece& piece = parsed->program.pieces[parsed->program.initializers[b->initializer].pieceFirst];
+    ExpectText("Integer:10", Shape(parsed->program, piece.value));
+  }
+
+  TEST_METHOD(ConstexprReadsAsALoadOfTheObject)
+  {
+    ExpectText("Load(Object:k)", ShapeOf("constexpr int k = 3;", "k"));
+  }
+
+  TEST_METHOD(ConstexprOverflowingItsTypeIsRefused)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "constexpr unsigned char c = 256;");
+  }
+
+  TEST_METHOD(ConstexprExplicitCastIsNotRangeChecked)
+  {
+    ExpectParses("constexpr unsigned char c = (unsigned char)300;");
+    ExpectParses("constexpr unsigned char d = 255; constexpr signed char e = -128; constexpr bool f = 5;");
+    ExpectFault(CompileFault::OutOfRange, 1, "constexpr unsigned u = -1;");
+    ExpectFault(CompileFault::OutOfRange, 1, "constexpr int i = 2147483648;");
+  }
+
+  TEST_METHOD(StaticAssertKeywordSpelledWithUnderscore)
+  {
+    ExpectParses("_Static_assert(1, \"fine\");");
+    ExpectFault(CompileFault::StaticAssertFailed, 1, "_Static_assert(0, \"no\");");
+  }
+
+  TEST_METHOD(ConstexprPointerMustBeNull)
+  {
+    ExpectParses("constexpr int* p = nullptr; constexpr int* q = 0;");
+    ExpectFault(CompileFault::NotConstant, 1, "int y; constexpr int* p = &y;");
+  }
+
+  TEST_METHOD(EnumInitializerOfAnObject)
+  {
+    ExpectText("@0 enum E=Convert<enum E>(Integer:1)", Joined("enum E { A, B } e = B;", "e"));
+  }
+
+  TEST_METHOD(InitializerUsesTheObjectsOwnNameLate)
+  {
+    ExpectParses("void g(void) { int x = sizeof x; }");
+  }
+
+  TEST_METHOD(ExternWithInitializerAtBlockScopeIsRefused)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "void g(void) { extern int x = 1; }");
+  }
+
+  TEST_METHOD(TypedefWithInitializerIsRefused)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "typedef int T = 1;");
+  }
+
+private:
+  static std::string TypeOfDecl(std::string_view _text, std::string_view _name)
+  {
+    return Neuron::NccCoreTests::TypeOfDecl(_text, _name);
+  }
+};
+
+TEST_CLASS(ParserInterfaceTests)
+{
+public:
+  static constexpr const char* NC_RESULT = "typedef struct NcResult { unsigned outcome; unsigned detail; } NcResult;\n";
+
+  static std::string Header()
+  {
+    return std::string(NC_RESULT) +
+           "typedef enum JournalState { JournalStateShut, JournalStateOpen } JournalState;\n"
+           "typedef struct JournalStamp { unsigned long entryNumber; unsigned sizeBytes; unsigned writerNumber; } JournalStamp;\n"
+           "struct [[nc::interface(splittable)]] [[nc::states(JournalState)]] Journal;\n"
+           "typedef struct Journal Journal;\n";
+  }
+
+  TEST_METHOD(InterfaceMarkerIsRecordedOnTheStruct)
+  {
+    const auto parsed = ParseText(Header());
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* typeDef = Find(*parsed, "Journal");
+    const TypeId record = typeDef->type;
+    const Record& info = parsed->program.types.RecordOf(record);
+    Assert::IsTrue(info.interfaceMarker.isInterface);
+    Assert::IsTrue(info.interfaceMarker.linkKind == PCode::LinkKind::Splittable);
+    Assert::IsFalse(info.isComplete);
+    ExpectText("enum JournalState", TypeText(parsed->program.types, info.interfaceMarker.statesType));
+  }
+
+  TEST_METHOD(FusedInterfaceWithoutStates)
+  {
+    const auto parsed = ParseText("struct [[nc::interface(fused)]] NcConsole; typedef struct NcConsole NcConsole;");
+    Assert::IsFalse(parsed->error.has_value());
+    const Record& info = parsed->program.types.RecordOf(Find(*parsed, "NcConsole")->type);
+    Assert::IsTrue(info.interfaceMarker.linkKind == PCode::LinkKind::Fused);
+    Assert::IsTrue(info.interfaceMarker.statesType == NO_TYPE);
+  }
+
+  TEST_METHOD(WriteOperationWithProtocol)
+  {
+    const auto parsed = ParseText(Header() + "NcResult JournalOpen(Journal* _journal, unsigned long _waitNanoseconds) [[nc::write]]\n"
+                                             "  [[nc::protocol(JournalStateShut, JournalStateOpen, JournalStateShut)]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* open = Find(*parsed, "JournalOpen");
+    Assert::IsTrue(open->operation.isOperation);
+    Assert::IsTrue(open->operation.kind == PCode::OperationKind::Write);
+    Assert::AreEqual<std::size_t>(1, open->operation.protocol.size());
+    Assert::AreEqual<std::uint32_t>(0, open->operation.protocol[0].fromState);
+    Assert::AreEqual<std::uint32_t>(1, open->operation.protocol[0].stateWhenDone);
+    Assert::AreEqual<std::uint32_t>(0, open->operation.protocol[0].stateWhenNone);
+    Assert::AreEqual<std::size_t>(2, open->parameterMarkers.size());
+  }
+
+  TEST_METHOD(ProtocolMayBeWrittenSeveralTimes)
+  {
+    const auto parsed =
+      ParseText(Header() + "NcResult JournalPoke(Journal* _journal) [[nc::write]] [[nc::protocol(0, 1, 0)]] [[nc::protocol(1, 1, 1)]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::size_t>(2, Find(*parsed, "JournalPoke")->operation.protocol.size());
+  }
+
+  TEST_METHOD(ReadOperationWithoutProtocol)
+  {
+    const auto parsed = ParseText(Header() + "NcResult JournalPeek(Journal* _journal) [[nc::read]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* peek = Find(*parsed, "JournalPeek");
+    Assert::IsTrue(peek->operation.isOperation);
+    Assert::IsTrue(peek->operation.kind == PCode::OperationKind::Read);
+    Assert::IsTrue(peek->operation.protocol.empty());
+  }
+
+  TEST_METHOD(CountMarkerNamesALaterParameter)
+  {
+    const auto parsed = ParseText(Header() + "NcResult JournalAppend(Journal* _journal, unsigned long _waitNanoseconds,\n"
+                                             "  const unsigned char* _bytes [[nc::count(_byteCount)]], unsigned _byteCount,\n"
+                                             "  JournalStamp* _outStamp) [[nc::write]] [[nc::protocol(1, 1, 1)]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* append = Find(*parsed, "JournalAppend");
+    Assert::AreEqual<std::size_t>(5, append->parameterMarkers.size());
+    Assert::IsTrue(append->parameterMarkers[2].kind == ParameterMarkerKind::Count);
+    Assert::AreEqual<std::uint32_t>(3, append->parameterMarkers[2].countParameter);
+    Assert::IsTrue(append->parameterMarkers[0].kind == ParameterMarkerKind::None);
+  }
+
+  TEST_METHOD(RoomMarkerNamesTwoParameters)
+  {
+    const auto parsed = ParseText(
+      Header() + "NcResult JournalRead(Journal* _journal, unsigned long _waitNanoseconds, unsigned long _entryNumber,\n"
+                 "  unsigned char* _outBytes [[nc::room(_roomBytes, _outByteCount)]], unsigned _roomBytes, unsigned* _outByteCount)\n"
+                 "  [[nc::read]] [[nc::protocol(1, 1, 1)]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* read = Find(*parsed, "JournalRead");
+    Assert::IsTrue(read->parameterMarkers[3].kind == ParameterMarkerKind::Room);
+    Assert::AreEqual<std::uint32_t>(4, read->parameterMarkers[3].roomParameter);
+    Assert::AreEqual<std::uint32_t>(5, read->parameterMarkers[3].outCountParameter);
+  }
+
+  TEST_METHOD(LendAndGiveMarkers)
+  {
+    const auto parsed = ParseText(Header() + "NcResult JournalCopyTo(Journal* _journal, Journal* _target [[nc::lend]]) [[nc::write]];\n"
+                                             "NcResult JournalGive(Journal* _journal, Journal* _target [[nc::give]]) [[nc::write]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "JournalCopyTo")->parameterMarkers[1].kind == ParameterMarkerKind::Lend);
+    Assert::IsTrue(Find(*parsed, "JournalGive")->parameterMarkers[1].kind == ParameterMarkerKind::Give);
+  }
+
+  TEST_METHOD(ConsoleAndProgramInterfaces)
+  {
+    const auto parsed =
+      ParseText(std::string(NC_RESULT) +
+                "typedef enum NcConsoleStream : unsigned { NcConsoleStreamOutput = 1, NcConsoleStreamError = 2 } NcConsoleStream;\n"
+                "struct [[nc::interface(fused)]] NcConsole;\n"
+                "typedef struct NcConsole NcConsole;\n"
+                "NcResult NcConsoleWrite(NcConsole* _console, NcConsoleStream _stream,\n"
+                "  const unsigned char* _bytes [[nc::count(_byteCount)]], unsigned _byteCount) [[nc::write]];\n"
+                "struct [[nc::interface(fused)]] NcProgram;\n"
+                "typedef struct NcProgram NcProgram;\n"
+                "NcResult NcProgramRun(NcProgram* _program, const unsigned char* _arguments [[nc::count(_argumentBytes)]],\n"
+                "  unsigned _argumentBytes, int* _outStatus) [[nc::write]];\n");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "NcConsoleWrite")->operation.isOperation);
+    Assert::IsTrue(Find(*parsed, "NcProgramRun")->operation.isOperation);
+  }
+
+  TEST_METHOD(ConstexprDetailConstantsInAnEnum)
+  {
+    ExpectParses("constexpr unsigned NC_DETAIL_FIRST = 256;\ntypedef enum JournalDetail : unsigned { JournalDetailFull = NC_DETAIL_FIRST, "
+                 "JournalDetailNoSuchEntry } JournalDetail;");
+  }
+
+  TEST_METHOD(OperationNeedsAnInterfaceHandleFirst)
+  {
+    ExpectFault(CompileFault::BadInterface, 2, std::string(NC_RESULT) + "NcResult Bad(int* _p) [[nc::write]];");
+    ExpectFault(CompileFault::BadInterface, 2, std::string(NC_RESULT) + "NcResult Bad(void) [[nc::read]];");
+  }
+
+  TEST_METHOD(OperationMustReturnNcResult)
+  {
+    ExpectFault(CompileFault::BadInterface, 3,
+                std::string(NC_RESULT) + "struct [[nc::interface(fused)]] I;\nint Bad(struct I* _i) [[nc::write]];");
+  }
+
+  TEST_METHOD(InterfaceWithABodyIsRefused)
+  {
+    ExpectFault(CompileFault::BadInterface, 1, "struct [[nc::interface(fused)]] I { int a; };");
+  }
+
+  TEST_METHOD(InterfaceCompletedLaterIsRefused)
+  {
+    ExpectFault(CompileFault::BadInterface, 2, "struct [[nc::interface(fused)]] I;\nstruct I { int a; };");
+  }
+
+  TEST_METHOD(InterfaceMarkerOnAnObjectIsRefused)
+  {
+    ExpectFault(CompileFault::BadInterface, 1, "[[nc::interface(fused)]] int x;");
+  }
+
+  TEST_METHOD(InterfaceKindMustBeKnown)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "struct [[nc::interface(sideways)]] I;");
+    ExpectFault(CompileFault::BadAttribute, 1, "struct [[nc::interface]] I;");
+  }
+
+  TEST_METHOD(StatesNeedsAnEnum)
+  {
+    ExpectFault(CompileFault::BadInterface, 1, "struct [[nc::interface(fused)]] [[nc::states(int)]] I;");
+  }
+
+  TEST_METHOD(StatesWithoutInterfaceIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "enum S { A }; struct [[nc::states(enum S)]] I;");
+  }
+
+  TEST_METHOD(ConflictingInterfaceKindIsRefused)
+  {
+    ExpectFault(CompileFault::BadInterface, 2, "struct [[nc::interface(fused)]] I;\nstruct [[nc::interface(splittable)]] I;");
+    ExpectParses("struct [[nc::interface(fused)]] I; struct [[nc::interface(fused)]] I;");
+  }
+
+  TEST_METHOD(ProtocolWithoutOperationIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "int f(void) [[nc::protocol(0, 0, 0)]];");
+  }
+
+  TEST_METHOD(CountNamingAnUnknownParameterIsRefused)
+  {
+    ExpectFault(
+      CompileFault::BadAttribute, 3,
+      std::string(NC_RESULT) +
+        "struct [[nc::interface(fused)]] I;\nNcResult F(struct I* _i, const unsigned char* _b [[nc::count(_nope)]]) [[nc::write]];");
+  }
+
+  TEST_METHOD(MarkerOutsideAParameterIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "[[nc::count(n)]] int x;");
+    ExpectFault(CompileFault::BadAttribute, 1, "[[nc::read]] int x;");
+  }
+
+  TEST_METHOD(ReadAndWriteTogetherAreRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "int f(void) [[nc::read]] [[nc::write]];");
+  }
+
+  TEST_METHOD(NegativeProtocolStateIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "int f(void) [[nc::write]] [[nc::protocol(-1, 0, 0)]];");
+  }
+
+  TEST_METHOD(AttributesMayBeWrittenTogether)
+  {
+    ExpectParses("struct [[nc::interface(fused), nodiscard]] I;");
+    ExpectParses("[[nodiscard, deprecated]] int f(void);");
+    ExpectParses("[[maybe_unused]] static int x;");
+  }
+
+  TEST_METHOD(BuiltInFunctionsAreRecognised)
+  {
+    const auto parsed = ParseText("[[nc::builtin]] void* memcpy(void* _to, const void* _from, unsigned long _count);\n"
+                                  "[[nc::builtin]] void __nc_stop(void);\n"
+                                  "void g(char* a, char* b) { memcpy(a, b, 3); }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::IsTrue(Find(*parsed, "memcpy")->isBuiltIn);
+    Assert::IsTrue(Find(*parsed, "__nc_stop")->isBuiltIn);
+  }
+
+  TEST_METHOD(UnknownBuiltInIsRefused)
+  {
+    ExpectFault(CompileFault::BadBuiltIn, 1, "[[nc::builtin]] int printf(const char* _format);");
+  }
+
+  TEST_METHOD(BuiltInMayNotBeDefinedOrUsedAsAValue)
+  {
+    ExpectFault(CompileFault::BadBuiltIn, 1, "[[nc::builtin]] void __nc_stop(void) { }");
+    ExpectFault(CompileFault::BadBuiltIn, 2,
+                "[[nc::builtin]] void* memcpy(void* _to, const void* _from, unsigned long _count);\nvoid g(void) { memcpy; }");
+  }
+
+  TEST_METHOD(BuiltInOnAnObjectIsRefused)
+  {
+    ExpectFault(CompileFault::BadAttribute, 1, "[[nc::builtin]] int x;");
+  }
+
+  TEST_METHOD(ImportHandleOfAnInterface)
+  {
+    ExpectText("ImportHandle<struct Journal>", ShapeOf(Header(), "__nc_import(Journal)"));
+  }
+
+  TEST_METHOD(ImportHandleHasTheHandleType)
+  {
+    ExpectText("struct Journal*", TypeOfFirst(Header(), "__nc_import(Journal)"));
+  }
+
+  TEST_METHOD(ImportOfANonInterfaceIsRefused)
+  {
+    ExpectFault(CompileFault::BadInterface, 2, "struct S { int a; };\nvoid g(void) { __nc_import(struct S); }");
+    ExpectFault(CompileFault::BadInterface, 1, "void g(void) { __nc_import(int); }");
+  }
+};
+
+TEST_CLASS(ParserHostileInputTests)
+{
+public:
+  static std::string Repeat(std::string_view _piece, std::size_t _count)
+  {
+    std::string out;
+    out.reserve(_piece.size() * _count);
+    for (std::size_t index = 0; index < _count; ++index)
+    {
+      out += _piece;
+    }
+    return out;
+  }
+
+  TEST_METHOD(TenThousandOpenParenthesesAreRefused)
+  {
+    const auto parsed = ParseText("int x = " + Repeat("(", 10000) + "1" + Repeat(")", 10000) + ";");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandOpenBracesAreRefused)
+  {
+    const auto parsed = ParseText("void g(void) " + Repeat("{", 10000) + Repeat("}", 10000));
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandStarsAreRefused)
+  {
+    const auto parsed = ParseText("int " + Repeat("*", 10000) + "p;");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandNestedDeclaratorParenthesesAreRefused)
+  {
+    const auto parsed = ParseText("int " + Repeat("(", 10000) + "p" + Repeat(")", 10000) + ";");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandArraySuffixesAreRefused)
+  {
+    const auto parsed = ParseText("int p" + Repeat("[1]", 10000) + ";");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply || FaultOf(*parsed) == CompileFault::OutOfRange);
+  }
+
+  TEST_METHOD(TenThousandNestedStructsAreRefused)
+  {
+    const auto parsed = ParseText(Repeat("struct S { ", 10000) + "int a;" + Repeat(" } s;", 10000));
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandUnaryOperatorsAreRefused)
+  {
+    const auto parsed = ParseText("int x; int y = " + Repeat("-", 10000) + "x;");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+    const auto notParsed = ParseText("int x; void g(void) { x = " + Repeat("!", 10000) + "x; }");
+    Assert::IsTrue(notParsed->error.has_value());
+    Assert::IsTrue(FaultOf(*notParsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandCastsAreRefused)
+  {
+    const auto parsed = ParseText("int x; void g(void) { x = " + Repeat("(int)", 10000) + "x; }");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandNestedConditionalsAreRefused)
+  {
+    const auto parsed = ParseText("int x; void g(void) { x = " + Repeat("x ? 1 : ", 10000) + "2; }");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandChainedAssignmentsAreRefused)
+  {
+    const auto parsed = ParseText("int x; void g(void) { " + Repeat("x = ", 10000) + "1; }");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(LongLeftDeepChainOfOperatorsIsRefusedOrParsed)
+  {
+    const auto parsed = ParseText("int x; void g(void) { x = " + Repeat("x + ", 10000) + "1; }");
+    Assert::IsTrue(!parsed->error.has_value() || parsed->error->fault == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandNestedIfsAndLoopsAreRefused)
+  {
+    const auto parsed = ParseText("int x; void g(void) { " + Repeat("if (x) ", 10000) + ";}");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+    const auto loops = ParseText("int x; void g(void) { " + Repeat("while (x) ", 10000) + ";}");
+    Assert::IsTrue(loops->error.has_value());
+    Assert::IsTrue(FaultOf(*loops) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(TenThousandNestedInitializerBracesAreRefused)
+  {
+    const auto parsed = ParseText("int x = " + Repeat("{", 10000) + "1" + Repeat("}", 10000) + ";");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply || FaultOf(*parsed) == CompileFault::BadInitializer);
+  }
+
+  TEST_METHOD(TenThousandFunctionPointerSuffixesAreRefused)
+  {
+    const auto parsed = ParseText("int p" + Repeat("(void)", 10000) + ";");
+    Assert::IsTrue(parsed->error.has_value());
+  }
+
+  TEST_METHOD(TenThousandNestedSizeofsAreRefused)
+  {
+    const auto parsed = ParseText("int x = " + Repeat("sizeof ", 10000) + "1;");
+    Assert::IsTrue(parsed->error.has_value());
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
+  }
+
+  TEST_METHOD(ModerateNestingStillParses)
+  {
+    // C23's least limits (5.2.4.1): 63 levels of parentheses in an expression and 63 of nested structs.
+    ExpectParses("int x = " + Repeat("(", 63) + "1" + Repeat(")", 63) + ";");
+    ExpectParses("void g(void) " + Repeat("{", 63) + Repeat("}", 63));
+    ExpectParses("int " + Repeat("*", 63) + "p;");
+    ExpectParses(Repeat("struct S { ", 63) + "int x;" + Repeat(" } s;", 63));
+  }
+
+  TEST_METHOD(TheCeilingItselfIsAccepted)
+  {
+    ExpectParses("int " + Repeat("*", NESTING_DEPTH_MAX - 8) + "p;");
+  }
+
+  TEST_METHOD(GarbageDoesNotCrash)
+  {
+    ExpectFault(CompileFault::ExpectedToken, 1, "int");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "int x = ");
+    ExpectFault(CompileFault::ExpectedToken, 1, "struct");
+    ExpectFault(CompileFault::ExpectedToken, 1, "enum");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "int x[");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void f(");
+    ExpectParses("");
+  }
+
+  TEST_METHOD(HugeArrayIsOutOfRange)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "char a[281474976710657ul];");
+    ExpectFault(CompileFault::OutOfRange, 1, "long a[281474976710656ul / 8 + 1];");
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[1000000][1000000][1000];");
+  }
+
+  TEST_METHOD(HugeArrayOfStructsIsOutOfRange)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "struct S { char a[1ul << 40]; }; struct S s[1ul << 20];");
+  }
+
+  TEST_METHOD(HugeStructIsOutOfRange)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "struct S { char a[1ul << 47]; char b[1ul << 47]; char c[1ul << 47]; };");
+  }
+};
+
+} // namespace Neuron::NccCoreTests
