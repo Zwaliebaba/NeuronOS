@@ -111,6 +111,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="CompilerTest.h" />
     <ClInclude Include="ParseText.h" />
     <ClInclude Include="RunProgram.h" />
   </ItemGroup>

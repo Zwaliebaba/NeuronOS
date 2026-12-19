@@ -199,7 +199,8 @@ Tests/
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC; no project
 ├── Nc                  ← the C headers NeuronCore offers an app
-└── Libc                ← the C library an app links, as C
+├── Libc                ← the C library an app links, as C
+└── CompilerTests       ← the compiler tests' programs, built by ncc and by the reference compiler (ADR-015)
 ```
 
 `Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `PasmTool` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
@@ -281,7 +282,7 @@ msbuild NeuronCore.slnx /p:Configuration=Asan /p:Platform=x64 /m:1 /v:minimal /n
 
 - **Unit tests.** Everything outside a port touches no platform — the library, crypto, encodings, CRDT merges, the verifier and the interpreter, the rules that judge the key-event log — and a `<Project>Tests` suite exercises it. A suite is an MSVC CppUnitTest DLL, shown in Visual Studio's Test Explorer and run in CI through `vstest.console.exe`. This is why a port is kept narrow: whatever is in it can't be tested this way. Two kinds of unit test carry more than the rest. The rules that decide authority and commitment keep no state, and a harness runs them against every ordering up to a stated bound ([`Design/Identity.md`](Design/Identity.md#concurrent-identity-events)). And every P-code instruction has known-answer tests for each case in which it stops the instance, and every verifier rule a component it refuses, written out as encoded instructions: no program that stays inside what C defines reaches those cases, so the compiler tests below never do.
 - **System tests.** Real installations are started on this machine — NeuronCore's own processes, talking over UDP on the loopback interface — a result line is collected from each test and they are stopped, all under a hard timeout. A hang is a failure, not a slow pass. This is where a port, confinement, IPC and the session are tested, because nothing else exercises them. Whether they are driven by a script under `Build/` or by a test suite is settled with the first one.
-- **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by a reference compiler for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines. **Which reference compiler is not decided** ([`Design/Components.md`](Design/Components.md#deferred)): it was clang on Linux, where C's types have the sizes P-code gives them, and every C compiler on Windows makes `long` 32 bits.
+- **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by a reference compiler for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines. **The reference compiler is clang on Linux**, where C's types have the sizes P-code gives them, pinned to `LLVM_VERSION` ([ADR-015](Design/ADR/ADR-015-the-reference-compiler.md)). Each program is a file in `Apps/CompilerTests/` whose leading comment states what it prints and the status it ends with: `NccCoreTests` holds ncc to those lines, and `Build/RunReferenceTests.py` holds clang to them, at `-O0` and `-O2` under AddressSanitizer and UndefinedBehaviorSanitizer, which is also where a test program that leaves what C defines is caught. A program only ncc can answer for — a fault, a refusal, an interface NeuronCore offers — stays in the suite with a written expectation, the weaker kind of test.
 - **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, an executable built with `/fsanitize=fuzzer` and `/fsanitize=address`, and CI runs each one for a bounded time. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. MSVC calls its libFuzzer support experimental; how the fuzz projects are laid out is settled with the first one.
 
 **What MSVC cannot check, and what stands in for it.** MSVC has AddressSanitizer and no other sanitizer: nothing reports signed overflow, an out-of-range shift or a misaligned access at run time. So the code that must have no undefined behavior (R21, R27) gets it from how it is written — unsigned arithmetic, explicit range checks before a shift or a division — and from tests of exactly those edges, not from a tool. What MSVC does have, AddressSanitizer, runs every unit suite in CI as the `Asan` configuration ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). A report ends the suite's process at the first bad access, so the rest of that suite does not run: fix the access, then run again.
@@ -298,7 +299,7 @@ python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE mu
 
 **A green build says nothing about whether it runs.** For anything that touches a port, confinement, IPC or the session, run it and read its console. Say which version of Windows you ran it on.
 
-**A Linux container cannot build this tree.** An agent working in one can edit, format and run `Build/CheckFormat.py` and `Build/CheckProjectFiles.py`, and nothing else: it has no MSVC and no Windows SDK. Its report says so, and the Windows CI job is the first build its change has had.
+**A Linux container cannot build this tree.** An agent working in one can edit, format and run `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and, with the pinned clang, `Build/RunReferenceTests.py`, and nothing else: it has no MSVC and no Windows SDK. Its report says so, and the Windows CI job is the first build its change has had.
 
 **Report what you actually did.** "Builds clean, not run", "built by CI only" and "builds and runs on Windows 11" are different claims. Never imply a stronger one than you earned, and say which configurations you built.
 
@@ -408,13 +409,14 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has three jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has four jobs:
 
 | Job | Steps |
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
-| **Linux** | `CheckFormat.py`, on the pinned clang-format |
+| **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
+| **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
 
 **CI does not build Release** (owner decision, 2026-12-19). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for it is the static alignment check in `CheckProjectFiles.py` (§3) and a Release build by whoever makes a claim about Release.
 
