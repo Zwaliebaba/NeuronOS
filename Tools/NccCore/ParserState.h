@@ -453,6 +453,7 @@ private:
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
   [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false);
   [[nodiscard]] Result<ExprId> ParseCompoundLiteral(TypeId _type, const Place& _open);
+  [[nodiscard]] Result<ExprId> ParseVaArg();
   [[nodiscard]] Result<void> AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
                                          std::vector<Member>& _members);
   [[nodiscard]] TypeId BitFieldPromoted(ExprId _lvalue) const noexcept;

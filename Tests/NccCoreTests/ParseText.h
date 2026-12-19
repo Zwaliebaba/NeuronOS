@@ -268,6 +268,8 @@ inline void ExpectParses(std::string_view _text)
   }
   case ExprKind::ImportHandle:
     return "ImportHandle<" + TypeText(_program.types, expr.operationType) + ">";
+  case ExprKind::VaArg:
+    return "VaArg<" + TypeText(_program.types, expr.type) + ">(" + child(expr.first) + ")";
   }
   return "?";
 }
