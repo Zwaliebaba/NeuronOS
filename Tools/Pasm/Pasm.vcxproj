@@ -14,7 +14,7 @@
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{5F3BE1C5-3C2C-48A3-92E3-D729DCD9C25E}</ProjectGuid>
-    <RootNamespace>PasmTool</RootNamespace>
+    <RootNamespace>Pasm</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />

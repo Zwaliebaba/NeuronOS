@@ -4,7 +4,7 @@
 project is `CoreLibrary`, not `Library`, and the test suites live in `Tests/`. Amended again by
 [ADR-010](ADR-010-one-writer-of-a-component.md), which adds `ComponentWriter` and its suite, and
 by [ADR-011](ADR-011-development-tools-live-in-tools.md), which puts `ComponentWriter`, `Assembler`
-and `PasmTool` in `Tools/`.
+and `Pasm` in `Tools/`.
 
 ## Context
 
@@ -32,7 +32,7 @@ top level, inside `Tools/` for a development tool
 | `Runtime` | static library | `Neuron::Runtime` | The trusted core: the reader of a component file, the verifier, the interpreter, and calls across an interface within one instance | `PCode`, `Crypto`, `CoreLibrary` |
 | `ComponentWriter` | static library | `Neuron::ComponentWriter` | The one writer of a component: parts in, bytes out ([ADR-010](ADR-010-one-writer-of-a-component.md)). In `Tools/` | `PCode`, `Crypto`, `CoreLibrary` |
 | `Assembler` | static library | `Neuron::Assembler` | The assembler's core: `.pasm` text to a component's bytes, and back. In `Tools/` | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
-| `PasmTool` | executable | `Neuron::PasmTool` | The assembler's front: reads and writes files, and nothing else. In `Tools/` | `Assembler`, `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Pasm` | executable | `Neuron::Pasm` | The assembler's front: reads and writes files, and nothing else. In `Tools/` | `Assembler`, `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
 | `NccCore` | static library | `Neuron::NccCore` | ncc's core: C sources in memory to a component's bytes ([ADR-012](ADR-012-ncc-stage-one.md)). In `Tools/` | `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
 | `Ncc` | executable | `Neuron::Ncc` | ncc's front, the `ncc` command: reads and writes files, and nothing else. In `Tools/` | `NccCore`, `ComponentWriter`, `PCode`, `Crypto`, `CoreLibrary` |
 | `CoreLibraryTests`, `CryptoTests`, `PCodeTests`, `RuntimeTests`, `ComponentWriterTests`, `AssemblerTests`, `NccCoreTests` | unit-test DLL | `Neuron::<Project>Tests` | One suite per library, each in `Tests/` | The library it tests, and what that library may depend on; `NccCoreTests` also `Runtime` |
@@ -52,8 +52,8 @@ top level, inside `Tools/` for a development tool
   therefore allowed `Assembler` as well, and `ComponentWriter` for the same reason
   ([ADR-010](ADR-010-one-writer-of-a-component.md)). These are test-project edges and not library
   ones.
-- **`PasmTool` is the only project here that may use the part of the standard library that reaches
-  the platform** (AGENTS.md R13), beside the test suites. `PasmTool` has no suite of its own: what
+- **`Pasm` is the only project here that may use the part of the standard library that reaches
+  the platform** (AGENTS.md R13), beside the test suites. `Pasm` has no suite of its own: what
   it does beyond calling `Assembler` is reading and writing a file.
 - **`Build/CheckProjectFiles.py` holds this table** as its project registry and its allowed
   dependencies, and fails the build when an include or a project reference steps outside it.

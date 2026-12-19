@@ -1,10 +1,10 @@
-// Tools/PasmTool/Main.cpp
+// Tools/Pasm/Main.cpp
 //
 // The front of the assembler (AGENTS.md §2, R13): the one place here that reads and writes files. It hands the
 // bytes of a file to the Assembler library, which touches no platform, and writes what comes back.
 //
-//   PasmTool assemble <text.pasm> <component>   turns P-code's text form into a component
-//   PasmTool print <component> [<text.pasm>]    prints a component back as text, to the console if no file is named
+//   Pasm assemble <text.pasm> <component>   turns P-code's text form into a component
+//   Pasm print <component> [<text.pasm>]    prints a component back as text, to the console if no file is named
 //
 // It ends with 0 when it did what was asked, 1 when it was asked wrongly or a file could not be read or written,
 // and 2 when the assembler refused the input.
@@ -35,7 +35,7 @@ constexpr std::size_t READ_CHUNK_BYTES = 65536;
 
 void Say(std::string_view _what, const char* _path)
 {
-  std::fprintf(stderr, "PasmTool: %.*s %s\n", static_cast<int>(_what.size()), _what.data(), _path);
+  std::fprintf(stderr, "Pasm: %.*s %s\n", static_cast<int>(_what.size()), _what.data(), _path);
 }
 
 // Opens a file for its bytes as they are. Null when it can't be opened.
@@ -203,8 +203,8 @@ int main(int _argc, char** _argv)
   {
     return PrintFile(arguments[2], arguments.size() == 4 ? arguments[3] : nullptr);
   }
-  (void)std::fputs("PasmTool assemble <text.pasm> <component>\n"
-                   "PasmTool print <component> [<text.pasm>]\n",
+  (void)std::fputs("Pasm assemble <text.pasm> <component>\n"
+                   "Pasm print <component> [<text.pasm>]\n",
                    stderr);
   return EXIT_NOT_RUN;
 }

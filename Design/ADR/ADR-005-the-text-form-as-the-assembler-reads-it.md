@@ -17,7 +17,7 @@ did not reach.
 **Where a test's text lives** *(owner)*. A test of the verifier or the interpreter that is
 written in the text form holds it as text in its own source, and assembles it when the test runs,
 by calling the assembler's core. Nothing is assembled when the solution is built, there are no
-`.pasm` files beside the tests, and no build step runs `PasmTool`. `RuntimeTests` references
+`.pasm` files beside the tests, and no build step runs `Pasm`. `RuntimeTests` references
 `Assembler` for this ([ADR-001](ADR-001-the-first-projects.md)).
 
 **What was added to the draft.** Each is in Components.md now.
@@ -81,7 +81,7 @@ since a short line for an operation stands for up to 255 states. Measured on the
 inputs, with clang at `-O2` on Linux: 943 MB, 1.27 GB and 1.6 GB before, and 103, 89 and 112 MiB
 after, most of which is the text itself.
 
-**The tool's files.** `PasmTool` removes what it wrote when a write fails, so that half a file
+**The tool's files.** `Pasm` removes what it wrote when a write fails, so that half a file
 is not left for a later step to find; it ends with 1 when the console does not take what it
 prints; and it refuses to write to the path it read from. Two spellings of one path are not told
 apart. The review found all three.
@@ -95,7 +95,7 @@ now says so. A component's text is as a rule longer than its bytes, so the ceili
 one a large component meets first. An operation is printed by
 its name wherever its interface's name says which interface is meant; the printer no longer
 asks whether the operation's own name does, since a description in which two operations share
-one is not read ([ADR-004](ADR-004-what-the-verifier-refuses.md)). `PasmTool print` assembles
+one is not read ([ADR-004](ADR-004-what-the-verifier-refuses.md)). `Pasm print` assembles
 what it printed and says so when the bytes differ. The printer reads bytes from anywhere, so it is a parser in
 the sense of AGENTS.md §3 and gets a fuzz target with the first fuzz project.
 
