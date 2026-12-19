@@ -4,6 +4,8 @@
 // (Design/Components.md, "The compiler"; ADR-001). The verifier, the interpreter and the assembler share one list of
 // numbers, so they can agree with each other and still be wrong: this is what they are held against.
 #include "pch.h"
+#include "Assembler/Assembler.h"
+#include "Assembler/Printer.h"
 #include "CoreLibrary/LittleEndian.h"
 #include "Runtime/Component.h"
 #include "Tests/RuntimeTests/ComponentBytes.h"
@@ -13,6 +15,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -227,6 +231,29 @@ constexpr std::array<std::uint8_t, 187> WHOLE_COMPONENT{
   0x00,
 };
 
+// The same component in the text form, as the printer writes it.
+constexpr std::string_view WHOLE_COMPONENT_TEXT = ".version 1\n"
+                                                  ".memory 4096\n"
+                                                  ".frames 16\n"
+                                                  ".callarea 64\n"
+                                                  "\n"
+                                                  ".interface T fused export\n"
+                                                  "  .operation F write\n"
+                                                  "    .export f1\n"
+                                                  ".end\n"
+                                                  "\n"
+                                                  ".rodata\n"
+                                                  "    .u8 0x41, 0x42\n"
+                                                  "\n"
+                                                  ".data\n"
+                                                  "    .u8 0x00\n"
+                                                  "\n"
+                                                  ".function f1 returns params 1 slots 2\n"
+                                                  "    constw s1, =0x1122334455667788\n"
+                                                  "    mov s0, s1\n"
+                                                  "    ret s0\n"
+                                                  ".end\n";
+
 } // namespace
 
 TEST_CLASS(WholeComponentTests)
@@ -284,6 +311,26 @@ public:
     {
       Assert::AreEqual<std::uint32_t>(EXPECTED[index], verified->Interfaces()[0].hash[index]);
     }
+  }
+
+  TEST_METHOD(TheAssemblerWritesTheseBytesFromTheirText)
+  {
+    // The assembler shares its list of instructions with the verifier, and nothing else: the header, the sections
+    // and the interface's description it writes on its own, and here they are held against the bytes above.
+    const auto assembled = Assembler::Assemble(WHOLE_COMPONENT_TEXT);
+    Assert::IsTrue(assembled.has_value());
+    Assert::AreEqual<std::size_t>(WHOLE_COMPONENT.size(), assembled->size());
+    for (std::size_t index = 0; index < WHOLE_COMPONENT.size() && index < assembled->size(); ++index)
+    {
+      Assert::AreEqual<std::uint32_t>(WHOLE_COMPONENT[index], (*assembled)[index]);
+    }
+  }
+
+  TEST_METHOD(ThePrinterWritesTheseBytesAsTheirText)
+  {
+    const auto printed = Assembler::Print(WHOLE_COMPONENT);
+    Assert::IsTrue(printed.has_value());
+    Assert::AreEqual(std::string(WHOLE_COMPONENT_TEXT), *printed);
   }
 
   TEST_METHOD(TheComponentKeepsItsOwnCopyOfTheBytes)

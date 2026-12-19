@@ -511,6 +511,10 @@ def check_r7(project, findings):
       findings.add(rule, location, "a source file is PascalCase.h or PascalCase.cpp (R7)")
 
 
+# The start of a raw string literal, with its encoding prefix if it has one, up to the parenthesis.
+RAW_STRING_START = re.compile(r'(?:u8|u|U|L)?R"([^()\\\s"]{0,16})\(')
+
+
 def strip_comments_and_strings(text):
   """Replaces comments, string and character literals with spaces, keeping newlines so line numbers survive."""
   out = []
@@ -526,6 +530,12 @@ def strip_comments_and_strings(text):
     elif two == "/*":
       end = text.find("*/", i + 2)
       end = n if end < 0 else end + 2
+      out.append("".join("\n" if character == "\n" else " " for character in text[i:end]))
+      i = end
+    elif (raw := RAW_STRING_START.match(text, i)) and not (i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")):
+      # R"delimiter( ... )delimiter": no escapes, and it may run over many lines.
+      end = text.find(")" + raw.group(1) + '"', raw.end())
+      end = n if end < 0 else end + len(raw.group(1)) + 2
       out.append("".join("\n" if character == "\n" else " " for character in text[i:end]))
       i = end
     elif text[i] == '"' and (i == 0 or text[i - 1] != "'"):

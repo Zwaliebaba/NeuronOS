@@ -85,6 +85,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="AssembledComponentTests.cpp" />
     <ClCompile Include="VerifyCodeTests.cpp" />
     <ClCompile Include="VerifyFileTests.cpp" />
     <ClCompile Include="WholeComponentTests.cpp" />

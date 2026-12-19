@@ -1,0 +1,74 @@
+# ADR-005 — The text form as the assembler reads it
+
+**Status:** in force in the code. Where the tests' text lives was decided by the owner on
+2026-12-19. The rest was settled while writing the assembler and its printer, and is for the
+owner to confirm.
+
+## Context
+
+[Components.md](../Components.md#the-text-form) drafted P-code's text form before there was an
+assembler. It also promises two things of the tool: that it can write a component the verifier
+refuses, one for every rule, and that it prints any component back as text which assembles to
+the same bytes. Writing the assembler and holding it to both promises turned up cases the draft
+did not reach.
+
+## Decision
+
+**Where a test's text lives** *(owner)*. A test of the verifier or the interpreter that is
+written in the text form holds it as text in its own source, and assembles it when the test runs,
+by calling the assembler's core. Nothing is assembled when the solution is built, there are no
+`.pasm` files beside the tests, and no build step runs `PasmTool`. `RuntimeTests` references
+`Assembler` for this ([ADR-001](ADR-001-the-first-projects.md)).
+
+**What was added to the draft.** Each is in Components.md now.
+
+- **`.constant n`** writes one entry of the constants section as it is. The verifier accepts a
+  constants section with an entry nothing uses, with one number twice, or in another order than
+  the order of first use, and `=` writes none of those. Without this directive such a component
+  could be verified and run but not printed as text that gives it back.
+- **`.protocol never`** says that a call is allowed in no state. A protocol left out means
+  allowed in every state, so there was no way to write this.
+- **A handle's interface may be given by its place in the text**, counted from 0, and `calli`
+  may be given its number in place of `Interface.Operation`. One interface may be listed twice
+  under one name — the design lets a component import the same interface more than once — and
+  then the name does not say which is meant.
+- **`.header` names its fields** `mark`, `version`, `zero`, `memory`, `readonly`, `callarea`,
+  `frames`, `interface`, `exports`, `functions`, `instructions`, `constants` and `image`.
+- **`.memory`, `.frames` and `.callarea` left out mean zero.** `.version` alone is a whole text.
+- **A label may stand on the line of what it labels**, as the draft's own example writes it.
+- **A number may be written wherever a name stands for one**: a function in `call` and
+  `.export`, a jump's target, an entry of the constants section. That is what lets a text name a
+  function, an instruction or an entry that is not there.
+
+**What a text may not say.** The assembler refuses a text it can't read, a name nothing has or
+that two things have, a number that does not fit its field, and interfaces that pass handles of
+each other in a circle, for which no hashes exist. It refuses nothing because the verifier would:
+those are the verifier's rules, and a test needs a component that breaks each.
+
+**Names.** Functions and data labels share one set of names, since either may stand where a
+number does. A label of a function belongs to that function. No name is written like a slot.
+
+**Ceilings.** A text of more than 16 MiB and a component of more than 64 MiB are refused
+(AGENTS.md R16), and the memory image is not written out before its size is known to fit. They
+are named constants in `Assembler/Assembler.h`, chosen as far above anything a test or an app
+needs, not measured.
+
+**The printer.** It refuses bytes that have no text form and prints everything else, including a
+component the verifier refuses where it can: a word that is no instruction as `.word`, and a
+jump, a call or an export that names nothing as its number. For a component the verifier
+accepts, what it prints assembles to the same bytes. `PasmTool print` assembles what it printed
+and says so when the bytes differ. The printer reads bytes from anywhere, so it is a parser in
+the sense of AGENTS.md §3 and gets a fuzz target with the first fuzz project.
+
+## What this forecloses
+
+- **A text is not a build input.** A test can't share a `.pasm` file with another tool, and a
+  change to the assembler is seen by the tests when they run, not when they are built.
+- **The constants section and the memory image are the only parts of a component with more than
+  one accepted spelling** ([ADR-004](ADR-004-what-the-verifier-refuses.md)), and `.constant`
+  exists because of the first. If the verifier came to demand the order of first use, the
+  directive would have no use left.
+- **A data label and a function can't have the same name**, and a name can't be `s` and digits.
+- **The printer does not print floating-point numbers or text**: a constant is its bits in
+  hexadecimal and the memory image is its bytes, because nothing in a component says which
+  bytes were which.

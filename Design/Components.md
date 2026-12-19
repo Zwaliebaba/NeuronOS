@@ -601,10 +601,12 @@ This is what the compiler writes and what the runtime is given: one file for one
   this compiler.
 - **The interpreter and the verifier are tested on their own, below the compiler.** Every
   instruction has known-answer tests, including each case in which it stops the instance, and every
-  rule of the verifier has a component that it refuses. They are written in P-code's text form and
-  assembled when the tests are built. No program whose behavior C defines reaches an oversized shift
-  or a division by zero, so the comparison with a reference never tests what the runtime's promise
-  of one defined result rests on (AGENTS.md R27).
+  rule of the verifier has a component that it refuses. They are written in P-code's text form, as
+  text in the test's own source, and assembled when the test runs
+  ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)); a rule that only a
+  misshapen file breaks has its component written out as bytes. No program whose behavior C
+  defines reaches an oversized shift or a division by zero, so the comparison with a reference
+  never tests what the runtime's promise of one defined result rests on (AGENTS.md R27).
 
 ## Interfaces
 
@@ -1025,18 +1027,26 @@ NcResult NcProgramRun(NcProgram* _program, const uint8_t* _arguments NC_COUNT(_a
 
 ## The text form
 
-**This section is a draft for the owner's review.** There is no assembler yet, so nothing below has
-been run.
+**The assembler in this tree reads this form as it is written here.** What writing it added to
+the draft is in [ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md), and is for the
+owner to confirm.
 
-- **One line is one thing**: an instruction, a directive or a label. A `;` begins a comment that
-  runs to the end of the line. Blank lines and indentation mean nothing.
+- **One line is one thing**: an instruction, a directive or a label. A label may also stand in
+  front of the instruction or the directive it names, on the same line. A `;` begins a comment
+  that runs to the end of the line. Blank lines and indentation mean nothing.
 - **An instruction is its name from [The instructions](#the-instructions) and its fields in the
   table's order**, separated by commas.
 - **The assembler works out everything that can be counted**: each section's size in the header,
   the numbers of functions, the places of data, the read-only size, the constants section and the
   hash of each interface. What it is told is only what can't be derived.
 - **It can also be made to write a component that is wrong**, because the verifier's tests need
-  one for every rule. Two directives exist only for that.
+  one for every rule. Two directives exist only for that, and wherever a name stands for a number
+  the number itself may be written, so that a test can name what is not there.
+- **A name is letters, digits and underscores, and does not begin with a digit.** Functions and
+  data labels share their names, since either may stand where a number does, and none is written
+  like a slot. A label of a function belongs to that function. Two interfaces may have one name,
+  as two operations of an interface may; such a name can't then be used to say which is meant.
+- **The assembler refuses a text of more than 16 MiB and a component of more than 64 MiB.**
 
 **What a field may be**
 
@@ -1045,22 +1055,27 @@ been run.
 | `s0` to `s65535` | A slot |
 | `42`, `-7`, `0x2A` | A number |
 | `1.5f`, `1.5` | The bits of a binary32, or of a binary64, number |
-| `'A'` | The number of one character |
+| `'A'` | The number of one character, with the escapes of `.bytes` and `\'` |
 | a label in the function, as a jump's `k` | The index of the instruction after that label |
 | a function's name, in `call` or as a number | That function's number |
 | a data label, as a number | The address of that data |
-| `Interface.Operation`, as `calli`'s `k` | That interface's place and that operation's number |
-| `=` and a number, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry |
+| `Interface.Operation`, as `calli`'s or `retryi`'s `k` | That interface's place and that operation's number |
+| `=` and a number or a name, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry, and the entries are in the order they are first used |
+
+A number must fit its field: a 16-bit field takes 0 to 65,535, and `k` takes −2,147,483,648 to
+4,294,967,295, whichever way the instruction reads it. A floating-point number is only its bits,
+so `1.5` fits no `k`.
 
 **Directives for the component**
 
 | Directive | What it does |
 |---|---|
 | `.version n` | The P-code version. Must come first |
-| `.memory n` | The instance's memory, in bytes |
-| `.frames n` | The frame slots |
-| `.callarea n` | The call area, in bytes |
-| `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only |
+| `.memory n` | The instance's memory, in bytes. Left out, zero |
+| `.frames n` | The frame slots. Left out, zero |
+| `.callarea n` | The call area, in bytes. Left out, zero |
+| `.constant n` | One entry of the constants section as it is, ahead of the entries `=` makes. `constw` then names it by its index. For a constants section that `=` would not have written |
+| `.header field n` | Puts `n` in a field of the header, in place of what the assembler would have worked out. For tests of the verifier only. The fields are `mark`, `version`, `zero`, `memory`, `readonly`, `callarea`, `frames`, `interface`, `exports`, `functions`, `instructions`, `constants` and `image` |
 
 **Directives for functions**
 
@@ -1084,7 +1099,7 @@ Functions are numbered from 1 in the order they are written.
 | `.f32`, `.f64` | Floating-point numbers |
 | `.bytes "text"` | The bytes of the text, with `\n`, `\0`, `\\`, `\"` and `\xNN`. No zero byte is added |
 | `.zero n` | `n` zero bytes |
-| `.align n` | Zero bytes up to a multiple of `n` |
+| `.align n` | Zero bytes up to an address that is a multiple of `n` |
 | `.address name` | The 8-byte address of a data label, or the number of a function |
 
 The read-only data comes first, from address 65,536. The memory image ends with the last byte
@@ -1095,12 +1110,13 @@ written, and the rest of the memory is zero.
 | Directive | What it does |
 |---|---|
 | `.interface name kind role` | Begins an interface. `kind` is `fused` or `splittable`; `role` is `import`, `export` or `named` |
-| `.states n` | How many protocol states. Left out, one |
+| `.states n` | How many protocol states. Left out, one. It comes before the first operation |
 | `.operation name kind` | Begins an operation. `kind` is `read` or `write` |
 | `.protocol from done none` | The call is allowed in state `from`; the states after it. `closed` stands for 255. Left out, allowed in every state and changing none |
+| `.protocol never` | The call is allowed in no state |
 | `.param shape …` | A parameter. See below |
 | `.result shape …` | A result, in the same way |
-| `.export function` | In an exported interface: the function that carries out this operation |
+| `.export function` | In an exported interface: the function that carries out this operation, by its name or its number. The exports section is these lines in the order they are written |
 | `.end` | Ends the interface |
 
 A parameter or result is written as one of:
@@ -1108,8 +1124,8 @@ A parameter or result is written as one of:
 | Written | Means |
 |---|---|
 | `value kind` | One number: `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `bool`, `f32` or `f64` |
-| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, or `self` |
-| `block size { kind*count @place, … }` | A block of `size` bytes, as its runs |
+| `value handle mode name` | One handle. `mode` is `lend` or `give`; `name` is an interface in this file, `self`, or an interface's place in this file counted from 0, for when two have one name |
+| `block size { kind*count @place, … }` | A block of `size` bytes, as its runs. A run of handles is `handle mode name*count @place` |
 | `array size { kind*count @place, … }` | A counted array whose element is `size` bytes |
 
 **An example**
@@ -1174,11 +1190,24 @@ done:
 .end
 ```
 
+- **An interface that names another holds the other's hash**, so the assembler writes the other's
+  description first, wherever it stands in the text. Interfaces that pass handles of each other in
+  a circle have no hashes, and the text is refused.
 - **The assembler prints a component back in this form.** A component holds no names, so without
   its object of names and source lines a function is printed as `f1`, a label as `L` and its
-  instruction's index, and a data label not at all.
-- **Assembling what was printed gives the same bytes** *(follows)*, since a component has one
-  spelling. That is a test the tool runs on itself.
+  instruction's index, and a data label not at all: the memory image is printed as its bytes. An
+  interface and an operation have their names, and are printed by them where the name says which
+  is meant, and by number where it does not.
+- **A word that no instruction's line gives back is printed as `.word`**, and a constants section
+  that `=` would not have written is printed as `.constant` lines, with each `constw` naming its
+  entry by index.
+- **Assembling what was printed gives the same bytes** *(follows)* for every component the
+  verifier accepts, since a component has one spelling. That is a test the tool runs on itself:
+  it says so when the bytes differ, which only happens for a component no verifier accepts.
+- **The printer refuses bytes that have no text form**: a file whose sections are not where its
+  header says, an interface section that can't be read, exports that are not one for each
+  operation of each exported interface, and functions that do not follow one another through the
+  whole of the code.
 
 ## Handles and protocol state
 
