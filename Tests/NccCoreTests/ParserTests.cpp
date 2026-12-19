@@ -1047,6 +1047,7 @@ public:
     {
       std::vector<std::uint64_t> found;
       const Initializer& initializer = parsed->program.initializers[Find(*parsed, _name)->initializer];
+      found.reserve(initializer.pieceCount);
       for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
       {
         found.push_back(parsed->program.pieces[initializer.pieceFirst + index].offsetBytes);
