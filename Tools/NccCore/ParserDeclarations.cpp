@@ -30,10 +30,10 @@ bool FitsType(const TypeTable& _types, std::int64_t _value, TypeId _type) noexce
   }
   if (_types.IsSigned(_type))
   {
-    const std::int64_t limit = std::int64_t{1} << (bits - 1);
+    const auto limit = static_cast<std::int64_t>(std::uint64_t{1} << (bits - 1));
     return _value >= -limit && _value < limit;
   }
-  return _value >= 0 && _value < (std::int64_t{1} << bits);
+  return _value >= 0 && _value < static_cast<std::int64_t>(std::uint64_t{1} << bits);
 }
 
 bool FitsInt(std::int64_t _value) noexcept

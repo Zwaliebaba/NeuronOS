@@ -28,7 +28,7 @@ template <typename T> using Result = std::expected<T, CompileError>;
 using Failure = std::unexpected<CompileError>;
 
 /// The most bytes an object, or an array type, may have (Design/Compiler.md, "Errors and ceilings").
-inline constexpr std::uint64_t OBJECT_SIZE_MAX_BYTES = std::uint64_t{1} << 48;
+inline constexpr std::uint64_t OBJECT_SIZE_MAX_BYTES = std::uint64_t{1} << 48u;
 
 /// `_value` as the integer type `_type` holds it: its low bits, sign-extended or zero-extended to 64 bits.
 [[nodiscard]] std::uint64_t NormalizeInteger(const TypeTable& _types, std::uint64_t _value, TypeId _type) noexcept;

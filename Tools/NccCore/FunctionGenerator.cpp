@@ -1235,6 +1235,7 @@ private:
     const OperationShape& shape = m_layout.interfaces[_place.interfaceIndex].shape.operations[_place.operationIndex];
     // The arguments are evaluated in their C order, then placed in the order the interface reads them.
     std::vector<std::uint16_t> arguments;
+    arguments.reserve(_expr.argumentCount);
     for (std::uint32_t index = 0; index < _expr.argumentCount; ++index)
     {
       arguments.push_back(Operand(m_program.arguments[_expr.argumentFirst + index], _depth));

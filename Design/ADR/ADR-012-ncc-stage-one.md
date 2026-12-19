@@ -1,7 +1,8 @@
 # ADR-012 — ncc, stage 1
 
 **Status:** implemented. It was built and its suite run with g++ on Linux, under AddressSanitizer and
-UndefinedBehaviorSanitizer at -O0 and -O2. CI's build is its first with MSVC. On 2026-12-19 the owner decided four
+UndefinedBehaviorSanitizer at -O0 and -O2, and CI builds it with MSVC as Debug|x64 and runs every suite there.
+Release has not been built. On 2026-12-19 the owner decided four
 things: build stage 1 of [Compiler.md](../Compiler.md#the-stages); take the draft's proposals for its open points;
 put the sources of apps in `Apps/Nc/` and `Apps/Libc/`; and land the work in the pull request that holds the draft.
 Every proposal that was taken, and every choice made while building that the draft did not settle, is listed under
@@ -149,14 +150,25 @@ Chosen while building:
 16. Stage 1 has no heap: `heapBytes` is zero, and the library has no allocator.
 17. `offsetof` is the classic `&((type*)0)->member`, which ncc accepts where a constant is not required. It can't
     size an array or label a `case`.
-18. How deeply anything may nest is 96 levels, `NESTING_DEPTH_MAX`. The parser and the generator recurse once for
-    each level, and a thread on Windows has 1 MiB of stack: at 256 levels the suite's test host overflowed it in CI's
-    Debug build. At 96 the deepest input, structs nested in structs, needs 294 KiB built by g++ at -O0 on Linux,
-    measured with `ulimit -s`; MSVC's own figure is not measured. 96 is above C23's least limits for nested
-    parentheses and structs, 63, and below its limit for nested blocks, 127. Meeting that one would mean a parser
-    and a generator that do not recurse.
+18. How deeply anything may nest is 96 levels, `NESTING_DEPTH_MAX`, and an `#if` expression's parentheses too,
+    `CONDITION_DEPTH_MAX`. The parser and the generator recurse once for each level, and a thread on Windows has
+    1 MiB of stack. MSVC's Debug build gives every local and every temporary a slot of its own, so a level costs far
+    more there than in g++: one level of parentheses took 11,248 bytes and one struct nested in another about
+    26,000, and at 96 levels the suite's test host overflowed its stack in CI. So the functions on each cycle of the
+    recursion hold the recursion and little else, and what they build is in functions they call beside it. Measured
+    from the `sub rsp` of each function in CI's Debug objects (`dumpbin /disasm`, run 50519853409), a level now
+    costs 4,040 bytes in an expression, 4,704 in a struct, 2,104 in a block and 2,000 in a declarator's
+    parentheses, so 96 levels take at most about 450 KiB; an `#if` expression's level costs about 3,800, which at
+    256 levels did not fit and at 96 does. A function added to one of those cycles keeps to the same shape, and the
+    suite's deepest tests are what notice when one does not. 96 is above C23's least limits for nested parentheses
+    and structs, 63, and below its limit for nested blocks, 127. Meeting that one would mean a parser and a
+    generator that do not recurse.
 19. A program's arguments reach it as one counted array of bytes. That is the shape of `NcProgramRun`, which the
     owner has not seen.
+20. `ncc` names a file by its path as written, made lexically normal by the front itself and kept in the narrow
+    character set that the command line and `fopen_s` use. An include directory, and a header found in one, must
+    have a name in ASCII: listing a directory goes through `<filesystem>`, whose conversions between the narrow and
+    the wide character set throw when a character has no counterpart, and nothing here throws (ADR-002).
 
 ## What this forecloses
 

@@ -894,17 +894,14 @@ Result<ExprId> ParserState::BuildConditional(ExprId _condition, ExprId _second, 
         return Fault(CompileFault::IncompatibleTypes, _place);
       }
     }
-    else if (secondIsPointer && IsNullPointerConstant(*third))
+    else if ((secondIsPointer && IsNullPointerConstant(*third)) ||
+             (T().KindOf(secondType) == TypeKind::Nullptr && T().KindOf(thirdType) == TypeKind::Nullptr))
     {
-      type = secondType;
+      type = secondType; // a nullptr_t is no pointer, so the two cases are apart from the one below
     }
     else if (thirdIsPointer && IsNullPointerConstant(*second))
     {
       type = thirdType;
-    }
-    else if (T().KindOf(secondType) == TypeKind::Nullptr && T().KindOf(thirdType) == TypeKind::Nullptr)
-    {
-      type = secondType;
     }
     else
     {

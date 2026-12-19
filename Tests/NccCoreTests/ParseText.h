@@ -61,6 +61,18 @@ struct Parsed
   return parsed;
 }
 
+/// The fault `_parsed` ended in, or None.
+[[nodiscard]] inline CompileFault FaultOf(const Parsed& _parsed)
+{
+  return _parsed.error ? _parsed.error->fault : CompileFault::None;
+}
+
+/// Where the fault `_parsed` ended in was found, or no place.
+[[nodiscard]] inline Place PlaceOf(const Parsed& _parsed)
+{
+  return _parsed.error ? _parsed.error->place : Place{};
+}
+
 [[nodiscard]] inline CompileFault FaultOf(std::string_view _text)
 {
   const auto parsed = ParseText(_text);
@@ -349,7 +361,7 @@ inline void ExpectParses(std::string_view _text)
 /// The expression `_expr` as the first statement of a function, after `_prelude`, as text.
 [[nodiscard]] inline std::string ShapeOf(std::string_view _prelude, std::string_view _expr)
 {
-  const std::string body = BodyOf(_prelude, std::string(_expr) + ";");
+  std::string body = BodyOf(_prelude, std::string(_expr) + ";");
   constexpr std::string_view HEAD = "Compound[Expression(";
   if (!body.starts_with(HEAD) || !body.ends_with(")]"))
   {

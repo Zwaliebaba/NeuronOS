@@ -17,7 +17,7 @@ constexpr std::uint8_t QUALIFIED_KEY = 0xFF;
 
 constexpr std::uint64_t SIZE_MAX_BYTES = std::numeric_limits<std::uint64_t>::max();
 
-constexpr std::uint8_t QUALIFIER_MASK = QUALIFIER_CONST | QUALIFIER_VOLATILE | QUALIFIER_RESTRICT;
+constexpr auto QUALIFIER_MASK = static_cast<std::uint8_t>(0u | QUALIFIER_CONST | QUALIFIER_VOLATILE | QUALIFIER_RESTRICT);
 
 /// The multiple of `_alignment` that is at least `_value`, or false when it does not fit 64 bits.
 bool AlignUp(std::uint64_t _value, std::uint64_t _alignment, std::uint64_t& _out) noexcept

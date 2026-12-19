@@ -115,11 +115,11 @@ struct CondValue
     }
     else if (base == 16 && c >= 'a' && c <= 'f')
     {
-      digit = static_cast<std::uint64_t>(c - 'a' + 10);
+      digit = static_cast<std::uint64_t>(c - 'a') + 10;
     }
     else if (base == 16 && c >= 'A' && c <= 'F')
     {
-      digit = static_cast<std::uint64_t>(c - 'A' + 10);
+      digit = static_cast<std::uint64_t>(c - 'A') + 10;
     }
     else
     {
@@ -248,11 +248,11 @@ struct CondValue
         }
         else if (c >= 'a' && c <= 'f')
         {
-          digit = static_cast<std::uint64_t>(c - 'a' + 10);
+          digit = static_cast<std::uint64_t>(c - 'a') + 10;
         }
         else if (c >= 'A' && c <= 'F')
         {
-          digit = static_cast<std::uint64_t>(c - 'A' + 10);
+          digit = static_cast<std::uint64_t>(c - 'A') + 10;
         }
         else
         {
@@ -455,7 +455,8 @@ struct CondValue
     }
     else
     {
-      out.bits = static_cast<std::uint64_t>(sa >> count);
+      // An arithmetic shift, written on unsigned operands: the bits shifted in are copies of the sign bit.
+      out.bits = (a >> count) | (sa < 0 ? ~(~std::uint64_t{0} >> count) : std::uint64_t{0});
     }
     break;
   }

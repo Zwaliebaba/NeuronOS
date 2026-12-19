@@ -25,12 +25,12 @@ inline constexpr std::size_t SOURCE_BYTES_MAX = std::size_t{256} * 1024 * 1024;
 
 /// The most bytes a component ncc writes may hold, and the most its memory may be.
 inline constexpr std::size_t COMPONENT_BYTES_MAX = std::size_t{256} * 1024 * 1024;
-inline constexpr std::uint64_t MEMORY_BYTES_MAX = std::uint64_t{1} << 32;
+inline constexpr std::uint64_t MEMORY_BYTES_MAX = std::uint64_t{1} << 32u;
 
 /// The defaults for what a build states and ncc can't work out (Design/Compiler.md, "The memory"). They are proposals,
 /// for the owner to confirm, chosen before any program has been measured.
-inline constexpr std::uint64_t STACK_BYTES_DEFAULT = 256 * 1024;
-inline constexpr std::uint64_t CALL_AREA_BYTES_DEFAULT = 64 * 1024;
+inline constexpr std::uint64_t STACK_BYTES_DEFAULT = std::uint64_t{256} * 1024;
+inline constexpr std::uint64_t CALL_AREA_BYTES_DEFAULT = std::uint64_t{64} * 1024;
 inline constexpr std::uint64_t FRAME_SLOT_COUNT_DEFAULT = 262144;
 
 /// Memory is given out in units of this many bytes.

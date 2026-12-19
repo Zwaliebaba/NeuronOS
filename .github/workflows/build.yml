@@ -157,7 +157,7 @@ jobs:
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
           $suites | ForEach-Object { Write-Output "suite: $_" }
-          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults /Diag:TestResults\diag\vstest.log
+          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
           if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
 
       # After the build, so that a compile error is reported as a compile error rather than as
@@ -165,37 +165,6 @@ jobs:
       - name: Run clang-tidy
         shell: pwsh
         run: python Build\RunClangTidy.py
-
-      - name: Temporary, frame sizes and the tests of NccCoreTests that crash
-        if: always()
-        shell: pwsh
-        run: |
-          $dumpbin = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64\dumpbin.exe'
-          Write-Output "dumpbin: $dumpbin $(Test-Path $dumpbin)"
-          foreach ($obj in 'ParserExpressions', 'ParserStatements', 'ParserDeclarations', 'Preprocessor', 'FunctionGenerator', 'ConstantEvaluator') {
-            Write-Output "===== FRAMES $obj"
-            $path = Get-ChildItem -Recurse -Filter "$obj.obj" Tools\NccCore | Select-Object -First 1
-            $label = ''
-            $taken = $true
-            foreach ($line in (& $dumpbin /nologo /disasm:nobytes $path.FullName)) {
-              if ($line -match '^(\S.*):$') { $label = $Matches[1]; $taken = $false; continue }
-              if (-not $taken -and $line -match 'sub\s+rsp,|chkstk|mov\s+eax,') {
-                Write-Output ("FRAME {0} :: {1}" -f $line.Trim(), $label)
-                if ($line -match 'sub\s+rsp,') { $taken = $true }
-              }
-            }
-          }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          $suite = (Resolve-Path "x64\$env:CONFIGURATION\NccCoreTests.dll").Path
-          $tests = @('TenThousandOpenParenthesesAreRefused', 'TenThousandNestedStructsAreRefused', 'ModerateNestingStillParses', 'DeeplyNestedParenthesesInAnIfEndInAFault', 'TheConditionDepthCeilingIsExact', 'NestingNearTheCeilingCompilesAndRuns', 'TenThousandOpenBracesAreRefused', 'TenThousandNestedDeclaratorParenthesesAreRefused')
-          Write-Output "===== RUNNING $($tests.Count) tests one at a time"
-          foreach ($test in $tests) {
-            $null = & $vstest $suite /Platform:x64 "/Tests:$test" 2>&1
-            if ($LASTEXITCODE -ne 0) { Write-Output "CRASHED $test exit $LASTEXITCODE" }
-          }
-          Write-Output "===== DONE"
-          exit 0
 
       - name: Upload the build log
         if: always()

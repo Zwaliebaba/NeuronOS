@@ -15,6 +15,7 @@
 #include "Tools/NccCore/Compiler.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -35,7 +36,9 @@ constexpr int EXIT_REFUSED = 2;
 // Files are read and written through <cstdio>, and not through the stream classes or std::filebuf: a stream can be
 // told to report a failure by throwing and a filebuf asks the locale for a facet, which throws when there is none,
 // and nothing here throws (ADR-002). Directories are listed through <filesystem> with its overloads that report
-// through a std::error_code.
+// through a std::error_code, and a path is never converted between the narrow and the wide character sets, which
+// throws when a character has no counterpart: an include directory, and each file found in one, has a name in ASCII,
+// which is the same in both.
 
 constexpr std::size_t READ_CHUNK_BYTES = 65536;
 
@@ -112,16 +115,103 @@ void Say(std::string_view _what, std::string_view _path)
   return true;
 }
 
-// A path as the compiler names a file: lexically normal, with `/` between its parts and no `/` at the end. A name
+// A path as the compiler names a file: lexically normal, with `/` between its parts and no `/` at the end, as
+// std::filesystem::path::lexically_normal would make it, but without converting it to the wide character set. A name
 // stays in the narrow character set that the command line and fopen_s use, so that a name opens the file it names.
-[[nodiscard]] std::string NameOf(const std::filesystem::path& _path)
+[[nodiscard]] std::string NameOf(std::string_view _path)
 {
-  std::string name = _path.lexically_normal().generic_string();
-  while (name.size() > 1 && name.back() == '/')
+  std::string text(_path);
+  for (char& c : text)
   {
-    name.pop_back();
+    if (c == '\\')
+    {
+      c = '/';
+    }
   }
-  return name;
+  // The root: a drive, `C:`, then a `/`; or the two `/` of a network name with the server's name.
+  std::string root;
+  std::size_t position = 0;
+  if (text.size() >= 2 && text[1] == ':')
+  {
+    position = 2;
+  }
+  else if (text.starts_with("//") && !text.starts_with("///"))
+  {
+    position = text.find('/', 2);
+    position = position == std::string::npos ? text.size() : position;
+  }
+  root = text.substr(0, position);
+  const bool isAbsolute = position < text.size() && text[position] == '/';
+  if (isAbsolute)
+  {
+    root += '/';
+  }
+  std::vector<std::string_view> parts;
+  const std::string_view rest = std::string_view(text).substr(position);
+  std::size_t start = 0;
+  while (start <= rest.size())
+  {
+    std::size_t end = rest.find('/', start);
+    end = end == std::string_view::npos ? rest.size() : end;
+    const std::string_view part = rest.substr(start, end - start);
+    if (part == "..")
+    {
+      if (!parts.empty() && parts.back() != "..")
+      {
+        parts.pop_back();
+      }
+      else if (!isAbsolute)
+      {
+        parts.push_back(part);
+      }
+    }
+    else if (!part.empty() && part != ".")
+    {
+      parts.push_back(part);
+    }
+    start = end + 1;
+  }
+  std::string name = root;
+  for (std::size_t index = 0; index < parts.size(); ++index)
+  {
+    if (index > 0)
+    {
+      name += '/';
+    }
+    name += parts[index];
+  }
+  return name.empty() ? std::string(".") : name;
+}
+
+// `_name` in the platform's own character set, when every character of it is ASCII.
+[[nodiscard]] bool NativeOf(std::string_view _name, std::filesystem::path::string_type& _outNative)
+{
+  _outNative.clear();
+  for (const char c : _name)
+  {
+    const auto code = static_cast<unsigned char>(c);
+    if (code >= 0x80u)
+    {
+      return false;
+    }
+    _outNative.push_back(static_cast<std::filesystem::path::value_type>(code));
+  }
+  return true;
+}
+
+// `_native` in the narrow character set, when every character of it is ASCII.
+[[nodiscard]] bool NarrowOf(const std::filesystem::path::string_type& _native, std::string& _outName)
+{
+  _outName.clear();
+  for (const auto c : _native)
+  {
+    if (static_cast<std::uint32_t>(c) >= 0x80u)
+    {
+      return false;
+    }
+    _outName.push_back(static_cast<char>(c));
+  }
+  return true;
 }
 
 [[nodiscard]] std::span<const std::uint8_t> AsBytes(std::string_view _text) noexcept
@@ -174,13 +264,20 @@ struct SourceSet
 // Adds every `.h` file under `_directory`, named from it.
 [[nodiscard]] bool AddDirectory(SourceSet& _set, const std::string& _directory)
 {
+  std::filesystem::path::string_type native;
+  if (!NativeOf(_directory, native))
+  {
+    Say("has a name outside ASCII:", _directory);
+    return false;
+  }
   std::error_code error;
-  std::filesystem::recursive_directory_iterator entry(std::filesystem::path(_directory), error);
+  std::filesystem::recursive_directory_iterator entry(std::filesystem::path(std::move(native)), error);
   if (error)
   {
     Say("can't list", _directory);
     return false;
   }
+  std::string found;
   for (; entry != std::filesystem::recursive_directory_iterator(); entry.increment(error))
   {
     if (error)
@@ -188,11 +285,18 @@ struct SourceSet
       Say("can't list", _directory);
       return false;
     }
-    if (!entry->is_regular_file(error) || entry->path().extension() != ".h")
+    const std::filesystem::path::string_type& foundNative = entry->path().native();
+    const std::size_t length = foundNative.size();
+    if (!entry->is_regular_file(error) || length < 2 || foundNative[length - 2] != '.' || foundNative[length - 1] != 'h')
     {
       continue;
     }
-    const std::string name = NameOf(entry->path());
+    if (!NarrowOf(foundNative, found))
+    {
+      Say("holds a header whose name is outside ASCII:", _directory);
+      return false;
+    }
+    const std::string name = NameOf(found);
     if (!AddFile(_set, name, name, false))
     {
       return false;
@@ -226,7 +330,7 @@ void SayUsage()
         SayUsage();
         return EXIT_NOT_RUN;
       }
-      directoryNames.push_back(NameOf(std::filesystem::path(_arguments[++index])));
+      directoryNames.push_back(NameOf(_arguments[++index]));
     }
     else if (argument.starts_with('-'))
     {
@@ -247,7 +351,7 @@ void SayUsage()
   SourceSet set;
   for (const std::string& path : compiledPaths)
   {
-    if (!AddFile(set, path, NameOf(std::filesystem::path(path)), true))
+    if (!AddFile(set, path, NameOf(path), true))
     {
       return EXIT_NOT_RUN;
     }

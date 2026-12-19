@@ -632,21 +632,26 @@ int main(void)
     // The generator calls itself once for each level, as the parser does, so the deepest program the parser takes
     // is compiled and run as well: parentheses, a chain of operators, blocks and conditionals.
     constexpr std::uint32_t LEVELS = NccCore::NESTING_DEPTH_MAX - 8;
-    std::string parentheses;
+    // `((( 1 + 1 + 1 + 0 )))`, and `(level > 2 ? (level > 1 ? (level > 0 ? 0 : 1) : 1) : 1)`, for LEVELS levels.
+    std::string parentheses(LEVELS, '(');
     std::string chain = "1";
     std::string blocks;
-    std::string conditional = "0";
+    std::string conditional;
     for (std::uint32_t level = 0; level < LEVELS; ++level)
     {
-      parentheses = "(" + parentheses + "1 + ";
+      parentheses += "1 + ";
       chain += " + 1";
       blocks += "{ ";
-      conditional = "(level > " + std::to_string(level) + " ? " + conditional + " : 1)";
+      conditional += "(level > ";
+      conditional += std::to_string(LEVELS - 1 - level);
+      conditional += " ? ";
     }
     parentheses += "0";
+    parentheses.append(LEVELS, ')');
+    conditional += "0";
     for (std::uint32_t level = 0; level < LEVELS; ++level)
     {
-      parentheses += ")";
+      conditional += " : 1)";
     }
     const std::string body = "int main(void)\n{\n  long level = 1000;\n  long sum = " + parentheses + ";\n  long run = " + chain + ";\n  " +
                              blocks + "sum += 1; " + std::string(LEVELS, '}') + "\n  long chosen = " + conditional +

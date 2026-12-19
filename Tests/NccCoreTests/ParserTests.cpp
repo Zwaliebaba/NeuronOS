@@ -1564,8 +1564,8 @@ public:
   {
     const auto parsed = ParseText("int x;\nvoid g(void) {\n  int y;\n    q = 1;\n}\n");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::AreEqual<std::uint32_t>(4, parsed->error->place.line);
-    Assert::AreEqual<std::uint32_t>(5, parsed->error->place.column);
+    Assert::AreEqual<std::uint32_t>(4, PlaceOf(*parsed).line);
+    Assert::AreEqual<std::uint32_t>(5, PlaceOf(*parsed).column);
   }
 };
 
@@ -2098,73 +2098,73 @@ public:
   {
     const auto parsed = ParseText("int x = " + Repeat("(", 10000) + "1" + Repeat(")", 10000) + ";");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandOpenBracesAreRefused)
   {
     const auto parsed = ParseText("void g(void) " + Repeat("{", 10000) + Repeat("}", 10000));
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandStarsAreRefused)
   {
     const auto parsed = ParseText("int " + Repeat("*", 10000) + "p;");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandNestedDeclaratorParenthesesAreRefused)
   {
     const auto parsed = ParseText("int " + Repeat("(", 10000) + "p" + Repeat(")", 10000) + ";");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandArraySuffixesAreRefused)
   {
     const auto parsed = ParseText("int p" + Repeat("[1]", 10000) + ";");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply || parsed->error->fault == CompileFault::OutOfRange);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply || FaultOf(*parsed) == CompileFault::OutOfRange);
   }
 
   TEST_METHOD(TenThousandNestedStructsAreRefused)
   {
     const auto parsed = ParseText(Repeat("struct S { ", 10000) + "int a;" + Repeat(" } s;", 10000));
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandUnaryOperatorsAreRefused)
   {
     const auto parsed = ParseText("int x; int y = " + Repeat("-", 10000) + "x;");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
     const auto notParsed = ParseText("int x; void g(void) { x = " + Repeat("!", 10000) + "x; }");
     Assert::IsTrue(notParsed->error.has_value());
-    Assert::IsTrue(notParsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*notParsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandCastsAreRefused)
   {
     const auto parsed = ParseText("int x; void g(void) { x = " + Repeat("(int)", 10000) + "x; }");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandNestedConditionalsAreRefused)
   {
     const auto parsed = ParseText("int x; void g(void) { x = " + Repeat("x ? 1 : ", 10000) + "2; }");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandChainedAssignmentsAreRefused)
   {
     const auto parsed = ParseText("int x; void g(void) { " + Repeat("x = ", 10000) + "1; }");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(LongLeftDeepChainOfOperatorsIsRefusedOrParsed)
@@ -2177,17 +2177,17 @@ public:
   {
     const auto parsed = ParseText("int x; void g(void) { " + Repeat("if (x) ", 10000) + ";}");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
     const auto loops = ParseText("int x; void g(void) { " + Repeat("while (x) ", 10000) + ";}");
     Assert::IsTrue(loops->error.has_value());
-    Assert::IsTrue(loops->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*loops) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(TenThousandNestedInitializerBracesAreRefused)
   {
     const auto parsed = ParseText("int x = " + Repeat("{", 10000) + "1" + Repeat("}", 10000) + ";");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply || parsed->error->fault == CompileFault::BadInitializer);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply || FaultOf(*parsed) == CompileFault::BadInitializer);
   }
 
   TEST_METHOD(TenThousandFunctionPointerSuffixesAreRefused)
@@ -2200,7 +2200,7 @@ public:
   {
     const auto parsed = ParseText("int x = " + Repeat("sizeof ", 10000) + "1;");
     Assert::IsTrue(parsed->error.has_value());
-    Assert::IsTrue(parsed->error->fault == CompileFault::NestedTooDeeply);
+    Assert::IsTrue(FaultOf(*parsed) == CompileFault::NestedTooDeeply);
   }
 
   TEST_METHOD(ModerateNestingStillParses)

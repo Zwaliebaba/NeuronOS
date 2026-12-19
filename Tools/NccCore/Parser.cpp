@@ -37,8 +37,8 @@ bool IsKeyword(std::string_view _text) noexcept
 
 const Token& EndToken() noexcept
 {
-  static const Token end{};
-  return end;
+  static const Token END_TOKEN{};
+  return END_TOKEN;
 }
 
 } // namespace

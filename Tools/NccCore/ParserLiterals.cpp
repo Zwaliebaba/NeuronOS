@@ -168,12 +168,7 @@ std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view 
       base = 2;
       pos = 2;
     }
-    else if (second >= '0' && second <= '9')
-    {
-      base = 8;
-      pos = 1;
-    }
-    else if (second == '\'')
+    else if ((second >= '0' && second <= '9') || second == '\'')
     {
       base = 8;
       pos = 1;

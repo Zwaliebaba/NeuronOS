@@ -20,7 +20,7 @@ std::uint64_t NormalizeInteger(const TypeTable& _types, std::uint64_t _value, Ty
   }
   const std::uint64_t mask = (std::uint64_t{1} << bits) - 1;
   _value &= mask;
-  if (_types.IsSigned(_type) && ((_value >> (bits - 1)) & 1) != 0)
+  if (_types.IsSigned(_type) && ((_value >> (bits - 1)) & 1u) != 0)
   {
     _value |= ~mask;
   }
@@ -197,7 +197,9 @@ private:
     case Operator::ShiftRight:
       if (isSigned)
       {
-        result = static_cast<std::uint64_t>(static_cast<std::int64_t>(left) >> (right & (bits - 1)));
+        // An arithmetic shift, written on unsigned operands: the bits shifted in are copies of the sign bit.
+        const std::uint64_t count = right & (bits - 1);
+        result = (left >> count) | ((left >> 63u) != 0 ? ~(~std::uint64_t{0} >> count) : std::uint64_t{0});
       }
       else
       {

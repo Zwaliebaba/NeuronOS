@@ -28,7 +28,7 @@ namespace Neuron::NccCoreTests
 inline constexpr std::uint64_t PROGRAM_STEPS_MAX = 200'000'000;
 
 /// The frame slots a test instance allows.
-inline constexpr std::uint64_t TEST_FRAME_SLOTS_MAX = 1u << 20;
+inline constexpr std::uint64_t TEST_FRAME_SLOTS_MAX = 1u << 20u;
 
 enum class ProgramEnd : std::uint8_t
 {
@@ -91,8 +91,8 @@ struct LibrarySources
 
 inline const LibrarySources& Library()
 {
-  static const LibrarySources library;
-  return library;
+  static const LibrarySources LIBRARY;
+  return LIBRARY;
 }
 
 inline constexpr std::string_view INCLUDE_DIRECTORIES[] = {"Apps/Libc", "Apps"};
@@ -102,12 +102,13 @@ inline std::expected<NccCore::CompileOutput, NccCore::CompileError>
 CompileWithLibrary(const std::vector<std::pair<std::string_view, std::string_view>>& _programs,
                    const NccCore::CompileOptions& _options = {})
 {
+  const LibrarySources& library = Library();
   std::vector<NccCore::SourceFile> sources;
+  sources.reserve(_programs.size() + library.names.size());
   for (const auto& [name, text] : _programs)
   {
     sources.push_back(NccCore::SourceFile{name, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), true});
   }
-  const LibrarySources& library = Library();
   for (std::size_t index = 0; index < library.names.size(); ++index)
   {
     sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], library.isCompiled[index]});
@@ -158,7 +159,7 @@ inline ProgramRun RunProgramFiles(const std::vector<std::pair<std::string_view, 
     if (interfaces[index].role == PCode::InterfaceRole::Imported)
     {
       imports.push_back(Runtime::ImportBinding{Runtime::ImportTarget::Provided, static_cast<std::uint32_t>(provided.size()), 0});
-      provided.push_back(Runtime::ProvidedInterface{interfaces[index].hash, 1u << 20});
+      provided.push_back(Runtime::ProvidedInterface{interfaces[index].hash, 1u << 20u});
     }
     else if (interfaces[index].role == PCode::InterfaceRole::Exported)
     {

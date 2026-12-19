@@ -22,7 +22,7 @@ namespace
 {
 
 /// The most entries the constants section may hold: one for each 64-bit constant that no shorter instruction makes.
-constexpr std::size_t CONSTANT_COUNT_MAX = std::size_t{1} << 20;
+constexpr std::size_t CONSTANT_COUNT_MAX = std::size_t{1} << 20u;
 
 std::unexpected<CompileError> Fail(CompileFault _fault, Place _place) noexcept
 {
@@ -197,6 +197,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
 
   // Describing, and writing.
   std::vector<ComponentWriter::InterfaceParts> interfaceParts;
+  interfaceParts.reserve(layout.interfaces.size());
   for (const ListedInterface& listed : layout.interfaces)
   {
     interfaceParts.push_back(listed.shape.parts);
@@ -210,17 +211,20 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
       layout.interfaces.empty() ? Place{} : program.types.RecordOf(layout.interfaces[encoded.error().interfaceIndex].shape.record).place);
   }
   std::vector<ComponentWriter::InterfaceEntry> entries;
+  entries.reserve(layout.interfaces.size());
   for (std::size_t index = 0; index < layout.interfaces.size(); ++index)
   {
     entries.push_back(
       ComponentWriter::InterfaceEntry{static_cast<std::uint32_t>(layout.interfaces[index].role), (*encoded)[index].description});
   }
   std::vector<std::uint32_t> exports;
+  exports.reserve(layout.exports.size());
   for (std::size_t index = 0; index < layout.exports.size(); ++index)
   {
     exports.push_back(static_cast<std::uint32_t>(layout.functions.size() + 1 + index));
   }
   std::vector<ComponentWriter::FunctionParts> functionParts;
+  functionParts.reserve(functions.size());
   for (const GeneratedFunction& function : functions)
   {
     functionParts.push_back(
