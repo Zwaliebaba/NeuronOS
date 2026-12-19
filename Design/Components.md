@@ -107,9 +107,9 @@ against the size of a component or against work for the compiler, their size win
 - **A call copies a run of slots.** The instruction names the function, the first of a run of the
   caller's slots, and a slot for the result. As many slots as the function has parameters are
   copied into the first slots of the new frame, and returning copies one slot back.
-- **A function returns one value or none** *(follows)*. A struct comes back through memory, and so
-  do the arguments of a function that takes a varying number of them. Both are the compiler's
-  work, and the runtime sees only slots and stores.
+- **A function returns one value or none** *(follows)*. A struct comes back through memory, and the
+  arguments of a function that takes a varying number of them are passed through memory. Both are
+  the compiler's work, and the runtime sees only slots and stores.
 - **A component declares how many slots its frames may take in all**, as it declares its memory.
   That many are set aside when the instance starts, and a call whose frame does not fit stops the
   instance. So how deep calls go is bounded, known before the start and the same on every machine
