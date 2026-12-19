@@ -193,6 +193,130 @@ int main(void)
                    std::to_string(LEVELS + 1) + "\n" + std::to_string(LEVELS + 1) + "\n0\n");
   }
 
+  TEST_METHOD(FreeingAPointerMallocDidNotGiveStops)
+  {
+    // ADR-017: a pointer that fails the allocator's check stops the instance, here and after output that was written.
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+#include <stdlib.h>
+int main(void)
+{
+  long local = 0;
+  puts("before");
+  free(&local);
+  return 0;
+}
+)C");
+    Assert::IsTrue(run.end == ProgramEnd::Faulted);
+    Assert::IsTrue(run.fault.kind == PCode::FaultKind::Stopped);
+    Assert::AreEqual(7u, run.fault.stopNumber);
+    Assert::AreEqual(std::string("before\n"), run.output);
+  }
+
+  TEST_METHOD(FreeingTwiceStops)
+  {
+    const ProgramRun run = RunProgram(R"C(#include <stdlib.h>
+int main(void)
+{
+  char* first = malloc(10);
+  char* second = malloc(10);
+  free(first);
+  free(second);
+  free(first);
+  return 0;
+}
+)C");
+    Assert::IsTrue(run.end == ProgramEnd::Faulted);
+    Assert::IsTrue(run.fault.kind == PCode::FaultKind::Stopped);
+    Assert::AreEqual(7u, run.fault.stopNumber);
+  }
+
+  TEST_METHOD(ReallocOfAPointerInsideABlockStops)
+  {
+    const ProgramRun run = RunProgram(R"C(#include <stdlib.h>
+int main(void)
+{
+  char* block = malloc(64);
+  block = realloc(block + 16, 128);
+  return block == NULL;
+}
+)C");
+    Assert::IsTrue(run.end == ProgramEnd::Faulted);
+    Assert::AreEqual(7u, run.fault.stopNumber);
+  }
+
+  TEST_METHOD(TheDefaultHeapFillsAndFreedBlocksJoin)
+  {
+    // 1 MiB holds 255 blocks of 4,096 bytes and their headers; freed in an order that leaves holes until the last
+    // free, they join into one block that nearly the whole heap fits in.
+    const ProgramRun run = RunProgram(R"C(#include "CompilerTests/Print.h"
+#include <stdlib.h>
+int main(void)
+{
+  static char* blocks[300];
+  long count = 0;
+  while (count < 300)
+  {
+    blocks[count] = malloc(4096);
+    if (blocks[count] == NULL)
+    {
+      break;
+    }
+    ++count;
+  }
+  PrintNumber(count);
+  for (long index = 0; index < count; index += 2)
+  {
+    free(blocks[index]);
+  }
+  PrintNumber(malloc(8192) == NULL);
+  for (long index = 1; index < count; index += 2)
+  {
+    free(blocks[index]);
+  }
+  char* whole = malloc((1 << 20) - 16);
+  PrintNumber(whole != NULL);
+  PrintNumber(malloc(1) == NULL);
+  free(whole);
+  PrintNumber(malloc((size_t)-1) == NULL);
+  PrintNumber(calloc((size_t)1 << 40, (size_t)1 << 40) == NULL);
+  return 0;
+}
+)C");
+    AssertReturned(run, "255\n1\n1\n1\n1\n1\n");
+  }
+
+  TEST_METHOD(OnlyAComponentThatReachesTheAllocatorHasAHeap)
+  {
+    const ProgramRun without = RunProgram("#include <stdlib.h>\nint main(void) { return 0; }\n");
+    const ProgramRun with = RunProgram("#include <stdlib.h>\nint main(void) { free(malloc(1)); return 0; }\n");
+    Assert::IsTrue(without.end == ProgramEnd::Returned && with.end == ProgramEnd::Returned);
+    const auto withoutComponent = Runtime::Component::Verify(without.component);
+    const auto withComponent = Runtime::Component::Verify(with.component);
+    Assert::IsTrue(withoutComponent.has_value() && withComponent.has_value());
+    Assert::IsTrue(withComponent->Header().memoryBytes >= withoutComponent->Header().memoryBytes + NccCore::HEAP_BYTES_DEFAULT);
+  }
+
+  TEST_METHOD(TheBuildMayStateTheHeap)
+  {
+    // 64 KiB holds 15 blocks of 4,096 bytes and their headers.
+    constexpr std::string_view PROGRAM = R"C(#include <stdio.h>
+#include <stdlib.h>
+int main(void)
+{
+  int count = 0;
+  while (malloc(4096) != NULL)
+  {
+    ++count;
+  }
+  return count;
+}
+)C";
+    NccCore::CompileOptions options;
+    options.heapBytes = std::uint64_t{64} * 1024;
+    const ProgramRun run = RunProgramFiles({{"Program.c", PROGRAM}}, {"program"}, options);
+    AssertReturned(run, "", 15);
+  }
+
   TEST_METHOD(DividingByZeroFaults)
   {
     const ProgramRun run = RunProgram(R"C(int main(int _count, char** _arguments)

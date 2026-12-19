@@ -133,10 +133,10 @@ inline std::uint64_t ReadLittle(std::span<const std::uint8_t> _bytes, std::size_
 
 /// Compiles the programs with the library and runs main with `_arguments`, each ended by a zero byte.
 inline ProgramRun RunProgramFiles(const std::vector<std::pair<std::string_view, std::string_view>>& _programs,
-                                  const std::vector<std::string>& _arguments = {"program"})
+                                  const std::vector<std::string>& _arguments = {"program"}, const NccCore::CompileOptions& _options = {})
 {
   ProgramRun run;
-  std::expected<NccCore::CompileOutput, NccCore::CompileError> compiled = CompileWithLibrary(_programs);
+  std::expected<NccCore::CompileOutput, NccCore::CompileError> compiled = CompileWithLibrary(_programs, _options);
   if (!compiled)
   {
     run.error = compiled.error();

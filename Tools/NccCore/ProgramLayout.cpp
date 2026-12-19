@@ -498,6 +498,8 @@ private:
     const Decl& declaration = DeclOf(definition);
     if (declaration.isBuiltIn)
     {
+      // The heap's bounds are asked for only by an allocator, so reaching them is what gives a component a heap.
+      m_layout.reachesHeap = m_layout.reachesHeap || declaration.name == "__nc_heap_begin" || declaration.name == "__nc_heap_end";
       return {};
     }
     if (declaration.isDefined)
@@ -773,7 +775,18 @@ private:
     }
 
     // The heap, and the call area at the end.
-    address = RoundUp(address, 16) + RoundUp(m_options.heapBytes, 16);
+    std::uint64_t heapBytes = m_options.heapBytes;
+    if (heapBytes == 0 && m_layout.reachesHeap)
+    {
+      heapBytes = HEAP_BYTES_DEFAULT;
+    }
+    if (heapBytes > MEMORY_BYTES_MAX)
+    {
+      return Fail(CompileFault::ComponentTooLarge, Place{});
+    }
+    m_layout.heapBegin = RoundUp(address, 16);
+    m_layout.heapEnd = m_layout.heapBegin + RoundUp(heapBytes, 16);
+    address = m_layout.heapEnd;
     std::uint64_t callAreaBytes = m_options.callAreaBytes;
     if (callAreaBytes == 0)
     {

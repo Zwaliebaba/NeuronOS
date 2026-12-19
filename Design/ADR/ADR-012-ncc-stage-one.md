@@ -160,7 +160,8 @@ Chosen while building:
 15. An attribute ncc doesn't know is an error, in the `nc` namespace and in any other. C23 recommends ignoring one,
     so a header that carries another compiler's attributes is refused, which is the strict end of what C23 allows.
     The standard's own attributes are accepted.
-16. Stage 1 has no heap: `heapBytes` is zero, and the library has no allocator.
+16. Stage 1 has no heap: `heapBytes` is zero, and the library has no allocator. Stage 2a adds both
+    ([ADR-017](ADR-017-the-allocator.md)).
 17. `offsetof` is the classic `&((type*)0)->member`, which ncc accepts where a constant is not required. It can't
     size an array or label a `case`.
 18. How deeply anything may nest is 96 levels, `NESTING_DEPTH_MAX`, and an `#if` expression's parentheses too,

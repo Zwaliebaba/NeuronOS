@@ -1289,6 +1289,15 @@ private:
       EmitF(Opcode::End, reduced, 0, 0);
       return;
     }
+    if (_name == "__nc_heap_begin" || _name == "__nc_heap_end")
+    {
+      // Two addresses the compiler knows (ADR-017).
+      if (_target != NO_SLOT)
+      {
+        EmitConstant(static_cast<std::uint16_t>(_target), _name == "__nc_heap_begin" ? m_layout.heapBegin : m_layout.heapEnd, true);
+      }
+      return;
+    }
     // The block routines: their three arguments side by side.
     const std::uint16_t run = AllocateSlots(3);
     for (std::uint32_t index = 0; index < 3; ++index)
