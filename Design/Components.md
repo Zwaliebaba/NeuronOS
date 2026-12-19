@@ -535,9 +535,26 @@ This is what the compiler writes and what the runtime is given: one file for one
   (AGENTS.md R19).
 - **Only two kinds of thing cross an interface: a value, which is copied, and a handle.** No pointer
   into one component's memory means anything in another, so components share nothing.
+- **What may be a parameter or a result is a short list:**
+  - a fixed-width integer, a `bool`, an enum that states its type, a `float` or a `double`;
+  - a handle;
+  - a struct or an array of fixed size made only of the above;
+  - a pointer with a count, meaning that many of any of the above. Bytes passed this way are how
+    text and blobs cross.
+- **Nothing nests further** *(follows)*. No struct holds a pointer and no counted array holds
+  another, so the runtime's decoder is a loop over a flat table and never follows a pointer it
+  found inside data. Data shaped like a tree is flattened by the app, or stored as an object and
+  passed as a handle.
+- **Text has a length and no closing zero byte** *(follows)*. A C string becomes a pointer and a
+  count at the interface.
 - **The compiler writes the interface into the component** *(follows)*, in one canonical encoding,
   because the runtime has to check calls against it and can't read C. That encoding, not the
   header's text, is what is hashed and signed.
+- **That encoding holds the interface's name, each operation's name in order, and the types of
+  its parameters and results**, with the handle's protocol and the link's kind. The names of
+  parameters and of struct fields are not in it. So tidying a header changes nothing, renaming an
+  operation or changing a type makes a different interface, and two interfaces of the same shape
+  with different names can't be linked one for the other.
 - **An operation that may leave the machine says so in its interface** (AGENTS.md R20): it takes a
   deadline and returns one of the fixed outcomes ([Failure.md](Failure.md#outcomes); AGENTS.md
   R22).
@@ -551,6 +568,10 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **A handle is lent for the call or given for good**, and the interface says which.
 - **The caller provides the memory for the result.** Nothing is allocated in one component on
   behalf of another.
+- **A result always fits, because the interface makes it so.** An operation that returns a counted
+  array takes the room there is as a parameter, which the other side sees and must keep to. If
+  it returns more, it has broken the interface: the caller gets *rejected* with a detail, and
+  nothing is delivered. Nothing is ever cut short, and no call exists only to ask for a size.
 - **One decoder in the runtime turns a message into arguments, driven by the interface's table.**
   Packing is not left to code the compiler writes into each component: the runtime trusts no
   compiler (AGENTS.md R27), and one decoder is one thing to verify and to fuzz.
@@ -597,6 +618,13 @@ the calls in between.
 
 - **An app is a set of components that share nothing.** Each has its own memory and its own
   handles.
+- **A component handles one call at a time, from start to finish.** While it is in a call, or
+  waiting on one it made, no other call enters it. So an app's code is never entered twice and
+  needs no guard against that ([ActiveObjects.md](ActiveObjects.md#calls)).
+- **A call that can't be started in time is answered *busy*** *(follows)*, as an activation answers
+  it ([Failure.md](Failure.md#outcomes)). A call back into a component that is itself waiting can
+  never start. Across a splittable link it gets *busy*. A fused link has no outcomes, so there it
+  is a fault, and the instance stops.
 - **Every link between two components is declared as one of two kinds:**
 
   | Kind | What it means |
@@ -629,8 +657,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   interface's canonical encoding.
 - **How a change of P-code's version is rolled out** across your devices, and what is done with
   results that were waiting to be checked.
-- **The interface's canonical encoding**, which the component file carries, and how an instruction
-  names an import and one of its operations.
+- **The bytes of the interface's canonical encoding**, which the component file carries, and of a
+  call's values.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
