@@ -15,7 +15,8 @@ above them. They are written down so that they can be challenged.
   ([Components.md](Components.md)). A component is stored and synced like any other object. Its
   identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
 - **An app comes with a manifest** naming its publisher, its version, the hash of each of its
-  components, and the links between them. The publisher signs the manifest. What a component asks
+  components — one build for each version of P-code it is published for — and the links between
+  them. The publisher signs the manifest. What a component asks
   for is in the component itself, and so is covered by its hash
   ([Components.md](Components.md#the-component-file)).
 - **The signature is checked, and the component is verified, before it runs.** Apps are trusted

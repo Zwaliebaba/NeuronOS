@@ -200,6 +200,15 @@ against the size of a component or against work for the compiler, their size win
 - **This is the mechanism, not the ceiling.** What budget an instance gets, and who sets it, is
   still deferred ([Execution.md](Execution.md#instances)).
 
+**Limits**
+
+- **The format puts no limit on a component's memory, frame slots or call area.** Each device has
+  ceilings of its own, and a component that declares more than a device allows is not started
+  there: placement passes that device by ([Execution.md](Execution.md#placement)).
+- **A component may therefore run on some of your devices and not on others** *(follows)*. What a
+  device's ceilings are is still deferred, with the other ceilings
+  ([Execution.md](Execution.md#instances)).
+
 **Versions**
 
 - **A component states the version of P-code it was built for, and a runtime runs exactly one.** A
@@ -214,9 +223,15 @@ against the size of a component or against work for the compiler, their size win
 - **A result recorded under an older version can no longer be checked by re-running it**
   *(follows)* ([Execution.md](Execution.md#checking-results-by-re-running)). Whatever needed that
   check has to have had it before the change.
-- **All of your devices change version together, or some can't run what the others can**
-  *(follows)*. Between the first device that changes and the last, a component runs only on the
-  devices whose runtime matches it. How a change is rolled out is deferred.
+- **An app's manifest may name a build of each component for more than one version of P-code.**
+  Each device runs the build that its runtime matches. For a change of version the new builds are
+  published beside the old, your devices change one by one, and the old builds are dropped
+  afterwards. No runtime carries a second version.
+- **Two builds of one component are meant to behave the same, and only the compiler's tests say
+  that they do** *(follows)*. They are different bytes under different hashes, and nothing in the
+  runtime compares them.
+- **A result can be re-run only on a device of the version it was made under** *(follows)*. During
+  a changeover that is some of your devices and not all.
 
 ## The instructions
 
@@ -239,6 +254,22 @@ against the size of a component or against work for the compiler, their size win
 - **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
   by zero or an access outside the memory, so nobody has to read a number to know which of the two
   happened.
+- **A fault is one of a fixed list of kinds**, which is part of this version of P-code:
+
+  | Kind | What happened |
+  |---|---|
+  | 1 | An access outside the memory |
+  | 2 | A write to the part of the memory that can't be written |
+  | 3 | A division by zero |
+  | 4 | A call whose frame did not fit in the frame slots |
+  | 5 | A call through a pointer that names no function, or one that takes or returns something else |
+  | 6 | A call back, across a fused link, into a component that was waiting |
+  | 7 | The app stopped itself with `stop` |
+
+- **A fault is reported as its kind, the function's number and the instruction's index.** For
+  kind 7 the report also carries the number from `stop`, which is the app's own and which
+  NeuronCore does not read. So an app can't make a fault look like one the runtime raised. The
+  number that `end` reports is the app's own in the same way.
 - **There is no jump through a table.** A `switch` is a chain of comparisons until measurements say
   otherwise.
 
@@ -483,9 +514,9 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **A stop is reported as a function's number and an instruction's index** *(follows)*, which that
   object turns back into a name and a line.
 - **Links are in the app's manifest.** A component states only what it imports and exports. The
-  manifest of an app lists its components by hash, and each link between them with its kind. One
-  component can then be replaced, or placed on another machine, without touching the bytes of
-  the others.
+  manifest of an app lists its components by hash, with a build for each version of P-code it is
+  published for, and each link between them with its kind. One component can then be replaced, or
+  placed on another machine, without touching the bytes of the others.
 - **Starting an app checks every link** *(follows)*: that the import and the export it joins are
   the same interface, by the hash of its canonical encoding, and that the kind in the manifest is
   the kind that interface declares.
@@ -536,6 +567,8 @@ This is what the compiler writes and what the runtime is given: one file for one
   Each is written through a macro from one NeuronCore header, which expands to nothing for a
   compiler that does not know the attribute. The same header then compiles under clang for the
   reference run, where an unknown attribute would otherwise be an error.
+- **What an app sees of NeuronCore has the module word `Nc`** (AGENTS.md §1): its macros begin
+  `NC_` and its types `Nc`.
 - **Its interface is a component's request for authority.** What it imports lists what it needs.
   Starting it means handing it a handle for each import, and it can reach nothing it wasn't handed
   (AGENTS.md R19).
@@ -819,9 +852,7 @@ the calls in between.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The numbers `stop` and `end` report**, and what the caller of an instance is told of each.
-- **How a change of P-code's version is rolled out** across your devices, and what is done with
-  results that were waiting to be checked.
+- **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it. And
   which detail numbers NeuronCore keeps for itself.
 - **Looking an outcome up** when a retry is no longer allowed.
@@ -831,7 +862,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The object that holds names and source lines**: its format.
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the one bit pattern itself, and the routines such as square root.
-- **The largest memory and the most frame slots** a component may declare.
 - **What the runtime's own work costs in steps**, for a call across an interface.
 - **The attributes**: how each is spelled, and what else the compiler knows beyond a header.
 - **The call record's exact encoding**, on a channel and on the wire.
