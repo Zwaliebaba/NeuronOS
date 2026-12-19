@@ -244,6 +244,17 @@ struct InitState
 {
   std::vector<InitPiece> pieces;
   bool isStatic = false;
+  bool hasDesignator = false; // once one is read, an initializer may write a subobject a second time
+};
+
+/// Where a brace-enclosed list stands: the aggregate, and the subobject of it the next initializer is for. A designator
+/// makes a chain of these, from the list's own object down to the one it names (C23 6.7.10).
+struct InitLevel
+{
+  TypeId type = NO_TYPE;
+  std::uint64_t offsetBytes = 0;
+  std::uint64_t index = 0;
+  bool isDone = false; // a union, once one of its members is initialized
 };
 
 class DepthScope
@@ -441,6 +452,10 @@ private:
   [[nodiscard]] Result<void> ParseInitializer(DeclId _decl);
   [[nodiscard]] Result<void> InitItem(TypeId _type, std::uint64_t _offset, InitState& _state);
   [[nodiscard]] Result<void> InitBraced(TypeId _type, std::uint64_t _offset, InitState& _state, std::uint64_t& _consumed);
+  [[nodiscard]] Result<void> ParseDesignation(std::vector<InitLevel>& _levels);
+  [[nodiscard]] bool IsExhausted(const InitLevel& _level) const noexcept;
+  void Advance(InitLevel& _level) const noexcept;
+  [[nodiscard]] bool FindMemberIndexPath(TypeId _record, std::string_view _name, std::vector<std::uint64_t>& _path) const;
   [[nodiscard]] Result<void> InitElided(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _pending);
   [[nodiscard]] Result<void> InitFromPending(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _pending);
   [[nodiscard]] Result<void> InitScalar(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _raw);

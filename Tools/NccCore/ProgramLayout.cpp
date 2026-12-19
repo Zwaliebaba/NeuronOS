@@ -432,6 +432,10 @@ private:
     for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
     {
       const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
+      if (piece.kind == PieceKind::Zero)
+      {
+        continue;
+      }
       if (piece.kind == PieceKind::Bytes)
       {
         // A static object's bytes are copied into the memory image; a local's are copied from the literal when it runs.
@@ -835,6 +839,11 @@ private:
       for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
       {
         const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
+        if (piece.kind == PieceKind::Zero)
+        {
+          std::fill_n(image.begin() + static_cast<std::ptrdiff_t>(base + piece.offsetBytes), piece.byteCount, std::uint8_t{0});
+          continue;
+        }
         if (piece.kind == PieceKind::Bytes)
         {
           const std::string& bytes = m_program.strings[piece.stringIndex].bytes;

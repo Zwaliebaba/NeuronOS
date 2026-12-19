@@ -996,10 +996,66 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 2, "int f(int a, ...);\nvoid f_(void) { f(1, 2); }");
   }
 
-  TEST_METHOD(DesignatorIsNotSupportedYet)
+  TEST_METHOD(DesignatorsNameTheSubobjectAndTheNextFollowsIt)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int a[3] = { [1] = 2 };");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a; } s = { .a = 1 };");
+    const auto parsed = ParseText("int a[] = { [4] = 1, 2, [1] = 3 };\n"
+                                  "struct P { int x, y, z; } p = { .y = 5, 6, .x = 7 };\n"
+                                  "struct Q { struct P inner[2]; int tail; } q = { .inner[1].y = 8, 9, 10 };");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(24, parsed->program.types.SizeOf(Find(*parsed, "a")->type));
+    const auto offsets = [&](std::string_view _name)
+    {
+      std::vector<std::uint64_t> found;
+      const Initializer& initializer = parsed->program.initializers[Find(*parsed, _name)->initializer];
+      for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
+      {
+        found.push_back(parsed->program.pieces[initializer.pieceFirst + index].offsetBytes);
+      }
+      return found;
+    };
+    Assert::IsTrue(offsets("a") == std::vector<std::uint64_t>{16, 20, 4});
+    Assert::IsTrue(offsets("p") == std::vector<std::uint64_t>{4, 8, 0});
+    // `10` climbs out of inner[1] when it is used up, to the member after `inner`.
+    Assert::IsTrue(offsets("q") == std::vector<std::uint64_t>{16, 20, 24});
+  }
+
+  TEST_METHOD(ADesignatorReachesThroughAnAnonymousMemberAndPicksAUnionMember)
+  {
+    const auto parsed = ParseText("struct S { int a; struct { int b, c; }; int d; } s = { .c = 1, 2 };\n"
+                                  "union U { char c; int i; } u = { .i = 3 };");
+    Assert::IsFalse(parsed->error.has_value());
+    const Initializer& s = parsed->program.initializers[Find(*parsed, "s")->initializer];
+    Assert::AreEqual<std::uint32_t>(2, s.pieceCount);
+    Assert::AreEqual<std::uint64_t>(8, parsed->program.pieces[s.pieceFirst].offsetBytes);
+    Assert::AreEqual<std::uint64_t>(12, parsed->program.pieces[s.pieceFirst + 1].offsetBytes);
+    const Initializer& u = parsed->program.initializers[Find(*parsed, "u")->initializer];
+    Assert::AreEqual<std::uint32_t>(1, u.pieceCount);
+    Assert::AreEqual<std::uint64_t>(4, parsed->program.types.SizeOf(parsed->program.pieces[u.pieceFirst].type));
+  }
+
+  TEST_METHOD(ABraceListAfterADesignatorStartsItsSubobjectAfresh)
+  {
+    const auto parsed = ParseText("struct P { int x[3]; } p = { .x = {1, 2, 3}, .x = {4} };");
+    Assert::IsFalse(parsed->error.has_value());
+    const Initializer& p = parsed->program.initializers[Find(*parsed, "p")->initializer];
+    Assert::AreEqual<std::uint32_t>(6, p.pieceCount);
+    Assert::IsTrue(parsed->program.pieces[p.pieceFirst + 4].kind == PieceKind::Zero);
+    Assert::AreEqual<std::uint64_t>(12, parsed->program.pieces[p.pieceFirst + 4].byteCount);
+  }
+
+  TEST_METHOD(DesignatorsAreRefusedWhereTheyNameNothing)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[3] = { [3] = 1 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[3] = { [-1] = 1 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[] = { [1000000000000000] = 1 };");
+    ExpectFault(CompileFault::BadMember, 1, "struct S { int a; } s = { .b = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "struct S { int a; } s = { [0] = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int a[2] = { .x = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "struct S { int a; } s = { .a.b = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = { [0] = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int a[2] = { [1] = 1, 2 };");
+    ExpectFault(CompileFault::NotConstant, 2, "int n = 1;\nint a[3] = { [n] = 1 };");
+    ExpectFault(CompileFault::ExpectedToken, 1, "int a[3] = { [1] 2 };");
   }
 
   TEST_METHOD(CompoundLiteralIsNotSupportedYet)

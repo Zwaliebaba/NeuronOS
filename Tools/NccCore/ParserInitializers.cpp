@@ -264,7 +264,9 @@ Result<void> ParserState::InitElided(TypeId _type, std::uint64_t _offset, InitSt
   }
   for (std::uint64_t index = 1; index < count; ++index)
   {
-    if (!IsPunct(Punctuator::Comma) || IsPunct(Punctuator::RightBrace, 1) || Peek(1).kind == TokenKind::End)
+    // A designator always starts again from the closest brace pair, so it ends an elided list.
+    if (!IsPunct(Punctuator::Comma) || IsPunct(Punctuator::RightBrace, 1) || Peek(1).kind == TokenKind::End ||
+        IsPunct(Punctuator::Dot, 1) || IsPunct(Punctuator::LeftBracket, 1))
     {
       break;
     }
@@ -281,7 +283,19 @@ Result<void> ParserState::InitItem(TypeId _type, std::uint64_t _offset, InitStat
 {
   if (IsPunct(Punctuator::Dot) || IsPunct(Punctuator::LeftBracket))
   {
-    return FaultHere(CompileFault::NotSupportedYet); // a designator
+    return FaultHere(CompileFault::BadInitializer); // a designator where no brace-enclosed list begins one
+  }
+  const bool startsAfresh = IsPunct(Punctuator::LeftBrace) || (IsCharacterArray(_type) && Peek().kind == TokenKind::String);
+  if (_state.hasDesignator && startsAfresh && IsAggregate(_type))
+  {
+    // A brace-enclosed list or a string initializes the whole subobject, and a designator may have written part of it
+    // already (C23 6.7.10): what this one does not name is zero again.
+    InitPiece zero;
+    zero.kind = PieceKind::Zero;
+    zero.offsetBytes = _offset;
+    zero.type = _type;
+    zero.byteCount = T().SizeOf(_type);
+    _state.pieces.push_back(zero);
   }
   if (IsPunct(Punctuator::LeftBrace))
   {
@@ -326,7 +340,7 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
       Take();
       return {};
     }
-    if (IsPunct(Punctuator::LeftBrace))
+    if (IsPunct(Punctuator::LeftBrace) || IsPunct(Punctuator::Dot) || IsPunct(Punctuator::LeftBracket))
     {
       return FaultHere(CompileFault::BadInitializer);
     }
@@ -374,23 +388,45 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
     Take();
     return {};
   }
-  const std::uint64_t count = SubobjectCount(_type);
-  std::uint64_t index = 0;
+  // Each item initializes the subobject the innermost level stands at. Without a designator that is the one after the
+  // last, climbing out of a level a designator went down into once it is used up; with one, it is the one it names.
+  std::vector<InitLevel> levels{InitLevel{_type, _offset, 0, false}};
+  std::uint64_t highest = 0;
   while (!IsPunct(Punctuator::RightBrace))
   {
     if (Peek().kind == TokenKind::End)
     {
       return FaultHere(CompileFault::ExpectedToken);
     }
-    if (count != ARRAY_COUNT_UNKNOWN && index >= count)
+    if (IsPunct(Punctuator::Dot) || IsPunct(Punctuator::LeftBracket))
     {
-      return FaultHere(CompileFault::BadInitializer);
+      levels.resize(1);
+      _state.hasDesignator = true;
+      if (const Result<void> designation = ParseDesignation(levels); !designation)
+      {
+        return designation;
+      }
     }
-    if (const Result<void> item = InitItem(SubobjectType(_type, index), _offset + SubobjectOffset(_type, index), _state); !item)
+    else
+    {
+      while (levels.size() > 1 && IsExhausted(levels.back()))
+      {
+        levels.pop_back();
+        Advance(levels.back());
+      }
+      if (IsExhausted(levels.back()))
+      {
+        return FaultHere(CompileFault::BadInitializer);
+      }
+    }
+    highest = std::max(highest, levels.front().index + 1);
+    const InitLevel level = levels.back();
+    const TypeId subobject = SubobjectType(level.type, level.index);
+    if (const Result<void> item = InitItem(subobject, level.offsetBytes + SubobjectOffset(level.type, level.index), _state); !item)
     {
       return item;
     }
-    ++index;
+    Advance(levels.back());
     if (!IsPunct(Punctuator::Comma))
     {
       break;
@@ -401,7 +437,130 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
   {
     return Failure(close.error());
   }
-  _consumed = index;
+  _consumed = highest;
+  return {};
+}
+
+bool ParserState::IsExhausted(const InitLevel& _level) const noexcept
+{
+  const std::uint64_t count = SubobjectCount(_level.type);
+  return _level.isDone || (count != ARRAY_COUNT_UNKNOWN && _level.index >= count);
+}
+
+void ParserState::Advance(InitLevel& _level) const noexcept
+{
+  // A union holds one member at a time, so an initializer for any of them finishes it.
+  if (T().KindOf(_level.type) == TypeKind::Union)
+  {
+    _level.isDone = true;
+    return;
+  }
+  ++_level.index;
+}
+
+bool ParserState::FindMemberIndexPath(TypeId _record, std::string_view _name, std::vector<std::uint64_t>& _path) const
+{
+  // As FindMemberPath, by position: a member of an anonymous member is reached through it.
+  const std::vector<Member>& members = T().RecordOf(_record).members;
+  for (std::uint64_t index = 0; index < members.size(); ++index)
+  {
+    const Member& member = members[index];
+    if (!member.name.empty() && member.name == _name)
+    {
+      _path.push_back(index);
+      return true;
+    }
+    if (member.name.empty() && T().IsRecord(member.type))
+    {
+      _path.push_back(index);
+      if (FindMemberIndexPath(member.type, _name, _path))
+      {
+        return true;
+      }
+      _path.pop_back();
+    }
+  }
+  return false;
+}
+
+Result<void> ParserState::ParseDesignation(std::vector<InitLevel>& _levels)
+{
+  // `[constant]` and `.member`, as many as the types allow, then `=` (C23 6.7.10). The levels start at the list's own
+  // object, and each designator after the first goes one level down into the subobject the one before it named.
+  for (;;)
+  {
+    InitLevel& level = _levels.back();
+    if (IsPunct(Punctuator::LeftBracket))
+    {
+      const Place place = Take().place;
+      const Type& type = T().Get(level.type);
+      if (type.kind != TypeKind::Array)
+      {
+        return Fault(CompileFault::BadInitializer, place);
+      }
+      const Result<ConstantValue> constant = ParseConstantExpression();
+      if (!constant)
+      {
+        return Failure(constant.error());
+      }
+      const bool isNegative = T().IsSigned(constant->type) && static_cast<std::int64_t>(constant->value) < 0;
+      const std::uint64_t ceiling = type.count != ARRAY_COUNT_UNKNOWN ? type.count : OBJECT_SIZE_MAX_BYTES / T().SizeOf(type.target);
+      if (isNegative || constant->value >= ceiling)
+      {
+        return Fault(CompileFault::OutOfRange, constant->place);
+      }
+      if (const Result<Place> close = Expect(Punctuator::RightBracket); !close)
+      {
+        return Failure(close.error());
+      }
+      _levels.back().index = constant->value;
+      _levels.back().isDone = false;
+    }
+    else
+    {
+      const Place place = Take().place; // `.`
+      if (Peek().kind != TokenKind::Identifier)
+      {
+        return FaultHere(CompileFault::ExpectedToken);
+      }
+      const Token name = Take();
+      if (!T().IsRecord(level.type))
+      {
+        return Fault(CompileFault::BadInitializer, place);
+      }
+      std::vector<std::uint64_t> path;
+      if (!FindMemberIndexPath(level.type, name.text, path))
+      {
+        return Fault(CompileFault::BadMember, name.place);
+      }
+      for (std::size_t step = 0; step < path.size(); ++step)
+      {
+        if (step != 0)
+        {
+          const InitLevel outer = _levels.back();
+          _levels.push_back(
+            InitLevel{SubobjectType(outer.type, outer.index), outer.offsetBytes + SubobjectOffset(outer.type, outer.index), 0, false});
+        }
+        _levels.back().index = path[step];
+        _levels.back().isDone = false;
+      }
+    }
+    if (!IsPunct(Punctuator::Dot) && !IsPunct(Punctuator::LeftBracket))
+    {
+      break;
+    }
+    const InitLevel outer = _levels.back();
+    const TypeId inner = SubobjectType(outer.type, outer.index);
+    if (!IsAggregate(inner))
+    {
+      return FaultHere(CompileFault::BadInitializer);
+    }
+    _levels.push_back(InitLevel{inner, outer.offsetBytes + SubobjectOffset(outer.type, outer.index), 0, false});
+  }
+  if (const Result<Place> equal = Expect(Punctuator::Equal); !equal)
+  {
+    return Failure(equal.error());
+  }
   return {};
 }
 

@@ -182,7 +182,8 @@ struct Stmt
 enum class PieceKind : std::uint8_t
 {
   Value, // `value` converted to `type`, written at the offset. A value of struct or union type is copied
-  Bytes  // the first `byteCount` bytes of the string literal `stringIndex`, written at the offset
+  Bytes, // the first `byteCount` bytes of the string literal `stringIndex`, written at the offset
+  Zero   // `byteCount` zero bytes at the offset: a designated initializer that starts a subobject afresh
 };
 
 struct InitPiece

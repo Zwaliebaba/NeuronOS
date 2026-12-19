@@ -1548,7 +1548,17 @@ private:
       const std::uint32_t mark = m_nextSlot;
       const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
       const Location target{STACK_SLOT, home.offset + piece.offsetBytes};
-      if (piece.kind == PieceKind::Bytes)
+      if (piece.kind == PieceKind::Zero)
+      {
+        const std::uint16_t address = AllocateSlot();
+        const std::uint16_t zero = AllocateSlot();
+        const std::uint16_t size = AllocateSlot();
+        Materialize(target, address);
+        EmitK(Opcode::Const32, zero, 0);
+        EmitConstant(size, piece.byteCount, true);
+        EmitF(Opcode::Fill, address, zero, size);
+      }
+      else if (piece.kind == PieceKind::Bytes)
       {
         const std::uint16_t source = AllocateSlot();
         EmitConstant(source, m_layout.stringAddresses[piece.stringIndex], true);
