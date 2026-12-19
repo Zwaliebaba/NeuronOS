@@ -489,7 +489,9 @@ on the bits.
 This is what the compiler writes and what the runtime is given: one file for one component.
 
 - **A component is one file, and its hash is the hash of the file.** Nothing in it is optional and
-  nothing is left to choose, so one component has one spelling.
+  nothing is left to choose, so one component has one spelling. Like every hash, it is taken with
+  the kind in front — here the kind for a component
+  ([Objects.md](Objects.md#what-an-object-is)) — and the kind is not part of the file.
 - **Everything in it is little-endian, and every section starts at a multiple of 8 bytes.** After
   verification the interpreter runs the code from these bytes as they are. There is no decoded
   copy, and so no decoder to get wrong.
@@ -717,7 +719,8 @@ little-endian, and nothing in a description or in a call's values is padded.
   3 and so on in the order the imports stand in this list. Handle number 0 is never a handle.
 - **The description is read by a parser**, unlike the code, so it has a fuzz target (AGENTS.md §3).
 
-**An interface's description** — these bytes are what is hashed to name the interface.
+**An interface's description** — these bytes are what is hashed to name the interface, with the
+kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
 
 | Field | Bytes | What it is |
 |---|---|---|

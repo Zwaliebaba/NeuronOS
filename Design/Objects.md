@@ -3,7 +3,8 @@
 **Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
-[Identity.md](Identity.md) for principals, keys and capabilities.
+[Identity.md](Identity.md) for principals, keys and capabilities. One section is a draft that the
+owner has not yet reviewed, and says so at its head.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -27,6 +28,23 @@ There are no paths and no files. All state is objects, of two kinds:
 a chunk, a change, a component, an interface. It is written here and checked against the
 specification's own test vectors (AGENTS.md R15), and the choice is recorded as an ADR when that
 code lands.
+
+**A hash says what kind of thing it names** *(owner's decision, 2026-12-19)*. What is hashed is
+never the bare bytes of a thing. It is a **kind** — a fixed number of bytes, from one list —
+followed by those bytes. A blob, a chunk, a change, a manifest, a key event, an epoch's record, a
+component and an interface each have a kind of their own, so the hash of one is never the hash of
+another, whatever its bytes are (AGENTS.md R28).
+
+- **A signature is made over such a hash, and over nothing else** *(follows)*. A signature made
+  for one kind of thing can then never be passed off as a signature on another: a chunk whose
+  bytes happen to read as a key event is still hashed as a chunk.
+- **The kind goes in front of the bytes** *(follows)*. BLAKE2b has a field of its own for this
+  purpose, and it is not used: the function written here does not have it
+  ([ADR-003](ADR/ADR-003-blake2b.md)), and bytes in front work the same with any hash that may
+  replace this one.
+- **The kind is not the encoding's version** *(follows)*. The version stays inside the thing and
+  changes with the encoding. The kind says what the thing is and never changes.
+- The list of kinds and their numbers is settled with the encodings ([Deferred](#deferred)).
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -88,7 +106,8 @@ storage on a particular device never changes which app it is.
   writer encrypts under its own subkey, derived from the object's key for that epoch and the
   writer's device identity. Two devices writing the same object concurrently therefore never encrypt
   under the same key and nonce, which is the one mistake that breaks the encryption outright. The
-  exact construction is an ADR.
+  exact construction is an ADR, and what it has to give against one device repeating itself is
+  under [What the algorithms must give](#what-the-algorithms-must-give).
 - **No deduplication across objects.** The same content in two objects is encrypted under two keys
   and stored twice. Deduplicating across keys would reveal which objects share content, and the
   space saved isn't worth designing for.
@@ -103,6 +122,51 @@ chosen because they make reading a capability, and because sharing with other pe
 untrusted storage then needs no redesign. The off-site backup is the first place that pays off: it
 is untrusted storage, and it needed no new encryption ([Off-site backup](#off-site-backup)).
 
+### What the algorithms must give
+
+**This section is a draft for the owner's review.** It comes from a review of the designs
+(2026-12-19) and chooses no algorithm. It says what the ADRs that choose them
+([Deferred](#deferred)) have to meet. Each point follows from something already decided in this
+document, and none can be put right once data has left your devices.
+
+- **Every wrap of an object's key holds against a quantum computer, and so does the recovery
+  key's.** An epoch's record goes to the off-site backup with every wrap in it, and stays there
+  for as long as the backup does, on a machine that is trusted with nothing. Whoever keeps a copy
+  can wait. A wrap made with elliptic curves or RSA alone can be opened by a large enough quantum
+  computer, years later, from what the storage node already holds. A new epoch does not help,
+  because the old record is still there. So each wrap is made with two schemes together — one of
+  today's, and one believed to hold against a quantum computer — and opening it takes breaking
+  both.
+- **An epoch is as weak as its weakest wrap** *(follows)*. One reader whose wrap uses a scheme of
+  today's alone opens every version in that epoch.
+- **The recovery key can be such a pair from the start** *(follows)*. Its private half is software,
+  locked by a secret from a root security key, so no hardware limits the choice.
+- **A device's unwrapping key becomes two** *(follows)*. Key hardware unwraps only with the schemes
+  it was built for, and those are today's. So a device has its hardware key and, beside it, a
+  second key in software that the hardware seals. The first keeps a copied disk useless, and the
+  second holds against a quantum computer. Both are named in the root-signed event that adds the
+  device ([Identity.md](Identity.md#keys-signatures-and-algorithms)).
+- **Encrypting never depends on a number the device has to remember.** A store can be put back to
+  an earlier state: by the platform's own backup, or from a copied disk
+  ([Platform.md](Platform.md#deferred)). A device that counts its nonces would then use one a
+  second time under the same subkey, which breaks the encryption outright. Per-writer subkeys keep
+  two devices apart and do nothing for one device against its own past. So a nonce is worked out
+  from what is being encrypted, under the writer's subkey, or is random and long enough never to
+  repeat. The same chunk encrypted twice by one writer in one epoch then gives the same
+  ciphertext, which shows only that it is the same chunk.
+- **A cache device is wrapped for what it keeps, not for everything.** An epoch's record wraps its
+  key for every home device, for the recovery key, and for each cache device that keeps the
+  object: one of an unfinished task is kept on all of them ([Where data lives](#where-data-lives)).
+  For anything else, a cache device is given its wrap when it fetches the object. A home device
+  hands it over, which is a privileged call ([Identity.md](Identity.md#when-a-suspension-bites)),
+  and the wrap is a record of its own, judged like a change. A stolen phone then opens what it had
+  been given and nothing else, as a node does ([ActiveObjects.md](ActiveObjects.md#nodes)).
+- **Why that matters** *(follows)*: a removed device keeps the key of every epoch it was wrapped
+  for, ciphertext is not secret — a relay carries it and a storage node holds it — and a new epoch
+  begins only at an object's next write. A cache device wrapped for everything could, after its
+  removal, still open every version that existed when it was removed, wherever it found the
+  ciphertext, and not only what it had synced ([Identity.md](Identity.md#held-for-review)).
+
 ### What encryption doesn't hide
 
 Encryption hides content, not everything about it. Whoever stores or carries your
@@ -115,6 +179,12 @@ objects can still see:
 | **Untrusted compute** | Everything it was given to work on, by design |
 
 Content, names and the structure inside objects stay hidden from all three.
+
+**Sizes can name content.** Chunks are cut where the content says, so a file that somebody else
+also has — a published document, a component — is cut the same way everywhere. The run of its
+chunk sizes can then show a storage node that you hold it, with nothing decrypted. Making the cut
+depend on the object's key, and padding sizes, is deferred with the chunking algorithm
+([Deferred](#deferred)).
 
 ## Durability
 
@@ -348,9 +418,14 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **Algorithms.** The chunking algorithm and its parameters, the encryption construction
   with its per-writer subkeys, and the key-wrapping scheme (ADRs, written in-house to AGENTS.md
-  R15).
+  R15). They are bound by [What the algorithms must give](#what-the-algorithms-must-give). For
+  chunking: whether the cut depends on a key of the object, and whether sizes are padded
+  ([What encryption doesn't hide](#what-encryption-doesnt-hide)). For encryption: whether a
+  ciphertext must also commit to its key, so that it can't be made to open as two different
+  contents under two keys. That matters once somebody other than you can write
+  ([Identity.md](Identity.md#deferred)).
 - **Encodings and formats.** The exact format of manifests, changes, heads, chunks and backup
-  manifests.
+  manifests, and the list of kinds a hash begins with ([What an object is](#what-an-object-is)).
 - **The sync protocol** on the wire, and how devices find each other (*Networking* in
   [Vision.md](Vision.md#open-topics)).
 - **History.** How long old versions are kept, when history can be pruned while keeping the

@@ -73,7 +73,8 @@ between NeuronCore and the platform, which is implemented once per platform
   are networks NeuronCore does not work on, which is the accepted limit.
 - **The threat model** is in [Identity.md](Identity.md#trust-and-threats). In scope: lost or stolen
   devices, including several at once and including a node; losing every device; untrusted compute;
-  and untrusted storage for the off-site backup only. Not in scope yet: untrusted storage in
+  untrusted storage for the off-site backup only; and, as drafts, a quantum computer later on, for
+  what is stored and for the identity itself. Not in scope yet: untrusted storage in
   general, the operator of a rented node, and malicious apps or agents. Never in scope: the
   platform itself, whoever administers the machine, and other programs running under your account
   on it ([Platform.md](Platform.md#what-is-trusted)).
@@ -103,7 +104,8 @@ between NeuronCore and the platform, which is implemented once per platform
 - **No real secrets before the assurance exists.** The prototype uses fixture keys and test
   networks until the in-house cryptography has been reviewed by someone other than its author, as
   AGENTS.md R15 requires, and a way to install and update NeuronCore that can be checked exists
-  ([open topics](#open-topics)).
+  ([open topics](#open-topics)). What else that assurance has to include is an open topic of its
+  own.
 - **Not every device has a port yet.** A phone in particular may first take part as a
   narrow client, holding reduced capabilities, before its platform has a full port. The designs
   speak of "your phone" either way; which it is, is an open topic.
@@ -155,6 +157,67 @@ another notation may be added beside it, and is not required.
   topic. Without it, a machine is found by a raw address, including the storage nodes you must
   remember for recovery. So is the clock: the platform sets it from outside, in a way NeuronCore
   does not control, and expiry and freshness rest on it.
+
+  From a review of the designs (2026-12-19). None of it is decided; it is written down so that the
+  topic starts from it:
+
+  - **QUIC is out for two reasons, and the second matters more.** Its handshake is TLS 1.3, which
+    would have to be written here (AGENTS.md R14) or taken from the platform (R24). And it is built
+    around ordered streams, which nothing here needs: a write is an intent that is safe to repeat,
+    and large data is fetched by hash. What is needed is datagrams that are authenticated and
+    encrypted.
+  - **WireGuard and the Noise framework are the closer pattern.** UDP only; peers whose long-lived
+    keys are known before the first datagram, as your devices' are from your key-event log; a
+    handshake whose analysis is published and machine-checked; and a specification small enough to
+    write from (R14, R15). PQ-WireGuard and PQNoise are published variants whose key agreement
+    holds against a quantum computer.
+  - **What the session has to give.** Keys agreed with two schemes together, one of today's and one
+    that holds against a quantum computer, because traffic can be recorded now and opened later.
+    Forward secrecy, so that a device stolen tomorrow does not open what was recorded yesterday.
+    New keys at intervals. A window against datagrams that are sent again. And both ends shown to
+    be the devices your key-event log names.
+  - **A handshake that holds against a quantum computer does not fit in one datagram.** A datagram
+    that gets through everywhere carries about 1,200 bytes. An ML-KEM-768 public key has 1,184
+    bytes and its ciphertext 1,088; an ML-DSA-65 signature has 3,309. So the handshake is split,
+    and its pieces arrive before anyone has been authenticated. Whoever puts pieces together for
+    strangers can be made to hold memory for them, and whoever answers a small datagram with a
+    large one can be used to flood somebody else.
+  - **The round trip the failure model already asks for can pay for that.** If that round trip is
+    a cookie — a short answer that only a machine at the claimed address receives, and that is
+    checked without keeping anything — then pieces are put together only for an address that has
+    shown it is there. The network gate does this, and holds no key
+    ([Platform.md](Platform.md#the-network-gate)).
+  - **Three things are worth taking from QUIC.** Never sending an address that is not yet validated
+    more than three times what has arrived from it. A connection ID in every datagram, so that a
+    session survives a change of address. And its loss recovery and congestion control (RFC 9002),
+    once bulk data crosses the internet.
+  - **The first stage's datagrams should already have the final header**: a connection ID, a packet
+    number and a key phase, with the null cipher that stage uses
+    ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), and its round trip
+    should already be the cookie. Otherwise the first session is thrown away when the real one is
+    written.
+  - **None of this touches NAT, relays or finding a device.** ICE remains the pattern for those.
+- **Assurance for the cryptography** — what has to be true before a real secret is handled
+  ([scope](#scope-of-the-first-design)). AGENTS.md R15 asks for known answers and for a review by
+  someone other than the author. From the same review, still to be settled:
+  - **A second implementation to test against.** R14 binds what ships, and a test suite may use the
+    platform (R13). So each primitive can be run against the platform's own cryptographic library
+    on the same inputs, random ones included, without NeuronCore ever shipping or calling that
+    library.
+  - **Timing, measured on the build that ships.** Nothing in MSVC shows that code runs in constant
+    time, and an optimizer can turn source without a branch into code with one. Whether a secret
+    decides how long an operation takes has to be measured, on the optimized build.
+  - **CI builds Debug only** (AGENTS.md §6). Constant time, and a wipe that the optimizer does not
+    remove, are properties of the optimized build, which CI never makes. Building and testing
+    Release for `Crypto` and `CryptoTests` alone would cost little. It narrows the owner's decision
+    of 2026-12-19 and is the owner's to take.
+  - **How much is written here.** A signature scheme, a key agreement, an encryption construction
+    and a session come next, and after them the schemes that hold against a quantum computer.
+    ML-KEM and ML-DSA are where practiced implementers have shipped faults in timing: KyberSlash
+    was a division whose time depended on a secret. R14 is the owner's rule and stands. Whether it
+    holds for every primitive is a question to answer before real secrets, not after.
+  - **Published test vectors are content**, and need the owner's approval with their licence
+    (R14).
 - **Installing and updating** — how NeuronCore gets onto a machine and stays current: a
   signed release and signed app manifests, version and revocation metadata with a floor below which
   nothing may roll back, an update that leaves a working installation if interrupted, and a way to
