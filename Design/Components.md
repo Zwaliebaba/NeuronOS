@@ -234,8 +234,8 @@ against the size of a component or against work for the compiler, their size win
   of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
 - **Four instructions find a further value in the slot after one they name**: `callp`, `calli` and
-  `retryi` their arguments, and `compare` its second address. That is how an instruction that needs four
-  things fits in three fields without a second word.
+  `retryi` their arguments, and `compare` its second address. That is how an instruction that needs
+  four things fits in three fields without a second word.
 - **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
   by zero or an access outside the memory, so nobody has to read a number to know which of the two
   happened.
