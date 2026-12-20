@@ -3,6 +3,7 @@
 #include "Tests/NccCoreTests/ParseText.h"
 
 #include <algorithm>
+#include <format>
 #include <string>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -32,10 +33,10 @@ std::uint64_t ValueOf(std::string_view _text, std::string_view _name)
   return decl == nullptr ? 0xDEAD : static_cast<std::uint64_t>(decl->value);
 }
 
-/// The value of an integer constant expression, written `constexpr long v = EXPR;`.
-std::string Constant(std::string_view _expr)
+/// The value of an integer constant expression, written `constexpr long v = EXPR;` after `_before`.
+std::string Constant(std::string_view _expr, std::string_view _before = {})
 {
-  const auto parsed = ParseText("constexpr long v = " + std::string(_expr) + ";");
+  const auto parsed = ParseText(std::string(_before) + "constexpr long v = " + std::string(_expr) + ";");
   if (parsed->error)
   {
     return "fault " + std::to_string(static_cast<std::uint32_t>(parsed->error->fault));
@@ -49,6 +50,20 @@ std::string Constant(std::string_view _expr)
     return "not constant";
   }
   return std::to_string(static_cast<std::int64_t>(value));
+}
+
+/// The bits of a constexpr object's folded value, written `constexpr TYPE v = EXPR;`, in hexadecimal.
+std::string Folded(std::string_view _type, std::string_view _expr)
+{
+  const auto parsed = ParseText("constexpr " + std::string(_type) + " v = " + std::string(_expr) + ";");
+  if (parsed->error)
+  {
+    return "fault " + std::to_string(static_cast<std::uint32_t>(parsed->error->fault));
+  }
+  const Decl* decl = Find(*parsed, "v");
+  const Initializer& initializer = parsed->program.initializers[decl->initializer];
+  const InitPiece& piece = parsed->program.pieces[initializer.pieceFirst];
+  return std::format("{:#x}", parsed->program.expressions[piece.value].value);
 }
 
 } // namespace
@@ -104,9 +119,67 @@ public:
     ExpectFault(CompileFault::BadNumber, 1, "int x = 09;");
   }
 
-  TEST_METHOD(FloatConstantIsNotSupportedYet)
+  TEST_METHOD(FloatingConstantIsDouble)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = 1.5;");
+    ExpectText("Floating:0x3ff8000000000000", ShapeOf("", "1.5"));
+    ExpectText("double", TypeOfFirst("", "1.5"));
+    ExpectText("Floating:0x408f400000000000", ShapeOf("", "1e3"));
+    ExpectText("Floating:0x3fe0000000000000", ShapeOf("", ".5"));
+    ExpectText("Floating:0x3ff0000000000000", ShapeOf("", "1."));
+    ExpectText("Floating:0x408f480000000000", ShapeOf("", "1'001.0"));
+  }
+
+  TEST_METHOD(FloatingSuffixes)
+  {
+    ExpectText("Floating:0x3fc00000", ShapeOf("", "1.5f"));
+    ExpectText("float", TypeOfFirst("", "1.5F"));
+    ExpectText("long double", TypeOfFirst("", "1.5l"));
+    ExpectText("Floating:0x3ff8000000000000", ShapeOf("", "1.5L"));
+  }
+
+  TEST_METHOD(HexadecimalFloatingConstants)
+  {
+    ExpectText("Floating:0x3fd0000000000000", ShapeOf("", "0x1p-2"));
+    ExpectText("Floating:0x3ff8000000000000", ShapeOf("", "0x1.8P0"));
+    ExpectText("Floating:0x7fefffffffffffff", ShapeOf("", "0x1.fffffffffffffp1023"));
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 0x1.8;");
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 0x1p;");
+  }
+
+  TEST_METHOD(FloatingConstantsRoundOnceToNearest)
+  {
+    // The decimal digits are rounded once, to the nearest value of the type, ties to even.
+    ExpectText("Floating:0x3dcccccd", ShapeOf("", "0.1f"));
+    ExpectText("Floating:0x3fb999999999999a", ShapeOf("", "0.1"));
+    ExpectText("Floating:0x3ff0000000000000", ShapeOf("", "1.00000000000000011102230246251565404236316680908203125"));
+    ExpectText("Floating:0x3ff0000000000002", ShapeOf("", "1.00000000000000033306690738754696212708950042724609375"));
+  }
+
+  TEST_METHOD(SubnormalFloatingConstants)
+  {
+    ExpectText("Floating:0x1", ShapeOf("", "4.9406564584124654e-324"));
+    ExpectText("Floating:0xfffffffffffff", ShapeOf("", "2.2250738585072009e-308"));
+    ExpectText("Floating:0x1", ShapeOf("", "1e-45f"));
+    ExpectText("Floating:0x0", ShapeOf("", "0e-999"));
+  }
+
+  TEST_METHOD(FloatingConstantsOutOfRangeAreRefused)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "double x = 1e309;");
+    ExpectFault(CompileFault::OutOfRange, 1, "float x = 1e39f;");
+    ExpectFault(CompileFault::OutOfRange, 1, "double x = 1e-400;");
+    ExpectFault(CompileFault::OutOfRange, 1, "float x = 1e-50f;");
+  }
+
+  TEST_METHOD(BadFloatingConstants)
+  {
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 1.5q;");
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 1.5ff;");
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 1e;");
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 1e+;");
+    ExpectFault(CompileFault::BadNumber, 1, "double x = 1.5u;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "double x = 1.5df;");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "double x = 1.5dd;");
   }
 
   TEST_METHOD(CharacterConstantIsInt)
@@ -204,6 +277,49 @@ public:
   TEST_METHOD(UsualArithmeticConversionsWidenTheNarrowerOperand)
   {
     ExpectText("Binary.Add(Convert<long>(Load(Object:x)),Load(Object:i))", ShapeOf("int x; long i;", "x + i"));
+  }
+
+  TEST_METHOD(UsualArithmeticConversionsWithFloatingOperands)
+  {
+    ExpectText("Binary.Add(Convert<double>(Load(Object:i)),Load(Object:d))", ShapeOf("int i; double d;", "i + d"));
+    ExpectText("float", TypeOfFirst("float f; long long i;", "f * i"));
+    ExpectText("double", TypeOfFirst("float f;", "f + 1.0"));
+    ExpectText("float", TypeOfFirst("float f;", "f / 2"));
+    ExpectText("long double", TypeOfFirst("long double l; float f;", "l - f"));
+    ExpectText("double", TypeOfFirst("unsigned long u;", "u / 2.0"));
+    ExpectText("int", TypeOfFirst("double d;", "d < 1"));
+    ExpectText("int", TypeOfFirst("double d;", "!d"));
+    ExpectText("double", TypeOfFirst("double d;", "d ? 1 : 2.0"));
+    ExpectText("float", TypeOfFirst("float f;", "-f"));
+    ExpectText("float", TypeOfFirst("float f;", "f++"));
+    ExpectText("float", TypeOfFirst("float f;", "f += 1"));
+  }
+
+  TEST_METHOD(IntegerOnlyOperatorsRefuseFloatingOperands)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { return d % 2; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { return d & 1; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { return d << 1; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(int i) { return i >> 1.0; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { return ~d; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { d %= 2; return d; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(double d) { d |= 2; return d; }");
+  }
+
+  TEST_METHOD(PointersAndFloatingValuesDoNotMix)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int* f_(int* p) { return p + 1.0; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int* f_(double d) { return (int*)d; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(int* p) { return (double)p; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "double f_(void) { return (double)nullptr; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(double d) { int* p = d; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(int* p, double d) { return p == d; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int a[4]; int f_(void) { return a[1.0]; }");
+  }
+
+  TEST_METHOD(AFloatArgumentToTheFurtherArgumentsBecomesADouble)
+  {
+    ExpectText("Call(FunctionAddress:g;Convert<double>(Load(Object:f)))", ShapeOf("void g(...); float f;", "g(f)"));
   }
 
   TEST_METHOD(SmallOperandsArePromotedToInt)
@@ -673,6 +789,67 @@ public:
     ExpectText("-1", Constant("(long)18446744073709551615ul"));
   }
 
+  TEST_METHOD(AFloatingConstantConvertedToAnIntegerIsAnIntegerConstant)
+  {
+    ExpectText("1", Constant("(long)1.9"));
+    ExpectText("-1", Constant("-(long)1.9"));
+    ExpectText("3", Constant("(long)d", "constexpr double d = 3.5;"));
+    ExpectFault(CompileFault::NotConstant, 1, "constexpr long v = (long)(1.5 + 1.0);");
+    ExpectFault(CompileFault::NotConstant, 1, "constexpr long v = (long)-1.9;"); // `-1.9` is not a floating constant
+    ExpectFault(CompileFault::NotConstant, 1, "double d = 3.5; static_assert((int)d);");
+    ExpectText("2", Constant("(int)2.5f + 0"));
+    ExpectParses("int a[(int)2.5];");
+    ExpectParses("enum E { A = (int)3.0 };");
+    ExpectFault(CompileFault::NotConstant, 1, "static_assert((int)(1.0 + 1.0));");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int x) { switch (x) { case 1.0: break; } }");
+  }
+
+  TEST_METHOD(FloatingToIntegerSaturatesAsPCodeDoes)
+  {
+    // What P-code's conversion gives (Design/Components.md, "P-code"), so that folding and running agree. C leaves
+    // these undefined, and a compiler test can't ask them.
+    ExpectText("2147483647", Constant("(int)1e10"));
+    ExpectText("-2147483648", Constant("(int)d", "constexpr double d = -1e10;"));
+    ExpectText("9223372036854775807", Constant("(long)1e30"));
+    ExpectText("-1", Constant("(long)(unsigned long)1e30"));
+    ExpectText("0", Constant("(long)(unsigned long)d", "constexpr double d = -1.0;"));
+    ExpectText("0", Constant("(long)d", "constexpr double d = 0.0 / 0.0;"));
+    ExpectText("127", Constant("(signed char)127.9"));
+    ExpectText("-1", Constant("(signed char)255.0"));
+  }
+
+  TEST_METHOD(ConstexprFloatingObjectsAreFolded)
+  {
+    ExpectText("0x3fd3333333333334", Folded("double", "0.1 + 0.2"));
+    ExpectText("0x3e99999a", Folded("float", "0.1f + 0.2f"));
+    ExpectText("0x4008000000000000", Folded("double", "3"));
+    ExpectText("0x8000000000000000", Folded("double", "-0.0"));
+    ExpectText("0x7ff0000000000000", Folded("double", "1.0 / 0.0"));
+    ExpectText("0x7ff8000000000000", Folded("double", "0.0 / 0.0"));
+    ExpectText("0xfff8000000000000", Folded("double", "-(0.0 / 0.0)"));
+    ExpectText("0x3ff0000000000000", Folded("double", "1 < 2.0"));
+    ExpectText("0x43e0000000000001", Folded("double", "(double)0x8000000000000401ULL"));
+    ExpectText("0x5f800000", Folded("float", "(float)0xFFFFFFFFFFFFFFFFULL"));
+  }
+
+  TEST_METHOD(ConstexprConversionsMustBeExact)
+  {
+    // C23 6.7.1: converted without a cast, a constexpr's value must be what it was.
+    const std::string outOfRange = "fault " + std::to_string(static_cast<std::uint32_t>(CompileFault::OutOfRange));
+    ExpectText("0x1", Folded("long", "1.0"));
+    ExpectText("0x3fe0000000000000", Folded("double", "0.5f"));
+    ExpectText("0x4b800000", Folded("float", "16777216"));
+    ExpectText("0x1", Folded("bool", "1.0"));
+    ExpectText(outOfRange, Folded("long", "1.5"));
+    ExpectText(outOfRange, Folded("float", "0.1"));
+    ExpectText(outOfRange, Folded("float", "16777217"));
+    ExpectText(outOfRange, Folded("unsigned", "-1.0"));
+    ExpectText(outOfRange, Folded("int", "2147483648.0"));
+    ExpectText(outOfRange, Folded("bool", "0.5"));
+    ExpectText("0x7fffffff", Folded("int", "(int)1e10"));
+    ExpectText(outOfRange, Folded("double", "0x8000000000000401ULL"));
+  }
+
   TEST_METHOD(CharacterConstantsInConstants)
   {
     ExpectText("98", Constant("'a' + 1"));
@@ -968,11 +1145,23 @@ public:
     ExpectFault(CompileFault::Redeclared, 2, "struct U { int a; };\nunion U *p;");
   }
 
-  TEST_METHOD(FloatingTypesAreNotSupportedYet)
+  TEST_METHOD(FloatingTypes)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "float x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "double x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "long double x;");
+    ExpectText("float", TypeOfDecl("float x;", "x"));
+    ExpectText("double", TypeOfDecl("double x;", "x"));
+    ExpectText("long double", TypeOfDecl("long double x;", "x"));
+    ExpectText("long double", TypeOfDecl("double long x;", "x"));
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "long float x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "long long double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "short double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "unsigned double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "float double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "double double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int float x;");
+  }
+
+  TEST_METHOD(OtherTypesAreNotSupportedYet)
+  {
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Complex x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_BitInt(8) x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Atomic int x;");
@@ -1046,6 +1235,9 @@ public:
     ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(int list) { return __nc_va_arg(list, int); }");
     ExpectFault(CompileFault::NotAnLvalue, 1, "int f_(void* list) { return __nc_va_arg((char*)list, int); }");
     ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(void* list) { __nc_va_arg(list, void); return 0; }");
+    // A float argument arrives as a double, so a float is never what is taken.
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "float f_(void* list) { return __nc_va_arg(list, float); }");
+    ExpectParses("double f_(void* list) { return __nc_va_arg(list, double); }");
   }
 
   TEST_METHOD(DesignatorsNameTheSubobjectAndTheNextFollowsIt)

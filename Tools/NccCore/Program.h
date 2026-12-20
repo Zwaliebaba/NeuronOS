@@ -48,6 +48,9 @@ enum class ExprKind : std::uint8_t
   // A constant. `value` holds it: an integer, a character constant, an enum constant, `true`, `false`, `nullptr`,
   // `sizeof`, `alignof`. A signed type's value is sign-extended to 64 bits, an unsigned type's zero-extended.
   Integer,
+  // A floating constant: `value` holds its bits, binary64 for double and long double and binary32 in the low half for
+  // float, exactly as a slot holds it.
+  Floating,
 
   // Lvalues.
   Object,          // `decl` names an object: a local, a parameter, or one with static storage
@@ -63,8 +66,8 @@ enum class ExprKind : std::uint8_t
   ArrayToPointer,    // the address of the first element of `first`, an lvalue of array type
   FunctionAddress,   // the function `decl`, as a pointer to it
   AddressOf,         // `&first`, the address of an lvalue; of pointer type
-  Convert,           // `first` converted to this node's type, written or not: integer to integer, to or from a pointer,
-                     // pointer to pointer, anything scalar to bool, anything to void
+  Convert,           // `first` converted to this node's type, written or not: between arithmetic types, to or from a
+                     // pointer, pointer to pointer, anything scalar to bool, anything to void
   Negate,            // `-first`, of the promoted type
   BitNot,            // `~first`, of the promoted type
   LogicalNot,        // `!first`: int, 1 if `first` is 0, else 0. `first` is a scalar
@@ -79,7 +82,7 @@ enum class ExprKind : std::uint8_t
   Assign,            // `first = second`: `first` a modifiable lvalue, `second` converted to its type without qualifiers.
                      // The value of the node is what was stored
   CompoundAssign,    // `first op= second`, `first` evaluated once. See Operator and `operationType`
-  PreIncrement,      // `++first`; and the three below, on a modifiable lvalue of an integer, bool or pointer type.
+  PreIncrement,      // `++first`; and the three below, on a modifiable lvalue of a real, bool or pointer type.
   PreDecrement,      // A pointer moves by one element.
   PostIncrement,     // The value is what `first` held before.
   PostDecrement,     //
@@ -94,7 +97,8 @@ enum class ExprKind : std::uint8_t
 /// The operator of a Binary or a CompoundAssign.
 ///
 /// For Add to BitXor, both operands have the node's type, which is what the usual arithmetic conversions gave; a shift's
-/// operands are each promoted, and then the right one is converted to the left one's type.
+/// operands are each promoted, and then the right one is converted to the left one's type. Only Add to Divide take a
+/// floating type.
 ///
 /// For Equal to GreaterEqual the node is int, 1 or 0, and both operands have one type: the arithmetic type the usual
 /// conversions gave, or one pointer type (a null pointer constant is converted to the other's type, and `void*` and

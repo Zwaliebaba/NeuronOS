@@ -568,6 +568,10 @@ stage. A later stage adds language and adds no phase.
 - **Stage 2a's `printf` fails on what it cannot print**: a floating conversion returns a negative
   number until stage 2b. `va_list` points into the block of further arguments, and the library has
   one locale and no `errno` yet ([ADR-019](ADR/ADR-019-stage-2a-library.md)).
+- **Stage 2b's constants are refused rather than rounded to the end of the range**: a floating constant that
+  overflows, or that is nonzero and underflows to zero, is an error. A floating value may be in an integer constant
+  expression only as what a cast converts. `float` and `double` are worked out at compile time by P-code's rules, and
+  the reference compiler does not fuse a multiply and an add ([ADR-020](ADR/ADR-020-stage-2b-floating-point.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and

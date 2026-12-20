@@ -893,8 +893,8 @@ private:
     return {};
   }
 
-  /// The value a static object's initializer gives: an integer constant, or an address constant now that every
-  /// address and function number is known.
+  /// The value a static object's initializer gives: an arithmetic constant, as its bits, or an address constant now
+  /// that every address and function number is known.
   std::expected<std::uint64_t, CompileError> ConstantOf(ExprId _expr, std::uint32_t _depth) const noexcept
   {
     const Expr& expression = m_program.expressions[_expr];
@@ -903,7 +903,7 @@ private:
       return Fail(CompileFault::NestedTooDeeply, expression.place);
     }
     std::uint64_t value = 0;
-    switch (EvaluateInteger(m_program, _expr, value))
+    switch (EvaluateArithmetic(m_program, _expr, value))
     {
     case ConstantStatus::Constant:
       return value;

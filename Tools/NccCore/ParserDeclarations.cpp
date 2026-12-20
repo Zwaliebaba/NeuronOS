@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr std::array BUILT_IN_NAMES = std::to_array<std::string_view>(
-  {"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end", "__nc_va_start"});
+  {"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end", "__nc_va_start", "sqrt", "sqrtf"});
 
 /// Whether `_value` is one of the values the integer type `_type` holds.
 bool FitsType(const TypeTable& _types, std::int64_t _value, TypeId _type) noexcept
@@ -254,13 +254,13 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     Take();
     return true;
   }
-  if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
-      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
+  if (text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" || text == "_Decimal128" ||
+      text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
   const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
-                          text == "unsigned" || text == "bool" || text == "_Bool";
+                          text == "unsigned" || text == "bool" || text == "_Bool" || text == "float" || text == "double";
   if (isBaseWord)
   {
     if (_words.hasOther)
@@ -279,6 +279,8 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
        : text == "long"     ? _words.longCount
        : text == "signed"   ? _words.signedCount
        : text == "unsigned" ? _words.unsignedCount
+       : text == "float"    ? _words.floatCount
+       : text == "double"   ? _words.doubleCount
                             : _words.boolCount);
     Take();
     return true;
@@ -305,15 +307,27 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
   {
     if (_words.signedCount > 1 || _words.unsignedCount > 1 || (_words.signedCount > 0 && _words.unsignedCount > 0) ||
         _words.voidCount > 1 || _words.charCount > 1 || _words.shortCount > 1 || _words.intCount > 1 || _words.boolCount > 1 ||
-        _words.longCount > 2)
+        _words.longCount > 2 || _words.floatCount > 1 || _words.doubleCount > 1)
     {
       return invalid;
     }
+    const int floating = _words.floatCount + _words.doubleCount;
     const bool isSigned = _words.signedCount > 0;
     const bool isUnsigned = _words.unsignedCount > 0;
     const int sign = _words.signedCount + _words.unsignedCount;
     TypeKind kind = TypeKind::Int;
-    if (_words.voidCount > 0)
+    if (floating > 0)
+    {
+      // `float`, `double` and `long double`, which is double here (Design/Compiler.md, "What C means here").
+      const bool isLongDouble = _words.doubleCount > 0 && _words.longCount == 1;
+      if (floating > 1 || _words.voidCount + _words.charCount + _words.shortCount + _words.intCount + sign + _words.boolCount > 0 ||
+          (_words.longCount > 0 && !isLongDouble))
+      {
+        return invalid;
+      }
+      kind = _words.floatCount > 0 ? TypeKind::Float : (isLongDouble ? TypeKind::LongDouble : TypeKind::Double);
+    }
+    else if (_words.voidCount > 0)
     {
       if (_words.charCount + _words.shortCount + _words.intCount + _words.longCount + sign + _words.boolCount > 0)
       {
@@ -1771,7 +1785,7 @@ Result<DeclId> ParserState::DeclareObject(const Specifiers& _specifiers, const D
   if (_specifiers.isConstexpr)
   {
     const TypeKind kind = T().KindOf(type);
-    if (!T().IsInteger(type) && kind != TypeKind::Pointer)
+    if (!T().IsArithmetic(type) && kind != TypeKind::Pointer)
     {
       return Fault(CompileFault::NotSupportedYet, _specifiers.constexprPlace);
     }

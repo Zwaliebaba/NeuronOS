@@ -22,14 +22,20 @@ namespace Neuron::NccCore
 enum class ConstantStatus : std::uint8_t
 {
   Constant,
-  NotConstant,  // the expression is not an integer constant expression
-  DividesByZero // a division or a remainder by zero
+  NotConstant,  // the expression is not a constant expression of the kind asked for
+  DividesByZero // an integer division or remainder by zero
 };
 
 /// Works out an integer constant expression by P-code's rules (Design/Compiler.md, "What C means here"): arithmetic
 /// wraps, a shift's count is taken modulo the width, the most negative number divided by -1 wraps, and a narrowing
-/// keeps the low bits. The value is as an Integer node holds it: sign-extended to 64 bits for a signed type,
-/// zero-extended for an unsigned one.
+/// keeps the low bits. A floating constant may be in one only as what a conversion to an integer type converts (C23
+/// 6.6). The value is as an Integer node holds it: sign-extended to 64 bits for a signed type, zero-extended for an
+/// unsigned one.
 [[nodiscard]] ConstantStatus EvaluateInteger(const Program& _program, ExprId _expr, std::uint64_t& _outValue) noexcept;
+
+/// Works out an arithmetic constant expression, of an integer or a floating type, by the same rules: floating
+/// arithmetic rounds to nearest with ties to even, as P-code's does, and a result that is not a number has its one bit
+/// pattern. The value is as a slot holds it: an integer as EvaluateInteger gives it, a floating number its bits.
+[[nodiscard]] ConstantStatus EvaluateArithmetic(const Program& _program, ExprId _expr, std::uint64_t& _outValue) noexcept;
 
 } // namespace Neuron::NccCore
