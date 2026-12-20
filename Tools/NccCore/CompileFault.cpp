@@ -131,6 +131,8 @@ std::string_view Describe(CompileFault _fault) noexcept
     return "some of an interface's operations defined here and not all";
   case CompileFault::NotImported:
     return "an interface this component does not import";
+  case CompileFault::CallOutOfOrder:
+    return "a call that its handle's protocol never allows where it stands";
   case CompileFault::BadBuiltIn:
     return "a built-in function ncc does not know, or a call of one it can't make";
   case CompileFault::NotSupportedYet:
