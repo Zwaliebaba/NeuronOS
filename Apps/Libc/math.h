@@ -1,8 +1,9 @@
-// math.h — the library's, stage 2b (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one
-// correctly rounded operation. sqrt is an instruction, and the rest of the mathematics (exp, log, pow, the
-// trigonometric functions, fma, hypot, cbrt) comes with stage 3. The rounding mode is always to nearest, there are no
-// exception flags, and errno is not set, which this library does not have: where C says it is, the value C returns is
-// all there is.
+// math.h — the library's (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one correctly
+// rounded operation, and in float the exponentials, logarithms, powers, hyperbolic functions, cbrt and hypot, each
+// correctly rounded (MathExponential.c). sqrt is an instruction, and the rest of the mathematics (the trigonometric
+// functions, fma, and the double forms) comes with the rest of stage 3. The rounding mode is always to nearest and there
+// are no exception flags. The routines that are exact or one operation set no errno, and `math_errhandling` stays 0 until
+// every routine conforms.
 #pragma once
 
 #include <stddef.h>
@@ -156,3 +157,34 @@ long double fmaxl(long double _left, long double _right);
 double fdim(double _left, double _right);
 float fdimf(float _left, float _right);
 long double fdiml(long double _left, long double _right);
+
+/// The exponentials, in float, correctly rounded. errno is ERANGE for an overflow and for a zero or subnormal result that is
+/// not exact.
+float expf(float _value);
+float exp2f(float _value);
+float expm1f(float _value);
+
+/// The logarithms. errno is EDOM for an argument below zero (below -1 for log1p), and ERANGE where the result is an
+/// infinity from a finite argument: log(0) and log1p(-1).
+float logf(float _value);
+float log2f(float _value);
+float log10f(float _value);
+float log1pf(float _value);
+
+/// The hyperbolic functions and their inverses. errno is EDOM for acosh below 1 and for atanh beyond 1 and -1, and ERANGE
+/// for an overflow, for atanh at 1 and -1, and for a zero or subnormal result that is not exact.
+float sinhf(float _value);
+float coshf(float _value);
+float tanhf(float _value);
+float asinhf(float _value);
+float acoshf(float _value);
+float atanhf(float _value);
+
+/// The cube root, and the hypotenuse, which is infinity when either argument is, even if the other is not a number.
+float cbrtf(float _value);
+float hypotf(float _left, float _right);
+
+/// The power, with the special cases of C23 F.10.4.5. errno is EDOM for a negative base and an exponent that is not an
+/// integer, and ERANGE for an overflow, for a zero or subnormal result that is not exact, and for a pole: a zero to a negative
+/// power.
+float powf(float _base, float _exponent);
