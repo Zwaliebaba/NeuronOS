@@ -9,7 +9,8 @@
   </Configurations>
   <!-- Asan and Fuzz are x64 only (ADR-013, ADR-016, ADR-022). A project that has one is mapped to Debug and not built in
        it on ARM64, and a project that has neither is mapped to Debug and not built in it at all. A fuzz target has
-       Fuzz|x64 alone, and is built in nothing else. -->
+       Fuzz|x64 alone, and is built in nothing else. An app has Debug and Release on x64 alone: on ARM64 it is mapped to
+       x64 and not built, because the ARM64 ncc can't run where the solution is built (ADR-027). -->
   <Project Path="CoreLibrary/CoreLibrary.vcxproj" Id="2a897a72-114b-4d8c-a457-1fe73485cd71">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
@@ -40,6 +41,17 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Folder Name="/Apps/">
+    <Project Path="Apps/Hello/Hello.vcxproj" Id="1868f668-fdca-4132-81fa-54c03842b3e8">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+  </Folder>
   <Folder Name="/Tools/">
     <Project Path="Tools/ComponentWriter/ComponentWriter.vcxproj" Id="39dcd668-a884-48bd-b6a1-b45ea1f77a8e">
       <BuildType Solution="Asan|ARM64" Project="Debug" />

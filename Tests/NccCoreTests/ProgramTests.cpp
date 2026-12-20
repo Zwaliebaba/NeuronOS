@@ -93,6 +93,18 @@ public:
     Assert::IsTrue(failures.empty());
   }
 
+  TEST_METHOD(HelloRunsAsItsFileSays)
+  {
+    // The first app, which the solution builds into a component with ncc (ADR-027): the same file, with the library,
+    // held to what its leading comment says it prints.
+    const CompilerTest test = ReadCompilerTest(RepositoryRoot() / "Apps" / "Hello" / "Hello.c");
+    Logger::WriteMessage(test.problem.c_str());
+    Assert::IsTrue(test.problem.empty());
+    const ProgramRun run = RunProgramFiles({{test.name, test.text}}, test.arguments);
+    AssertReturned(run, test.output, test.status);
+    Assert::AreEqual(std::string(), run.errorOutput);
+  }
+
   TEST_METHOD(EndReportsAConstantStatusModulo256)
   {
     // exit's status reaches `end` as a parameter; only a direct call of the built-in writes a constant.
