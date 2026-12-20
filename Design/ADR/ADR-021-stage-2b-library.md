@@ -1,7 +1,6 @@
 # ADR-021 — Stage 2b's library: printing and reading floating numbers, and exact mathematics
 
-**Status:** proposed, 2026-12-19. The owner chose exact printing and the library's extent before it was written. The
-rest is for the owner to confirm.
+**Status:** accepted by the owner, 2026-12-20, as written.
 
 ## Context
 
