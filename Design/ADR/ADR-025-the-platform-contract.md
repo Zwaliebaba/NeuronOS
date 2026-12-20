@@ -13,6 +13,11 @@ randomness, memory, the console and the request to stop, chosen because every pr
 and none needs another process. With them came how a process gets its port, the event that
 closes the console's gap, and the suite that tests the port.
 
+Channels landed on 2026-12-20, with the owner's answers to a sixth round: channels first, in a
+change of their own, and processes with confinement after them; where the port finds a program;
+who lets a confined process load its own executable; and how a test proves confinement. The last
+three are written below now, and land with the processes row.
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
@@ -130,6 +135,20 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   from the start, as the gate is, so that the launcher hands it its channels in the shape that will
   stay. Each executable's project name is settled when it is added. The runtime service's project
   cannot be called `Runtime`, because the library already is.
+- **A program is found beside the port's own binary** *(owner's decision, 2026-12-20)*. A
+  program named `Gate` is `Gate.exe`, in the folder of the binary the port is linked into: the
+  launcher's executable, or in a test the suite's DLL. The installation is data only, such as the
+  store directory, and nothing is copied into it to install. In a developer's build every
+  program is already in `x64\Debug\`. A name that is not 1 to `PROGRAM_NAME_BYTES_MAX` ASCII
+  letters and digits is `Invalid`, so a name never reaches a path above the port.
+- **The port lets each program load its own executable** *(owner's decision, 2026-12-20)*. An
+  LPAC process cannot load an image unless its file grants the process's AppContainer SID, or
+  every restricted app on the machine, read and execute, and a folder of build output grants
+  neither. When it starts a program, the port adds one entry to that executable's ACL, if it is
+  not there yet: read and execute, for that program's SID and no other. Granting every restricted
+  app was considered and refused: every LPAC on the machine, such as a browser's renderers, could
+  then read and run NeuronCore's programs. The ACL entries are a visible side effect on a
+  developer's build output, and they are harmless there.
 
 ### The other rows on Windows
 
@@ -150,14 +169,28 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **Memory.** `VirtualAlloc` reserves and commits the region as read-write and never executable,
   and the platform gives it zeroed. The port rounds the size up to whole pages for the platform,
   and `RegionBytes` shows exactly the size asked for.
-- **IPC.** A channel is one duplex named pipe in message mode, overlapped. It is made with
-  `FILE_FLAG_FIRST_PIPE_INSTANCE` and one instance under a random name, with a DACL for the
-  installation's account. The launcher connects it to itself at once, so nothing else can. After
-  that the name is never used again, and both ends are handles. **Backpressure is at the sender.**
-  The sending port holds what the pipe has not yet accepted, up to the ceilings, and beyond them
-  `Send` answers `Full` and a `ChannelWritable` follows. The pipe's own buffer is the platform's
-  and adds to that. The receiving port reads one message at a time, as its process waits, so a
-  slow reader slows its sender down.
+- **IPC.** A channel is one duplex named pipe in message mode, overlapped, that refuses remote
+  clients. It is made with `FILE_FLAG_FIRST_PIPE_INSTANCE` and one instance under a name of 16
+  random bytes, with a DACL that grants read and write to the account the process runs as and
+  nothing to anyone else. The process that made it opens it at once, with `SECURITY_IDENTIFICATION`,
+  which takes the one instance, so nothing else can. After that the name is never used again, and
+  both ends are handles. **Backpressure is at the sender.** The sending port holds what the pipe
+  has not yet accepted, up to the ceilings, and beyond them `Send` answers `Full`. A
+  `ChannelWritable` follows once there is room for a message of the largest size. The pipe's own
+  buffer, 64 KiB each way, is the platform's and adds to that. A message counts as in flight
+  until the port has seen its write finish, which it does only while its process waits.
+  **The receiving port reads one message at a time, as its process waits**, so a slow reader
+  slows its sender down. Each end keeps one read posted, into 64 KiB at first. A longer message
+  grows the buffer to its whole length, and back once it has been delivered, so an end holds the
+  ceiling only while a message that large is arriving. A message longer than the ceiling comes
+  only from something that is not a port keeping the contract, and the end that receives it
+  reports `ChannelClosed` (AGENTS.md R16). A message's bytes stay as they were until the next
+  `Wait`, because the end's next read is posted only then. **What `Send` accepted is still sent
+  after `CloseChannel`.** A closed end stays inside the port until its last write has finished
+  and the platform has let go of its operations, and only then is its pipe closed. The other end
+  sees every message, and then `ChannelClosed`. A closed end that nobody reads holds what it had
+  queued, at most the ceilings, until its port closes. A port that closes cancels every
+  operation still in flight and waits for each to finish before it frees anything.
 - **Network.** One `AF_INET6` datagram socket, overlapped, with `IPV6_V6ONLY` off so that it
   carries IPv4 as well, unless the address to bind is IPv4. `SIO_UDP_CONNRESET` is turned off, so
   that an ICMP "port unreachable" does not fail the next receive. The port keeps several receives
@@ -215,8 +248,14 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   a wait ends at its deadline and not before, that the monotonic clock never moves back, and that
   a region is zero and exactly the size asked for. It checks that randomness fills what it is
   given, and that the console refuses what is not a line. It runs in Debug and in `Asan` like
-  every suite. Confinement and other processes can't be reached from inside a test process, so
-  they get system tests, which start real processes under a hard timeout.
+  every suite. Channels are tested with both ends in the suite's process. **Confinement is
+  proved by a probe** *(owner's decision, 2026-12-20)*: `Tests/PortProbe`, a program the suite
+  starts through `StartProcess`. It tries to open a file, open a socket, start a process, open
+  its parent and read the account's profile, and reports each answer over its channel. The suite
+  holds each answer to `Denied`. The probe is an application, so it has no `Asan`
+  configuration, and the suite's `Asan` run skips the tests that need it. It lands with the
+  processes row, and AGENTS.md §2 makes room for it in `Tests/` then. NeuronCore's own processes
+  get system tests too, which start real installations under a hard timeout.
 - **Windows 11 and Windows Server 2022 are the oldest supported.** That covers everything named
   here, with room for the later rows: LPAC came with Windows 10 1703, and
   `QueryInterruptTimePrecise` with Windows 10. The port's own header,
