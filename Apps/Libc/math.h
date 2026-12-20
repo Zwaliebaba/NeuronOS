@@ -214,3 +214,40 @@ long double nanl(const char* _text);
 /// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
 float lgammaf(float _x);
 float tgammaf(float _x);
+
+/// The exponentials, logarithms, powers and hyperbolic functions of double, each within one unit in the last place
+/// (MathExponentialDouble.c, MathPowerDouble.c), with the special values of C23 Annex F. errno is EDOM for a result that is not
+/// a number from numbers, and ERANGE for an infinity from finite numbers (an overflow or a pole) and for a zero or subnormal
+/// result that is not exact. A long double function is the double one.
+double exp(double _x);
+double exp2(double _x);
+double expm1(double _x);
+double log(double _x);
+double log2(double _x);
+double log10(double _x);
+double log1p(double _x);
+double pow(double _base, double _exponent);
+double cbrt(double _x);
+double hypot(double _x, double _y);
+double sinh(double _x);
+double cosh(double _x);
+double tanh(double _x);
+double asinh(double _x);
+double acosh(double _x);
+double atanh(double _x);
+long double expl(long double _x);
+long double exp2l(long double _x);
+long double expm1l(long double _x);
+long double logl(long double _x);
+long double log2l(long double _x);
+long double log10l(long double _x);
+long double log1pl(long double _x);
+long double powl(long double _base, long double _exponent);
+long double cbrtl(long double _x);
+long double hypotl(long double _x, long double _y);
+long double sinhl(long double _x);
+long double coshl(long double _x);
+long double tanhl(long double _x);
+long double asinhl(long double _x);
+long double acoshl(long double _x);
+long double atanhl(long double _x);
