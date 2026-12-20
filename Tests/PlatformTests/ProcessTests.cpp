@@ -336,8 +336,8 @@ public:
     {
       const std::wstring name(what, what + std::char_traits<char>::length(what));
       Assert::IsTrue(outcomes.contains(what), (L"no report on " + name).c_str());
-      // A probe whose Winsock does not start holds no socket either (Tests/PortProbe/Main.cpp).
-      const bool refused = outcomes[what] == "denied" || (name == L"socket" && outcomes[what].starts_with("unstarted "));
+      // Winsock does not start at all in an LPAC with no capability, which leaves the probe no socket (ADR-025).
+      const bool refused = name == L"socket" ? outcomes[what].starts_with("unstarted ") : outcomes[what] == "denied";
       Assert::IsTrue(refused,
                      (L"what the probe was answered: " + name + L" " + std::wstring(outcomes[what].begin(), outcomes[what].end())).c_str());
     }
