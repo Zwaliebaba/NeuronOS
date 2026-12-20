@@ -59,8 +59,10 @@ inline std::filesystem::path RepositoryRoot()
   return std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
 }
 
-/// The app's library and the NeuronCore headers, as files of a source set: every file under Apps/ but the compiler
-/// tests' programs, named from the root of the checkout with `/`. The library's `.c` files are compiled.
+/// The app's library and the NeuronCore headers, as files of a source set: every header under Apps/ and the library's
+/// `.c` files, which are compiled, named from the root of the checkout with `/`. A compiler test and an app are each a
+/// program of their own, with a main of their own (ADR-015, ADR-027), so their `.c` files are left out; their headers
+/// are offered, as ncc offers every header under an include directory.
 struct LibrarySources
 {
   std::vector<std::string> names;
@@ -73,9 +75,9 @@ struct LibrarySources
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "Apps"))
     {
-      // A compiler test is a program of its own, with a main of its own (ADR-015); its headers are offered.
-      const bool isCompilerTest = entry.path().parent_path().filename() == "CompilerTests" && entry.path().extension() == ".c";
-      if (entry.is_regular_file() && !isCompilerTest)
+      const bool isHeader = entry.path().extension() == ".h";
+      const bool isLibrary = entry.path().parent_path().filename() == "Libc" && entry.path().extension() == ".c";
+      if (entry.is_regular_file() && (isHeader || isLibrary))
       {
         files.push_back(entry.path());
       }

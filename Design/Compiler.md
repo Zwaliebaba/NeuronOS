@@ -656,8 +656,8 @@ The owner confirmed each proposal below on 2026-12-19, with what was chosen whil
 3. **Where a build states the memory, the stack, the frame slots and the call area.** Proposed:
    as options to the core, which the front takes from its command line. Then a component's hash
    depends on the command line as well as on the sources. Stating them in the source would
-   avoid that. This belongs with how an app's build is attached to the solution, which
-   AGENTS.md §3 leaves to an ADR.
+   avoid that. An app's project passes them, once ncc's front takes them
+   ([ADR-027](ADR/ADR-027-building-an-app.md)).
 4. **P-code's arithmetic in one place.** It is in `Runtime/Arithmetic.h`, which the compiler may
    not include. Proposed: the compiler works out as little as C requires and a test holds the two
    together. Moving that header into `PCode` would give one definition and no test to keep.
@@ -683,8 +683,6 @@ Decided later. Not to be read as decided by omission.
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
 - **How an app asks for a retry**, and everything else a splittable link needs from C.
-- **How the solution builds an app** (AGENTS.md §3). Where the headers for apps and the library's
-  sources live is `Apps/` ([ADR-012](ADR/ADR-012-ncc-stage-one.md)).
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.
