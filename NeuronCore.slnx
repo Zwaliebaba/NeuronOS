@@ -3,78 +3,145 @@
     <BuildType Name="Debug" />
     <BuildType Name="Release" />
     <BuildType Name="Asan" />
+    <BuildType Name="Fuzz" />
     <Platform Name="x64" />
     <Platform Name="ARM64" />
   </Configurations>
-  <!-- Asan is x64 only (ADR-013, ADR-016): a project that has it is mapped to Debug and not built in Asan on ARM64. -->
+  <!-- Asan and Fuzz are x64 only (ADR-013, ADR-016, ADR-022). A project that has one is mapped to Debug and not built in
+       it on ARM64, and a project that has neither is mapped to Debug and not built in it at all. A fuzz target has
+       Fuzz|x64 alone, and is built in nothing else. -->
   <Project Path="CoreLibrary/CoreLibrary.vcxproj" Id="2a897a72-114b-4d8c-a457-1fe73485cd71">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
   <Project Path="Crypto/Crypto.vcxproj" Id="1ce40637-9a8c-41d2-b7e9-c6a9d31bde50">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
   <Project Path="PCode/PCode.vcxproj" Id="b229e092-5db4-480c-bad2-203817f6ec7b">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
   <Project Path="Runtime/Runtime.vcxproj" Id="d95c76b0-0d95-4f6e-8b75-6271dd7356cb">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Platform/Platform.vcxproj" Id="de7ff432-886d-4daa-b880-f2dfba477ff3">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
   <Folder Name="/Tools/">
     <Project Path="Tools/ComponentWriter/ComponentWriter.vcxproj" Id="39dcd668-a884-48bd-b6a1-b45ea1f77a8e">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Tools/Assembler/Assembler.vcxproj" Id="360b8dd5-be79-4906-9fa5-cd9332d3978b">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Tools/Pasm/Pasm.vcxproj" Id="5f3be1c5-3c2c-48a3-92e3-d729dcd9c25e">
-      <!-- Asan is for running the test suites (ADR-013): Pasm has no such configuration and is not built in it. -->
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tools/NccCore/NccCore.vcxproj" Id="c48d0e08-e72c-4704-8f08-c62e03369140">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Tools/Ncc/Ncc.vcxproj" Id="d467066e-c001-41b5-a5f0-af89ad6dbd03">
-      <!-- Asan is for running the test suites (ADR-013): Ncc has no such configuration and is not built in it. -->
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/CoreLibraryTests/CoreLibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/CryptoTests/CryptoTests.vcxproj" Id="2fa851f7-b664-4de8-8ccd-c0c603b96aa5">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/PCodeTests/PCodeTests.vcxproj" Id="ed8f0c5f-9b86-403f-8920-074e94c04cf9">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/RuntimeTests/RuntimeTests.vcxproj" Id="bc34dbb4-a724-4f1b-84ad-c023e1229a4a">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/PlatformTests/PlatformTests.vcxproj" Id="c56409d0-58d4-4257-8919-adf914e7ab5f">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/ComponentWriterTests/ComponentWriterTests.vcxproj" Id="1c76984e-2186-42fc-aa97-fa625e880a45">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/NccCoreTests/NccCoreTests.vcxproj" Id="aaabc94e-f53b-4267-9493-dfbda5e9b1cc">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+  </Folder>
+  <Folder Name="/Fuzz/">
+    <Project Path="Fuzz/ComponentFuzz/ComponentFuzz.vcxproj" Id="1c74020f-eeca-4b93-92aa-1c684d57b4bf">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/DescriptionFuzz/DescriptionFuzz.vcxproj" Id="18910782-7e79-4bc4-b3c2-465d02b96fb0">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
   </Folder>
 </Solution>

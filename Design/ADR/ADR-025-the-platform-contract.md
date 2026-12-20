@@ -1,0 +1,251 @@
+# ADR-025 — The platform contract, and how Windows provides it
+
+**Status:** accepted by the owner, 2026-12-20, in four rounds of questions: the scope, the shape and
+the concurrency of the contract; confinement; the IPC and its backpressure; one executable per kind
+of process; the layout; the loopback exemption; the framing of a store's records; the clock; how a
+process learns its configuration; who starts an instance; and the oldest Windows supported. This
+change writes the contract down as headers, in `Platform/`, with no port behind them yet. Each
+row's Windows implementation lands in a change of its own, with its tests, and corrects this ADR
+where the platform turns out to differ from what is written here.
+
+The first rows landed on 2026-12-20, with the owner's answers to a fifth round: waiting, the clocks,
+randomness, memory, the console and the request to stop, chosen because every process needs them
+and none needs another process. With them came how a process gets its port, the event that
+closes the console's gap, and the suite that tests the port.
+
+## Context
+
+[Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
+interface" to an ADR written with the first port. Nothing in the tree touches the platform yet: the
+P-code machine, the writer and the compiler run in the test process and in the tools' fronts. The
+services, the system tests and confinement all wait on this contract.
+
+[Vision.md](../Vision.md#scope-of-the-first-design) names the rules that decide authority and
+commitment, and their harness, as the next design step. The owner chose to take the platform
+contract first (2026-12-20). The harness needs no port, so neither blocks the other.
+
+## Decision
+
+### The shape
+
+- **The first stage's rows only.** The memory, processes with confinement, time, randomness, UDP,
+  byte stores, IPC and console rows are in the contract, plus a start-up row: the bytes and
+  channels a process is handed. Hardware keys wait for their design
+  ([Platform.md](../Platform.md#deferred)), because the first stage uses software device keys
+  ([ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of)). Display and input wait
+  too, because the first stage's console is output only.
+- **One object, handed in.** `Neuron::Platform::Port` (`Platform/Port.h`) is an abstract class. A
+  process's `main` calls `OpenPort()` (`Platform/OpenPort.h`) once and hands what it returns by
+  reference to the code that runs there. `OpenPort` is declared in the contract and defined by each
+  port, and the linker takes the one the process is built with, so no `main` names a platform. At
+  most one port is open in a process at a time, and a second `OpenPort` fails `Invalid`. Nothing reaches the port through a global (AGENTS.md R19). Platform.md
+  asks that a simulated platform stay possible, and this shape is what lets one stand in for the
+  real port.
+- **One thread, and one queue of events.** A process calls its port from one thread. Every call
+  returns at once. Whatever takes longer, such as a datagram arriving, a store becoming durable or
+  a process ending, comes back as an `Event` (`Platform/Event.h`) from `Wait(deadline)`, in the
+  order it happened. A port may run threads of its own inside, and none of them shows above it.
+  This is the rule "a service never waits inside the port" made exact.
+- **Numbers, not handles.** A process names what its port gave it by a number of the port's own:
+  `ChannelId`, `ProcessId`, `RegionId`, `SocketId` or `StoreId`, each a distinct type
+  (AGENTS.md R6). A number is never a platform's handle value, and is never given twice in one
+  process's life.
+- **Six faults.** `PortFault` is the small fixed set Platform.md promises: `Full`, `Closed`,
+  `Invalid`, `Denied`, `Exhausted` and `Failed`. A port maps whatever its platform said to one of
+  them, and the platform's own words stay in the port. `Denied` is what confinement looks like from
+  inside: every row is declared for every process, and a call the process was not granted is
+  refused by the platform.
+- **The port knows no service by name** (AGENTS.md R9). A program and a store are named by short
+  strings of ASCII letters and digits that the launcher chooses. What each process is granted is
+  stated by the launcher in `ProcessStart`, and the port confines the process to exactly that.
+- **The ceilings are chosen, not measured.** There is nothing yet to measure them against. They
+  are constants in the contract so that both ends of a channel and every port agree on them
+  (AGENTS.md R16):
+
+  | Ceiling | Value | Why that much |
+  |---|---|---|
+  | `CHANNEL_MESSAGE_BYTES_MAX` | 1 MiB | A component is today's largest message, and ncc's are about 73 KB. The IPC above splits anything larger |
+  | `CHANNEL_MESSAGE_COUNT_IN_FLIGHT_MAX`, `CHANNEL_BYTES_IN_FLIGHT_MAX` | 64 messages, 4 MiB | Enough to keep a channel busy, and little enough to hold for every instance |
+  | `UDP_DATAGRAM_BYTES_MAX` | 65,507 bytes | The largest UDP payload over IPv4, used for IPv6 too so that one number holds |
+  | `UDP_BYTES_IN_FLIGHT_MAX` | 1 MiB | For each socket |
+  | `STORE_RECORD_BYTES_MAX`, `STORE_BYTES_IN_FLIGHT_MAX` | 4 MiB, 16 MiB | Until chunking by content is designed |
+  | `STARTUP_BYTES_MAX`, `STARTUP_CHANNEL_COUNT_MAX` | 64 KiB, 8 | What a service needs at start, and its channels to the other processes |
+  | `CONSOLE_LINE_BYTES_MAX`, `CONSOLE_BYTES_IN_FLIGHT_MAX` | 4 KiB, 64 KiB | Lines for a person to read |
+
+### Processes and confinement
+
+- **Every process the launcher starts runs in a less privileged AppContainer (LPAC), in a job of
+  its own.** The AppContainer is made from the installation and the program's name, so each
+  program of each installation has its own SID. An LPAC process reaches only what grants its SID
+  or a capability it holds, and holds no capability unless the launcher grants one: the network
+  gate gets the network capabilities, and the object store gets an access-control entry on the
+  installation's store directory. Each job ends its process when the launcher's handle to the job
+  closes, and allows it no children (`PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY`). Microsoft
+  documents that this restriction holds only for sandboxed processes that cannot reach privileged
+  process handles, which is the case here. A process inherits exactly the handles it is handed,
+  through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and nothing else. Its process and thread objects
+  carry a DACL that leaves out its own AppContainer SID, so that one instance cannot open another
+  through the SID the two share (below).
+- **The launcher is the one unconfined process, and it stays running.** It starts the services and
+  the instances, holds the jobs, and reports each process's end. Microsoft documents that a job's
+  completion-port messages are not guaranteed to arrive, so the port does not rely on them. It
+  learns that a process ended by waiting on the process's handle, and posts that to its queue as
+  `ProcessEnded`.
+- **The launcher starts each instance, at the runtime's request.** Microsoft documents that the
+  child of a process in an AppContainer typically inherits its parent's token, AppContainer SID
+  and all. An instance started by the confined runtime would therefore share the runtime's SID, and a
+  fault in the interpreter could reach the process that holds the content keys and the handle
+  tables. So the runtime asks the launcher over their channel. The launcher makes a channel pair,
+  starts the instance with one end, and hands the runtime the other with `HandChannel`. The end
+  arrives in the runtime as `ChannelHandedIn`, labelled with the number the runtime's request
+  carried. This narrows Platform.md's rule that a channel is handed over only when a process
+  starts: an instance still gets its one channel only at start, and the runtime is the one process
+  that receives channels later. It does so only because the launcher granted it
+  `receivesChannels`, and only from the launcher. The request the launcher reads from the runtime
+  has a fixed shape.
+- **Instances of one installation share one AppContainer**, the instance program's. A profile for
+  each instance would mean a write to the registry for each one started. They are kept apart by
+  the DACL on their process and thread objects, and by holding nothing to open: an instance has no
+  file, no socket and no name for anything. They could still signal each other through named
+  objects in their shared namespace. Apps are trusted for now
+  ([Identity.md](../Identity.md#trust-and-threats)), so that is accepted and written down here. A
+  profile for each instance is the answer if it ever is not.
+- **How a process learns its start.** The launcher passes each process a start-up record through
+  an inherited pipe that is private to the port. The record holds the handles of its channels, the
+  port's own fields (for the object store, the store directory) and the start-up bytes. The
+  child's port reads the record before `main`'s code runs. For a process granted
+  `receivesChannels`, the pipe stays open and carries each handed channel's handle value and
+  label. The launcher has already duplicated the handle into that process, which it can do because
+  it created the process.
+- **Configuration comes in on the launcher's command line.** The port hands the launcher its
+  command line as UTF-8 start-up bytes. The launcher reads the installation, its UDP address and
+  its peer's address from them, and passes each service, over its channels, what its row needs.
+  The installation's bytes go back to the launcher's port through `OpenInstallation`, unread, so
+  no path is ever interpreted above the port. The fixture keys reach the identity broker as
+  records in the installation's byte stores, written there by the fixture tool.
+- **One executable per kind of process:** the launcher, the identity broker, the network gate, the
+  object store, the runtime service, the placement scheduler and the instance. The first stage's
+  placement scheduler is the stub
+  ([ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of)), and it is a process
+  from the start, as the gate is, so that the launcher hands it its channels in the shape that will
+  stay. Each executable's project name is settled when it is added. The runtime service's project
+  cannot be called `Runtime`, because the library already is.
+
+### The other rows on Windows
+
+- **Waiting.** One I/O completion port per process, read one completion at a time with
+  `GetQueuedCompletionStatus` up to the deadline. The deadline is rounded up to whole
+  milliseconds, and a wait that wakes early waits again, so `TimedOut` never comes before it. What does not complete through it is posted to it by the port with
+  `PostQueuedCompletionStatus`: a flush, a process's end, the console's interrupt.
+- **Time.** The monotonic clock is `QueryInterruptTimePrecise`, which keeps counting while the
+  machine sleeps, so a deadline that passed during sleep has passed. Microsoft documents its
+  import library as `mincore.lib` and no other, so the port names that library. Asking
+  `kernel32.dll` for the function by name was tried first: every call failed on the CI runner,
+  because the function is reached through the API set `api-ms-win-core-realtime-l1-1-1`. The wall clock is
+  `GetSystemTimePreciseAsFileTime`, counted from 1970.
+- **Randomness.** `BCryptGenRandom` with the system's preferred generator. The port's own source
+  names `bcrypt.lib` with `#pragma comment(lib)`, so the platform's libraries are named in the port
+  and in no project file (AGENTS.md R12). That it works inside an LPAC is still to be shown, with
+  the processes row.
+- **Memory.** `VirtualAlloc` reserves and commits the region as read-write and never executable,
+  and the platform gives it zeroed. The port rounds the size up to whole pages for the platform,
+  and `RegionBytes` shows exactly the size asked for.
+- **IPC.** A channel is one duplex named pipe in message mode, overlapped. It is made with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE` and one instance under a random name, with a DACL for the
+  installation's account. The launcher connects it to itself at once, so nothing else can. After
+  that the name is never used again, and both ends are handles. **Backpressure is at the sender.**
+  The sending port holds what the pipe has not yet accepted, up to the ceilings, and beyond them
+  `Send` answers `Full` and a `ChannelWritable` follows. The pipe's own buffer is the platform's
+  and adds to that. The receiving port reads one message at a time, as its process waits, so a
+  slow reader slows its sender down.
+- **Network.** One `AF_INET6` datagram socket, overlapped, with `IPV6_V6ONLY` off so that it
+  carries IPv4 as well, unless the address to bind is IPv4. `SIO_UDP_CONNRESET` is turned off, so
+  that an ICMP "port unreachable" does not fail the next receive. The port keeps several receives
+  posted on each socket, each with a buffer of `UDP_DATAGRAM_BYTES_MAX`, and drops a datagram that
+  arrives cut short.
+- **Loopback, for the first stage.** An AppContainer cannot reach the loopback interface, and no
+  capability lifts that. The first stage runs two installations on one machine, so a one-time
+  setup by an administrator exempts each installation's gate SID, and no other, with
+  `NetworkIsolationSetAppContainerConfig`, which Microsoft documents for debugging. That setup is
+  for a developer's machine. The second stage runs on two machines and needs none. Microsoft's
+  per-app loopback rules were considered and do not serve, because they cover TCP and not UDP.
+- **Storage.** The store directory is inside the installation, and its access-control list grants
+  the object store's SID. A store is one file, opened for appending only, overlapped and shared
+  with no one. `FlushFileBuffers` runs on a thread of the port's, and `StoreDurable` follows it.
+  **The port frames each record**, so that a torn end is found and cut, the same way on every
+  port. The file starts with 16 bytes: `NCSTORE\0`, a format version (1) as a little-endian `u32`,
+  and a zero `u32`. Each record after that is its length as a little-endian `u32`, at most
+  `STORE_RECORD_BYTES_MAX`; then a CRC-32C (Castagnoli) of the length's four bytes and the
+  record's bytes, as a little-endian `u32`; then the record's bytes, with no padding. On opening,
+  the records are read in order. The first one whose header is short, whose length is above the
+  ceiling or runs past the end, or whose CRC does not match ends the store there. Everything from
+  it to the end is cut off and flushed before `StoreOpened`, which reports how much was cut. The
+  CRC finds a torn or damaged write. It is not a defence against anyone, which is in line with
+  what Platform.md says is trusted.
+- **Console.** The launcher's console, whose output handle every process it starts inherits.
+  Writes run on a thread of the port's, because a console handle is not overlapped. A line with a
+  line break or another control character in it, or that is not UTF-8, is `Invalid`. **A console
+  that answered `Full` says when it has room again, with `ConsoleWritable`** *(owner's decision,
+  2026-12-20)*. The contract first had no such event, so a writer told `Full` had no way to learn
+  when to try again. Nothing written is dropped while the console works. A real console is given
+  each line as UTF-16 through `WriteConsoleW`, which shows it whatever the console's code page is,
+  so the port changes nothing about a console it shares. Anything else, such as a pipe or a file,
+  is given UTF-8. A process with no output handle is answered `Closed`, and so is every line after
+  a write that failed.
+- **Stopping.** The launcher's port turns the console's interrupt and close events into
+  `StopAsked`. `StopProcess` ends a process through its job. Asking a service to stop cleanly is
+  a message over its channel, above the port.
+
+### Where it lives, and what it runs on
+
+- **One project, `Platform`.** The contract's headers sit directly in `Platform/` and name no
+  platform. The Windows port goes in `Platform/Windows/`, which is AGENTS.md §2's one sanctioned
+  subdirectory. `Build/CheckProjectFiles.py` now has `PLATFORM_SUBDIRECTORIES =
+  {"Platform": {"Windows"}}`, and only files in that directory may include the Windows SDK's
+  headers. `.clang-tidy`'s filter matches headers at both depths. `Platform/Port.cpp` defines the
+  virtual destructor, so the headers are compiled and checked from today. A port's own headers,
+  such as `Platform/Windows/WindowsPort.h`, are included by the files beside them and by nothing
+  else, and the checker holds that. A file in `Platform/Windows/` includes its project's `pch.h`,
+  which is not beside it: MSVC never opens that file under `/Yu`, and `Build/RunClangTidy.py`
+  tells clang where it is.
+- **A row not yet written answers `Failed`**, gives no number and raises no event, until the
+  change that writes it.
+- **The port is tested on the machine the suite runs on** *(owner's decision, 2026-12-20)*.
+  `Tests/PlatformTests` opens the real port through `OpenPort`, as a process would. It checks that
+  a wait ends at its deadline and not before, that the monotonic clock never moves back, and that
+  a region is zero and exactly the size asked for. It checks that randomness fills what it is
+  given, and that the console refuses what is not a line. It runs in Debug and in `Asan` like
+  every suite. Confinement and other processes can't be reached from inside a test process, so
+  they get system tests, which start real processes under a hard timeout.
+- **Windows 11 and Windows Server 2022 are the oldest supported.** That covers everything named
+  here, with room for the later rows: LPAC came with Windows 10 1703, and
+  `QueryInterruptTimePrecise` with Windows 10. The port's own header,
+  `Platform/Windows/WindowsSdk.h`, sets `NTDDI_VERSION` to Windows Server 2022's release, the older
+  of the two, alongside the rest of the Windows macro family (AGENTS.md §4). `_WIN32_WINNT` is left
+  to the SDK, which already gives it Windows 10's value for both. CI runs on Windows Server 2025, which is above
+  the floor, so CI shows nothing about the floor itself.
+
+## What this forecloses
+
+- **A process that exits while its console is stalled.** The port writes what is queued before it
+  closes, so that the last lines are not lost. A console that has stopped taking output, as
+  Windows's console does while text is selected in it, holds the process's exit until it takes
+  output again.
+
+- **Waiting inside a call, and threads above the port.** A service that wants a second thread is a
+  change to this ADR.
+- **Instances that start themselves, and an instance with a second channel.** An instance gets one
+  channel, at start, from the launcher.
+- **A launcher that exits once the services run**, as Platform.md's process table said it would.
+  It stays, because it is the one process allowed to start another.
+- **Telling damage in the middle of a store from a torn end.** Both end the store where they
+  start, and `cutBytes` says how much went. A store's owner that knows how many records it had made
+  durable can compare. A port that can tell the two apart may say so later, in a new version of the
+  framing.
+- **A second encoding of a store's records on another port.** The framing above is the same on
+  every port, so the code that reads it is platform-neutral, in `Platform/`. It is a parser of
+  bytes from storage, so it gets a fuzz target (AGENTS.md §3), and CRC-32C gets known-answer tests,
+  written here (AGENTS.md R14), when the storage row lands.
+- **Loopback inside a confined installation, without an administrator, on one machine.** Two
+  installations on one machine need the exemption, and a machine whose owner will not grant it
+  runs the first stage on two machines.

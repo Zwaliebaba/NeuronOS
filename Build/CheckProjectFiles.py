@@ -12,8 +12,8 @@ Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <
 
 The fifteen rules, in the order they run:
 
-  Shape           Every .vcxproj: Debug and Release on x64 and ARM64 (ADR-016), and Asan on x64 for the suites and
-                  every library (ADR-013);
+  Shape           Every .vcxproj: Debug and Release on x64 and ARM64 (ADR-016), Asan on x64 for the suites and every
+                  library (ADR-013), Fuzz on x64 for every library; a fuzz target has Fuzz|x64 alone (ADR-022);
                   v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
@@ -21,12 +21,15 @@ The fifteen rules, in the order they run:
                   OutDir anchored on $(SolutionDir); debug information for anything that links.
   Alignment       Debug and Release differ only in ALLOWED_TO_DIFFER (the machine-readable form of AGENTS.md §3) and
                   in _DEBUG versus NDEBUG. Asan is Debug plus exactly SANITIZER_SETTINGS, and only Asan sets those.
-                  A configuration on ARM64 is the same configuration on x64, setting for setting (ADR-016).
+                  A configuration on ARM64 is the same configuration on x64, setting for setting (ADR-016). Fuzz is
+                  Asan plus EnableFuzzer and nothing else, only Fuzz sets EnableFuzzer, and a fuzz target's Fuzz
+                  carries FUZZER_SETTINGS (ADR-022).
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists.
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
-                  PLATFORM_SUBDIRECTORIES (none yet). Tests/ holds the test suites' directories and nothing else, and
-                  no suite sits at the top level; Tools/ holds the development tools' in the same way.
+                  PLATFORM_SUBDIRECTORIES (Platform/Windows/). Tests/ holds the test suites' directories and nothing else, and
+                  no suite sits at the top level; Tools/ holds the development tools' and Fuzz/ the fuzz targets' in
+                  the same way.
   R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
                   and no .c in these C++ projects.
   R2              No type named with an I/C/S/E/T prefix or a Base/Abstract/Impl/_t suffix.
@@ -38,8 +41,10 @@ The fifteen rules, in the order they run:
                   files only, PascalCase but for the C standard's own header names in Apps/Libc, and is held to R2
                   (those headers excepted) and R11. It belongs to no project: ncc compiles it, MSVC never does.
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
-                  as "<Project>/<File>.h" -- "Tests/<Project>Tests/<File>.h" for a suite's own header and
-                  "Tools/<Project>/<File>.h" for a development tool's -- naming a file that exists; every .cpp
+                  as "<Project>/<File>.h" -- "<Project>/<Platform>/<File>.h" for a port's own header, from the files
+                  beside it only; "Tests/<Project>Tests/<File>.h" for a suite's own header and
+                  "Tools/<Project>/<File>.h" for a development tool's and "Fuzz/<Project>/<File>.h" for a fuzz
+                  target's -- naming a file that exists; every .cpp
                   includes "pch.h" first.
   Edges           ProjectReferences and root-spelled includes follow ALLOWED_DEPENDENCIES; a reference names a
                   project of the tree by its path and its ProjectGuid.
@@ -50,9 +55,9 @@ The fifteen rules, in the order they run:
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, by its directory,
                   and matches a header directly inside every project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
-                  ARM64 platforms and only the Debug, Release and Asan build types; a project with no Asan
-                  configuration is mapped to Debug and not built in Asan, and one with Asan is mapped to Debug and not
-                  built in Asan on ARM64; no two projects share a GUID.
+                  ARM64 platforms and only the Debug, Release, Asan and Fuzz build types. A project without Asan or
+                  Fuzz is mapped to Debug and not built in it; one with it is mapped to Debug and not built in it on
+                  ARM64; a fuzz target is built in Fuzz|x64 alone. No two projects share a GUID.
 """
 import argparse
 import os
@@ -71,11 +76,13 @@ CLANG_TIDY_CONFIG = ".clang-tidy"
 # only such tools use, is inside Tools/ in the same way (AGENTS.md §2, ADR-011).
 TESTS_DIRECTORY = "Tests"
 TOOLS_DIRECTORY = "Tools"
+FUZZ_DIRECTORY = "Fuzz"
 PROJECTS = {
   "CoreLibrary": "CoreLibrary",
   "Crypto": "Crypto",
   "PCode": "PCode",
   "Runtime": "Runtime",
+  "Platform": "Platform",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
   "Pasm": "Tools/Pasm",
@@ -85,14 +92,21 @@ PROJECTS = {
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
   "RuntimeTests": "Tests/RuntimeTests",
+  "PlatformTests": "Tests/PlatformTests",
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
+  "ComponentFuzz": "Fuzz/ComponentFuzz",
+  "DescriptionFuzz": "Fuzz/DescriptionFuzz",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
 APPLICATION_PROJECTS = {"Pasm", "Ncc"}
-SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS
+# A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
+FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
+SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS - FUZZ_PROJECTS
+# Every library carries Fuzz, so that the code a fuzz target reaches is instrumented for coverage (ADR-022).
+FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
@@ -104,6 +118,8 @@ ALLOWED_DEPENDENCIES = {
   "Crypto": {"CoreLibrary"},
   "PCode": {"CoreLibrary"},
   "Runtime": {"PCode", "Crypto", "CoreLibrary"},
+  # The platform contract and, in Platform/Windows/, its port (ADR-025). It knows no service and no layer above it.
+  "Platform": set(),
   # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
   "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
   "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -114,6 +130,8 @@ ALLOWED_DEPENDENCIES = {
   "CoreLibraryTests": {"CoreLibrary"},
   "CryptoTests": {"Crypto", "CoreLibrary"},
   "PCodeTests": {"PCode", "CoreLibrary"},
+  # PlatformTests drives the real port of the machine it runs on, through the contract alone (ADR-025).
+  "PlatformTests": {"Platform"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
   # And ComponentWriter: what the writer writes from parts is verified and run there (ADR-010).
   "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -121,13 +139,17 @@ ALLOWED_DEPENDENCIES = {
   "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # NccCoreTests runs what it compiles: each test program is verified and run by the runtime (ADR-012).
   "NccCoreTests": {"NccCore", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The component reader's fuzz target: Runtime::Component::Verify on made-up bytes (ADR-022).
+  "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
+  # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
+  "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
-# contract and in no other. Project name -> the platform directories it may have. There is no port project yet; when
-# it lands it adds itself here as e.g. "Platform": {"Windows"}, and only the files in that directory may include a
-# Windows SDK header (PlatformHeaders).
-PLATFORM_SUBDIRECTORIES = {}
+# contract and in no other. Project name -> the platform directories it may have. Only the files in such a directory
+# may include a Windows SDK header (PlatformHeaders). The contract's own headers sit directly in Platform/ and name no
+# platform (ADR-025).
+PLATFORM_SUBDIRECTORIES = {"Platform": {"Windows"}}
 
 # Apps/ holds the C that is compiled by ncc and never by MSVC: one directory per body of app sources, flat, of .c and
 # .h files only (R7, ADR-012). It belongs to no project, so this checker is what keeps its shape.
@@ -164,7 +186,14 @@ SANITIZER_SETTINGS = {
   ("ClCompile", "BasicRuntimeChecks"): "Default",
   ("ClCompile", "DebugInformationFormat"): "ProgramDatabase",
 }
-ALL_CONFIGURATIONS = BUILD_CONFIGURATIONS + (SANITIZER_CONFIGURATION,)
+# ADR-022: a fourth configuration, for the fuzz targets. It is Asan with libFuzzer (EnableFuzzer, /fsanitize=fuzzer), which
+# also instruments the code for coverage. Every library carries it, so that what a target reaches is instrumented; a
+# fuzz target has it alone. It is x64 only.
+FUZZ_CONFIGURATION = "Fuzz|x64"
+FUZZ_ONLY_SETTING = ("Property", "EnableFuzzer")
+FUZZER_SETTINGS = dict(SANITIZER_SETTINGS)
+FUZZER_SETTINGS[FUZZ_ONLY_SETTING] = "true"
+ALL_CONFIGURATIONS = BUILD_CONFIGURATIONS + (SANITIZER_CONFIGURATION, FUZZ_CONFIGURATION)
 
 # AGENTS.md §3: the four things Debug and Release differ in, as the MSBuild properties that spell them.
 ALLOWED_TO_DIFFER = {
@@ -372,7 +401,13 @@ class Project:
     return self.definitions[configuration].get(item, {}).get(name)
 
   def expected_configurations(self):
-    return ALL_CONFIGURATIONS if self.name in SANITIZED_PROJECTS else BUILD_CONFIGURATIONS
+    if self.name in FUZZ_PROJECTS:
+      return (FUZZ_CONFIGURATION,)
+    if self.name in FUZZED_LIBRARIES:
+      return ALL_CONFIGURATIONS
+    if self.name in SANITIZED_PROJECTS:
+      return BUILD_CONFIGURATIONS + (SANITIZER_CONFIGURATION,)
+    return BUILD_CONFIGURATIONS
 
   def guid(self):
     match = GUID.match(self.property("ProjectGuid") or "")
@@ -411,13 +446,13 @@ def check_shape(project, findings):
   configurations = project.expected_configurations()
   if sorted(project.configurations) != sorted(configurations):
     findings.add(rule, path, f"project configurations are {project.configurations}; they must be {list(configurations)} "
-                             "(§3, ADR-013, ADR-016)")
+                             "(§3, ADR-013, ADR-016, ADR-022)")
   if project.name in TEST_PROJECTS:
     configuration_type, subsystem = "DynamicLibrary", "Windows"
     if project.property("ProjectSubType") != "NativeUnitTestProject":
       findings.add(rule, path, f"ProjectSubType is {project.property('ProjectSubType')!r}, "
                                "must be 'NativeUnitTestProject' for a test suite (§3)")
-  elif project.name in APPLICATION_PROJECTS:
+  elif project.name in APPLICATION_PROJECTS or project.name in FUZZ_PROJECTS:
     configuration_type, subsystem = "Application", "Console"
   else:
     configuration_type, subsystem = "StaticLibrary", None
@@ -477,7 +512,7 @@ def check_shape(project, findings):
                                "$(SolutionDir), is the only one, and headers are spelled from it (§2)")
     if project.name in TEST_PROJECTS and UNIT_TEST_INCLUDE not in entries:
       findings.add(rule, path, f"a test suite needs {UNIT_TEST_INCLUDE!r} on its include path in {configuration}")
-  out_dir = project.property("OutDir")
+  out_dir = project.property("OutDir", configurations[0])
   if not out_dir or not out_dir.startswith("$(SolutionDir)"):
     findings.add(rule, path, f"OutDir is {out_dir!r}; it must be anchored on $(SolutionDir) (§3)")
   pch_items = [metadata for include, metadata in project.items.get("ClCompile", []) if include == "pch.cpp"]
@@ -504,6 +539,7 @@ def check_alignment(project, findings):
   if project.name in SANITIZED_PROJECTS:
     check_sanitizer_alignment(project, findings)
   check_platform_alignment(project, findings)
+  check_fuzz_alignment(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
   for name in sorted(set(debug) | set(release)):
     if debug.get(name) != release.get(name) and ("Property", name) not in ALLOWED_TO_DIFFER:
@@ -546,6 +582,46 @@ def check_platform_alignment(project, findings):
         if left.get(name) != right.get(name):
           findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in {x64} and {right.get(name)!r} in {arm64} "
                                    "(ADR-016)")
+
+
+def setting_of(project, configuration, item, name):
+  if item == "Property":
+    return project.properties[configuration].get(name)
+  return project.metadata(item, name, configuration)
+
+
+def check_fuzz_alignment(project, findings):
+  """Fuzz is Asan plus EnableFuzzer, and only Fuzz sets EnableFuzzer (ADR-022)."""
+  rule = "Alignment"
+  path = project.relative
+  item, name = FUZZ_ONLY_SETTING
+  for configuration in ALL_CONFIGURATIONS:
+    if configuration != FUZZ_CONFIGURATION and setting_of(project, configuration, item, name) is not None:
+      findings.add(rule, path, f"{name} is set in {configuration}; only Fuzz runs libFuzzer (ADR-022)")
+  if project.name not in FUZZED_LIBRARIES | FUZZ_PROJECTS:
+    return
+  for (item, name), expected in sorted(FUZZER_SETTINGS.items()):
+    value = setting_of(project, FUZZ_CONFIGURATION, item, name)
+    if value != expected:
+      findings.add(rule, path, f"{item}.{name} is {value!r} in Fuzz, must be {expected!r} (ADR-022)")
+  if project.name in FUZZ_PROJECTS:
+    # A target has no Asan to be held to, so the two settings Asan takes from Debug are named here.
+    for item, name, expected in (("Property", "UseDebugLibraries", "true"), ("ClCompile", "Optimization", "Disabled")):
+      value = setting_of(project, FUZZ_CONFIGURATION, item, name)
+      if value != expected:
+        findings.add(rule, path, f"{item}.{name} is {value!r} in Fuzz, must be {expected!r} as in Asan (ADR-022)")
+    return
+  asan, fuzz = project.properties[SANITIZER_CONFIGURATION], project.properties[FUZZ_CONFIGURATION]
+  for name in sorted(set(asan) | set(fuzz)):
+    if asan.get(name) != fuzz.get(name) and ("Property", name) != FUZZ_ONLY_SETTING:
+      findings.add(rule, path, f"property {name} is {asan.get(name)!r} in Asan and {fuzz.get(name)!r} in Fuzz (ADR-022)")
+  asan_items, fuzz_items = project.definitions[SANITIZER_CONFIGURATION], project.definitions[FUZZ_CONFIGURATION]
+  for item in sorted(set(asan_items) | set(fuzz_items)):
+    left, right = asan_items.get(item, {}), fuzz_items.get(item, {})
+    for name in sorted(set(left) | set(right)):
+      if left.get(name) != right.get(name):
+        findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in Asan and {right.get(name)!r} in Fuzz "
+                                 "(ADR-022)")
 
 
 def check_sanitizer_alignment(project, findings):
@@ -629,6 +705,14 @@ def check_tools_directory(findings):
   for name in sorted(TOOL_PROJECTS):
     if (ROOT / name).is_dir():
       findings.add("Flat", name, f"a development tool's project at the top level; it lives in {TOOLS_DIRECTORY}/ (§2)")
+
+
+def check_fuzz_directory(findings):
+  """Fuzz/ holds one directory per fuzz target, and a fuzz target is nowhere else (ADR-022)."""
+  check_grouping_directory(findings, FUZZ_DIRECTORY, FUZZ_PROJECTS, "a fuzz target")
+  for path in sorted(ROOT.iterdir()):
+    if path.is_dir() and path.name != FUZZ_DIRECTORY and path.name.endswith("Fuzz"):
+      findings.add("Flat", relative(path), f"a fuzz target at the top level; fuzz targets live in {FUZZ_DIRECTORY}/ (§2)")
 
 
 def check_r7(project, findings):
@@ -788,10 +872,25 @@ def check_includes_and_edges(projects, findings):
             findings.add("Includes", location, f'"{UNIT_TEST_HEADER}" belongs to test suites only', line)
           continue
         match = ROOT_SPELLED_INCLUDE.match(include)
+        # A port's own header, "<Project>/<Platform>/<File>.h", is for the files of that same platform directory and
+        # for nothing else: platform-neutral code reaches the port through the contract's headers (§2).
+        if match and "/" in match.group(1):
+          owner_directory, platform = match.group(1).rsplit("/", 1)
+          owner = name_by_directory.get(owner_directory)
+          if owner is not None and platform in PLATFORM_SUBDIRECTORIES.get(owner, set()):
+            if not (owner == project.name and project.in_platform_directory(path)
+                    and path.relative_to(project.directory).parts[0] == platform):
+              findings.add("Includes", location,
+                           f'"{include}" is a header of the {platform} port; only the files beside it include it (§2)',
+                           line)
+            elif not (by_name[owner].directory / platform / match.group(2)).is_file():
+              findings.add("Includes", location, f'"{include}" names no file on disk with that spelling', line)
+            continue
         if not match or match.group(1) not in name_by_directory:
           findings.add("Includes", location,
                        f'"{include}" is not spelled from the repository root as "<Project>/<File>.h", '
-                       f'"{TOOLS_DIRECTORY}/<Project>/<File>.h" for a development tool\'s header, or '
+                       f'"{TOOLS_DIRECTORY}/<Project>/<File>.h" for a development tool\'s header, '
+                       f'"{FUZZ_DIRECTORY}/<Project>/<File>.h" for a fuzz target\'s, or '
                        f'"{TESTS_DIRECTORY}/<Project>Tests/<File>.h" for a suite\'s own (§2)', line)
           continue
         owner = name_by_directory[match.group(1)]
@@ -884,26 +983,38 @@ def check_solution(projects, findings):
     guid = guid_by_name.get(name)
     if guid and identifier != guid.lower():
       findings.add(rule, SOLUTION, f"lists {project_path} with Id {identifier!r}; its ProjectGuid is {guid.lower()}")
-  platforms = {element.get("Name") for element in root.iter("Platform")}
+  configurations = root.find("Configurations")
+  platforms = {element.get("Name") for element in (configurations if configurations is not None else []) if
+               element.tag == "Platform"}
   if platforms != set(PLATFORMS):
     findings.add(rule, SOLUTION, f"platforms are {sorted(platforms)}; they must be {sorted(PLATFORMS)} (§3, ADR-016)")
-  configurations = root.find("Configurations")
   build_types = {element.get("Name") for element in (configurations if configurations is not None else []) if
                  element.tag == "BuildType"}
-  if build_types != {"Debug", "Release", "Asan"}:
-    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug, Release and Asan only (§3, ADR-013)")
+  if build_types != {"Debug", "Release", "Asan", "Fuzz"}:
+    findings.add(rule, SOLUTION, f"build types are {sorted(build_types)}; Debug, Release, Asan and Fuzz only (§3, "
+                                 "ADR-013, ADR-022)")
   sanitizer_name = SANITIZER_CONFIGURATION.split("|")[0]
+  fuzz_name = FUZZ_CONFIGURATION.split("|")[0]
   for element in root.iter("Project"):
     name = expected.get(element.get("Path", "").replace("\\", "/"))
     if name is None:
       continue
     rules = {(child.tag, child.get("Solution"), child.get("Project")) for child in element}
-    # A project with no Asan is not built in it on any platform; one with Asan has it on x64 alone (ADR-016).
-    unbuilt = f"{sanitizer_name}|ARM64" if name in SANITIZED_PROJECTS else f"{sanitizer_name}|*"
-    wanted = {("BuildType", unbuilt, "Debug"), ("Build", unbuilt, "false")}
+    wanted = set()
+    if name in FUZZ_PROJECTS:
+      # A fuzz target has Fuzz|x64 alone: every other configuration maps to it and builds nothing (ADR-022).
+      wanted.add(("Platform", "*|ARM64", "x64"))
+      for other in ("Debug", "Release", sanitizer_name):
+        wanted |= {("BuildType", f"{other}|*", fuzz_name), ("Build", f"{other}|*", "false")}
+      wanted.add(("Build", f"{fuzz_name}|ARM64", "false"))
+    else:
+      # A project without Asan or Fuzz is not built in it on any platform; one with it has it on x64 alone (ADR-016).
+      for configuration, members in ((sanitizer_name, SANITIZED_PROJECTS), (fuzz_name, FUZZED_LIBRARIES)):
+        unbuilt = f"{configuration}|ARM64" if name in members else f"{configuration}|*"
+        wanted |= {("BuildType", unbuilt, "Debug"), ("Build", unbuilt, "false")}
     if rules != wanted:
       findings.add(rule, SOLUTION, f"{name} has the configuration rules {sorted(rules)}; it must have "
-                                   f"{sorted(wanted)} (ADR-013, ADR-016)")
+                                   f"{sorted(wanted)} (ADR-013, ADR-016, ADR-022)")
   seen = {}
   for name, guid in sorted(guid_by_name.items()):
     if guid is None:
@@ -973,6 +1084,7 @@ def main():
   loaded = [project for project in projects if project.loaded]
   check_tests_directory(findings)
   check_tools_directory(findings)
+  check_fuzz_directory(findings)
   check_apps(findings)
   check_includes_and_edges(loaded, findings)
   check_header_filter(loaded, findings)
