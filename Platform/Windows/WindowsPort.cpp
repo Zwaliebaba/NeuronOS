@@ -95,7 +95,7 @@ bool g_portOpen = false;
 std::array<wchar_t, 160> g_startFailure{};
 // TEMPORARY, for one CI run: bits that loosen confinement, to find what a process needs to start. 1 a plain
 // AppContainer; 2 registryRead; 4 lpacCom; 8 no job list or child policy; 16 the default process and thread security;
-// 32 no lock on the profile's folder; 64 the AppContainer may list the program's folder.
+// 32 no lock on the profile's folder; 64 the AppContainer may list the program's folder; 128 a console of its own.
 unsigned g_startVariant = 0;
 void NoteFailure(const wchar_t* _step, DWORD _error) noexcept
 {
@@ -1147,7 +1147,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const BOOL started =
     prepared && CreateProcessW(path.c_str(), commandLine.data(), (g_startVariant & 16u) != 0 ? nullptr : processSecurity.Attributes(),
                                (g_startVariant & 16u) != 0 ? nullptr : threadSecurity.Attributes(), TRUE,
-                               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
+                                 ((g_startVariant & 128u) != 0 ? CREATE_NO_WINDOW : DETACHED_PROCESS),
                                environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created) != FALSE;
   const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
   for (const PSID sid : derivedSids)

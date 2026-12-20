@@ -235,7 +235,7 @@ public:
     if (!ProbeIsBuilt())
       return;
     std::wstring results;
-    for (const unsigned variant : {32u, 0u, 1u, 2u, 6u, 8u, 16u, 64u, 49u, 127u})
+    for (const unsigned variant : {0u, 128u, 136u})
     {
       auto opened = Platform::OpenPort();
       Assert::IsTrue(opened.has_value());
