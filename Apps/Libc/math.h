@@ -1,8 +1,9 @@
-// math.h — the library's, stage 2b (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one
-// correctly rounded operation. sqrt is an instruction, and the rest of the mathematics (exp, log, pow, the
-// trigonometric functions, fma, hypot, cbrt) comes with stage 3. The rounding mode is always to nearest, there are no
-// exception flags, and math_errhandling is MATH_ERRNO: errno is set where C says an error occurs, and where it says
-// one may, as glibc does (Math.c has the table).
+// math.h — the library's (Design/Compiler.md, "The stages"). Stage 2b gave the routines whose result is exact or is
+// one correctly rounded operation (Math.c); stage 3b gives the float mathematics, each function correctly rounded
+// (MathTrigonometric.c, MathExponential.c, MathError.c, MathGamma.c, MathFma.c; ADR-024). sqrt and sqrtf are ordinary
+// functions that set errno and then use the instruction, which is the built-in __nc_sqrt or __nc_sqrtf (NcLibc.h).
+// The rounding mode is always to nearest, there are no exception flags, and math_errhandling is MATH_ERRNO: errno is
+// set where C says an error occurs, and where it says one may, as glibc does (Math.c has the table).
 #pragma once
 
 #include <stddef.h>
