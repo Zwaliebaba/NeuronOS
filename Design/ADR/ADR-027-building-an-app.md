@@ -1,8 +1,8 @@
 # ADR-027 — Building an app in the solution
 
-**Status:** proposed. The owner chose, on 2026-12-20, that the first app is `Apps/Hello` and is built
-but not run outside the tests, that each app is a project of its own, and that apps are built on x64
-only. The rest follows from those choices and is for the owner to confirm.
+**Status:** accepted by the owner, 2026-12-20, as written. The owner chose that the first app is
+`Apps/Hello` and is built but not run outside the tests, that each app is a project of its own, and
+that apps are built on x64 only, and then accepted the rest.
 
 ## Context
 
