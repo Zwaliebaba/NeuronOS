@@ -861,10 +861,14 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   // The program's AppContainer: its own for each program of each installation (ADR-025).
   const std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
   UniqueSid container;
-  const HRESULT derived = DeriveAppContainerSidFromAppContainerName(containerName.c_str(), container.Out());
-  if (FAILED(derived))
+  // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
+  // and found by its name after that.
+  HRESULT made = CreateAppContainerProfile(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
+  if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+    made = DeriveAppContainerSidFromAppContainerName(containerName.c_str(), container.Out());
+  if (FAILED(made))
   {
-    NoteFailure(L"DeriveAppContainerSid", static_cast<DWORD>(derived));
+    NoteFailure(L"AppContainerProfile", static_cast<DWORD>(made));
     return std::unexpected(PortFault::Failed);
   }
   if (!GrantProgram(path, container.Get()))
