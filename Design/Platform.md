@@ -1,7 +1,8 @@
 # The platform
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+**Status:** first design, agreed with the owner; last changed 2026-12-20. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design), and the other design documents build on it.
+The contract for the first stage, and how Windows provides it, is ADR-025 (2026-12-20).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -52,7 +53,7 @@ of them, and the other documents point here.
 
 | Process | One per | Holds | Checks and decides |
 |---|---|---|---|
-| **Launcher** | installation | Nothing once the services run | Starts the services, each confined to its row, and hands each its channels to the others. |
+| **Launcher** | installation | The right to start a process, and the jobs that hold them. No key, no socket and no content | Starts the services, each confined to its row, and hands each its channels to the others. Starts each instance when the runtime asks, and hands the runtime that instance's channel. It is the one process that is not confined, and it runs as long as the installation does. |
 | **Identity broker** | installation | The device's signing key and working key, the key that unwraps object keys, the session and its keys. No socket. | Whether a signer was a member at the log position it cites, and where its cut is. A token's chain, holder and expiry. Freshness. The egress check. It signs and seals what this device sends. |
 | **Network gate** | installation | Every socket, and one channel, to the identity broker. No key of yours and no key of a session. | Whether a datagram is well-formed as far as that can be told without a key. Whether its sender can be reached at the address it claims. How much it holds for one sender. Nothing about authority. |
 | **Object store** | installation | The byte stores. Ciphertext only, as a storage node holds. | The durability order. That a chunk matches its name and a version its manifest. The order of writes to an object this device decides. |
@@ -72,10 +73,14 @@ The identity broker, the object store, the runtime and the placement scheduler a
 - **The runtime is two programs** *(follows)*: the service in the table, and the interpreter that
   runs in each instance's process. The handle table, the protocol states and the label are kept by
   the service, because a fault in the interpreter must not reach them.
-- **A channel is handed to a process when it starts, and never afterwards.** A handle is a number
-  in the runtime's table for one instance, and the instance's one channel is how it names it. A
-  port never has to pass a channel across a channel, and every call an app makes passes through
-  the runtime, which is where it can be refused.
+- **A channel is handed to a process when it starts, with one exception** *(owner's decision,
+  2026-12-20; ADR-025)*. The runtime receives each instance's channel from the launcher, after it
+  has started. On Windows, a process that a confined process starts shares its confinement, so the
+  runtime can't start an instance itself without the instance sharing the runtime's. An instance
+  gets its one channel when it starts, and never another. A handle is a number in the runtime's
+  table for one instance, and the instance's one channel is how it names it. No channel crosses a
+  channel that an app can reach, and every call an app makes passes through the runtime, which is
+  where it can be refused.
 - **Content is read and written in the runtime and in the instance, and nowhere else.** The object
   store holds ciphertext only, which makes it the same thing on a home device, a node and a storage
   node. The broker unwraps an object's key for the runtime, and handles content only where it sends
@@ -94,8 +99,8 @@ The identity broker, the object store, the runtime and the placement scheduler a
 
 ## The platform contract
 
-What a port provides. This is the first list; the exact interface is an ADR written with the first
-port.
+What a port provides. The interface is `Platform/Port.h`, for the first stage's rows, and
+ADR-025 says how the Windows port provides each one.
 
 | Need | What the port provides |
 |---|---|
@@ -105,9 +110,10 @@ port.
 | **Randomness** | Bytes from the platform's own generator (AGENTS.md R15) |
 | **Network** | UDP datagrams over IPv4 and IPv6, and nothing else (AGENTS.md R24) |
 | **Storage** | Byte stores private to the installation, which only grow: a record is appended and flushed, and is durable when the port says it is — whole, or absent after a crash ([Objects.md](Objects.md#durability)) |
-| **Hardware keys** | Making keys that can't be exported, for the device: one to sign with and one to unwrap with. And reaching a security key, for the root keys ([Identity.md](Identity.md#principals)) |
-| **IPC** | A channel between two NeuronCore processes on one machine |
-| **Display and input** | A surface to draw on, and the keys and pointer ([Deferred](#deferred)) |
+| **Hardware keys** | Making keys that can't be exported, for the device: one to sign with and one to unwrap with. And reaching a security key, for the root keys ([Identity.md](Identity.md#principals)). Not in the first stage, which uses software keys |
+| **IPC** | A channel between two NeuronCore processes on one machine, carrying whole messages. A sender that has too much in flight is told so at once (*full*), and is told again when there is room |
+| **Start-up** | The bytes and the channels a process was started with. The launcher's bytes are its command line |
+| **Display and input** | A surface to draw on, and the keys and pointer ([Deferred](#deferred)). Not in the first stage |
 | **A console** | Lines of text out, for a machine with no display: a pairing code, a log |
 
 - **The contract is narrow, and the same on every platform** *(follows)*. Something one platform
@@ -126,7 +132,9 @@ port.
   opened again. What this gives up is a store that is rewritten in place: a cache device makes
   room by copying what it keeps into a new store.
 - **A service never waits inside the port, and keeps no state in static storage.** A port call
-  that can't finish at once returns, and its completion arrives later as an event. Both are decided
+  that can't finish at once returns, and its completion arrives later as an event. A process is one
+  thread, which takes the events one at a time from one call that waits up to a deadline, and it is
+  handed its port as an object rather than finding it in a global (ADR-025). Both are decided
   now because they are costly to change later, and they are what keeps a
   [simulated platform](#deferred) possible: installations that run in one process, from one seed.
 
@@ -144,9 +152,13 @@ by keeping each process to what it was handed.
   ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
   ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
-- **The port does the confining**, with what its platform offers: an AppContainer on Windows, and
-  seccomp and Landlock on Linux when that port is written. Each port's ADR says what its mechanism
-  stops and what it does not.
+- **The port does the confining**, with what its platform offers: on Windows a less privileged
+  AppContainer, in a job of its own, for every process but the launcher (ADR-025); on Linux seccomp
+  and Landlock, when that port is written. Each port's ADR says what its mechanism stops and what
+  it does not.
+- **The launcher is the one process that is not confined** *(follows)*. It starts every other
+  process, the instances included, holds nothing else, and reads only fixed-shape requests from
+  the runtime.
 - **A port that can't confine a process is not a port** *(follows)*. Confinement is part of the
   contract, not a hardening step for later. With it, a fault in the interpreter gives an attacker a
   process that can compute and can use the one channel it already held, and nothing more.
@@ -237,6 +249,8 @@ defended against from outside.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
   calls or its system libraries, its sockets, its key store. A port is the one place a platform's
   own headers are included.
+- **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
+  decision; ADR-025)*.
 - **It is built for x86_64 and arm64, and run on x86_64** *(owner's decision; ADR-016)*. No code
   is expected to depend on the processor; if some must, that is an ADR. Until the suites run on
   arm64, nothing here is known to work there.
@@ -246,7 +260,9 @@ defended against from outside.
 The first prototype comes in two stages ([Vision.md](Vision.md#scope-of-the-first-design)).
 
 1. **On one machine.** Two installations, as two sets of processes, talking over UDP on a link that
-   can be cut.
+   can be cut. A confined process can't reach the loopback interface on Windows, so the machine
+   needs a one-time setup by an administrator that exempts each installation's network gate, and
+   nothing else (ADR-025).
 2. **On two machines.** One stands in as the center and one as the edge, and the same signed
    component runs on both. For now both run Windows, which shows the machine contract between two
    real machines. Showing that nothing in the app or on the wire knows which platform is underneath
@@ -256,17 +272,17 @@ The first prototype comes in two stages ([Vision.md](Vision.md#scope-of-the-firs
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The platform contract in detail**, and how each port reaches its platform: on Windows, which
-  system libraries.
+- **The platform contract beyond the first stage**: hardware keys, and display and input. The first
+  stage's rows are settled (ADR-025).
 - **The Linux port**, and with it the toolchain that builds NeuronCore there. The code outside the
   port is meant to compile unchanged; which compiler, which standard library and which build are
   decided then.
-- **The IPC** between NeuronCore's processes: its framing, how a call is cancelled, and how
-  backpressure works. What a call carries is settled
+- **The IPC** between NeuronCore's processes: its messages, and how a call is cancelled. A channel
+  carries whole messages and pushes back on its sender (ADR-025). What a call carries is settled
   ([Components.md](Components.md#what-a-call-carries)), and a channel is handed over only when a
   process starts.
-- **Confinement on each platform**: the exact mechanism, the oldest version of the platform that has
-  it, and what it does not stop.
+- **Confinement on Linux**: the exact mechanism, the oldest version that has it, and what it does
+  not stop. Windows's is settled (ADR-025).
 - **Hardware keys on each platform**: how the device key is made and used, how a security key is
   reached, and what a machine without key hardware does — a container, and many rented machines.
   The algorithms both platforms' key hardware can sign with constrain the choice in
@@ -286,8 +302,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   rules for authority and commitment do not wait for it: they keep no state, and a harness runs
   them with no port at all ([Identity.md](Identity.md#concurrent-identity-events)). Whether it is
   built is to be decided. It could not be a port in the full sense, because it confines nothing.
-- **Storage in detail**: what makes a write durable on each platform, and what happens when the
-  platform's own backup or file-sync copies the store or puts an old copy back.
+- **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
+  or puts an old copy back. How a record is framed and made durable on Windows is settled
+  (ADR-025).
 - **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
   background, whether a UDP datagram can be received there, and whether downloaded code may run at
   all. What a phone can do as a narrow client before its platform has a port is an open topic

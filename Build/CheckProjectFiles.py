@@ -27,7 +27,7 @@ The fifteen rules, in the order they run:
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists.
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
-                  PLATFORM_SUBDIRECTORIES (none yet). Tests/ holds the test suites' directories and nothing else, and
+                  PLATFORM_SUBDIRECTORIES (Platform/Windows/). Tests/ holds the test suites' directories and nothing else, and
                   no suite sits at the top level; Tools/ holds the development tools' and Fuzz/ the fuzz targets' in
                   the same way.
   R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
@@ -81,6 +81,7 @@ PROJECTS = {
   "Crypto": "Crypto",
   "PCode": "PCode",
   "Runtime": "Runtime",
+  "Platform": "Platform",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
   "Pasm": "Tools/Pasm",
@@ -115,6 +116,8 @@ ALLOWED_DEPENDENCIES = {
   "Crypto": {"CoreLibrary"},
   "PCode": {"CoreLibrary"},
   "Runtime": {"PCode", "Crypto", "CoreLibrary"},
+  # The platform contract and, in Platform/Windows/, its port (ADR-025). It knows no service and no layer above it.
+  "Platform": set(),
   # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
   "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
   "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -139,10 +142,10 @@ ALLOWED_DEPENDENCIES = {
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
-# contract and in no other. Project name -> the platform directories it may have. There is no port project yet; when
-# it lands it adds itself here as e.g. "Platform": {"Windows"}, and only the files in that directory may include a
-# Windows SDK header (PlatformHeaders).
-PLATFORM_SUBDIRECTORIES = {}
+# contract and in no other. Project name -> the platform directories it may have. Only the files in such a directory
+# may include a Windows SDK header (PlatformHeaders). The contract's own headers sit directly in Platform/ and name no
+# platform (ADR-025).
+PLATFORM_SUBDIRECTORIES = {"Platform": {"Windows"}}
 
 # Apps/ holds the C that is compiled by ncc and never by MSVC: one directory per body of app sources, flat, of .c and
 # .h files only (R7, ADR-012). It belongs to no project, so this checker is what keeps its shape.
