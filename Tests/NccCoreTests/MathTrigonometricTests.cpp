@@ -68,13 +68,13 @@ int main(void)
 )C";
 
 /// Runs the call over the cases and asserts that every one gave what MPFR does.
-void AssertCases(std::string_view _call, const std::string& _cases)
+void AssertCases(std::string_view _call, std::string_view _cases)
 {
   std::string text(PROGRAM_START);
   text += _cases;
   text += "};\n#define CALL ";
   text += _call;
-  text += "\n";
+  text += '\n';
   text += PROGRAM_END;
   const ProgramRun run = RunProgram(text);
   Logger::WriteMessage(run.output.c_str());
@@ -83,7 +83,7 @@ void AssertCases(std::string_view _call, const std::string& _cases)
 }
 
 /// The cases of sinf.
-const std::string SINF_CASES =
+constexpr std::string_view SINF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x7f800000u, 0x00000000u, 0x7fc00000u, 33u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0x00000001u, 0x00000000u, 0x00000001u, 34u},
@@ -144,7 +144,7 @@ const std::string SINF_CASES =
 )C";
 
 /// The cases of cosf.
-const std::string COSF_CASES =
+constexpr std::string_view COSF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x3f800000u, 0u}, {0x7f800000u, 0x00000000u, 0x7fc00000u, 33u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0x00000001u, 0x00000000u, 0x3f800000u, 0u},
@@ -204,7 +204,7 @@ const std::string COSF_CASES =
 )C";
 
 /// The cases of tanf.
-const std::string TANF_CASES =
+constexpr std::string_view TANF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x7f800000u, 0x00000000u, 0x7fc00000u, 33u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0x00000001u, 0x00000000u, 0x00000001u, 34u},
@@ -265,7 +265,7 @@ const std::string TANF_CASES =
 )C";
 
 /// The cases of asinf.
-const std::string ASINF_CASES =
+constexpr std::string_view ASINF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x00000001u, 0x00000000u, 0x00000001u, 34u},
 {0x3f800001u, 0x00000000u, 0x7fc00000u, 33u}, {0x40000000u, 0x00000000u, 0x7fc00000u, 33u},
@@ -304,7 +304,7 @@ const std::string ASINF_CASES =
 )C";
 
 /// The cases of acosf.
-const std::string ACOSF_CASES =
+constexpr std::string_view ACOSF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x3fc90fdbu, 0u}, {0x00000001u, 0x00000000u, 0x3fc90fdbu, 0u},
 {0x3f800001u, 0x00000000u, 0x7fc00000u, 33u}, {0x40000000u, 0x00000000u, 0x7fc00000u, 33u},
@@ -343,7 +343,7 @@ const std::string ACOSF_CASES =
 )C";
 
 /// The cases of atanf.
-const std::string ATANF_CASES =
+constexpr std::string_view ATANF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x7f800000u, 0x00000000u, 0x3fc90fdbu, 0u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0x00000001u, 0x00000000u, 0x00000001u, 34u},
@@ -382,7 +382,7 @@ const std::string ATANF_CASES =
 )C";
 
 /// The cases of atan2f.
-const std::string ATAN2F_CASES =
+constexpr std::string_view ATAN2F_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x00000000u, 0x80000000u, 0x40490fdbu, 0u},
 {0x00000000u, 0x00000001u, 0x00000000u, 0u}, {0x00000000u, 0x80000001u, 0x40490fdbu, 0u},
