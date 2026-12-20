@@ -336,7 +336,7 @@ public:
     }
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
     Assert::IsTrue(std::filesystem::is_directory(ProbeProfileFolder()), L"the probe's AppContainer has a profile folder");
-    for (const char* what : {"file", "profile", "folder", "registry", "parent", "process", "socket"})
+    for (const char* what : {"file", "profile", "folder", "storage", "registry", "parent", "process", "socket"})
     {
       const std::wstring name(what, what + std::char_traits<char>::length(what));
       Assert::IsTrue(outcomes.contains(what), (L"no report on " + name).c_str());

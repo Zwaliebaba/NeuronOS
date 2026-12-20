@@ -28,8 +28,6 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "mincore.lib")
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "userenv.lib")
 
 namespace Neuron::Platform
 {
@@ -388,10 +386,59 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
   return written;
 }
 
+/// The functions of userenv.dll and combase.dll that only a launcher calls, found when it starts a process. Linking
+/// them would load them into every process this port is in, and ole32.dll with them user32.dll, which fails to start
+/// in an LPAC (ADR-025). The libraries stay loaded while this lives.
+class ProfileFunctions
+{
+public:
+  using Create = decltype(&CreateAppContainerProfile);
+  using Derive = decltype(&DeriveAppContainerSidFromAppContainerName);
+  using Folder = decltype(&GetAppContainerFolderPath);
+  using Free = decltype(&CoTaskMemFree);
+
+  ProfileFunctions() noexcept
+  {
+    m_userenv = LoadLibraryExW(L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    m_combase = LoadLibraryExW(L"combase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (m_userenv == nullptr || m_combase == nullptr)
+      return;
+    create = reinterpret_cast<Create>(GetProcAddress(m_userenv, "CreateAppContainerProfile"));
+    derive = reinterpret_cast<Derive>(GetProcAddress(m_userenv, "DeriveAppContainerSidFromAppContainerName"));
+    folder = reinterpret_cast<Folder>(GetProcAddress(m_userenv, "GetAppContainerFolderPath"));
+    free = reinterpret_cast<Free>(GetProcAddress(m_combase, "CoTaskMemFree"));
+  }
+  ProfileFunctions(const ProfileFunctions&) = delete;
+  ProfileFunctions& operator=(const ProfileFunctions&) = delete;
+  ProfileFunctions(ProfileFunctions&&) = delete;
+  ProfileFunctions& operator=(ProfileFunctions&&) = delete;
+  ~ProfileFunctions()
+  {
+    if (m_combase != nullptr)
+      FreeLibrary(m_combase);
+    if (m_userenv != nullptr)
+      FreeLibrary(m_userenv);
+  }
+
+  [[nodiscard]] bool Found() const noexcept
+  {
+    return create != nullptr && derive != nullptr && folder != nullptr && free != nullptr;
+  }
+
+  Create create = nullptr;
+  Derive derive = nullptr;
+  Folder folder = nullptr;
+  Free free = nullptr;
+
+private:
+  HMODULE m_userenv = nullptr;
+  HMODULE m_combase = nullptr;
+};
+
 /// Takes the AppContainer's access away from its profile's folder, which Windows grants it: otherwise every process of
 /// the program would hold a folder it could write to and find again (ADR-025, AGENTS.md R26). The folder and the
 /// package folder above it are left to this account alone.
-bool CloseProfileFolder(PSID _container) noexcept
+bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noexcept
 {
   LPWSTR sidText = nullptr;
   if (ConvertSidToStringSidW(_container, &sidText) == FALSE)
@@ -400,7 +447,7 @@ bool CloseProfileFolder(PSID _container) noexcept
     return false;
   }
   PWSTR found = nullptr;
-  const HRESULT located = GetAppContainerFolderPath(sidText, &found);
+  const HRESULT located = _functions.folder(sidText, &found);
   LocalFree(sidText);
   if (FAILED(located))
   {
@@ -408,7 +455,7 @@ bool CloseProfileFolder(PSID _container) noexcept
     return false;
   }
   std::wstring folder(found);
-  CoTaskMemFree(found);
+  _functions.free(found);
 
   OwnerOnlySecurity security;
   if (!security.Build(GENERIC_ALL, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE))
@@ -909,17 +956,23 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   // The program's AppContainer: its own for each program of each installation (ADR-025).
   const std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
   UniqueSid container;
+  const ProfileFunctions profiles;
+  if (!profiles.Found())
+  {
+    NoteFailure(L"ProfileFunctions", GetLastError());
+    return std::unexpected(PortFault::Failed);
+  }
   // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
   // and found by its name after that.
-  HRESULT made = CreateAppContainerProfile(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
+  HRESULT made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
   if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
-    made = DeriveAppContainerSidFromAppContainerName(containerName.c_str(), container.Out());
+    made = profiles.derive(containerName.c_str(), container.Out());
   if (FAILED(made))
   {
     NoteFailure(L"AppContainerProfile", static_cast<DWORD>(made));
     return std::unexpected(PortFault::Failed);
   }
-  if (!CloseProfileFolder(container.Get()) || !GrantProgram(path, container.Get()))
+  if (!CloseProfileFolder(profiles, container.Get()) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.

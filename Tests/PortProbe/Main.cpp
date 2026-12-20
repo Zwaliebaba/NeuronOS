@@ -18,6 +18,7 @@
 
 #include <winsock2.h>
 #include <windows.h>
+#include <userenv.h>
 
 #include <charconv>
 #include <cstdint>
@@ -189,6 +190,31 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
   Report(_port, report, "folder " + Outcome(own != INVALID_HANDLE_VALUE, GetLastError()));
   if (own != INVALID_HANDLE_VALUE)
     CloseHandle(own);
+
+  // The registry storage Windows made for the probe's own AppContainer, which only a process inside it can name.
+  // userenv.dll is loaded here and not linked, as in the port, so that the probe starts as every process does.
+  HKEY storage = nullptr;
+  HRESULT located = E_FAIL;
+  if (const HMODULE userenv = LoadLibraryExW(L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); userenv != nullptr)
+  {
+    const auto locate =
+      reinterpret_cast<decltype(&GetAppContainerRegistryLocation)>(GetProcAddress(userenv, "GetAppContainerRegistryLocation"));
+    if (locate != nullptr)
+      located = locate(KEY_SET_VALUE, &storage);
+    FreeLibrary(userenv);
+  }
+  if (SUCCEEDED(located))
+  {
+    constexpr std::wstring_view VALUE = L"written";
+    const LSTATUS stored = RegSetValueExW(storage, L"PortProbe", 0, REG_SZ, reinterpret_cast<const BYTE*>(VALUE.data()),
+                                          static_cast<DWORD>((VALUE.size() + 1) * sizeof(wchar_t)));
+    Report(_port, report, "storage " + Outcome(stored == ERROR_SUCCESS, static_cast<DWORD>(stored)));
+    RegCloseKey(storage);
+  }
+  else
+  {
+    Report(_port, report, "storage " + Outcome(false, HRESULT_CODE(located)));
+  }
 
   HKEY key = nullptr;
   const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_READ, &key);

@@ -159,8 +159,11 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 ### Processes on Windows
 
 - **The start-up pipe** is a channel pair of the port's own, made as every channel is. The launcher
-  keeps one end and the child inherits the other, whose handle value reaches it as the one
-  variable of its environment besides `SystemRoot`: `NEURONCORE_STARTUP`, eight hexadecimal digits.
+  keeps one end and the child inherits the other, whose handle value reaches it in its
+  environment as `NEURONCORE_STARTUP`, eight hexadecimal digits. The environment holds that,
+  `SystemRoot`, and `LOCALAPPDATA`, `TEMP` and `TMP`, which Windows rewrites to point into the
+  AppContainer's profile: without them `CreateProcessW` failed with "environment variable not
+  found" on the CI runner.
   The record is one message, all little-endian: a `u32` version (1), a `u32` of flags (1 for
   `receivesChannels`), a `u32` channel count, a `u32` length of the start-up bytes, then each
   channel's handle value as a `u32`, then the bytes. A handle value fits in 32 bits, because
@@ -185,9 +188,13 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `CreateProcessW` failed with "file not found" on the CI runner, and Microsoft documents the
   profile as the way to launch one and nothing else. A profile is a registry key and a folder
   under the account's local application data, one for each program of each installation, and it
-  stays after the process ends, like the entry on the program's file. The process is not told
-  where its folder is, and as an LPAC it can reach nothing there without a capability. Removing
-  them belongs with installing, which is deferred. The hash names the container; it is not a
+  stays after the process ends, like the entry on the program's file. Windows grants the
+  AppContainer its profile's folder, which would give every process of the program a place to
+  write and find again (AGENTS.md R26), so on each start the port gives that folder, and the
+  package folder above it, a protected access-control list for the account alone, and the probe
+  checks that it can write nothing there. The profile's storage in the registry, which Windows
+  names only to a process inside the AppContainer, is tried by the probe too. Removing profiles
+  belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
   exception rather than reporting it, and allows one active process. **The process** starts
