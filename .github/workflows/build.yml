@@ -18,11 +18,11 @@ name: Build
 # Design/Platform.md). A second port lands together with a job for it here, because a port CI
 # never built is a port nobody knows works.
 #
-# x64 IS RUN, ARM64 IS ONLY BUILT (owner decision, 2026-12-19; ADR-016). The checkers and the
-# suites run on x64. ARM64 is cross-compiled on the same x64 runner, in Debug, and nothing built
-# for it runs here: an x64 machine cannot run ARM64 code. The build is what catches code that only
-# compiles for x64 and a project that lost its ARM64 configuration; Build/CheckProjectFiles.py holds
-# every ARM64 setting to its x64 one, so Release|ARM64 is covered the way Release|x64 is.
+# x64 ONLY, though the projects build for ARM64 too (owner decisions, 2026-12-19 and 2026-12-20;
+# ADR-016). ARM64 is built on the owner's machine when it is needed. What stands in for it here is
+# the "Check the build shape" step: Build/CheckProjectFiles.py holds every ARM64 setting to its x64
+# one, as it holds Release to Debug. It holds the settings, not the code: code that compiles only
+# for x64 shows first in the next ARM64 build.
 #
 # DEBUG, NOT RELEASE (owner decision, 2026-12-19). The Windows build is the slow half of the
 # pipeline and a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
@@ -256,57 +256,6 @@ jobs:
         with:
           name: test-results-asan
           path: TestResults
-          if-no-files-found: ignore
-
-  arm64:
-    name: Debug|ARM64 (build only)
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 30
-
-    env:
-      CONFIGURATION: Debug
-      PLATFORM: ARM64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v2
-
-      # A cross-compile: the runner is x64, and MSVC's ARM64 tools run on it.
-      - name: Build
-        shell: pwsh
-        run: |
-          msbuild $env:SOLUTION `
-            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
-            /m /nologo /v:minimal /warnaserror `
-            /flp:LogFile=build-arm64.log`;Verbosity=normal
-
-      # Nothing built here can run on this runner, so the one check on the output is that it is ARM64
-      # code: the machine field of each executable's and each suite's PE header is 0xAA64. An ARM64EC
-      # or an x64 image here would mean a setting that the checker does not know about.
-      - name: Check that what was built is ARM64
-        shell: pwsh
-        run: |
-          $images = @(Get-ChildItem "ARM64\$env:CONFIGURATION" -Include '*.exe', '*.dll' -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -like '*Tests.dll' -or $_.Extension -eq '.exe' })
-          if ($images.Count -eq 0) { throw "The ARM64 build produced no executable and no test suite." }
-          $wrong = @()
-          foreach ($image in $images) {
-            $bytes = [System.IO.File]::ReadAllBytes($image.FullName)
-            $header = [System.BitConverter]::ToInt32($bytes, 0x3C)
-            $machine = [System.BitConverter]::ToUInt16($bytes, $header + 4)
-            Write-Output ("{0,-28} machine 0x{1:X4}" -f $image.Name, $machine)
-            if ($machine -ne 0xAA64) { $wrong += $image.Name }
-          }
-          if ($wrong.Count -ne 0) { throw "Not ARM64: $($wrong -join ', ')" }
-
-      - name: Upload the build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-arm64
-          path: build-arm64.log
           if-no-files-found: ignore
 
   format:

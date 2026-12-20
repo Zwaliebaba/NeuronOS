@@ -1,16 +1,18 @@
 # ADR-016 — ARM64 is built, and not run
 
 **Status:** accepted by the owner, 2026-12-19: that every project builds for ARM64 as well as
-x64, that CI runs x64 only, that CI compiles Debug|ARM64 without running it, that `Asan` stays
-x64 only, and that the ARM64 settings sit beside the x64 ones in each project file.
+x64, that CI builds and runs x64 only, that `Asan` stays x64 only, and that the ARM64 settings
+sit beside the x64 ones in each project file. A CI job that compiled Debug|ARM64 was tried and
+then dropped by the owner's decision of 2026-12-20: ARM64 is built on the owner's machine when
+it is needed.
 
 ## Context
 
 AGENTS.md §3 said x64 was the only processor and forbade ARM64 configurations. The owner wants
 the tree to build for ARM64 on Windows too. CI should still run on x64 alone.
 
-An x64 machine cannot run ARM64 code. Whatever is built for ARM64 here can only be compiled and
-checked, never tested. So the question is how much of ARM64 can be held without running it, and
+An x64 machine cannot run ARM64 code. Whatever is built for ARM64 on one can only be compiled
+and checked, never tested. So the question is how much of ARM64 can be held without running it, and
 how to say plainly what isn't held.
 
 Where the two processors differ in a way this code can see, the design already decided the
@@ -44,24 +46,23 @@ answer, so the interpreter does not depend on the processor:
   The checker requires both rules.
 - **Build output goes to `ARM64\<Configuration>\`** at the repository root. Intermediates go to
   each project's own `ARM64\` folder, which is ignored like `x64\`.
-- **CI compiles Debug|ARM64 and runs nothing**, in a job of its own: "Debug|ARM64 (build only)".
-  - It cross-compiles on the same `windows-2025-vs2026` image the x64 jobs use, with
-    `/warnaserror`.
-  - It then reads the machine field of every executable and every suite it built, and fails
-    unless that field is `0xAA64`. This one check of the output catches an x64 or ARM64EC image
-    turning up under `ARM64\`.
-  - Release|ARM64 isn't built in CI, for the reason Release|x64 isn't (AGENTS.md §6). The
-    platform alignment rule stands in for it.
+- **CI does not build ARM64** (owner decision, 2026-12-20). ARM64 is built on the owner's
+  machine, from Visual Studio or with `msbuild /p:Platform=ARM64`, when it is needed. What
+  stands in for it in CI is the platform alignment rule above, as it stands in for Release
+  (AGENTS.md §6). It holds the settings and not the code: code that compiles only for x64 shows
+  first in the next ARM64 build.
 - **No code is written for one processor.** Today nothing names `_M_ARM64` or `_M_X64`, and
-  nothing needs to. Code that must would be an ADR ([Platform.md](../Platform.md)). `CoreLibrary/Machine.h` asserts a 64-bit little-endian machine, and ARM64 Windows is
-  one.
+  nothing needs to. Code that must would be an ADR ([Platform.md](../Platform.md)).
+  `CoreLibrary/Machine.h` asserts a 64-bit little-endian machine, and ARM64 Windows is one.
 
 ## Trial
 
-The first ARM64 build, CI run 50543032521, on toolset v145:
+Before it was dropped, a CI job cross-compiled the tree for ARM64 on the `windows-2025-vs2026`
+image, with toolset v145 and `/warnaserror`, and then read the machine field of every executable
+and suite it built. The first run, 50543032521:
 
 - **Build:** Debug|ARM64 cross-compiled with no warnings in 48 s. The whole job took about a
-  minute, and it runs in parallel with the x64 jobs, so it adds nothing to the pipeline's length.
+  minute.
 - **Machine check:** all seven suites, `Pasm.exe` and `Ncc.exe` reported machine `0xAA64`.
 - **Runner:** the runner image needed nothing added. MSVC's ARM64 tools and the ARM64 unit-test
   library are already on it.

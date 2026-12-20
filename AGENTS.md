@@ -412,17 +412,16 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has five jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has four jobs:
 
 | Job | Steps |
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
-| **Windows**, **Debug\|ARM64** | build the solution, cross-compiled → check that every executable and suite is an ARM64 image. Nothing runs ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
 
-**CI does not build Release** (owner decision, 2026-12-19), on either processor. The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for it is the static alignment check in `CheckProjectFiles.py` (§3) and a Release build by whoever makes a claim about Release.
+**CI does not build Release** (owner decision, 2026-12-19), **and does not build ARM64** (owner decision, 2026-12-20; [ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for each is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about Release or ARM64.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
