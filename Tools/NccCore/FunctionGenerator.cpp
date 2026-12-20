@@ -515,7 +515,7 @@ private:
 
   /// Brings the value in `_slot`, if its type is a `_BitInt` narrower than its slot, back to what its width holds: a
   /// signed one sign-extended from its top bit and an unsigned one with nothing above it, as every value of the type
-  /// lives in a slot (ADR-024). Any other type is left as it is.
+  /// lives in a slot (ADR-023). Any other type is left as it is.
   void NormalizeBits(std::uint16_t _slot, TypeId _type) noexcept
   {
     if (!m_types.IsBitInt(_type))

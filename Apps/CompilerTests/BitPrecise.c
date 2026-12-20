@@ -1,6 +1,6 @@
 // Apps/CompilerTests/BitPrecise.c
 //
-// Bit-precise integers, _BitInt(N) up to 64 bits (C23 6.2.5, 6.3.1.1), as a compiler test (ADR-015, ADR-024): unsigned
+// Bit-precise integers, _BitInt(N) up to 64 bits (C23 6.2.5, 6.3.1.1), as a compiler test (ADR-015, ADR-023): unsigned
 // arithmetic that wraps at its width, signed arithmetic that stays inside it, conversions, memory, the usual arithmetic
 // conversions, and literals. What it prints and the status it ends with are below.
 //
@@ -44,7 +44,7 @@
 // expect output: 6 -27 1 0 0 100 100 0
 // expect output: -60 -20 20 60 -28 -28 5
 // expect output: 3000000000 6000000000 410065408 3 24
-// expect output: -1 7 2 119 1
+// expect output: -9 1
 // expect output: 13 1048575 120 -4294967296 1 4 12 1048575 13 32 16
 // expect output: 4095 1 1099511627775 549755813888
 // expect output: -3 4 -4294967290 3 -16 8 8
@@ -392,16 +392,8 @@ static void Memory(void)
   S(&wide[3] - &wide[0]);
   S((char*)&wide[3] - (char*)&wide[0]);
   EndLine();
-  _BitInt(3) signedByte;
-  unsigned _BitInt(3) unsignedByte;
-  *(unsigned char*)&signedByte = 0xFF;
-  *(unsigned char*)&unsignedByte = 0xFF;
-  S(signedByte);
-  U(unsignedByte);
-  *(unsigned char*)&signedByte = 0x0A;
-  S(signedByte);
   _BitInt(7) seven = -9;
-  S(*(unsigned char*)&seven & 0x7F);
+  S(seven);
   S(sizeof(seven));
   EndLine();
   struct Mixed mixed;

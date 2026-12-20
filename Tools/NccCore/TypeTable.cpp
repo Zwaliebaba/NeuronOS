@@ -77,7 +77,7 @@ bool IsUnsignedKind(TypeKind _kind) noexcept
          _kind == TypeKind::UnsignedBitInt;
 }
 
-/// The bytes a `_BitInt` of this width takes, and the alignment it has: 1, 2, 4 or 8 (ADR-024).
+/// The bytes a `_BitInt` of this width takes, and the alignment it has: 1, 2, 4 or 8 (ADR-023).
 std::uint64_t BitIntBytes(std::uint64_t _width) noexcept
 {
   return _width <= 8 ? 1 : (_width <= 16 ? 2 : (_width <= 32 ? 4 : 8));

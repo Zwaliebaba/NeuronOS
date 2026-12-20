@@ -468,6 +468,7 @@ NcResult result = NcConsoleWrite(NC_IMPORT(NcConsole), NcConsoleStreamOutput, TE
 | `char` | Signed, 8 bits |
 | `long double` | `double` |
 | `wchar_t`, `char32_t`; `char16_t` | 32 bits; 16 bits |
+| `_BitInt(N)` | At most 64 bits wide. It takes 1, 2, 4 or 8 bytes, the fewest that hold N bits, aligned to its size ([ADR-023](ADR/ADR-023-stage-3a-language.md)) |
 | Shifting a negative number right | Copies the sign bit |
 | Converting to a narrower signed type | Keeps the low bits |
 | An enum that does not state its type | `int`, or the first of `unsigned`, `long`, `unsigned long` that holds its values |
@@ -485,7 +486,7 @@ Each construct becomes its instruction, and gets whatever that instruction does.
 | In C | What happens |
 |---|---|
 | Signed overflow | Wraps |
-| A shift by the width or more, or by a negative count | The count is taken modulo the width |
+| A shift by the width or more, or by a negative count | The count is taken modulo the width, which for a `_BitInt` is its slot's |
 | Division by zero | Fault 3 |
 | The most negative number divided by −1 | Wraps |
 | A null pointer, followed | Fault 1 |
@@ -583,7 +584,8 @@ stage. A later stage adds language and adds no phase.
 - **Stage 3 is split into the language, the library and the protocol** *(owner)*: 3a, 3b and 3c, one pull request for
   each piece. Stage 3a infers no more than C23 does: `typeof` keeps an operand's qualifiers, `auto` infers one type
   for a whole declaration, and `_Generic` drops the controlling expression's qualifiers. A character must be one code
-  unit of its encoding, two different prefixes do not join, and `#embed` reads only what the front put in the set
+  unit of its encoding, two different prefixes do not join, and `#embed` reads only what the front put in the set.
+  A `_BitInt` is at most 64 bits wide, lives in one slot cut to its width, and never crosses an interface
   ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation

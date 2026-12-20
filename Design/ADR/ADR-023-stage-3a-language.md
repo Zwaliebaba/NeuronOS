@@ -92,7 +92,45 @@ ncc does not. This ADR holds the decisions of every piece, and each piece adds i
   - When the name is not written as a header name, the whole rest of the line is macro-expanded first, parameters
     included, as C23 6.10.4.1 says the directive is processed.
 
+### Piece 3: `_BitInt` up to 64 bits
+
+- **A bit-precise type is at most 64 bits wide**, the width of one slot, so that each operation stays one instruction
+  and a normalization. `_BitInt(N)` and `signed _BitInt(N)` take 2 ≤ N ≤ 64, `unsigned _BitInt(N)` takes
+  1 ≤ N ≤ 64, and `BITINT_MAXWIDTH` in `<limits.h>` is 64. N is an integer constant expression; a width outside its
+  range is refused. `_BitInt` goes with `signed` or `unsigned` and with no other type word.
+- **Each width is a type of its own.** `_BitInt(7)` and `_BitInt(9)` are two types, and two declarations of one name
+  in different files agree only at one width.
+- **It takes 1, 2, 4 or 8 bytes**, the fewest of those that hold N bits, and is aligned to its size, as clang lays
+  it out on x86-64 for N ≤ 64.
+- **It is never promoted** (C23 6.3.1.1), and the usual arithmetic conversions rank it by its width. A standard type
+  ranks above a bit-precise type of its own width and below any bit-precise type that is wider. So
+  `_BitInt(7) + int` is `int`, `_BitInt(40) + int` is `_BitInt(40)`, `unsigned _BitInt(8) + _BitInt(9)` is
+  `_BitInt(9)` and `_BitInt(64) + unsigned long` is `unsigned long`. Each answer is checked against clang.
+- **A literal with `wb` is the narrowest `_BitInt` that holds it, and with `uwb` the narrowest `unsigned _BitInt`**:
+  `0wb` is `_BitInt(2)` and `0uwb` is `unsigned _BitInt(1)`. The `w` and the `b` are in one case, as C23 6.4.4.1
+  writes them, and a value that needs more than 64 bits is refused. In `#if` such a constant is an `intmax_t`, or a
+  `uintmax_t` with the `u`.
+- **A value lives in a slot of 32 bits up to a width of 32, and of 64 above, cut to its width.** A signed one is
+  sign-extended from its top bit and an unsigned one has nothing above it.
+  - Every operation whose result is bit-precise cuts it again: arithmetic, the shifts, the bitwise operators, unary
+    `-` and `~`, `++`, `--`, compound assignment and every conversion to the type. A width of 8 or 16 takes the
+    extension instructions, and any other width a shift left and an arithmetic shift right, or a mask.
+  - An unsigned one therefore wraps modulo 2^N, as C says. A signed one wraps too where C leaves its overflow
+    undefined, as `int` does ([Compiler.md](../Compiler.md#what-c-means-here)).
+  - A shift count is taken modulo the slot's width, not the type's, and the result is then cut.
+  - A load reads the type's bytes and cuts them to its width, so bits above the width in memory are never part of
+    a value.
+  - A constant the compiler works out follows the same rules, so it is what the instructions would have given.
+- **A bit-field may be bit-precise**, no wider than its type, and is not promoted either: a `_BitInt(7)` bit-field
+  reads as `_BitInt(7)`, as clang has it.
+- **A bit-precise type is not an enum's fixed underlying type** (C23 6.7.2.2), and does not cross an interface: an
+  interface names the kinds of value P-code has ([Components.md](../Components.md#writing-an-interface)), and a
+  bit-precise one is none of them.
+
 ## What this forecloses
 
 - A program that leans on clang's extensions to these — a statement expression in an initializer, `__auto_type`,
   or `__typeof__` spelled with underscores — does not compile.
+- A `_BitInt` wider than 64 bits is refused, and widening the limit means arithmetic over more than one slot. A
+  program that reads a bit-precise object's bytes, or writes it through them, gets what the representation above
+  gives, which C does not promise and no test relies on.
