@@ -431,7 +431,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |

@@ -73,6 +73,9 @@ The rules the answer has to fit:
   every `.c` under `Apps/` except the compiler tests' programs. An app has a `main` of its own, so
   the suite now compiles only `Apps/Libc`'s `.c` files and offers every header under `Apps/`, as ncc
   offers every header under an include directory.
+- **CI checks that every app built its component.** After the solution builds in Debug|x64, a step
+  fails when an app has no `x64\Debug\<Name>.component`. A Utility project whose target never ran
+  builds green and writes nothing, the same trap as a test suite with no tests (AGENTS.md §3).
 - **The target is written out in the app's project.** One app does not make a shared `.props` file.
   The second app does: it moves the target into a file both import, rather than copying it.
 
@@ -116,7 +119,8 @@ In a Linux container, which has no MSBuild ([AGENTS.md §3](../../AGENTS.md#3-bu
   - a project file in `Libc`;
   - a `ClCompile` item in an app;
   - an app built in `Debug|ARM64`.
-- `NccCoreTests` runs 689 tests with 0 failures, `HelloRunsAsItsFileSays` among them.
+- `NccCoreTests` runs 725 tests with 0 failures, `HelloRunsAsItsFileSays` among them.
 - The command line `NccComponent` runs, with ncc's front built by g++, writes `Hello.component`, and
   writes it again with the same bytes.
-- The project's MSBuild has not run here. The Windows CI job's solution build is its first build.
+- The project's MSBuild has not run here. The Windows CI job's solution build is its first build, and
+  the step above is what shows that the target ran.

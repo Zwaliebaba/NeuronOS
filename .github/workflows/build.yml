@@ -165,6 +165,19 @@ jobs:
             /m /nologo /v:minimal /warnaserror `
             /flp:LogFile=build.log`;Verbosity=normal
 
+      # Every app's component, which its project's ncc target writes (ADR-027). A Utility project
+      # whose target never ran builds green and writes nothing, so a missing component is a failure.
+      - name: Check every app was built
+        shell: pwsh
+        run: |
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
+            $component = "x64\$env:CONFIGURATION\$($app.Name).component"
+            if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
+            Write-Output "app: $component, $((Get-Item $component).Length) bytes"
+          }
+
       # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
       # found" as a pass, so an empty result is turned into a failure here: a solution with no test
       # suite at all is not a solution that passed its tests (AGENTS.md §3).
