@@ -245,11 +245,18 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
   }
 
   // A datagram to the loopback interface: an AppContainer without the network grant reaches no address at all.
+  // Inside an LPAC with no capability, Winsock may not start at all, which leaves the probe without a socket as surely
+  // as a refused send: that is reported as "unstarted" with what WSAStartup answered, which it returns rather than sets.
   WSADATA winsock{};
-  bool sent = false;
-  DWORD socketError = ERROR_SUCCESS;
-  if (WSAStartup(MAKEWORD(2, 2), &winsock) == 0)
+  const int winsockStarted = WSAStartup(MAKEWORD(2, 2), &winsock);
+  if (winsockStarted != 0)
   {
+    Report(_port, report, "socket unstarted " + std::to_string(winsockStarted));
+  }
+  else
+  {
+    bool sent = false;
+    DWORD socketError = ERROR_SUCCESS;
     const SOCKET datagram = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (datagram != INVALID_SOCKET)
     {
@@ -268,8 +275,8 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
       socketError = static_cast<DWORD>(WSAGetLastError());
     }
     WSACleanup();
+    Report(_port, report, "socket " + Outcome(sent, socketError));
   }
-  Report(_port, report, "socket " + Outcome(sent, socketError));
 
   const auto line = _port.WriteLine("PortProbe: a line from a confined process");
   Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));

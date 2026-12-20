@@ -336,7 +336,10 @@ public:
     {
       const std::wstring name(what, what + std::char_traits<char>::length(what));
       Assert::IsTrue(outcomes.contains(what), (L"no report on " + name).c_str());
-      Assert::AreEqual(std::string("denied"), outcomes[what], (L"what the probe was answered: " + name).c_str());
+      // A probe whose Winsock does not start holds no socket either (Tests/PortProbe/Main.cpp).
+      const bool refused = outcomes[what] == "denied" || (name == L"socket" && outcomes[what].starts_with("unstarted "));
+      Assert::IsTrue(refused,
+                     (L"what the probe was answered: " + name + L" " + std::wstring(outcomes[what].begin(), outcomes[what].end())).c_str());
     }
   }
 };

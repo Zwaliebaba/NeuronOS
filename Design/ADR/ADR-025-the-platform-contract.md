@@ -314,9 +314,14 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   given, and that the console refuses what is not a line. It runs in Debug and in `Asan` like
   every suite. Channels are tested with both ends in the suite's process. **Confinement is
   proved by a probe** *(owner's decision, 2026-12-20)*: `Tests/PortProbe`, a program the suite
-  starts through `StartProcess`. It tries to open a file, open a socket, start a process, open
-  its parent and read the account's profile, and reports each answer over its channel. The suite
-  holds each answer to `Denied`. The probe is an application, so it has no `Asan`
+  starts through `StartProcess`. It tries to open a file, read the account's profile, write in its
+  own profile's folder and in its own registry storage, read the account's registry, open its
+  parent, start a process and send a datagram, and reports each answer over its channel. The
+  suite holds each answer to a refusal. Two refusals are not "access denied": a child process is
+  refused by its own error, and Winsock does not start at all inside an LPAC with no capability,
+  which leaves the probe without a socket as surely. That second fact matters to the UDP row: the
+  network gate will need more than the network capabilities to start Winsock, or to be something
+  other than an LPAC, and that row finds out which. The probe is an application, so it has no `Asan`
   configuration, and the suite's `Asan` run skips the tests that need it. AGENTS.md §2 makes room
   for it in `Tests/` as a test program. The suite does not reference the probe's project, because
   a reference would ask MSBuild to build the probe in `Asan`; the solution builds it beside the
