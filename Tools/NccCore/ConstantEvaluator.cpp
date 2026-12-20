@@ -22,7 +22,7 @@ namespace Neuron::NccCore
 
 std::uint64_t NormalizeInteger(const TypeTable& _types, std::uint64_t _value, TypeId _type) noexcept
 {
-  const std::uint64_t bits = _types.SizeOf(_type) * 8;
+  const std::uint64_t bits = _types.BitWidthOf(_type);
   if (bits == 0 || bits >= 64)
   {
     return _value;
@@ -53,6 +53,18 @@ static_assert(std::numeric_limits<float>::is_iec559 && std::numeric_limits<doubl
 std::uint64_t Normalize(const TypeTable& _types, std::uint64_t _value, TypeId _type) noexcept
 {
   return NormalizeInteger(_types, _value, _type);
+}
+
+/// The kind of the slot a `_BitInt` lives in, which is how the generator reads and converts it: 32 bits up to a width of 32,
+/// 64 above, and signed or unsigned as the type is.
+TypeKind SlotKindOfBitInt(const TypeTable& _types, TypeId _type) noexcept
+{
+  const bool isSigned = _types.IsSigned(_type);
+  if (_types.BitWidthOf(_type) <= 32)
+  {
+    return isSigned ? TypeKind::Int : TypeKind::UnsignedInt;
+  }
+  return isSigned ? TypeKind::LongLong : TypeKind::UnsignedLongLong;
 }
 
 /// The kind an arithmetic type is computed in: an enum as its underlying type, long double as double.
@@ -381,7 +393,9 @@ private:
       return isDefined ? ConstantStatus::Constant : ConstantStatus::NotConstant;
     }
     const bool isSigned = m_types.IsSigned(operandType);
-    const std::uint64_t bits = std::max<std::uint64_t>(m_types.SizeOf(operandType) * 8, 8);
+    // A shift count is cut to the bits of the slot, which for a `_BitInt` is 32 or 64 and not its width.
+    const std::uint64_t bits = m_types.IsBitInt(operandType) ? (m_types.BitWidthOf(operandType) <= 32 ? 32 : 64)
+                                                             : std::max<std::uint64_t>(m_types.SizeOf(operandType) * 8, 8);
     std::uint64_t result = 0;
     switch (_expr.op)
     {
@@ -566,7 +580,9 @@ std::uint64_t ConvertConstant(const TypeTable& _types, std::uint64_t _bits, Type
   }
   if (fromIsFloating)
   {
-    const std::uint64_t value = from == TypeKind::Float ? IntegerOfFloating(SingleOf(_bits), to) : IntegerOfFloating(DoubleOf(_bits), to);
+    const TypeKind slotKind = _types.IsBitInt(_to) ? SlotKindOfBitInt(_types, _to) : to;
+    const std::uint64_t value =
+      from == TypeKind::Float ? IntegerOfFloating(SingleOf(_bits), slotKind) : IntegerOfFloating(DoubleOf(_bits), slotKind);
     return Normalize(_types, value, _to);
   }
   return Normalize(_types, _bits, _to);

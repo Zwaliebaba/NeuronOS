@@ -2094,8 +2094,21 @@ public:
     ExpectFault("#if 1uu\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if 1.\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if 0b2\n#endif", CompileFault::BadCondition, 1, 5);
-    ExpectFault("#if 1wb\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if 1uwb\n#endif", CompileFault::NotSupportedYet, 1, 5);
+    ExpectIf("1wb", true);
+    ExpectIf("0wb", false);
+    ExpectIf("-1wb < 0", true);
+    ExpectIf("1uwb - 2 > 0", true);
+    ExpectIf("1WB == 1 && 1UWB == 1 && 1wbu == 1 && 1WBU == 1 && 0b11wb == 3 && 0x7Fwb == 127", true);
+    ExpectIf("0xFFFFFFFFFFFFFFFFuwb == -1", true);
+    ExpectIf("0xFFFFFFFFFFFFFFFFuwb > 0", true);
+    ExpectIf("0x7FFFFFFFFFFFFFFFwb > 0", true);
+    ExpectIf("0x7FFFFFFFFFFFFFFFwb - 1 < 0x7FFFFFFFFFFFFFFFwb", true);
+    ExpectIf("-1wb > 0u", true);
+    ExpectFault("#if 0x8000000000000000wb\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1wB\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1Wb\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1uwB\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1wbl\n#endif", CompileFault::BadCondition, 1, 5);
   }
 
   TEST_METHOD(HasIncludeAsksWhetherAFileIsInTheSet)

@@ -73,7 +73,7 @@ std::uint8_t ScalarKind(const TypeTable& _types, TypeId _type) noexcept
   case TypeKind::Double:
     return static_cast<std::uint8_t>(ValueKind::F64);
   default:
-    return 0; // long double too: an interface names a float or a double (Design/Components.md, "Writing an interface")
+    return 0; // long double too: an interface names a float or a double (Design/Components.md, "Writing an interface"); and a _BitInt, which has no kind to cross as
   }
 }
 

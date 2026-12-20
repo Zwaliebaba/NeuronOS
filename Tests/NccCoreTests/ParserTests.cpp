@@ -1236,7 +1236,6 @@ public:
   TEST_METHOD(OtherTypesAreNotSupportedYet)
   {
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Complex x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "_BitInt(8) x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Atomic int x;");
   }
 
@@ -2599,6 +2598,223 @@ public:
   {
     ExpectFault(CompileFault::BadInterface, 2, "struct S { int a; };\nvoid g(void) { __nc_import(struct S); }");
     ExpectFault(CompileFault::BadInterface, 1, "void g(void) { __nc_import(int); }");
+  }
+};
+
+TEST_CLASS(ParserBitIntTests)
+{
+public:
+  TEST_METHOD(EverySpellingOfABitPreciseType)
+  {
+    ExpectText("_BitInt(7)", TypeOfDecl("_BitInt(7) x;", "x"));
+    ExpectText("_BitInt(7)", TypeOfDecl("signed _BitInt(7) x;", "x"));
+    ExpectText("_BitInt(7)", TypeOfDecl("_BitInt(7) signed x;", "x"));
+    ExpectText("unsigned _BitInt(7)", TypeOfDecl("unsigned _BitInt(7) x;", "x"));
+    ExpectText("unsigned _BitInt(7)", TypeOfDecl("_BitInt(7) unsigned x;", "x"));
+    ExpectText("_BitInt(2)", TypeOfDecl("_BitInt(2) x;", "x"));
+    ExpectText("unsigned _BitInt(1)", TypeOfDecl("unsigned _BitInt(1) x;", "x"));
+    ExpectText("_BitInt(64)", TypeOfDecl("_BitInt(64) x;", "x"));
+    ExpectText("unsigned _BitInt(64)", TypeOfDecl("unsigned _BitInt(64) x;", "x"));
+    ExpectText("_BitInt(5)", TypeOfDecl("_BitInt(2 + 3) x;", "x"));
+    ExpectText("_BitInt(8)", TypeOfDecl("_BitInt(sizeof(long)) x;", "x"));
+    ExpectText("_BitInt(7) const", TypeOfDecl("const _BitInt(7) x = 0;", "x"));
+    ExpectText("_BitInt(7)*", TypeOfDecl("_BitInt(7)* x;", "x"));
+    ExpectText("_BitInt(7)[3]", TypeOfDecl("_BitInt(7) x[3];", "x"));
+    ExpectText("unsigned _BitInt(9)", TypeOfDecl("typedef unsigned _BitInt(9) T; T x;", "x"));
+    ExpectText("_BitInt(3)", TypeOfDecl("typeof((_BitInt(3))0) x;", "x"));
+    ExpectText("_BitInt(3)", TypeOfDecl("auto x = (_BitInt(3))0;", "x"));
+  }
+
+  TEST_METHOD(EveryRefusalOfABitPreciseType)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(0) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "unsigned _BitInt(0) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(1) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "signed _BitInt(1) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(65) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "unsigned _BitInt(65) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(-3) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(0x100000000) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "long _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) long x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "short _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) char x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) _Bool x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) void x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "signed unsigned _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef int T; T _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "struct S { int a; } _BitInt(8) x;");
+    ExpectFault(CompileFault::NotConstant, 1, "int n = 8; _BitInt(n) x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "_BitInt x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "_BitInt(8 x;");
+  }
+
+  TEST_METHOD(SizesAndAlignmentsAreOneTwoFourOrEight)
+  {
+    ExpectText("1", Constant("sizeof(_BitInt(2))"));
+    ExpectText("1", Constant("sizeof(unsigned _BitInt(1))"));
+    ExpectText("1", Constant("sizeof(_BitInt(8))"));
+    ExpectText("2", Constant("sizeof(_BitInt(9))"));
+    ExpectText("2", Constant("sizeof(unsigned _BitInt(16))"));
+    ExpectText("4", Constant("sizeof(_BitInt(17))"));
+    ExpectText("4", Constant("sizeof(_BitInt(32))"));
+    ExpectText("8", Constant("sizeof(_BitInt(33))"));
+    ExpectText("8", Constant("sizeof(unsigned _BitInt(64))"));
+    ExpectText("1", Constant("alignof(_BitInt(7))"));
+    ExpectText("2", Constant("alignof(_BitInt(15))"));
+    ExpectText("4", Constant("alignof(_BitInt(31))"));
+    ExpectText("8", Constant("alignof(unsigned _BitInt(63))"));
+    ExpectText("5", Constant("sizeof(_BitInt(7)[5])"));
+    ExpectText("16", Constant("sizeof(struct { char c; _BitInt(40) b; })"));
+    ExpectText("8", Constant("sizeof(struct { _BitInt(20) a; char c; })"));
+  }
+
+  TEST_METHOD(EachWidthAndEachSignednessIsATypeOfItsOwn)
+  {
+    ExpectText("1", Constant("_Generic((_BitInt(7))0, _BitInt(7): 1, _BitInt(8): 2, unsigned _BitInt(7): 3)"));
+    ExpectText("3", Constant("_Generic((unsigned _BitInt(7))0, _BitInt(7): 1, _BitInt(8): 2, unsigned _BitInt(7): 3)"));
+    ExpectText("2", Constant("_Generic((_BitInt(8))0, signed char: 1, _BitInt(8): 2)"));
+    ExpectText("2", Constant("_Generic((_BitInt(32))0, int: 1, _BitInt(32): 2)"));
+    ExpectText("2", Constant("_Generic((_BitInt(64))0, long: 1, _BitInt(64): 2, long long: 3)"));
+    ExpectText("4", Constant("_Generic((_BitInt(7))0, _BitInt(8): 1, int: 2, unsigned _BitInt(7): 3, default: 4)"));
+    ExpectText("5", Constant("_Generic(x, _BitInt(7): 5, const _BitInt(7): 6)", "const _BitInt(7) x = 0;"));
+  }
+
+  TEST_METHOD(ALiteralHasTheLeastWidthThatHoldsIt)
+  {
+    ExpectText("_BitInt(2)", TypeOfFirst("", "0wb"));
+    ExpectText("_BitInt(2)", TypeOfFirst("", "1wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "2wb"));
+    ExpectText("_BitInt(8)", TypeOfFirst("", "127wb"));
+    ExpectText("_BitInt(9)", TypeOfFirst("", "128wb"));
+    ExpectText("_BitInt(4)", TypeOfFirst("", "0b101wb"));
+    ExpectText("_BitInt(4)", TypeOfFirst("", "07wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "-2wb"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "0uwb"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1uwb"));
+    ExpectText("unsigned _BitInt(2)", TypeOfFirst("", "2uwb"));
+    ExpectText("unsigned _BitInt(8)", TypeOfFirst("", "255uwb"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "256uwb"));
+    ExpectText("_BitInt(64)", TypeOfFirst("", "0x7FFF'FFFF'FFFF'FFFFwb"));
+    ExpectText("unsigned _BitInt(64)", TypeOfFirst("", "0xFFFF'FFFF'FFFF'FFFFuwb"));
+    ExpectText("_BitInt(2)", TypeOfFirst("", "1WB"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1UWB"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1wbu"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1WBU"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1uWB"));
+    ExpectText("Integer:127", ShapeOf("", "127wb"));
+    ExpectText("Integer:255", ShapeOf("", "255uwb"));
+  }
+
+  TEST_METHOD(ALiteralThatDoesNotFitOrIsSpelledWrongIsBadNumber)
+  {
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 0x8000000000000000wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 18446744073709551615wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 0x10000000000000000uwb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wB;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1Wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1uwB;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wbw;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wbul;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1lwb;");
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsNotPromoted)
+  {
+    ExpectText("_BitInt(5)", TypeOfFirst("", "+(_BitInt(5))0"));
+    ExpectText("_BitInt(5)", TypeOfFirst("", "-(_BitInt(5))0"));
+    ExpectText("unsigned _BitInt(5)", TypeOfFirst("", "~(unsigned _BitInt(5))0"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "(_BitInt(7))1 << 2"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "(_BitInt(7))1 << 2ull"));
+    ExpectText("int", TypeOfFirst("", "(_BitInt(7))0 == 1"));
+    ExpectText("int", TypeOfFirst("", "!(_BitInt(7))0"));
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) a;", "a = 3"));
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) a;", "a++"));
+  }
+
+  TEST_METHOD(TheUsualArithmeticConversionsRankByWidth)
+  {
+    ExpectText("int", TypeOfFirst("", "(_BitInt(7))0 + 1"));
+    ExpectText("int", TypeOfFirst("", "(_BitInt(32))0 + 1"));
+    ExpectText("_BitInt(40)", TypeOfFirst("", "(_BitInt(40))0 + 1"));
+    ExpectText("_BitInt(9)", TypeOfFirst("", "(unsigned _BitInt(8))0 + (_BitInt(9))0"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "(unsigned _BitInt(9))0 + (_BitInt(9))0"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "(_BitInt(9))0 + (unsigned _BitInt(9))0"));
+    ExpectText("unsigned long", TypeOfFirst("", "(_BitInt(64))0 + 1ul"));
+    ExpectText("unsigned int", TypeOfFirst("", "(unsigned _BitInt(32))0 + 1"));
+    ExpectText("int", TypeOfFirst("", "(unsigned _BitInt(31))0 + 1"));
+    ExpectText("unsigned _BitInt(40)", TypeOfFirst("", "(unsigned _BitInt(40))0 + 1"));
+    ExpectText("_BitInt(40)", TypeOfFirst("", "(_BitInt(40))0 + 1u"));
+    ExpectText("unsigned long", TypeOfFirst("", "(_BitInt(33))0 + 1ul"));
+    ExpectText("long", TypeOfFirst("", "(unsigned _BitInt(33))0 + 1l"));
+    ExpectText("unsigned long", TypeOfFirst("", "(unsigned _BitInt(64))0 + 1l"));
+    ExpectText("unsigned long long", TypeOfFirst("", "(unsigned _BitInt(64))0 + 1ll"));
+    ExpectText("unsigned long long", TypeOfFirst("", "(_BitInt(64))0 + 1ull"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "1 ? (_BitInt(5))0 : (_BitInt(7))0"));
+    ExpectText("double", TypeOfFirst("", "(_BitInt(5))0 + 1.0"));
+    ExpectText("float", TypeOfFirst("", "(_BitInt(64))0 * 1.0f"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "1wb + 1wb + 3wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "1wb + 2wb"));
+    ExpectText("unsigned _BitInt(2)", TypeOfFirst("", "1uwb + 2uwb"));
+  }
+
+  TEST_METHOD(ConstantsOfABitPreciseTypeWrapToItsWidth)
+  {
+    ExpectText("0", Constant("(unsigned _BitInt(3))7 + 1uwb"));
+    ExpectText("0", Constant("(unsigned _BitInt(3))7 + (unsigned _BitInt(3))1"));
+    ExpectText("7", Constant("(unsigned _BitInt(3))5 - (unsigned _BitInt(3))6"));
+    ExpectText("7", Constant("-(unsigned _BitInt(3))1"));
+    ExpectText("7", Constant("~(unsigned _BitInt(3))0"));
+    ExpectText("-8", Constant("(_BitInt(4))7 + (_BitInt(4))1"));
+    ExpectText("5", Constant("(_BitInt(4))7 * (_BitInt(4))3"));
+    ExpectText("-1", Constant("(_BitInt(4))15"));
+    ExpectText("15", Constant("(unsigned _BitInt(4))-1"));
+    ExpectText("-1", Constant("(_BitInt(40))-1"));
+    ExpectText("1099511627775", Constant("(unsigned _BitInt(40))-1"));
+    ExpectText("-1", Constant("(long)(unsigned _BitInt(64))-1"));
+    ExpectText("1", Constant("(unsigned _BitInt(64))-1 == 18446744073709551615ull"));
+    ExpectText("-3", Constant("(_BitInt(8))-7 / (_BitInt(8))2"));
+    ExpectText("-1", Constant("(_BitInt(8))-7 % (_BitInt(8))2"));
+    ExpectText("-4", Constant("(_BitInt(8))-8 >> 1"));
+    ExpectText("30", Constant("(unsigned _BitInt(5))31 << 1"));
+    ExpectText("-4", Constant("(_BitInt(5))-8 >> 1"));
+    ExpectText("15", Constant("(unsigned _BitInt(5))31 >> 1"));
+    ExpectText("1", Constant("(_BitInt(4))-1 < (_BitInt(4))0"));
+    ExpectText("1", Constant("(unsigned _BitInt(4))15 > (unsigned _BitInt(4))0"));
+    ExpectText("7", Constant("(_BitInt(4))7.9"));
+    ExpectText("0", Constant("(_BitInt(4))16"));
+    ExpectText("1", Constant("(_BitInt(1 + 1))3 == -1"));
+    ExpectText("1", Constant("(_Bool)(_BitInt(40))0x100000000"));
+    ExpectText("-2", Constant("0wb - 2wb"));
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsNotAnEnumsUnderlyingType)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "enum E : _BitInt(8) { A };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "enum E : unsigned _BitInt(8) { A };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef _BitInt(8) T; enum E : T { A };");
+    ExpectParses("enum E : unsigned char { A };");
+  }
+
+  TEST_METHOD(ABitFieldMayBeOfABitPreciseType)
+  {
+    ExpectParses("struct S { _BitInt(7) a : 7; unsigned _BitInt(20) b : 5; _BitInt(2) c : 1; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { _BitInt(7) a : 8; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { unsigned _BitInt(20) a : 21; };");
+    ExpectText("_BitInt(7)", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a"));
+    ExpectText("_BitInt(7)", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a + (_BitInt(7))1"));
+    ExpectText("int", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a + 1"));
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsAnArgumentAndAParameterLikeAnyOther)
+  {
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) f(_BitInt(7) _a, ...); _BitInt(7) v;", "f(v, v)"));
+    ExpectParses("int f_(void* list) { _BitInt(7) v = __nc_va_arg(list, _BitInt(7)); return v; }");
+    ExpectParses("int f_(void* list) { return __nc_va_arg(list, unsigned _BitInt(40)) > 0; }");
   }
 };
 

@@ -346,9 +346,10 @@ bool ParserState::IsBitField(ExprId _expr) const noexcept
 TypeId ParserState::BitFieldPromoted(ExprId _lvalue) const noexcept
 {
   // What an lvalue's value is promoted to, but only where a bit-field's width changes the answer: one of a type no
-  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs.
+  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs,
+  // and so does a `_BitInt`, which is never promoted.
   const TypeId type = T().Unqualified(E(_lvalue).type);
-  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4)
+  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4 || T().IsBitInt(type))
   {
     return type;
   }
@@ -1884,6 +1885,10 @@ Result<ExprId> ParserState::ParseLeaf()
       return Fault(literal.error(), place);
     }
     Take();
+    if (literal->bitWidth != 0)
+    {
+      return MakeInteger(literal->value, T().BitIntOf(literal->bitWidth, literal->kind == TypeKind::UnsignedBitInt), place);
+    }
     return MakeInteger(literal->value, T().Basic(literal->kind), place);
   }
   case TokenKind::Character:

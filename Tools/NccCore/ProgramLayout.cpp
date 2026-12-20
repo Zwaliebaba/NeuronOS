@@ -130,6 +130,9 @@ bool Agree(const TypeTable& _types, TypeId _left, TypeId _right, bool _shallow, 
     }
     return true;
   }
+  case TypeKind::BitInt:
+  case TypeKind::UnsignedBitInt:
+    return left.count == right.count;
   default:
     return true; // the same kind of basic type
   }

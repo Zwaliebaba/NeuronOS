@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Tools/NccCore/ParserLiterals.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -292,6 +293,23 @@ std::uint32_t UnitMax(TextEncoding _encoding) noexcept
   return bytes == 4 ? 0xFFFFFFFFu : (1u << (8u * bytes)) - 1u;
 }
 
+std::expected<IntegerLiteral, CompileFault> BitIntLiteral(std::uint64_t _value, bool _overflow, bool _isUnsigned) noexcept
+{
+  // The least width that holds the value: its bits, and for a signed one a bit more for the sign, but not less than the
+  // least width the type has (C23 6.4.4.1).
+  const auto bits = static_cast<std::uint32_t>(std::bit_width(_value));
+  const std::uint32_t width = _isUnsigned ? std::max<std::uint32_t>(bits, 1) : std::max<std::uint32_t>(bits + 1, 2);
+  if (_overflow || width > BITINT_WIDTH_MAX)
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  IntegerLiteral literal;
+  literal.value = _value;
+  literal.kind = _isUnsigned ? TypeKind::UnsignedBitInt : TypeKind::BitInt;
+  literal.bitWidth = width;
+  return literal;
+}
+
 } // namespace
 
 std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view _text) noexcept
@@ -413,7 +431,13 @@ std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view 
     }
     if (lowered == "wb" || lowered == "uwb" || lowered == "wbu")
     {
-      return std::unexpected(CompileFault::NotSupportedYet);
+      // Both letters of `wb` in one case (C23 6.4.4.1); the `u` is free, as it is in `ul`.
+      const std::string_view pair = rest.substr(lowered == "uwb" ? 1 : 0, 2);
+      if ((pair[0] == 'w') != (pair[1] == 'b'))
+      {
+        return std::unexpected(CompileFault::BadNumber);
+      }
+      return BitIntLiteral(value, overflow, lowered != "wb");
     }
     std::size_t index = 0;
     bool unsignedFirst = false;

@@ -167,6 +167,9 @@ struct SpecifierWords
   int boolCount = 0;
   int floatCount = 0;
   int doubleCount = 0;
+  int bitIntCount = 0; // `_BitInt(N)`, with N in bitIntWidth
+  std::uint32_t bitIntWidth = 0;
+  Place bitIntPlace;     // where its width was written
   bool hasOther = false; // a struct, an enum or a typedef name
   bool sawAuto = false;
   Place autoPlace;
@@ -386,6 +389,7 @@ private:
   [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseAlignas(SpecifierContext _context, Specifiers& _specifiers);
+  [[nodiscard]] Result<void> ParseBitIntWord(SpecifierWords& _words);
   [[nodiscard]] Result<void> CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic);
   [[nodiscard]] Result<void> AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] bool HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept;

@@ -62,8 +62,13 @@ enum class TypeKind : std::uint8_t
   Array,
   Function,
   Struct,
-  Union
+  Union,
+  BitInt,        // `_BitInt(N)`: signed, with N in `Type::count`
+  UnsignedBitInt // `unsigned _BitInt(N)`
 };
+
+/// The widest `_BitInt` ncc takes, and what `BITINT_MAXWIDTH` says (C23 5.2.5.3.2): one 64-bit slot.
+inline constexpr std::uint32_t BITINT_WIDTH_MAX = 64;
 
 struct Type
 {
@@ -71,7 +76,7 @@ struct Type
   std::uint8_t qualifiers = 0;
   TypeId unqualified = NO_TYPE; // the same type without its qualifiers; itself when it has none
   TypeId target = NO_TYPE;      // Pointer: what it points to. Array: its element. Function: what it returns
-  std::uint64_t count = 0;      // Array: how many elements, or ARRAY_COUNT_UNKNOWN
+  std::uint64_t count = 0;      // Array: how many elements, or ARRAY_COUNT_UNKNOWN. BitInt: its width in bits
   std::uint32_t index = 0;      // Struct and Union: the record's index. Enum: the enum's index. Function: the signature's
 };
 
@@ -145,6 +150,8 @@ public:
   [[nodiscard]] TypeId Qualified(TypeId _type, std::uint8_t _qualifiers) noexcept; // adds to what it has
   [[nodiscard]] TypeId PointerTo(TypeId _target) noexcept;
   [[nodiscard]] TypeId ArrayOf(TypeId _element, std::uint64_t _count) noexcept;
+  /// `_BitInt(_width)` or `unsigned _BitInt(_width)`, for a width from 1 to BITINT_WIDTH_MAX that the caller has checked.
+  [[nodiscard]] TypeId BitIntOf(std::uint32_t _width, bool _isUnsigned) noexcept;
   [[nodiscard]] TypeId FunctionOf(TypeId _returns, std::vector<TypeId> _parameters, bool _isVariadic) noexcept;
 
   /// A new struct or union, incomplete until it is completed, and a new enum.
@@ -171,7 +178,11 @@ public:
   [[nodiscard]] std::uint64_t SizeOf(TypeId _type) const noexcept;
   [[nodiscard]] std::uint32_t AlignOf(TypeId _type) const noexcept;
 
-  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums
+  /// The bits a value of an integer type has: a `_BitInt`'s width, and eight for each byte of any other.
+  [[nodiscard]] std::uint32_t BitWidthOf(TypeId _type) const noexcept;
+  [[nodiscard]] bool IsBitInt(TypeId _type) const noexcept; // `_BitInt(N)` or `unsigned _BitInt(N)`
+
+  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums, `_BitInt`s
   [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;   // an integer type that is signed; an enum by its underlying
   [[nodiscard]] bool IsFloating(TypeId _type) const noexcept; // float, double, long double
   [[nodiscard]] bool IsArithmetic(TypeId _type) const noexcept;
