@@ -432,9 +432,10 @@ what the compiler makes of it.
   the order their interfaces are first declared in the files as given. The source asks for it
   through one marker of the NeuronCore header, drafted here as `NC_IMPORT(Type)`, which the
   compiler replaces with that number.
-- **A call that can never be in order is reported, later.** Components.md has the compiler check
-  what it can see of a protocol. That is a help and not the enforcement, and it waits for a
-  later stage.
+- **A call that can never be in order is an error.** Components.md has the compiler check what it
+  can see of a protocol. Stage 3c follows the handle of each import through one function, from
+  any state its protocol can reach, and refuses a call no state it can be in allows. That is a
+  help and not the enforcement ([ADR-026](ADR/ADR-026-stage-3c-protocol-check.md)).
 
 ```c
 static const uint8_t TEXT[] = "hello\n";
@@ -593,6 +594,10 @@ stage. A later stage adds language and adds no phase.
   string and conversion basics of `<wchar.h>`. Its `float` mathematics rounds correctly, its `double` mathematics is
   within one unit in the last place, and MPFR is the oracle for both
   ([ADR-024](ADR/ADR-024-stage-3b-library.md)).
+- **Stage 3c checks a call against its protocol within one function** *(owner)*: only the handles of
+  imports are followed, a function is entered with them in any state they can reach, and a call
+  that no state it can be in allows is an error. Nothing is reported that the runtime could allow
+  ([ADR-026](ADR/ADR-026-stage-3c-protocol-check.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and

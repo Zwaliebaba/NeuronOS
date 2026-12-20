@@ -96,6 +96,7 @@ enum class CompileFault : std::uint32_t
   TypeCannotCross, // a parameter or a result of an operation of a type that may not cross an interface
   PartlyDefined,   // a component defines some of an interface's operations and not all of them
   NotImported,     // `NC_IMPORT` of an interface this component does not import
+  CallOutOfOrder,  // a call that no state its import's handle can be in where it stands allows (ADR-026)
 
   // Built in.
   BadBuiltIn, // a function marked as built in that ncc does not know, or a call of one it can't make
