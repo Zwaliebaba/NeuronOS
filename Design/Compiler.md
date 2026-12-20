@@ -572,6 +572,10 @@ stage. A later stage adds language and adds no phase.
   overflows, or that is nonzero and underflows to zero, is an error. A floating value may be in an integer constant
   expression only as what a cast converts. `float` and `double` are worked out at compile time by P-code's rules, and
   the reference compiler does not fuse a multiply and an add ([ADR-020](ADR/ADR-020-stage-2b-floating-point.md)).
+- **Stage 2b's library prints and reads the exact value** *(owner)*: `printf`'s floating conversions and `strtod`
+  round once, from the exact binary or decimal value, on big integers, so the digits are the ones glibc prints.
+  `<math.h>` has the routines whose result is exact, and no routine sets `errno`, which the library does not have yet
+  ([ADR-021](ADR/ADR-021-stage-2b-library.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
