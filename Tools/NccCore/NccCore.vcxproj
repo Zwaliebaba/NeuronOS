@@ -145,6 +145,7 @@
     <ClCompile Include="PreprocessingLexer.cpp" />
     <ClCompile Include="Preprocessor.cpp" />
     <ClCompile Include="ProgramLayout.cpp" />
+    <ClCompile Include="ProtocolCheck.cpp" />
     <ClCompile Include="TypeTable.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -160,6 +161,7 @@
     <ClInclude Include="Preprocessor.h" />
     <ClInclude Include="Program.h" />
     <ClInclude Include="ProgramLayout.h" />
+    <ClInclude Include="ProtocolCheck.h" />
     <ClInclude Include="Source.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="TypeTable.h" />
