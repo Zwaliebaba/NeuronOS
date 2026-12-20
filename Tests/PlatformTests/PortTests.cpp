@@ -164,7 +164,6 @@ public:
     const auto socket = port->OpenUdp(Platform::UdpAddress{});
     Assert::IsFalse(socket.has_value());
     Assert::IsTrue(socket.error() == Platform::PortFault::Failed);
-    Assert::IsTrue(port->StartupBytes().empty());
   }
 };
 

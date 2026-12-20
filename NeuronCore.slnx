@@ -103,6 +103,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/PortProbe/PortProbe.vcxproj" Id="954d6618-8e0b-4fef-90e1-1705d9dcb3fd">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
