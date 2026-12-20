@@ -214,3 +214,22 @@ long double nanl(const char* _text);
 /// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
 float lgammaf(float _x);
 float tgammaf(float _x);
+
+/// The trigonometric functions of double, each within one unit in the last place (MathTrigonometricDouble.c). The
+/// arguments of the arc functions are in -1 to 1, and atan2 gives the angle of the point (_x, _y) from -pi to pi. errno is
+/// EDOM for sin, cos and tan of an infinity and for asin and acos beyond 1 in magnitude, and ERANGE where the result is
+/// zero or subnormal and not exact.
+double sin(double _x);
+double cos(double _x);
+double tan(double _x);
+double asin(double _x);
+double acos(double _x);
+double atan(double _x);
+double atan2(double _y, double _x);
+long double sinl(long double _x);
+long double cosl(long double _x);
+long double tanl(long double _x);
+long double asinl(long double _x);
+long double acosl(long double _x);
+long double atanl(long double _x);
+long double atan2l(long double _y, long double _x);
