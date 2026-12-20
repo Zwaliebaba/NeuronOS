@@ -7,8 +7,15 @@ Seeds are made here, fresh each run, and never committed: a committed seed goes 
 changes, and nobody notices that a fuzzer has been starting from files its parser refuses at the first byte.
 
   ComponentFuzz   the seeds are components: every program in Apps/CompilerTests, compiled with the app's library by
-                  ncc. They are real components with interfaces, functions, constants and memory images, and they
-                  follow the format wherever it goes.
+                  ncc, and SEED_TEXT below, assembled by Pasm. They are real components with interfaces, functions,
+                  constants and memory images, and they follow the format wherever it goes.
+  DescriptionFuzz the seeds are interface descriptions, cut from those components' interface sections: each different
+                  description once. The cutting reads only the section's framing, which Components.md fixes; a cut
+                  that finds no description fails the run rather than start a target from nothing.
+
+SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
+given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
+Without it no seed of DescriptionFuzz names another interface, and a minute of mutation does not make one.
 
 Each target runs for --seconds from a work directory of its own, and stops at its first finding. libFuzzer writes the
 input that caused it to <work>/<Name>/artifacts/, and that file is what to reproduce from: run the target with it as
@@ -17,10 +24,11 @@ its only argument. A target that ends with anything but 0 fails the run, and so 
 Exit 0 when every target ran clean; 1 on a finding, a refused seed or a target that would not run; 2 on a usage error.
 Nothing beyond the Python standard library.
 
-  python Build\\RunFuzz.py --ncc x64\\Debug\\Ncc.exe                     every target in x64\\Fuzz, 60 seconds each
-  python Build\\RunFuzz.py --ncc x64\\Debug\\Ncc.exe --seconds 600 --only ComponentFuzz
+  python Build\\RunFuzz.py --ncc x64\\Debug\\Ncc.exe --pasm x64\\Debug\\Pasm.exe     every target, 60 seconds each
+  python Build\\RunFuzz.py --ncc x64\\Debug\\Ncc.exe --pasm x64\\Debug\\Pasm.exe --seconds 600 --only DescriptionFuzz
 """
 import argparse
+import hashlib
 import pathlib
 import re
 import shutil
@@ -37,6 +45,64 @@ COMPILE_SECONDS_MAX = 120
 # What libFuzzer is told besides the time. A single input that runs this long is a hang, and a finding. The memory is
 # libFuzzer's default, stated: the verifier's tables grow with the file it reads (Runtime/Component.h).
 LIBFUZZER_OPTIONS = ["-timeout=10", "-rss_limit_mb=2048", "-print_final_stats=1"]
+
+
+# The component file's framing, as Design/Components.md and PCode/ComponentFile.h fix it: an 88-byte header that
+# begins with the mark and gives the interface section's size at byte 48, and the interface section first, at byte 88.
+COMPONENT_MARK = b"NCPCODE\0"
+COMPONENT_HEADER_BYTES = 88
+HEADER_INTERFACE_BYTES_OFFSET = 48
+
+# Assembled by Pasm into one more seed. It has interfaces and no function: the descriptions are what it is for.
+SEED_TEXT = """\
+; RunFuzz's seed text (Build/RunFuzz.py): interfaces of every shape the encoding has, for the fuzz targets.
+.version 1
+.memory 4096
+.frames 64
+.callarea 256
+
+.interface Store splittable named
+  .states 2
+  .operation Open write
+    .protocol 0 1 0
+    .result value u32
+  .operation Close write
+    .protocol 1 closed 1
+.end
+
+.interface Index fused named
+  .operation Find read
+    .param array 1 { u8*1 @0 }
+    .result value u64
+.end
+
+.interface Journal splittable import
+  .states 3
+  .operation Append write
+    .protocol 0 1 0
+    .protocol 1 2 1
+    .param array 16 { u64*1 @0, handle lend Store*1 @8 }
+    .result value i32
+  .operation Hand write
+    .protocol never
+    .param value handle give Store
+    .param value handle lend self
+    .param block 24 { u8*4 @0, f32*2 @8, handle give Journal*1 @16 }
+    .result value handle give Index
+  .operation Peek read
+    .param value f64
+    .result value bool
+.end
+
+.interface Clock fused import
+  .operation Now read
+    .result value u64
+  .operation Wait write
+    .param value i64
+    .param value bool
+    .result block 12 { u16*2 @0, i8*1 @4, u32*1 @8 }
+.end
+"""
 
 
 def compile_compiler_tests(ncc, seeds):
@@ -59,13 +125,88 @@ def compile_compiler_tests(ncc, seeds):
     if result.returncode != 0 or not component.is_file():
       print(f"RunFuzz: ncc refused {program.name} (exit {result.returncode}):\n{result.stderr.strip()}", file=sys.stderr)
       return False
-  print(f"RunFuzz: {len(programs)} components compiled by ncc as seeds")
+  print(f"RunFuzz: {len(programs)} components compiled by ncc")
+  return True
+
+
+def assemble_seed_text(pasm, seeds):
+  """SEED_TEXT, assembled by Pasm as a component in `seeds`."""
+  text = seeds / "SeedText.pasm"
+  text.write_text(SEED_TEXT, encoding="utf-8", newline="\n")
+  component = seeds / "SeedText.component"
+  try:
+    result = subprocess.run([str(pasm), "assemble", str(text), str(component)], capture_output=True, text=True,
+                            timeout=COMPILE_SECONDS_MAX, check=False)
+  except (OSError, subprocess.TimeoutExpired) as error:
+    print(f"RunFuzz: Pasm did not run: {error}", file=sys.stderr)
+    return False
+  text.unlink()
+  if result.returncode != 0 or not component.is_file():
+    print(f"RunFuzz: Pasm refused the seed text (exit {result.returncode}):\n{result.stderr.strip()}", file=sys.stderr)
+    return False
+  print("RunFuzz: the seed text assembled by Pasm")
+  return True
+
+
+def compiled_components(arguments):
+  """The seed components, made once a run into the work directory; None when ncc or Pasm failed."""
+  if arguments.components is None:
+    directory = arguments.work / "Components"
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True)
+    made = compile_compiler_tests(arguments.ncc, directory) and assemble_seed_text(arguments.pasm, directory)
+    arguments.components = sorted(directory.glob("*.component")) if made else []
+  return arguments.components or None
+
+
+def copy_components(arguments, seeds):
+  components = compiled_components(arguments)
+  if components is None:
+    return False
+  for component in components:
+    shutil.copy(component, seeds / component.name)
+  return True
+
+
+def descriptions_in(component):
+  """The descriptions in a component's interface section, by its framing alone: a count and a zero, then for each
+  interface its role, the size of its description and the description, filled up with zeros to 8 bytes."""
+  data = component.read_bytes()
+  if len(data) < COMPONENT_HEADER_BYTES or data[:len(COMPONENT_MARK)] != COMPONENT_MARK:
+    return []
+  section_bytes = int.from_bytes(data[HEADER_INTERFACE_BYTES_OFFSET:HEADER_INTERFACE_BYTES_OFFSET + 8], "little")
+  section = data[COMPONENT_HEADER_BYTES:COMPONENT_HEADER_BYTES + section_bytes]
+  if len(section) != section_bytes or section_bytes < 8:
+    return []
+  count = int.from_bytes(section[0:4], "little")
+  position, found = 8, []
+  for _ in range(count):
+    if position + 8 > len(section):
+      return []
+    size = int.from_bytes(section[position + 4:position + 8], "little")
+    position += 8
+    if position + size > len(section):
+      return []
+    found.append(section[position:position + size])
+    position += size + (8 - size % 8) % 8
+  return found
+
+
+def cut_descriptions(arguments, seeds):
+  components = compiled_components(arguments)
+  if components is None:
+    return False
+  descriptions = {description for component in components for description in descriptions_in(component)}
+  for description in descriptions:
+    (seeds / f"{hashlib.sha256(description).hexdigest()[:16]}.description").write_bytes(description)
+  print(f"RunFuzz: {len(descriptions)} different descriptions cut from {len(components)} components")
   return True
 
 
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
-  "ComponentFuzz": lambda arguments, seeds: compile_compiler_tests(arguments.ncc, seeds),
+  "ComponentFuzz": copy_components,
+  "DescriptionFuzz": cut_descriptions,
 }
 
 
@@ -118,6 +259,7 @@ def run_target(name, path, arguments):
 def main():
   parser = argparse.ArgumentParser(description="Run every fuzz target from fresh seeds for a bounded time.")
   parser.add_argument("--ncc", type=pathlib.Path, required=True, help="the ncc executable, to compile the seeds")
+  parser.add_argument("--pasm", type=pathlib.Path, required=True, help="the Pasm executable, to assemble the seed text")
   parser.add_argument("--targets", type=pathlib.Path, default=DEFAULT_TARGET_DIRECTORY,
                       help="where the fuzz targets were built (default: x64/Fuzz)")
   parser.add_argument("--work", type=pathlib.Path, default=DEFAULT_WORK_DIRECTORY,
@@ -128,10 +270,13 @@ def main():
   if arguments.seconds <= 0:
     parser.error("--seconds must be positive")
   arguments.ncc = arguments.ncc.resolve()
+  arguments.pasm = arguments.pasm.resolve()
   arguments.work = arguments.work.resolve()
-  if not arguments.ncc.is_file():
-    print(f"RunFuzz: no ncc at {arguments.ncc}", file=sys.stderr)
-    return 1
+  arguments.components = None
+  for tool in (arguments.ncc, arguments.pasm):
+    if not tool.is_file():
+      print(f"RunFuzz: no such tool: {tool}", file=sys.stderr)
+      return 1
   targets = find_targets(arguments.targets, arguments.only)
   missing = sorted(set(arguments.only or SEED_MAKERS) - set(targets))
   if missing:

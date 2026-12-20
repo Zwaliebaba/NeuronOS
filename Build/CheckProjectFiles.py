@@ -94,6 +94,7 @@ PROJECTS = {
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
+  "DescriptionFuzz": "Fuzz/DescriptionFuzz",
 }
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
@@ -133,6 +134,8 @@ ALLOWED_DEPENDENCIES = {
   "NccCoreTests": {"NccCore", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The component reader's fuzz target: Runtime::Component::Verify on made-up bytes (ADR-022).
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
+  # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
+  "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

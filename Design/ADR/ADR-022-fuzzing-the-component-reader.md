@@ -3,8 +3,10 @@
 **Status:** accepted by the owner, 2026-12-20: that fuzz targets live in a `Fuzz/` grouping as
 one project each and CI runs each for 60 seconds; that the seeds are compiled fresh by ncc from
 `Apps/CompilerTests` and nothing binary is committed; and that the fuzz configuration is `Asan`
-with libFuzzer added, unoptimized. The rest follows from the trial below and is for the owner to
-confirm.
+with libFuzzer added, unoptimized. And for the second target, the description reader: that its
+seeds are cut from the seed components, and that a P-code text in `Build/RunFuzz.py`, assembled by
+Pasm, adds what ncc does not write yet. The rest follows from the trials below and is for the owner
+to confirm.
 
 ## Context
 
@@ -101,6 +103,68 @@ instrumentation, not `/Od`. It was not taken: it would make `Fuzz` differ from `
 than one switch, and it gives worse stack traces in a report, for a speed-up that leaves the
 conclusion above as it is.
 
+## The second target: the description reader
+
+`Fuzz/DescriptionFuzz` hands made-up bytes to `PCode::ReadInterfaceDescription`, the one reader
+of an interface's description, which the verifier and the printer both call. Inside a component
+the reader sees only the descriptions ncc writes, at a place a mutation of 73 KB rarely touches;
+on its own, every input is a description of a few hundred bytes.
+
+- **It references `ComponentWriter`, `PCode`, `Crypto` and `CoreLibrary`**, and never `Runtime`:
+  the reader is `PCode`'s, and the check below needs the writer, which ADR-010 keeps apart from
+  the runtime.
+- **An accepted description holds what its users index by**: every operation's protocol steps
+  and values, and every value's runs, inside the tables it was read into, and every handle's
+  interface among those it names.
+- **It is written back, and must come back as the bytes it was read from.** The description is
+  turned into the parts a front hands `ComponentWriter::EncodeInterfaces`, the one writer of a
+  description for the assembler and ncc alike. A description names other interfaces by their
+  hashes, and nothing can make an interface from its hash, so each named one is stood in for by
+  an interface of no operations with a name of its own, and the bytes must match with the
+  stand-ins' hashes where the named ones' were. This holds the reader and the writer to one
+  encoding, which is the risk ADR-010 names.
+- **What it does not check is that the spelling is the only one.** The writer writes what it is
+  handed, so a reader that let a second spelling through, two runs that should have been one,
+  would hand it back unchanged and pass. Those rules are held by `PCodeTests`, which has a
+  description for each that breaks it alone.
+- **Its seeds are cut from the seed components**, by the interface section's framing alone, in
+  `RunFuzz.py`: each different description once. A cut that finds none fails the run.
+- **The seed components include a P-code text in `RunFuzz.py`, assembled by Pasm each run**, so CI
+  builds Pasm beside ncc. ncc's components import NcConsole and NcProgram alone, and ncc writes no
+  named interface yet, so without the text no seed carries a handle, a splittable link or an
+  interface that names another. The text has an interface that names two others, handles lent and
+  given, a block and a counted array, splittable links and protocols over several states. It is
+  text assembled by the assembler in the tree, so it follows the format as the components do, and
+  ComponentFuzz is given it too.
+
+Measured with clang 23.1.7 at `-O1 -fsanitize=fuzzer,address,undefined` on Linux, as above, for a
+minute each:
+
+| Seeds | Descriptions | Accepted in the corpus at the end | Of them: naming another, with a handle, splittable |
+|---|---|---|---|
+| ncc's components alone | 2 | 24 | 0, 0, 0 |
+| with the seed text | 6 | 37 | 17, 18, 24 |
+
+Three defects were planted in a scratch copy of the writer, each run twice:
+
+| Defect | Found |
+|---|---|
+| The states after a call written in the wrong order | At once, on the seeds, in both runs |
+| A named interface numbered one too high | At once, on the seeds, in both runs |
+| The second named interface numbered one too high, the first right | Not in either run, about 10 million inputs each, while no seed named two. After the seed text was given a second named interface, at once in both |
+
+The last row is why the seed text names two interfaces, and it is the general lesson: what no seed
+holds, a minute of mutation seldom builds.
+
+On CI, in run 50574870646, DescriptionFuzz ran 233,228 inputs in 60 s, 3,823 a second, from the
+six seeds to 6,759 features. clang ran 150,000 to 240,000 a second in the runs above, on another
+machine, so MSVC's cost on an input this small is some forty times clang's, against ten on a
+component. A minute in CI finds what the seeds are close to and little else. The planted defects
+above were found on the seeds themselves, before any mutation, and libFuzzer runs every seed
+first, so a minute in CI would find them too. ComponentFuzz, given the seed text as well, ran at
+1,333 a second. The job took 3 min 46 s, of which the two targets took 2 min 19 s with the seeds made,
+and it still ends before the Debug and `Asan` jobs.
+
 ## What this forecloses
 
 - **No coverage figure.** MSVC's libFuzzer reports features (`ft:`) and no `cov:`, so
@@ -113,4 +177,6 @@ conclusion above as it is.
 - **Nothing on ARM64**, as for `Asan`.
 - **Every further target follows this shape**: a project in `Fuzz/`, a `SEED_MAKERS` entry in
   `RunFuzz.py` that makes its seeds from something in the tree, and nothing binary committed.
-  The description reader, the assembler and the printer's round trip are the next candidates.
+  The assembler and the printer's round trip are the next candidates.
+- **A seed that ncc can write comes from ncc.** The seed text in `RunFuzz.py` is for what ncc does
+  not write yet, and what it holds moves to `Apps/CompilerTests` as ncc learns it.
