@@ -576,6 +576,10 @@ stage. A later stage adds language and adds no phase.
   round once, from the exact binary or decimal value, on big integers, so the digits are the ones glibc prints.
   `<math.h>` has the routines whose result is exact, and no routine sets `errno`, which the library does not have yet
   ([ADR-021](ADR/ADR-021-stage-2b-library.md)).
+- **Stage 3 is split into the language, the library and the protocol** *(owner)*: 3a, 3b and 3c, one pull request for
+  each piece. Stage 3a infers no more than C23 does: `typeof` keeps an operand's qualifiers, `auto` infers one type
+  for a whole declaration, and `_Generic` drops the controlling expression's qualifiers
+  ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
