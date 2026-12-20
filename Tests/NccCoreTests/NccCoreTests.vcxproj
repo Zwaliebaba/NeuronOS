@@ -137,8 +137,10 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="MathErrorDoubleTests.cpp" />
     <ClCompile Include="MathErrorTests.cpp" />
     <ClCompile Include="MathExponentialTests.cpp" />
+    <ClCompile Include="MathGammaDoubleTests.cpp" />
     <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />
     <ClCompile Include="ParserTests.cpp" />
