@@ -1501,6 +1501,107 @@ Result<ExprId> ParserState::ParseImport()
   return NewExpr(expr);
 }
 
+Result<ExprId> ParserState::ParseGeneric()
+{
+  // `_Generic ( expression , type : expression , ... )` (C23 6.5.2.1). The controlling expression is never evaluated;
+  // its type, as a value without qualifiers, chooses the association whose type is compatible, or `default`. The
+  // chosen expression is the result as it was written, an lvalue if it is one; the others are parsed and dropped.
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ExprId> controlling = ParseAssignment();
+  if (!controlling)
+  {
+    return Failure(controlling.error());
+  }
+  const Result<ExprId> value = Value(*controlling);
+  if (!value)
+  {
+    return Failure(value.error());
+  }
+  TypeId controllingType = T().Unqualified(E(*value).type);
+  if (T().Get(controllingType).kind == TypeKind::Function)
+  {
+    controllingType = T().PointerTo(controllingType);
+  }
+  std::vector<TypeId> seen;
+  ExprId chosen = NO_NODE;
+  ExprId fallback = NO_NODE;
+  bool hasDefault = false;
+  if (!IsPunct(Punctuator::Comma))
+  {
+    return FaultHere(CompileFault::UnexpectedToken); // at least one association
+  }
+  while (IsPunct(Punctuator::Comma))
+  {
+    Take();
+    const Place associationPlace = Peek().place;
+    TypeId type = NO_TYPE;
+    if (IsWord("default"))
+    {
+      if (hasDefault)
+      {
+        return Fault(CompileFault::DuplicateCase, associationPlace);
+      }
+      hasDefault = true;
+      Take();
+    }
+    else
+    {
+      const Result<TypeId> named = ParseTypeName();
+      if (!named)
+      {
+        return Failure(named.error());
+      }
+      type = *named;
+      if (!T().IsComplete(type) || T().Get(type).kind == TypeKind::Function)
+      {
+        return Fault(CompileFault::IncompatibleTypes, associationPlace);
+      }
+      for (const TypeId other : seen)
+      {
+        if (T().AreCompatible(other, type))
+        {
+          return Fault(CompileFault::DuplicateCase, associationPlace);
+        }
+      }
+      seen.push_back(type);
+    }
+    if (const Result<Place> colon = Expect(Punctuator::Colon); !colon)
+    {
+      return Failure(colon.error());
+    }
+    const Result<ExprId> result = ParseAssignment();
+    if (!result)
+    {
+      return Failure(result.error());
+    }
+    if (type == NO_TYPE)
+    {
+      fallback = *result;
+    }
+    else if (T().AreCompatible(type, controllingType))
+    {
+      chosen = *result;
+    }
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (chosen == NO_NODE)
+  {
+    chosen = fallback;
+  }
+  if (chosen == NO_NODE)
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  return chosen;
+}
+
 Result<ExprId> ParserState::ParsePostfix()
 {
   // On the stack once for each level of nesting, so it holds the recursion and nothing else (ADR-012).
@@ -1634,6 +1735,10 @@ Result<ExprId> ParserState::ParseCallArguments(ExprId _callee, const Place& _pla
 Result<ExprId> ParserState::ParseIdentifier()
 {
   const Token token = Take();
+  if (!m_inferredName.empty() && token.text == m_inferredName)
+  {
+    return Fault(CompileFault::BadInitializer, token.place); // C23 6.7.10: not in its own initializer
+  }
   const DeclId id = LookupName(token.text);
   if (id == NO_NODE)
   {
@@ -1787,7 +1892,7 @@ Result<ExprId> ParserState::ParseLeaf()
     }
     if (token.text == "_Generic")
     {
-      return Fault(CompileFault::NotSupportedYet, place);
+      return ParseGeneric();
     }
     if (IsName())
     {

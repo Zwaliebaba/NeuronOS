@@ -656,15 +656,17 @@ Result<void> ParserState::ParseDesignation(std::vector<InitLevel>& _levels)
   return {};
 }
 
-Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral)
+Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral, ExprId _parsed, Place _equalsPlace)
 {
-  const Place equalsPlace = _isCompoundLiteral ? Peek().place : Take().place; // `=`, which a compound literal has none of
+  const bool isParsed = _parsed != NO_NODE;
+  // `=`, which a compound literal has none of, and an inferred type's caller has taken.
+  const Place equalsPlace = isParsed ? _equalsPlace : (_isCompoundLiteral ? Peek().place : Take().place);
   const Decl decl = D(_decl);
   TypeId type = decl.type;
-  const Place startPlace = Peek().place;
+  const Place startPlace = isParsed ? E(_parsed).place : Peek().place;
   InitState state;
   state.isStatic = decl.hasStaticStorage;
-  const bool isBraced = IsPunct(Punctuator::LeftBrace);
+  const bool isBraced = !isParsed && IsPunct(Punctuator::LeftBrace);
   const Type typeInfo = T().Get(type);
   const bool isUnknownArray = typeInfo.kind == TypeKind::Array && typeInfo.count == ARRAY_COUNT_UNKNOWN;
   if (!isUnknownArray && IsAggregate(type) && !T().IsComplete(type))
@@ -692,7 +694,7 @@ Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral
   }
   else if (T().IsRecord(type))
   {
-    const Result<ExprId> raw = ParseAssignment();
+    const Result<ExprId> raw = isParsed ? Result<ExprId>(_parsed) : ParseAssignment();
     if (!raw)
     {
       return Failure(raw.error());
@@ -719,7 +721,7 @@ Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral
   }
   else
   {
-    const Result<ExprId> raw = ParseAssignment();
+    const Result<ExprId> raw = isParsed ? Result<ExprId>(_parsed) : ParseAssignment();
     if (!raw)
     {
       return Failure(raw.error());

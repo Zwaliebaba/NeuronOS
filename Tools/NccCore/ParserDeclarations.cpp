@@ -188,7 +188,19 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return {};
   };
 
-  if (text == "typedef" || text == "extern" || text == "static" || text == "auto" || text == "register")
+  if (text == "auto")
+  {
+    // A storage class beside a type, and the request to infer one without (C23 6.7.1): ResolveSpecifiers decides.
+    if (_words.sawAuto || _context != SpecifierContext::Declaration)
+    {
+      return bad;
+    }
+    _words.sawAuto = true;
+    _words.autoPlace = place;
+    Take();
+    return true;
+  }
+  if (text == "typedef" || text == "extern" || text == "static" || text == "register")
   {
     StorageClass storage = StorageClass::Typedef;
     if (text == "extern")
@@ -198,12 +210,6 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     else if (text == "static")
     {
       storage = StorageClass::Static;
-    }
-    else if (text == "auto")
-    {
-      storage = StorageClass::Auto;
-      _words.sawAuto = true;
-      _words.autoPlace = place;
     }
     else if (text == "register")
     {
@@ -255,9 +261,25 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return true;
   }
   if (text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" || text == "_Decimal128" ||
-      text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
+      text == "_BitInt" || text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
+  }
+  if (text == "typeof" || text == "typeof_unqual")
+  {
+    if (_words.hasOther || _words.hasTypeWord)
+    {
+      return bad;
+    }
+    const Result<TypeId> type = ParseTypeof();
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    _words.otherType = *type;
+    _words.typePlace = place;
+    _words.hasOther = true;
+    return true;
   }
   const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
                           text == "unsigned" || text == "bool" || text == "_Bool" || text == "float" || text == "double";
@@ -378,11 +400,24 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
   }
   else
   {
-    if (_words.sawAuto && _context == SpecifierContext::Declaration)
+    if (_words.sawAuto && _context == SpecifierContext::Declaration && _specifiers.storage != StorageClass::Typedef)
     {
-      return Fault(CompileFault::NotSupportedYet, _words.autoPlace);
+      // `auto` and no type: each declarator's type is inferred from its initializer (C23 6.7.10).
+      _specifiers.infersType = true;
+      _specifiers.autoPlace = _words.autoPlace;
+      return {};
     }
-    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
+    return Fault(CompileFault::BadDeclarationSpecifiers, _words.sawAuto ? _words.autoPlace : _specifiers.place);
+  }
+  if (_words.sawAuto)
+  {
+    // `auto` beside a type is the storage class, of an object in a block.
+    if (_context != SpecifierContext::Declaration || _specifiers.storage != StorageClass::None)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, _words.autoPlace);
+    }
+    _specifiers.storage = StorageClass::Auto;
+    _specifiers.storagePlace = _words.autoPlace;
   }
   _specifiers.hasType = true;
   if ((_specifiers.qualifiers & QUALIFIER_RESTRICT) != 0 && !T().IsPointer(_specifiers.type))
@@ -859,7 +894,8 @@ Result<TypeId> ParserState::ParseEnumSpecifier(Specifiers& _specifiers)
   }
   bool isFixed = false;
   TypeId fixedType = NO_TYPE;
-  if (IsPunct(Punctuator::Colon))
+  // A colon not followed by a type is someone else's: a bit-field's width, or a generic association's (C23 6.7.2.2).
+  if (IsPunct(Punctuator::Colon) && StartsTypeName(1))
   {
     Take();
     const Result<Specifiers> underlying = ParseSpecifiers(SpecifierContext::Member);
@@ -1591,6 +1627,46 @@ Result<TypeId> ParserState::ParseTypeName()
 
 // ---- entities --------------------------------------------------------------------------------------------------------
 
+Result<TypeId> ParserState::ParseTypeof()
+{
+  // `typeof ( expression )` or `typeof ( type-name )`, and `typeof_unqual`, which drops the qualifiers (C23 6.7.2.5). The
+  // expression is not converted to a value and is never evaluated: an array stays an array, and a const object const.
+  const bool isUnqualified = IsWord("typeof_unqual");
+  Take();
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  TypeId type = NO_TYPE;
+  if (StartsTypeName())
+  {
+    const Result<TypeId> named = ParseTypeName();
+    if (!named)
+    {
+      return Failure(named.error());
+    }
+    type = *named;
+  }
+  else
+  {
+    const Result<ExprId> expression = ParseExpression();
+    if (!expression)
+    {
+      return Failure(expression.error());
+    }
+    if (IsBitField(*expression))
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(*expression).place);
+    }
+    type = E(*expression).type;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  return isUnqualified ? T().Unqualified(type) : type;
+}
+
 Result<DeclId> ParserState::DeclareTypedef(const Declarator& _declarator, TypeId _type)
 {
   if (!_declarator.hasName)
@@ -1947,6 +2023,10 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
   Specifiers specifiers = std::move(*parsed);
   MergeAttributes(_leading, std::move(specifiers.attributes));
   specifiers.attributes = std::move(_leading);
+  if (specifiers.infersType)
+  {
+    return ParseInferredDeclaration(specifiers, _statements);
+  }
   if (IsPunct(Punctuator::Semicolon))
   {
     Take();
@@ -2036,20 +2116,112 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
         return initializer;
       }
     }
-    if (_statements != nullptr)
+    ListDeclaration(_statements, *id, declarator->place);
+    if (!IsPunct(Punctuator::Comma))
     {
-      const Decl& decl = D(*id);
-      if (decl.kind == DeclKind::Object && !decl.hasStaticStorage && !isFileScope)
-      {
-        const StmtId statement = NewStmt(StmtKind::Declaration, declarator->place);
-        S(statement).decl = *id;
-        _statements->push_back(statement);
-      }
-      else
-      {
-        _statements->push_back(NewStmt(StmtKind::Null, declarator->place));
-      }
+      break;
     }
+    Take();
+  }
+  const Result<Place> semicolon = Expect(Punctuator::Semicolon);
+  if (!semicolon)
+  {
+    return Failure(semicolon.error());
+  }
+  return {};
+}
+
+void ParserState::ListDeclaration(std::vector<StmtId>* _statements, DeclId _decl, const Place& _place)
+{
+  // An automatic object is a statement where it is declared, which sets it up; anything else holds its place.
+  if (_statements == nullptr)
+  {
+    return;
+  }
+  const Decl& decl = D(_decl);
+  if (decl.kind == DeclKind::Object && !decl.hasStaticStorage && !IsFileScope())
+  {
+    const StmtId statement = NewStmt(StmtKind::Declaration, _place);
+    S(statement).decl = _decl;
+    _statements->push_back(statement);
+  }
+  else
+  {
+    _statements->push_back(NewStmt(StmtKind::Null, _place));
+  }
+}
+
+Result<void> ParserState::ParseInferredDeclaration(const Specifiers& _specifiers, std::vector<StmtId>* _statements)
+{
+  // C23 6.7.10: each declarator is a name and nothing more, with an initializer that is one expression, and the name's
+  // type is that expression's after its conversion to a value, without qualifiers. One declaration infers one type.
+  TypeId inferred = NO_TYPE;
+  while (true)
+  {
+    const Result<Declarator> declarator = ParseDeclarator(false);
+    if (!declarator)
+    {
+      return Failure(declarator.error());
+    }
+    if (!declarator->ops.empty() || !declarator->hasName)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.autoPlace);
+    }
+    if (!IsPunct(Punctuator::Equal))
+    {
+      return FaultHere(CompileFault::BadInitializer);
+    }
+    const Place equalsPlace = Take().place;
+    if (IsPunct(Punctuator::LeftBrace))
+    {
+      return FaultHere(CompileFault::BadInitializer);
+    }
+    m_inferredName = declarator->name;
+    const Result<ExprId> raw = ParseAssignment();
+    m_inferredName = {};
+    if (!raw)
+    {
+      return Failure(raw.error());
+    }
+    const Result<ExprId> value = Value(*raw);
+    if (!value)
+    {
+      return Failure(value.error());
+    }
+    TypeId type = T().Unqualified(E(*value).type);
+    if (T().Get(type).kind == TypeKind::Function)
+    {
+      type = T().PointerTo(type);
+    }
+    if (T().KindOf(type) == TypeKind::Void || !T().IsComplete(type))
+    {
+      return Fault(CompileFault::BadInitializer, E(*raw).place);
+    }
+    if (inferred != NO_TYPE && type != inferred)
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(*raw).place);
+    }
+    inferred = type;
+    const TypeId declared = T().Qualified(type, _specifiers.qualifiers);
+    const bool isAutomatic = !IsFileScope() && _specifiers.storage != StorageClass::Static && _specifiers.storage != StorageClass::Extern;
+    if (const Result<void> aligned = CheckAlignas(_specifiers, declared, isAutomatic); !aligned)
+    {
+      return aligned;
+    }
+    const Result<DeclId> id = DeclareObject(_specifiers, *declarator, declared, true);
+    if (!id)
+    {
+      return Failure(id.error());
+    }
+    if (_specifiers.alignBytes > T().AlignOf(declared))
+    {
+      D(*id).alignBytes = std::max(D(*id).alignBytes, _specifiers.alignBytes);
+    }
+    if (const Result<void> initializer = ParseInitializer(*id, false, *raw, equalsPlace); !initializer)
+    {
+      return initializer;
+    }
+    ListDeclaration(_statements, *id, declarator->place);
     if (!IsPunct(Punctuator::Comma))
     {
       break;

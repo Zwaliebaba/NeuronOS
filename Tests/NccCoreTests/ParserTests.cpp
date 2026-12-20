@@ -1165,7 +1165,30 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Complex x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_BitInt(8) x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Atomic int x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "typeof(1) x;");
+  }
+
+  TEST_METHOD(TypeofNamesTheTypeOfAnExpressionOrATypeName)
+  {
+    ExpectText("int", TypeOfDecl("typeof(1) x;", "x"));
+    ExpectText("long", TypeOfDecl("typeof(1L + 'a') x;", "x"));
+    ExpectText("int const", TypeOfDecl("const int c = 1; typeof(c) x = 2;", "x"));
+    ExpectText("int", TypeOfDecl("const int c = 1; typeof_unqual(c) x;", "x"));
+    ExpectText("int[3]", TypeOfDecl("int a[3]; typeof(a) x;", "x"));
+    ExpectText("int*", TypeOfDecl("int a[3]; typeof(&a[0]) x;", "x"));
+    ExpectText("char const*", TypeOfDecl("typeof(const char*) x;", "x"));
+    ExpectText("int* const", TypeOfDecl("typeof(int*) const x = 0;", "x"));
+    ExpectText("double*", TypeOfDecl("typeof(double)* x;", "x"));
+    ExpectText("int const", TypeOfDecl("typeof_unqual(const int) const x = 0;", "x"));
+    ExpectText("4", Constant("sizeof(typeof(1))"));
+    ExpectText("12", Constant("sizeof(typeof(int[3]))"));
+  }
+
+  TEST_METHOD(TypeofIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int typeof(1) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typeof(1) typeof(1) x;");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "struct S { int b : 3; } s; typeof(s.b) x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "typeof 1 x;");
   }
 
   TEST_METHOD(ThreadLocalIsNotSupportedYet)
@@ -1208,10 +1231,43 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 2, "struct B { alignas(64) char c; };\nvoid f(void) { struct B b; }");
   }
 
-  TEST_METHOD(AutoWithoutATypeIsNotSupportedYet)
+  TEST_METHOD(AutoWithoutATypeInfersItFromTheInitializer)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { auto x = 1; }");
-    ExpectParses("void f_(void) { auto int x = 1; }");
+    ExpectText("int", TypeOfDecl("auto x = 1;", "x"));
+    ExpectText("double", TypeOfDecl("auto x = 1.5;", "x"));
+    ExpectText("unsigned long", TypeOfDecl("auto x = sizeof(int);", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { const int c = 1; auto x = c; }", "x"));
+    ExpectText("int const", TypeOfDecl("void f_(void) { const int c = 1; const auto x = c; }", "x"));
+    ExpectText("int*", TypeOfDecl("int a[3]; auto x = a;", "x"));
+    ExpectText("char*", TypeOfDecl("auto x = \"text\";", "x"));
+    ExpectText("int()*", TypeOfDecl("int f(void); auto x = f;", "x"));
+    ExpectText("int", TypeOfDecl("static auto x = 3;", "x"));
+    ExpectText("int", TypeOfDecl("extern auto x = 3;", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { register auto x = 3; }", "x"));
+    ExpectText("long", TypeOfDecl("auto x = 1L, y = 2L;", "y"));
+    ExpectText("long", TypeOfDecl("void f_(void) { auto x = 1L, y = x; }", "y"));
+    ExpectText("int const", TypeOfDecl("constexpr auto x = 5;", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { auto x = 1; }", "x"));
+    ExpectParses("void f_(void) { auto int x = 1; auto y = x + 1; for (auto i = 0; i < y; i++) {} }");
+    ExpectParses("struct P { int x; }; void f_(struct P p) { auto q = p; q.x = 1; }");
+  }
+
+  TEST_METHOD(AutoIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x;");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = {1};");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto* p = 0;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto a[] = \"x\";");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef auto T = 1;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto auto x = 1;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "static auto int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void f(auto int x);");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "unsigned long n = sizeof(auto int);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "auto x = 1, y = 2.0;");
+    ExpectFault(CompileFault::BadInitializer, 1, "void f(void); auto x = f();");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = 1, y;");
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = 1; void f_(void) { auto x = x + 1; }");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = sizeof(x);");
   }
 
   TEST_METHOD(AFurtherArgumentHasTheDefaultPromotions)
@@ -1329,9 +1385,30 @@ public:
     ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (int[]){}; }");
   }
 
-  TEST_METHOD(GenericIsNotSupportedYet)
+  TEST_METHOD(GenericChoosesByTheControllingExpressionsType)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = _Generic(1, int: 2);");
+    ExpectText("2", Constant("_Generic(1, int: 2, long: 3)"));
+    ExpectText("3", Constant("_Generic(1L, int: 2, long: 3)"));
+    ExpectText("4", Constant("_Generic('a', char: 1, default: 4)"));
+    ExpectText("5", Constant("_Generic(c, int: 5, const int: 6)", "const int c = 1;"));
+    ExpectText("7", Constant("_Generic(a, int*: 7, int[3]: 8)", "int a[3];"));
+    ExpectText("9", Constant("_Generic(\"x\", char*: 9, default: 0)"));
+    ExpectText("1", Constant("_Generic(1.5f, float: 1, double: 2)"));
+    ExpectText("2", Constant("_Generic(1.5, float: 1, double: 2, long double: 3)"));
+    ExpectText("10", Constant("_Generic(f, int (*)(void): 10)", "int f(void);"));
+    ExpectText("11", Constant("_Generic((enum E)0, enum E: 11)", "enum E { A };"));
+    ExpectParses("int g; void f_(void) { _Generic(g, int: g) = 3; }");
+    ExpectParses("void f_(void) { int i = 0; (void)_Generic(i++, int: 1); }");
+  }
+
+  TEST_METHOD(GenericIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int x = _Generic(1, long: 2);");
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x = _Generic(1, int: 2, signed: 3);");
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x = _Generic(1, default: 2, default: 3);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "struct T; int x = _Generic(1, struct T: 2, default: 3);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int x = _Generic(1, int(void): 2, default: 3);");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "int x = _Generic(1);");
   }
 
   TEST_METHOD(EnumConstantsCountFromZero)

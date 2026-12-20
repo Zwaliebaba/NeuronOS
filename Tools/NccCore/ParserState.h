@@ -205,6 +205,8 @@ struct Specifiers
   std::uint64_t alignBytes = 0; // the strictest `alignas` among them; zero when there is none, or each was zero
   bool hasAlignas = false;
   Place alignasPlace;
+  bool infersType = false; // `auto` and no type: each declarator's type is its initializer's (C23 6.7.10)
+  Place autoPlace;
 };
 
 struct ConstantValue
@@ -370,6 +372,8 @@ private:
   // ---- ParserDeclarations.cpp ------------------------------------------------------------------------------------
   [[nodiscard]] Result<void> ParseExternalDeclaration();
   [[nodiscard]] Result<void> ParseDeclaration(std::vector<StmtId>* _statements, Attributes _leading);
+  [[nodiscard]] Result<void> ParseInferredDeclaration(const Specifiers& _specifiers, std::vector<StmtId>* _statements);
+  void ListDeclaration(std::vector<StmtId>* _statements, DeclId _decl, const Place& _place);
   [[nodiscard]] Result<void> ParseStaticAssert();
   [[nodiscard]] Result<Specifiers> ParseSpecifiers(SpecifierContext _context);
   [[nodiscard]] Result<void> ParseTagSpecifier(Specifiers& _specifiers, SpecifierWords& _words);
@@ -398,6 +402,7 @@ private:
   [[nodiscard]] bool IsNestedDeclaratorStart() const noexcept;
   [[nodiscard]] Result<TypeId> ApplyDeclarator(TypeId _base, const Declarator& _declarator, bool _isParameter);
   [[nodiscard]] Result<TypeId> ParseTypeName();
+  [[nodiscard]] Result<TypeId> ParseTypeof();
   [[nodiscard]] Result<TypeId> BaseType(const Specifiers& _specifiers);
   [[nodiscard]] Result<DeclId> DeclareTypedef(const Declarator& _declarator, TypeId _type);
   [[nodiscard]] Result<DeclId> DeclareFunction(const Specifiers& _specifiers, const Declarator& _declarator, TypeId _type);
@@ -431,6 +436,7 @@ private:
   [[nodiscard]] Result<ExprId> ParseSizeof();
   [[nodiscard]] Result<ExprId> ParseAlignof();
   [[nodiscard]] Result<ExprId> ParseImport();
+  [[nodiscard]] Result<ExprId> ParseGeneric();
   [[nodiscard]] Result<ConstantValue> ParseConstantExpression();
   [[nodiscard]] Result<ExprId> ParseCondition();
 
@@ -459,7 +465,9 @@ private:
   [[nodiscard]] bool IsNodiscardCall(ExprId _expr) const noexcept;
 
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
-  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false);
+  /// `_parsed`: the initializer's expression, already parsed after the `=` at `_equalsPlace` (an inferred type's).
+  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false, ExprId _parsed = NO_NODE,
+                                              Place _equalsPlace = {});
   [[nodiscard]] Result<ExprId> ParseCompoundLiteral(TypeId _type, const Place& _open);
   [[nodiscard]] Result<ExprId> ParseVaArg();
   [[nodiscard]] Result<void> AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
@@ -528,6 +536,7 @@ private:
   std::uint32_t m_depth = 0;
 
   std::vector<Scope> m_scopes;
+  std::string_view m_inferredName; // the name whose type its initializer, being read, infers: it may not appear there
   std::map<std::string_view, DeclId> m_blockExterns;
   std::vector<DeclId> m_tentative;
   std::set<DeclId> m_registerDecls;
