@@ -588,6 +588,11 @@ stage. A later stage adds language and adds no phase.
   A `_BitInt` is at most 64 bits wide, lives in one slot cut to its width, and never crosses an interface. A pointer
   to an array whose size is not constant is offered, and the array as an object is not
   ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
+- **Stage 3b's library keeps to C, and to glibc where C leaves a choice** *(owner)*: `errno`, with glibc's numbers;
+  `<stdckdint.h>` and `<stdbit.h>` written in C over `_Generic`; one locale, whose multibyte encoding is UTF-8; and the
+  string and conversion basics of `<wchar.h>`. Its `float` mathematics rounds correctly, its `double` mathematics is
+  within one unit in the last place, and MPFR is the oracle for both
+  ([ADR-024](ADR/ADR-024-stage-3b-library.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
