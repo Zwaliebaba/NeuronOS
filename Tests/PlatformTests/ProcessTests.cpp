@@ -26,6 +26,9 @@
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
+// TEMPORARY, for one CI run: the port's note of where StartProcess failed. Removed before the row lands.
+extern "C" const wchar_t* NeuronStartFailure() noexcept;
+
 namespace Neuron::PlatformTests
 {
 
@@ -96,7 +99,8 @@ Platform::ProcessId StartProbe(Platform::Port& _port, std::string_view _startup,
   start.grants.receivesChannels = _receivesChannels;
   const auto started = _port.StartProcess(start);
   if (!started)
-    Assert::Fail(std::format(L"StartProcess failed with fault {}", static_cast<std::uint32_t>(started.error())).c_str());
+    Assert::Fail(
+      std::format(L"StartProcess failed with fault {} at {}", static_cast<std::uint32_t>(started.error()), NeuronStartFailure()).c_str());
   return *started;
 }
 
