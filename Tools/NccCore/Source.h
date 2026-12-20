@@ -16,7 +16,7 @@ namespace Neuron::NccCore
 struct SourceFile
 {
   std::string_view name;               // as an `#include` would write it, relative, with `/`
-  std::span<const std::uint8_t> bytes; // UTF-8
+  std::span<const std::uint8_t> bytes; // UTF-8, unless the file is a resource
   bool isCompiled = false;             // a translation unit, and not a file that is only included
   bool isResource = false;             // bytes for an `#embed` and nothing else: any bytes, never read as text, never found by `#include`
 };

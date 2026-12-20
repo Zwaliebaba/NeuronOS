@@ -50,6 +50,48 @@ ncc does not. This ADR holds the decisions of every piece, and each piece adds i
 - **After `enum` and a tag, a colon is a fixed underlying type only when a type follows it.** Otherwise it belongs to
   what surrounds the specifier: a generic association, as in `_Generic(e, enum E: 1)`, or a bit-field's width.
 
+### Piece 2: wide and UTF-8 characters and strings, and `#embed`
+
+- **Each prefix names an encoding and a type for its code units**, as clang has them on x86-64 Linux and as
+  [Compiler.md](../Compiler.md#what-c-means-here) gives their sizes.
+  - No prefix is UTF-8 in `char`, and `u8` is UTF-8 in `char8_t`, which is `unsigned char` in C23.
+  - `u` is UTF-16 in `char16_t`, which is `unsigned short`.
+  - `U` is UTF-32 in `char32_t`, which is `unsigned int`, and `L` is UTF-32 in `wchar_t`, which is `int`.
+  - `<uchar.h>` names the three types and `<stddef.h>` names `wchar_t`. `__STDC_UTF_16__` and `__STDC_UTF_32__`
+    are predefined, as they were from stage 1.
+- **A universal character name is a code point**: exactly four or eight digits, never a surrogate, at most
+  U+10FFFF. In a string it is encoded, and a UTF-16 string takes a surrogate pair above the first plane. A numeric
+  escape is one code unit and must fit one, so `"\x100"` and `u"\x10000"` are refused, as clang refuses them.
+- **A character constant must be one code unit of its encoding** (C23 6.4.4.5).
+  - A plain or `u8` one must be ASCII, whether it is written as itself or as a universal character name. A `u` one
+    must be in the first plane.
+  - A plain one is an `int` with the value of a `char`, which is signed, so `'\xff'` is −1. An `L` one is an `int`,
+    and the others have their unit's type.
+  - More than one character is refused. Clang accepts `'ab'` with a warning and an implementation-defined value; a
+    program has no use for one that the compiler would have to invent.
+  - `#if` reads a character constant with the same decoder, so it has the value it has in an expression. A
+    constant whose type is unsigned is evaluated as `uintmax_t`, as C23 6.10.2 says.
+- **Adjacent literals join, and take the prefix of any that has one** (C23 6.4.5). Two different prefixes do not
+  join, as clang refuses them, and a plain literal joined to a prefixed one is read in the prefix's encoding.
+- **A prefixed literal initializes an array of its unit's type**, and a plain or `u8` one an array of any character
+  type. Any other pairing, such as `char` from `L""` or `unsigned int` from `L""`, is refused. A literal that is
+  wider than one unit is stored aligned to its unit.
+- **`#embed` reads a file of the source set, and the front decides what is in it** *(owner)*.
+  - The front's `--embed-dir <directory>` adds every file under it as a resource. A resource holds any bytes, is
+    never lexed, never checked as UTF-8, and is never found by `#include`. It counts against the set's ceilings on
+    files and bytes. A file that is under an include directory as well stays a header.
+  - `#embed "name"` looks beside the file that has it and then in the embed directories in order; `#embed <name>` in
+    the embed directories only. Any file of the set may be embedded, a header too.
+  - The parameters are C23's four, each also spelled with two underscores on each side: `limit`, `prefix`, `suffix`
+    and `if_empty`. Each may appear once. Any other parameter, a vendor's included, is refused by `#embed` and makes
+    `__has_embed` answer `__STDC_EMBED_NOT_FOUND__`.
+  - `limit` is evaluated as an `#if` expression and may not be below zero.
+  - Each byte becomes a decimal constant and the bytes are separated by commas. One `#embed` may bring in at most
+    `EMBED_BYTES_MAX` bytes after its `limit`: 524,288, half the tokens one macro may expand to, since each byte is
+    two tokens.
+  - When the name is not written as a header name, the whole rest of the line is macro-expanded first, parameters
+    included, as C23 6.10.4.1 says the directive is processed.
+
 ## What this forecloses
 
 - A program that leans on clang's extensions to these — a statement expression in an initializer, `__auto_type`,
