@@ -891,14 +891,61 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { };");
   }
 
-  TEST_METHOD(BitFieldIsNotSupportedYet)
+  TEST_METHOD(BitFieldsAreLaidOutAsTheSystemVAbiSays)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a : 3; };");
+    // A bit-field takes the next free bits unless they would cross its type's unit; `: 0` ends the unit.
+    const auto parsed = ParseText("struct A { char a; int b : 4; int c : 30; } a;\n"
+                                  "struct B { unsigned x : 3, : 0, y : 2; } b;\n"
+                                  "union U { int i : 3; char c; } u;");
+    Assert::IsFalse(parsed->error.has_value());
+    const TypeTable& types = parsed->program.types;
+    const TypeId recordA = Find(*parsed, "a")->type;
+    Assert::AreEqual<std::uint64_t>(8, types.SizeOf(recordA));
+    Assert::AreEqual<std::uint64_t>(4, types.AlignOf(recordA));
+    const std::vector<Member>& membersA = types.RecordOf(recordA).members;
+    Assert::AreEqual<std::uint64_t>(0, membersA[1].offsetBytes);
+    Assert::AreEqual<std::uint32_t>(8, membersA[1].bitOffset);
+    Assert::AreEqual<std::uint64_t>(4, membersA[2].offsetBytes);
+    Assert::AreEqual<std::uint32_t>(0, membersA[2].bitOffset);
+    const TypeId recordB = Find(*parsed, "b")->type;
+    Assert::AreEqual<std::uint64_t>(8, types.SizeOf(recordB));
+    Assert::AreEqual<std::uint64_t>(4, types.RecordOf(recordB).members[2].offsetBytes);
+    Assert::AreEqual<std::uint64_t>(4, types.SizeOf(Find(*parsed, "u")->type));
   }
 
-  TEST_METHOD(AnonymousMemberIsNotSupportedYet)
+  TEST_METHOD(BitFieldsAreRefusedWhereC23RefusesThem)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { struct { int a; }; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int* p : 3; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : 33; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { bool b : 2; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : 0; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { int a : -1; };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "struct S { alignas(8) int a : 3; };");
+    ExpectFault(CompileFault::BadBitField, 2, "struct S { int a : 3; } s;\nint* p = &s.a;");
+    ExpectFault(CompileFault::BadBitField, 2, "struct S { int a : 3; } s;\nunsigned long n = sizeof s.a;");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { int a : 3; int a; };");
+  }
+
+  TEST_METHOD(ANarrowBitFieldIsPromotedByItsWidth)
+  {
+    const auto parsed = ParseText("struct S { unsigned u : 5; unsigned w : 32; long l : 5; } s;\n"
+                                  "void f_(void) { s.u; s.w; s.l; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Expression(Convert<int>(Load(Member+0(Object:s)))) Expression(Load(Member+4(Object:s))) "
+               "Expression(Load(Member+8(Object:s)))]",
+               BodyShape(*parsed, "f_"));
+  }
+
+  TEST_METHOD(AnonymousMemberIsFoundThroughItsRecord)
+  {
+    const auto parsed = ParseText("struct S { int k; union { struct { int a; long b; }; char c; }; } s;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(24, parsed->program.types.SizeOf(Find(*parsed, "s")->type));
+    ExpectParses("struct S { struct { int a; }; } s; void f_(void) { s.a = 1; }");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { int a; struct { int a; }; };");
+    ExpectFault(CompileFault::Redeclared, 1, "struct S { struct { int a; }; int a; };");
+    ExpectFault(CompileFault::BadMember, 1, "struct S { struct { int a; }; } s; void f_(void) { s.b = 1; }");
+    ExpectFault(CompileFault::ExpectedToken, 1, "struct S { int; int a; };");
   }
 
   TEST_METHOD(FlexibleArrayMemberIsNotSupportedYet)
@@ -906,9 +953,19 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int n; int a[]; };");
   }
 
-  TEST_METHOD(UnionIsNotSupportedYet)
+  TEST_METHOD(UnionMembersShareTheirPlace)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "union U { int a; long b; };");
+    const auto parsed = ParseText("union U { char c; int i; long l; short s[5]; } u;");
+    Assert::IsFalse(parsed->error.has_value());
+    const Decl* decl = Find(*parsed, "u");
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.SizeOf(decl->type));
+    Assert::AreEqual<std::uint64_t>(8, parsed->program.types.AlignOf(decl->type));
+    for (const Member& member : parsed->program.types.RecordOf(decl->type).members)
+    {
+      Assert::AreEqual<std::uint64_t>(0, member.offsetBytes);
+    }
+    ExpectFault(CompileFault::Redeclared, 2, "union U { int a; };\nstruct U { int a; };");
+    ExpectFault(CompileFault::Redeclared, 2, "struct U { int a; };\nunion U *p;");
   }
 
   TEST_METHOD(FloatingTypesAreNotSupportedYet)
@@ -922,11 +979,44 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 1, "typeof(1) x;");
   }
 
-  TEST_METHOD(ThreadLocalAndAlignasAreNotSupportedYet)
+  TEST_METHOD(ThreadLocalIsNotSupportedYet)
   {
     ExpectFault(CompileFault::NotSupportedYet, 1, "thread_local int x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Thread_local int x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "alignas(8) int x;");
+  }
+
+  TEST_METHOD(AlignasMakesAnObjectOrAMemberStricter)
+  {
+    const auto parsed = ParseText("alignas(64) int x;\n_Alignas(long) char c;\nalignas(0) short s;\n"
+                                  "struct S { char c; alignas(16) int i; } y;");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(64, Find(*parsed, "x")->alignBytes);
+    Assert::AreEqual<std::uint64_t>(8, Find(*parsed, "c")->alignBytes);
+    Assert::AreEqual<std::uint64_t>(0, Find(*parsed, "s")->alignBytes);
+    const TypeId record = Find(*parsed, "y")->type;
+    Assert::AreEqual<std::uint64_t>(32, parsed->program.types.SizeOf(record));
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.AlignOf(record));
+    Assert::AreEqual<std::uint64_t>(16, parsed->program.types.RecordOf(record).members[1].offsetBytes);
+  }
+
+  TEST_METHOD(AlignasIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(3) int x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(-8) int x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "alignas(8192) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "alignas(2) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef alignas(8) int T;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "alignas(8) int f(void);");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int f(alignas(8) int a);");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "unsigned long n = sizeof(alignas(8) int);");
+    ExpectFault(CompileFault::IncompleteType, 1, "struct T; alignas(struct T) int x;");
+  }
+
+  TEST_METHOD(AlignasOnTheStackIsBoundedByTheFrame)
+  {
+    Assert::IsFalse(ParseText("void f(void) { alignas(16) char c; static alignas(4096) char page[4096]; }")->error.has_value());
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f(void) { alignas(32) char c; }");
+    ExpectFault(CompileFault::NotSupportedYet, 2, "struct B { alignas(64) char c; };\nvoid f(void) { struct B b; }");
   }
 
   TEST_METHOD(AutoWithoutATypeIsNotSupportedYet)
@@ -946,15 +1036,93 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 2, "int f(int a, ...);\nvoid f_(void) { f(1, 2); }");
   }
 
-  TEST_METHOD(DesignatorIsNotSupportedYet)
+  TEST_METHOD(DesignatorsNameTheSubobjectAndTheNextFollowsIt)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int a[3] = { [1] = 2 };");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "struct S { int a; } s = { .a = 1 };");
+    const auto parsed = ParseText("int a[] = { [4] = 1, 2, [1] = 3 };\n"
+                                  "struct P { int x, y, z; } p = { .y = 5, 6, .x = 7 };\n"
+                                  "struct Q { struct P inner[2]; int tail; } q = { .inner[1].y = 8, 9, 10 };");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint64_t>(24, parsed->program.types.SizeOf(Find(*parsed, "a")->type));
+    const auto offsets = [&](std::string_view _name)
+    {
+      std::vector<std::uint64_t> found;
+      const Initializer& initializer = parsed->program.initializers[Find(*parsed, _name)->initializer];
+      found.reserve(initializer.pieceCount);
+      for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
+      {
+        found.push_back(parsed->program.pieces[initializer.pieceFirst + index].offsetBytes);
+      }
+      return found;
+    };
+    Assert::IsTrue(offsets("a") == std::vector<std::uint64_t>{16, 20, 4});
+    Assert::IsTrue(offsets("p") == std::vector<std::uint64_t>{4, 8, 0});
+    // `10` climbs out of inner[1] when it is used up, to the member after `inner`.
+    Assert::IsTrue(offsets("q") == std::vector<std::uint64_t>{16, 20, 24});
   }
 
-  TEST_METHOD(CompoundLiteralIsNotSupportedYet)
+  TEST_METHOD(ADesignatorReachesThroughAnAnonymousMemberAndPicksAUnionMember)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { (int[2]){1, 2}; }");
+    const auto parsed = ParseText("struct S { int a; struct { int b, c; }; int d; } s = { .c = 1, 2 };\n"
+                                  "union U { char c; int i; } u = { .i = 3 };");
+    Assert::IsFalse(parsed->error.has_value());
+    const Initializer& s = parsed->program.initializers[Find(*parsed, "s")->initializer];
+    Assert::AreEqual<std::uint32_t>(2, s.pieceCount);
+    Assert::AreEqual<std::uint64_t>(8, parsed->program.pieces[s.pieceFirst].offsetBytes);
+    Assert::AreEqual<std::uint64_t>(12, parsed->program.pieces[s.pieceFirst + 1].offsetBytes);
+    const Initializer& u = parsed->program.initializers[Find(*parsed, "u")->initializer];
+    Assert::AreEqual<std::uint32_t>(1, u.pieceCount);
+    Assert::AreEqual<std::uint64_t>(4, parsed->program.types.SizeOf(parsed->program.pieces[u.pieceFirst].type));
+  }
+
+  TEST_METHOD(ABraceListAfterADesignatorStartsItsSubobjectAfresh)
+  {
+    const auto parsed = ParseText("struct P { int x[3]; } p = { .x = {1, 2, 3}, .x = {4} };");
+    Assert::IsFalse(parsed->error.has_value());
+    const Initializer& p = parsed->program.initializers[Find(*parsed, "p")->initializer];
+    Assert::AreEqual<std::uint32_t>(6, p.pieceCount);
+    Assert::IsTrue(parsed->program.pieces[p.pieceFirst + 4].kind == PieceKind::Zero);
+    Assert::AreEqual<std::uint64_t>(12, parsed->program.pieces[p.pieceFirst + 4].byteCount);
+  }
+
+  TEST_METHOD(DesignatorsAreRefusedWhereTheyNameNothing)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[3] = { [3] = 1 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[3] = { [-1] = 1 };");
+    ExpectFault(CompileFault::OutOfRange, 1, "int a[] = { [1000000000000000] = 1 };");
+    ExpectFault(CompileFault::BadMember, 1, "struct S { int a; } s = { .b = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "struct S { int a; } s = { [0] = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int a[2] = { .x = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "struct S { int a; } s = { .a.b = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = { [0] = 1 };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int a[2] = { [1] = 1, 2 };");
+    ExpectFault(CompileFault::NotConstant, 2, "int n = 1;\nint a[3] = { [n] = 1 };");
+    ExpectFault(CompileFault::ExpectedToken, 1, "int a[3] = { [1] 2 };");
+  }
+
+  TEST_METHOD(ACompoundLiteralInAFunctionIsALocalItInitializes)
+  {
+    const auto parsed = ParseText("int f_(int a) { return (int[]){a, 2, 3}[1] + (struct { int x, y; }){.y = a}.y; }");
+    Assert::IsFalse(parsed->error.has_value());
+    Assert::AreEqual<std::uint32_t>(2, Find(*parsed, "f_")->localCount);
+    ExpectText("Compound[Return(Binary.Add(Load(Dereference(PointerAdd(ArrayToPointer(CompoundLiteral),Convert<long>(Integer:1)))),"
+               "Load(Member+4(CompoundLiteral))))]",
+               BodyShape(*parsed, "f_"));
+  }
+
+  TEST_METHOD(ACompoundLiteralOutsideAFunctionHasStaticStorage)
+  {
+    Assert::IsFalse(ParseText("int* p = (int[]){1, 2};")->error.has_value());
+    ExpectText("12", Constant("sizeof (int[]){1, 2, 3}"));
+    ExpectText("4", Constant("sizeof (struct { int x[4]; }){0}.x[1]"));
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(void) { static int* p = (int[]){1}; }");
+  }
+
+  TEST_METHOD(ACompoundLiteralIsRefusedWhereItsTypeHoldsNoObject)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "void f_(void) { (void){0}; }");
+    ExpectFault(CompileFault::IncompleteType, 1, "void f_(void) { (struct T){0}; }");
+    ExpectFault(CompileFault::BadInitializer, 1, "void f_(void) { (int){1, 2}; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (int[]){}; }");
   }
 
   TEST_METHOD(GenericIsNotSupportedYet)

@@ -58,6 +58,8 @@ struct Location
 {
   std::uint16_t base = 0;
   std::uint64_t offset = 0;
+  std::uint8_t bitOffset = 0; // a bit-field: its first bit in the unit of its type at the address
+  std::uint8_t bitWidth = 0;  // a bit-field: its width; zero for a location that is not one
 };
 
 class Generator
@@ -113,7 +115,8 @@ public:
       const TypeId type = localDecl.type;
       const bool inMemory =
         localDecl.isAddressTaken || m_types.KindOf(m_types.Unqualified(type)) == TypeKind::Array || m_types.IsRecord(type);
-      m_homes[local] = inMemory ? Home{Home::Kind::Frame, 0, AllocateFrame(type)} : Home{Home::Kind::Slot, AllocateSlot(), 0};
+      m_homes[local] = inMemory || localDecl.alignBytes != 0 ? Home{Home::Kind::Frame, 0, AllocateFrame(type, localDecl.alignBytes)}
+                                                             : Home{Home::Kind::Slot, AllocateSlot(), 0};
     }
     m_labels.resize(decl.labelCount);
     for (std::uint32_t& label : m_labels)
@@ -285,9 +288,10 @@ private:
     return static_cast<std::uint16_t>(first);
   }
 
-  std::uint64_t AllocateFrame(TypeId _type) noexcept
+  std::uint64_t AllocateFrame(TypeId _type, std::uint64_t _alignBytes = 0) noexcept
   {
-    const std::uint64_t alignment = std::max<std::uint64_t>(m_types.AlignOf(_type), 1);
+    // The frame is aligned to 16, so an object asks for no more than that (ADR-018).
+    const std::uint64_t alignment = std::max<std::uint64_t>({m_types.AlignOf(_type), _alignBytes, 1});
     m_frameBytes = RoundUp(m_frameBytes, alignment);
     const std::uint64_t offset = m_frameBytes;
     m_frameBytes += std::max<std::uint64_t>(m_types.SizeOf(_type), 1);
@@ -420,12 +424,84 @@ private:
     }
     const std::uint16_t slot = AllocateSlot();
     Materialize(_location, slot);
-    return Location{slot, 0};
+    return Location{slot, 0, _location.bitOffset, _location.bitWidth};
+  }
+
+  /// The load of a whole unit of `_type`, zero-extended, that a bit-field is read and written through.
+  Opcode UnitLoad(TypeId _type) const noexcept
+  {
+    switch (m_types.SizeOf(_type))
+    {
+    case 1:
+      return Opcode::Ld8U;
+    case 2:
+      return Opcode::Ld16U;
+    case 4:
+      return Opcode::Ld32U;
+    default:
+      return Opcode::Ld64;
+    }
+  }
+
+  /// A bit-field's value: its unit, moved so that its bits are the top ones, and moved back down extending its sign
+  /// if its type is signed.
+  void LoadBits(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    EmitF(UnitLoad(_type), _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
+    const std::uint16_t amount = AllocateSlot();
+    EmitK(Opcode::Const32, amount, 64u - _near.bitOffset - _near.bitWidth);
+    EmitF(Opcode::Shl64, _slot, _slot, amount);
+    EmitK(Opcode::Const32, amount, 64u - _near.bitWidth);
+    EmitF(m_types.IsSigned(_type) ? Opcode::ShrS64 : Opcode::ShrU64, _slot, _slot, amount);
+  }
+
+  /// Writes the low bits of `_slot` into a bit-field, keeping the rest of its unit.
+  void StoreBits(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    const std::uint64_t fieldMask = (_near.bitWidth == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << _near.bitWidth) - 1)
+                                    << _near.bitOffset;
+    const std::uint16_t unit = AllocateSlot();
+    const std::uint16_t bits = AllocateSlot();
+    const std::uint16_t number = AllocateSlot();
+    EmitF(UnitLoad(_type), unit, _near.base, static_cast<std::uint16_t>(_near.offset));
+    EmitK(Opcode::Const32, number, _near.bitOffset);
+    EmitF(Opcode::Shl64, bits, _slot, number);
+    EmitConstant(number, fieldMask, true);
+    EmitF(Opcode::And64, bits, bits, number);
+    EmitConstant(number, ~fieldMask, true);
+    EmitF(Opcode::And64, unit, unit, number);
+    EmitF(Opcode::Or64, unit, unit, bits);
+    StoreUnit(unit, _near, _type);
+  }
+
+  void StoreUnit(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    Opcode opcode = Opcode::St64;
+    switch (m_types.SizeOf(_type))
+    {
+    case 1:
+      opcode = Opcode::St8;
+      break;
+    case 2:
+      opcode = Opcode::St16;
+      break;
+    case 4:
+      opcode = Opcode::St32;
+      break;
+    default:
+      break;
+    }
+    EmitF(opcode, _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
   }
 
   void Load(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
+    if (near.bitWidth != 0)
+    {
+      LoadBits(_slot, near, _type);
+      return;
+    }
     Opcode opcode = Opcode::Ld64;
     switch (BasicKind(_type))
     {
@@ -459,22 +535,12 @@ private:
   void Store(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
-    Opcode opcode = Opcode::St64;
-    switch (m_types.SizeOf(_type))
+    if (near.bitWidth != 0)
     {
-    case 1:
-      opcode = Opcode::St8;
-      break;
-    case 2:
-      opcode = Opcode::St16;
-      break;
-    case 4:
-      opcode = Opcode::St32;
-      break;
-    default:
-      break;
+      StoreBits(_slot, near, _type);
+      return;
     }
-    EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+    StoreUnit(_slot, near, _type);
   }
 
   /// Copies `_sizeBytes` from the address in `_source` to `_target`.
@@ -748,12 +814,21 @@ private:
       EmitConstant(slot, m_layout.stringAddresses[expr.value], true);
       return Location{slot, 0};
     }
+    case ExprKind::CompoundLiteral:
+    {
+      // Initialized where it is evaluated, every time; the parser keeps it in the frame.
+      const DeclId decl = expr.decl;
+      Declaration(decl, _depth + 1);
+      return Location{STACK_SLOT, HomeOf(decl).offset};
+    }
     case ExprKind::Dereference:
       return Location{Operand(expr.first, _depth), 0};
     case ExprKind::Member:
     {
       Location location = ExprOf(expr.first).isLvalue ? LocationOf(expr.first, _depth + 1) : Location{Operand(expr.first, _depth), 0};
       location.offset += expr.value;
+      location.bitOffset = expr.bitOffset;
+      location.bitWidth = expr.bitWidth;
       return location;
     }
     default:
@@ -863,6 +938,7 @@ private:
       return;
     case ExprKind::Object:
     case ExprKind::String:
+    case ExprKind::CompoundLiteral:
     case ExprKind::Dereference:
     case ExprKind::Member:
       // An lvalue asked for as a value is only ever one of struct type, whose value is its address.
@@ -984,6 +1060,14 @@ private:
     const Location target = LocationOf(_expr.first, _depth + 1);
     const std::uint16_t value = Operand(_expr.second, _depth);
     Store(value, target, type);
+    if (target.bitWidth != 0 && _target != NO_SLOT)
+    {
+      // The value of an assignment is what the object holds after it: for a bit-field, what its width kept.
+      const std::uint16_t stored = AllocateSlot();
+      Load(stored, target, type);
+      Move(_target, stored);
+      return;
+    }
     Move(_target, value);
   }
 
@@ -1028,6 +1112,10 @@ private:
     if (slot == NO_SLOT)
     {
       Store(result, target, type);
+      if (target.bitWidth != 0)
+      {
+        Load(result, target, type);
+      }
     }
     Move(_target, result);
   }
@@ -1090,6 +1178,10 @@ private:
     if (slot == NO_SLOT)
     {
       Store(value, target, type);
+      if (target.bitWidth != 0 && !isPost)
+      {
+        Load(value, target, type);
+      }
     }
     if (!isPost)
     {
@@ -1545,8 +1637,18 @@ private:
     {
       const std::uint32_t mark = m_nextSlot;
       const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
-      const Location target{STACK_SLOT, home.offset + piece.offsetBytes};
-      if (piece.kind == PieceKind::Bytes)
+      const Location target{STACK_SLOT, home.offset + piece.offsetBytes, piece.bitOffset, piece.bitWidth};
+      if (piece.kind == PieceKind::Zero)
+      {
+        const std::uint16_t address = AllocateSlot();
+        const std::uint16_t zero = AllocateSlot();
+        const std::uint16_t size = AllocateSlot();
+        Materialize(target, address);
+        EmitK(Opcode::Const32, zero, 0);
+        EmitConstant(size, piece.byteCount, true);
+        EmitF(Opcode::Fill, address, zero, size);
+      }
+      else if (piece.kind == PieceKind::Bytes)
       {
         const std::uint16_t source = AllocateSlot();
         EmitConstant(source, m_layout.stringAddresses[piece.stringIndex], true);

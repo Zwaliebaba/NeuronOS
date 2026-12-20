@@ -167,6 +167,11 @@ struct SpecifierWords
   TypeId otherType = NO_TYPE;
 };
 
+/// The strictest `alignas` ncc takes: a page of the memory. An object on the stack may ask for no more than 16, which
+/// is what every frame is aligned to (ADR-018).
+inline constexpr std::uint64_t ALIGNMENT_MAX_BYTES = 4096;
+inline constexpr std::uint64_t AUTOMATIC_ALIGNMENT_MAX_BYTES = 16;
+
 enum class SpecifierContext : std::uint8_t
 {
   Declaration,
@@ -190,6 +195,9 @@ struct Specifiers
   Place place;              // the first token
   bool declaresTag = false; // `struct S`, or `enum E`, which the declaration names
   bool tagIsNamed = false;
+  std::uint64_t alignBytes = 0; // the strictest `alignas` among them; zero when there is none, or each was zero
+  bool hasAlignas = false;
+  Place alignasPlace;
 };
 
 struct ConstantValue
@@ -236,6 +244,19 @@ struct InitState
 {
   std::vector<InitPiece> pieces;
   bool isStatic = false;
+  bool hasDesignator = false; // once one is read, an initializer may write a subobject a second time
+  std::uint8_t bitOffset = 0; // the bit-field the next scalar is for, if it is one: see InitPiece
+  std::uint8_t bitWidth = 0;
+};
+
+/// Where a brace-enclosed list stands: the aggregate, and the subobject of it the next initializer is for. A designator
+/// makes a chain of these, from the list's own object down to the one it names (C23 6.7.10).
+struct InitLevel
+{
+  TypeId type = NO_TYPE;
+  std::uint64_t offsetBytes = 0;
+  std::uint64_t index = 0;
+  bool isDone = false; // a union, once one of its members is initialized
 };
 
 class DepthScope
@@ -352,6 +373,11 @@ private:
   [[nodiscard]] Result<void> ParseStructBody(TypeId _record, const Place& _place);
   [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
+  [[nodiscard]] Result<void> ParseAlignas(SpecifierContext _context, Specifiers& _specifiers);
+  [[nodiscard]] Result<void> CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic);
+  [[nodiscard]] Result<void> AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members);
+  [[nodiscard]] bool HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept;
+  [[nodiscard]] bool FindMemberPath(const std::vector<Member>& _members, std::string_view _name, std::vector<Member>& _path) const;
   [[nodiscard]] Result<TypeId> ParseEnumSpecifier(Specifiers& _specifiers);
   [[nodiscard]] Result<void> ParseEnumBody(TypeId _enum, bool _isFixed);
   [[nodiscard]] Result<Declarator> ParseDeclarator(bool _abstractAllowed);
@@ -425,9 +451,20 @@ private:
   [[nodiscard]] bool IsNodiscardCall(ExprId _expr) const noexcept;
 
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
-  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl);
+  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false);
+  [[nodiscard]] Result<ExprId> ParseCompoundLiteral(TypeId _type, const Place& _open);
+  [[nodiscard]] Result<void> AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
+                                         std::vector<Member>& _members);
+  [[nodiscard]] TypeId BitFieldPromoted(ExprId _lvalue) const noexcept;
+  [[nodiscard]] bool IsBitField(ExprId _expr) const noexcept;
+  [[nodiscard]] std::uint64_t NextSubobject(TypeId _aggregate, std::uint64_t _index) const noexcept;
+  void NoteBitField(TypeId _aggregate, std::uint64_t _index, InitState& _state) const noexcept;
   [[nodiscard]] Result<void> InitItem(TypeId _type, std::uint64_t _offset, InitState& _state);
   [[nodiscard]] Result<void> InitBraced(TypeId _type, std::uint64_t _offset, InitState& _state, std::uint64_t& _consumed);
+  [[nodiscard]] Result<void> ParseDesignation(std::vector<InitLevel>& _levels);
+  [[nodiscard]] bool IsExhausted(const InitLevel& _level) const noexcept;
+  void Advance(InitLevel& _level) const noexcept;
+  [[nodiscard]] bool FindMemberIndexPath(TypeId _record, std::string_view _name, std::vector<std::uint64_t>& _path) const;
   [[nodiscard]] Result<void> InitElided(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _pending);
   [[nodiscard]] Result<void> InitFromPending(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _pending);
   [[nodiscard]] Result<void> InitScalar(TypeId _type, std::uint64_t _offset, InitState& _state, ExprId _raw);

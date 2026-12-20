@@ -467,8 +467,8 @@ NcResult result = NcConsoleWrite(NC_IMPORT(NcConsole), NcConsoleStreamOutput, TE
 | Shifting a negative number right | Copies the sign bit |
 | Converting to a narrower signed type | Keeps the low bits |
 | An enum that does not state its type | `int`, or the first of `unsigned`, `long`, `unsigned long` that holds its values |
-| A struct | Its members in order, each at the next multiple of its own alignment. The largest alignment is 8 |
-| A bit-field | Packed from the low bit of a unit of its declared type |
+| A struct | Its members in order, each at the next multiple of its own alignment. The largest alignment is 8, unless `alignas` asks for more: up to 4096 for an object with static storage, 16 in the frame ([ADR-018](ADR/ADR-018-stage-2a-language.md)) |
+| A bit-field | As the System V ABI for x86-64 lays it out: from the low bit of a unit of its declared type, starting the next unit rather than crossing one. Any integer type may hold one, and a plain `int` bit-field is signed ([ADR-018](ADR/ADR-018-stage-2a-language.md)) |
 | The source and execution character sets | UTF-8 |
 | A pointer as an integer | The address; for a function, its number |
 | `main` | `int main(void)` or `int main(int, char**)` |
@@ -562,6 +562,9 @@ stage. A later stage adds language and adds no phase.
   `malloc` gives a null pointer when the heap can't hold what is asked for. P-code is not
   changed, and the runtime only bounds the region
   ([ADR-017](ADR/ADR-017-the-allocator.md)).
+- **Stage 2a's language follows the reference compiler where C leaves a choice**: unions, bit-fields,
+  designators, compound literals and `alignas`, with the ceilings each needs
+  ([ADR-018](ADR/ADR-018-stage-2a-language.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and

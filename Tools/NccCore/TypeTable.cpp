@@ -229,10 +229,43 @@ bool TypeTable::CompleteRecord(TypeId _record, std::vector<Member> _members) noe
   std::uint64_t offset = 0;
   std::uint64_t largest = 0;
   std::uint64_t alignment = 1;
+  std::uint64_t bitPosition = 0; // where the next bit-field may start, in bits; `offset` is what it rounds up to
   for (Member& member : _members)
   {
+    if (member.isBitField)
+    {
+      // As the System V ABI for x86-64 lays them out, which is what the reference compiler does (ADR-018): a bit-field
+      // goes in the next bits that are free unless it would cross a boundary of its type's unit, in which case it
+      // starts the next unit. One of width zero only ends the unit. An unnamed one does not align the record.
+      const std::uint64_t unitBits = std::uint64_t{8} * SizeOf(member.type);
+      if (!member.name.empty())
+      {
+        alignment = std::max<std::uint64_t>(alignment, AlignOf(member.type));
+      }
+      if (isUnion)
+      {
+        member.offsetBytes = 0;
+        member.bitOffset = 0;
+        largest = std::max(largest, (std::uint64_t{member.bitWidth} + 7) / 8);
+        continue;
+      }
+      std::uint64_t start = bitPosition;
+      if (member.bitWidth == 0 || start / unitBits != (start + member.bitWidth - 1) / unitBits)
+      {
+        start = (start + unitBits - 1) / unitBits * unitBits;
+      }
+      if (start / 8 > SIZE_MAX_BYTES - unitBits / 8)
+      {
+        return false;
+      }
+      member.offsetBytes = start / unitBits * (unitBits / 8);
+      member.bitOffset = static_cast<std::uint32_t>(start % unitBits);
+      bitPosition = start + member.bitWidth;
+      offset = (bitPosition + 7) / 8;
+      continue;
+    }
     const std::uint64_t memberSize = SizeOf(member.type);
-    const std::uint64_t memberAlign = AlignOf(member.type);
+    const std::uint64_t memberAlign = std::max<std::uint64_t>(AlignOf(member.type), member.alignBytes);
     alignment = std::max(alignment, memberAlign);
     if (isUnion)
     {
@@ -247,6 +280,7 @@ bool TypeTable::CompleteRecord(TypeId _record, std::vector<Member> _members) noe
     }
     member.offsetBytes = aligned;
     offset = aligned + memberSize;
+    bitPosition = offset * 8;
   }
   std::uint64_t total = 0;
   if (!AlignUp(isUnion ? largest : offset, alignment, total))

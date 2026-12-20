@@ -317,6 +317,36 @@ int main(void)
     AssertReturned(run, "", 15);
   }
 
+  TEST_METHOD(ADesignatedSubobjectIsInitializedAfresh)
+  {
+    // Defined C that the reference compiler's warnings refuse (ADR-015), so ncc answers for it alone: a later brace list
+    // or string for the same subobject replaces all of it, and a later scalar only the part it names.
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+struct Holder { int x[3]; char name[4]; };
+static struct Holder g_holder = { .x = {1, 2, 3}, .name = "abc", .x = {4}, .name = "x" };
+static void Print(const struct Holder* _holder)
+{
+  for (int index = 0; index < 3; ++index)
+  {
+    putchar('0' + _holder->x[index]);
+  }
+  for (int index = 0; index < 4; ++index)
+  {
+    putchar(_holder->name[index] == 0 ? '.' : _holder->name[index]);
+  }
+  putchar('\n');
+}
+int main(void)
+{
+  struct Holder holder = { .x = {1, 2, 3}, .name = "abc", .x = {4}, .name = "x", .x[2] = 7 };
+  Print(&g_holder);
+  Print(&holder);
+  return 0;
+}
+)C");
+    AssertReturned(run, "400x...\n407x...\n", 0);
+  }
+
   TEST_METHOD(DividingByZeroFaults)
   {
     const ProgramRun run = RunProgram(R"C(int main(int _count, char** _arguments)
