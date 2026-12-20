@@ -199,9 +199,17 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
   exception rather than reporting it, and allows one active process. **The process** starts
   suspended, is put in its job by `PROC_THREAD_ATTRIBUTE_JOB_LIST` before its first instruction,
-  and gets `CREATE_NO_WINDOW`, `System32` as its working directory, and an inheritable copy of
-  the launcher's output handle as its standard output and error, which is where its console lines
-  go. `StopProcess` ends the job, and the process ends with status 1.
+  and gets `System32` as its working directory and an inheritable copy of the launcher's output
+  handle as its standard output and error, which is where its console lines go. **It is started
+  with `DETACHED_PROCESS`**, with no console of its own. A console program given
+  `CREATE_NO_WINDOW` still gets a console host, a process Windows starts in the program's job;
+  with one active process allowed and no child process, the host cannot start, and the program
+  died in its libraries' start with `STATUS_DLL_INIT_FAILED` on the CI runner. Started detached it
+  needs no host, and both limits stay. Whether a detached process can write to the launcher's
+  console when that is a real console, rather than a pipe as on the CI runner, is not yet shown.
+  The launcher finds the profile functions of `userenv.dll` and `combase.dll` when it starts a
+  process, rather than linking them, so that no confined process loads them. `StopProcess` ends
+  the job, and the process ends with status 1.
 - **`OpenInstallation`** takes UTF-8 bytes naming a folder that exists: 1 to 1,024 bytes, no
   control character, once. Anything else is `Invalid`. The port reads the folder only to check
   that it exists until the storage row.

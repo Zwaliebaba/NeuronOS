@@ -391,8 +391,8 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
 }
 
 /// The functions of userenv.dll and combase.dll that only a launcher calls, found when it starts a process. Linking
-/// them would load them into every process this port is in, and ole32.dll with them user32.dll, which fails to start
-/// in an LPAC (ADR-025). The libraries stay loaded while this lives.
+/// them would load both, and what they load, into every confined process this port is in, which needs none of it
+/// (ADR-025). The libraries stay loaded while this lives.
 class ProfileFunctions
 {
 public:
