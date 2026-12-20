@@ -694,6 +694,267 @@ int main(void)
     Assert::IsTrue(component.has_value());
     Assert::AreEqual(std::size_t{0}, component->Interfaces().size());
   }
+
+  TEST_METHOD(StrtoldSetsErangeAsStrtodDoes)
+  {
+    // glibc's strtold is the machine's 80-bit one, which the reference build with a 64-bit long double cannot call.
+    const ProgramRun run = RunProgram(R"C(#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void)
+{
+  errno = 0;
+  long double big = strtold("1e999", NULL);
+  printf("%d %d\n", big > 1e308L, errno == ERANGE);
+  errno = 0;
+  long double tiny = strtold("1e-999", NULL);
+  printf("%d %d\n", tiny == 0.0L, errno == ERANGE);
+  errno = 0;
+  long double exact = strtold("0x1p-1074", NULL);
+  printf("%d %d\n", exact > 0.0L, errno);
+  return 0;
+}
+)C");
+    AssertReturned(run, "1 1\n1 1\n1 0\n");
+  }
+
+  TEST_METHOD(AnInvalidBaseConvertsNothingAndLeavesErrnoAlone)
+  {
+    // glibc sets EINVAL and leaves the end pointer alone; C says nothing, and this library reads no digits.
+    const ProgramRun run = RunProgram(R"C(#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+int main(void)
+{
+  const char* text = "123";
+  char* end = NULL;
+  errno = 0;
+  long value = strtol(text, &end, 1);
+  printf("%ld %d %d\n", value, end == text, errno);
+  value = strtol(text, &end, 37);
+  printf("%ld %d %d\n", value, end == text, errno);
+  const wchar_t* wide = L"123";
+  wchar_t* wideEnd = NULL;
+  value = (long)wcstoul(wide, &wideEnd, 40);
+  printf("%ld %d %d\n", value, wideEnd == wide, errno);
+  return 0;
+}
+)C");
+    AssertReturned(run, "0 1 0\n0 1 0\n0 1 0\n");
+  }
+
+  TEST_METHOD(ValuesAboveTheLastCodePointAreEncodingErrors)
+  {
+    // glibc takes the old 31-bit forms of UTF-8 up to six bytes, and says a prefix that cannot be completed is incomplete.
+    // C says UTF-8 and "potentially valid", so here each is an error, at the byte that shows it.
+    const ProgramRun run = RunProgram(R"C(#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <uchar.h>
+#include <wchar.h>
+int main(void)
+{
+  const char* sequences[] = {"\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xf8\x88\x80\x80\x80", "\xe0\x80", "\xed\xa0", "\xf4\x90",
+                             "\xf0\x8f", "\xc0", "\xc1\xbf", "\xff", "\xe0\x9f\xbf", "\xf7\xbf\xbf\xbf"};
+  const size_t lengths[] = {4, 4, 5, 2, 2, 2, 2, 1, 2, 1, 3, 4};
+  for (int index = 0; index < 12; ++index)
+  {
+    mbstate_t state;
+    memset(&state, 0, sizeof state);
+    wchar_t wide = 9;
+    errno = 0;
+    const size_t result = mbrtowc(&wide, sequences[index], lengths[index], &state);
+    printf("%ld %d %d\n", (long)result, errno == EILSEQ, (int)wide);
+  }
+  char bytes[8];
+  mbstate_t state;
+  memset(&state, 0, sizeof state);
+  errno = 0;
+  printf("%ld %d\n", (long)wcrtomb(bytes, 0x110000, &state), errno == EILSEQ);
+  errno = 0;
+  printf("%ld %d\n", (long)c32rtomb(bytes, 0x7FFFFFFF, &state), errno == EILSEQ);
+  errno = 0;
+  printf("%ld %d\n", (long)wcrtomb(bytes, -1, &state), errno == EILSEQ);
+  return 0;
+}
+)C");
+    AssertReturned(run,
+                   "-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1 9\n-1 1\n-1 1\n-1 1\n");
+  }
+
+  TEST_METHOD(Utf8CodeUnitsAreGivenAndTakenOneByOne)
+  {
+    // mbrtoc8 and c8rtomb are glibc's from 2.41, which the reference does not have.
+    const ProgramRun run = RunProgram(R"C(#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <uchar.h>
+#include <wchar.h>
+int main(void)
+{
+  mbstate_t state;
+  memset(&state, 0, sizeof state);
+  char8_t unit = 0;
+  size_t result = mbrtoc8(&unit, "\xf0\x9f\x98\x80z", 5, &state);
+  printf("%ld %02x %d\n", (long)result, unit, mbsinit(&state) != 0);
+  for (int index = 0; index < 3; ++index)
+  {
+    result = mbrtoc8(&unit, "z", 1, &state);
+    printf("%ld %02x %d\n", (long)result, unit, mbsinit(&state) != 0);
+  }
+  result = mbrtoc8(&unit, "z", 1, &state);
+  printf("%ld %02x %d\n", (long)result, unit, mbsinit(&state) != 0);
+  // A character in two calls, and one that is a single unit.
+  result = mbrtoc8(&unit, "\xc3", 1, &state);
+  printf("%ld %d\n", (long)result, mbsinit(&state) != 0);
+  result = mbrtoc8(&unit, "\xa9y", 2, &state);
+  printf("%ld %02x %d\n", (long)result, unit, mbsinit(&state) != 0);
+  result = mbrtoc8(&unit, "", 1, &state);
+  printf("%ld %02x %d\n", (long)result, unit, mbsinit(&state) != 0);
+  result = mbrtoc8(NULL, "\xe2\x82\xac", 3, &state);
+  printf("%ld %d\n", (long)result, mbsinit(&state) != 0);
+  memset(&state, 0, sizeof state);
+  errno = 0;
+  result = mbrtoc8(&unit, "\xc0\x80", 2, &state);
+  printf("%ld %d\n", (long)result, errno == EILSEQ);
+  memset(&state, 0, sizeof state);
+  result = mbrtoc8(&unit, "", 1, &state);
+  printf("%ld %02x\n", (long)result, unit);
+
+  // Code units into a character: 0 until it is whole, then its bytes.
+  char bytes[8];
+  memset(bytes, 0x55, sizeof bytes);
+  memset(&state, 0, sizeof state);
+  printf("%ld %ld %ld ", (long)c8rtomb(bytes, 0xF0, &state), (long)c8rtomb(bytes, 0x9F, &state), (long)c8rtomb(bytes, 0x98, &state));
+  result = c8rtomb(bytes, 0x80, &state);
+  printf("%ld %d %02x %02x %02x %02x %02x\n", (long)result, mbsinit(&state) != 0, (unsigned char)bytes[0], (unsigned char)bytes[1],
+         (unsigned char)bytes[2], (unsigned char)bytes[3], (unsigned char)bytes[4]);
+  result = c8rtomb(bytes, 'A', &state);
+  printf("%ld %c\n", (long)result, bytes[0]);
+  errno = 0;
+  result = c8rtomb(bytes, 0xC0, &state);
+  printf("%ld %d\n", (long)result, errno == EILSEQ);
+  memset(&state, 0, sizeof state);
+  errno = 0;
+  printf("%ld ", (long)c8rtomb(bytes, 0xE0, &state));
+  result = c8rtomb(bytes, 0x80, &state);
+  printf("%ld %d\n", (long)result, errno == EILSEQ);
+  memset(&state, 0, sizeof state);
+  printf("%ld ", (long)c8rtomb(bytes, 0xE2, &state));
+  result = c8rtomb(bytes, 0, &state);
+  printf("%ld %d %d\n", (long)result, bytes[0], mbsinit(&state) != 0);
+  return 0;
+}
+)C");
+    AssertReturned(run, "4 f0 0\n-3 9f 0\n-3 98 0\n-3 80 1\n1 7a 1\n-2 0\n1 c3 0\n-3 a9 1\n3 0\n"
+                        "-1 1\n0 00\n0 0 0 4 1 f0 9f 98 80 55\n1 A\n-1 1\n0 -1 1\n0 1 0 1\n");
+  }
+
+  TEST_METHOD(ANullPointerToTheConversionsIsTheNullCharacter)
+  {
+    // C23 7.30.1: a null pointer for the bytes reads the empty string, and a null pointer for the characters writes a null
+    // one. Which is an error in the middle of a character and a pending unit in the middle of a pair.
+    const ProgramRun run = RunProgram(R"C(#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <uchar.h>
+#include <wchar.h>
+int main(void)
+{
+  mbstate_t state;
+  char16_t unit16 = 0;
+  char bytes[8];
+  memset(&state, 0, sizeof state);
+  printf("%ld %ld %ld\n", (long)mbrtowc(NULL, NULL, 0, &state), (long)mbrtoc16(NULL, NULL, 0, &state),
+         (long)mbrtoc32(NULL, NULL, 0, &state));
+  printf("%ld %ld\n", (long)wcrtomb(NULL, L'a', &state), (long)c16rtomb(NULL, 7, &state));
+
+  (void)mbrtoc16(&unit16, "\xf0\x9f\x98\x80", 4, &state);
+  unit16 = 0;
+  printf("%ld %x %d\n", (long)mbrtoc16(&unit16, NULL, 0, &state), unit16, mbsinit(&state) != 0);
+
+  memset(&state, 0, sizeof state);
+  (void)mbrtowc(NULL, "\xe2", 1, &state);
+  errno = 0;
+  printf("%ld %d\n", (long)mbrtowc(NULL, NULL, 0, &state), errno == EILSEQ);
+
+  // A null unit ends a pair that was begun.
+  memset(&state, 0, sizeof state);
+  printf("%ld ", (long)c16rtomb(bytes, 0xD83D, &state));
+  printf("%ld %d\n", (long)c16rtomb(NULL, 0, &state), mbsinit(&state) != 0);
+  printf("%ld ", (long)c16rtomb(bytes, 0xD83D, &state));
+  bytes[0] = 7;
+  printf("%ld %d %d\n", (long)c16rtomb(bytes, 0, &state), mbsinit(&state) != 0, bytes[0]);
+  return 0;
+}
+)C");
+    AssertReturned(run, "0 0 0\n1 1\n-3 0 1\n-1 1\n0 1 1\n0 1 1 0\n");
+  }
+
+  TEST_METHOD(OneLocaleIsReportedAsCUtf8)
+  {
+    // glibc reports "C" for the names "C" and "POSIX", has more categories, and takes more names, en_US.UTF-8 among them
+    // where that is installed.
+    const ProgramRun run = RunProgram(R"C(#include <limits.h>
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void)
+{
+  printf("%s %s %s %s %s\n", setlocale(LC_ALL, NULL), setlocale(LC_ALL, ""), setlocale(LC_ALL, "C"), setlocale(LC_CTYPE, "POSIX"),
+         setlocale(LC_COLLATE, "C.UTF-8"));
+  printf("%d %d %d %d %d\n", setlocale(LC_ALL, "en_US.UTF-8") == NULL, setlocale(LC_ALL, "C.utf8") == NULL, setlocale(7, NULL) == NULL,
+         setlocale(-1, NULL) == NULL, setlocale(LC_ALL, "c") == NULL);
+  printf("%s\n", setlocale(LC_ALL, NULL));
+  struct lconv* conventions = localeconv();
+  printf("[%s] %d %d\n", conventions->decimal_point, conventions->frac_digits == CHAR_MAX, conventions->int_n_sign_posn == CHAR_MAX);
+  printf("%d %d\n", (int)MB_CUR_MAX, MB_LEN_MAX);
+  return 0;
+}
+)C");
+    AssertReturned(run, "C.UTF-8 C.UTF-8 C.UTF-8 C.UTF-8 C.UTF-8\n1 1 1 1 1\nC.UTF-8\n[.] 1 1\n4 4\n");
+  }
+
+  TEST_METHOD(CheckedArithmeticRefusesTheTypesC23LeavesOut)
+  {
+    // The operands and the result may be any integer type but plain char, bool, a bit-precise type and an enumerated type.
+    // The last is the one that is taken: an enumerated type is its underlying one to a _Generic selection.
+    const std::vector<std::string> refused = {"bool result; int x = 1; ckd_add(&result, x, x);",
+                                              "char result; int x = 1; ckd_sub(&result, x, x);",
+                                              "int result; char x = 1; ckd_mul(&result, x, 1);",
+                                              "int result; bool x = true; ckd_add(&result, x, 1);",
+                                              "unsigned _BitInt(8) result; ckd_add(&result, 1, 1);",
+                                              "int result; unsigned _BitInt(8) x = 1; ckd_add(&result, 1, x);",
+                                              "int result; ckd_add(&result, 1.5, 1);",
+                                              "float result; ckd_add(&result, 1, 1);",
+                                              "const int result = 0; ckd_add(&result, 1, 1);",
+                                              "int result; ckd_add(result, 1, 1);",
+                                              "int result; int* pointer = &result; ckd_add(&result, pointer, 1);"};
+    for (const std::string& statement : refused)
+    {
+      const std::string text = "#include <stdckdint.h>\nint main(void)\n{\n  " + statement + "\n  return 0;\n}\n";
+      const ProgramRun run = RunProgram(text);
+      Logger::WriteMessage(statement.c_str());
+      Assert::IsTrue(run.end == ProgramEnd::NotCompiled);
+      Assert::AreEqual(4u, run.error.place.line);
+    }
+    const ProgramRun accepted = RunProgram(R"C(#include <stdckdint.h>
+#include <stdio.h>
+enum Small { First, Second };
+int main(void)
+{
+  enum Small result = First;
+  const bool overflow = ckd_add(&result, 1, 1);
+  const int constant = 3;
+  int plain = 0;
+  const bool second = ckd_mul(&plain, constant, constant);
+  printf("%d %d %d %d\n", overflow, (int)result, second, plain);
+  return 0;
+}
+)C");
+    AssertReturned(accepted, "0 2 0 9\n");
+  }
 };
 
 } // namespace Neuron::NccCoreTests

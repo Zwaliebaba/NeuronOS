@@ -1,10 +1,14 @@
-// Convert.c — the conversions of text to integers, and the absolute values, of stdlib.h (stage 2a). The strto* routines
-// clamp on overflow as C says. They do not set errno, which this library does not have yet.
+// Convert.c — the conversions of text to integers, and the absolute values, of stdlib.h (stage 2a), and the same
+// conversions of wide text, of wchar.h (stage 3b). The strto* and wcsto* routines clamp on overflow as C says and set
+// errno to ERANGE when they do. One reader of digits serves both: a text is read through a unit at a time, which is a
+// byte or a wide character.
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <wchar.h>
 
 // The magnitude of LONG_MIN and of LLONG_MIN, which is one more than their largest values.
 constexpr unsigned long long NC_LIBC_NEGATIVE_LIMIT = 9223372036854775808ULL;
@@ -27,54 +31,69 @@ static unsigned int DigitValue(int _character)
   return 36u;
 }
 
+/// The unit at `_index` of a text: a byte as 0 to 255, or a wide character. Neither is ever a digit or white space
+/// unless it is ASCII, and a wide character that is not a valid code point is no digit either.
+static int UnitAt(const void* _text, bool _isWide, size_t _index)
+{
+  return _isWide ? ((const wchar_t*)_text)[_index] : ((const unsigned char*)_text)[_index];
+}
+
+static unsigned int DigitOf(const void* _text, bool _isWide, size_t _index)
+{
+  const int unit = UnitAt(_text, _isWide, _index);
+  return unit < 0 ? 36u : DigitValue(unit);
+}
+
 /// Reads the white space, the sign and the digits of a number, and gives its magnitude: ULLONG_MAX if it does not fit,
-/// with `*_overflow` set. With no digits, `*_end` is `_text` and the magnitude is 0.
-static unsigned long long ReadMagnitude(const char* _text, char** _end, int _base, bool* _negative, bool* _overflow)
+/// with `*_overflow` set. `*_consumed` is how many units were read, which is 0 if there are no digits, and the magnitude
+/// is 0 then.
+static unsigned long long ReadMagnitude(const void* _text, bool _isWide, size_t* _consumed, int _base, bool* _negative, bool* _overflow)
 {
   *_negative = false;
   *_overflow = false;
-  if (_end != NULL)
-  {
-    *_end = (char*)_text;
-  }
+  *_consumed = 0;
   if (_base == 1 || _base < 0 || _base > 36)
   {
     return 0;
   }
 
-  const char* at = _text;
-  while (isspace((unsigned char)*at))
+  size_t at = 0;
+  while (isspace(UnitAt(_text, _isWide, at)))
   {
     ++at;
   }
-  if (*at == '-' || *at == '+')
+  const int sign = UnitAt(_text, _isWide, at);
+  if (sign == '-' || sign == '+')
   {
-    *_negative = *at == '-';
+    *_negative = sign == '-';
     ++at;
   }
 
   unsigned int base = (unsigned int)_base;
-  // A prefix counts only when a digit of its base follows, so "0x" alone is the number 0 and the x is left over.
-  if (at[0] == '0' && (at[1] == 'x' || at[1] == 'X') && (base == 0 || base == 16) && DigitValue((unsigned char)at[2]) < 16u)
+  const int first = UnitAt(_text, _isWide, at);
+  const int second = UnitAt(_text, _isWide, at + (first == 0 ? 0 : 1));
+  // A prefix counts only when a digit of its base follows, so "0x" alone is the number 0 and the x is left over. The
+  // look-ahead stops at the end of the text, which is never a digit.
+  if (first == '0' && (second == 'x' || second == 'X') && (base == 0 || base == 16) && DigitOf(_text, _isWide, at + 2) < 16u)
   {
     base = 16;
     at += 2;
   }
-  else if (at[0] == '0' && (at[1] == 'b' || at[1] == 'B') && (base == 0 || base == 2) && DigitValue((unsigned char)at[2]) < 2u)
+  else if (first == '0' && (second == 'b' || second == 'B') && (base == 0 || base == 2) && DigitOf(_text, _isWide, at + 2) < 2u)
   {
     base = 2;
     at += 2;
   }
   else if (base == 0)
   {
-    base = at[0] == '0' ? 8u : 10u;
+    base = first == '0' ? 8u : 10u;
   }
 
   unsigned long long magnitude = 0;
   bool anyDigit = false;
   for (;; ++at)
   {
-    const unsigned int digit = DigitValue((unsigned char)*at);
+    const unsigned int digit = DigitOf(_text, _isWide, at);
     if (digit >= base)
     {
       break;
@@ -94,23 +113,56 @@ static unsigned long long ReadMagnitude(const char* _text, char** _end, int _bas
     *_negative = false;
     return 0;
   }
-  if (_end != NULL)
-  {
-    *_end = (char*)at;
-  }
+  *_consumed = at;
   return *_overflow ? ULLONG_MAX : magnitude;
+}
+
+/// strtoull and wcstoull: the value, and how many units were read.
+static unsigned long long ToUnsigned(const void* _text, bool _isWide, size_t* _consumed, int _base)
+{
+  bool negative;
+  bool overflow;
+  const unsigned long long magnitude = ReadMagnitude(_text, _isWide, _consumed, _base, &negative, &overflow);
+  if (overflow)
+  {
+    errno = ERANGE;
+    return ULLONG_MAX;
+  }
+  return negative ? 0ULL - magnitude : magnitude;
+}
+
+/// strtoll and wcstoll.
+static long long ToSigned(const void* _text, bool _isWide, size_t* _consumed, int _base)
+{
+  bool negative;
+  bool overflow;
+  const unsigned long long magnitude = ReadMagnitude(_text, _isWide, _consumed, _base, &negative, &overflow);
+  if (negative)
+  {
+    if (overflow || magnitude > NC_LIBC_NEGATIVE_LIMIT)
+    {
+      errno = ERANGE;
+      return LLONG_MIN;
+    }
+    return magnitude == NC_LIBC_NEGATIVE_LIMIT ? LLONG_MIN : -(long long)magnitude;
+  }
+  if (overflow || magnitude > (unsigned long long)LLONG_MAX)
+  {
+    errno = ERANGE;
+    return LLONG_MAX;
+  }
+  return (long long)magnitude;
 }
 
 unsigned long long strtoull(const char* restrict _text, char** restrict _end, int _base)
 {
-  bool negative;
-  bool overflow;
-  const unsigned long long magnitude = ReadMagnitude(_text, _end, _base, &negative, &overflow);
-  if (overflow)
+  size_t consumed;
+  const unsigned long long value = ToUnsigned(_text, false, &consumed, _base);
+  if (_end != NULL)
   {
-    return ULLONG_MAX;
+    *_end = (char*)_text + consumed;
   }
-  return negative ? 0ULL - magnitude : magnitude;
+  return value;
 }
 
 unsigned long strtoul(const char* restrict _text, char** restrict _end, int _base)
@@ -120,27 +172,50 @@ unsigned long strtoul(const char* restrict _text, char** restrict _end, int _bas
 
 long long strtoll(const char* restrict _text, char** restrict _end, int _base)
 {
-  bool negative;
-  bool overflow;
-  const unsigned long long magnitude = ReadMagnitude(_text, _end, _base, &negative, &overflow);
-  if (negative)
+  size_t consumed;
+  const long long value = ToSigned(_text, false, &consumed, _base);
+  if (_end != NULL)
   {
-    if (overflow || magnitude > NC_LIBC_NEGATIVE_LIMIT)
-    {
-      return LLONG_MIN;
-    }
-    return magnitude == NC_LIBC_NEGATIVE_LIMIT ? LLONG_MIN : -(long long)magnitude;
+    *_end = (char*)_text + consumed;
   }
-  if (overflow || magnitude > (unsigned long long)LLONG_MAX)
-  {
-    return LLONG_MAX;
-  }
-  return (long long)magnitude;
+  return value;
 }
 
 long strtol(const char* restrict _text, char** restrict _end, int _base)
 {
   return (long)strtoll(_text, _end, _base);
+}
+
+unsigned long long wcstoull(const wchar_t* restrict _text, wchar_t** restrict _end, int _base)
+{
+  size_t consumed;
+  const unsigned long long value = ToUnsigned(_text, true, &consumed, _base);
+  if (_end != NULL)
+  {
+    *_end = (wchar_t*)_text + consumed;
+  }
+  return value;
+}
+
+unsigned long wcstoul(const wchar_t* restrict _text, wchar_t** restrict _end, int _base)
+{
+  return (unsigned long)wcstoull(_text, _end, _base);
+}
+
+long long wcstoll(const wchar_t* restrict _text, wchar_t** restrict _end, int _base)
+{
+  size_t consumed;
+  const long long value = ToSigned(_text, true, &consumed, _base);
+  if (_end != NULL)
+  {
+    *_end = (wchar_t*)_text + consumed;
+  }
+  return value;
+}
+
+long wcstol(const wchar_t* restrict _text, wchar_t** restrict _end, int _base)
+{
+  return (long)wcstoll(_text, _end, _base);
 }
 
 int atoi(const char* _text)

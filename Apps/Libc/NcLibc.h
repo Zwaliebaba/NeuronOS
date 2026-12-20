@@ -62,3 +62,12 @@ float NcLibcDecimalToFloat(const char* _digits, int _count, int _exponent, bool 
 /// a little more than that: it has bits below the mantissa's least one. `_mantissa` need not be normalized.
 double NcLibcBinaryToDouble(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative);
 float NcLibcBinaryToFloat(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative);
+
+/// Each of the four above, and `*_isOutOfRange` says whether the number was out of the format's range as strtod sets ERANGE
+/// for it, which is glibc's rule: the result is infinity though the number was finite; or it is zero or a subnormal number
+/// and not the value itself; or it is the least normal number from a value that was below it when rounded to the format's
+/// full precision with no least exponent.
+double NcLibcDecimalToDoubleWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange);
+float NcLibcDecimalToFloatWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange);
+double NcLibcBinaryToDoubleWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange);
+float NcLibcBinaryToFloatWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange);
