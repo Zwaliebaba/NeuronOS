@@ -112,7 +112,8 @@ static int CheckLgamma(mpfr_ptr _out, mpfr_srcptr _in, mpfr_rnd_t _round)
 // MPFR's answer, rounded once to a float with subnormals, and the errno C asks for.
 static float Expected(int _arguments, int (*_one)(mpfr_ptr, mpfr_srcptr, mpfr_rnd_t),
                       int (*_two)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t),
-                      int (*_three)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t), const float* _in, int* _error)
+                      int (*_three)(mpfr_ptr, mpfr_srcptr, mpfr_srcptr, mpfr_srcptr, mpfr_rnd_t), const float* _in,
+                      int* _error)
 {
   mpfr_t a, b, c, y;
   mpfr_inits2(24, a, b, c, y, (mpfr_ptr)0);
@@ -120,7 +121,9 @@ static float Expected(int _arguments, int (*_one)(mpfr_ptr, mpfr_srcptr, mpfr_rn
   mpfr_set_flt(b, _arguments > 1 ? _in[1] : 0.0f, MPFR_RNDN);
   mpfr_set_flt(c, _arguments > 2 ? _in[2] : 0.0f, MPFR_RNDN);
   mpfr_clear_flags();
-  int inexact = _arguments == 1 ? _one(y, a, MPFR_RNDN) : _arguments == 2 ? _two(y, a, b, MPFR_RNDN) : _three(y, a, b, c, MPFR_RNDN);
+  int inexact = _arguments == 1   ? _one(y, a, MPFR_RNDN)
+                : _arguments == 2 ? _two(y, a, b, MPFR_RNDN)
+                                  : _three(y, a, b, c, MPFR_RNDN);
   inexact = mpfr_subnormalize(y, inexact, MPFR_RNDN);
   const float result = mpfr_get_flt(y, MPFR_RNDN);
   mpfr_clears(a, b, c, y, (mpfr_ptr)0);
@@ -146,7 +149,10 @@ static float Expected(int _arguments, int (*_one)(mpfr_ptr, mpfr_srcptr, mpfr_rn
   return result;
 }
 
-static int Same(float _left, float _right) { return (isnan(_left) && isnan(_right)) || BitsOf(_left) == BitsOf(_right); }
+static int Same(float _left, float _right)
+{
+  return (isnan(_left) && isnan(_right)) || BitsOf(_left) == BitsOf(_right);
+}
 
 static void Keep(long double _distance, const float* _in, int _arguments, float _out, int _error)
 {
@@ -170,7 +176,8 @@ static void Keep(long double _distance, const float* _in, int _arguments, float 
   g_hard[at].error = _error;
 }
 
-static void Report(const char* _name, int _arguments, const float* _in, float _ours, int _oursError, float _expected, int _error)
+static void Report(const char* _name, int _arguments, const float* _in, float _ours, int _oursError, float _expected,
+                   int _error)
 {
   if (!Same(_ours, _expected))
   {
@@ -197,7 +204,8 @@ static void Report(const char* _name, int _arguments, const float* _in, float _o
 
 // One float, its result through the filter or MPFR. The distance from the midpoint, for Keep, is in float units.
 static void CheckOne(const char* _name, float (*_ours)(float), long double (*_reference)(long double),
-                     int (*_mpfr)(mpfr_ptr, mpfr_srcptr, mpfr_rnd_t), int _everyByMpfr, uint32_t _bits, unsigned long long* _random)
+                     int (*_mpfr)(mpfr_ptr, mpfr_srcptr, mpfr_rnd_t), int _everyByMpfr, uint32_t _bits,
+                     unsigned long long* _random)
 {
   const float in = FloatOf(_bits);
   *nc_NcLibcErrno() = 0;
@@ -264,7 +272,8 @@ static float RandomFloat(unsigned long long* _random)
 
 static void Finish(const char* _name, int _arguments)
 {
-  printf("RESULT %s %llu %llu %llu %llu %llu %llu\n", _name, g_cases, g_wrong, g_errnoWrong, g_byMpfr, g_sampled, g_filterWrong);
+  printf("RESULT %s %llu %llu %llu %llu %llu %llu\n", _name, g_cases, g_wrong, g_errnoWrong, g_byMpfr, g_sampled,
+         g_filterWrong);
   for (int index = 0; index < g_hardCount; ++index)
   {
     printf("HARD %s %d %08x %08x %08x %08x %d %.6Lg\n", _name, _arguments, g_hard[index].in[0], g_hard[index].in[1],
@@ -299,7 +308,8 @@ int main(int _argc, char** _argv)
     {
       for (unsigned long long bits = first; bits <= last; bits += step)
       {
-        CheckOne(name, function->ours1, function->reference, function->mpfr1, function->everyByMpfr, (uint32_t)bits, &random);
+        CheckOne(name, function->ours1, function->reference, function->mpfr1, function->everyByMpfr, (uint32_t)bits,
+                 &random);
       }
     }
     else
@@ -308,7 +318,8 @@ int main(int _argc, char** _argv)
       {
         float in[3] = {RandomFloat(&random), RandomFloat(&random), RandomFloat(&random)};
         *nc_NcLibcErrno() = 0;
-        const float ours = function->arguments == 2 ? function->ours2(in[0], in[1]) : function->ours3(in[0], in[1], in[2]);
+        const float ours =
+          function->arguments == 2 ? function->ours2(in[0], in[1]) : function->ours3(in[0], in[1], in[2]);
         const int oursError = *nc_NcLibcErrno();
         ++g_cases;
         ++g_byMpfr;
