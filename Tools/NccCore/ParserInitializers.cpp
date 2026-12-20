@@ -174,7 +174,8 @@ bool ParserState::IsAddressConstant(ExprId _value) const noexcept
   case ExprKind::ArrayToPointer:
     return IsStaticLvalue(expr.first);
   case ExprKind::PointerAdd:
-    return IsAddressConstant(expr.first) && EvaluateInteger(m_program, expr.second, ignored) == ConstantStatus::Constant;
+    return !T().IsVariableLength(T().Get(T().Unqualified(E(expr.first).type)).target) && IsAddressConstant(expr.first) &&
+           EvaluateInteger(m_program, expr.second, ignored) == ConstantStatus::Constant;
   case ExprKind::Convert:
   {
     const TypeId source = E(expr.first).type;
@@ -862,6 +863,10 @@ Result<ExprId> ParserState::ParseCompoundLiteral(TypeId _type, const Place& _ope
   if (type.kind == TypeKind::Function || T().IsVoid(_type))
   {
     return Fault(CompileFault::BadInitializer, _open);
+  }
+  if (T().IsVariablyModified(_type))
+  {
+    return Fault(CompileFault::BadArraySize, _open); // C23 6.5.3.6: a compound literal is not of variably modified type
   }
   if (!(type.kind == TypeKind::Array && type.count == ARRAY_COUNT_UNKNOWN) && !T().IsComplete(_type))
   {

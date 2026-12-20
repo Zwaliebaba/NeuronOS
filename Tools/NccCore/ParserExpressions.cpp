@@ -1208,6 +1208,7 @@ Result<ExprId> ParserState::ParseCast()
 Result<ExprId> ParserState::ParseCastOperator()
 {
   const Place open = Take().place;
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
@@ -1232,7 +1233,9 @@ Result<ExprId> ParserState::ParseCastOperator()
   {
     return operand;
   }
-  return BuildCast(*type, *operand, open);
+  const Result<ExprId> cast = BuildCast(*type, *operand, open);
+  // The counts of the type's variable length arrays are saved where the cast is reached, before its operand is read.
+  return cast ? Result<ExprId>(WithSizes(pendingBase, *cast)) : cast;
 }
 
 Result<ExprId> ParserState::ParseUnary()
@@ -1349,6 +1352,7 @@ Result<ExprId> ParserState::ParseVaArg()
   {
     return Failure(comma.error());
   }
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
@@ -1373,12 +1377,14 @@ Result<ExprId> ParserState::ParseVaArg()
   expr.type = unqualified;
   expr.first = *list;
   expr.place = place;
-  return NewExpr(expr);
+  return WithSizes(pendingBase, NewExpr(expr));
 }
 
 Result<ExprId> ParserState::ParseSizeof()
 {
   const Place place = Take().place;
+  const std::size_t pendingBase = m_pendingSizes.size();
+  ExprId operandExpr = NO_NODE; // the operand of `sizeof expr`, which a variable length array type makes it evaluate
   TypeId type = NO_TYPE;
   if (IsPunct(Punctuator::LeftParenthesis) && StartsTypeName(1))
   {
@@ -1430,6 +1436,7 @@ Result<ExprId> ParserState::ParseSizeof()
       return Fault(CompileFault::BadBitField, place);
     }
     type = E(*operand).type;
+    operandExpr = *operand;
   }
   if (T().KindOf(type) == TypeKind::Function)
   {
@@ -1439,7 +1446,31 @@ Result<ExprId> ParserState::ParseSizeof()
   {
     return Fault(CompileFault::IncompleteType, place);
   }
-  return MakeInteger(T().SizeOf(type), T().Basic(TypeKind::UnsignedLong), place);
+  if (!T().IsVariableLength(type))
+  {
+    // A constant: what a type name holds of counts is not evaluated (C23 6.5.4.4).
+    static_cast<void>(TakeSizes(pendingBase));
+    return MakeInteger(T().SizeOf(type), T().Basic(TypeKind::UnsignedLong), place);
+  }
+  // A variable length array type: its size is the counts its hidden locals hold, and an operand is evaluated first, as
+  // `sizeof *p++` moves `p`. An lvalue asked for as a value is only its address, which is all there is to evaluate.
+  Expr size;
+  size.kind = ExprKind::VariableSize;
+  size.type = T().Basic(TypeKind::UnsignedLong);
+  size.operationType = type;
+  size.place = place;
+  ExprId result = NewExpr(size);
+  if (operandExpr != NO_NODE)
+  {
+    Expr comma;
+    comma.kind = ExprKind::Comma;
+    comma.type = size.type;
+    comma.first = operandExpr;
+    comma.second = result;
+    comma.place = place;
+    result = NewExpr(comma);
+  }
+  return WithSizes(pendingBase, result);
 }
 
 Result<ExprId> ParserState::ParseAlignof()
@@ -1453,11 +1484,13 @@ Result<ExprId> ParserState::ParseAlignof()
   {
     return FaultHere(CompileFault::ExpectedToken);
   }
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
     return Failure(type.error());
   }
+  static_cast<void>(TakeSizes(pendingBase)); // its operand is not evaluated
   if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
   {
     return Failure(close.error());
@@ -1557,6 +1590,10 @@ Result<ExprId> ParserState::ParseGeneric()
         return Failure(named.error());
       }
       type = *named;
+      if (T().IsVariablyModified(type))
+      {
+        return Fault(CompileFault::BadArraySize, associationPlace);
+      }
       if (!T().IsComplete(type) || T().Get(type).kind == TypeKind::Function)
       {
         return Fault(CompileFault::IncompatibleTypes, associationPlace);

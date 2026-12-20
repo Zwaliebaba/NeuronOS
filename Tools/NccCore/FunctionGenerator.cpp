@@ -53,6 +53,14 @@ struct Home
   std::uint64_t offset = 0;
 };
 
+/// How many bytes an element of a pointer's target is: a constant, or for a variable length array the slot that holds it.
+struct ElementSize
+{
+  std::uint64_t bytes = 0;
+  std::uint16_t slot = 0;
+  bool isVariable = false;
+};
+
 /// An address: what a slot holds, plus a number.
 struct Location
 {
@@ -379,9 +387,47 @@ private:
     return BasicKind(_type) == TypeKind::Float;
   }
 
-  std::uint64_t PointeeBytes(TypeId _pointer) const noexcept
+  /// What a pointer moves by for one element. When the target is a variable length array that is worked out here, in a
+  /// slot, from the counts its hidden locals hold (ADR-023).
+  ElementSize PointeeSize(TypeId _pointer) noexcept
   {
-    return m_types.SizeOf(m_types.Get(m_types.Unqualified(_pointer)).target);
+    const TypeId target = m_types.Get(m_types.Unqualified(_pointer)).target;
+    if (!m_types.IsVariableLength(target))
+    {
+      return ElementSize{m_types.SizeOf(target), 0, false};
+    }
+    const std::uint16_t slot = AllocateSlot();
+    VariableBytes(target, slot);
+    return ElementSize{0, slot, true};
+  }
+
+  /// The size in bytes of a type that is, or holds, a variable length array, into `_target`: the product of the counts
+  /// of its arrays and the size of what they hold.
+  void VariableBytes(TypeId _type, std::uint16_t _target) noexcept
+  {
+    const Type type = m_types.Get(m_types.Unqualified(_type));
+    if (type.kind != TypeKind::Array || !m_types.IsVariableLength(_type))
+    {
+      EmitConstant(_target, m_types.SizeOf(_type), true);
+      return;
+    }
+    if (type.count != ARRAY_COUNT_VARIABLE)
+    {
+      EmitConstant(_target, type.count, true);
+    }
+    else
+    {
+      const Home count = type.index == NO_NODE ? Home{Home::Kind::Static, 0, 0} : HomeOf(type.index);
+      if (count.kind != Home::Kind::Slot)
+      {
+        Fault(CompileFault::NotSupportedYet, m_place); // `[*]` names no count, and the count of another is never out of a slot
+        return;
+      }
+      Move(_target, count.slot);
+    }
+    const std::uint16_t element = AllocateSlot();
+    VariableBytes(type.target, element);
+    EmitF(Opcode::Mul64, _target, _target, element);
   }
 
   // ---- Constants and addresses ----
@@ -893,24 +939,32 @@ private:
     EmitF(opcode, _target, left, right);
   }
 
-  /// `_pointer` moved by `_index` elements of `_elementBytes`, into `_target`.
-  void MovePointer(std::uint16_t _target, std::uint16_t _pointer, std::uint16_t _index, std::uint64_t _elementBytes) noexcept
+  /// `_pointer` moved by `_index` elements of `_element`, into `_target`.
+  void MovePointer(std::uint16_t _target, std::uint16_t _pointer, std::uint16_t _index, const ElementSize& _element) noexcept
   {
-    if (_elementBytes == 1)
+    if (_element.isVariable)
+    {
+      const std::uint16_t scaled = AllocateSlot();
+      EmitF(Opcode::Mul64, scaled, _index, _element.slot);
+      EmitF(Opcode::Add64, _target, _pointer, scaled);
+      return;
+    }
+    const std::uint64_t elementBytes = _element.bytes;
+    if (elementBytes == 1)
     {
       EmitF(Opcode::Add64, _target, _pointer, _index);
       return;
     }
     const std::uint16_t scaled = AllocateSlot();
     const std::uint16_t size = AllocateSlot();
-    if (std::has_single_bit(_elementBytes))
+    if (std::has_single_bit(elementBytes))
     {
-      EmitK(Opcode::Const32, size, static_cast<std::uint32_t>(std::countr_zero(_elementBytes)));
+      EmitK(Opcode::Const32, size, static_cast<std::uint32_t>(std::countr_zero(elementBytes)));
       EmitF(Opcode::Shl64, scaled, _index, size);
     }
     else
     {
-      EmitConstant(size, _elementBytes, true);
+      EmitConstant(size, elementBytes, true);
       EmitF(Opcode::Mul64, scaled, _index, size);
     }
     EmitF(Opcode::Add64, _target, _pointer, scaled);
@@ -1179,6 +1233,9 @@ private:
     case ExprKind::VaArg:
       VaArg(_expr, _target, _depth);
       return;
+    case ExprKind::VariableSize:
+      VariableBytes(_expr.operationType, _target);
+      return;
     case ExprKind::ImportHandle:
     {
       const std::string_view name = m_types.RecordOf(m_types.Unqualified(_expr.operationType)).tag;
@@ -1254,23 +1311,28 @@ private:
     {
       const std::uint16_t pointer = Operand(_expr.first, _depth);
       const std::uint16_t index = Operand(_expr.second, _depth);
-      MovePointer(_target, pointer, index, PointeeBytes(ExprOf(_expr.first).type));
+      MovePointer(_target, pointer, index, PointeeSize(ExprOf(_expr.first).type));
       return;
     }
     case ExprKind::PointerDifference:
     {
       const std::uint16_t left = Operand(_expr.first, _depth);
       const std::uint16_t right = Operand(_expr.second, _depth);
-      const std::uint64_t elementBytes = PointeeBytes(ExprOf(_expr.first).type);
-      if (elementBytes == 1)
+      const ElementSize element = PointeeSize(ExprOf(_expr.first).type);
+      if (!element.isVariable && element.bytes == 1)
       {
         EmitF(Opcode::Sub64, _target, left, right);
         return;
       }
       const std::uint16_t bytes = AllocateSlot();
-      const std::uint16_t size = AllocateSlot();
       EmitF(Opcode::Sub64, bytes, left, right);
-      EmitConstant(size, elementBytes, true);
+      if (element.isVariable)
+      {
+        EmitF(Opcode::DivS64, _target, bytes, element.slot);
+        return;
+      }
+      const std::uint16_t size = AllocateSlot();
+      EmitConstant(size, element.bytes, true);
       EmitF(Opcode::DivS64, _target, bytes, size);
       return;
     }
@@ -1343,7 +1405,7 @@ private:
         EmitK(Opcode::Const32, zero, 0);
         EmitF(Opcode::Sub64, index, zero, right);
       }
-      MovePointer(work, old, index, PointeeBytes(operationType));
+      MovePointer(work, old, index, PointeeSize(operationType));
     }
     else
     {
@@ -1389,13 +1451,20 @@ private:
     }
     if (m_types.IsPointer(type))
     {
-      const std::uint64_t elementBytes = PointeeBytes(type);
-      if (elementBytes > 0x7FFFFFFFull)
+      const ElementSize element = PointeeSize(type);
+      if (element.isVariable)
       {
-        Fault(CompileFault::OutOfRange, _expr.place);
+        EmitF(isIncrement ? Opcode::Add64 : Opcode::Sub64, value, value, element.slot);
       }
-      const std::int64_t delta = isIncrement ? static_cast<std::int64_t>(elementBytes) : -static_cast<std::int64_t>(elementBytes);
-      EmitK(Opcode::AddI64, value, static_cast<std::uint32_t>(delta));
+      else
+      {
+        if (element.bytes > 0x7FFFFFFFull)
+        {
+          Fault(CompileFault::OutOfRange, _expr.place);
+        }
+        const std::int64_t delta = isIncrement ? static_cast<std::int64_t>(element.bytes) : -static_cast<std::int64_t>(element.bytes);
+        EmitK(Opcode::AddI64, value, static_cast<std::uint32_t>(delta));
+      }
     }
     else if (BasicKind(type) == TypeKind::Bool)
     {

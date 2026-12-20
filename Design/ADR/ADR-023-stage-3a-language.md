@@ -1,6 +1,6 @@
 # ADR-023 — Stage 3a's language: what C23 adds
 
-**Status:** proposed. It grows with each piece of stage 3a, and is put to the owner when the last piece lands.
+**Status:** proposed, with all four pieces, for the owner to accept.
 
 ## Context
 
@@ -127,6 +127,38 @@ ncc does not. This ADR holds the decisions of every piece, and each piece adds i
   interface names the kinds of value P-code has ([Components.md](../Components.md#writing-an-interface)), and a
   bit-precise one is none of them.
 
+### Piece 4: variably modified types
+
+- **A type may have an array whose size is not constant, and no object may be such an array** (C23 makes variably
+  modified types mandatory and variable length array objects optional; `__STDC_NO_VLA__` stays 1).
+  - Offered: a pointer to such an array, as a local, a parameter, a cast or a type name; a parameter declared as an
+    array of them, such as `double a[n][m]`, which becomes `double (*)[m]`; a `typedef` at block scope; `sizeof`,
+    `alignof`, `typeof` and `auto` with such types; and `[*]` among the parameters of a declaration that is not a
+    definition. A block-scope `static` pointer to such an array may be declared without an initializer, as clang
+    allows; any initializer it has must be a constant, and none is.
+  - An object whose own type is such an array is refused as not supported yet, at any scope.
+  - C23 6.7.6.2 refuses the type, as a wrong array size, at file scope, on a member, with `extern`, as a function's
+    return type, as a compound literal and as a `_Generic` association. Where a constant is required, `sizeof` of such
+    a type is not one. An interface's parameter of such a type cannot cross, and its result is an `NcResult`.
+- **A size is evaluated once, when its declaration is reached, and kept.** A parameter's sizes are evaluated on entry
+  to the function, in the order of the parameters, the outer size that the adjustment to a pointer drops included,
+  as clang does. A `typedef` keeps the size it had when it was reached, whatever its operands do later. A type name
+  in `sizeof`, a cast or `va_arg` has its sizes evaluated where the expression is. The sizes of one declarator are
+  evaluated in the order they are written; C leaves that order unspecified. A size becomes an `unsigned long`, and a
+  size of zero or below is not checked: the arithmetic gives what it gives
+  ([Compiler.md](../Compiler.md#what-c-means-here)).
+- **Each such array type is its own**, never shared between two declarators, and holds the local its size is kept in.
+  It is compatible with any array type of a compatible element, and nothing checks at run time that two sizes agree.
+- **What depends on the size is worked out at run time**: `sizeof` of such an array, and the stride of `+`, `-`, `[]`,
+  `++`, `--`, `+=` and the difference of two pointers to one. `sizeof` evaluates its operand when the operand's type
+  is such an array, so `sizeof *p++` steps `p`, and only then (C23 6.5.3.4). `sizeof` of a pointer to one is 8 and
+  evaluates nothing.
+- **A jump may not enter the scope of a variably modified name** (C23 6.8.6.1, 6.8.4.2): a `goto` into it, or a
+  `switch` whose `case` or `default` follows such a declaration inside its body, is a bad jump. A jump out of the
+  scope, or within it, is not.
+- **The difference of two pointers to such arrays is tested in the suite and not as a compiler test**, because clang
+  23 warns about it as a difference of zero-sized elements, which the reference build's `-Werror` refuses.
+
 ## What this forecloses
 
 - A program that leans on clang's extensions to these — a statement expression in an initializer, `__auto_type`,
@@ -134,3 +166,5 @@ ncc does not. This ADR holds the decisions of every piece, and each piece adds i
 - A `_BitInt` wider than 64 bits is refused, and widening the limit means arithmetic over more than one slot. A
   program that reads a bit-precise object's bytes, or writes it through them, gets what the representation above
   gives, which C does not promise and no test relies on.
+- An array whose size is not constant is never an object: a program that declares `int a[n];` does not compile,
+  and one that wants such storage takes it from `malloc` through a pointer to the array type.

@@ -1730,6 +1730,7 @@ public:
   TEST_METHOD(DuplicateParameterIsRefused)
   {
     ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a) { return a; }");
+    ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a);");
   }
 
   TEST_METHOD(IncompleteParameterInDefinitionIsRefused)
@@ -2815,6 +2816,209 @@ public:
     ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) f(_BitInt(7) _a, ...); _BitInt(7) v;", "f(v, v)"));
     ExpectParses("int f_(void* list) { _BitInt(7) v = __nc_va_arg(list, _BitInt(7)); return v; }");
     ExpectParses("int f_(void* list) { return __nc_va_arg(list, unsigned _BitInt(40)) > 0; }");
+  }
+};
+
+TEST_CLASS(ParserVariablyModifiedTests)
+{
+public:
+  TEST_METHOD(APointerToAVariableLengthArrayIsAType)
+  {
+    ExpectParses("void f_(int n) { int (*p)[n]; }");
+    ExpectParses("void f_(int n, int (*p)[n]) { }");
+    ExpectParses("void f_(int n) { int (*p)[n][n + 1]; }");
+    ExpectParses("void f_(int n) { int (*p[3])[n]; }");
+    ExpectParses("void f_(int n, int (**q)[n]) { int (*const p)[n] = *q; }");
+    const auto parsed = ParseText("void f_(int n) { int (*p)[n]; int (*q)[3]; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("int[*]*", TypeText(parsed->program.types, Find(*parsed, "p")->type));
+    ExpectText("int[3]*", TypeText(parsed->program.types, Find(*parsed, "q")->type));
+  }
+
+  TEST_METHOD(AParameterThatIsAnArrayOfVariableLengthArraysIsAPointer)
+  {
+    ExpectText("void(int,int,double[*]*)", TypeOfDecl("void f(int n, int m, double a[n][m]) { }", "f"));
+    ExpectText("void(int,int*)", TypeOfDecl("void f(int n, int a[n]) { }", "f"));
+    ExpectText("void(int,int,int,int[*][*]*)", TypeOfDecl("void f(int n, int m, int k, int a[n][m][k]) { }", "f"));
+    ExpectText("void(int,int,int[*]*)", TypeOfDecl("void f(int n, int m, int a[static n][m]);", "f"));
+  }
+
+  TEST_METHOD(AParameterNamesTheOnesBeforeIt)
+  {
+    ExpectParses("void f_(int n, int a[n], int m, int b[n + m]) { }");
+    ExpectParses("void f_(long n, double (*a)[sizeof(int[n])]) { }");
+    ExpectFault(CompileFault::UndeclaredName, 1, "void f_(int a[n], int n);");
+  }
+
+  TEST_METHOD(AStarIsForAPrototype)
+  {
+    ExpectText("void(int,int,double[*]*)", TypeOfDecl("void f(int n, int m, double a[*][*]);", "f"));
+    ExpectText("void(int,int*)", TypeOfDecl("void f(int, int a[*]);", "f"));
+    ExpectParses("void f(int n, int a[n]); void f(int n, int a[*]);");
+    ExpectParses("void f(int (*g)(int n, int a[*]));");
+    ExpectParses("void f_(void) { void g(int, int[*]); }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f(int n, int a[*]) { }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f(int n, double a[*][n]) { }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { int (*p)[*]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (void)sizeof(int(*)[*]); }");
+    ExpectFault(CompileFault::BadArraySize, 1, "int (*p)[*];");
+  }
+
+  TEST_METHOD(ATypedefOfAVariableLengthArrayIsABlockScopeName)
+  {
+    ExpectParses("void f_(int n) { typedef int T[n]; T* p; T (*q)[2]; }");
+    ExpectParses("void f_(int n) { typedef int (*P)[n]; P p; }");
+    ExpectText("int[*]*", TypeOfDecl("void f_(int n) { typedef int T[n]; T* x; }", "x"));
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\ntypedef int T[n];");
+  }
+
+  TEST_METHOD(SizeofAlignofAndTypeofTakeVariablyModifiedTypes)
+  {
+    ExpectParses("void f_(int n) { (void)sizeof(int[n]); (void)sizeof(int(*)[n]); (void)_Alignof(int[n]); }");
+    ExpectParses("void f_(int n) { typeof(int(*)[n]) p; typeof(p) q; (void)sizeof p; }");
+    ExpectParses("void f_(int n, int (*p)[n]) { (void)sizeof *p; (void)sizeof p[1][2]; }");
+    ExpectText("unsigned long", TypeOfFirst("int n;", "sizeof(int[n])"));
+  }
+
+  TEST_METHOD(SizeofOfAVariableLengthArrayIsNotAConstant)
+  {
+    // The program's to work out where the type is a variable length array, and a constant where it is not.
+    ExpectText("Comma(Assign(Object:,Convert<unsigned long>(Load(Object:n))),VariableSize<int[*]>)", ShapeOf("int n;", "sizeof(int[n])"));
+    ExpectText("Comma(Assign(Object:,Convert<unsigned long>(Load(Object:n))),VariableSize<int[*][3]>)",
+               ShapeOf("int n;", "sizeof(int[n][3])"));
+    ExpectText("Integer:8", ShapeOf("int n;", "sizeof(int(*)[n])"));
+    ExpectText("Integer:12", ShapeOf("int n;", "sizeof(int[3])"));
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { constexpr long v = sizeof(int[n]); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static long v = sizeof(int[n]); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { switch (n) { case sizeof(int[n]): ; } }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static_assert(sizeof(int[n]) == 4); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { enum { E = sizeof(int[n]) }; }");
+    ExpectText("16", Constant("sizeof(int(*)[3]) + 8"));
+  }
+
+  TEST_METHOD(AnObjectOfVariableLengthArrayTypeIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[3][n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int *a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { static int a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { typedef int T[n]; T a; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { typedef int T[n]; T a[2]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { for (int a[n]; ; ) { } }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n, int (*p)[n]) { typeof(*p) a; }");
+    ExpectFault(CompileFault::NotSupportedYet, 2, "int n;\nint a[n];");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[n] = {0}; }");
+  }
+
+  TEST_METHOD(AVariablyModifiedTypeIsRefusedWhereCRequiresAConstant)
+  {
+    // File scope, a member, linkage, a compound literal and a `_Generic` association (C23 6.7.6.2, 6.5.3.6, 6.5.2.1).
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint (*p)[n];");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nstatic int (*p)[n];");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint x = (int)sizeof(int[n]);");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint (*f(void))[n];");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { struct S { int (*p)[n]; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { struct S { int a[n]; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { union U { int (*p)[n]; int x; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { extern int (*p)[n]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { int (*g(void))[n]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { (void)(int(*)[n]){ 0 }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { (void)(int[n]){ 0 }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n, int x) { (void)_Generic(x, int(*)[n]: 1, default: 2); }");
+    ExpectParses("void f_(int n, int x) { (void)_Generic(x, int: 1, default: 2); }");
+  }
+
+  TEST_METHOD(ABlockScopeStaticPointerToAVariableLengthArrayIsAllowed)
+  {
+    ExpectParses("void f_(int n) { static int (*p)[n]; static int (*q)[n] = 0; }");
+    // A cast to such a type saves its sizes where it is reached, which no initializer of static storage may do.
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static int (*p)[n] = (int (*)[n])0; }");
+  }
+
+  TEST_METHOD(VariablyModifiedTypesAreCompatibleWithArraysOfCompatibleElements)
+  {
+    ExpectParses("void f_(int n) { int (*a)[3]; int (*b)[n]; a = b; b = a; (void)(a == b); }");
+    ExpectParses("void f_(int n, int m) { int (*a)[n]; int (*b)[m]; a = b; b = a; (void)(a - b); }");
+    ExpectParses("void f_(int n, int (*a)[n]); void f_(int n, int (*a)[3]) { }");
+    ExpectParses("void f_(int n) { typedef int T[n]; T* a; int (*b)[2]; a = b; b = a; }");
+    ExpectParses("void f_(int n, void* v) { int (*a)[n] = v; void* w = a; (void)w; }");
+    ExpectParses("void f_(int n) { int (*a)[n]; const int (*b)[n] = a; (void)b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { long (*a)[3]; int (*b)[n]; a = b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { int (*a)[n]; int (*b)[n][2]; a = b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { int (*a)[n]; const int (*b)[n]; a = b; }");
+  }
+
+  TEST_METHOD(ASizeIsEvaluatedWhereTheDeclarationIsReached)
+  {
+    // The count is saved in a hidden local, in a statement of its own before the declaration.
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Declaration:p]",
+               BodyShape(*ParseText("void f_(int n) { int (*p)[n]; }"), "f_"));
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Null]",
+               BodyShape(*ParseText("void f_(int n) { typedef int T[n]; }"), "f_"));
+    // A cast saves the sizes of its type first, and a constant array saves nothing.
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Declaration:p]",
+               BodyShape(*ParseText("void f_(int n) { int (*p)[n]; }"), "f_"));
+  }
+
+  TEST_METHOD(SizeofOfAnExpressionOfVariableLengthTypeEvaluatesIt)
+  {
+    const auto parsed = ParseText("void f_(int n, int (*p)[n]) { (void)sizeof *p++; (void)sizeof p; (void)sizeof(int[n]); }");
+    Assert::IsFalse(parsed->error.has_value());
+    const std::string body = BodyShape(*parsed, "f_");
+    Assert::IsTrue(body.find("Comma(") != std::string::npos);
+    Assert::IsTrue(body.find("PostIncrement") != std::string::npos);
+    Assert::IsTrue(body.find("VariableSize<int[*]>") != std::string::npos);
+    Assert::IsTrue(body.find("Integer:8") != std::string::npos);
+  }
+
+  TEST_METHOD(AJumpIntoTheScopeOfAVariablyModifiedIdentifierIsRefused)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; typedef int T[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { { goto L; } int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { if (n) goto L; int (*p)[n]; L: return; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; static int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; { int (*p)[n]; L: ; } }");
+  }
+
+  TEST_METHOD(AJumpWithinOrOutOfThatScopeIsAllowed)
+  {
+    ExpectParses("void f_(int n) { L: ; int (*p)[n]; goto L; }");
+    ExpectParses("void f_(int n) { int (*p)[n]; goto L; L: ; }");
+    ExpectParses("void f_(int n) { { int (*p)[n]; goto L; } L: ; }");
+    ExpectParses("void f_(int n) { goto L; int x; L: ; }");
+    ExpectParses("void f_(int n) { goto L; { int (*p)[n]; } L: ; }");
+    ExpectParses("void f_(int n) { int (*p)[n]; { goto L; } L: ; }");
+    ExpectParses("void f_(int n) { for (;;) { int (*p)[n]; if (n) goto L; } L: ; }");
+    ExpectParses("void f_(int n) { { int (*p)[n]; L: ; goto L; } }");
+  }
+
+  TEST_METHOD(ASwitchMayNotCaseIntoAVariablyModifiedScope)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { int (*p)[n]; case 1: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { int (*p)[n]; default: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { case 0: ; int (*p)[n]; case 1: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { typedef int T[n]; case 1: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: ; int (*p)[n]; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: { int (*p)[n]; } case 2: ; default: ; } }");
+    ExpectParses("void f_(int n) { int (*p)[n]; switch (n) { case 1: ; default: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { { int (*p)[n]; } case 1: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: switch (n) { int (*p)[n]; } } }");
+  }
+
+  TEST_METHOD(AVariableLengthTypeIsNeverInternedAndIsCompatibleWithItself)
+  {
+    const auto parsed = ParseText("void f_(int n) { int (*p)[n]; int (*q)[n]; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const TypeTable& types = parsed->program.types;
+    Assert::IsTrue(Find(*parsed, "p")->type != Find(*parsed, "q")->type);
+    Assert::IsTrue(types.AreCompatible(Find(*parsed, "p")->type, Find(*parsed, "q")->type));
+    const TypeId array = types.Get(Find(*parsed, "p")->type).target;
+    Assert::IsTrue(types.IsVariableLength(array));
+    Assert::IsTrue(types.IsVariablyModified(Find(*parsed, "p")->type));
+    Assert::IsFalse(types.IsVariableLength(Find(*parsed, "p")->type));
+    Assert::IsTrue(types.IsComplete(array));
+    Assert::AreEqual(std::uint64_t{0}, types.SizeOf(array));
   }
 };
 
