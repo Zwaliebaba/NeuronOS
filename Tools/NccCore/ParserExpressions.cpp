@@ -1779,22 +1779,48 @@ Result<ExprId> ParserState::ParseIdentifier()
 Result<std::uint32_t> ParserState::ReadStrings(Place& _place)
 {
   _place = Peek().place;
+  // Adjacent literals join, and take the prefix of any that has one; two different prefixes do not join (C23 6.4.5).
+  const Result<TextEncoding> encoding = StringEncodingAhead();
+  if (!encoding)
+  {
+    return Failure(encoding.error());
+  }
   std::string bytes;
   while (Peek().kind == TokenKind::String)
   {
     const Token token = Take();
-    if (const auto appended = AppendStringLiteral(token.text, bytes); !appended)
+    if (const auto appended = AppendStringLiteral(token.text, *encoding, bytes); !appended)
     {
       return Fault(appended.error(), token.place);
     }
   }
-  bytes.push_back('\0');
+  const std::uint32_t unitBytes = UnitBytesOf(*encoding);
+  bytes.append(unitBytes, '\0');
   StringLiteral literal;
-  literal.type = T().ArrayOf(T().Basic(TypeKind::Char), bytes.size());
+  literal.type = T().ArrayOf(T().Basic(UnitKindOf(*encoding)), bytes.size() / unitBytes);
   literal.bytes = std::move(bytes);
   literal.place = _place;
   m_program.strings.push_back(std::move(literal));
   return static_cast<std::uint32_t>(m_program.strings.size() - 1);
+}
+
+Result<TextEncoding> ParserState::StringEncodingAhead() const
+{
+  TextEncoding encoding = TextEncoding::Plain;
+  for (std::size_t ahead = 0; Peek(ahead).kind == TokenKind::String; ++ahead)
+  {
+    const TextEncoding next = EncodingOf(Peek(ahead).text);
+    if (next == TextEncoding::Plain || next == encoding)
+    {
+      continue;
+    }
+    if (encoding != TextEncoding::Plain)
+    {
+      return Fault(CompileFault::StringsDoNotJoin, Peek(ahead).place);
+    }
+    encoding = next;
+  }
+  return encoding;
 }
 
 Result<ExprId> ParserState::ParseStringLiteral()
@@ -1862,13 +1888,13 @@ Result<ExprId> ParserState::ParseLeaf()
   }
   case TokenKind::Character:
   {
-    const auto value = ReadCharacterLiteral(token.text);
-    if (!value)
+    const auto literal = ReadCharacterLiteral(token.text);
+    if (!literal)
     {
-      return Fault(value.error(), place);
+      return Fault(literal.error(), place);
     }
     Take();
-    return MakeInteger(static_cast<std::uint64_t>(static_cast<std::int64_t>(*value)), T().Basic(TypeKind::Int), place);
+    return MakeInteger(literal->value, T().Basic(literal->kind), place);
   }
   case TokenKind::String:
     return ParseStringLiteral();

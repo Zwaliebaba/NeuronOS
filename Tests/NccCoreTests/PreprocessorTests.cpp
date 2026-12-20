@@ -1747,12 +1747,22 @@ public:
     ExpectIf("'a' < 'b'", true);
   }
 
-  TEST_METHOD(CharacterConstantsThatAreNotBuiltYetAreSaidSo)
+  TEST_METHOD(CharacterConstantsHaveTheValuesTheyHaveInAnExpression)
   {
-    ExpectFault("#if 'ab'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\\u0041'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\xC3\xA9'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\\xff'\n#endif", CompileFault::NotSupportedYet, 1, 5);
+    ExpectIf("'\\xff' == -1 && '\\377' < 0", true);
+    ExpectIf("u8'\\xff' == 255 && L'\\xffffffff' == -1 && U'\\xffffffff' > 0", true);
+    ExpectIf("'\\u0041' == 65 && u'\\u20AC' == 8364 && U'\\U0001F600' == 128512 && L'\\u00e9' == 233", true);
+  }
+
+  TEST_METHOD(CharacterConstantsThatAreNotOneCodeUnitAreRefused)
+  {
+    ExpectFault("#if 'ab'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\\u00e9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\xC3\xA9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u8'\xC3\xA9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u'\\U0001F600'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u'\\x10000'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\\uD800'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\q'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\x'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\x110000'\n#endif", CompileFault::BadCondition, 1, 5);

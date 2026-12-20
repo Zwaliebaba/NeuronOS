@@ -8,6 +8,7 @@
 #include "pch.h"
 #include "Tools/NccCore/Preprocessor.h"
 
+#include "Tools/NccCore/ParserLiterals.h"
 #include "Tools/NccCore/PreprocessingLexer.h"
 
 #include <algorithm>
@@ -166,184 +167,17 @@ struct CondValue
 
 [[nodiscard]] Result<CondValue> EvaluateCharacter(const PpToken& _token) noexcept
 {
-  const Place place = _token.token.place;
-  const std::string_view text = _token.token.text;
-  std::size_t start = 0;
-  bool isPlain = false;
-  bool isUnsigned = false;
-  if (text.starts_with("u8"))
+  // The value the same constant has in an expression (ParserLiterals.h): a plain one is a signed `char`, and one whose
+  // type is unsigned is evaluated as uintmax_t (C23 6.10.2).
+  const auto literal = ReadCharacterLiteral(_token.token.text);
+  if (!literal)
   {
-    start = 2;
-    isUnsigned = true;
-  }
-  else if (text.starts_with('u') || text.starts_with('U'))
-  {
-    start = 1;
-    isUnsigned = true;
-  }
-  else if (text.starts_with('L'))
-  {
-    start = 1;
-  }
-  else
-  {
-    isPlain = true;
-  }
-  if (text.size() < start + 3)
-  {
-    return Fail(CompileFault::BadCondition, place);
-  }
-  const std::string_view content = text.substr(start + 1, text.size() - start - 2);
-  std::uint64_t value = 0;
-  std::size_t used = 0;
-  if (content[0] == '\\')
-  {
-    if (content.size() < 2)
-    {
-      return Fail(CompileFault::BadCondition, place);
-    }
-    const char e = content[1];
-    used = 2;
-    switch (e)
-    {
-    case 'n':
-      value = 10;
-      break;
-    case 't':
-      value = 9;
-      break;
-    case 'r':
-      value = 13;
-      break;
-    case 'a':
-      value = 7;
-      break;
-    case 'b':
-      value = 8;
-      break;
-    case 'f':
-      value = 12;
-      break;
-    case 'v':
-      value = 11;
-      break;
-    case '\\':
-    case '\'':
-    case '"':
-      value = static_cast<std::uint64_t>(static_cast<unsigned char>(e));
-      break;
-    case '?':
-      value = 63;
-      break;
-    case 'x':
-    {
-      std::size_t count = 0;
-      while (used < content.size())
-      {
-        const char c = content[used];
-        std::uint64_t digit = 0;
-        if (c >= '0' && c <= '9')
-        {
-          digit = static_cast<std::uint64_t>(c - '0');
-        }
-        else if (c >= 'a' && c <= 'f')
-        {
-          digit = static_cast<std::uint64_t>(c - 'a') + 10;
-        }
-        else if (c >= 'A' && c <= 'F')
-        {
-          digit = static_cast<std::uint64_t>(c - 'A') + 10;
-        }
-        else
-        {
-          break;
-        }
-        value = value * 16 + digit;
-        if (value > 0x10FFFF)
-        {
-          return Fail(CompileFault::BadCondition, place);
-        }
-        ++used;
-        ++count;
-      }
-      if (count == 0)
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      break;
-    }
-    case 'u':
-    case 'U':
-      return Fail(CompileFault::NotSupportedYet, place);
-    default:
-      if (e >= '0' && e <= '7')
-      {
-        used = 1;
-        while (used < content.size() && used < 4 && content[used] >= '0' && content[used] <= '7')
-        {
-          value = value * 8 + static_cast<std::uint64_t>(content[used] - '0');
-          ++used;
-        }
-      }
-      else
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      break;
-    }
-  }
-  else
-  {
-    const auto lead = static_cast<std::uint8_t>(content[0]);
-    if (lead < 0x80)
-    {
-      value = lead;
-      used = 1;
-    }
-    else
-    {
-      if (isPlain)
-      {
-        return Fail(CompileFault::NotSupportedYet, place);
-      }
-      std::size_t length = 2;
-      value = lead & 0x1Fu;
-      if (lead >= 0xF0)
-      {
-        length = 4;
-        value = lead & 0x07u;
-      }
-      else if (lead >= 0xE0)
-      {
-        length = 3;
-        value = lead & 0x0Fu;
-      }
-      if (content.size() < length)
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      for (std::size_t k = 1; k < length; ++k)
-      {
-        value = (value << 6u) | (static_cast<std::uint8_t>(content[k]) & 0x3Fu);
-      }
-      used = length;
-    }
-  }
-  if (used != content.size())
-  {
-    return Fail(CompileFault::NotSupportedYet, place); // more than one character
-  }
-  if (value > 0x10FFFF)
-  {
-    return Fail(CompileFault::BadCondition, place);
-  }
-  if (isPlain && value > 0x7F)
-  {
-    return Fail(CompileFault::NotSupportedYet, place);
+    return Fail(CompileFault::BadCondition, _token.token.place);
   }
   CondValue result;
-  result.bits = value;
-  result.isUnsigned = isUnsigned;
+  result.bits = literal->value;
+  result.isUnsigned =
+    literal->kind == TypeKind::UnsignedChar || literal->kind == TypeKind::UnsignedShort || literal->kind == TypeKind::UnsignedInt;
   return result;
 }
 
