@@ -96,7 +96,8 @@ std::string Outcome(bool _succeeded, DWORD _error)
 {
   if (_succeeded)
     return "allowed";
-  if (_error == ERROR_ACCESS_DENIED || _error == static_cast<DWORD>(WSAEACCES))
+  // A child process is refused by its own error, which says confinement refused it as plainly as access denied does.
+  if (_error == ERROR_ACCESS_DENIED || _error == ERROR_CHILD_PROCESS_BLOCKED || _error == static_cast<DWORD>(WSAEACCES))
     return "denied";
   return "error " + std::to_string(_error);
 }

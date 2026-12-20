@@ -91,20 +91,6 @@ SRWLOCK g_stopLock = SRWLOCK_INIT;
 HANDLE g_stopPort = nullptr;
 bool g_portOpen = false;
 
-// TEMPORARY, for one CI run: where StartProcess failed and what Windows said. Removed before the row lands.
-std::array<wchar_t, 160> g_startFailure{};
-// TEMPORARY, for one CI run: bits that loosen confinement, to find what a process needs to start. 1 a plain
-// AppContainer; 2 registryRead; 4 lpacCom; 8 no job list or child policy; 16 the default process and thread security;
-// 32 no lock on the profile's folder; 64 the AppContainer may list the program's folder; 128 a console of its own.
-unsigned g_startVariant = 0;
-void NoteFailure(const wchar_t* _step, DWORD _error) noexcept
-{
-  const std::wstring text = std::wstring(_step) + L" " + std::to_wstring(_error);
-  const std::size_t length = std::min(text.size(), g_startFailure.size() - 1);
-  std::copy_n(text.begin(), length, g_startFailure.begin());
-  g_startFailure[length] = L'\0';
-}
-
 class ExclusiveLock
 {
 public:
@@ -347,13 +333,9 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
 {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  const DWORD read =
-    GetNamedSecurityInfoW(_path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
-  if (read != ERROR_SUCCESS)
-  {
-    NoteFailure(L"GetNamedSecurityInfo", read);
+  if (GetNamedSecurityInfoW(_path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) !=
+      ERROR_SUCCESS)
     return false;
-  }
   bool granted = false;
   for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount && !granted; ++index)
   {
@@ -374,17 +356,12 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
     access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
     access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
     PACL updated = nullptr;
-    const DWORD entries = SetEntriesInAclW(1, &access, dacl, &updated);
-    if (entries == ERROR_SUCCESS)
+    if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
     {
-      const DWORD set = SetNamedSecurityInfoW(_path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr);
-      written = set == ERROR_SUCCESS;
-      if (!written)
-        NoteFailure(L"SetNamedSecurityInfo", set);
+      written =
+        SetNamedSecurityInfoW(_path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr) == ERROR_SUCCESS;
       LocalFree(updated);
     }
-    else
-      NoteFailure(L"SetEntriesInAcl", entries);
   }
   LocalFree(descriptor);
   return written;
@@ -446,18 +423,12 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
 {
   LPWSTR sidText = nullptr;
   if (ConvertSidToStringSidW(_container, &sidText) == FALSE)
-  {
-    NoteFailure(L"ConvertSidToStringSid", GetLastError());
     return false;
-  }
   PWSTR found = nullptr;
   const HRESULT located = _functions.folder(sidText, &found);
   LocalFree(sidText);
   if (FAILED(located))
-  {
-    NoteFailure(L"GetAppContainerFolderPath", static_cast<DWORD>(located));
     return false;
-  }
   std::wstring folder(found);
   _functions.free(found);
 
@@ -471,10 +442,7 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
     const DWORD set = SetNamedSecurityInfoW(path->data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                                             nullptr, nullptr, security.Dacl(), nullptr);
     if (set != ERROR_SUCCESS)
-    {
-      NoteFailure(L"CloseProfileFolder", set);
       return false;
-    }
   }
   return true;
 }
@@ -944,13 +912,9 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     handed.push_back(number);
   }
 
-  g_startFailure[0] = L'\0';
   const auto directory = ProgramDirectory();
   if (!directory)
-  {
-    NoteFailure(L"ProgramDirectory", GetLastError());
     return std::unexpected(PortFault::Failed);
-  }
   const std::wstring program(_start.program.begin(), _start.program.end());
   std::wstring path = *directory + program + std::wstring(PROGRAM_SUFFIX);
   const DWORD attributes = GetFileAttributesW(path.c_str());
@@ -962,30 +926,21 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   UniqueSid container;
   const ProfileFunctions profiles;
   if (!profiles.Found())
-  {
-    NoteFailure(L"ProfileFunctions", GetLastError());
     return std::unexpected(PortFault::Failed);
-  }
   // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
   // and found by its name after that.
   HRESULT made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
   if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
     made = profiles.derive(containerName.c_str(), container.Out());
   if (FAILED(made))
-  {
-    NoteFailure(L"AppContainerProfile", static_cast<DWORD>(made));
     return std::unexpected(PortFault::Failed);
-  }
-  if (((g_startVariant & 32u) == 0 && !CloseProfileFolder(profiles, container.Get())) || !GrantProgram(path, container.Get()))
+  if (!CloseProfileFolder(profiles, container.Get()) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.
   const auto startupPipes = CreatePipePair();
   if (!startupPipes)
-  {
-    NoteFailure(L"CreatePipePair", GetLastError());
     return std::unexpected(startupPipes.error());
-  }
   ChannelEnd* const startup = AddEnd(startupPipes->first, EndRole::StartupToChild);
 
   // The job: the process ends when the launcher's handle to it closes, and it may have no other process in it.
@@ -997,7 +952,6 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (job == nullptr || SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) == FALSE)
   {
     const DWORD error = GetLastError();
-    NoteFailure(L"Job", error);
     if (job != nullptr)
       CloseHandle(job);
     CloseHandle(startupPipes->second);
@@ -1011,10 +965,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   {
     HANDLE copy = nullptr;
     if (DuplicateHandle(GetCurrentProcess(), _handle, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) == FALSE)
-    {
-      NoteFailure(L"DuplicateHandle", GetLastError());
       return nullptr;
-    }
     inherited.push_back(copy);
     return copy;
   };
@@ -1061,80 +1012,22 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   std::array<wchar_t, MAX_PATH> systemDirectory{};
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
 
-  // TEMPORARY variants, for one CI run.
-  if ((g_startVariant & 64u) != 0)
-  {
-    EXPLICIT_ACCESS_W listing{};
-    listing.grfAccessPermissions = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
-    listing.grfAccessMode = GRANT_ACCESS;
-    listing.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    listing.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    listing.Trustee.ptstrName = static_cast<LPWSTR>(container.Get());
-    PACL current = nullptr;
-    PSECURITY_DESCRIPTOR held = nullptr;
-    std::wstring folderPath = *directory;
-    if (GetNamedSecurityInfoW(folderPath.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &current, nullptr, &held) ==
-        ERROR_SUCCESS)
-    {
-      PACL updated = nullptr;
-      if (SetEntriesInAclW(1, &listing, current, &updated) == ERROR_SUCCESS)
-      {
-        SetNamedSecurityInfoW(folderPath.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr);
-        LocalFree(updated);
-      }
-      LocalFree(held);
-    }
-  }
-  std::vector<SID_AND_ATTRIBUTES> granted;
-  std::vector<PSID> derivedSids;
-  for (const auto& [bit, capability] : {std::pair{2u, L"registryRead"}, std::pair{4u, L"lpacCom"}})
-  {
-    if ((g_startVariant & bit) == 0)
-      continue;
-    PSID* groups = nullptr;
-    DWORD groupCount = 0;
-    PSID* capabilitySids = nullptr;
-    DWORD capabilityCount = 0;
-    if (DeriveCapabilitySidsFromName(capability, &groups, &groupCount, &capabilitySids, &capabilityCount) != FALSE)
-    {
-      for (DWORD index = 0; index < groupCount; ++index)
-        LocalFree(groups[index]);
-      LocalFree(static_cast<void*>(groups));
-      for (DWORD index = 0; index < capabilityCount; ++index)
-      {
-        granted.push_back(SID_AND_ATTRIBUTES{capabilitySids[index], SE_GROUP_ENABLED});
-        derivedSids.push_back(capabilitySids[index]);
-      }
-      LocalFree(static_cast<void*>(capabilitySids));
-    }
-  }
-
   // Confinement: a less privileged AppContainer, its job, no child process of its own, and only the handles listed.
-  SECURITY_CAPABILITIES capabilities{container.Get(), granted.empty() ? nullptr : granted.data(), static_cast<DWORD>(granted.size()), 0};
+  SECURITY_CAPABILITIES capabilities{container.Get(), nullptr, 0, 0};
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
   HANDLE jobs = job;
   AttributeList processAttributes(5);
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
-  const auto step = [](const wchar_t* _name, bool _done) noexcept
-  {
-    if (!_done)
-      NoteFailure(_name, GetLastError());
-    return _done;
-  };
   const bool prepared =
-    step(L"Inherit", inheritedAll) && step(L"SystemDirectory", systemLength > 0 && systemLength < systemDirectory.size()) &&
-    step(L"Capabilities", processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities))) &&
-    step(L"Lpac", (g_startVariant & 1u) != 0 || processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
-                                                                      &lessPrivileged, sizeof(lessPrivileged))) &&
-    step(L"ChildPolicy", (g_startVariant & 8u) != 0 ||
-                           processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy))) &&
-    step(L"HandleList", processAttributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, static_cast<void*>(inherited.data()),
-                                              inherited.size() * sizeof(HANDLE))) &&
-    step(L"JobList",
-         (g_startVariant & 8u) != 0 || processAttributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, static_cast<void*>(&jobs), sizeof(jobs))) &&
-    step(L"ProcessSecurity", processSecurity.Build(GENERIC_ALL)) && step(L"ThreadSecurity", threadSecurity.Build(GENERIC_ALL));
+    inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, static_cast<void*>(inherited.data()), inherited.size() * sizeof(HANDLE)) &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, static_cast<void*>(&jobs), sizeof(jobs)) && processSecurity.Build(GENERIC_ALL) &&
+    threadSecurity.Build(GENERIC_ALL);
 
   STARTUPINFOEXW startupInfo{};
   startupInfo.StartupInfo.cb = sizeof(startupInfo);
@@ -1144,17 +1037,13 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   startupInfo.lpAttributeList = processAttributes.Get();
   std::wstring commandLine = L"\"" + path + L"\"";
   PROCESS_INFORMATION created{};
+  // Detached, so that it has no console of its own: a console's host is a process Windows starts in the program's job,
+  // which allows it neither a second process nor a child (ADR-025).
   const BOOL started =
-    prepared && CreateProcessW(path.c_str(), commandLine.data(), (g_startVariant & 16u) != 0 ? nullptr : processSecurity.Attributes(),
-                               (g_startVariant & 16u) != 0 ? nullptr : threadSecurity.Attributes(), TRUE,
-                               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
-                                 ((g_startVariant & 128u) != 0 ? CREATE_NO_WINDOW : DETACHED_PROCESS),
+    prepared && CreateProcessW(path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE,
+                               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
                                environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created) != FALSE;
   const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
-  for (const PSID sid : derivedSids)
-    LocalFree(sid);
-  if (prepared && !started)
-    NoteFailure(L"CreateProcess", startError);
   for (const HANDLE copy : inherited)
     CloseHandle(copy);
   CloseHandle(startupPipes->second);
@@ -1193,7 +1082,6 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   }
 
   const DWORD error = GetLastError();
-  NoteFailure(L"AfterStart", error);
   if (process->wait != nullptr)
     UnregisterWaitEx(process->wait, INVALID_HANDLE_VALUE);
   TerminateJobObject(job, STOP_EXIT_STATUS);
@@ -1203,22 +1091,6 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   CloseEnd(static_cast<std::uint32_t>(startup->id));
   return std::unexpected(FaultOf(error));
 }
-
-} // namespace Neuron::Platform
-
-// TEMPORARY, for one CI run: removed before the row lands.
-extern "C" const wchar_t* NeuronStartFailure() noexcept
-{
-  return Neuron::Platform::g_startFailure.data();
-}
-
-extern "C" void NeuronSetStartVariant(unsigned _variant) noexcept
-{
-  Neuron::Platform::g_startVariant = _variant;
-}
-
-namespace Neuron::Platform
-{
 
 void WindowsPort::StopProcess(ProcessId _process) noexcept
 {
