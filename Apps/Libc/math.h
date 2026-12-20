@@ -188,3 +188,13 @@ float hypotf(float _left, float _right);
 /// integer, and ERANGE for an overflow, for a zero or subnormal result that is not exact, and for a pole: a zero to a negative
 /// power.
 float powf(float _base, float _exponent);
+
+/// The trigonometric functions of float, each correctly rounded (MathTrigonometric.c). The arguments of the arc functions
+/// are in -1 to 1, and atan2f gives the angle of the point (_x, _y) from -pi to pi.
+float sinf(float _x);
+float cosf(float _x);
+float tanf(float _x);
+float asinf(float _x);
+float acosf(float _x);
+float atanf(float _x);
+float atan2f(float _y, float _x);

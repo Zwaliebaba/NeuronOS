@@ -474,14 +474,14 @@ int main(int _count, char** _arguments)
 
   TEST_METHOD(ABuiltInSqrtOfAnotherTypeIsRefused)
   {
-    // The library without Math.c, whose math.h declares sqrt as C does, so that only the built-in's check can refuse it.
+    // The library without the files of the mathematics (Math*.c), which call sqrt, so that only the built-in's check can refuse it.
     constexpr std::string_view TEXT = "[[nc::builtin]] float sqrt(float);\nint main(void)\n{\n  return (int)sqrt(4.0f);\n}\n";
     const LibrarySources& library = Library();
     std::vector<NccCore::SourceFile> sources;
     sources.push_back(NccCore::SourceFile{"Program.c", std::span(reinterpret_cast<const std::uint8_t*>(TEXT.data()), TEXT.size()), true});
     for (std::size_t index = 0; index < library.names.size(); ++index)
     {
-      const bool isCompiled = library.isCompiled[index] && library.names[index] != "Apps/Libc/Math.c";
+      const bool isCompiled = library.isCompiled[index] && !library.names[index].starts_with("Apps/Libc/Math");
       sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], isCompiled});
     }
     NccCore::CompileOptions options;

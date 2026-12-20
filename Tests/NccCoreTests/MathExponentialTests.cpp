@@ -1,4 +1,4 @@
-// Tests/NccCoreTests/MathTests.cpp
+// Tests/NccCoreTests/MathExponentialTests.cpp
 //
 // The float mathematics of the library (Apps/Libc/MathExponential.c) as known answers, compiled with the library and run on the
 // interpreter. Each function has a table of inputs, the float that MPFR rounds the exact value to, and the errno the C
@@ -971,7 +971,7 @@ constexpr std::string_view POWF_CASES = R"C(  {0x00000000u, 0x00000000u, 0x3f800
 )C";
 } // namespace
 
-TEST_CLASS(MathTests)
+TEST_CLASS(MathExponentialTests)
 {
 public:
   TEST_METHOD(ExpfIsCorrectlyRounded)
