@@ -10,7 +10,7 @@
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
 // It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
-// before its port closes. It is a test program, so it calls the platform directly for what it tries (AGENTS.md R13).
+// before its port closes. It is a test program, so it calls the platform directly for what it tries (AGENTS.md §2, R12).
 #include "pch.h"
 
 #include "Platform/OpenPort.h"

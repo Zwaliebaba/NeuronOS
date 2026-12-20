@@ -120,6 +120,8 @@ public:
 
   /// Hands an end this process holds to a running process it started with receivesChannels, where it arrives as
   /// ChannelHandedIn with the same label, and closes it here. This is how the runtime gets each instance's channel.
+  /// Only an end that has not been sent on, nor waited on since it was made, can be handed: Invalid otherwise, and
+  /// Invalid for a process that was not started with receivesChannels.
   [[nodiscard]] virtual std::expected<void, PortFault> HandChannel(ChannelId _channel, ProcessId _process,
                                                                    std::uint64_t _label) noexcept = 0;
 
@@ -130,7 +132,8 @@ public:
   [[nodiscard]] virtual std::expected<void, PortFault> OpenInstallation(std::span<const std::uint8_t> _installation) noexcept = 0;
 
   /// Starts a process confined to what the start states, handing it its channels. ProcessEnded says when it ends,
-  /// however it ends. A process this one started also ends when this one does.
+  /// however it ends. A process this one started also ends when this one does. Each channel handed is an end that
+  /// has not been sent on, nor waited on since it was made, as for HandChannel; an unknown program is Invalid.
   [[nodiscard]] virtual std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept = 0;
 
   /// Ends a process this one started, at once and without asking it. ProcessEnded follows.
