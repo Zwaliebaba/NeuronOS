@@ -315,6 +315,15 @@ std::expected<OperationShape, CompileError> DescribeOperation(const Program& _pr
     return Fail(CompileFault::BadInterface, place);
   }
 
+  // What crosses is a value, and a variably modified type is not one: how big it is, is the program's to know (ADR-023).
+  for (const TypeId parameter : parameters)
+  {
+    if (types.IsVariablyModified(parameter))
+    {
+      return Fail(CompileFault::TypeCannotCross, place);
+    }
+  }
+
   std::vector<ParameterMarker> markers = decl.parameterMarkers;
   markers.resize(parameterCount);
 

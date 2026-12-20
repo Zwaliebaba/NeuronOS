@@ -65,7 +65,7 @@ enum class CompileFault : std::uint32_t
   Redeclared,               // declared again with another type, or another linkage, in the same scope
   Redefined,                // defined twice: an object, a function, a struct, a label
   IncompleteType,           // an object, a member or a value of a type whose size is not known
-  BadArraySize,             // an array's size that is not a positive integer constant
+  BadArraySize,             // an array's size that is not a positive integer constant, or not constant where C requires one
   BadBitField,              // a bit-field
   BadInitializer,           // an initializer that does not fit what it initializes
   BadAttribute,             // an attribute ncc does not know, or one written wrongly, or where it can't stand
@@ -81,7 +81,8 @@ enum class CompileFault : std::uint32_t
   BadCall,               // not a function, or not as many arguments as it has parameters
   BadMember,             // no member of that name, or `.` on what is not a struct or a union
   BadJump,               // `break` or `continue` outside what they belong to, a `case` outside a `switch`, a `goto`
-                         // to a label the function does not have
+                         // to a label the function does not have, or one that jumps into the scope of an identifier of
+                         // variably modified type, as does a `case` or `default` label inside that scope
   DuplicateCase,         // two `case`s of one value, or two `default`s, in one `switch`
   ResultDiscarded,       // the result of a call of a `[[nodiscard]]` type or function is dropped
   ReturnMismatch,        // a `return` with a value in a function that returns none, or the other way

@@ -86,7 +86,7 @@ std::string_view Describe(CompileFault _fault) noexcept
   case CompileFault::IncompleteType:
     return "a type whose size is not known, where its size is needed";
   case CompileFault::BadArraySize:
-    return "an array's size that is not a positive integer constant";
+    return "an array's size that is not a positive integer constant, or not constant where C requires one";
   case CompileFault::BadBitField:
     return "a bit-field that is not written as C allows";
   case CompileFault::BadInitializer:
@@ -112,7 +112,7 @@ std::string_view Describe(CompileFault _fault) noexcept
   case CompileFault::BadMember:
     return "no member of that name, or not a struct or a union";
   case CompileFault::BadJump:
-    return "a break, continue, case, default or goto with nothing to go to";
+    return "a break, continue, case, default or goto with nothing to go to, or one that jumps into the scope of a variably modified type";
   case CompileFault::DuplicateCase:
     return "two cases of one value, or two defaults, in one switch";
   case CompileFault::ResultDiscarded:

@@ -20,6 +20,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Neuron::NccCore
@@ -99,6 +100,9 @@ struct ParameterInfo
   TypeId type = NO_TYPE; // as declared and adjusted, with its qualifiers
   Attributes attributes;
   bool isRegister = false;
+  DeclId decl = NO_NODE;        // the parameter, declared where its list is read so that a later size can name it
+  std::vector<ExprId> sizes;    // what a function's entry evaluates for it: each count of a variable length array type it holds
+  bool hasUnsizedArray = false; // `[*]` is somewhere in it
 };
 
 enum class OpKind : std::uint8_t
@@ -115,7 +119,8 @@ struct DeclaratorOp
   Place place;
   std::uint8_t qualifiers = 0;               // a pointer's own qualifiers; for an array of a parameter, the pointer's
   bool isStatic = false;                     // an array's `static` in a parameter
-  std::uint64_t count = ARRAY_COUNT_UNKNOWN; // an array's number of elements
+  std::uint64_t count = ARRAY_COUNT_UNKNOWN; // an array's number of elements, or ARRAY_COUNT_VARIABLE
+  ExprId sizeExpr = NO_NODE;                 // an array of ARRAY_COUNT_VARIABLE: its size, an integer; NO_NODE for `[*]`
   std::vector<ParameterInfo> parameters;     // a function's
   bool isVariadic = false;
   Place variadicPlace;
@@ -225,10 +230,14 @@ struct LabelInfo
   std::uint32_t number = 0;
   bool isDefined = false;
   Place firstUse;
+  std::vector<std::uint32_t> variablyModified; // where it is defined: the variably modified identifiers in scope there
+  std::vector<std::pair<Place, std::vector<std::uint32_t>>>
+    jumps; // each `goto` to it before it is defined: where it stands, and the same there
 };
 
 struct SwitchContext
 {
+  std::uint32_t variablyModifiedCount = 0; // how many variably modified identifiers had been declared when it began
   StmtId id = NO_NODE;
   TypeId type = NO_TYPE;
   std::vector<std::uint64_t> values;
@@ -250,6 +259,7 @@ struct Scope
 {
   std::map<std::string_view, DeclId> names;
   std::map<std::string_view, TypeId> tags;
+  std::size_t variablyModifiedMark = 0; // how many variably modified identifiers were in scope when it began
 };
 
 /// What the initializer being read is building.
@@ -408,6 +418,17 @@ private:
   [[nodiscard]] Result<TypeId> ApplyDeclarator(TypeId _base, const Declarator& _declarator, bool _isParameter);
   [[nodiscard]] Result<TypeId> ParseTypeName();
   [[nodiscard]] Result<TypeId> ParseTypeof();
+  [[nodiscard]] Result<TypeId> MakeVariableArray(TypeId _element, const DeclaratorOp& _op);
+  /// The evaluations of variable length array counts that the types read since `_base` call for, taken off the list
+  /// of those waiting; and an expression that does them first.
+  [[nodiscard]] std::vector<ExprId> TakeSizes(std::size_t _base);
+  [[nodiscard]] ExprId WithSizes(std::size_t _base, ExprId _expr);
+  void ListSizes(std::vector<StmtId>* _statements, const std::vector<ExprId>& _sizes);
+  /// An identifier of variably modified type has come into scope; and a refusal of a type where C allows none.
+  void NoteVariablyModified(TypeId _type);
+  [[nodiscard]] Result<void> CheckVariablyModifiedDeclaration(const Specifiers& _specifiers, TypeId _type, bool _isFunction,
+                                                              const Place& _place) const noexcept;
+  [[nodiscard]] bool IsVariablyModifiedJump(const std::vector<std::uint32_t>& _from, const std::vector<std::uint32_t>& _to) const noexcept;
   [[nodiscard]] Result<TypeId> BaseType(const Specifiers& _specifiers);
   [[nodiscard]] Result<DeclId> DeclareTypedef(const Declarator& _declarator, TypeId _type);
   [[nodiscard]] Result<DeclId> DeclareFunction(const Specifiers& _specifiers, const Declarator& _declarator, TypeId _type);
@@ -541,6 +562,14 @@ private:
   std::uint32_t m_unit = 0;
   std::size_t m_position = 0;
   std::uint32_t m_depth = 0;
+
+  // Variable length arrays (ADR-023). Each count is saved in a hidden local when the declaration, or the type name, that
+  // holds it is reached, and what does that waits here until the statement or the expression that holds it is built.
+  std::vector<ExprId> m_pendingSizes;
+  std::uint32_t m_prototypeDepth = 0;            // above 0 while a function declarator's parameters are read
+  bool m_sawUnsizedArray = false;                // a `[*]` was read in the parameter being read
+  std::vector<std::uint32_t> m_variablyModified; // the identifiers of variably modified type in scope, by when they were declared
+  std::uint32_t m_variablyModifiedCount = 0;
 
   std::vector<Scope> m_scopes;
   std::string_view m_inferredName; // the name whose type its initializer, being read, infers: it may not appear there
