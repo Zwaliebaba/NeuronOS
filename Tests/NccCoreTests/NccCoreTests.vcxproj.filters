@@ -2,6 +2,7 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />
     <ClCompile Include="ParserTests.cpp" />
     <ClCompile Include="PreprocessorTests.cpp" />

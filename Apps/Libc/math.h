@@ -166,3 +166,8 @@ float asinf(float _x);
 float acosf(float _x);
 float atanf(float _x);
 float atan2f(float _y, float _x);
+
+/// The logarithm of the absolute value of the gamma function and the gamma function itself, for float, each correctly
+/// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
+float lgammaf(float _x);
+float tgammaf(float _x);
