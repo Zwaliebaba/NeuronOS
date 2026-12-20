@@ -135,7 +135,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     {
       continue;
     }
-    std::expected<TokenList, CompileError> tokens = Preprocess(_sources, index, _options.includeDirectories);
+    std::expected<TokenList, CompileError> tokens = Preprocess(_sources, index, _options.includeDirectories, _options.embedDirectories);
     if (!tokens)
     {
       return std::unexpected(tokens.error());

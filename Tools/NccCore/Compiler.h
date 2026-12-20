@@ -43,6 +43,7 @@ inline constexpr std::uint64_t MEMORY_GRANULE_BYTES = 4096;
 struct CompileOptions
 {
   std::span<const std::string_view> includeDirectories; // where `#include` looks, after the includer's directory
+  std::span<const std::string_view> embedDirectories;   // where `#embed` looks, after the directory of the file that has it
   std::uint64_t stackBytes = 0;
   std::uint64_t heapBytes = 0; // zero: HEAP_BYTES_DEFAULT if the allocator is reached, and none if it is not
   std::uint64_t frameSlotCount = 0;

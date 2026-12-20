@@ -7,7 +7,7 @@
 // What is fixed here and not left to the machine ncc runs on: `__DATE__` and `__TIME__` are the same text in every
 // build, `__FILE__` is the name a file has in the set and never a path, and nothing reads a clock or an environment.
 // `#pragma once` is honored and every other `#pragma` is a fault, so that a misspelled one is not dropped unseen.
-// `#warning` is read and has no effect, since ncc has no warnings. `#embed` is not built in stage 1.
+// `#warning` is read and has no effect, since ncc has no warnings. `#embed` and `__has_embed` are built (ADR-023).
 #pragma once
 
 #include "Tools/NccCore/CompileFault.h"
@@ -35,6 +35,10 @@ inline constexpr std::size_t TRANSLATION_UNIT_TOKENS_MAX = std::size_t{4} * 1024
 /// The most tokens one macro call may expand to, after every rescan.
 inline constexpr std::size_t MACRO_EXPANSION_TOKENS_MAX = std::size_t{1} * 1024 * 1024;
 
+/// The most bytes one `#embed` may bring in, after its `limit`. Each byte becomes a number and a comma, so this is as many bytes as
+/// half of what one macro call may expand to: what `#embed` makes is held to the same ceiling (AGENTS.md R16).
+inline constexpr std::size_t EMBED_BYTES_MAX = MACRO_EXPANSION_TOKENS_MAX / 2;
+
 /// How deeply the expression of an `#if` may nest: above the 63 levels of parentheses C23 asks an implementation to take, and, like
 /// NESTING_DEPTH_MAX, low enough that the recursion fits a thread's stack in a Debug build (ADR-012).
 inline constexpr std::uint32_t CONDITION_DEPTH_MAX = 96;
@@ -61,8 +65,13 @@ struct TokenList
 /// empty string is the top of the set. A name is joined to a directory with `/`, and `.` and `..` segments are
 /// resolved as a path's are; a `..` above the top of the set finds nothing.
 ///
+/// An `#embed "name"` is looked for in the directory of the file that has it and then in each of `_embedDirectories`; an
+/// `#embed <name>` in each of `_embedDirectories` only. Any file of the set may be embedded, a resource or not, and a
+/// resource is a file that `#include` never finds. The same rules for names as above apply, and a name that is absolute finds nothing.
+///
 /// The predefined macros are those of C23 that ncc has, as Compiler.md gives them, and `__NCC__`, which is 1.
 [[nodiscard]] std::expected<TokenList, CompileError> Preprocess(std::span<const SourceFile> _sources, std::uint32_t _fileIndex,
-                                                                std::span<const std::string_view> _includeDirectories) noexcept;
+                                                                std::span<const std::string_view> _includeDirectories,
+                                                                std::span<const std::string_view> _embedDirectories = {}) noexcept;
 
 } // namespace Neuron::NccCore
