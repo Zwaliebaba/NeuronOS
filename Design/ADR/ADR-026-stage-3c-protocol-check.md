@@ -1,7 +1,7 @@
 # ADR-026 — Stage 3c: the compiler checks a call against its protocol
 
-**Status:** proposed, for the owner to accept. The owner chose the scope, the report and the handles followed
-(2026-12-20).
+**Status:** accepted by the owner, 2026-12-20, as written. The owner chose the scope, the report and the handles
+followed.
 
 ## Context
 
