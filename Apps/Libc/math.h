@@ -157,6 +157,37 @@ double fdim(double _left, double _right);
 float fdimf(float _left, float _right);
 long double fdiml(long double _left, long double _right);
 
+/// The exponentials, in float, correctly rounded. errno is ERANGE for an overflow and for a zero or subnormal result that is
+/// not exact.
+float expf(float _value);
+float exp2f(float _value);
+float expm1f(float _value);
+
+/// The logarithms. errno is EDOM for an argument below zero (below -1 for log1p), and ERANGE where the result is an
+/// infinity from a finite argument: log(0) and log1p(-1).
+float logf(float _value);
+float log2f(float _value);
+float log10f(float _value);
+float log1pf(float _value);
+
+/// The hyperbolic functions and their inverses. errno is EDOM for acosh below 1 and for atanh beyond 1 and -1, and ERANGE
+/// for an overflow, for atanh at 1 and -1, and for a zero or subnormal result that is not exact.
+float sinhf(float _value);
+float coshf(float _value);
+float tanhf(float _value);
+float asinhf(float _value);
+float acoshf(float _value);
+float atanhf(float _value);
+
+/// The cube root, and the hypotenuse, which is infinity when either argument is, even if the other is not a number.
+float cbrtf(float _value);
+float hypotf(float _left, float _right);
+
+/// The power, with the special cases of C23 F.10.4.5. errno is EDOM for a negative base and an exponent that is not an
+/// integer, and ERANGE for an overflow, for a zero or subnormal result that is not exact, and for a pole: a zero to a negative
+/// power.
+float powf(float _base, float _exponent);
+
 /// The trigonometric functions of float, each correctly rounded (MathTrigonometric.c). The arguments of the arc functions
 /// are in -1 to 1, and atan2f gives the angle of the point (_x, _y) from -pi to pi.
 float sinf(float _x);
