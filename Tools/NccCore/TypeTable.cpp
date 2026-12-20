@@ -145,7 +145,7 @@ TypeId TypeTable::Qualified(TypeId _type, std::uint8_t _qualifiers) noexcept
   const std::uint8_t added = _qualifiers & QUALIFIER_MASK;
   if (source.kind == TypeKind::Array)
   {
-    return ArrayOf(Qualified(source.target, added), source.count);
+    return ArrayWithElement(_type, Qualified(source.target, added));
   }
   const std::uint8_t combined = source.qualifiers | added;
   if (combined == source.qualifiers)
@@ -202,6 +202,25 @@ TypeId TypeTable::ArrayOf(TypeId _element, std::uint64_t _count) noexcept
   m_types.push_back(type);
   m_derived.emplace(key, id);
   return id;
+}
+
+TypeId TypeTable::VariableArrayOf(TypeId _element, std::uint32_t _countDecl) noexcept
+{
+  Type type;
+  type.kind = TypeKind::Array;
+  type.target = _element;
+  type.count = ARRAY_COUNT_VARIABLE;
+  type.index = _countDecl;
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_types.push_back(type);
+  return id;
+}
+
+TypeId TypeTable::ArrayWithElement(TypeId _array, TypeId _element) noexcept
+{
+  const Type source = m_types[_array];
+  return source.count == ARRAY_COUNT_VARIABLE ? VariableArrayOf(_element, source.index) : ArrayOf(_element, source.count);
 }
 
 TypeId TypeTable::BitIntOf(std::uint32_t _width, bool _isUnsigned) noexcept
@@ -416,6 +435,27 @@ bool TypeTable::IsComplete(TypeId _type) const noexcept
   }
 }
 
+bool TypeTable::IsVariableLength(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  return type.kind == TypeKind::Array && (type.count == ARRAY_COUNT_VARIABLE || IsVariableLength(type.target));
+}
+
+bool TypeTable::IsVariablyModified(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  switch (type.kind)
+  {
+  case TypeKind::Array:
+    return type.count == ARRAY_COUNT_VARIABLE || IsVariablyModified(type.target);
+  case TypeKind::Pointer:
+  case TypeKind::Function: // by what it returns: its parameters are not part of what it is derived from
+    return IsVariablyModified(type.target);
+  default:
+    return false;
+  }
+}
+
 std::uint64_t TypeTable::SizeOf(TypeId _type) const noexcept
 {
   const Type& type = m_types[_type];
@@ -451,7 +491,7 @@ std::uint64_t TypeTable::SizeOf(TypeId _type) const noexcept
     return info.underlying == NO_TYPE ? 0 : SizeOf(info.underlying);
   }
   case TypeKind::Array:
-    if (type.count == ARRAY_COUNT_UNKNOWN)
+    if (type.count == ARRAY_COUNT_UNKNOWN || type.count == ARRAY_COUNT_VARIABLE)
     {
       return 0;
     }
@@ -679,8 +719,11 @@ bool TypeTable::AreCompatible(TypeId _left, TypeId _right) const noexcept
   case TypeKind::Pointer:
     return AreCompatible(left.target, right.target);
   case TypeKind::Array:
+    // A variable length array is compatible with any array of a compatible element: whether the counts agree is the
+    // program's to get right, as C leaves it (C23 6.7.7.3).
     return AreCompatible(left.target, right.target) &&
-           (left.count == right.count || left.count == ARRAY_COUNT_UNKNOWN || right.count == ARRAY_COUNT_UNKNOWN);
+           (left.count == right.count || left.count == ARRAY_COUNT_UNKNOWN || right.count == ARRAY_COUNT_UNKNOWN ||
+            left.count == ARRAY_COUNT_VARIABLE || right.count == ARRAY_COUNT_VARIABLE);
   case TypeKind::Function:
   {
     if (!AreCompatible(left.target, right.target))

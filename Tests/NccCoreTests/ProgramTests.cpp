@@ -595,6 +595,56 @@ int main(void)
     Assert::IsTrue(CompileWithLibrary({{"Program.c", good}}).has_value());
   }
 
+  TEST_METHOD(AVariablyModifiedParameterNeverCrossesAnInterface)
+  {
+    constexpr std::string_view HEAD = "#include \"Nc/Nc.h\"\nstruct NC_INTERFACE(NC_FUSED) Probe;\ntypedef struct Probe Probe;\n";
+    constexpr std::string_view TAIL =
+      "int main(void)\n{\n  Probe* probe = NC_IMPORT(Probe);\n  (void)ProbeSend(probe, 1, 0);\n  return 0;\n}\n";
+    const std::string bad =
+      std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _n, int (*_rows)[_n]) NC_WRITE;\n" + std::string(TAIL);
+    const auto compiled = CompileWithLibrary({{"Program.c", bad}});
+    Assert::IsFalse(compiled.has_value());
+    Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::TypeCannotCross);
+    const std::string good = std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _n, int* _rows) NC_WRITE;\n" + std::string(TAIL);
+    Assert::IsTrue(CompileWithLibrary({{"Program.c", good}}).has_value());
+  }
+
+  TEST_METHOD(APointerDifferenceOfRowsCountsRowsOfTheRunTimeSize)
+  {
+    // Written by hand: the reference compiler warns about a difference of pointers to a variable-length type.
+    AssertReturned(RunProgram(R"C(int main(void)
+{
+  int n = 5;
+  int data[40];
+  int (*first)[n] = (int (*)[n])data;
+  int (*third)[n] = first + 3;
+  return (int)(third - first) * 10 + (int)((char*)third - (char*)first) / 4;
+}
+)C"),
+                   "", 45);
+  }
+
+  TEST_METHOD(AFunctionWithAVariablyModifiedParameterAgreesAcrossFiles)
+  {
+    AssertReturned(RunProgramFiles({{"Main.c", R"C(int Sum(int n, int rows[n][n]);
+int main(void)
+{
+  int grid[2][2] = {{1, 2}, {3, 4}};
+  return Sum(2, grid);
+}
+)C"},
+                                    {"Other.c", R"C(int Sum(int n, int rows[n][n])
+{
+  int total = 0;
+  for (int i = 0; i < n; ++i)
+    for (int j = 0; j < n; ++j)
+      total += rows[i][j];
+  return total;
+}
+)C"}}),
+                   "", 10);
+  }
+
   TEST_METHOD(ANameDefinedNowhereButNeverReachedIsNot)
   {
     AssertReturned(RunProgram(R"C(int Missing(void);

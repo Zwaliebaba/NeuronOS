@@ -73,7 +73,8 @@ enum class ExprKind : std::uint8_t
   LogicalNot,        // `!first`: int, 1 if `first` is 0, else 0. `first` is a scalar
   Binary,            // `first op second`: see Operator
   PointerAdd,        // `first + second`: `first` a pointer to a complete object type, `second` an integer converted to
-                     // long; the pointer moves by `second` elements. `p - i` is a PointerAdd of a Negate
+                     // long; the pointer moves by `second` elements. `p - i` is a PointerAdd of a Negate. An element that
+                     // is a variable length array is as many bytes as the program works out when it runs
   PointerDifference, // `first - second`, two pointers to one complete type: how many elements apart, as long
   LogicalAnd,        // `first && second`: int, and `second` is evaluated only if `first` is not 0. Both are scalars
   LogicalOr,         // `first || second`: the same, `second` evaluated only if `first` is 0
@@ -89,6 +90,8 @@ enum class ExprKind : std::uint8_t
   Call,              // calls `first`, a value of type pointer to function, with the arguments, each converted to its
                      // parameter's type. The arguments are `arguments[argumentFirst ...]`
   ImportHandle,      // `NC_IMPORT(Type)`: the handle number of the import of the interface `type` points to
+  VariableSize,      // `sizeof` of a variable length array type, `operationType`: its size in bytes, worked out as the program runs
+                     // from the counts its hidden locals hold (ADR-023). Of type unsigned long
   VaArg              // `va_arg(first, type)`: `first` a modifiable lvalue of pointer type into a block of further
                      // arguments, 8 bytes each. The value is read from where it points, and it moves on by 8. A
                      // struct or a union is there as the address of a copy, and that address is the value

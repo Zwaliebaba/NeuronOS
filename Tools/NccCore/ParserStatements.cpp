@@ -177,6 +177,16 @@ Result<StmtId> ParserState::ParseLabeled()
     return Fault(CompileFault::Redefined, name.place);
   }
   info.isDefined = true;
+  // A `goto` that came before may not jump into the scope of an identifier of variably modified type (C23 6.8.6.1).
+  info.variablyModified = m_variablyModified;
+  for (const auto& [jumpPlace, scope] : info.jumps)
+  {
+    if (IsVariablyModifiedJump(scope, m_variablyModified))
+    {
+      return Fault(CompileFault::BadJump, jumpPlace);
+    }
+  }
+  info.jumps.clear();
   const StmtId id = NewStmt(StmtKind::Label, name.place);
   S(id).label = number;
   const Result<StmtId> body = ParseLabelBody();
@@ -447,6 +457,7 @@ Result<StmtId> ParserState::ParseSwitch()
   const StmtId id = NewStmt(StmtKind::Switch, place);
   S(id).expr = expression;
   SwitchContext context;
+  context.variablyModifiedCount = m_variablyModifiedCount;
   context.id = id;
   context.type = promoted;
   m_function.switches.push_back(std::move(context));
@@ -479,6 +490,10 @@ Result<StmtId> ParserState::ParseCase()
     return Failure(constant.error());
   }
   SwitchContext& context = m_function.switches.back();
+  if (!m_variablyModified.empty() && m_variablyModified.back() > context.variablyModifiedCount)
+  {
+    return Fault(CompileFault::BadJump, place); // inside the scope of an identifier the switch is not (C23 6.8.5.3)
+  }
   const std::uint64_t value = NormalizeInteger(T(), constant->value, context.type);
   if (std::ranges::find(context.values, value) != context.values.end())
   {
@@ -509,6 +524,10 @@ Result<StmtId> ParserState::ParseDefault()
     return Fault(CompileFault::BadJump, place);
   }
   SwitchContext& context = m_function.switches.back();
+  if (!m_variablyModified.empty() && m_variablyModified.back() > context.variablyModifiedCount)
+  {
+    return Fault(CompileFault::BadJump, place);
+  }
   if (context.hasDefault)
   {
     return Fault(CompileFault::DuplicateCase, place);
@@ -603,6 +622,15 @@ Result<StmtId> ParserState::ParseGoto()
   const Token name = Take();
   const StmtId id = NewStmt(StmtKind::Goto, place);
   S(id).label = LabelNumber(name.text, name.place);
+  LabelInfo& label = m_function.labels.find(name.text)->second;
+  if (!label.isDefined)
+  {
+    label.jumps.emplace_back(place, m_variablyModified);
+  }
+  else if (IsVariablyModifiedJump(m_variablyModified, label.variablyModified))
+  {
+    return Fault(CompileFault::BadJump, place);
+  }
   if (const Result<Place> semicolon = Expect(Punctuator::Semicolon); !semicolon)
   {
     return Failure(semicolon.error());
