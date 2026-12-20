@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+# MakeMathTables.py — writes the constants and tables the library's mathematics uses, computed here and not copied.
+#
+# Every number comes from arithmetic on integers, fractions and decimals of the Python standard library: pi from
+# Machin's formula, 2/pi from pi, arctangents from the series for the arctangent after halving the angle. Nothing is
+# taken from another implementation's tables (AGENTS.md R14). One function below makes each table, and `main` writes
+# them to Apps/Libc/MathTrigTables.c, which is committed. A change to a table is made here and regenerated:
+#
+#   python3 Build/MakeMathTables.py            writes Apps/Libc/MathTrigTables.c
+#   python3 Build/MakeMathTables.py --check    fails when the committed file is not what this would write
+#
+# The tables are used by Apps/Libc/MathTrigonometric.c. The tables of other parts of the mathematics belong in their own
+# functions here, and in their own output files.
+
+import argparse
+import decimal
+import fractions
+import pathlib
+import sys
+
+REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
+TRIG_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathTrigTables.c"
+
+DIGITS = 200
+decimal.getcontext().prec = DIGITS
+
+# The array sizes below are the ones of Apps/Libc/NcLibcMathTrig.h.
+TWO_OVER_PI_WORDS = 11
+ATAN_TABLE_STEPS = 8
+NC_SINE_TERMS = 7
+NC_COSINE_TERMS = 8
+NC_ARCTANGENT_TERMS = 6
+
+
+def machin_pi():
+  """pi = 16 arctan(1/5) - 4 arctan(1/239), each by its series."""
+
+  def arctan_inverse(n):
+    n = decimal.Decimal(n)
+    power = 1 / n
+    total = power
+    square = n * n
+    term_count = 1
+    sign = 1
+    while abs(power) > decimal.Decimal(10) ** -(DIGITS + 5):
+      power /= square
+      term_count += 2
+      sign = -sign
+      total += sign * power / term_count
+    return total
+
+  return 16 * arctan_inverse(5) - 4 * arctan_inverse(239)
+
+
+PI = machin_pi()
+
+
+def arctan(value):
+  """arctan of a decimal: the angle is halved six times with arctan(x) = 2 arctan(x / (1 + sqrt(1 + x^2)))."""
+  value = decimal.Decimal(value)
+  halvings = 6
+  for _ in range(halvings):
+    value = value / (1 + (1 + value * value).sqrt())
+  total = value
+  power = value
+  square = value * value
+  count = 1
+  sign = 1
+  while abs(power) > decimal.Decimal(10) ** -(DIGITS + 5):
+    power *= square
+    count += 2
+    sign = -sign
+    total += sign * power / count
+  return total * (1 << halvings)
+
+
+def round_to_double(value):
+  """The double nearest to a decimal, and the double nearest to what is left."""
+  high = float(value)
+  low = float(value - decimal.Decimal(high))
+  return high, low
+
+
+def round_bits(value, bits):
+  """A decimal rounded to `bits` significant bits, as a decimal."""
+  value = decimal.Decimal(value)
+  if value == 0:
+    return value
+  exponent = 0
+  magnitude = abs(value)
+  while magnitude >= 2:
+    magnitude /= 2
+    exponent += 1
+  while magnitude < 1:
+    magnitude *= 2
+    exponent -= 1
+  scaled = value / (decimal.Decimal(2) ** (exponent - bits + 1))
+  return scaled.to_integral_value(rounding=decimal.ROUND_HALF_EVEN) * (decimal.Decimal(2) ** (exponent - bits + 1))
+
+
+def hex_double(value):
+  return float(value).hex()
+
+
+def hex_float(value):
+  """The float nearest to a decimal, written as a hexadecimal floating constant with the suffix f."""
+  import struct
+
+  single = struct.unpack("<f", struct.pack("<f", float(value)))[0]
+  # float() rounds to a double first; the double is within 2^-53 of the value and a float is 2^-24 wide, so the second
+  # rounding differs only for a value within 2^-53 relative of a midpoint, which the check below excludes.
+  scaled = decimal.Decimal(single)
+  next_bits = struct.unpack("<I", struct.pack("<f", single))[0] + 1
+  neighbor = decimal.Decimal(struct.unpack("<f", struct.pack("<I", next_bits))[0])
+  midpoint = (scaled + neighbor) / 2
+  assert abs(value - midpoint) > decimal.Decimal(10) ** -14 * abs(value)
+  text = single.hex()
+  mantissa, exponent = text.split("p")
+  return f"{mantissa}p{exponent}f"
+
+
+def two_over_pi_words():
+  """2/pi as 32-bit words, most significant first. Word w holds the bits of weight 2^(-32w+31) down to 2^(-32w): the
+  first word is the integer part and is zero, since 2/pi is below 1, and the table reads as a fixed-point number with
+  its binary point after bit 31 of word 0. Payne and Hanek's reduction takes a window of these bits at any position."""
+  bits = 32 * TWO_OVER_PI_WORDS - 32
+  # floor(2^bits * 2 / pi), with a pi long enough that the floor is exact.
+  scale = decimal.Decimal(2) ** (bits + 1)
+  fixed = int((scale / PI).to_integral_value(rounding=decimal.ROUND_FLOOR))
+  words = [0]
+  for index in range(TWO_OVER_PI_WORDS - 1):
+    shift = 32 * (TWO_OVER_PI_WORDS - 2 - index)
+    words.append((fixed >> shift) & 0xFFFFFFFF)
+  return words
+
+
+def pi_over_2_parts():
+  """pi/2 as three doubles for the reduction by subtraction: the first two have 33 significant bits, so that a small
+  integer times one is exact, and the third is the rest as a double."""
+  half = PI / 2
+  first = round_bits(half, 33)
+  second = round_bits(half - first, 33)
+  third = float(half - first - second)
+  return float(first), float(second), third
+
+
+def atan_table():
+  """arctan(k / 8) for k = 0 to 8, each as two doubles, whose sum is within 2^-106 of it."""
+  rows = []
+  for step in range(ATAN_TABLE_STEPS + 1):
+    value = arctan(decimal.Decimal(step) / ATAN_TABLE_STEPS) if step else decimal.Decimal(0)
+    rows.append(round_to_double(value))
+  return rows
+
+
+def double_double(value):
+  return round_to_double(value)
+
+
+def taylor_sine(count):
+  """The coefficients of x^3, x^5, ... of sine: (-1)^k / (2k+1)!, as doubles."""
+  result = []
+  factorial = 1
+  for k in range(1, count + 1):
+    factorial *= (2 * k) * (2 * k + 1)
+    result.append(float(fractions.Fraction((-1) ** k, factorial)))
+  return result
+
+
+def taylor_cosine(count):
+  """The coefficients of x^2, x^4, ... of cosine: (-1)^k / (2k)!, as doubles."""
+  result = []
+  factorial = 1
+  for k in range(1, count + 1):
+    factorial *= (2 * k - 1) * (2 * k)
+    result.append(float(fractions.Fraction((-1) ** k, factorial)))
+  return result
+
+
+def taylor_arctangent(count):
+  """The coefficients of x^3, x^5, ... of the arctangent: (-1)^k / (2k+1), as doubles."""
+  return [float(fractions.Fraction((-1) ** k, 2 * k + 1)) for k in range(1, count + 1)]
+
+
+def format_array(kind, name, values, per_line, labels=None):
+  """A C array. With labels, each value has a line of its own and its label as a comment, which clang-format keeps."""
+  lines = []
+  if labels:
+    for value, label in zip(values, labels):
+      lines.append(f"  // {label}\n  {value},")
+  else:
+    for start in range(0, len(values), per_line):
+      lines.append("  " + ", ".join(values[start : start + per_line]) + ",")
+  return f"const {kind} {name}[{len(values)}] = {{\n" + "\n".join(lines) + "\n};\n"
+
+
+def write_trig_tables():
+  """The text of MathTrigTables.c."""
+  words = two_over_pi_words()
+  first, second, third = pi_over_2_parts()
+  atan_rows = atan_table()
+  pi_high, pi_low = double_double(PI)
+  half_high, half_low = double_double(PI / 2)
+
+  out = []
+  out.append("// MathTrigTables.c — the constants and tables of the trigonometric functions of math.h")
+  out.append("// (MathTrigonometric.c).")
+  out.append("//")
+  out.append("// Generated by Build/MakeMathTables.py from Machin's formula for pi, the series of the arctangent and")
+  out.append("// the Taylor series of the sine and cosine; nothing in it is copied from another library. Do not edit")
+  out.append("// it: change the script and run `python3 Build/MakeMathTables.py`. Build/MakeMathTables.py --check")
+  out.append("// fails when this file is not what the script writes.")
+  out.append('#include "NcLibcMathTrig.h"')
+  out.append("")
+  out.append("// 2/pi as 32-bit words, most significant first. Word 0 is the integer part, which is zero, so that a")
+  out.append("// window of bits can start a little before the point.")
+  out.append(format_array("uint32_t", "NcLibcTrigTwoOverPiWords", [f"0x{word:08x}u" for word in words], 6))
+  out.append("// pi/2 in three parts: the first two have 33 significant bits and the third is the rest as a double,")
+  out.append("// so that the integer k times either of the first two is exact for k up to 2^20.")
+  parts = [hex_double(first), hex_double(second), hex_double(third)]
+  out.append(format_array("double", "NcLibcTrigHalfPiParts", parts, 1, ["33 bits", "33 bits", "the rest"]))
+  out.append("// 2/pi, the double nearest to it, for choosing the multiple of pi/2 nearest an argument.")
+  out.append(f"const double NcLibcTrigTwoOverPi = {hex_double(float(2 / PI))};")
+  out.append("")
+  out.append("// pi and pi/2 as the sum of two doubles, and the floats nearest to pi, pi/2, pi/4 and 3pi/4.")
+  out.append(format_array("double", "NcLibcTrigPi", [hex_double(pi_high), hex_double(pi_low)], 1, ["high", "low"]))
+  half = [hex_double(half_high), hex_double(half_low)]
+  out.append(format_array("double", "NcLibcTrigHalfPi", half, 1, ["high", "low"]))
+  floats = [hex_float(PI), hex_float(PI / 2), hex_float(PI / 4), hex_float(3 * PI / 4)]
+  out.append(format_array("float", "NcLibcTrigPiFloats", floats, 1, ["pi", "pi/2", "pi/4", "3pi/4"]))
+  out.append("// The Taylor coefficients, each the double nearest to the exact fraction: the sine's of x^3 to x^15,")
+  out.append("// the cosine's of x^2 to x^16, and the arctangent's of x^3 to x^13.")
+  odd = lambda count: [f"x^{2 * k + 1}" for k in range(1, count + 1)]
+  even = lambda count: [f"x^{2 * k}" for k in range(1, count + 1)]
+  sine = [hex_double(v) for v in taylor_sine(NC_SINE_TERMS)]
+  cosine = [hex_double(v) for v in taylor_cosine(NC_COSINE_TERMS)]
+  arctangent = [hex_double(v) for v in taylor_arctangent(NC_ARCTANGENT_TERMS)]
+  out.append(format_array("double", "NcLibcTrigSineCoefficients", sine, 1, odd(NC_SINE_TERMS)))
+  out.append(format_array("double", "NcLibcTrigCosineCoefficients", cosine, 1, even(NC_COSINE_TERMS)))
+  out.append(format_array("double", "NcLibcTrigArctangentCoefficients", arctangent, 1, odd(NC_ARCTANGENT_TERMS)))
+  out.append("// arctan(k/8) for k = 0 to 8, each as the sum of two doubles, high part first.")
+  flat = [hex_double(part) for row in atan_rows for part in row]
+  labels = [f"k = {k}, {part}" for k in range(ATAN_TABLE_STEPS + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcTrigArctangentTable", flat, 1, labels))
+  return "\n".join(out)
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Writes the math tables of Apps/Libc.")
+  parser.add_argument("--check", action="store_true", help="fail if the committed tables differ from what is computed")
+  arguments = parser.parse_args()
+  text = write_trig_tables()
+  if arguments.check:
+    if TRIG_OUTPUT.read_text() != text:
+      sys.exit(f"MakeMathTables: {TRIG_OUTPUT.relative_to(REPOSITORY)} is out of date: run Build/MakeMathTables.py")
+    print("MakeMathTables: the tables are current")
+    return 0
+  TRIG_OUTPUT.write_text(text)
+  print(f"MakeMathTables: wrote {TRIG_OUTPUT.relative_to(REPOSITORY)}")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())
