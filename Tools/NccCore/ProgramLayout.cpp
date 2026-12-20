@@ -758,6 +758,7 @@ private:
     {
       if (m_reachedStrings[index] && !tooLarge())
       {
+        address = RoundUp(address, m_types.AlignOf(m_program.strings[index].type)); // a wide one's units are aligned
         m_layout.stringAddresses[index] = address;
         address += m_program.strings[index].bytes.size();
       }

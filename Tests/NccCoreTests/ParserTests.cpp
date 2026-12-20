@@ -14,6 +14,22 @@ namespace Neuron::NccCoreTests
 namespace
 {
 
+/// The type of the one string literal in `_literal`, and its bytes in hexadecimal.
+std::string StringOf(std::string_view _literal)
+{
+  const auto parsed = ParseText("void f_(void) { " + std::string(_literal) + "; }");
+  if (parsed->error || parsed->program.strings.size() != 1)
+  {
+    return "fault";
+  }
+  std::string text = TypeText(parsed->program.types, parsed->program.strings[0].type) + " ";
+  for (const char byte : parsed->program.strings[0].bytes)
+  {
+    text += std::format("{:02x}", static_cast<unsigned char>(byte));
+  }
+  return text;
+}
+
 /// What a function's declaration says its type is.
 std::string TypeOfDecl(std::string_view _text, std::string_view _name)
 {
@@ -218,9 +234,34 @@ public:
     ExpectFault(CompileFault::BadCharacter, 1, "int x = 'ab';");
   }
 
-  TEST_METHOD(PrefixedCharacterIsNotSupportedYet)
+  TEST_METHOD(APrefixedCharacterHasItsUnitsType)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = u8'a';");
+    ExpectText("unsigned char", TypeOfDecl("auto x = u8'a';", "x"));
+    ExpectText("unsigned short", TypeOfDecl("auto x = u'a';", "x"));
+    ExpectText("unsigned int", TypeOfDecl("auto x = U'a';", "x"));
+    ExpectText("int", TypeOfDecl("auto x = L'a';", "x"));
+    ExpectText("255", Constant("u8'\\xff'"));
+    ExpectText("8364", Constant("u'\\u20AC'"));
+    ExpectText("8364", Constant("u'\xE2\x82\xAC'"));
+    ExpectText("128512", Constant("U'\\U0001F600'"));
+    ExpectText("128512", Constant("L'\xF0\x9F\x98\x80'"));
+    ExpectText("-1", Constant("L'\\xffffffff'"));
+    ExpectText("4294967295", Constant("U'\\xffffffff'"));
+    ExpectText("65", Constant("'\\u0041'"));
+  }
+
+  TEST_METHOD(ACharacterThatIsNotOneCodeUnitIsRefused)
+  {
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = '\xC3\xA9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = '\\u00e9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = u8'\xC3\xA9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = u'\\U0001F600';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = L'ab';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = u'\\x10000';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = u8'\\x100';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\uD800';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = U'\\U00110000';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\u12';");
   }
 
   TEST_METHOD(StringIsArrayWithTerminator)
@@ -252,9 +293,41 @@ public:
     Assert::AreEqual<int>(0, bytes[3]);
   }
 
-  TEST_METHOD(PrefixedStringIsNotSupportedYet)
+  TEST_METHOD(APrefixedStringIsItsEncodingsUnits)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { L\"a\"; }");
+    ExpectText("int[3] 61000000ac20000000000000", StringOf("L\"a\\u20AC\""));
+    ExpectText("unsigned short[4] 61003dd800de0000", StringOf("u\"a\\U0001F600\""));
+    ExpectText("unsigned int[2] 00f6010000000000", StringOf("U\"\xF0\x9F\x98\x80\""));
+    ExpectText("unsigned char[3] c3a900", StringOf("u8\"\xC3\xA9\""));
+    ExpectText("char[5] 41c3a9ff00", StringOf("\"\\u0041\\u00e9\\xff\""));
+    ExpectText("unsigned short[3] ffff41000000", StringOf("u\"\\xFFFF\\101\""));
+    ExpectText("unsigned int[3] 610000006200000000000000", StringOf("\"a\" U\"b\""));
+    ExpectText("unsigned char[3] 616200", StringOf("u8\"a\" \"b\""));
+  }
+
+  TEST_METHOD(AStringThatCannotBeEncodedIsRefused)
+  {
+    ExpectFault(CompileFault::StringsDoNotJoin, 1, "void f_(void) { u\"a\" U\"b\"; }");
+    ExpectFault(CompileFault::StringsDoNotJoin, 1, "void f_(void) { L\"a\" \"b\" u8\"c\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { \"\\x100\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { u\"\\x10000\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { L\"\\uDC00\"; }");
+  }
+
+  TEST_METHOD(APrefixedStringInitializesAnArrayOfItsUnits)
+  {
+    ExpectText("int[3]", TypeOfDecl("int w[] = L\"ab\";", "w"));
+    ExpectText("int const[2]", TypeOfDecl("const int w[] = { L\"a\" };", "w"));
+    ExpectText("unsigned short[3]", TypeOfDecl("unsigned short w[] = u\"ab\";", "w"));
+    ExpectText("unsigned int[3]", TypeOfDecl("unsigned int w[] = U\"ab\";", "w"));
+    ExpectText("char[3]", TypeOfDecl("char w[] = u8\"ab\";", "w"));
+    ExpectText("unsigned char[3]", TypeOfDecl("unsigned char w[] = \"ab\";", "w"));
+    ExpectParses("int w[3] = L\"abc\";");
+    ExpectParses("struct S { unsigned short name[4]; } s = { u\"abc\" };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int w[2] = L\"abc\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "char w[2] = L\"a\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "unsigned int w[2] = L\"a\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "int w[2] = U\"a\";");
   }
 
   TEST_METHOD(BoolAndNullptrConstants)

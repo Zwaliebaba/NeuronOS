@@ -41,11 +41,39 @@ struct FloatingLiteral
 /// rounds to zero while the digits are not, NotSupportedYet for a decimal floating type's suffix.
 [[nodiscard]] std::expected<FloatingLiteral, CompileFault> ReadFloatingLiteral(std::string_view _text) noexcept;
 
-/// A plain character constant: its value as a signed `char`, which is an int. BadCharacter for more than one character
-/// or a character that is not ASCII, BadEscape for a bad escape, NotSupportedYet for a prefix.
-[[nodiscard]] std::expected<std::int32_t, CompileFault> ReadCharacterLiteral(std::string_view _text) noexcept;
+/// What a character constant's or a string literal's prefix says its code units are (C23 6.4.4.5, 6.4.5).
+enum class TextEncoding : std::uint8_t
+{
+  Plain, // no prefix: UTF-8 in `char`
+  Utf8,  // `u8`: UTF-8 in char8_t, which is unsigned char
+  Utf16, // `u`: UTF-16 in char16_t, which is unsigned short
+  Utf32, // `U`: UTF-32 in char32_t, which is unsigned int
+  Wide   // `L`: UTF-32 in wchar_t, which is int
+};
 
-/// Appends the bytes of a plain string literal, escapes resolved and without the zero that ends it, to `_bytes`.
-[[nodiscard]] std::expected<void, CompileFault> AppendStringLiteral(std::string_view _text, std::string& _bytes) noexcept;
+/// The encoding a literal's prefix gives it.
+[[nodiscard]] TextEncoding EncodingOf(std::string_view _text) noexcept;
+
+/// How many bytes one code unit of the encoding takes: 1, 2 or 4.
+[[nodiscard]] std::uint32_t UnitBytesOf(TextEncoding _encoding) noexcept;
+
+/// The type of one code unit of the encoding.
+[[nodiscard]] TypeKind UnitKindOf(TextEncoding _encoding) noexcept;
+
+struct CharacterLiteral
+{
+  std::uint64_t value = 0;       // sign-extended for a signed type
+  TypeKind kind = TypeKind::Int; // int for a plain one or wchar_t, else the prefix's unit type
+};
+
+/// A character constant, with or without a prefix. BadCharacter for more than one character, or for one that is not a
+/// single code unit of its encoding: a plain or `u8` one must be ASCII, and a `u` one in the first plane. BadEscape for
+/// a bad escape, a numeric one too large for a code unit, or a universal character name that names no character.
+[[nodiscard]] std::expected<CharacterLiteral, CompileFault> ReadCharacterLiteral(std::string_view _text) noexcept;
+
+/// Appends the code units of one string literal in `_encoding`, which may be wider than its own prefix says when it is
+/// joined to a prefixed one, little-endian, escapes resolved and without the zero that ends it, to `_bytes`.
+[[nodiscard]] std::expected<void, CompileFault> AppendStringLiteral(std::string_view _text, TextEncoding _encoding,
+                                                                    std::string& _bytes) noexcept;
 
 } // namespace Neuron::NccCore

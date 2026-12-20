@@ -61,15 +61,31 @@ bool ConvertsExactly(const TypeTable& _types, std::uint64_t _bits, TypeId _from,
 
 } // namespace
 
-bool ParserState::IsCharacterArray(TypeId _type) const noexcept
+bool ParserState::IsStringArray(TypeId _type, TypeKind _unit) const noexcept
 {
+  // A plain or UTF-8 literal initializes an array of any character type, and a prefixed one an array of its unit's type
+  // (C23 6.7.10).
   const Type& type = T().Get(_type);
   if (type.kind != TypeKind::Array)
   {
     return false;
   }
   const TypeKind element = T().KindOf(type.target);
-  return element == TypeKind::Char || element == TypeKind::SignedChar || element == TypeKind::UnsignedChar;
+  if (_unit == TypeKind::Char || _unit == TypeKind::UnsignedChar)
+  {
+    return element == TypeKind::Char || element == TypeKind::SignedChar || element == TypeKind::UnsignedChar;
+  }
+  return element == _unit;
+}
+
+bool ParserState::StringInitializes(TypeId _type) const
+{
+  if (Peek().kind != TokenKind::String)
+  {
+    return false;
+  }
+  const Result<TextEncoding> encoding = StringEncodingAhead();
+  return IsStringArray(_type, encoding ? UnitKindOf(*encoding) : TypeKind::Char); // a bad join is refused as it is read
 }
 
 bool ParserState::IsAggregate(TypeId _type) const noexcept
@@ -246,7 +262,10 @@ Result<void> ParserState::InitScalar(TypeId _type, std::uint64_t _offset, InitSt
 Result<void> ParserState::InitStringLiteral(TypeId _type, std::uint64_t _offset, InitState& _state, std::uint32_t _stringIndex,
                                             const Place& _place, std::uint64_t& _count)
 {
-  const std::uint64_t length = m_program.strings[_stringIndex].bytes.size() - 1;
+  // Counted in code units, which take one, two or four bytes; the zero that ends the literal is one of them.
+  const StringLiteral& literal = m_program.strings[_stringIndex];
+  const std::uint64_t unitBytes = T().SizeOf(T().Get(literal.type).target);
+  const std::uint64_t length = literal.bytes.size() / unitBytes - 1;
   const std::uint64_t arrayCount = T().Get(_type).count;
   std::uint64_t copied = 0;
   if (arrayCount == ARRAY_COUNT_UNKNOWN)
@@ -268,7 +287,7 @@ Result<void> ParserState::InitStringLiteral(TypeId _type, std::uint64_t _offset,
   piece.offsetBytes = _offset;
   piece.type = _type;
   piece.stringIndex = _stringIndex;
-  piece.byteCount = copied;
+  piece.byteCount = copied * unitBytes;
   _state.pieces.push_back(piece);
   return {};
 }
@@ -291,7 +310,7 @@ Result<void> ParserState::InitFromPending(TypeId _type, std::uint64_t _offset, I
     return InitScalar(_type, _offset, _state, _pending);
   }
   const Expr pending = E(_pending);
-  if (IsCharacterArray(_type) && pending.kind == ExprKind::String && pending.isLvalue)
+  if (pending.kind == ExprKind::String && pending.isLvalue && IsStringArray(_type, T().KindOf(T().Get(pending.type).target)))
   {
     std::uint64_t count = 0;
     return InitStringLiteral(_type, _offset, _state, static_cast<std::uint32_t>(pending.value), pending.place, count);
@@ -360,7 +379,7 @@ Result<void> ParserState::InitItem(TypeId _type, std::uint64_t _offset, InitStat
   {
     return FaultHere(CompileFault::BadInitializer); // a designator where no brace-enclosed list begins one
   }
-  const bool startsAfresh = IsPunct(Punctuator::LeftBrace) || (IsCharacterArray(_type) && Peek().kind == TokenKind::String);
+  const bool startsAfresh = IsPunct(Punctuator::LeftBrace) || StringInitializes(_type);
   if (_state.hasDesignator && startsAfresh && IsAggregate(_type))
   {
     // A brace-enclosed list or a string initializes the whole subobject, and a designator may have written part of it
@@ -386,7 +405,7 @@ Result<void> ParserState::InitItem(TypeId _type, std::uint64_t _offset, InitStat
     }
     return InitScalar(_type, _offset, _state, *raw);
   }
-  if (IsCharacterArray(_type) && Peek().kind == TokenKind::String)
+  if (StringInitializes(_type))
   {
     std::uint64_t count = 0;
     return InitStringTokens(_type, _offset, _state, count);
@@ -444,7 +463,7 @@ Result<void> ParserState::InitBraced(TypeId _type, std::uint64_t _offset, InitSt
   {
     return FaultHere(CompileFault::BadInitializer);
   }
-  if (IsCharacterArray(_type) && Peek().kind == TokenKind::String)
+  if (StringInitializes(_type))
   {
     std::uint64_t count = 0;
     if (const Result<void> piece = InitStringTokens(_type, _offset, _state, count); !piece)
@@ -683,7 +702,7 @@ Result<void> ParserState::ParseInitializer(DeclId _decl, bool _isCompoundLiteral
   }
   else if (typeInfo.kind == TypeKind::Array)
   {
-    if (!IsCharacterArray(type) || Peek().kind != TokenKind::String)
+    if (!StringInitializes(type))
     {
       return FaultHere(CompileFault::BadInitializer);
     }

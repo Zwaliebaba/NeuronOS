@@ -161,6 +161,10 @@ Each phase runs once, over everything, and hands the next a whole result.
   which headers a compile will ask for without preprocessing, and the world is closed and small,
   so it does not try.
 - **A file is UTF-8.** Any other byte sequence is an error at the byte where it stands.
+- **A resource is bytes for `#embed` and nothing else** *(owner)*. The front adds every file under
+  each `--embed-dir`, as gcc and clang spell it, as a resource: its bytes are never read as text,
+  and `#include` never finds it. `#embed` looks beside the file that has it when the name is in
+  quotes, and then in the embed directories ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 
 ### The preprocessor
 
@@ -578,7 +582,8 @@ stage. A later stage adds language and adds no phase.
   ([ADR-021](ADR/ADR-021-stage-2b-library.md)).
 - **Stage 3 is split into the language, the library and the protocol** *(owner)*: 3a, 3b and 3c, one pull request for
   each piece. Stage 3a infers no more than C23 does: `typeof` keeps an operand's qualifiers, `auto` infers one type
-  for a whole declaration, and `_Generic` drops the controlling expression's qualifiers
+  for a whole declaration, and `_Generic` drops the controlling expression's qualifiers. A character must be one code
+  unit of its encoding, two different prefixes do not join, and `#embed` reads only what the front put in the set
   ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation

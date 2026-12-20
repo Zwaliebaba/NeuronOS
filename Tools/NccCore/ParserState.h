@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Tools/NccCore/Parser.h"
+#include "Tools/NccCore/ParserLiterals.h"
 #include "Tools/NccCore/Program.h"
 
 #include "PCode/InterfaceEncoding.h"
@@ -437,6 +438,7 @@ private:
   [[nodiscard]] Result<ExprId> ParseAlignof();
   [[nodiscard]] Result<ExprId> ParseImport();
   [[nodiscard]] Result<ExprId> ParseGeneric();
+  [[nodiscard]] Result<TextEncoding> StringEncodingAhead() const;
   [[nodiscard]] Result<ConstantValue> ParseConstantExpression();
   [[nodiscard]] Result<ExprId> ParseCondition();
 
@@ -491,7 +493,8 @@ private:
   [[nodiscard]] Result<void> CheckStaticPiece(ExprId _value, TypeId _type, const Place& _place) const noexcept;
   [[nodiscard]] bool IsAddressConstant(ExprId _value) const noexcept;
   [[nodiscard]] bool IsStaticLvalue(ExprId _lvalue) const noexcept;
-  [[nodiscard]] bool IsCharacterArray(TypeId _type) const noexcept;
+  [[nodiscard]] bool IsStringArray(TypeId _type, TypeKind _unit) const noexcept;
+  [[nodiscard]] bool StringInitializes(TypeId _type) const;
   [[nodiscard]] bool IsAggregate(TypeId _type) const noexcept;
   [[nodiscard]] std::uint64_t SubobjectCount(TypeId _type) const noexcept;
   [[nodiscard]] TypeId SubobjectType(TypeId _type, std::uint64_t _index) const noexcept;
