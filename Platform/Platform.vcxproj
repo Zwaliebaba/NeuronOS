@@ -151,15 +151,19 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Port.cpp" />
+    <ClCompile Include="Windows\WindowsPort.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Event.h" />
     <ClInclude Include="Identifiers.h" />
+    <ClInclude Include="OpenPort.h" />
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
     <ClInclude Include="UdpAddress.h" />
+    <ClInclude Include="Windows\WindowsPort.h" />
+    <ClInclude Include="Windows\WindowsSdk.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

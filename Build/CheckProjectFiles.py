@@ -41,7 +41,8 @@ The fifteen rules, in the order they run:
                   files only, PascalCase but for the C standard's own header names in Apps/Libc, and is held to R2
                   (those headers excepted) and R11. It belongs to no project: ncc compiles it, MSVC never does.
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
-                  as "<Project>/<File>.h" -- "Tests/<Project>Tests/<File>.h" for a suite's own header and
+                  as "<Project>/<File>.h" -- "<Project>/<Platform>/<File>.h" for a port's own header, from the files
+                  beside it only; "Tests/<Project>Tests/<File>.h" for a suite's own header and
                   "Tools/<Project>/<File>.h" for a development tool's and "Fuzz/<Project>/<File>.h" for a fuzz
                   target's -- naming a file that exists; every .cpp
                   includes "pch.h" first.
@@ -91,6 +92,7 @@ PROJECTS = {
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
   "RuntimeTests": "Tests/RuntimeTests",
+  "PlatformTests": "Tests/PlatformTests",
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
@@ -128,6 +130,8 @@ ALLOWED_DEPENDENCIES = {
   "CoreLibraryTests": {"CoreLibrary"},
   "CryptoTests": {"Crypto", "CoreLibrary"},
   "PCodeTests": {"PCode", "CoreLibrary"},
+  # PlatformTests drives the real port of the machine it runs on, through the contract alone (ADR-025).
+  "PlatformTests": {"Platform"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
   # And ComponentWriter: what the writer writes from parts is verified and run there (ADR-010).
   "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -868,6 +872,20 @@ def check_includes_and_edges(projects, findings):
             findings.add("Includes", location, f'"{UNIT_TEST_HEADER}" belongs to test suites only', line)
           continue
         match = ROOT_SPELLED_INCLUDE.match(include)
+        # A port's own header, "<Project>/<Platform>/<File>.h", is for the files of that same platform directory and
+        # for nothing else: platform-neutral code reaches the port through the contract's headers (§2).
+        if match and "/" in match.group(1):
+          owner_directory, platform = match.group(1).rsplit("/", 1)
+          owner = name_by_directory.get(owner_directory)
+          if owner is not None and platform in PLATFORM_SUBDIRECTORIES.get(owner, set()):
+            if not (owner == project.name and project.in_platform_directory(path)
+                    and path.relative_to(project.directory).parts[0] == platform):
+              findings.add("Includes", location,
+                           f'"{include}" is a header of the {platform} port; only the files beside it include it (§2)',
+                           line)
+            elif not (by_name[owner].directory / platform / match.group(2)).is_file():
+              findings.add("Includes", location, f'"{include}" names no file on disk with that spelling', line)
+            continue
         if not match or match.group(1) not in name_by_directory:
           findings.add("Includes", location,
                        f'"{include}" is not spelled from the repository root as "<Project>/<File>.h", '

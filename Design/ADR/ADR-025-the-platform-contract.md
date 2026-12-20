@@ -8,6 +8,11 @@ change writes the contract down as headers, in `Platform/`, with no port behind 
 row's Windows implementation lands in a change of its own, with its tests, and corrects this ADR
 where the platform turns out to differ from what is written here.
 
+The first rows landed on 2026-12-20, with the owner's answers to a fifth round: waiting, the clocks,
+randomness, memory, the console and the request to stop, chosen because every process needs them
+and none needs another process. With them came how a process gets its port, the event that
+closes the console's gap, and the suite that tests the port.
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
@@ -30,8 +35,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   ([ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of)). Display and input wait
   too, because the first stage's console is output only.
 - **One object, handed in.** `Neuron::Platform::Port` (`Platform/Port.h`) is an abstract class. A
-  process's `main` makes the one port for its platform, `WindowsPort`, and hands it by reference to
-  the code that runs there. Nothing reaches the port through a global (AGENTS.md R19). Platform.md
+  process's `main` calls `OpenPort()` (`Platform/OpenPort.h`) once and hands what it returns by
+  reference to the code that runs there. `OpenPort` is declared in the contract and defined by each
+  port, and the linker takes the one the process is built with, so no `main` names a platform. At
+  most one port is open in a process at a time, and a second `OpenPort` fails `Invalid`. Nothing reaches the port through a global (AGENTS.md R19). Platform.md
   asks that a simulated platform stay possible, and this shape is what lets one stand in for the
   real port.
 - **One thread, and one queue of events.** A process calls its port from one thread. Every call
@@ -126,14 +133,20 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 
 ### The other rows on Windows
 
-- **Waiting.** One I/O completion port per process, read with `GetQueuedCompletionStatusEx` up to
-  the deadline. What does not complete through it is posted to it by the port with
+- **Waiting.** One I/O completion port per process, read one completion at a time with
+  `GetQueuedCompletionStatus` up to the deadline. The deadline is rounded up to whole
+  milliseconds, and a wait that wakes early waits again, so `TimedOut` never comes before it. What does not complete through it is posted to it by the port with
   `PostQueuedCompletionStatus`: a flush, a process's end, the console's interrupt.
-- **Time.** The monotonic clock is `QueryInterruptTime`, which keeps counting while the machine
-  sleeps, so a deadline that passed during sleep has passed. The wall clock is
+- **Time.** The monotonic clock is `QueryInterruptTimePrecise`, which keeps counting while the
+  machine sleeps, so a deadline that passed during sleep has passed. Microsoft documents its
+  import library as `mincore.lib` and no other, so the port names that library. Asking
+  `kernel32.dll` for the function by name was tried first: every call failed on the CI runner,
+  because the function is reached through the API set `api-ms-win-core-realtime-l1-1-1`. The wall clock is
   `GetSystemTimePreciseAsFileTime`, counted from 1970.
-- **Randomness.** `BCryptGenRandom` with the system's preferred generator. That it works inside an
-  LPAC is to be shown when the row lands.
+- **Randomness.** `BCryptGenRandom` with the system's preferred generator. The port's own source
+  names `bcrypt.lib` with `#pragma comment(lib)`, so the platform's libraries are named in the port
+  and in no project file (AGENTS.md R12). That it works inside an LPAC is still to be shown, with
+  the processes row.
 - **Memory.** `VirtualAlloc` reserves and commits the region as read-write and never executable,
   and the platform gives it zeroed. The port rounds the size up to whole pages for the platform,
   and `RegionBytes` shows exactly the size asked for.
@@ -171,7 +184,14 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   what Platform.md says is trusted.
 - **Console.** The launcher's console, whose output handle every process it starts inherits.
   Writes run on a thread of the port's, because a console handle is not overlapped. A line with a
-  line break or another control character in it is `Invalid`.
+  line break or another control character in it, or that is not UTF-8, is `Invalid`. **A console
+  that answered `Full` says when it has room again, with `ConsoleWritable`** *(owner's decision,
+  2026-12-20)*. The contract first had no such event, so a writer told `Full` had no way to learn
+  when to try again. Nothing written is dropped while the console works. A real console is given
+  each line as UTF-16 through `WriteConsoleW`, which shows it whatever the console's code page is,
+  so the port changes nothing about a console it shares. Anything else, such as a pipe or a file,
+  is given UTF-8. A process with no output handle is answered `Closed`, and so is every line after
+  a write that failed.
 - **Stopping.** The launcher's port turns the console's interrupt and close events into
   `StopAsked`. `StopProcess` ends a process through its job. Asking a service to stop cleanly is
   a message over its channel, above the port.
@@ -183,14 +203,34 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   subdirectory. `Build/CheckProjectFiles.py` now has `PLATFORM_SUBDIRECTORIES =
   {"Platform": {"Windows"}}`, and only files in that directory may include the Windows SDK's
   headers. `.clang-tidy`'s filter matches headers at both depths. `Platform/Port.cpp` defines the
-  virtual destructor, so the headers are compiled and checked from today.
+  virtual destructor, so the headers are compiled and checked from today. A port's own headers,
+  such as `Platform/Windows/WindowsPort.h`, are included by the files beside them and by nothing
+  else, and the checker holds that. A file in `Platform/Windows/` includes its project's `pch.h`,
+  which is not beside it: MSVC never opens that file under `/Yu`, and `Build/RunClangTidy.py`
+  tells clang where it is.
+- **A row not yet written answers `Failed`**, gives no number and raises no event, until the
+  change that writes it.
+- **The port is tested on the machine the suite runs on** *(owner's decision, 2026-12-20)*.
+  `Tests/PlatformTests` opens the real port through `OpenPort`, as a process would. It checks that
+  a wait ends at its deadline and not before, that the monotonic clock never moves back, and that
+  a region is zero and exactly the size asked for. It checks that randomness fills what it is
+  given, and that the console refuses what is not a line. It runs in Debug and in `Asan` like
+  every suite. Confinement and other processes can't be reached from inside a test process, so
+  they get system tests, which start real processes under a hard timeout.
 - **Windows 11 and Windows Server 2022 are the oldest supported.** That covers everything named
-  here, with room for the later rows: LPAC came with Windows 10 1703, and `QueryInterruptTime` with
-  1803. The port's own header sets `_WIN32_WINNT` and `NTDDI_VERSION` to match, alongside the
-  rest of the Windows macro family (AGENTS.md §4). CI runs on Windows Server 2025, which is above
+  here, with room for the later rows: LPAC came with Windows 10 1703, and
+  `QueryInterruptTimePrecise` with Windows 10. The port's own header,
+  `Platform/Windows/WindowsSdk.h`, sets `NTDDI_VERSION` to Windows Server 2022's release, the older
+  of the two, alongside the rest of the Windows macro family (AGENTS.md §4). `_WIN32_WINNT` is left
+  to the SDK, which already gives it Windows 10's value for both. CI runs on Windows Server 2025, which is above
   the floor, so CI shows nothing about the floor itself.
 
 ## What this forecloses
+
+- **A process that exits while its console is stalled.** The port writes what is queued before it
+  closes, so that the last lines are not lost. A console that has stopped taking output, as
+  Windows's console does while text is selected in it, holds the process's exit until it takes
+  output again.
 
 - **Waiting inside a call, and threads above the port.** A service that wants a second thread is a
   change to this ADR.
