@@ -198,7 +198,7 @@ Tools/                  ← what writes a component: development tools, which ne
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
 │   NccCoreTests        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-                          NccCoreTests Runtime, which runs what it compiles, and PlatformTests the real port
+│                         NccCoreTests Runtime, which runs what it compiles, and PlatformTests the real port
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
