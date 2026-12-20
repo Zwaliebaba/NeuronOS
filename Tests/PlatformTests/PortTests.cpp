@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <string>
 #include <variant>
@@ -30,7 +31,8 @@ constexpr std::int64_t WALL_CLOCK_FLOOR_NANOSECONDS = 1'767'225'600'000'000'000;
 std::unique_ptr<Platform::Port> Open()
 {
   auto opened = Platform::OpenPort();
-  Assert::IsTrue(opened.has_value(), L"OpenPort");
+  if (!opened)
+    Assert::Fail(std::format(L"OpenPort failed with fault {}", static_cast<std::uint32_t>(opened.error())).c_str());
   return std::move(*opened);
 }
 

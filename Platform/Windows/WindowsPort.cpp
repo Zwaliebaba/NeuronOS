@@ -9,13 +9,17 @@
 #include "Platform/OpenPort.h"
 
 #include <bcrypt.h>
+#include <realtimeapiset.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
 #include <utility>
 
+// The platform's libraries are named here, in the port, and in no project file (AGENTS.md R12). Microsoft documents
+// QueryInterruptTimePrecise in mincore.lib, and in no other import library.
 #pragma comment(lib, "bcrypt.lib")
+#pragma comment(lib, "mincore.lib")
 
 namespace Neuron::Platform
 {
@@ -36,16 +40,11 @@ constexpr std::uint64_t NANOSECONDS_PER_MILLISECOND = 1'000'000;
 constexpr std::int64_t FILETIME_UNITS_TO_1970 = 116'444'736'000'000'000;
 constexpr std::size_t CONSOLE_LINE_END_BYTES = 2;
 
-using QueryInterruptTimeFunction = VOID(WINAPI*)(PULONGLONG);
-
 // The request to stop arrives on a thread of the platform's, which reaches the open port only through these. They are
 // written by Open and by the destructor, and read by the handler, always under g_stopLock.
 SRWLOCK g_stopLock = SRWLOCK_INIT;
 HANDLE g_stopPort = nullptr;
 bool g_portOpen = false;
-// Resolved once by Open and never changed after: Windows documents QueryInterruptTimePrecise in kernel32.dll, and
-// asking for it by name keeps the port to what that DLL exports, without the umbrella import library that names it.
-QueryInterruptTimeFunction g_queryInterruptTime = nullptr;
 
 class ExclusiveLock
 {
@@ -120,15 +119,6 @@ std::expected<std::unique_ptr<WindowsPort>, PortFault> WindowsPort::Open() noexc
     g_portOpen = false;
     return std::unexpected(_fault);
   };
-
-  if (g_queryInterruptTime == nullptr)
-  {
-    const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
-    const FARPROC found = kernel != nullptr ? GetProcAddress(kernel, "QueryInterruptTimePrecise") : nullptr;
-    if (found == nullptr)
-      return closeOnFailure(PortFault::Failed);
-    g_queryInterruptTime = reinterpret_cast<QueryInterruptTimeFunction>(found);
-  }
 
   const HANDLE completionPort = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
   if (completionPort == nullptr)
@@ -232,7 +222,7 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
 std::uint64_t WindowsPort::MonotonicNanoseconds() const noexcept
 {
   ULONGLONG interruptTime = 0;
-  g_queryInterruptTime(&interruptTime);
+  QueryInterruptTimePrecise(&interruptTime);
   return static_cast<std::uint64_t>(interruptTime) * NANOSECONDS_PER_INTERRUPT_UNIT;
 }
 

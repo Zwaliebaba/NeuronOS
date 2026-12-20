@@ -138,9 +138,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   milliseconds, and a wait that wakes early waits again, so `TimedOut` never comes before it. What does not complete through it is posted to it by the port with
   `PostQueuedCompletionStatus`: a flush, a process's end, the console's interrupt.
 - **Time.** The monotonic clock is `QueryInterruptTimePrecise`, which keeps counting while the
-  machine sleeps, so a deadline that passed during sleep has passed. Microsoft documents it in
-  `kernel32.dll` with only an umbrella import library, `mincore.lib`, so the port asks
-  `kernel32.dll` for it by name once, when the port opens, and links no umbrella library. The wall clock is
+  machine sleeps, so a deadline that passed during sleep has passed. Microsoft documents its
+  import library as `mincore.lib` and no other, so the port names that library. Asking
+  `kernel32.dll` for the function by name was tried first: every call failed on the CI runner,
+  because the function is reached through the API set `api-ms-win-core-realtime-l1-1-1`. The wall clock is
   `GetSystemTimePreciseAsFileTime`, counted from 1970.
 - **Randomness.** `BCryptGenRandom` with the system's preferred generator. The port's own source
   names `bcrypt.lib` with `#pragma comment(lib)`, so the platform's libraries are named in the port
