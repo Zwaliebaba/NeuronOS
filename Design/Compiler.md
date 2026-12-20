@@ -585,7 +585,8 @@ stage. A later stage adds language and adds no phase.
   each piece. Stage 3a infers no more than C23 does: `typeof` keeps an operand's qualifiers, `auto` infers one type
   for a whole declaration, and `_Generic` drops the controlling expression's qualifiers. A character must be one code
   unit of its encoding, two different prefixes do not join, and `#embed` reads only what the front put in the set.
-  A `_BitInt` is at most 64 bits wide, lives in one slot cut to its width, and never crosses an interface
+  A `_BitInt` is at most 64 bits wide, lives in one slot cut to its width, and never crosses an interface. A pointer
+  to an array whose size is not constant is offered, and the array as an object is not
   ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation

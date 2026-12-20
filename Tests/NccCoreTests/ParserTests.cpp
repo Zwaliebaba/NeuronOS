@@ -1730,6 +1730,7 @@ public:
   TEST_METHOD(DuplicateParameterIsRefused)
   {
     ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a) { return a; }");
+    ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a);");
   }
 
   TEST_METHOD(IncompleteParameterInDefinitionIsRefused)

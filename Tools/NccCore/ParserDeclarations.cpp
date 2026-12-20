@@ -1521,8 +1521,12 @@ Result<ParameterInfo> ParserState::ParseParameter()
   // The parameter is declared here, so that the size of a later one can name it; the function's definition keeps it.
   info.decl = NewDecl(DeclKind::Object, declarator->name, *type, declarator->place);
   D(info.decl).isParameter = true;
-  if (!declarator->name.empty() && !CurrentScope().names.contains(declarator->name))
+  if (!declarator->name.empty())
   {
+    if (CurrentScope().names.contains(declarator->name))
+    {
+      return Fault(CompileFault::Redeclared, declarator->place); // two parameters of one name, in a declaration too
+    }
     CurrentScope().names[declarator->name] = info.decl;
   }
   info.sizes = TakeSizes(pendingBase);
