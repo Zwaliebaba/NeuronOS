@@ -1,6 +1,6 @@
 # ADR-024 — Stage 3b's library: errno, the C23 headers, and the mathematics
 
-**Status:** proposed. It grows with each piece of stage 3b, and is put to the owner when the last piece lands.
+**Status:** proposed, with all three pieces, for the owner to accept.
 
 ## Context
 
@@ -119,6 +119,37 @@ departs from C the library follows C and no compiler test asks for the differenc
   and the measured runs below are of that code; bringing them to one module is a change of its own, with the runs
   repeated.
 
+### Piece 3: the double mathematics
+
+- **Every `double` function of C17's `<math.h>` is within one unit in the last place, and `fma` is exact.** That is
+  `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sinh`, `cosh`, `tanh`, `asinh`,
+  `acosh`, `atanh`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `erf`, `erfc`, `lgamma`, `tgamma` and
+  `fma`. Each `long double` function is its `double` one, since `long double` is `double` in ncc.
+- **The special values are exact**: where the exact result is a double, as C23 Annex F gives it (`exp(0)`, `log(1)`,
+  `pow(x, ±0)`, the signed zeros of `sin`, `atan2`'s multiples of π/4 and the rest), the function returns that double,
+  bit for bit. Everywhere else the bound is one unit.
+- **Each function works in double-double where it must and rounds once at the end**, with a bound argued in its
+  file's header comment, at most about 0.75 of a unit:
+  - `sin`, `cos` and `tan` reduce their argument by Cody and Waite's method below 2^20 and by Payne and Hanek's above,
+    on 1,248 bits of 2/π, so that the reduced argument keeps its relative accuracy at the double closest to a
+    multiple of π/2.
+  - `pow` takes ln x to double-double, multiplies by y in double-double and takes the exponential of the result.
+    Powers that are doubles come out exact.
+  - `lgamma` keeps its relative accuracy beside each of its zeros: about 1 and 2 by series, and about each of the 29
+    negative zeros above −17 by a Taylor series about the zero, which is held in three doubles.
+  - `fma` is integer arithmetic on four 64-bit words: the exact product, the addend aligned with a sticky bit, and one
+    rounding to nearest even, subnormal results included.
+  - A subnormal result is rounded from the double-double onto the subnormal grid. Where that rounds twice, as in
+    `erf` and `tgamma`, it costs up to a quarter of a unit, which the bound includes.
+- **The tables are computed here**, by new writers of `Build/MakeMathTables.py`, which writes
+  `MathTrigonometricDoubleTables.c`, `MathExponentialDoubleTables.c` and `MathGammaDoubleTables.c`; the double
+  `erf` reuses the float one's tables.
+- **errno follows piece 2's rules**, judged on the value returned: `EDOM` for a NaN from arguments that are not,
+  `ERANGE` for an infinity from finite arguments and for a zero or subnormal result that is not exact. One
+  departure: `pow` sets `ERANGE` on a subnormal result that is exact only because a power with a fractional exponent
+  happens to be exact, such as (9·2^-420)^2.5. It detects exactness for powers of two and small positive whole
+  exponents, and `MathPowerDouble.c` says so.
+
 ## How it was measured
 
 Piece 1 compared `strtod` and `strtof`, built natively with the pinned clang, with glibc on about 4,800 random decimal
@@ -146,6 +177,23 @@ with 0 wrong. `powf`'s 256-bit tier was reached by none of 20 million random pai
 and glibc to the same lines except where glibc rounds wrongly, which each file's comment lists (170 results and 10 errno
 settings of `lgammaf` and `tgammaf`, for instance).
 
+Piece 3 was measured with `Build/CheckMath.py`'s double mode, which draws random arguments, half spread over the bit
+patterns of finite doubles and half over each function's own range, adds every special value and every edge of overflow,
+underflow and pole alone and in pairs, and measures each result against MPFR at 256 bits in units in the last place.
+Each function was run on 10 million arguments under two seeds, with 0 results over one unit, 0 errno wrong and 0 special
+values wrong. The largest errors measured are 0.62 of a unit for the trigonometric functions (`tan`), 0.54 for the
+exponentials and logarithms (`expm1`), 0.75 for `erf` and `tgamma` (subnormal results) and 0.77 for `erfc`; `log`,
+`log2`, `log10`, `log1p`, `cbrt`, `hypot` and `atanh` measured no more than half a unit, and `lgamma` 0.502. Each family
+was checked again by a second run of 1.5 to 3 million arguments under a seed of its own, and every function under
+AddressSanitizer and UndefinedBehaviorSanitizer on a sample, with the same result. `fma` was compared bit for bit with
+MPFR on 20 million triples weighted toward ties, cancellation, subnormal results and overflow, and with the x86-64
+hardware's own fused multiply-add on 60 million more, with no difference. Beside the random runs, `lgamma` was run on
+the 45,952 doubles nearest its zeros and poles (at most 0.5000 of a unit), `tgamma` on 253,632 near its poles, its
+overflow and its underflow (0.69), and `sin`, `cos` and `tan` on 1.5 million doubles nearest multiples of π/2 (0.60).
+The compiler tests leave out what glibc 2.39 gets wrong, each file's comment saying what: among them `cbrt(27)` and
+`tgamma(22)` not exact, `cos` and `tan` several units off at 0x1.6ac5b262ca1ffp+849, and `ERANGE` missing on many
+subnormal results.
+
 ## What this forecloses
 
 - A program that needs a locale other than UTF-8, or that compares strings by a locale's collation, does not get it.
@@ -153,3 +201,6 @@ settings of `lgammaf` and `tgammaf`, for instance).
 - A program that needs a rounding mode other than to nearest, or the floating-point exception flags, does not get them.
 - An app that calls `sqrt` pays a function call; a library routine that knows its argument is not negative calls the
   built-in.
+- A program that needs `double` results correctly rounded, or the same bits as another library, does not get them:
+  only within one unit, and two correct libraries may differ in the last bit.
+- A `long double` wider than `double` is not offered.
