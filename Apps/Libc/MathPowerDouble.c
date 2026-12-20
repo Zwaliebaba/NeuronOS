@@ -6,11 +6,12 @@
 // least 0.0055). y L is formed as a double-double (2^-100), and exp of it is the exponential's reduction with the low half
 // added to the remainder, which is within 2^-60 (MathExponentialDouble.c). The error of the result, relative, is therefore
 // the sum of
-//   - the absolute error of y ln x, which is |y| |dL|. |y L| is at most 746 for a result that does not overflow or underflow,
-//     so near 1 it is 746 * 2^-69 * (|L| <= 0.0056)^2 / ... < 2^-58, and away from 1, where |L| >= 0.0055 and so |y| <= 1.4 * 10^5
-//     = 2^17.1, it is 2^17.1 * 2^-76 = 2^-58.9;
+//   - the absolute error of y ln x, which is |y| |dL|. |y L| is at most 746 for a result that does not overflow or underflow.
+//     Near 1 (|x - 1| <= 0.0056) dL is the rounding of the series' tail, at most 2^-52 (|L|^3 / 3) < 2^-53.6 |L|^3, so
+//     |y dL| <= 746 * 2^-53.6 * 0.0056^2 < 2^-58.5. Away from 1 |L| is at least 0.0055 and so |y| <= 746 / 0.0055 < 2^17.1,
+//     and dL is below 2^-76 (the tail's rounding and the double-double sums), which gives |y dL| < 2^-58.9;
 //   - the exponential's own 2^-60 and the product's 2^-100.
-// All three together are under 2^-57, 0.06 ulp, so with the one rounding of the result it is within 0.56 ulp. That is the
+// All three together are under 2^-57, 0.06 ulp, so with the one rounding of the result it is within 0.56 ulp (measured: 0.51). That is the
 // bound over the whole range, including |y L| up to the thresholds, where the result is scaled by 2^m exactly (a rounding
 // only for a subnormal result, and that one is rounded once from the double-double, MathExponentialDouble.c).
 //

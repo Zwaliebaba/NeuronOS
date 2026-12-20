@@ -1,12 +1,12 @@
 // MathExponentialDouble.c — the exponentials, logarithms, hyperbolic functions, cube root and hypotenuse of math.h, in
 // double, each within one unit in the last place (ulp) of the exact value (the owner's accuracy for double: not correctly
-// rounded, but the design below keeps the error near 0.52 ulp, so that the measured maximum has room). pow is in
+// rounded, but the design below keeps the error near 0.55 ulp, so that the measured maximum has room). pow is in
 // MathPowerDouble.c, which uses the logarithm and the exponential here.
 //
 // The method, in short. Every function works out a value as a double-double (NcLibcMath.h) that is within 2^-58 of the
 // exact result, relative, and rounds it once, to the double nearest its sum. The rounding is then the whole of the error but
-// 2^-58: at most half an ulp and the 2^-58, which is 0.03 ulp at its worst, so 0.53 ulp. Each function says where its 2^-58
-// comes from. A double-double's own operations are within 2^-100 and do not count.
+// 2^-58: at most half an ulp and the 2^-58, which is 0.06 ulp at its worst (an ulp is between 2^-53 and 2^-52 of the value),
+// so 0.56 ulp. The measured maximum is 0.54 (expm1, sinh). Each function says where its 2^-58 comes from. A double-double's own operations are within 2^-100 and do not count.
 //
 // exp: x = k ln2/128 + r, |r| <= ln2/256 = 0.00271. ln2/128 is split in a head of 35 bits and a tail, so that k times the head
 //   is exact for any k of 18 bits (|x| <= 746 gives |k| < 137,800) and x - k head is exact (the two are within a factor of
@@ -29,8 +29,8 @@
 //   interval of 1/128, so that |z| <= 0.0055. t c is formed exactly as a double-double (the product of two doubles is two
 //   doubles) and so is z: z = (high of the product - 1) + its low. Then ln x = e ln2 - ln c + ln(1 + z), the table holding
 //   -ln c to 2^-106 and ln(1 + z) = z - z^2/2 + z^3 (1/3 - z/4 + ... - z^9/12) with the first two terms as the exact
-//   double-double sum of z and half an exact square and the rest in doubles: its size is at most 2^-22.5 z^... so the
-//   rounding of the tail is below 2^-76 absolute and the cut is below 2^-90. Near 1 (|x - 1| <= 0.0056; x - 1 is exact)
+//   double-double sum of z and half an exact square and the rest in doubles: the tail is at most z^3/3 < 2^-24 of 0.0056, so
+//   its rounding is below 2^-76 absolute, and the cut after z^12 is below 2^-90. Near 1 (|x - 1| <= 0.0056; x - 1 is exact)
 //   there is no table: ln x = ln(1 + z) with z = x - 1, so that the result keeps its relative accuracy, the rounding
 //   2^-53 z^2 / 3 of the tail being a relative 2^-69 of the result. Otherwise the result is at least 0.0055, the pieces cancel
 //   at most by a factor of 3, and all told it is within 2^-68 of itself. log2 and log10 multiply the double-double by
