@@ -1,7 +1,6 @@
 # ADR-020 — Stage 2b's language: float and double
 
-**Status:** proposed, 2026-12-19. The owner chose exact printing, the library's extent and the reference compiler's
-contraction flag before it was written; the rest is for the owner to confirm.
+**Status:** accepted by the owner, 2026-12-20, as written.
 
 ## Context
 
