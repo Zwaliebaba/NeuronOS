@@ -14,9 +14,15 @@ name: Build
 #
 # ── What this builds ───────────────────────────────────────────────────────────────────────
 #
-# WINDOWS ONLY, x64 ONLY. For now NeuronCore runs on Windows and nowhere else (AGENTS.md §3,
+# WINDOWS ONLY. For now NeuronCore runs on Windows and nowhere else (AGENTS.md §3,
 # Design/Platform.md). A second port lands together with a job for it here, because a port CI
 # never built is a port nobody knows works.
+#
+# x64 ONLY, though the projects build for ARM64 too (owner decisions, 2026-12-19 and 2026-12-20;
+# ADR-016). ARM64 is built on the owner's machine when it is needed. What stands in for it here is
+# the "Check the build shape" step: Build/CheckProjectFiles.py holds every ARM64 setting to its x64
+# one, as it holds Release to Debug. It holds the settings, not the code: code that compiles only
+# for x64 shows first in the next ARM64 build.
 #
 # DEBUG, NOT RELEASE (owner decision, 2026-12-19). The Windows build is the slow half of the
 # pipeline and a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
