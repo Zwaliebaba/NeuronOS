@@ -1,6 +1,6 @@
 # ADR-023 — Stage 3a's language: what C23 adds
 
-**Status:** proposed, with all four pieces, for the owner to accept.
+**Status:** accepted by the owner, 2026-12-20, as written.
 
 ## Context
 
