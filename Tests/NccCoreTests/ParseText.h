@@ -8,6 +8,7 @@
 #include "Tools/NccCore/Parser.h"
 
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -204,6 +205,8 @@ inline void ExpectParses(std::string_view _text)
   {
   case ExprKind::Integer:
     return "Integer:" + std::to_string(static_cast<std::int64_t>(expr.value));
+  case ExprKind::Floating:
+    return std::format("Floating:{:#x}", expr.value);
   case ExprKind::Object:
     return "Object:" + std::string(_program.declarations[expr.decl].name);
   case ExprKind::FunctionAddress:
@@ -214,6 +217,8 @@ inline void ExpectParses(std::string_view _text)
     return "Dereference(" + child(expr.first) + ")";
   case ExprKind::Member:
     return "Member+" + std::to_string(expr.value) + "(" + child(expr.first) + ")";
+  case ExprKind::CompoundLiteral:
+    return "CompoundLiteral";
   case ExprKind::Load:
     return "Load(" + child(expr.first) + ")";
   case ExprKind::ArrayToPointer:
@@ -266,6 +271,8 @@ inline void ExpectParses(std::string_view _text)
   }
   case ExprKind::ImportHandle:
     return "ImportHandle<" + TypeText(_program.types, expr.operationType) + ">";
+  case ExprKind::VaArg:
+    return "VaArg<" + TypeText(_program.types, expr.type) + ">(" + child(expr.first) + ")";
   }
   return "?";
 }

@@ -48,21 +48,26 @@ enum class ExprKind : std::uint8_t
   // A constant. `value` holds it: an integer, a character constant, an enum constant, `true`, `false`, `nullptr`,
   // `sizeof`, `alignof`. A signed type's value is sign-extended to 64 bits, an unsigned type's zero-extended.
   Integer,
+  // A floating constant: `value` holds its bits, binary64 for double and long double and binary32 in the low half for
+  // float, exactly as a slot holds it.
+  Floating,
 
   // Lvalues.
-  Object,      // `decl` names an object: a local, a parameter, or one with static storage
-  String,      // `value` is the index of a string literal in Program::strings; of array type
-  Dereference, // `*first`: `first` is a value of pointer type
-  Member,      // `first.m`: `first` is an lvalue or a value of struct or union type; `value` is the member's offset in bytes.
-               // `p->m` is a Member of a Dereference. An lvalue when `first` is one
+  Object,          // `decl` names an object: a local, a parameter, or one with static storage
+  String,          // `value` is the index of a string literal in Program::strings; of array type
+  Dereference,     // `*first`: `first` is a value of pointer type
+  Member,          // `first.m`: `first` is an lvalue or a value of struct or union type; `value` is the member's offset in bytes.
+                   // `p->m` is a Member of a Dereference. An lvalue when `first` is one
+  CompoundLiteral, // `(T){...}` in a function: `decl` is an unnamed local, initialized each time this is evaluated. One
+                   // outside a function is an Object with static storage
 
   // Values.
   Load,              // what the lvalue `first` holds, of its type without qualifiers
   ArrayToPointer,    // the address of the first element of `first`, an lvalue of array type
   FunctionAddress,   // the function `decl`, as a pointer to it
   AddressOf,         // `&first`, the address of an lvalue; of pointer type
-  Convert,           // `first` converted to this node's type, written or not: integer to integer, to or from a pointer,
-                     // pointer to pointer, anything scalar to bool, anything to void
+  Convert,           // `first` converted to this node's type, written or not: between arithmetic types, to or from a
+                     // pointer, pointer to pointer, anything scalar to bool, anything to void
   Negate,            // `-first`, of the promoted type
   BitNot,            // `~first`, of the promoted type
   LogicalNot,        // `!first`: int, 1 if `first` is 0, else 0. `first` is a scalar
@@ -77,19 +82,23 @@ enum class ExprKind : std::uint8_t
   Assign,            // `first = second`: `first` a modifiable lvalue, `second` converted to its type without qualifiers.
                      // The value of the node is what was stored
   CompoundAssign,    // `first op= second`, `first` evaluated once. See Operator and `operationType`
-  PreIncrement,      // `++first`; and the three below, on a modifiable lvalue of an integer, bool or pointer type.
+  PreIncrement,      // `++first`; and the three below, on a modifiable lvalue of a real, bool or pointer type.
   PreDecrement,      // A pointer moves by one element.
   PostIncrement,     // The value is what `first` held before.
   PostDecrement,     //
   Call,              // calls `first`, a value of type pointer to function, with the arguments, each converted to its
                      // parameter's type. The arguments are `arguments[argumentFirst ...]`
-  ImportHandle       // `NC_IMPORT(Type)`: the handle number of the import of the interface `type` points to
+  ImportHandle,      // `NC_IMPORT(Type)`: the handle number of the import of the interface `type` points to
+  VaArg              // `va_arg(first, type)`: `first` a modifiable lvalue of pointer type into a block of further
+                     // arguments, 8 bytes each. The value is read from where it points, and it moves on by 8. A
+                     // struct or a union is there as the address of a copy, and that address is the value
 };
 
 /// The operator of a Binary or a CompoundAssign.
 ///
 /// For Add to BitXor, both operands have the node's type, which is what the usual arithmetic conversions gave; a shift's
-/// operands are each promoted, and then the right one is converted to the left one's type.
+/// operands are each promoted, and then the right one is converted to the left one's type. Only Add to Divide take a
+/// floating type.
 ///
 /// For Equal to GreaterEqual the node is int, 1 or 0, and both operands have one type: the arithmetic type the usual
 /// conversions gave, or one pointer type (a null pointer constant is converted to the other's type, and `void*` and
@@ -131,8 +140,10 @@ struct Expr
   ExprId first = NO_NODE;
   ExprId second = NO_NODE;
   ExprId third = NO_NODE;
-  std::uint64_t value = 0; // Integer: the constant. Member: the offset. String: the literal's index
-  DeclId decl = NO_NODE;   // Object, FunctionAddress
+  std::uint64_t value = 0;    // Integer: the constant. Member: the offset (a bit-field's: its unit's). String: the literal's index
+  std::uint8_t bitOffset = 0; // Member of a bit-field: its first bit in the unit of its type at `value`
+  std::uint8_t bitWidth = 0;  // Member of a bit-field: its width; zero for a member that is not one
+  DeclId decl = NO_NODE;      // Object, FunctionAddress
   std::uint32_t argumentFirst = 0;
   std::uint32_t argumentCount = 0;
 };
@@ -182,7 +193,8 @@ struct Stmt
 enum class PieceKind : std::uint8_t
 {
   Value, // `value` converted to `type`, written at the offset. A value of struct or union type is copied
-  Bytes  // the first `byteCount` bytes of the string literal `stringIndex`, written at the offset
+  Bytes, // the first `byteCount` bytes of the string literal `stringIndex`, written at the offset
+  Zero   // `byteCount` zero bytes at the offset: a designated initializer that starts a subobject afresh
 };
 
 struct InitPiece
@@ -193,6 +205,8 @@ struct InitPiece
   ExprId value = NO_NODE;
   std::uint32_t stringIndex = 0;
   std::uint64_t byteCount = 0;
+  std::uint8_t bitOffset = 0; // a Value for a bit-field: as Expr's, in the unit of `type` at the offset
+  std::uint8_t bitWidth = 0;
 };
 
 struct Initializer
@@ -268,7 +282,8 @@ struct Decl
   bool isAddressTaken = false; // `&` was applied to it, directly or through a member
   bool isConstexpr = false;
   bool isNodiscard = false;
-  bool isBuiltIn = false; // `[[nc::builtin]]`
+  bool isBuiltIn = false;       // `[[nc::builtin]]`
+  std::uint64_t alignBytes = 0; // an object's `alignas`, when it is stricter than its type's; zero otherwise
 
   std::int64_t value = 0; // EnumConstant: its value
 

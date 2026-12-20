@@ -179,6 +179,16 @@ ExprId ParserState::MakeInteger(std::uint64_t _value, TypeId _type, const Place&
   return NewExpr(expr);
 }
 
+ExprId ParserState::MakeFloating(std::uint64_t _bits, TypeId _type, const Place& _place)
+{
+  Expr expr;
+  expr.kind = ExprKind::Floating;
+  expr.type = _type;
+  expr.value = _bits;
+  expr.place = _place;
+  return NewExpr(expr);
+}
+
 ExprId ParserState::MakeUnary(ExprKind _kind, TypeId _type, ExprId _first, const Place& _place)
 {
   Expr expr;
@@ -313,19 +323,38 @@ Result<ExprId> ParserState::Value(ExprId _raw)
   {
     return MakeUnary(ExprKind::ArrayToPointer, T().PointerTo(type.target), _raw, expr.place);
   }
-  if (!expr.isLvalue)
+  if (!expr.isLvalue && !(expr.kind == ExprKind::Member && !T().IsRecord(expr.type)))
   {
-    if (expr.kind == ExprKind::Member && !T().IsRecord(expr.type))
-    {
-      return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
-    }
     return _raw;
   }
   if (!T().IsComplete(expr.type))
   {
     return Fault(CompileFault::IncompleteType, expr.place);
   }
-  return MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+  const ExprId loaded = MakeUnary(ExprKind::Load, type.unqualified, _raw, expr.place);
+  // A bit-field narrower than int is promoted by its width, not its type: `unsigned u : 5` reads as an int (C23 6.3.1.1).
+  const TypeId promoted = BitFieldPromoted(_raw);
+  return promoted == type.unqualified ? loaded : MakeUnary(ExprKind::Convert, promoted, loaded, expr.place);
+}
+
+bool ParserState::IsBitField(ExprId _expr) const noexcept
+{
+  const Expr& expr = E(_expr);
+  return expr.kind == ExprKind::Member && expr.bitWidth != 0;
+}
+
+TypeId ParserState::BitFieldPromoted(ExprId _lvalue) const noexcept
+{
+  // What an lvalue's value is promoted to, but only where a bit-field's width changes the answer: one of a type no
+  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs.
+  const TypeId type = T().Unqualified(E(_lvalue).type);
+  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4)
+  {
+    return type;
+  }
+  const std::uint32_t width = E(_lvalue).bitWidth;
+  const bool fitsInt = width < 32 || (width == 32 && T().IsSigned(type));
+  return T().Basic(fitsInt ? TypeKind::Int : TypeKind::UnsignedInt);
 }
 
 Result<ExprId> ParserState::ConvertAssign(ExprId _value, TypeId _target, const Place& _place)
@@ -338,9 +367,9 @@ Result<ExprId> ParserState::ConvertAssign(ExprId _value, TypeId _target, const P
   }
   const TypeKind targetKind = T().KindOf(target);
   const TypeKind sourceKind = T().KindOf(source);
-  if (T().IsInteger(target))
+  if (T().IsArithmetic(target))
   {
-    if (T().IsInteger(source) || (targetKind == TypeKind::Bool && (sourceKind == TypeKind::Pointer || sourceKind == TypeKind::Nullptr)))
+    if (T().IsArithmetic(source) || (targetKind == TypeKind::Bool && (sourceKind == TypeKind::Pointer || sourceKind == TypeKind::Nullptr)))
     {
       return ConvertTo(_value, target);
     }
@@ -375,6 +404,13 @@ Result<ExprId> ParserState::BuildCast(TypeId _type, ExprId _raw, const Place& _p
   const TypeId target = T().Unqualified(_type);
   const TypeId source = E(*value).type;
   if (!T().IsVoid(target) && (!T().IsScalar(target) || !T().IsScalar(source)))
+  {
+    return Fault(CompileFault::IncompatibleTypes, _place);
+  }
+  // A pointer and a floating number never convert to each other (C23 6.5.5).
+  const bool targetIsAddress = T().IsPointer(target) || T().KindOf(target) == TypeKind::Nullptr;
+  const bool sourceIsAddress = T().IsPointer(source) || T().KindOf(source) == TypeKind::Nullptr;
+  if ((targetIsAddress && T().IsFloating(source)) || (sourceIsAddress && T().IsFloating(target)))
   {
     return Fault(CompileFault::IncompatibleTypes, _place);
   }
@@ -455,6 +491,10 @@ Result<ExprId> ParserState::BuildAddressOf(ExprId _operand, const Place& _place)
   {
     return Fault(CompileFault::NotAnLvalue, _place);
   }
+  if (IsBitField(_operand))
+  {
+    return Fault(CompileFault::BadBitField, _place); // a bit-field has no address
+  }
   ExprId root = _operand;
   while (E(root).kind == ExprKind::Member && E(E(root).first).isLvalue)
   {
@@ -503,21 +543,51 @@ Result<ExprId> ParserState::BuildMember(ExprId _base, bool _isArrow, const Token
   {
     return Fault(CompileFault::IncompleteType, _place);
   }
-  for (const Member& member : record.members)
+  // The member, found through any anonymous members it is in: each step of the path is one Member node.
+  std::vector<Member> path;
+  if (!FindMemberPath(record.members, _name.text, path))
   {
-    if (member.name == _name.text)
+    return Fault(CompileFault::BadMember, _name.place);
+  }
+  std::uint8_t qualifiers = T().Get(recordType).qualifiers;
+  for (const Member& member : path)
+  {
+    Expr expr;
+    expr.kind = ExprKind::Member;
+    expr.type = T().Qualified(member.type, qualifiers);
+    expr.isLvalue = E(base).isLvalue;
+    expr.first = base;
+    expr.value = member.offsetBytes;
+    expr.bitOffset = static_cast<std::uint8_t>(member.bitOffset);
+    expr.bitWidth = static_cast<std::uint8_t>(member.isBitField ? member.bitWidth : 0);
+    expr.place = _place;
+    base = NewExpr(expr);
+    qualifiers = T().Get(E(base).type).qualifiers;
+  }
+  return base;
+}
+
+bool ParserState::FindMemberPath(const std::vector<Member>& _members, std::string_view _name, std::vector<Member>& _path) const
+{
+  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX.
+  for (const Member& member : _members)
+  {
+    if (!member.name.empty() && member.name == _name)
     {
-      Expr expr;
-      expr.kind = ExprKind::Member;
-      expr.type = T().Qualified(member.type, T().Get(recordType).qualifiers);
-      expr.isLvalue = E(base).isLvalue;
-      expr.first = base;
-      expr.value = member.offsetBytes;
-      expr.place = _place;
-      return NewExpr(expr);
+      _path.push_back(member);
+      return true;
+    }
+    if (member.name.empty() && T().IsRecord(member.type))
+    {
+      _path.push_back(member);
+      if (FindMemberPath(T().RecordOf(member.type).members, _name, _path))
+      {
+        return true;
+      }
+      _path.pop_back();
     }
   }
-  return Fault(CompileFault::BadMember, _name.place);
+  return false;
 }
 
 Result<ExprId> ParserState::BuildCall(ExprId _callee, const std::vector<ExprId>& _arguments, const Place& _place)
@@ -534,18 +604,43 @@ Result<ExprId> ParserState::BuildCall(ExprId _callee, const std::vector<ExprId>&
   }
   const TypeId function = T().Get(pointer).target;
   const Signature signature = T().SignatureOf(function);
-  if (signature.isVariadic)
-  {
-    return Fault(CompileFault::NotSupportedYet, _place);
-  }
-  if (signature.parameters.size() != _arguments.size())
+  const bool countFits =
+    signature.isVariadic ? _arguments.size() >= signature.parameters.size() : _arguments.size() == signature.parameters.size();
+  if (!countFits)
   {
     return Fault(CompileFault::BadCall, _place);
   }
   std::vector<ExprId> converted;
   converted.reserve(_arguments.size());
+  for (std::size_t index = signature.parameters.size(); index < _arguments.size(); ++index)
+  {
+    // A further argument has the default argument promotions (C23 6.5.3.3): an integer narrower than int becomes an
+    // int, a float a double, and an array or a function has already become a pointer.
+    const TypeId type = E(_arguments[index]).type;
+    if (T().IsVoid(type) || !(T().IsScalar(type) || T().IsRecord(type)))
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(_arguments[index]).place);
+    }
+  }
   for (std::size_t index = 0; index < _arguments.size(); ++index)
   {
+    if (index >= signature.parameters.size())
+    {
+      const TypeId type = E(_arguments[index]).type;
+      if (T().IsInteger(type))
+      {
+        converted.push_back(ConvertTo(_arguments[index], T().Promoted(type)));
+      }
+      else if (T().KindOf(type) == TypeKind::Float)
+      {
+        converted.push_back(ConvertTo(_arguments[index], T().Basic(TypeKind::Double)));
+      }
+      else
+      {
+        converted.push_back(_arguments[index]);
+      }
+      continue;
+    }
     const Result<ExprId> argument = ConvertAssign(_arguments[index], signature.parameters[index], E(_arguments[index]).place);
     if (!argument)
     {
@@ -578,7 +673,7 @@ Result<ExprId> ParserState::BuildIncrement(ExprKind _kind, ExprId _operand, cons
       return Failure(complete.error());
     }
   }
-  else if (!T().IsInteger(type))
+  else if (!T().IsArithmetic(type))
   {
     return Fault(CompileFault::IncompatibleTypes, _place);
   }
@@ -591,7 +686,7 @@ Result<ExprId> ParserState::BuildComparison(Operator _operator, ExprId _left, Ex
   const TypeId rightType = E(_right).type;
   const bool isEquality = _operator == Operator::Equal || _operator == Operator::NotEqual;
   TypeId operand = NO_TYPE;
-  if (T().IsInteger(leftType) && T().IsInteger(rightType))
+  if (T().IsArithmetic(leftType) && T().IsArithmetic(rightType))
   {
     operand = T().CommonArithmetic(leftType, rightType);
   }
@@ -673,6 +768,7 @@ Result<ExprId> ParserState::BuildBinary(Punctuator _operator, ExprId _rawLeft, E
   const TypeId rightType = E(right).type;
   const bool leftIsInteger = T().IsInteger(leftType);
   const bool rightIsInteger = T().IsInteger(rightType);
+  const bool bothArithmetic = T().IsArithmetic(leftType) && T().IsArithmetic(rightType);
   const Failure incompatible = Fault(CompileFault::IncompatibleTypes, _place);
   const Operator op = OperatorOf(_operator);
 
@@ -731,7 +827,7 @@ Result<ExprId> ParserState::BuildBinary(Punctuator _operator, ExprId _rawLeft, E
     return NewExpr(expr);
   }
   case Punctuator::Plus:
-    if (leftIsInteger && rightIsInteger)
+    if (bothArithmetic)
     {
       return arithmetic();
     }
@@ -745,7 +841,7 @@ Result<ExprId> ParserState::BuildBinary(Punctuator _operator, ExprId _rawLeft, E
     }
     return incompatible;
   case Punctuator::Minus:
-    if (leftIsInteger && rightIsInteger)
+    if (bothArithmetic)
     {
       return arithmetic();
     }
@@ -772,7 +868,15 @@ Result<ExprId> ParserState::BuildBinary(Punctuator _operator, ExprId _rawLeft, E
       return NewExpr(expr);
     }
     return incompatible;
+  case Punctuator::Star:
+  case Punctuator::Slash:
+    if (!bothArithmetic)
+    {
+      return incompatible;
+    }
+    return arithmetic();
   default:
+    // `%`, `&`, `|` and `^` take integers only.
     if (!leftIsInteger || !rightIsInteger)
     {
       return incompatible;
@@ -822,12 +926,16 @@ Result<ExprId> ParserState::BuildAssignment(Punctuator _operator, ExprId _left, 
     expr.second = ConvertTo(*rightValue, T().Basic(TypeKind::Long));
     return NewExpr(expr);
   }
-  if (!T().IsInteger(leftType) || !T().IsInteger(rightType))
+  const bool takesFloating = op == Operator::Add || op == Operator::Subtract || op == Operator::Multiply || op == Operator::Divide;
+  const bool fits =
+    takesFloating ? T().IsArithmetic(leftType) && T().IsArithmetic(rightType) : T().IsInteger(leftType) && T().IsInteger(rightType);
+  if (!fits)
   {
     return Fault(CompileFault::IncompatibleTypes, _place);
   }
+  const TypeId leftOperand = BitFieldPromoted(_left);
   expr.operationType =
-    (op == Operator::ShiftLeft || op == Operator::ShiftRight) ? T().Promoted(leftType) : T().CommonArithmetic(leftType, rightType);
+    (op == Operator::ShiftLeft || op == Operator::ShiftRight) ? T().Promoted(leftOperand) : T().CommonArithmetic(leftOperand, rightType);
   expr.second = ConvertTo(*rightValue, expr.operationType);
   return NewExpr(expr);
 }
@@ -848,7 +956,7 @@ Result<ExprId> ParserState::BuildConditional(ExprId _condition, ExprId _second, 
   const TypeId secondType = E(*second).type;
   const TypeId thirdType = E(*third).type;
   TypeId type = NO_TYPE;
-  if (T().IsInteger(secondType) && T().IsInteger(thirdType))
+  if (T().IsArithmetic(secondType) && T().IsArithmetic(thirdType))
   {
     type = T().CommonArithmetic(secondType, thirdType);
   }
@@ -1110,7 +1218,13 @@ Result<ExprId> ParserState::ParseCastOperator()
   }
   if (IsPunct(Punctuator::LeftBrace))
   {
-    return Fault(CompileFault::NotSupportedYet, open); // a compound literal
+    // A compound literal is a postfix expression, and what follows it applies to it.
+    Result<ExprId> literal = ParseCompoundLiteral(*type, open);
+    while (literal && IsPostfixStart(Peek()))
+    {
+      literal = ParsePostfixOperator(*literal);
+    }
+    return literal;
   }
   const Result<ExprId> operand = ParseCast();
   if (!operand)
@@ -1134,6 +1248,10 @@ Result<ExprId> ParserState::ParseUnary()
     if (token.text == "alignof" || token.text == "_Alignof")
     {
       return ParseAlignof();
+    }
+    if (token.text == "__nc_va_arg")
+    {
+      return ParseVaArg();
     }
     return ParsePostfix();
   }
@@ -1189,7 +1307,9 @@ Result<ExprId> ParserState::BuildUnaryOperator(Punctuator _punctuator, ExprId _o
     }
     return MakeUnary(ExprKind::LogicalNot, T().Basic(TypeKind::Int), *value, _place);
   }
-  if (!T().IsInteger(type))
+  // `+` and `-` take any arithmetic type, `~` an integer only.
+  const bool fits = _punctuator == Punctuator::Tilde ? T().IsInteger(type) : T().IsArithmetic(type);
+  if (!fits)
   {
     return Fault(CompileFault::IncompatibleTypes, _place);
   }
@@ -1200,6 +1320,59 @@ Result<ExprId> ParserState::BuildUnaryOperator(Punctuator _punctuator, ExprId _o
     return converted;
   }
   return MakeUnary(_punctuator == Punctuator::Minus ? ExprKind::Negate : ExprKind::BitNot, promoted, converted, _place);
+}
+
+Result<ExprId> ParserState::ParseVaArg()
+{
+  // `__nc_va_arg(list, type)`, which stdarg.h's `va_arg` becomes. The list is a modifiable lvalue of pointer type: the
+  // value of `__nc_va_start()`, or a copy of it, moved on by each read.
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ExprId> list = ParseAssignment();
+  if (!list)
+  {
+    return list;
+  }
+  if (const Result<void> modifiable = CheckModifiable(*list, E(*list).place); !modifiable)
+  {
+    return Failure(modifiable.error());
+  }
+  if (!T().IsPointer(E(*list).type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, E(*list).place);
+  }
+  if (const Result<Place> comma = Expect(Punctuator::Comma); !comma)
+  {
+    return Failure(comma.error());
+  }
+  const Result<TypeId> type = ParseTypeName();
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  const TypeId unqualified = T().Unqualified(*type);
+  if (!(T().IsScalar(unqualified) || T().IsRecord(unqualified)) || !T().IsComplete(unqualified))
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  // A float is never among the further arguments: it was passed as a double, which is the type to read (C23 7.16.1.1).
+  if (T().KindOf(unqualified) == TypeKind::Float)
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  Expr expr;
+  expr.kind = ExprKind::VaArg;
+  expr.type = unqualified;
+  expr.first = *list;
+  expr.place = place;
+  return NewExpr(expr);
 }
 
 Result<ExprId> ParserState::ParseSizeof()
@@ -1219,6 +1392,21 @@ Result<ExprId> ParserState::ParseSizeof()
       return Failure(close.error());
     }
     type = *named;
+    if (IsPunct(Punctuator::LeftBrace))
+    {
+      // `sizeof (T){...}` is the size of a compound literal, which may complete an array's count or be followed by a
+      // postfix operator.
+      Result<ExprId> literal = ParseCompoundLiteral(*named, place);
+      while (literal && IsPostfixStart(Peek()))
+      {
+        literal = ParsePostfixOperator(*literal);
+      }
+      if (!literal)
+      {
+        return literal;
+      }
+      type = E(*literal).type;
+    }
   }
   else
   {
@@ -1235,6 +1423,10 @@ Result<ExprId> ParserState::ParseSizeof()
     if (IsDesignator(*operand))
     {
       return Fault(CompileFault::IncompatibleTypes, place);
+    }
+    if (IsBitField(*operand))
+    {
+      return Fault(CompileFault::BadBitField, place);
     }
     type = E(*operand).type;
   }
@@ -1545,6 +1737,16 @@ Result<ExprId> ParserState::ParseLeaf()
   {
   case TokenKind::Number:
   {
+    if (IsFloatingLiteral(token.text))
+    {
+      const auto floating = ReadFloatingLiteral(token.text);
+      if (!floating)
+      {
+        return Fault(floating.error(), place);
+      }
+      Take();
+      return MakeFloating(floating->bits, T().Basic(floating->kind), place);
+    }
     const auto literal = ReadIntegerLiteral(token.text);
     if (!literal)
     {

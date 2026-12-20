@@ -46,6 +46,8 @@ not bar it.
     error and exit status.
   - The flags are `-std=c23 -mlong-double-64 -Wall -Wextra -Werror`. `-mlong-double-64` is there because P-code's
     `long double` is `double`.
+  - [ADR-020](ADR-020-stage-2b-floating-point.md) adds `-ffp-contract=off`, so that clang rounds a multiply and
+    an add separately, as P-code does.
   - Each program is built twice, at `-O0` and at `-O2`, both under AddressSanitizer and UndefinedBehaviorSanitizer
     with recovery off. A test program that leaves what C defines then fails on the reference rather than giving an
     answer that two compilers happen to share. MSVC has no sanitizer for undefined behavior (AGENTS.md §3), so this

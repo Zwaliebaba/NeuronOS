@@ -467,8 +467,8 @@ NcResult result = NcConsoleWrite(NC_IMPORT(NcConsole), NcConsoleStreamOutput, TE
 | Shifting a negative number right | Copies the sign bit |
 | Converting to a narrower signed type | Keeps the low bits |
 | An enum that does not state its type | `int`, or the first of `unsigned`, `long`, `unsigned long` that holds its values |
-| A struct | Its members in order, each at the next multiple of its own alignment. The largest alignment is 8 |
-| A bit-field | Packed from the low bit of a unit of its declared type |
+| A struct | Its members in order, each at the next multiple of its own alignment. The largest alignment is 8, unless `alignas` asks for more: up to 4096 for an object with static storage, 16 in the frame ([ADR-018](ADR/ADR-018-stage-2a-language.md)) |
+| A bit-field | As the System V ABI for x86-64 lays it out: from the low bit of a unit of its declared type, starting the next unit rather than crossing one. Any integer type may hold one, and a plain `int` bit-field is signed ([ADR-018](ADR/ADR-018-stage-2a-language.md)) |
 | The source and execution character sets | UTF-8 |
 | A pointer as an integer | The address; for a function, its number |
 | `main` | `int main(void)` or `int main(int, char**)` |
@@ -529,7 +529,7 @@ This is the draft for that ADR.
   | The bit counts of `<stdbit.h>` | `clz`, `ctz`, `popcnt` |
   | The upper half of a product | `mulhs64`, `mulhu64` |
   | The last step of `exit`; `abort` | `end`; `stop` |
-  | `va_start`, `va_arg`, `va_copy` | Reading the slot of further arguments, and loads |
+  | `va_start` and `va_arg`, as `__nc_va_start` and `__nc_va_arg` | Reading the slot of further arguments; a load and a step of 8 ([ADR-019](ADR/ADR-019-stage-2a-library.md)) |
   | The handle of an import | Its number |
   | Where the heap begins and ends: `__nc_heap_begin`, `__nc_heap_end` | Two addresses the compiler knows ([ADR-017](ADR/ADR-017-the-allocator.md)) |
 
@@ -562,6 +562,20 @@ stage. A later stage adds language and adds no phase.
   `malloc` gives a null pointer when the heap can't hold what is asked for. P-code is not
   changed, and the runtime only bounds the region
   ([ADR-017](ADR/ADR-017-the-allocator.md)).
+- **Stage 2a's language follows the reference compiler where C leaves a choice**: unions, bit-fields,
+  designators, compound literals and `alignas`, with the ceilings each needs
+  ([ADR-018](ADR/ADR-018-stage-2a-language.md)).
+- **Stage 2a's `printf` fails on what it cannot print**: a floating conversion returns a negative
+  number until stage 2b. `va_list` points into the block of further arguments, and the library has
+  one locale and no `errno` yet ([ADR-019](ADR/ADR-019-stage-2a-library.md)).
+- **Stage 2b's constants are refused rather than rounded to the end of the range**: a floating constant that
+  overflows, or that is nonzero and underflows to zero, is an error. A floating value may be in an integer constant
+  expression only as what a cast converts. `float` and `double` are worked out at compile time by P-code's rules, and
+  the reference compiler does not fuse a multiply and an add ([ADR-020](ADR/ADR-020-stage-2b-floating-point.md)).
+- **Stage 2b's library prints and reads the exact value** *(owner)*: `printf`'s floating conversions and `strtod`
+  round once, from the exact binary or decimal value, on big integers, so the digits are the ones glibc prints.
+  `<math.h>` has the routines whose result is exact, and no routine sets `errno`, which the library does not have yet
+  ([ADR-021](ADR/ADR-021-stage-2b-library.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and

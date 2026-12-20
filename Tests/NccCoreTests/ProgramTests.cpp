@@ -317,6 +317,36 @@ int main(void)
     AssertReturned(run, "", 15);
   }
 
+  TEST_METHOD(ADesignatedSubobjectIsInitializedAfresh)
+  {
+    // Defined C that the reference compiler's warnings refuse (ADR-015), so ncc answers for it alone: a later brace list
+    // or string for the same subobject replaces all of it, and a later scalar only the part it names.
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+struct Holder { int x[3]; char name[4]; };
+static struct Holder g_holder = { .x = {1, 2, 3}, .name = "abc", .x = {4}, .name = "x" };
+static void Print(const struct Holder* _holder)
+{
+  for (int index = 0; index < 3; ++index)
+  {
+    putchar('0' + _holder->x[index]);
+  }
+  for (int index = 0; index < 4; ++index)
+  {
+    putchar(_holder->name[index] == 0 ? '.' : _holder->name[index]);
+  }
+  putchar('\n');
+}
+int main(void)
+{
+  struct Holder holder = { .x = {1, 2, 3}, .name = "abc", .x = {4}, .name = "x", .x[2] = 7 };
+  Print(&g_holder);
+  Print(&holder);
+  return 0;
+}
+)C");
+    AssertReturned(run, "400x...\n407x...\n", 0);
+  }
+
   TEST_METHOD(DividingByZeroFaults)
   {
     const ProgramRun run = RunProgram(R"C(int main(int _count, char** _arguments)
@@ -327,6 +357,160 @@ int main(void)
 )C");
     Assert::IsTrue(run.end == ProgramEnd::Faulted);
     Assert::IsTrue(run.fault.kind == PCode::FaultKind::DivisionByZero);
+  }
+
+  TEST_METHOD(DividingAFloatingNumberByZeroDoesNotFault)
+  {
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+#include <string.h>
+static void PrintDouble(double _value)
+{
+  unsigned long long bits = 0;
+  memcpy(&bits, &_value, sizeof bits);
+  printf("%#llx\n", bits);
+}
+int main(int _count, char** _arguments)
+{
+  (void)_arguments;
+  double zero = _count - 1;
+  PrintDouble(1.0 / zero);
+  PrintDouble(-1.0 / zero);
+  PrintDouble(1.0 / -zero);
+  return 0;
+}
+)C");
+    AssertReturned(run, "0x7ff0000000000000\n0xfff0000000000000\n0xfff0000000000000\n");
+  }
+
+  TEST_METHOD(ANumberThatIsNotANumberIsCanonical)
+  {
+    // P-code gives one NaN for each format, positive and quiet; negation keeps a NaN's sign, as `xor` does
+    // (Design/Components.md, "P-code"). What ncc folds is what the interpreter computes.
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+#include <string.h>
+[[nc::builtin]] double sqrt(double);
+[[nc::builtin]] float sqrtf(float);
+static void PrintDouble(double _value)
+{
+  unsigned long long bits = 0;
+  memcpy(&bits, &_value, sizeof bits);
+  printf("%#llx\n", bits);
+}
+static void PrintFloat(float _value)
+{
+  unsigned int bits = 0;
+  memcpy(&bits, &_value, sizeof bits);
+  printf("%#x\n", bits);
+}
+static const double g_folded = 0.0 / 0.0;
+static const double g_negated = -(0.0 / 0.0);
+int main(int _count, char** _arguments)
+{
+  (void)_arguments;
+  double zero = _count - 1;
+  double nan = zero / zero;
+  PrintDouble(nan);
+  PrintDouble(g_folded);
+  PrintDouble(-nan);
+  PrintDouble(g_negated);
+  PrintDouble(-nan + 0);
+  PrintFloat((float)-nan);
+  PrintDouble((double)(float)nan);
+  PrintDouble(sqrt(-1.0 + zero));
+  PrintFloat(sqrtf(-1.0f + (float)zero));
+  return 0;
+}
+)C");
+    AssertReturned(run, "0x7ff8000000000000\n0x7ff8000000000000\n0xfff8000000000000\n0xfff8000000000000\n"
+                        "0x7ff8000000000000\n0x7fc00000\n0x7ff8000000000000\n0x7ff8000000000000\n0x7fc00000\n");
+  }
+
+  TEST_METHOD(AFloatingValueOutsideAnIntegerTypeSaturates)
+  {
+    // C leaves these undefined; P-code saturates, and a number that is not one becomes 0. ncc folds them the same way
+    // (Design/Components.md, "P-code").
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+static double Same(double _value)
+{
+  return _value;
+}
+int main(void)
+{
+  double nan = Same(0.0) / Same(0.0);
+  printf("%d %d %d\n", (int)Same(1e10), (int)Same(-1e10), (int)nan);
+  printf("%d %d %d\n", (int)1e10, (int)-1e10, (int)(0.0 / 0.0));
+  printf("%u %u %lld %llu\n", (unsigned)Same(-5.0), (unsigned)Same(1e10), (long long)Same(1e300), (unsigned long long)Same(-1.0));
+  printf("%d %d %d\n", (signed char)Same(255.0), (unsigned char)Same(-1.0), (short)Same(1e10));
+  printf("%d %d %d\n", (signed char)255.0, (unsigned char)-1.0, (short)1e10);
+  return 0;
+}
+)C");
+    AssertReturned(run, "2147483647 -2147483648 0\n2147483647 -2147483648 0\n0 4294967295 9223372036854775807 0\n-1 255 -1\n"
+                        "-1 255 -1\n");
+  }
+
+  TEST_METHOD(SqrtIsAnInstruction)
+  {
+    const ProgramRun run = RunProgram(R"C(#include <stdio.h>
+#include <string.h>
+[[nc::builtin]] double sqrt(double);
+[[nc::builtin]] float sqrtf(float);
+int main(int _count, char** _arguments)
+{
+  (void)_arguments;
+  double two = _count + 1;
+  double root = sqrt(two);
+  float rootSingle = sqrtf((float)two);
+  unsigned long long bits = 0;
+  unsigned int singleBits = 0;
+  memcpy(&bits, &root, sizeof bits);
+  memcpy(&singleBits, &rootSingle, sizeof singleBits);
+  printf("%#llx %#x\n", bits, singleBits);
+  return 0;
+}
+)C");
+    AssertReturned(run, "0x3ff6a09e667f3bcd 0x3fb504f3\n");
+  }
+
+  TEST_METHOD(ABuiltInSqrtOfAnotherTypeIsRefused)
+  {
+    // The library without Math.c, whose math.h declares sqrt as C does, so that only the built-in's check can refuse it.
+    constexpr std::string_view TEXT = "[[nc::builtin]] float sqrt(float);\nint main(void)\n{\n  return (int)sqrt(4.0f);\n}\n";
+    const LibrarySources& library = Library();
+    std::vector<NccCore::SourceFile> sources;
+    sources.push_back(NccCore::SourceFile{"Program.c", std::span(reinterpret_cast<const std::uint8_t*>(TEXT.data()), TEXT.size()), true});
+    for (std::size_t index = 0; index < library.names.size(); ++index)
+    {
+      const bool isCompiled = library.isCompiled[index] && library.names[index] != "Apps/Libc/Math.c";
+      sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], isCompiled});
+    }
+    NccCore::CompileOptions options;
+    options.includeDirectories = INCLUDE_DIRECTORIES;
+    const auto compiled = NccCore::Compile(sources, options);
+    Assert::IsFalse(compiled.has_value());
+    Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::BadBuiltIn);
+    Assert::AreEqual(4u, compiled.error().place.line);
+  }
+
+  TEST_METHOD(PrintfPrintsALongDoubleAndNumbersThatAreNot)
+  {
+    // What the reference can't be asked: glibc reads %Lf as an 80-bit long double, and a NaN's sign is the machine's.
+    // P-code's NaN is positive, and its negation is negative (ADR-020). -NAN is a float, and converting it to the double
+    // a further argument is makes it the one pattern again, positive.
+    const ProgramRun run = RunProgram(R"C(#include <math.h>
+#include <stdio.h>
+int main(int _count, char** _arguments)
+{
+  (void)_arguments;
+  long double wide = 0.1L;
+  double zero = _count - 1;
+  double nan = zero / zero;
+  printf("[%Lf] [%La] [%.3Le] [%Lg]\n", wide, wide, wide, wide);
+  printf("[%f] [%f] [%F] [%5e] [%-5g|] [%+a] [%05f]\n", nan, -nan, NAN, nan, nan, nan, -NAN);
+  return 0;
+}
+)C");
+    AssertReturned(run, "[0.100000] [0x1.999999999999ap-4] [1.000e-01] [0.1]\n[nan] [-nan] [NAN] [  nan] [nan  |] [+nan] [  nan]\n");
   }
 
   TEST_METHOD(TranslationUnitsAreJoined)

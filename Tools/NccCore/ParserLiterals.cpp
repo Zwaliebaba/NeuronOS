@@ -3,7 +3,11 @@
 #include "Tools/NccCore/ParserLiterals.h"
 
 #include <array>
+#include <bit>
+#include <charconv>
 #include <limits>
+#include <string>
+#include <system_error>
 
 namespace Neuron::NccCore
 {
@@ -360,6 +364,163 @@ std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view 
     }
   }
   return std::unexpected(CompileFault::BadNumber);
+}
+
+bool IsFloatingLiteral(std::string_view _text) noexcept
+{
+  const bool isHex = _text.size() > 1 && _text[0] == '0' && Lower(_text[1]) == 'x';
+  for (const char c : _text)
+  {
+    const char lower = Lower(c);
+    if (c == '.' || (isHex ? lower == 'p' : lower == 'e'))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::expected<FloatingLiteral, CompileFault> ReadFloatingLiteral(std::string_view _text) noexcept
+{
+  // C23 6.4.4.2: the digits of a significand, with a point among them, and an exponent; the exponent is needed when
+  // there is no point, and always in a hexadecimal constant. A digit separator stands between two digits. What is read
+  // is copied without the separators, prefix and suffix, for std::from_chars, which rounds once to nearest.
+  const bool isHex = _text.size() > 1 && _text[0] == '0' && Lower(_text[1]) == 'x';
+  const std::uint32_t base = isHex ? 16 : 10;
+  std::size_t pos = isHex ? 2 : 0;
+  std::string digits;
+  std::size_t significandDigits = 0;
+  bool hasPoint = false;
+  bool anyNonzero = false;
+  bool lastWasDigit = false;
+  for (; pos < _text.size(); ++pos)
+  {
+    const char c = _text[pos];
+    if (c == '\'')
+    {
+      if (!lastWasDigit || pos + 1 >= _text.size() || DigitValue(_text[pos + 1]) >= base)
+      {
+        return std::unexpected(CompileFault::BadNumber);
+      }
+      lastWasDigit = false;
+      continue;
+    }
+    if (c == '.')
+    {
+      if (hasPoint)
+      {
+        return std::unexpected(CompileFault::BadNumber);
+      }
+      hasPoint = true;
+      lastWasDigit = false;
+      digits.push_back(c);
+      continue;
+    }
+    const std::uint32_t digit = DigitValue(c);
+    if (digit >= base)
+    {
+      break;
+    }
+    anyNonzero = anyNonzero || digit != 0;
+    ++significandDigits;
+    lastWasDigit = true;
+    digits.push_back(c);
+  }
+  if (significandDigits == 0 || (pos > 0 && _text[pos - 1] == '\''))
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  bool hasExponent = false;
+  if (pos < _text.size() && Lower(_text[pos]) == (isHex ? 'p' : 'e'))
+  {
+    hasExponent = true;
+    digits.push_back(isHex ? 'p' : 'e');
+    ++pos;
+    if (pos < _text.size() && (_text[pos] == '+' || _text[pos] == '-'))
+    {
+      digits.push_back(_text[pos]);
+      ++pos;
+    }
+    std::size_t exponentDigits = 0;
+    lastWasDigit = false;
+    for (; pos < _text.size(); ++pos)
+    {
+      const char c = _text[pos];
+      if (c == '\'')
+      {
+        if (!lastWasDigit || pos + 1 >= _text.size() || DigitValue(_text[pos + 1]) >= 10)
+        {
+          return std::unexpected(CompileFault::BadNumber);
+        }
+        lastWasDigit = false;
+        continue;
+      }
+      if (c < '0' || c > '9')
+      {
+        break;
+      }
+      ++exponentDigits;
+      lastWasDigit = true;
+      digits.push_back(c);
+    }
+    if (exponentDigits == 0)
+    {
+      return std::unexpected(CompileFault::BadNumber);
+    }
+  }
+  if ((isHex && !hasExponent) || (!isHex && !hasPoint && !hasExponent))
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  // The suffix: none for double, `f` for float, `l` for long double. `df`, `dd` and `dl` are the decimal floating
+  // types, which are not offered.
+  std::string suffix;
+  for (; pos < _text.size(); ++pos)
+  {
+    suffix.push_back(Lower(_text[pos]));
+  }
+  FloatingLiteral literal;
+  if (suffix == "f")
+  {
+    literal.kind = TypeKind::Float;
+  }
+  else if (suffix == "l")
+  {
+    literal.kind = TypeKind::LongDouble;
+  }
+  else if (suffix == "df" || suffix == "dd" || suffix == "dl")
+  {
+    return std::unexpected(CompileFault::NotSupportedYet);
+  }
+  else if (!suffix.empty())
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  const std::chars_format format = isHex ? std::chars_format::hex : std::chars_format::general;
+  const char* const first = digits.data();
+  const char* const last = digits.data() + digits.size();
+  std::from_chars_result read;
+  if (literal.kind == TypeKind::Float)
+  {
+    float value = 0;
+    read = std::from_chars(first, last, value, format);
+    literal.bits = std::bit_cast<std::uint32_t>(value);
+  }
+  else
+  {
+    double value = 0;
+    read = std::from_chars(first, last, value, format);
+    literal.bits = std::bit_cast<std::uint64_t>(value);
+  }
+  if (read.ec == std::errc::result_out_of_range && anyNonzero)
+  {
+    return std::unexpected(CompileFault::OutOfRange);
+  }
+  if (read.ec != std::errc{} || read.ptr != last)
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  return literal;
 }
 
 std::expected<std::int32_t, CompileFault> ReadCharacterLiteral(std::string_view _text) noexcept

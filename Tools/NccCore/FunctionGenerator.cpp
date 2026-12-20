@@ -58,6 +58,8 @@ struct Location
 {
   std::uint16_t base = 0;
   std::uint64_t offset = 0;
+  std::uint8_t bitOffset = 0; // a bit-field: its first bit in the unit of its type at the address
+  std::uint8_t bitWidth = 0;  // a bit-field: its width; zero for a location that is not one
 };
 
 class Generator
@@ -105,6 +107,8 @@ public:
         m_homes[parameter] = Home{Home::Kind::Slot, slot, 0};
       }
     }
+    // A function that takes a varying number of arguments has one more: the address of the block that holds them.
+    m_varargsSlot = m_types.SignatureOf(decl.type).isVariadic ? AllocateSlot() : 0;
     m_output.parameterCount = m_nextSlot;
     for (std::uint32_t index = 0; index < decl.localCount; ++index)
     {
@@ -113,7 +117,8 @@ public:
       const TypeId type = localDecl.type;
       const bool inMemory =
         localDecl.isAddressTaken || m_types.KindOf(m_types.Unqualified(type)) == TypeKind::Array || m_types.IsRecord(type);
-      m_homes[local] = inMemory ? Home{Home::Kind::Frame, 0, AllocateFrame(type)} : Home{Home::Kind::Slot, AllocateSlot(), 0};
+      m_homes[local] = inMemory || localDecl.alignBytes != 0 ? Home{Home::Kind::Frame, 0, AllocateFrame(type, localDecl.alignBytes)}
+                                                             : Home{Home::Kind::Slot, AllocateSlot(), 0};
     }
     m_labels.resize(decl.labelCount);
     for (std::uint32_t& label : m_labels)
@@ -285,9 +290,10 @@ private:
     return static_cast<std::uint16_t>(first);
   }
 
-  std::uint64_t AllocateFrame(TypeId _type) noexcept
+  std::uint64_t AllocateFrame(TypeId _type, std::uint64_t _alignBytes = 0) noexcept
   {
-    const std::uint64_t alignment = std::max<std::uint64_t>(m_types.AlignOf(_type), 1);
+    // The frame is aligned to 16, so an object asks for no more than that (ADR-018).
+    const std::uint64_t alignment = std::max<std::uint64_t>({m_types.AlignOf(_type), _alignBytes, 1});
     m_frameBytes = RoundUp(m_frameBytes, alignment);
     const std::uint64_t offset = m_frameBytes;
     m_frameBytes += std::max<std::uint64_t>(m_types.SizeOf(_type), 1);
@@ -356,6 +362,18 @@ private:
     }
   }
 
+  /// Whether a value of `_type` is a floating number in its slot; and whether it is binary32.
+  bool IsFloatingValue(TypeId _type) const noexcept
+  {
+    const TypeKind kind = BasicKind(_type);
+    return kind == TypeKind::Float || kind == TypeKind::Double || kind == TypeKind::LongDouble;
+  }
+
+  bool IsSingle(TypeId _type) const noexcept
+  {
+    return BasicKind(_type) == TypeKind::Float;
+  }
+
   std::uint64_t PointeeBytes(TypeId _pointer) const noexcept
   {
     return m_types.SizeOf(m_types.Get(m_types.Unqualified(_pointer)).target);
@@ -420,12 +438,84 @@ private:
     }
     const std::uint16_t slot = AllocateSlot();
     Materialize(_location, slot);
-    return Location{slot, 0};
+    return Location{slot, 0, _location.bitOffset, _location.bitWidth};
+  }
+
+  /// The load of a whole unit of `_type`, zero-extended, that a bit-field is read and written through.
+  Opcode UnitLoad(TypeId _type) const noexcept
+  {
+    switch (m_types.SizeOf(_type))
+    {
+    case 1:
+      return Opcode::Ld8U;
+    case 2:
+      return Opcode::Ld16U;
+    case 4:
+      return Opcode::Ld32U;
+    default:
+      return Opcode::Ld64;
+    }
+  }
+
+  /// A bit-field's value: its unit, moved so that its bits are the top ones, and moved back down extending its sign
+  /// if its type is signed.
+  void LoadBits(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    EmitF(UnitLoad(_type), _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
+    const std::uint16_t amount = AllocateSlot();
+    EmitK(Opcode::Const32, amount, 64u - _near.bitOffset - _near.bitWidth);
+    EmitF(Opcode::Shl64, _slot, _slot, amount);
+    EmitK(Opcode::Const32, amount, 64u - _near.bitWidth);
+    EmitF(m_types.IsSigned(_type) ? Opcode::ShrS64 : Opcode::ShrU64, _slot, _slot, amount);
+  }
+
+  /// Writes the low bits of `_slot` into a bit-field, keeping the rest of its unit.
+  void StoreBits(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    const std::uint64_t fieldMask = (_near.bitWidth == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << _near.bitWidth) - 1)
+                                    << _near.bitOffset;
+    const std::uint16_t unit = AllocateSlot();
+    const std::uint16_t bits = AllocateSlot();
+    const std::uint16_t number = AllocateSlot();
+    EmitF(UnitLoad(_type), unit, _near.base, static_cast<std::uint16_t>(_near.offset));
+    EmitK(Opcode::Const32, number, _near.bitOffset);
+    EmitF(Opcode::Shl64, bits, _slot, number);
+    EmitConstant(number, fieldMask, true);
+    EmitF(Opcode::And64, bits, bits, number);
+    EmitConstant(number, ~fieldMask, true);
+    EmitF(Opcode::And64, unit, unit, number);
+    EmitF(Opcode::Or64, unit, unit, bits);
+    StoreUnit(unit, _near, _type);
+  }
+
+  void StoreUnit(std::uint16_t _slot, Location _near, TypeId _type) noexcept
+  {
+    Opcode opcode = Opcode::St64;
+    switch (m_types.SizeOf(_type))
+    {
+    case 1:
+      opcode = Opcode::St8;
+      break;
+    case 2:
+      opcode = Opcode::St16;
+      break;
+    case 4:
+      opcode = Opcode::St32;
+      break;
+    default:
+      break;
+    }
+    EmitF(opcode, _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
   }
 
   void Load(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
+    if (near.bitWidth != 0)
+    {
+      LoadBits(_slot, near, _type);
+      return;
+    }
     Opcode opcode = Opcode::Ld64;
     switch (BasicKind(_type))
     {
@@ -459,22 +549,12 @@ private:
   void Store(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
-    Opcode opcode = Opcode::St64;
-    switch (m_types.SizeOf(_type))
+    if (near.bitWidth != 0)
     {
-    case 1:
-      opcode = Opcode::St8;
-      break;
-    case 2:
-      opcode = Opcode::St16;
-      break;
-    case 4:
-      opcode = Opcode::St32;
-      break;
-    default:
-      break;
+      StoreBits(_slot, near, _type);
+      return;
     }
-    EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+    StoreUnit(_slot, near, _type);
   }
 
   /// Copies `_sizeBytes` from the address in `_source` to `_target`.
@@ -513,7 +593,18 @@ private:
       }
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
+      if (IsFloatingValue(_from))
+      {
+        // Zero is zero whatever its sign, and what is not a number is not zero: `fne` against the zero bits.
+        EmitF(IsSingle(_from) ? Opcode::FNe32 : Opcode::FNe64, _target, _source, zero);
+        return;
+      }
       EmitF(Is64(_from) ? Opcode::Ne64 : Opcode::Ne32, _target, _source, zero);
+      return;
+    }
+    if (IsFloatingValue(_to) || IsFloatingValue(_from))
+    {
+      ConvertFloating(_target, _source, _from, _to);
       return;
     }
     if (Is64(_to))
@@ -558,10 +649,74 @@ private:
     }
   }
 
+  /// A conversion to or from a floating type (Design/Compiler.md, "Instructions"). An integer narrower than int is
+  /// converted through int, which its slot already holds it as; a floating number becomes one narrower than int through
+  /// a signed 32-bit integer, which is then narrowed as an integer would be.
+  void ConvertFloating(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
+  {
+    const TypeKind from = BasicKind(_from);
+    const TypeKind to = BasicKind(_to);
+    if (IsFloatingValue(_from) && IsFloatingValue(_to))
+    {
+      if (IsSingle(_from) == IsSingle(_to))
+      {
+        if (_target != _source)
+        {
+          EmitF(Opcode::Mov, _target, _source, 0);
+        }
+        return;
+      }
+      EmitF(IsSingle(_from) ? Opcode::F32To64 : Opcode::F64To32, _target, _source, 0);
+      return;
+    }
+    if (IsFloatingValue(_to))
+    {
+      const bool single = IsSingle(_to);
+      Opcode opcode = single ? Opcode::I32SToF32 : Opcode::I32SToF64;
+      if (Is64(_from))
+      {
+        opcode = IsSigned(_from) ? (single ? Opcode::I64SToF32 : Opcode::I64SToF64) : (single ? Opcode::I64UToF32 : Opcode::I64UToF64);
+      }
+      else if (from == TypeKind::UnsignedInt)
+      {
+        opcode = single ? Opcode::I32UToF32 : Opcode::I32UToF64;
+      }
+      EmitF(opcode, _target, _source, 0);
+      return;
+    }
+    const bool single = IsSingle(_from);
+    switch (to)
+    {
+    case TypeKind::Long:
+    case TypeKind::LongLong:
+      EmitF(single ? Opcode::F32ToI64S : Opcode::F64ToI64S, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedLong:
+    case TypeKind::UnsignedLongLong:
+      EmitF(single ? Opcode::F32ToI64U : Opcode::F64ToI64U, _target, _source, 0);
+      return;
+    case TypeKind::UnsignedInt:
+      EmitF(single ? Opcode::F32ToI32U : Opcode::F64ToI32U, _target, _source, 0);
+      return;
+    default:
+      break;
+    }
+    EmitF(single ? Opcode::F32ToI32S : Opcode::F64ToI32S, _target, _source, 0);
+    if (to != TypeKind::Int)
+    {
+      Convert(_target, _target, m_types.Basic(TypeKind::Int), _to); // a char or a short is narrowed again
+    }
+  }
+
   // ---- Operators ----
 
   void Arithmetic(Operator _op, std::uint16_t _target, std::uint16_t _left, std::uint16_t _right, TypeId _type) noexcept
   {
+    if (IsFloatingValue(_type))
+    {
+      FloatingArithmetic(_op, _target, _left, _right, IsSingle(_type));
+      return;
+    }
     const bool is64 = Is64(_type);
     const bool isSigned = IsSigned(_type);
     const auto pick = [&](Opcode _op32, Opcode _op64) noexcept { return is64 ? _op64 : _op32; };
@@ -622,6 +777,54 @@ private:
       break;
     case Operator::None:
       break;
+    }
+    EmitF(opcode, _target, left, right);
+  }
+
+  void FloatingArithmetic(Operator _op, std::uint16_t _target, std::uint16_t _left, std::uint16_t _right, bool _single) noexcept
+  {
+    const auto pick = [&](Opcode _op32, Opcode _op64) noexcept { return _single ? _op32 : _op64; };
+    std::uint16_t left = _left;
+    std::uint16_t right = _right;
+    Opcode opcode = Opcode::FAdd64;
+    switch (_op)
+    {
+    case Operator::Add:
+      opcode = pick(Opcode::FAdd32, Opcode::FAdd64);
+      break;
+    case Operator::Subtract:
+      opcode = pick(Opcode::FSub32, Opcode::FSub64);
+      break;
+    case Operator::Multiply:
+      opcode = pick(Opcode::FMul32, Opcode::FMul64);
+      break;
+    case Operator::Divide:
+      opcode = pick(Opcode::FDiv32, Opcode::FDiv64);
+      break;
+    case Operator::Equal:
+      opcode = pick(Opcode::FEq32, Opcode::FEq64);
+      break;
+    case Operator::NotEqual:
+      opcode = pick(Opcode::FNe32, Opcode::FNe64);
+      break;
+    case Operator::Less:
+      opcode = pick(Opcode::FLt32, Opcode::FLt64);
+      break;
+    case Operator::LessEqual:
+      opcode = pick(Opcode::FLe32, Opcode::FLe64);
+      break;
+    case Operator::Greater:
+      opcode = pick(Opcode::FLt32, Opcode::FLt64);
+      std::swap(left, right);
+      break;
+    case Operator::GreaterEqual:
+      opcode = pick(Opcode::FLe32, Opcode::FLe64);
+      std::swap(left, right);
+      break;
+    default:
+      // The parser gives a floating type to no other operator.
+      Fault(CompileFault::NotSupportedYet, m_place);
+      return;
     }
     EmitF(opcode, _target, left, right);
   }
@@ -710,6 +913,23 @@ private:
     return temporary;
   }
 
+  /// A scalar as `jz` and `jnz` test it, which is whether its slot is zero. A floating number is compared with zero
+  /// first, so that minus zero is false and what is not a number is true.
+  std::uint16_t Condition(ExprId _expr, std::uint32_t _depth) noexcept
+  {
+    const TypeId type = ExprOf(_expr).type;
+    const std::uint16_t value = Operand(_expr, _depth);
+    if (!IsFloatingValue(type))
+    {
+      return value;
+    }
+    const std::uint16_t zero = AllocateSlot();
+    const std::uint16_t test = AllocateSlot();
+    EmitK(Opcode::Const32, zero, 0);
+    EmitF(IsSingle(type) ? Opcode::FNe32 : Opcode::FNe64, test, value, zero);
+    return test;
+  }
+
   /// Where an lvalue, or a value of struct type, is.
   Location LocationOf(ExprId _expr, std::uint32_t _depth) noexcept
   {
@@ -748,12 +968,21 @@ private:
       EmitConstant(slot, m_layout.stringAddresses[expr.value], true);
       return Location{slot, 0};
     }
+    case ExprKind::CompoundLiteral:
+    {
+      // Initialized where it is evaluated, every time; the parser keeps it in the frame.
+      const DeclId decl = expr.decl;
+      Declaration(decl, _depth + 1);
+      return Location{STACK_SLOT, HomeOf(decl).offset};
+    }
     case ExprKind::Dereference:
       return Location{Operand(expr.first, _depth), 0};
     case ExprKind::Member:
     {
       Location location = ExprOf(expr.first).isLvalue ? LocationOf(expr.first, _depth + 1) : Location{Operand(expr.first, _depth), 0};
       location.offset += expr.value;
+      location.bitOffset = expr.bitOffset;
+      location.bitWidth = expr.bitWidth;
       return location;
     }
     default:
@@ -799,6 +1028,9 @@ private:
     case ExprKind::Call:
       Call(expr, _target, _depth);
       break;
+    case ExprKind::VaArg:
+      VaArg(expr, _target, _depth); // moves the list on whether or not its value is wanted
+      break;
     case ExprKind::Comma:
       Value(expr.first, NO_SLOT, _depth + 1);
       m_nextSlot = mark;
@@ -839,6 +1071,7 @@ private:
     switch (_expr.kind)
     {
     case ExprKind::Integer:
+    case ExprKind::Floating:
       EmitConstant(_target, _expr.value, Is64(_expr.type));
       return;
     case ExprKind::Load:
@@ -863,6 +1096,7 @@ private:
       return;
     case ExprKind::Object:
     case ExprKind::String:
+    case ExprKind::CompoundLiteral:
     case ExprKind::Dereference:
     case ExprKind::Member:
       // An lvalue asked for as a value is only ever one of struct type, whose value is its address.
@@ -878,6 +1112,9 @@ private:
       EmitK(Opcode::Const32, _target, number);
       return;
     }
+    case ExprKind::VaArg:
+      VaArg(_expr, _target, _depth);
+      return;
     case ExprKind::ImportHandle:
     {
       const std::string_view name = m_types.RecordOf(m_types.Unqualified(_expr.operationType)).tag;
@@ -895,6 +1132,15 @@ private:
     case ExprKind::Negate:
     {
       const std::uint16_t value = Operand(_expr.first, _depth);
+      if (IsFloatingValue(_expr.type))
+      {
+        // The sign bit flipped, and nothing else (Design/Compiler.md, "Instructions").
+        const std::uint16_t sign = AllocateSlot();
+        const bool single = IsSingle(_expr.type);
+        EmitConstant(sign, single ? 0x80000000ull : 0x8000000000000000ull, !single);
+        EmitF(single ? Opcode::Xor32 : Opcode::Xor64, _target, value, sign);
+        return;
+      }
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
       EmitF(Is64(_expr.type) ? Opcode::Sub64 : Opcode::Sub32, _target, zero, value);
@@ -918,10 +1164,16 @@ private:
     }
     case ExprKind::LogicalNot:
     {
+      const TypeId operandType = ExprOf(_expr.first).type;
       const std::uint16_t value = Operand(_expr.first, _depth);
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
-      EmitF(Is64(ExprOf(_expr.first).type) ? Opcode::Eq64 : Opcode::Eq32, _target, value, zero);
+      if (IsFloatingValue(operandType))
+      {
+        EmitF(IsSingle(operandType) ? Opcode::FEq32 : Opcode::FEq64, _target, value, zero);
+        return;
+      }
+      EmitF(Is64(operandType) ? Opcode::Eq64 : Opcode::Eq32, _target, value, zero);
       return;
     }
     case ExprKind::Binary:
@@ -984,6 +1236,14 @@ private:
     const Location target = LocationOf(_expr.first, _depth + 1);
     const std::uint16_t value = Operand(_expr.second, _depth);
     Store(value, target, type);
+    if (target.bitWidth != 0 && _target != NO_SLOT)
+    {
+      // The value of an assignment is what the object holds after it: for a bit-field, what its width kept.
+      const std::uint16_t stored = AllocateSlot();
+      Load(stored, target, type);
+      Move(_target, stored);
+      return;
+    }
     Move(_target, value);
   }
 
@@ -1028,6 +1288,10 @@ private:
     if (slot == NO_SLOT)
     {
       Store(result, target, type);
+      if (target.bitWidth != 0)
+      {
+        Load(result, target, type);
+      }
     }
     Move(_target, result);
   }
@@ -1079,6 +1343,14 @@ private:
         EmitF(Opcode::Xor32, value, value, one);
       }
     }
+    else if (IsFloatingValue(type))
+    {
+      // One added or taken away as a floating number of the type: 1.0f is 0x3F800000, 1.0 is 0x3FF0000000000000.
+      const bool single = IsSingle(type);
+      const std::uint16_t one = AllocateSlot();
+      EmitConstant(one, single ? 0x3F800000ull : 0x3FF0000000000000ull, !single);
+      FloatingArithmetic(isIncrement ? Operator::Add : Operator::Subtract, value, value, one, single);
+    }
     else
     {
       EmitK(Is64(type) ? Opcode::AddI64 : Opcode::AddI32, value, isIncrement ? 1u : 0xFFFFFFFFu);
@@ -1090,6 +1362,10 @@ private:
     if (slot == NO_SLOT)
     {
       Store(value, target, type);
+      if (target.bitWidth != 0 && !isPost)
+      {
+        Load(value, target, type);
+      }
     }
     if (!isPost)
     {
@@ -1101,7 +1377,7 @@ private:
   {
     const std::uint32_t otherwise = NewLabel();
     const std::uint32_t done = NewLabel();
-    const std::uint16_t condition = Operand(_expr.first, _depth);
+    const std::uint16_t condition = Condition(_expr.first, _depth);
     Jump(Opcode::Jz, condition, otherwise);
     const bool hasValue = _target != NO_SLOT && !m_types.IsVoid(_expr.type);
     const std::uint32_t result = hasValue ? AllocateSlot() : NO_SLOT;
@@ -1126,9 +1402,9 @@ private:
     const std::uint32_t done = NewLabel();
     const Opcode test = isAnd ? Opcode::Jz : Opcode::Jnz;
     const std::uint32_t mark = m_nextSlot;
-    Jump(test, Operand(_expr.first, _depth), decided);
+    Jump(test, Condition(_expr.first, _depth), decided);
     m_nextSlot = mark;
-    Jump(test, Operand(_expr.second, _depth), decided);
+    Jump(test, Condition(_expr.second, _depth), decided);
     m_nextSlot = mark;
     const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
     EmitK(Opcode::Const32, result, isAnd ? 1u : 0u);
@@ -1164,8 +1440,11 @@ private:
     const bool isDirect = callee.kind == ExprKind::FunctionAddress;
 
     // The run of slots: the function's number for a call through a pointer, the stack's address, where a struct
-    // result goes, the arguments.
-    const std::uint32_t parameterCount = 1 + (returnsRecord ? 1 : 0) + _expr.argumentCount;
+    // result goes, the arguments, and for a function that takes a varying number of them, the address of a block on
+    // this function's stack that holds the further ones, 8 bytes each (Design/Compiler.md, "Calls").
+    const Signature& signature = m_types.SignatureOf(functionType);
+    const auto namedCount = static_cast<std::uint32_t>(signature.parameters.size());
+    const std::uint32_t parameterCount = 1 + (returnsRecord ? 1 : 0) + namedCount + (signature.isVariadic ? 1 : 0);
     const std::uint16_t base = AllocateSlots(parameterCount + (isDirect ? 0 : 1));
     if (!isDirect)
     {
@@ -1180,7 +1459,7 @@ private:
       result = next++;
       Materialize(Location{STACK_SLOT, AllocateTemporary(m_types.SizeOf(returns))}, result);
     }
-    for (std::uint32_t index = 0; index < _expr.argumentCount; ++index)
+    for (std::uint32_t index = 0; index < namedCount; ++index)
     {
       const ExprId argument = m_program.arguments[_expr.argumentFirst + index];
       const TypeId type = ExprOf(argument).type;
@@ -1199,6 +1478,10 @@ private:
       {
         Value(argument, slot, _depth + 1);
       }
+    }
+    if (signature.isVariadic)
+    {
+      FurtherArguments(_expr, namedCount, static_cast<std::uint16_t>(next + namedCount), _depth);
     }
     std::uint16_t valueSlot = 0;
     if (returnsValue)
@@ -1226,6 +1509,63 @@ private:
     if (returnsRecord)
     {
       Move(_target, result);
+    }
+  }
+
+  /// The block of a call's further arguments, 8 bytes each, and its address in `_slot`. A struct or a union is copied,
+  /// and the copy's address is what the block holds.
+  void FurtherArguments(const Expr& _expr, std::uint32_t _namedCount, std::uint16_t _slot, std::uint32_t _depth) noexcept
+  {
+    const std::uint32_t furtherCount = _expr.argumentCount - _namedCount;
+    const std::uint64_t block = AllocateTemporary(std::uint64_t{8} * furtherCount);
+    const TypeId word = m_types.Basic(TypeKind::UnsignedLong);
+    for (std::uint32_t index = 0; index < furtherCount; ++index)
+    {
+      const std::uint32_t mark = m_nextSlot;
+      const ExprId argument = m_program.arguments[_expr.argumentFirst + _namedCount + index];
+      const TypeId type = ExprOf(argument).type;
+      const std::uint16_t value = AllocateSlot();
+      if (m_types.IsRecord(type))
+      {
+        const std::uint16_t source = Operand(argument, _depth);
+        const Location copy{STACK_SLOT, AllocateTemporary(m_types.SizeOf(type))};
+        CopyBytes(copy, source, m_types.SizeOf(type));
+        Materialize(copy, value);
+      }
+      else
+      {
+        Value(argument, value, _depth + 1);
+      }
+      Store(value, Location{STACK_SLOT, block + std::uint64_t{8} * index}, word);
+      m_nextSlot = mark;
+    }
+    Materialize(Location{STACK_SLOT, block}, _slot);
+  }
+
+  /// `va_arg`: the value where the list points, then the list moved on by 8.
+  void VaArg(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const TypeId listType = m_types.Unqualified(ExprOf(_expr.first).type);
+    const std::uint32_t slot = SlotOfLvalue(_expr.first);
+    Location list;
+    std::uint16_t pointer = 0;
+    if (slot != NO_SLOT)
+    {
+      pointer = static_cast<std::uint16_t>(slot);
+    }
+    else
+    {
+      list = LocationOf(_expr.first, _depth + 1);
+      pointer = AllocateSlot();
+      Load(pointer, list, listType);
+    }
+    const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+    // A struct's value is its address, which is what the block holds for one.
+    Load(result, Location{pointer, 0}, m_types.IsRecord(_expr.type) ? listType : _expr.type);
+    EmitK(Opcode::AddI64, pointer, 8);
+    if (slot == NO_SLOT)
+    {
+      Store(pointer, list, listType);
     }
   }
 
@@ -1289,6 +1629,17 @@ private:
       EmitF(Opcode::End, reduced, 0, 0);
       return;
     }
+    if (_name == "__nc_va_start")
+    {
+      // The address of the further arguments, which only a function that takes them has.
+      if (m_varargsSlot == 0)
+      {
+        Fault(CompileFault::BadBuiltIn, _expr.place);
+        return;
+      }
+      Move(_target, m_varargsSlot);
+      return;
+    }
     if (_name == "__nc_heap_begin" || _name == "__nc_heap_end")
     {
       // Two addresses the compiler knows (ADR-017).
@@ -1296,6 +1647,20 @@ private:
       {
         EmitConstant(static_cast<std::uint16_t>(_target), _name == "__nc_heap_begin" ? m_layout.heapBegin : m_layout.heapEnd, true);
       }
+      return;
+    }
+    if (_name == "sqrt" || _name == "sqrtf")
+    {
+      // `fsqrt64` and `fsqrt32`, for a declaration of the type math.h gives each: one argument and a result of the type.
+      const TypeKind kind = _name == "sqrt" ? TypeKind::Double : TypeKind::Float;
+      if (_expr.argumentCount != 1 || BasicKind(_expr.type) != kind || BasicKind(ExprOf(argument(0)).type) != kind)
+      {
+        Fault(CompileFault::BadBuiltIn, _expr.place);
+        return;
+      }
+      const std::uint16_t value = Operand(argument(0), _depth);
+      const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+      EmitF(kind == TypeKind::Double ? Opcode::FSqrt64 : Opcode::FSqrt32, result, value, 0);
       return;
     }
     // The block routines: their three arguments side by side.
@@ -1357,7 +1722,7 @@ private:
     case StmtKind::If:
     {
       const std::uint32_t otherwise = NewLabel();
-      Jump(Opcode::Jz, Operand(stmt.expr, _depth), otherwise);
+      Jump(Opcode::Jz, Condition(stmt.expr, _depth), otherwise);
       m_nextSlot = mark;
       Statement(stmt.body, _depth + 1);
       if (stmt.otherwise == NO_NODE)
@@ -1377,7 +1742,7 @@ private:
       const Targets targets{NewLabel(), NewLabel()};
       m_targets[_stmt] = targets;
       Bind(targets.continueLabel);
-      Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+      Jump(Opcode::Jz, Condition(stmt.expr, _depth), targets.breakLabel);
       m_nextSlot = mark;
       Statement(stmt.body, _depth + 1);
       Jump(Opcode::Jmp, 0, targets.continueLabel);
@@ -1392,7 +1757,7 @@ private:
       Bind(top);
       Statement(stmt.body, _depth + 1);
       Bind(targets.continueLabel);
-      Jump(Opcode::Jnz, Operand(stmt.expr, _depth), top);
+      Jump(Opcode::Jnz, Condition(stmt.expr, _depth), top);
       Bind(targets.breakLabel);
       break;
     }
@@ -1406,7 +1771,7 @@ private:
       Bind(top);
       if (stmt.expr != NO_NODE)
       {
-        Jump(Opcode::Jz, Operand(stmt.expr, _depth), targets.breakLabel);
+        Jump(Opcode::Jz, Condition(stmt.expr, _depth), targets.breakLabel);
         m_nextSlot = loopMark;
       }
       Statement(stmt.body, _depth + 1);
@@ -1545,8 +1910,18 @@ private:
     {
       const std::uint32_t mark = m_nextSlot;
       const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
-      const Location target{STACK_SLOT, home.offset + piece.offsetBytes};
-      if (piece.kind == PieceKind::Bytes)
+      const Location target{STACK_SLOT, home.offset + piece.offsetBytes, piece.bitOffset, piece.bitWidth};
+      if (piece.kind == PieceKind::Zero)
+      {
+        const std::uint16_t address = AllocateSlot();
+        const std::uint16_t zero = AllocateSlot();
+        const std::uint16_t size = AllocateSlot();
+        Materialize(target, address);
+        EmitK(Opcode::Const32, zero, 0);
+        EmitConstant(size, piece.byteCount, true);
+        EmitF(Opcode::Fill, address, zero, size);
+      }
+      else if (piece.kind == PieceKind::Bytes)
       {
         const std::uint16_t source = AllocateSlot();
         EmitConstant(source, m_layout.stringAddresses[piece.stringIndex], true);
@@ -1576,6 +1951,7 @@ private:
   std::uint32_t m_nextSlot = 1;
   std::uint32_t m_slotCountMax = 1;
   std::uint16_t m_resultSlot = 0;
+  std::uint16_t m_varargsSlot = 0; // the slot of the further arguments' address, in a function that has them; else 0
   bool m_returnsRecord = false;
 
   std::uint64_t m_frameBytes = 0;      // the locals that live in memory

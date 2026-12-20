@@ -78,9 +78,13 @@ struct Type
 /// A member of a struct or a union.
 struct Member
 {
-  std::string_view name;
+  std::string_view name; // empty for an anonymous struct or union member
   TypeId type = NO_TYPE;
-  std::uint64_t offsetBytes = 0;
+  std::uint64_t offsetBytes = 0; // a bit-field: where the unit of its type that holds it starts
+  std::uint64_t alignBytes = 0;  // its `alignas`, when stricter than its type's; zero otherwise
+  bool isBitField = false;
+  std::uint32_t bitWidth = 0;  // a bit-field's width; zero for one that only pads to the next unit
+  std::uint32_t bitOffset = 0; // a bit-field's first bit in its unit, counted from the least significant
 };
 
 /// What a struct type says about the interface it is (Design/Components.md, "Writing an interface").
@@ -167,8 +171,9 @@ public:
   [[nodiscard]] std::uint64_t SizeOf(TypeId _type) const noexcept;
   [[nodiscard]] std::uint32_t AlignOf(TypeId _type) const noexcept;
 
-  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept; // bool, the char types, the integers, enums
-  [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;  // an integer type that is signed; an enum by its underlying
+  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums
+  [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;   // an integer type that is signed; an enum by its underlying
+  [[nodiscard]] bool IsFloating(TypeId _type) const noexcept; // float, double, long double
   [[nodiscard]] bool IsArithmetic(TypeId _type) const noexcept;
   [[nodiscard]] bool IsScalar(TypeId _type) const noexcept; // arithmetic, a pointer, or nullptr_t
   [[nodiscard]] bool IsPointer(TypeId _type) const noexcept;

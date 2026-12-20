@@ -14,8 +14,8 @@ namespace Neuron::NccCore
 namespace
 {
 
-constexpr std::array BUILT_IN_NAMES =
-  std::to_array<std::string_view>({"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end"});
+constexpr std::array BUILT_IN_NAMES = std::to_array<std::string_view>(
+  {"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end", "__nc_va_start", "sqrt", "sqrtf"});
 
 /// Whether `_value` is one of the values the integer type `_type` holds.
 bool FitsType(const TypeTable& _types, std::int64_t _value, TypeId _type) noexcept
@@ -111,7 +111,7 @@ Result<Specifiers> ParserState::ParseSpecifiers(SpecifierContext _context)
   words.typePlace = specifiers.place;
   while (true)
   {
-    if (IsWord("struct") || IsWord("enum"))
+    if (IsWord("struct") || IsWord("union") || IsWord("enum"))
     {
       if (const Result<void> tag = ParseTagSpecifier(specifiers, words); !tag)
       {
@@ -144,7 +144,7 @@ Result<void> ParserState::ParseTagSpecifier(Specifiers& _specifiers, SpecifierWo
     return Fault(CompileFault::BadDeclarationSpecifiers, place);
   }
   _words.typePlace = place;
-  const Result<TypeId> type = IsWord("struct") ? ParseStructSpecifier(_specifiers) : ParseEnumSpecifier(_specifiers);
+  const Result<TypeId> type = IsWord("enum") ? ParseEnumSpecifier(_specifiers) : ParseStructSpecifier(_specifiers);
   if (!type)
   {
     return Failure(type.error());
@@ -230,6 +230,14 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
+  if (text == "alignas" || text == "_Alignas")
+  {
+    if (const Result<void> aligned = ParseAlignas(_context, _specifiers); !aligned)
+    {
+      return Failure(aligned.error());
+    }
+    return true;
+  }
   if (text == "inline" || text == "_Noreturn")
   {
     if (_context != SpecifierContext::Declaration)
@@ -246,14 +254,13 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     Take();
     return true;
   }
-  if (text == "float" || text == "double" || text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" ||
-      text == "_Decimal128" || text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic" || text == "union" ||
-      text == "alignas" || text == "_Alignas")
+  if (text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" || text == "_Decimal128" ||
+      text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
   }
   const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
-                          text == "unsigned" || text == "bool" || text == "_Bool";
+                          text == "unsigned" || text == "bool" || text == "_Bool" || text == "float" || text == "double";
   if (isBaseWord)
   {
     if (_words.hasOther)
@@ -272,6 +279,8 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
        : text == "long"     ? _words.longCount
        : text == "signed"   ? _words.signedCount
        : text == "unsigned" ? _words.unsignedCount
+       : text == "float"    ? _words.floatCount
+       : text == "double"   ? _words.doubleCount
                             : _words.boolCount);
     Take();
     return true;
@@ -298,15 +307,27 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
   {
     if (_words.signedCount > 1 || _words.unsignedCount > 1 || (_words.signedCount > 0 && _words.unsignedCount > 0) ||
         _words.voidCount > 1 || _words.charCount > 1 || _words.shortCount > 1 || _words.intCount > 1 || _words.boolCount > 1 ||
-        _words.longCount > 2)
+        _words.longCount > 2 || _words.floatCount > 1 || _words.doubleCount > 1)
     {
       return invalid;
     }
+    const int floating = _words.floatCount + _words.doubleCount;
     const bool isSigned = _words.signedCount > 0;
     const bool isUnsigned = _words.unsignedCount > 0;
     const int sign = _words.signedCount + _words.unsignedCount;
     TypeKind kind = TypeKind::Int;
-    if (_words.voidCount > 0)
+    if (floating > 0)
+    {
+      // `float`, `double` and `long double`, which is double here (Design/Compiler.md, "What C means here").
+      const bool isLongDouble = _words.doubleCount > 0 && _words.longCount == 1;
+      if (floating > 1 || _words.voidCount + _words.charCount + _words.shortCount + _words.intCount + sign + _words.boolCount > 0 ||
+          (_words.longCount > 0 && !isLongDouble))
+      {
+        return invalid;
+      }
+      kind = _words.floatCount > 0 ? TypeKind::Float : (isLongDouble ? TypeKind::LongDouble : TypeKind::Double);
+    }
+    else if (_words.voidCount > 0)
     {
       if (_words.charCount + _words.shortCount + _words.intCount + _words.longCount + sign + _words.boolCount > 0)
       {
@@ -389,6 +410,8 @@ Result<TypeId> ParserState::ParseStructSpecifier(Specifiers& _specifiers)
 
 Result<TypeId> ParserState::ParseStructHead(Specifiers& _specifiers, Place& _tagPlace)
 {
+  const bool isUnion = IsWord("union");
+  const TypeKind kind = isUnion ? TypeKind::Union : TypeKind::Struct;
   const Place structPlace = Take().place;
   Result<Attributes> attributes = ParseAttributeSequence();
   if (!attributes)
@@ -432,14 +455,14 @@ Result<TypeId> ParserState::ParseStructHead(Specifiers& _specifiers, Place& _tag
   }
   if (record != NO_TYPE)
   {
-    if (T().KindOf(record) != TypeKind::Struct)
+    if (T().KindOf(record) != kind)
     {
       return Fault(CompileFault::Redeclared, _tagPlace);
     }
   }
   else
   {
-    record = T().NewRecord(false, tag, m_unit, _tagPlace);
+    record = T().NewRecord(isUnion, tag, m_unit, _tagPlace);
     if (!tag.empty())
     {
       CurrentScope().tags[tag] = record;
@@ -545,14 +568,168 @@ Result<void> ParserState::ParseMemberDeclaration(std::vector<Member>& _members)
   }
   if (IsPunct(Punctuator::Semicolon))
   {
-    if (!(specifiers->declaresTag && specifiers->tagIsNamed))
+    if (specifiers->declaresTag && !specifiers->tagIsNamed)
     {
-      return Fault(CompileFault::NotSupportedYet, specifiers->place); // an anonymous member
+      return AddAnonymousMember(*specifiers, _members);
+    }
+    if (!specifiers->declaresTag)
+    {
+      return FaultHere(CompileFault::ExpectedToken);
     }
     Take();
     return {};
   }
   return ParseMemberDeclarators(*specifiers, _members);
+}
+
+Result<void> ParserState::ParseAlignas(SpecifierContext _context, Specifiers& _specifiers)
+{
+  // `alignas(type-name)` or `alignas(constant-expression)`: an object or a member, never a type, a function or a
+  // parameter (C23 6.7.6). Zero asks for nothing.
+  const Place place = Take().place;
+  if (_context == SpecifierContext::Parameter || _context == SpecifierContext::TypeName)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, place);
+  }
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  std::uint64_t alignment = 0;
+  if (StartsTypeName())
+  {
+    const Result<TypeId> type = ParseTypeName();
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    if (T().KindOf(*type) == TypeKind::Function || !T().IsComplete(*type))
+    {
+      return Fault(CompileFault::IncompleteType, place);
+    }
+    alignment = T().AlignOf(*type);
+  }
+  else
+  {
+    const Result<ConstantValue> constant = ParseConstantExpression();
+    if (!constant)
+    {
+      return Failure(constant.error());
+    }
+    const bool isNegative = T().IsSigned(constant->type) && static_cast<std::int64_t>(constant->value) < 0;
+    if (isNegative || constant->value > ALIGNMENT_MAX_BYTES || (constant->value & (constant->value - 1)) != 0)
+    {
+      return Fault(CompileFault::OutOfRange, constant->place);
+    }
+    alignment = constant->value;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!_specifiers.hasAlignas)
+  {
+    _specifiers.alignasPlace = place;
+  }
+  _specifiers.hasAlignas = true;
+  _specifiers.alignBytes = std::max(_specifiers.alignBytes, alignment);
+  return {};
+}
+
+Result<void> ParserState::CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic)
+{
+  // An `alignas` may not ask for less than the type needs, and an object on the stack for no more than 16, which is
+  // what the frame is aligned to (ADR-018).
+  const std::uint64_t natural = T().IsComplete(_type) ? T().AlignOf(_type) : 1;
+  if (_specifiers.alignBytes != 0 && _specifiers.alignBytes < natural)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.alignasPlace);
+  }
+  if (_isAutomatic && std::max(_specifiers.alignBytes, natural) > AUTOMATIC_ALIGNMENT_MAX_BYTES)
+  {
+    return Fault(CompileFault::NotSupportedYet, _specifiers.hasAlignas ? _specifiers.alignasPlace : _specifiers.place);
+  }
+  return {};
+}
+
+Result<void> ParserState::AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members)
+{
+  // `struct { int a; };` or `union { ... };` inside a record: its members are found as if they were the outer
+  // record's own, and it is initialized as one member.
+  const Result<TypeId> base = BaseType(_specifiers);
+  if (!base)
+  {
+    return Failure(base.error());
+  }
+  if (!T().IsRecord(*base) || !T().IsComplete(*base) || _specifiers.storage != StorageClass::None)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
+  }
+  for (const Member& inner : T().RecordOf(*base).members)
+  {
+    if (!inner.name.empty() && HasMemberNamed(_members, inner.name))
+    {
+      return Fault(CompileFault::Redeclared, _specifiers.place);
+    }
+  }
+  Member member;
+  member.type = *base;
+  _members.push_back(member);
+  Take(); // `;`
+  return {};
+}
+
+bool ParserState::HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept
+{
+  // A record nests no deeper than the parser does, so this recursion is bounded by NESTING_DEPTH_MAX. An unnamed
+  // bit-field has no name to clash.
+  if (_name.empty())
+  {
+    return false;
+  }
+  for (const Member& member : _members)
+  {
+    if (member.name == _name ||
+        (member.name.empty() && T().IsRecord(member.type) && HasMemberNamed(T().RecordOf(member.type).members, _name)))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+Result<void> ParserState::AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
+                                      std::vector<Member>& _members)
+{
+  // `declarator : width` or `: width` (C23 6.7.3.2). Any integer type may hold one, as in the reference compiler, and
+  // a width is at most its type's bits; `bool` holds one bit. Only an unnamed one may have width zero.
+  Take(); // `:`
+  if (_specifiers.hasAlignas)
+  {
+    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.alignasPlace);
+  }
+  if (!T().IsInteger(_type))
+  {
+    return Fault(CompileFault::BadBitField, _place);
+  }
+  const Result<ConstantValue> width = ParseConstantExpression();
+  if (!width)
+  {
+    return Failure(width.error());
+  }
+  const bool isNegative = T().IsSigned(width->type) && static_cast<std::int64_t>(width->value) < 0;
+  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : 8 * T().SizeOf(_type);
+  if (isNegative || width->value > widthMax || (width->value == 0 && !_name.empty()))
+  {
+    return Fault(CompileFault::BadBitField, width->place);
+  }
+  Member member;
+  member.name = _name;
+  member.type = _type;
+  member.isBitField = true;
+  member.bitWidth = static_cast<std::uint32_t>(width->value);
+  _members.push_back(member);
+  return {};
 }
 
 Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members)
@@ -566,16 +743,26 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
   {
     if (IsPunct(Punctuator::Colon))
     {
-      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
+      // An unnamed bit-field: padding, or with width zero, the end of a unit.
+      if (const Result<void> checked = CheckAttributes(_specifiers.attributes, AttributePlace::Other); !checked)
+      {
+        return checked;
+      }
+      if (const Result<void> bitField = AddBitField(_specifiers, *base, {}, Peek().place, _members); !bitField)
+      {
+        return bitField;
+      }
+      if (!IsPunct(Punctuator::Comma))
+      {
+        break;
+      }
+      Take();
+      continue;
     }
     const Result<Declarator> declarator = ParseDeclarator(false);
     if (!declarator)
     {
       return Failure(declarator.error());
-    }
-    if (IsPunct(Punctuator::Colon))
-    {
-      return FaultHere(CompileFault::NotSupportedYet); // a bit-field
     }
     const Result<TypeId> type = ApplyDeclarator(*base, *declarator, false);
     if (!type)
@@ -612,16 +799,31 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
     {
       return size;
     }
-    for (const Member& other : _members)
+    if (HasMemberNamed(_members, declarator->name))
     {
-      if (other.name == declarator->name)
+      return Fault(CompileFault::Redeclared, declarator->place);
+    }
+    if (IsPunct(Punctuator::Colon))
+    {
+      if (const Result<void> bitField = AddBitField(_specifiers, *type, declarator->name, declarator->place, _members); !bitField)
       {
-        return Fault(CompileFault::Redeclared, declarator->place);
+        return bitField;
       }
+      if (!IsPunct(Punctuator::Comma))
+      {
+        break;
+      }
+      Take();
+      continue;
+    }
+    if (const Result<void> aligned = CheckAlignas(_specifiers, *type, false); !aligned)
+    {
+      return aligned;
     }
     Member member;
     member.name = declarator->name;
     member.type = *type;
+    member.alignBytes = _specifiers.alignBytes > T().AlignOf(*type) ? _specifiers.alignBytes : 0;
     _members.push_back(member);
     if (!IsPunct(Punctuator::Comma))
     {
@@ -1583,7 +1785,7 @@ Result<DeclId> ParserState::DeclareObject(const Specifiers& _specifiers, const D
   if (_specifiers.isConstexpr)
   {
     const TypeKind kind = T().KindOf(type);
-    if (!T().IsInteger(type) && kind != TypeKind::Pointer)
+    if (!T().IsArithmetic(type) && kind != TypeKind::Pointer)
     {
       return Fault(CompileFault::NotSupportedYet, _specifiers.constexprPlace);
     }
@@ -1788,6 +1990,10 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
       }
     }
     Result<DeclId> id = Fault(CompileFault::None, declarator->place);
+    if ((specifiers.storage == StorageClass::Typedef || isFunction) && specifiers.hasAlignas)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, specifiers.alignasPlace);
+    }
     if (specifiers.storage == StorageClass::Typedef)
     {
       Attributes all = specifiers.attributes;
@@ -1808,7 +2014,16 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
     }
     else
     {
+      const bool isAutomatic = !IsFileScope() && specifiers.storage != StorageClass::Static && specifiers.storage != StorageClass::Extern;
+      if (const Result<void> aligned = CheckAlignas(specifiers, *type, isAutomatic); !aligned)
+      {
+        return aligned;
+      }
       id = DeclareObject(specifiers, *declarator, *type, hasInitializer);
+      if (id && specifiers.alignBytes > T().AlignOf(*type))
+      {
+        D(*id).alignBytes = std::max(D(*id).alignBytes, specifiers.alignBytes);
+      }
     }
     if (!id)
     {
@@ -1865,10 +2080,6 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
   if (D(id).isBuiltIn)
   {
     return Fault(CompileFault::BadBuiltIn, _declarator.place);
-  }
-  if (op.isVariadic)
-  {
-    return Fault(CompileFault::NotSupportedYet, op.variadicPlace);
   }
   const TypeId returnType = T().Get(_type).target;
   if (!T().IsVoid(returnType) && !T().IsComplete(returnType))

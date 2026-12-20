@@ -432,6 +432,10 @@ private:
     for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
     {
       const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
+      if (piece.kind == PieceKind::Zero)
+      {
+        continue;
+      }
       if (piece.kind == PieceKind::Bytes)
       {
         // A static object's bytes are copied into the memory image; a local's are copied from the literal when it runs.
@@ -556,6 +560,13 @@ private:
     case ExprKind::String:
       m_reachedStrings[expression.value] = true;
       return {};
+    case ExprKind::VaArg:
+      return WalkExpression(expression.first, _depth + 1);
+    case ExprKind::CompoundLiteral:
+    {
+      const std::uint32_t initializer = DeclOf(expression.decl).initializer;
+      return initializer == NO_NODE ? std::expected<void, CompileError>{} : WalkInitializer(initializer, false, _depth + 1);
+    }
     case ExprKind::ImportHandle:
     {
       const auto found = std::find_if(m_interfaces.begin(), m_interfaces.end(), [&](const FoundInterface& _found)
@@ -729,7 +740,7 @@ private:
     const auto place = [&](DeclId _decl) noexcept
     {
       const TypeId type = DeclOf(_decl).type;
-      address = RoundUp(address, std::max<std::uint64_t>(m_types.AlignOf(type), 1));
+      address = RoundUp(address, std::max<std::uint64_t>({m_types.AlignOf(type), DeclOf(_decl).alignBytes, 1}));
       m_layout.objectAddresses[_decl] = address;
       address += std::max<std::uint64_t>(m_types.SizeOf(type), 1);
     };
@@ -835,6 +846,11 @@ private:
       for (std::uint32_t index = 0; index < initializer.pieceCount; ++index)
       {
         const InitPiece& piece = m_program.pieces[initializer.pieceFirst + index];
+        if (piece.kind == PieceKind::Zero)
+        {
+          std::fill_n(image.begin() + static_cast<std::ptrdiff_t>(base + piece.offsetBytes), piece.byteCount, std::uint8_t{0});
+          continue;
+        }
         if (piece.kind == PieceKind::Bytes)
         {
           const std::string& bytes = m_program.strings[piece.stringIndex].bytes;
@@ -848,9 +864,22 @@ private:
           return std::unexpected(value.error());
         }
         const std::uint64_t sizeBytes = m_types.SizeOf(piece.type);
+        std::uint64_t bytes = *value;
+        if (piece.bitWidth != 0)
+        {
+          // A bit-field shares its unit: the unit as it stands, with the field's bits replaced.
+          std::uint64_t unit = 0;
+          for (std::uint64_t byte = 0; byte < sizeBytes && byte < 8; ++byte)
+          {
+            unit |= std::uint64_t{image[base + piece.offsetBytes + byte]} << (8 * byte);
+          }
+          const std::uint64_t fieldMask = (piece.bitWidth == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << piece.bitWidth) - 1)
+                                          << piece.bitOffset;
+          bytes = (unit & ~fieldMask) | ((*value << piece.bitOffset) & fieldMask);
+        }
         for (std::uint64_t byte = 0; byte < sizeBytes && byte < 8; ++byte)
         {
-          image[base + piece.offsetBytes + byte] = static_cast<std::uint8_t>(*value >> (8 * byte));
+          image[base + piece.offsetBytes + byte] = static_cast<std::uint8_t>(bytes >> (8 * byte));
         }
       }
     }
@@ -864,8 +893,8 @@ private:
     return {};
   }
 
-  /// The value a static object's initializer gives: an integer constant, or an address constant now that every
-  /// address and function number is known.
+  /// The value a static object's initializer gives: an arithmetic constant, as its bits, or an address constant now
+  /// that every address and function number is known.
   std::expected<std::uint64_t, CompileError> ConstantOf(ExprId _expr, std::uint32_t _depth) const noexcept
   {
     const Expr& expression = m_program.expressions[_expr];
@@ -874,7 +903,7 @@ private:
       return Fail(CompileFault::NestedTooDeeply, expression.place);
     }
     std::uint64_t value = 0;
-    switch (EvaluateInteger(m_program, _expr, value))
+    switch (EvaluateArithmetic(m_program, _expr, value))
     {
     case ConstantStatus::Constant:
       return value;
