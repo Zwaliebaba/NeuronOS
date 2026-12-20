@@ -13,3 +13,11 @@ const NcLibcDd NcLibcMathConstants[NC_LIBC_MATH_CONSTANT_COUNT] = {
   // 1 / ln 10
   [NC_LIBC_MATH_LOG10E] = {0x1.bcb7b1526e50ep-2, 0x1.95355baaafad3p-57},
 };
+
+// ln 2 and 1 / ln 2 to 192 fractional bits, as eight 32-bit limbs, least significant first.
+const uint32_t NcLibcMathBigLn2[8] = {
+  0x7298b62du, 0x40f34326u, 0x03f2f6afu, 0xc9e3b398u, 0xd1cf79abu, 0xb17217f7u, 0x00000000u, 0x00000000u,
+};
+const uint32_t NcLibcMathBigLog2e[8] = {
+  0xbad2b4b1u, 0xd6aef551u, 0xd23a7d11u, 0x7d0ffda0u, 0xb82fe177u, 0x71547652u, 0x00000001u, 0x00000000u,
+};

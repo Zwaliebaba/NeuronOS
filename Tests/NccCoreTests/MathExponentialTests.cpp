@@ -88,11 +88,13 @@ std::string WhyNotFinished(const ProgramRun& _run)
 }
 
 /// Runs a table through `_call`, an expression of `_left` and `_right`, and requires every answer to be right.
-void CheckTable(std::string_view _call, std::string_view _cases)
+void CheckTable(std::string_view _call, std::string_view _cases, std::string_view _declaration = {})
 {
   std::string text(PROGRAM_HEAD);
   text += _cases;
-  text += "};\nstatic float Call(float _left, float _right)\n{\n  (void)_right;\n  return ";
+  text += "};\n";
+  text += _declaration;
+  text += "static float Call(float _left, float _right)\n{\n  (void)_right;\n  return ";
   text += _call;
   text += ";\n}\n";
   text += PROGRAM_TAIL;
@@ -102,6 +104,33 @@ void CheckTable(std::string_view _call, std::string_view _cases)
   Assert::AreEqual(std::string("ok\n"), run.output);
   Assert::AreEqual(std::int64_t{0}, run.status);
 }
+
+/// Pairs for powf's last step, NcLibcPowerExtended, which the other tables seldom reach: positive bases and results with no
+/// errno, and the float MPFR rounds each power to.
+constexpr std::string_view EXTENDED_CASES = R"C(  {0x40aecebbu, 0x419abe61u, 0x5726ea2eu, 0u},
+  {0x3ac3ad7du, 0xc0300313u, 0x4c61a23cu, 0u},
+  {0x43e49e31u, 0x413eaffbu, 0x741f690fu, 0u},
+  {0x3f26f9e0u, 0xc1a23182u, 0x45b4e750u, 0u},
+  {0x3fea4d31u, 0x40bd4a19u, 0x420ef568u, 0u},
+  {0x40a22172u, 0xc1eee999u, 0x1c880933u, 0u},
+  {0x3fdc109du, 0x41639f7eu, 0x450b4c02u, 0u},
+  {0x3e167767u, 0xc1d5c9c2u, 0x6474e4acu, 0u},
+  {0x3d83ab58u, 0x4103fb15u, 0x2f222564u, 0u},
+  {0x3dda20bbu, 0xc17340fcu, 0x580b41ffu, 0u},
+  {0x42a2fb47u, 0xbfc52b57u, 0x3a952a3cu, 0u},
+  {0x3da0ba17u, 0xbfc052e0u, 0x42371cbau, 0u},
+  {0x3e21372bu, 0x40c9021au, 0x3717d304u, 0u},
+  {0x3c777c51u, 0x41a3abdbu, 0x019805b7u, 0u},
+  {0x40000000u, 0xc30c0000u, 0x00000200u, 0u},
+  {0x3f800001u, 0x49742400u, 0x3f90349du, 0u},
+  {0x3f7ffffeu, 0xc9742400u, 0x3f90349du, 0u},
+  {0x3fc00000u, 0x43480000u, 0x79feac32u, 0u},
+  {0x40e00000u, 0x3eaaaaaau, 0x3ff4daedu, 0u},
+  {0x3f000000u, 0x40400000u, 0x3e000000u, 0u},
+  {0x41200000u, 0xc2160000u, 0x012c2bb8u, 0u},
+  {0x0da24260u, 0x3fa00000u, 0x012c2bb8u, 0u},
+  {0x7149f2cau, 0xbfa00000u, 0x012c2bb8u, 0u},
+)C";
 
 constexpr std::string_view EXPF_CASES = R"C(  {0xc16912cdu, 0x00000000u, 0x34fd331bu, 0u},
   {0xbbf0edf1u, 0x00000000u, 0x3f7e1fe9u, 0u},
@@ -1359,6 +1388,11 @@ public:
   TEST_METHOD(HypotfIsCorrectlyRounded)
   {
     CheckTable("hypotf(_left, _right)", HYPOTF_CASES);
+  }
+
+  TEST_METHOD(PowfExtendedPrecisionIsCorrectlyRounded)
+  {
+    CheckTable("NcLibcPowerExtended(_left, _right)", EXTENDED_CASES, "float NcLibcPowerExtended(double _a, double _y);\n");
   }
 
   TEST_METHOD(PowfIsCorrectlyRounded)

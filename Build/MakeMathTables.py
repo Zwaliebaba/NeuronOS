@@ -222,6 +222,17 @@ def constants_table():
   return lines
 
 
+BIG_LIMBS = 8
+BIG_FRACTION_BITS = 192
+
+
+def big_words(value):
+  """floor(value * 2^192) as eight 32-bit limbs, least significant first: MathExtendedPrecision.c's fixed point."""
+  exact = decimal.Decimal(value) * (decimal.Decimal(2) ** BIG_FRACTION_BITS)
+  scaled = int(exact.to_integral_value(decimal.ROUND_FLOOR))
+  return [f"0x{(scaled >> (32 * index)) & 0xFFFFFFFF:08x}u" for index in range(BIG_LIMBS)]
+
+
 def write_constants():
   """The text of MathTables.c."""
   out = []
@@ -233,6 +244,11 @@ def write_constants():
   out.append("const NcLibcDd NcLibcMathConstants[NC_LIBC_MATH_CONSTANT_COUNT] = {")
   out += constants_table()
   out.append("};")
+  out.append("")
+  out.append("// ln 2 and 1 / ln 2 to 192 fractional bits, as eight 32-bit limbs, least significant first.")
+  ln2 = decimal.Decimal(2).ln()
+  for name, value in (("NcLibcMathBigLn2", ln2), ("NcLibcMathBigLog2e", 1 / ln2)):
+    out.append(format_array("uint32_t", name, big_words(value), 8).rstrip("\n"))
   return "\n".join(out) + "\n"
 
 

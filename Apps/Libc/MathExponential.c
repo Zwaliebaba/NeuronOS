@@ -6,6 +6,7 @@
 // test): if both give the same float, the exact value rounds to it too. Only when they differ, which is about one input in
 // 2^17, is the value worked out again in a double-double (NcLibcMath.h), whose error is some 2^-90, and rounded once from
 // that. The slow path runs rarely, so it is written for being short and clearly right.
+// powf has two more steps beyond that, and hypotf needs none: see the arguments in front of each.
 //
 // The error of each fast path is given where it is written, and was measured against MPFR on millions of inputs: no more
 // than 2^-49.7 of the value for the one-argument functions, 2^-52 for hypotf and 2^-45.8 for powf. The test radius
@@ -35,10 +36,12 @@ constexpr double NC_LIBC_MATH_ZIV_RADIUS = 0x1p-42;
 /// with a logarithm of a relative error of 2^-51.
 constexpr double NC_LIBC_MATH_POWER_ZIV_RADIUS = 0x1p-38;
 
-/// How close, relative to a value, a double-double of powf must be to a float or to the midpoint between two for it to be
-/// taken as exactly that: its error is some 2^-88, and a result of x^y that is not exactly one of them is not expected within
-/// 2^-70 of it. That is an expectation about the hardest cases of a function of two floats, and no exhaustive check backs it.
-constexpr double NC_LIBC_MATH_SNAP_RADIUS = 0x1p-80;
+/// The test radius for powf's double-double tier: its value is within 2^-84 relative (see the power below), and 2^-80 is that
+/// with room to spare.
+constexpr double NC_LIBC_MATH_POWER_DD_RADIUS = 0x1p-80;
+
+/// A result of powf that is a float, or the midpoint between two, has at most this many significant bits.
+constexpr double NC_LIBC_MATH_POWER_EXACT_LIMIT = 0x1p25;
 
 constexpr uint64_t NC_LIBC_MATH_FRACTION_MASK = 0x000FFFFFFFFFFFFFULL;
 constexpr uint64_t NC_LIBC_MATH_ONE_BITS = 0x3FF0000000000000ULL;
@@ -749,6 +752,24 @@ float cbrtf(float _x)
   return NcLibcDdToFloat(root);
 }
 
+/// hypotf is decided by the double-double path alone for every input the fast path does not, and that is a proof and not
+/// an expectation. Let S = x^2 + y^2, which the path holds exactly (the squares are doubles, and their sum is exact as a
+/// pair), and H = sqrt(S), which NcLibcDdSqrt gives to a relative 2^-100: a double's root is good to 2^-53, one step of
+/// Newton's squares that, and the pair's operations round at 2^-104. The result is the float nearest H, and it differs
+/// from the one nearest the computed root only if H is within 2^-100 of a midpoint M between two floats, and not on it.
+/// So it is enough that H is on M, or further than 2^-81 from it.
+///  - H is on M exactly when S = M^2. That has at most 50 bits, so it is a double, the root of its high half is M, and the
+///    step of Newton's adds nothing: the path returns M, and the tie goes to even. A float F with S = F^2 is the same.
+///  - Otherwise S - M^2 is not zero. Let Ex >= Ey be the exponents of the larger and the smaller operand, Er that of H (Ex
+///    or Ex + 1), and d = Ex - Ey. Every float is a multiple of 2^(exponent - 23) or of 2^-149, whichever is larger, so S
+///    is a multiple of 2^(2 (Ey - 23)) at least. M is a multiple of 2^(Er - 24) at least, so M^2 is one of 2^(2 (Er - 24)),
+///    and Er >= Ey. Then |S - M^2| >= 2^(2 (Ey - 24)). Since |H - M| = |S - M^2| / (H + M), with H + M < 2.01 H and
+///    S < 2^(2 Ex + 3), |H - M| / H >= 2^(2 (Ey - 24)) / (2.01 S) > 2^(-2 d - 53). For d <= 14 that is 2^-81.
+///  - For d >= 15, y < 2^(Ey + 1) <= 2^(Ex - 14), so y / x < 2^-14 and H = x sqrt(1 + (y/x)^2) lies in (x, x (1 + 2^-29)).
+///    The gap of the floats at x is at least 2^-24 x (a subnormal x has 2^-149, which is larger relatively), so the
+///    midpoint above x is over 2^-25 x away, and H is more than 2^-26 of itself below it. The nearest float to H is x, and
+///    the path finds it, 2^-26 from where it would matter.
+/// So the fast path is only a shortcut to the same answer, and an exact result is the one the path returns with `low == 0`.
 float hypotf(float _x, float _y)
 {
   if (_x == INFINITY || _x == -INFINITY || _y == INFINITY || _y == -INFINITY)
@@ -793,31 +814,163 @@ static bool IsOddInteger(float _value)
   return Abs((double)_value) < 16777216.0 && (double)_value == (double)(int)_value && (((int)_value) & 1) != 0;
 }
 
-/// A double-double within NC_LIBC_MATH_SNAP_RADIUS of a float, or of the midpoint between two floats, is taken to be that
-/// float or midpoint exactly: it is the sum of its two halves rounded to a double-double, and the exact result of a power
-/// is one of them (x^y = 1025^2 is exactly halfway) or is not near either.
-static NcLibcDd SnapToFloatGrid(NcLibcDd _value)
+/// The power is done in four steps, each tried only when the one before did not decide the rounding. The argument for each:
+///  1. An exact result is decided in integers (ExactPower, below). A result that is exactly a float or exactly a midpoint is
+///     the only kind that a bound on an error could not settle, and no bound is used for one.
+///  2. A double: a relative error of 2^-45.8 measured against MPFR on millions of pairs, tested at 2^-38 (Ziv).
+///  3. A double-double. The logarithm of the mantissa is a series for |u| < 2^-5, good to a relative 2^-100, and otherwise a
+///     step of Halley's, good to 2^-97 absolute, and then |log2 x| is above 2^-5.1, so |y| < 2^13 wherever the result is not
+///     0 or infinity (|y log2 x| <= 152). The exponent t = y log2 x is therefore within 2^-84 absolute, and the exponential,
+///     good to 2^-100, adds nothing visible: 2^-84 relative. The largest error measured is 2^-96.1 (5M pairs aimed at that
+///     range). The test radius is 2^-80. The rounding is decided if both ends of that round to one float.
+///  4. NcLibcPowerExtended (MathExtendedPrecision.c), 256-bit fixed point, good to 2^-150, which guesses within 2^-135 of
+///     a midpoint. The result of a pair that is not exact is within 2^-80 of a midpoint with chance about 2^-55, and this
+///     step is reached with that chance: some 2^9 of the 2^64 pairs. For it to guess wrongly the result must be within
+///     2^-135 of a midpoint without being on it: chance 2^-110 for a pair, and 2^-46 expected over all of them.
+///     That is as certain as the argument for atan2f in MathTrigonometric.c, and no more: a run covers 2^-40 of the pairs.
+/// Measured on 20M random pairs spread over the exponents (seed 7): 13386385 reach PowerMagnitude, ExactPower decides
+/// 191773, the double decides 13171162, 23450 go to the double-double, and none reaches the fourth step. With the test of
+/// the second step forced to fail, so that every pair reached the third, and then that of the third as well, so that
+/// every pair reached the fourth, Build/CheckMath.py found no wrong result in 4M pairs each time.
+/// The float the double-double rounds to if it does so at both ends of its error, `_radius` of itself.
+static bool DdRoundsToOne(NcLibcDd _value, double _radius, float* _result)
 {
-  const double unit = NcLibcFloatUnit(_value.high);
-  const double scaled = _value.high / unit;
-  const uint32_t whole = (uint32_t)scaled;
-  const double fraction = scaled - (double)whole;
-  const double offset = _value.low / unit;
-  for (int half = 0; half <= 2; ++half)
+  const double delta = _radius * Abs(_value.high);
+  const float lower = NcLibcDdToFloat(NcLibcDdAdd(_value, FromDouble(-delta)));
+  const float upper = NcLibcDdToFloat(NcLibcDdAdd(_value, FromDouble(delta)));
+  if (FloatBits(lower) != FloatBits(upper))
   {
-    if (Abs((fraction - 0.5 * (double)half) + offset) <= NC_LIBC_MATH_SNAP_RADIUS * scaled)
-    {
-      return FromDouble(((double)whole + 0.5 * (double)half) * unit);
-    }
+    return false;
   }
-  return _value;
+  *_result = lower;
+  return true;
 }
 
-/// |x|^y for a positive finite x and a finite y that is not zero, which is 2^t with t = y log2(x). The magnitude of the
-/// result, rounded, and whether it is exact. The fast path has t within 2^-44 absolute (a logarithm good to 2^-51
-/// relative, times a y of up to 2^8 as much as it matters), and so the result within 2^-43.
+/// A finite non-zero double as an odd integer times a power of two.
+static void Decompose(double _value, uint64_t* _odd, int* _exponent)
+{
+  uint64_t bits;
+  memcpy(&bits, &_value, sizeof bits);
+  const int field = (int)((bits >> 52) & 0x7FF);
+  uint64_t significand = bits & NC_LIBC_MATH_FRACTION_MASK;
+  int exponent = field == 0 ? -1074 : field - 1075;
+  if (field != 0)
+  {
+    significand |= 0x0010000000000000ULL;
+  }
+  while ((significand & 1u) == 0)
+  {
+    significand >>= 1;
+    ++exponent;
+  }
+  *_odd = significand;
+  *_exponent = exponent;
+}
+
+/// The base to the power, as long as it stays below 2^25, and false once it does not.
+static bool SmallPower(uint64_t _base, double _count, uint64_t* _result)
+{
+  uint64_t power = 1;
+  for (double done = 0.0; done < _count; done += 1.0)
+  {
+    power *= _base;
+    if ((double)power >= NC_LIBC_MATH_POWER_EXACT_LIMIT)
+    {
+      return false;
+    }
+  }
+  *_result = power;
+  return true;
+}
+
+/// Decides in integers whether |x|^y is exactly a float or exactly the midpoint between two, and if it is, its rounding.
+///
+/// Write |x| = m 2^e and y = q 2^f, with m and q odd. The power is m^y 2^(e y), which is a float or a midpoint, a dyadic
+/// rational of at most 25 bits, only if
+///   - e y is an integer, since m^y is an odd integer or irrational, and 2^(e y) is irrational for a fraction; and
+///   - m^y is an integer: m = 1, or y > 0 and m = r^(2^k) for an odd r, where y = q / 2^k (k = 0 for an integer y). For y < 0
+///     and m > 1 the power has an odd denominator above 1, and is never exact. k is at most 3, since m < 2^24 and 3^16 > 2^24.
+/// The value is then r^q 2^(e y), an odd r^q times a power of two, and it has to be below 2^25 odd to be one of the two.
+/// Everything is an integer or a double that holds one exactly; the value is built exactly and rounded once.
+static bool ExactPower(double _a, double _y, float* _result, bool* _isExact)
+{
+  uint64_t m;
+  int e;
+  Decompose(_a, &m, &e);
+  const double product = (double)e * _y;
+  if (Abs(product) < 4503599627370496.0 && product != (double)(int64_t)product)
+  {
+    return false;
+  }
+  uint64_t power = 1;
+  if (m != 1)
+  {
+    if (_y < 0.0)
+    {
+      return false;
+    }
+    uint64_t q;
+    int f;
+    Decompose(_y, &q, &f);
+    double base = (double)m;
+    double count = _y;
+    if (f < 0)
+    {
+      if (f < -3)
+      {
+        return false;
+      }
+      for (int step = 0; step < -f; ++step)
+      {
+        // The square root of a double is rounded, and its square may round back to the base: the check is in integers.
+        uint64_t root = (uint64_t)sqrt(base);
+        while (root * root > (uint64_t)base)
+        {
+          --root;
+        }
+        while ((root + 1) * (root + 1) <= (uint64_t)base)
+        {
+          ++root;
+        }
+        if (root * root != (uint64_t)base)
+        {
+          return false;
+        }
+        base = (double)root;
+      }
+      count = (double)q;
+    }
+    if (!SmallPower((uint64_t)base, count, &power))
+    {
+      return false;
+    }
+  }
+  if (Abs(product) > 200.0)
+  {
+    return false;
+  }
+  const double value = (double)power * NcLibcPowerOfTwo((int)product);
+  *_result = NcLibcDdToFloat(FromDouble(value));
+  *_isExact = (double)*_result == value;
+  return true;
+}
+
+/// |x|^y for a positive finite x and a finite y that is not zero, which is 2^t with t = y log2(x): the magnitude of the
+/// result, rounded, and whether it is exact. Three tiers, each tried only when the one before could not decide the
+/// rounding (the arguments are in the header):
+///   1. what is exactly a float or a midpoint is decided in integers, by ExactPower;
+///   2. a double: a logarithm good to 2^-51 relative, times a y of up to 2^8, is within 2^-44 absolute, and so the result
+///      within 2^-43, tested with a radius of 2^-38;
+///   3. a double-double, within 2^-84 relative, tested with a radius of 2^-80;
+///   4. 256-bit fixed point, within 2^-150 relative, where the rounding is a guess within 2^-135 of a midpoint.
 static float PowerMagnitude(double _a, double _y, bool* _isExact)
 {
+  *_isExact = false;
+  float result;
+  if (ExactPower(_a, _y, &result, _isExact))
+  {
+    return result;
+  }
   *_isExact = false;
   int exponent;
   const double mantissa = SplitMantissa(_a, &exponent);
@@ -834,22 +987,21 @@ static float PowerMagnitude(double _a, double _y, bool* _isExact)
   const int n = (int)(fastT + (fastT < 0.0 ? -0.5 : 0.5));
   const double fraction = fastT - (double)n;
   const double fast = (1.0 + Expm1Series(fraction * NcLibcMathConstants[NC_LIBC_MATH_LN2].high)) * NcLibcPowerOfTwo(n);
-  float result;
   if (fast >= NC_LIBC_MATH_SUBNORMAL_LIMIT && RoundsToOne(fast, NC_LIBC_MATH_POWER_ZIV_RADIUS, &result))
   {
     return result;
   }
-  // The same in a double-double: its logarithm is within 2^-95 and the product with y keeps that.
   const NcLibcDd logMantissa = DdLog1p(FromDouble(mantissa - 1.0));
   const NcLibcDd log2 = NcLibcDdAdd(FromDouble((double)exponent), NcLibcDdMultiply(logMantissa, Constant(NC_LIBC_MATH_LOG2E)));
   const NcLibcDd t = NcLibcDdMultiplyDouble(log2, _y);
   const int whole = (int)(t.high + (t.high < 0.0 ? -0.5 : 0.5));
   const NcLibcDd r = NcLibcDdMultiply(NcLibcDdSubtract(t, FromDouble((double)whole)), Constant(NC_LIBC_MATH_LN2));
   const NcLibcDd value = NcLibcDdScale(NcLibcDdAdd(FromDouble(1.0), DdExpm1Reduced(r)), whole);
-  const NcLibcDd snapped = SnapToFloatGrid(value);
-  result = NcLibcDdToFloat(snapped);
-  *_isExact = snapped.low == 0.0 && (double)result == snapped.high;
-  return result;
+  if (DdRoundsToOne(value, NC_LIBC_MATH_POWER_DD_RADIUS, &result))
+  {
+    return result;
+  }
+  return NcLibcPowerExtended(_a, _y);
 }
 
 float powf(float _x, float _y)

@@ -28,6 +28,15 @@ constexpr int NC_LIBC_MATH_CONSTANT_COUNT = 4;
 
 extern const NcLibcDd NcLibcMathConstants[NC_LIBC_MATH_CONSTANT_COUNT];
 
+/// ln 2 and 1 / ln 2 as 256-bit fixed-point numbers of 192 fractional bits, in eight 32-bit limbs, least significant first,
+/// for MathExtendedPrecision.c.
+extern const uint32_t NcLibcMathBigLn2[8];
+extern const uint32_t NcLibcMathBigLog2e[8];
+
+/// a^y rounded to a float, for a float a > 0 and y that are not 1 and 0, with a relative error below 2^-140 that is
+/// checked against a band of 2^-135 (MathExtendedPrecision.c). |y log2 a| is below 160.
+float NcLibcPowerExtended(double _a, double _y);
+
 /// The exact sum, and the exact product, of two doubles, as a double-double. The product splits each factor into halves
 /// of 26 bits, so it is exact only where no factor is near the top of the exponent range: below 2^996 in magnitude.
 NcLibcDd NcLibcDdSum(double _left, double _right);
