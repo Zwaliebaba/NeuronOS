@@ -28,6 +28,7 @@ using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 // TEMPORARY, for one CI run: the port's note of where StartProcess failed. Removed before the row lands.
 extern "C" const wchar_t* NeuronStartFailure() noexcept;
+extern "C" void NeuronSetStartVariant(unsigned _variant) noexcept;
 
 namespace Neuron::PlatformTests
 {
@@ -225,6 +226,51 @@ public:
     port->CloseChannel(first.first);
     WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process]);
+  }
+
+  // TEMPORARY, for one CI run: how the probe ends under each loosening of its confinement, each in an installation of
+  // its own, so that each has an AppContainer of its own.
+  TEST_METHOD(TemporaryVariants)
+  {
+    if (!ProbeIsBuilt())
+      return;
+    std::wstring results;
+    for (const unsigned variant : {32u, 0u, 1u, 2u, 6u, 8u, 16u, 64u, 49u, 127u})
+    {
+      auto opened = Platform::OpenPort();
+      Assert::IsTrue(opened.has_value());
+      auto& port = **opened;
+      const auto folder = InstallationFolder() / std::format(L"Variant{}", variant);
+      std::filesystem::create_directories(folder);
+      const std::string installation = Utf8(folder);
+      Assert::IsTrue(port.OpenInstallation(Bytes(installation)).has_value());
+      NeuronSetStartVariant(variant);
+      Platform::ProcessStart start{};
+      start.program = PROBE;
+      start.startupBytes = Bytes("exit\n7");
+      const auto started = port.StartProcess(start);
+      NeuronSetStartVariant(0);
+      if (!started)
+      {
+        results += std::format(L"[{}: fault {} at {}] ", variant, static_cast<std::uint32_t>(started.error()), NeuronStartFailure());
+        continue;
+      }
+      const std::uint64_t deadline = port.MonotonicNanoseconds() + 10'000'000'000;
+      std::wstring outcome = L"no end";
+      for (;;)
+      {
+        const Platform::Event event = port.Wait(deadline);
+        if (std::holds_alternative<Platform::TimedOut>(event))
+          break;
+        if (const auto* ended = std::get_if<Platform::ProcessEnded>(&event); ended != nullptr && ended->process == *started)
+        {
+          outcome = std::format(L"0x{:08X}", ended->exitStatus);
+          break;
+        }
+      }
+      results += std::format(L"[{}: {}] ", variant, outcome);
+    }
+    Assert::Fail(results.c_str());
   }
 
   TEST_METHOD(AProcessThatEndsSaysHow)
