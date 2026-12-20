@@ -2,9 +2,11 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="MathErrorDoubleTests.cpp" />
     <ClCompile Include="MathErrorTests.cpp" />
     <ClCompile Include="MathExponentialDoubleTests.cpp" />
     <ClCompile Include="MathExponentialTests.cpp" />
+    <ClCompile Include="MathGammaDoubleTests.cpp" />
     <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricDoubleTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />
