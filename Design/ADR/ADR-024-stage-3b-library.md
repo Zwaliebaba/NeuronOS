@@ -1,6 +1,6 @@
 # ADR-024 — Stage 3b's library: errno, the C23 headers, and the mathematics
 
-**Status:** proposed, with all three pieces, for the owner to accept.
+**Status:** accepted by the owner, 2026-12-20, as written.
 
 ## Context
 
