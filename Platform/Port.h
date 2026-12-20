@@ -1,0 +1,176 @@
+// Platform/Port.h
+//
+// The platform contract: everything NeuronCore's processes need of the operating system underneath, and nothing more
+// (Design/Platform.md, "The platform contract"; ADR-025). A port implements it once for one platform, and is the only
+// code that touches that platform (AGENTS.md R12). This header names no platform.
+//
+// One object, made once in a process's main and handed to the code that runs there. Nothing reaches the port through
+// a global (AGENTS.md R19). The process is one thread, and calls its port from that thread alone: every call returns at
+// once, and whatever takes longer completes later, as an Event from Wait. A port may use threads of its own inside,
+// and nothing of them shows.
+//
+// Every row is here for every process, and confinement decides what a process can use: a call the process was not
+// granted fails Denied. The first stage's rows only. Hardware keys and the display come with their own designs.
+#pragma once
+
+#include "Platform/Event.h"
+#include "Platform/Identifiers.h"
+#include "Platform/PortFault.h"
+#include "Platform/ProcessStart.h"
+#include "Platform/UdpAddress.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string_view>
+
+namespace Neuron::Platform
+{
+
+/// The largest message a channel carries, and how much may be sent on one and not yet taken by its other end.
+inline constexpr std::size_t CHANNEL_MESSAGE_BYTES_MAX = std::size_t{1} << 20u;
+inline constexpr std::size_t CHANNEL_MESSAGE_COUNT_IN_FLIGHT_MAX = 64;
+inline constexpr std::size_t CHANNEL_BYTES_IN_FLIGHT_MAX = std::size_t{4} << 20u;
+
+/// The largest datagram carried, the same over IPv4 and IPv6, and how much may wait to be sent on one socket.
+inline constexpr std::size_t UDP_DATAGRAM_BYTES_MAX = 65507;
+inline constexpr std::size_t UDP_BYTES_IN_FLIGHT_MAX = std::size_t{1} << 20u;
+
+/// A store is named by 1 to this many ASCII letters and digits, and holds records of at most this size.
+inline constexpr std::size_t STORE_NAME_BYTES_MAX = 32;
+inline constexpr std::size_t STORE_RECORD_BYTES_MAX = std::size_t{4} << 20u;
+inline constexpr std::size_t STORE_BYTES_IN_FLIGHT_MAX = std::size_t{16} << 20u;
+
+/// One line of text, without its end, and how much may wait to be written.
+inline constexpr std::size_t CONSOLE_LINE_BYTES_MAX = 4096;
+inline constexpr std::size_t CONSOLE_BYTES_IN_FLIGHT_MAX = std::size_t{64} << 10u;
+
+/// Both ends of a new channel, held by the process that made it until it hands one over.
+struct ChannelPair
+{
+  ChannelId first;
+  ChannelId second;
+};
+
+/// The platform contract. R2: the concept; the port for a platform is named for it, as WindowsPort.
+class Port
+{
+public:
+  virtual ~Port();
+
+  Port(const Port&) = delete;
+  Port& operator=(const Port&) = delete;
+  Port(Port&&) = delete;
+  Port& operator=(Port&&) = delete;
+
+  // ── Waiting ──
+
+  /// The next event, or TimedOut once the monotonic clock reaches the deadline. A deadline already passed still
+  /// returns an event that is waiting. Events arrive in the order they happened, as far as one platform can tell.
+  [[nodiscard]] virtual Event Wait(std::uint64_t _deadlineNanoseconds) noexcept = 0;
+
+  // ── Time ──
+
+  /// A clock that only moves forward and keeps counting while the machine sleeps: for deadlines, and nothing else.
+  /// It starts at an arbitrary point and means nothing across processes or machines.
+  [[nodiscard]] virtual std::uint64_t MonotonicNanoseconds() const noexcept = 0;
+
+  /// The wall clock, in nanoseconds since 1970-01-01 00:00 UTC. It can move backwards, and enters replicated logic only
+  /// as data (AGENTS.md R21).
+  [[nodiscard]] virtual std::int64_t WallClockNanoseconds() const noexcept = 0;
+
+  // ── Randomness ──
+
+  /// Fills the bytes from the platform's own generator, which is the only randomness NeuronCore uses (AGENTS.md R15).
+  [[nodiscard]] virtual std::expected<void, PortFault> FillRandom(std::span<std::uint8_t> _bytes) noexcept = 0;
+
+  // ── Memory ──
+
+  /// A region of exactly this size, zero, readable and writable and never executable, which belongs to the caller
+  /// until it is released (AGENTS.md R16). The size is the caller's to bound; the port refuses only what the platform
+  /// will not give.
+  [[nodiscard]] virtual std::expected<RegionId, PortFault> ReserveRegion(std::uint64_t _sizeBytes) noexcept = 0;
+
+  /// The bytes of a region, or none for a number that names no region of this process.
+  [[nodiscard]] virtual std::span<std::uint8_t> RegionBytes(RegionId _region) noexcept = 0;
+
+  virtual void ReleaseRegion(RegionId _region) noexcept = 0;
+
+  // ── Start-up ──
+
+  /// The bytes this process was started with. The launcher's are what the person who started it gave, as UTF-8.
+  [[nodiscard]] virtual std::span<const std::uint8_t> StartupBytes() const noexcept = 0;
+
+  /// The channels this process was handed when it started, in the order they were handed.
+  [[nodiscard]] virtual std::span<const ChannelId> StartupChannels() const noexcept = 0;
+
+  // ── IPC ──
+
+  /// A new channel, both of whose ends this process holds until it hands one to a process it starts.
+  [[nodiscard]] virtual std::expected<ChannelPair, PortFault> CreateChannelPair() noexcept = 0;
+
+  /// Sends one message, whole, of at most CHANNEL_MESSAGE_BYTES_MAX. Full if the channel has too much in flight, and
+  /// then ChannelWritable says when to try again; Closed if the other end is gone. The bytes are copied.
+  [[nodiscard]] virtual std::expected<void, PortFault> Send(ChannelId _channel, std::span<const std::uint8_t> _bytes) noexcept = 0;
+
+  virtual void CloseChannel(ChannelId _channel) noexcept = 0;
+
+  /// Hands an end this process holds to a running process it started with receivesChannels, where it arrives as
+  /// ChannelHandedIn with the same label, and closes it here. This is how the runtime gets each instance's channel.
+  [[nodiscard]] virtual std::expected<void, PortFault> HandChannel(ChannelId _channel, ProcessId _process,
+                                                                   std::uint64_t _label) noexcept = 0;
+
+  // ── Processes ──
+
+  /// Names the installation every process this one starts belongs to: the bytes the person gave the launcher for it,
+  /// which only the port reads. Once, before the first StartProcess.
+  [[nodiscard]] virtual std::expected<void, PortFault> OpenInstallation(std::span<const std::uint8_t> _installation) noexcept = 0;
+
+  /// Starts a process confined to what the start states, handing it its channels. ProcessEnded says when it ends,
+  /// however it ends. A process this one started also ends when this one does.
+  [[nodiscard]] virtual std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept = 0;
+
+  /// Ends a process this one started, at once and without asking it. ProcessEnded follows.
+  virtual void StopProcess(ProcessId _process) noexcept = 0;
+
+  // ── Network ──
+
+  /// A UDP socket bound to the address, over IPv6 and IPv4 at once unless the address is IPv4. Datagrams that arrive
+  /// on it come as DatagramArrived.
+  [[nodiscard]] virtual std::expected<SocketId, PortFault> OpenUdp(const UdpAddress& _bind) noexcept = 0;
+
+  /// Sends one datagram of at most UDP_DATAGRAM_BYTES_MAX. Full if the socket has too much waiting to be sent. Done
+  /// means handed to the platform, and promises nothing about delivery. The bytes are copied.
+  [[nodiscard]] virtual std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
+                                                                    std::span<const std::uint8_t> _bytes) noexcept = 0;
+
+  virtual void CloseSocket(SocketId _socket) noexcept = 0;
+
+  // ── Storage ──
+
+  /// Opens one of the installation's byte stores by name, making it empty if there is none. Its records arrive as
+  /// RecordRead, then StoreOpened, and only then does it take appends.
+  [[nodiscard]] virtual std::expected<StoreId, PortFault> OpenStore(std::string_view _name) noexcept = 0;
+
+  /// Appends one record of at most STORE_RECORD_BYTES_MAX. Full if too much is waiting to be written. An appended
+  /// record is durable only once StoreDurable has counted it. The bytes are copied.
+  [[nodiscard]] virtual std::expected<void, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept = 0;
+
+  /// Asks for every record appended so far to be made durable. StoreDurable says when they are, or StoreFailed that
+  /// they may not be.
+  [[nodiscard]] virtual std::expected<void, PortFault> Flush(StoreId _store) noexcept = 0;
+
+  virtual void CloseStore(StoreId _store) noexcept = 0;
+
+  // ── Console ──
+
+  /// Writes one line of UTF-8 text, of at most CONSOLE_LINE_BYTES_MAX and with no line break or other control
+  /// character in it. Full if too much is waiting to be written. Output only (Design/ActiveObjects.md).
+  [[nodiscard]] virtual std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept = 0;
+
+protected:
+  Port() = default;
+};
+
+} // namespace Neuron::Platform
