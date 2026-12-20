@@ -16,7 +16,7 @@
 namespace Neuron::Platform
 {
 
-/// A program is named by 1 to this many ASCII letters and digits. The port finds it in the installation.
+/// A program is named by 1 to this many ASCII letters and digits. The port finds it beside its own binary (ADR-025).
 inline constexpr std::size_t PROGRAM_NAME_BYTES_MAX = 32;
 /// The start-up bytes a process is handed.
 inline constexpr std::size_t STARTUP_BYTES_MAX = std::size_t{64} << 10u;

@@ -20,9 +20,11 @@
 #include <expected>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Neuron::Platform
 {
@@ -84,6 +86,52 @@ private:
     std::uint64_t sizeBytes;
   };
 
+  struct ChannelEnd;
+
+  enum class OperationKind : std::uint8_t
+  {
+    Read,
+    Write
+  };
+
+  /// One read or write a channel's end has in flight. The platform is handed the OVERLAPPED, and the completion that
+  /// comes back for it names the end and which of its two operations finished.
+  struct ChannelOperation : OVERLAPPED
+  {
+    ChannelEnd* end = nullptr;
+    OperationKind kind = OperationKind::Read;
+  };
+
+  /// One end of a channel: a pipe, the one read it keeps posted, and the messages Send accepted that the pipe has not
+  /// yet taken, of which the front one is being written. An end that was closed stays until what it was sending is
+  /// sent and its operations have finished, because the platform writes into them until then.
+  struct ChannelEnd
+  {
+    ChannelId id{};
+    HANDLE pipe = nullptr;
+    ChannelOperation read{};
+    ChannelOperation write{};
+    bool reading = false;
+    bool writing = false;
+    std::vector<std::uint8_t> received;
+    std::size_t receivedBytes = 0;
+    std::deque<std::vector<std::uint8_t>> outgoing;
+    std::size_t outgoingBytes = 0;
+    bool toldFull = false;
+    bool peerGone = false;
+    bool closing = false;
+  };
+
+  [[nodiscard]] std::optional<Event> OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept;
+  [[nodiscard]] std::optional<Event> OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept;
+  [[nodiscard]] std::optional<Event> OnWriteCompleted(ChannelEnd& _end, DWORD _error) noexcept;
+  void PostRead(ChannelEnd& _end) noexcept;
+  void PostWrite(ChannelEnd& _end) noexcept;
+  void ResumeDelivered() noexcept;
+  void LoseWrites(ChannelEnd& _end) noexcept;
+  void FinishIfDone(ChannelEnd& _end) noexcept;
+  void DrainChannels() noexcept;
+
   static DWORD WINAPI ConsoleWriterMain(void* _self) noexcept;
   void RunConsoleWriter() noexcept;
   [[nodiscard]] bool WriteToConsole(const std::string& _line) noexcept;
@@ -92,6 +140,13 @@ private:
 
   std::map<std::uint32_t, Region> m_regions;
   std::uint32_t m_lastRegion = 0;
+
+  std::map<std::uint32_t, std::unique_ptr<ChannelEnd>> m_channels;
+  std::vector<std::unique_ptr<ChannelEnd>> m_closingChannels;
+  std::uint32_t m_lastChannel = 0;
+  // The end whose message the last Wait returned. Its next read is posted by the next Wait, so that the bytes it
+  // returned stay as they were until then.
+  std::uint32_t m_deliveredChannel = 0;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

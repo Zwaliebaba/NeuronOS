@@ -137,6 +137,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ChannelTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
   </ItemGroup>
   <ItemGroup>
