@@ -1,16 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Windows">
+      <UniqueIdentifier>{7B0C4E2A-3F61-4C8E-9A57-2D4E8B1C6F90}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Port.cpp" />
+    <ClCompile Include="Windows\WindowsPort.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Event.h" />
     <ClInclude Include="Identifiers.h" />
+    <ClInclude Include="OpenPort.h" />
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
     <ClInclude Include="UdpAddress.h" />
+    <ClInclude Include="Windows\WindowsPort.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\WindowsSdk.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

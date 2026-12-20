@@ -54,6 +54,11 @@ struct ChannelHandedIn
   std::uint64_t label;
 };
 
+/// The console that answered Full has room again.
+struct ConsoleWritable
+{
+};
+
 /// One whole datagram. A datagram longer than UDP_DATAGRAM_BYTES_MAX is dropped by the port, never cut short.
 struct DatagramArrived
 {
@@ -100,7 +105,7 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, DatagramArrived,
-                           RecordRead, StoreOpened, StoreDurable, StoreFailed, ProcessEnded>;
+using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
+                           DatagramArrived, RecordRead, StoreOpened, StoreDurable, StoreFailed, ProcessEnded>;
 
 } // namespace Neuron::Platform

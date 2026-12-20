@@ -97,6 +97,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/PlatformTests/PlatformTests.vcxproj" Id="c56409d0-58d4-4257-8919-adf914e7ab5f">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tests/AssemblerTests/AssemblerTests.vcxproj" Id="fb9241be-8786-4111-b109-87e08fab332a">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />

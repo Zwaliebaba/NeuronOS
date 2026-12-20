@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), and the platform contract's headers ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)). Nothing touches the platform yet: there is no port and no service.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), and the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)). There is no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -186,7 +186,7 @@ CoreLibrary             ← routines that know no layer
 │   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
 
 Platform                ← the platform contract: headers that name no platform (ADR-025)
-└── Windows/            ← the port for Windows, to come: the one place a Windows SDK header is included
+└── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
 Tools/                  ← what writes a component: development tools, which never ship
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
@@ -196,9 +196,9 @@ Tools/                  ← what writes a component: development tools, which ne
 │       └── Ncc         ← ncc's front, an executable: the ncc command
 
 Tests/
-├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, ComponentWriterTests, AssemblerTests, NccCoreTests
-                        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-                          and NccCoreTests Runtime, which runs what it compiles
+├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
+│   NccCoreTests        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+                          NccCoreTests Runtime, which runs what it compiles, and PlatformTests the real port
 
 Fuzz/
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)

@@ -105,6 +105,16 @@ def project_switches(project, dry_run):
   return switches
 
 
+def unit_switches(path, project, switches_by_project):
+  # A port's file in <Project>/<Platform>/ includes its project's "pch.h", which is not beside it. MSVC never looks for
+  # the file, because /Yu takes everything up to that include from the precompiled header; clang has no such header and
+  # has to find it, so it is told where the project's own directory is (ADR-025).
+  switches = switches_by_project[project.name]
+  if project.in_platform_directory(path):
+    switches = switches + ["/I" + str(project.directory)]
+  return switches
+
+
 def run_one(binary, path, switches, dry_run):
   command = [binary, "--quiet", str(path.relative_to(ROOT)), "--"] + switches
   if dry_run:
@@ -155,7 +165,8 @@ def main():
     return 2
 
   with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, arguments.jobs)) as pool:
-    futures = [pool.submit(run_one, arguments.clang_tidy, path, switches_by_project[project.name], arguments.dry_run)
+    futures = [pool.submit(run_one, arguments.clang_tidy, path, unit_switches(path, project, switches_by_project),
+                           arguments.dry_run)
                for path, project in units]
     results = [future.result() for future in futures]
   failures = 0

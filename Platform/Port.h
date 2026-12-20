@@ -166,7 +166,8 @@ public:
   // ── Console ──
 
   /// Writes one line of UTF-8 text, of at most CONSOLE_LINE_BYTES_MAX and with no line break or other control
-  /// character in it. Full if too much is waiting to be written. Output only (Design/ActiveObjects.md).
+  /// character in it. Full if too much is waiting to be written, and then ConsoleWritable says when to try again;
+  /// Closed if the process has no console or it failed. Output only (Design/ActiveObjects.md).
   [[nodiscard]] virtual std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept = 0;
 
 protected:
