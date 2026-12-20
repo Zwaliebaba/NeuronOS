@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="MathErrorTests.cpp" />
+    <ClCompile Include="MathExponentialDoubleTests.cpp" />
     <ClCompile Include="MathExponentialTests.cpp" />
     <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />

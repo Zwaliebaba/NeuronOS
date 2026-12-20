@@ -138,6 +138,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="MathErrorTests.cpp" />
+    <ClCompile Include="MathExponentialDoubleTests.cpp" />
     <ClCompile Include="MathExponentialTests.cpp" />
     <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />
