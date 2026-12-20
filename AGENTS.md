@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), and the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)). There is no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)). There is no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -205,10 +205,11 @@ Fuzz/
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 └── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 
-Apps/                   ← an app's C, compiled by ncc and never by MSVC; no project
-├── Nc                  ← the C headers NeuronCore offers an app
-├── Libc                ← the C library an app links, as C
-└── CompilerTests       ← the compiler tests' programs, built by ncc and by the reference compiler (ADR-015)
+Apps/                   ← an app's C, compiled by ncc and never by MSVC
+├── Nc                  ← the C headers NeuronCore offers an app; no project
+├── Libc                ← the C library an app links, as C; no project
+├── CompilerTests       ← the compiler tests' programs, built by ncc and by the reference compiler (ADR-015); no project
+└── Hello               ← the first app: references Ncc, which the solution runs on it, x64 only (ADR-027)
 ```
 
 `Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
@@ -223,7 +224,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC; no pr
 
 **The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, and a test suite is a native unit-test project. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, or inside `Fuzz/` if it is a fuzz target.
+**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, a test suite is a native unit-test project, and an app is a Utility project in which MSVC compiles nothing. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, inside `Fuzz/` if it is a fuzz target, or inside `Apps/` if it is an app.
 
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
@@ -231,7 +232,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC; no pr
 - **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler, ncc, with its front. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
 - **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19). The one other kind of directory there is a **test program**, an executable a suite starts as a process of its own: `Tests/PortProbe`, which `PlatformTests` starts confined and which reports what it could reach ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)). A test program is listed in `Build/CheckProjectFiles.py`, is never shipped, and has no `Asan` or `Fuzz` build.
 - **`Fuzz/<Name>Fuzz/`** is the directory of a fuzz target, flat like the rest: a console application whose one source file is libFuzzer's entry, and which references the libraries it exercises. `Fuzz/` is a grouping like `Tests/`, holding one directory per target and nothing else ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
-- **`Apps/<Name>/`** is a directory of an app's C, flat like the rest: `.c` and `.h` files, PascalCase, with the C standard's own header names kept in `Apps/Libc`. It belongs to no project: ncc compiles it and MSVC never does. `Apps/` is a grouping like `Tests/`, holding directories and nothing else, and `Build/CheckProjectFiles.py` holds its shape ([ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)).
+- **`Apps/<Name>/`** is a directory of an app's C, flat like the rest: `.c` and `.h` files, PascalCase, with the C standard's own header names kept in `Apps/Libc`. ncc compiles it and MSVC never does. `Nc`, `Libc` and `CompilerTests` belong to no project. Every other directory is an app, which also holds its own `.vcxproj` and `.filters`: a Utility project that references Ncc and runs it ([ADR-027](Design/ADR/ADR-027-building-an-app.md)). `Apps/` is a grouping like `Tests/`, holding directories and nothing else, and `Build/CheckProjectFiles.py` holds its shape ([ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)).
 
 **Includes are spelled from the repository root.** Write `#include "Broker/CapTable.h"`, even from inside `Broker/`. The repository root, as `$(SolutionDir)`, is the only include directory a project adds for project headers. That makes every edge in the tree greppable: a `#include` of a platform's header outside a port, or of one service's header in another, is a layering violation you can see in the diff. A test suite's own header is spelled from the root like any other, `#include "Tests/PCodeTests/DescriptionBytes.h"`, and so is a development tool's: `#include "Tools/Assembler/Assembler.h"`. The one exception is `#include "pch.h"`, which is each project's own and comes first in every `.cpp`, as MSVC requires.
 
@@ -251,7 +252,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC; no pr
 
 **NeuronCore is built with MSVC, through MSBuild, and opens in Visual Studio.** Visual Studio 2026, toolset `v145`, MSVC Build Tools 14.52 or later, and the Windows SDK. There is no CMake, no second compiler and no build script: the solution is the build. A developer opens `NeuronCore.slnx`, builds, debugs and runs the tests from the IDE, and CI runs the same solution through `msbuild`. clang-format and clang-tidy are checkers and build nothing (§6).
 
-**Apps are built with the compiler in this tree.** The solution builds the compiler first, and then builds every app with it. MSVC never produces what an app ships as. How an app's build is attached to the solution is settled with the first app, as an ADR.
+**Apps are built with the compiler in this tree.** The solution builds the compiler first, and then builds every app with it. MSVC never produces what an app ships as. Each app is a Utility project of its own that runs the `Ncc.exe` the build made and writes `<Platform>\<Configuration>\<Name>.component`, in Debug and Release on x64 alone, because the ARM64 ncc can't run where the solution is built ([ADR-027](Design/ADR/ADR-027-building-an-app.md)).
 
 **The compiler settings are the settings.** Every project carries these, identically in both configurations, stated in the `.vcxproj` rather than inherited from an MSBuild default:
 
@@ -431,7 +432,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |

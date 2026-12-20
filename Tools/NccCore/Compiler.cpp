@@ -7,6 +7,7 @@
 #include "Tools/NccCore/Parser.h"
 #include "Tools/NccCore/Preprocessor.h"
 #include "Tools/NccCore/ProgramLayout.h"
+#include "Tools/NccCore/ProtocolCheck.h"
 
 #include "Tools/ComponentWriter/ComponentParts.h"
 #include "Tools/ComponentWriter/ConstantPool.h"
@@ -135,7 +136,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     {
       continue;
     }
-    std::expected<TokenList, CompileError> tokens = Preprocess(_sources, index, _options.includeDirectories);
+    std::expected<TokenList, CompileError> tokens = Preprocess(_sources, index, _options.includeDirectories, _options.embedDirectories);
     if (!tokens)
     {
       return std::unexpected(tokens.error());
@@ -155,6 +156,13 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     return std::unexpected(laidOut.error());
   }
   const ProgramLayout& layout = *laidOut;
+
+  // The protocols: a call that can never be in order (ADR-026).
+  std::expected<void, CompileError> protocolsChecked = CheckProtocols(program, layout);
+  if (!protocolsChecked)
+  {
+    return std::unexpected(protocolsChecked.error());
+  }
 
   // Generating.
   ComponentWriter::ConstantPool constants(CONSTANT_COUNT_MAX);

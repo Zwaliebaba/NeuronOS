@@ -346,9 +346,10 @@ bool ParserState::IsBitField(ExprId _expr) const noexcept
 TypeId ParserState::BitFieldPromoted(ExprId _lvalue) const noexcept
 {
   // What an lvalue's value is promoted to, but only where a bit-field's width changes the answer: one of a type no
-  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs.
+  // wider than int whose values all fit an int is an int, and the rest of them an unsigned int. Wider types keep theirs,
+  // and so does a `_BitInt`, which is never promoted.
   const TypeId type = T().Unqualified(E(_lvalue).type);
-  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4)
+  if (!IsBitField(_lvalue) || T().SizeOf(type) > 4 || T().IsBitInt(type))
   {
     return type;
   }
@@ -1207,6 +1208,7 @@ Result<ExprId> ParserState::ParseCast()
 Result<ExprId> ParserState::ParseCastOperator()
 {
   const Place open = Take().place;
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
@@ -1231,7 +1233,9 @@ Result<ExprId> ParserState::ParseCastOperator()
   {
     return operand;
   }
-  return BuildCast(*type, *operand, open);
+  const Result<ExprId> cast = BuildCast(*type, *operand, open);
+  // The counts of the type's variable length arrays are saved where the cast is reached, before its operand is read.
+  return cast ? Result<ExprId>(WithSizes(pendingBase, *cast)) : cast;
 }
 
 Result<ExprId> ParserState::ParseUnary()
@@ -1348,6 +1352,7 @@ Result<ExprId> ParserState::ParseVaArg()
   {
     return Failure(comma.error());
   }
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
@@ -1372,12 +1377,14 @@ Result<ExprId> ParserState::ParseVaArg()
   expr.type = unqualified;
   expr.first = *list;
   expr.place = place;
-  return NewExpr(expr);
+  return WithSizes(pendingBase, NewExpr(expr));
 }
 
 Result<ExprId> ParserState::ParseSizeof()
 {
   const Place place = Take().place;
+  const std::size_t pendingBase = m_pendingSizes.size();
+  ExprId operandExpr = NO_NODE; // the operand of `sizeof expr`, which a variable length array type makes it evaluate
   TypeId type = NO_TYPE;
   if (IsPunct(Punctuator::LeftParenthesis) && StartsTypeName(1))
   {
@@ -1429,6 +1436,7 @@ Result<ExprId> ParserState::ParseSizeof()
       return Fault(CompileFault::BadBitField, place);
     }
     type = E(*operand).type;
+    operandExpr = *operand;
   }
   if (T().KindOf(type) == TypeKind::Function)
   {
@@ -1438,7 +1446,31 @@ Result<ExprId> ParserState::ParseSizeof()
   {
     return Fault(CompileFault::IncompleteType, place);
   }
-  return MakeInteger(T().SizeOf(type), T().Basic(TypeKind::UnsignedLong), place);
+  if (!T().IsVariableLength(type))
+  {
+    // A constant: what a type name holds of counts is not evaluated (C23 6.5.4.4).
+    static_cast<void>(TakeSizes(pendingBase));
+    return MakeInteger(T().SizeOf(type), T().Basic(TypeKind::UnsignedLong), place);
+  }
+  // A variable length array type: its size is the counts its hidden locals hold, and an operand is evaluated first, as
+  // `sizeof *p++` moves `p`. An lvalue asked for as a value is only its address, which is all there is to evaluate.
+  Expr size;
+  size.kind = ExprKind::VariableSize;
+  size.type = T().Basic(TypeKind::UnsignedLong);
+  size.operationType = type;
+  size.place = place;
+  ExprId result = NewExpr(size);
+  if (operandExpr != NO_NODE)
+  {
+    Expr comma;
+    comma.kind = ExprKind::Comma;
+    comma.type = size.type;
+    comma.first = operandExpr;
+    comma.second = result;
+    comma.place = place;
+    result = NewExpr(comma);
+  }
+  return WithSizes(pendingBase, result);
 }
 
 Result<ExprId> ParserState::ParseAlignof()
@@ -1452,11 +1484,13 @@ Result<ExprId> ParserState::ParseAlignof()
   {
     return FaultHere(CompileFault::ExpectedToken);
   }
+  const std::size_t pendingBase = m_pendingSizes.size();
   const Result<TypeId> type = ParseTypeName();
   if (!type)
   {
     return Failure(type.error());
   }
+  static_cast<void>(TakeSizes(pendingBase)); // its operand is not evaluated
   if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
   {
     return Failure(close.error());
@@ -1499,6 +1533,111 @@ Result<ExprId> ParserState::ParseImport()
   expr.operationType = T().Unqualified(*type);
   expr.place = place;
   return NewExpr(expr);
+}
+
+Result<ExprId> ParserState::ParseGeneric()
+{
+  // `_Generic ( expression , type : expression , ... )` (C23 6.5.2.1). The controlling expression is never evaluated;
+  // its type, as a value without qualifiers, chooses the association whose type is compatible, or `default`. The
+  // chosen expression is the result as it was written, an lvalue if it is one; the others are parsed and dropped.
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ExprId> controlling = ParseAssignment();
+  if (!controlling)
+  {
+    return Failure(controlling.error());
+  }
+  const Result<ExprId> value = Value(*controlling);
+  if (!value)
+  {
+    return Failure(value.error());
+  }
+  TypeId controllingType = T().Unqualified(E(*value).type);
+  if (T().Get(controllingType).kind == TypeKind::Function)
+  {
+    controllingType = T().PointerTo(controllingType);
+  }
+  std::vector<TypeId> seen;
+  ExprId chosen = NO_NODE;
+  ExprId fallback = NO_NODE;
+  bool hasDefault = false;
+  if (!IsPunct(Punctuator::Comma))
+  {
+    return FaultHere(CompileFault::UnexpectedToken); // at least one association
+  }
+  while (IsPunct(Punctuator::Comma))
+  {
+    Take();
+    const Place associationPlace = Peek().place;
+    TypeId type = NO_TYPE;
+    if (IsWord("default"))
+    {
+      if (hasDefault)
+      {
+        return Fault(CompileFault::DuplicateCase, associationPlace);
+      }
+      hasDefault = true;
+      Take();
+    }
+    else
+    {
+      const Result<TypeId> named = ParseTypeName();
+      if (!named)
+      {
+        return Failure(named.error());
+      }
+      type = *named;
+      if (T().IsVariablyModified(type))
+      {
+        return Fault(CompileFault::BadArraySize, associationPlace);
+      }
+      if (!T().IsComplete(type) || T().Get(type).kind == TypeKind::Function)
+      {
+        return Fault(CompileFault::IncompatibleTypes, associationPlace);
+      }
+      for (const TypeId other : seen)
+      {
+        if (T().AreCompatible(other, type))
+        {
+          return Fault(CompileFault::DuplicateCase, associationPlace);
+        }
+      }
+      seen.push_back(type);
+    }
+    if (const Result<Place> colon = Expect(Punctuator::Colon); !colon)
+    {
+      return Failure(colon.error());
+    }
+    const Result<ExprId> result = ParseAssignment();
+    if (!result)
+    {
+      return Failure(result.error());
+    }
+    if (type == NO_TYPE)
+    {
+      fallback = *result;
+    }
+    else if (T().AreCompatible(type, controllingType))
+    {
+      chosen = *result;
+    }
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (chosen == NO_NODE)
+  {
+    chosen = fallback;
+  }
+  if (chosen == NO_NODE)
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  return chosen;
 }
 
 Result<ExprId> ParserState::ParsePostfix()
@@ -1634,6 +1773,10 @@ Result<ExprId> ParserState::ParseCallArguments(ExprId _callee, const Place& _pla
 Result<ExprId> ParserState::ParseIdentifier()
 {
   const Token token = Take();
+  if (!m_inferredName.empty() && token.text == m_inferredName)
+  {
+    return Fault(CompileFault::BadInitializer, token.place); // C23 6.7.10: not in its own initializer
+  }
   const DeclId id = LookupName(token.text);
   if (id == NO_NODE)
   {
@@ -1674,22 +1817,48 @@ Result<ExprId> ParserState::ParseIdentifier()
 Result<std::uint32_t> ParserState::ReadStrings(Place& _place)
 {
   _place = Peek().place;
+  // Adjacent literals join, and take the prefix of any that has one; two different prefixes do not join (C23 6.4.5).
+  const Result<TextEncoding> encoding = StringEncodingAhead();
+  if (!encoding)
+  {
+    return Failure(encoding.error());
+  }
   std::string bytes;
   while (Peek().kind == TokenKind::String)
   {
     const Token token = Take();
-    if (const auto appended = AppendStringLiteral(token.text, bytes); !appended)
+    if (const auto appended = AppendStringLiteral(token.text, *encoding, bytes); !appended)
     {
       return Fault(appended.error(), token.place);
     }
   }
-  bytes.push_back('\0');
+  const std::uint32_t unitBytes = UnitBytesOf(*encoding);
+  bytes.append(unitBytes, '\0');
   StringLiteral literal;
-  literal.type = T().ArrayOf(T().Basic(TypeKind::Char), bytes.size());
+  literal.type = T().ArrayOf(T().Basic(UnitKindOf(*encoding)), bytes.size() / unitBytes);
   literal.bytes = std::move(bytes);
   literal.place = _place;
   m_program.strings.push_back(std::move(literal));
   return static_cast<std::uint32_t>(m_program.strings.size() - 1);
+}
+
+Result<TextEncoding> ParserState::StringEncodingAhead() const
+{
+  TextEncoding encoding = TextEncoding::Plain;
+  for (std::size_t ahead = 0; Peek(ahead).kind == TokenKind::String; ++ahead)
+  {
+    const TextEncoding next = EncodingOf(Peek(ahead).text);
+    if (next == TextEncoding::Plain || next == encoding)
+    {
+      continue;
+    }
+    if (encoding != TextEncoding::Plain)
+    {
+      return Fault(CompileFault::StringsDoNotJoin, Peek(ahead).place);
+    }
+    encoding = next;
+  }
+  return encoding;
 }
 
 Result<ExprId> ParserState::ParseStringLiteral()
@@ -1753,17 +1922,21 @@ Result<ExprId> ParserState::ParseLeaf()
       return Fault(literal.error(), place);
     }
     Take();
+    if (literal->bitWidth != 0)
+    {
+      return MakeInteger(literal->value, T().BitIntOf(literal->bitWidth, literal->kind == TypeKind::UnsignedBitInt), place);
+    }
     return MakeInteger(literal->value, T().Basic(literal->kind), place);
   }
   case TokenKind::Character:
   {
-    const auto value = ReadCharacterLiteral(token.text);
-    if (!value)
+    const auto literal = ReadCharacterLiteral(token.text);
+    if (!literal)
     {
-      return Fault(value.error(), place);
+      return Fault(literal.error(), place);
     }
     Take();
-    return MakeInteger(static_cast<std::uint64_t>(static_cast<std::int64_t>(*value)), T().Basic(TypeKind::Int), place);
+    return MakeInteger(literal->value, T().Basic(literal->kind), place);
   }
   case TokenKind::String:
     return ParseStringLiteral();
@@ -1787,7 +1960,7 @@ Result<ExprId> ParserState::ParseLeaf()
     }
     if (token.text == "_Generic")
     {
-      return Fault(CompileFault::NotSupportedYet, place);
+      return ParseGeneric();
     }
     if (IsName())
     {

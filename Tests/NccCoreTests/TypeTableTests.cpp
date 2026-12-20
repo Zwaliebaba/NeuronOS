@@ -4,6 +4,8 @@
 
 #include "Tools/NccCore/TypeTable.h"
 
+#include <iterator>
+
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace Neuron::NccCoreTests
@@ -253,6 +255,63 @@ public:
     Assert::AreEqual<std::uint32_t>(longInteger, types.CommonArithmetic(unsignedInteger, longInteger));
     Assert::AreEqual<std::uint32_t>(unsignedLong, types.CommonArithmetic(longInteger, unsignedLong));
     Assert::AreEqual<std::uint32_t>(unsignedLong, types.CommonArithmetic(unsignedLong, integer));
+  }
+
+  TEST_METHOD(BitPreciseTypesAreOneEntryPerWidthAndSign)
+  {
+    TypeTable types;
+    const TypeId seven = types.BitIntOf(7, false);
+    Assert::AreEqual<std::uint32_t>(seven, types.BitIntOf(7, false));
+    Assert::AreNotEqual<std::uint32_t>(seven, types.BitIntOf(8, false));
+    Assert::AreNotEqual<std::uint32_t>(seven, types.BitIntOf(7, true));
+    Assert::IsTrue(types.IsInteger(seven));
+    Assert::IsTrue(types.IsBitInt(seven));
+    Assert::IsFalse(types.IsBitInt(types.Basic(TypeKind::Int)));
+    Assert::IsTrue(types.IsSigned(seven));
+    Assert::IsFalse(types.IsSigned(types.BitIntOf(7, true)));
+    Assert::AreEqual<std::uint32_t>(7, types.BitWidthOf(seven));
+    Assert::AreEqual<std::uint32_t>(32, types.BitWidthOf(types.Basic(TypeKind::Int)));
+    Assert::AreEqual<std::uint32_t>(seven, types.Promoted(seven));
+    Assert::AreEqual<std::uint32_t>(types.Qualified(seven, QUALIFIER_CONST), types.Qualified(seven, QUALIFIER_CONST));
+    Assert::AreEqual<std::uint32_t>(7, types.BitWidthOf(types.Qualified(seven, QUALIFIER_CONST)));
+    Assert::IsFalse(types.AreCompatible(seven, types.BitIntOf(8, false)));
+    Assert::IsFalse(types.AreCompatible(seven, types.Basic(TypeKind::SignedChar)));
+    Assert::IsTrue(types.AreCompatible(seven, types.BitIntOf(7, false)));
+  }
+
+  TEST_METHOD(BitPreciseSizesAreOneTwoFourOrEightBytes)
+  {
+    TypeTable types;
+    const std::uint32_t widths[] = {1, 2, 8, 9, 16, 17, 32, 33, 64};
+    const std::uint64_t sizes[] = {1, 1, 1, 2, 2, 4, 4, 8, 8};
+    for (std::size_t index = 0; index < std::size(widths); ++index)
+    {
+      Assert::AreEqual<std::uint64_t>(sizes[index], types.SizeOf(types.BitIntOf(widths[index], true)));
+      Assert::AreEqual<std::uint32_t>(static_cast<std::uint32_t>(sizes[index]), types.AlignOf(types.BitIntOf(widths[index], true)));
+    }
+  }
+
+  TEST_METHOD(CommonArithmeticOfBitPreciseTypesRanksByWidth)
+  {
+    TypeTable types;
+    const TypeId integer = types.Basic(TypeKind::Int);
+    const TypeId unsignedInteger = types.Basic(TypeKind::UnsignedInt);
+    const TypeId signed7 = types.BitIntOf(7, false);
+    const TypeId signed9 = types.BitIntOf(9, false);
+    const TypeId unsigned8 = types.BitIntOf(8, true);
+    const TypeId unsigned9 = types.BitIntOf(9, true);
+    Assert::AreEqual<std::uint32_t>(integer, types.CommonArithmetic(signed7, integer));
+    Assert::AreEqual<std::uint32_t>(signed9, types.CommonArithmetic(signed9, signed7));
+    Assert::AreEqual<std::uint32_t>(signed9, types.CommonArithmetic(unsigned8, signed9));
+    Assert::AreEqual<std::uint32_t>(unsigned9, types.CommonArithmetic(signed9, unsigned9));
+    Assert::AreEqual<std::uint32_t>(types.BitIntOf(40, false), types.CommonArithmetic(types.BitIntOf(40, false), unsignedInteger));
+    Assert::AreEqual<std::uint32_t>(unsignedInteger, types.CommonArithmetic(types.BitIntOf(32, true), integer));
+    Assert::AreEqual<std::uint32_t>(integer, types.CommonArithmetic(types.BitIntOf(31, true), integer));
+    Assert::AreEqual<std::uint32_t>(types.Basic(TypeKind::UnsignedLong),
+                                    types.CommonArithmetic(types.BitIntOf(64, true), types.Basic(TypeKind::Long)));
+    Assert::AreEqual<std::uint32_t>(types.Basic(TypeKind::UnsignedLong),
+                                    types.CommonArithmetic(types.BitIntOf(64, false), types.Basic(TypeKind::UnsignedLong)));
+    Assert::AreEqual<std::uint32_t>(types.Basic(TypeKind::Double), types.CommonArithmetic(signed7, types.Basic(TypeKind::Double)));
   }
 
   TEST_METHOD(FunctionTypesAreSharedBySignature)

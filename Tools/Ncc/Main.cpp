@@ -3,11 +3,13 @@
 // The front of the compiler, the `ncc` command (AGENTS.md §2, R13): the one place here that reads and writes files.
 // It hands the bytes of the sources to the NccCore library, which touches no platform, and writes what comes back.
 //
-//   Ncc <component> <source.c>... [-I <directory>]...
+//   Ncc <component> <source.c>... [-I <directory>]... [--embed-dir <directory>]...
 //
 // Each source named is a translation unit. Every `.h` file under an include directory is offered to `#include`,
-// and the directories are searched in the order given. A file is named by its path as written, with `/` between
-// its parts, so an include directory is a prefix of the names of the files under it ([`Design/Compiler.md`]).
+// and the directories are searched in the order given. Every file under an embed directory, whatever it is called, is
+// offered to `#embed` as bytes and never to `#include`; a file already offered as a header stays one. A file is named by
+// its path as written, with `/` between its parts, so a directory is a prefix of the names of the files under it
+// ([`Design/Compiler.md`]).
 //
 // It ends with 0 when it did what was asked, 1 when it was asked wrongly or a file could not be read or written,
 // and 2 when the compiler refused the sources.
@@ -232,7 +234,7 @@ struct SourceSet
 };
 
 // Reads one file into the set under `_name`. A name already in it is not read twice.
-[[nodiscard]] bool AddFile(SourceSet& _set, const std::string& _path, std::string _name, bool _isCompiled)
+[[nodiscard]] bool AddFile(SourceSet& _set, const std::string& _path, std::string _name, bool _isCompiled, bool _isResource)
 {
   if (_set.seen.contains(_name))
   {
@@ -257,12 +259,12 @@ struct SourceSet
   _set.seen.insert(_name);
   _set.names.push_back(std::move(_name));
   _set.contents.push_back(std::move(bytes));
-  _set.files.push_back(Neuron::NccCore::SourceFile{_set.names.back(), AsBytes(_set.contents.back()), _isCompiled});
+  _set.files.push_back(Neuron::NccCore::SourceFile{_set.names.back(), AsBytes(_set.contents.back()), _isCompiled, _isResource});
   return true;
 }
 
-// Adds every `.h` file under `_directory`, named from it.
-[[nodiscard]] bool AddDirectory(SourceSet& _set, const std::string& _directory)
+// Adds every `.h` file under `_directory`, named from it; or, for a resource directory, every regular file.
+[[nodiscard]] bool AddDirectory(SourceSet& _set, const std::string& _directory, bool _isResource)
 {
   std::filesystem::path::string_type native;
   if (!NativeOf(_directory, native))
@@ -287,17 +289,18 @@ struct SourceSet
     }
     const std::filesystem::path::string_type& foundNative = entry->path().native();
     const std::size_t length = foundNative.size();
-    if (!entry->is_regular_file(error) || length < 2 || foundNative[length - 2] != '.' || foundNative[length - 1] != 'h')
+    const bool isHeader = length >= 2 && foundNative[length - 2] == '.' && foundNative[length - 1] == 'h';
+    if (!entry->is_regular_file(error) || !(_isResource || isHeader))
     {
       continue;
     }
     if (!NarrowOf(foundNative, found))
     {
-      Say("holds a header whose name is outside ASCII:", _directory);
+      Say("holds a file whose name is outside ASCII:", _directory);
       return false;
     }
     const std::string name = NameOf(found);
-    if (!AddFile(_set, name, name, false))
+    if (!AddFile(_set, name, name, false, _isResource))
     {
       return false;
     }
@@ -312,7 +315,7 @@ struct SourceSet
 
 void SayUsage()
 {
-  std::fputs("usage: ncc <component> <source.c>... [-I <directory>]...\n", stderr);
+  std::fputs("usage: ncc <component> <source.c>... [-I <directory>]... [--embed-dir <directory>]...\n", stderr);
 }
 
 [[nodiscard]] int CompileFiles(std::span<char*> _arguments)
@@ -320,6 +323,7 @@ void SayUsage()
   const char* componentPath = _arguments[0];
   std::vector<std::string> compiledPaths;
   std::deque<std::string> directoryNames;
+  std::deque<std::string> embedDirectoryNames;
   for (std::size_t index = 1; index < _arguments.size(); ++index)
   {
     const std::string_view argument = _arguments[index];
@@ -331,6 +335,15 @@ void SayUsage()
         return EXIT_NOT_RUN;
       }
       directoryNames.push_back(NameOf(_arguments[++index]));
+    }
+    else if (argument == "--embed-dir")
+    {
+      if (index + 1 == _arguments.size())
+      {
+        SayUsage();
+        return EXIT_NOT_RUN;
+      }
+      embedDirectoryNames.push_back(NameOf(_arguments[++index]));
     }
     else if (argument.starts_with('-'))
     {
@@ -351,14 +364,22 @@ void SayUsage()
   SourceSet set;
   for (const std::string& path : compiledPaths)
   {
-    if (!AddFile(set, path, NameOf(path), true))
+    if (!AddFile(set, path, NameOf(path), true, false))
     {
       return EXIT_NOT_RUN;
     }
   }
   for (const std::string& directory : directoryNames)
   {
-    if (!AddDirectory(set, directory))
+    if (!AddDirectory(set, directory, false))
+    {
+      return EXIT_NOT_RUN;
+    }
+  }
+  // After the include directories, so that a header found under both stays a header.
+  for (const std::string& directory : embedDirectoryNames)
+  {
+    if (!AddDirectory(set, directory, true))
     {
       return EXIT_NOT_RUN;
     }
@@ -366,7 +387,9 @@ void SayUsage()
 
   const std::vector<std::string_view> includeDirectories(directoryNames.begin(), directoryNames.end());
   Neuron::NccCore::CompileOptions options;
+  const std::vector<std::string_view> embedDirectories(embedDirectoryNames.begin(), embedDirectoryNames.end());
   options.includeDirectories = includeDirectories;
+  options.embedDirectories = embedDirectories;
   const auto output = Neuron::NccCore::Compile(set.files, options);
   if (!output.has_value())
   {

@@ -73,7 +73,9 @@ std::uint8_t ScalarKind(const TypeTable& _types, TypeId _type) noexcept
   case TypeKind::Double:
     return static_cast<std::uint8_t>(ValueKind::F64);
   default:
-    return 0; // long double too: an interface names a float or a double (Design/Components.md, "Writing an interface")
+    // long double too: an interface names a float or a double (Design/Components.md, "Writing an interface"). A _BitInt
+    // has no kind to cross as either.
+    return 0;
   }
 }
 
@@ -311,6 +313,15 @@ std::expected<OperationShape, CompileError> DescribeOperation(const Program& _pr
   if (types.KindOf(returns) != TypeKind::Struct || types.RecordOf(returns).tag != "NcResult" || types.SizeOf(returns) != 8)
   {
     return Fail(CompileFault::BadInterface, place);
+  }
+
+  // What crosses is a value, and a variably modified type is not one: how big it is, is the program's to know (ADR-023).
+  for (const TypeId parameter : parameters)
+  {
+    if (types.IsVariablyModified(parameter))
+    {
+      return Fail(CompileFault::TypeCannotCross, place);
+    }
   }
 
   std::vector<ParameterMarker> markers = decl.parameterMarkers;

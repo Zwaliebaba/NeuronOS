@@ -13,7 +13,9 @@ Exit 0 on a clean tree; 1 with one line per finding, `<path>[:<line>]: <rule>: <
 The fifteen rules, in the order they run:
 
   Shape           Every .vcxproj: Debug and Release on x64 and ARM64 (ADR-016), Asan on x64 for the suites and every
-                  library (ADR-013), Fuzz on x64 for every library; a fuzz target has Fuzz|x64 alone (ADR-022);
+                  library (ADR-013), Fuzz on x64 for every library; a fuzz target has Fuzz|x64 alone (ADR-022); an
+                  app has Debug and Release on x64 alone, is a Utility project, compiles nothing with MSVC and
+                  references Ncc, which builds it (ADR-027); every other project has
                   v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
@@ -25,7 +27,8 @@ The fifteen rules, in the order they run:
                   Asan plus EnableFuzzer and nothing else, only Fuzz sets EnableFuzzer, and a fuzz target's Fuzz
                   carries FUZZER_SETTINGS (ADR-022).
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
-                  with byte-identical spelling, and every listed file exists.
+                  with byte-identical spelling, and every listed file exists. An app lists its .c and .h files as
+                  None items, which ncc compiles and MSVC does not (ADR-027).
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
                   PLATFORM_SUBDIRECTORIES (Platform/Windows/). Tests/ holds the test suites' directories and those
                   of the programs a suite starts (TEST_PROGRAM_PROJECTS), and nothing else, and no suite sits at the
@@ -39,7 +42,9 @@ The fifteen rules, in the order they run:
                   suite or in any header (every header is compiled after CppUnitTest.h by its suite).
   Apps            Apps/ holds directories of an app's C and nothing else; each is PascalCase and flat, holds .c and .h
                   files only, PascalCase but for the C standard's own header names in Apps/Libc, and is held to R2
-                  (those headers excepted) and R11. It belongs to no project: ncc compiles it, MSVC never does.
+                  (those headers excepted) and R11. A directory is either one of APP_SOURCE_DIRECTORIES, which belong
+                  to no project, or an app, which also holds its own .vcxproj and .filters (ADR-027). ncc compiles
+                  them, MSVC never does.
   Includes        A quoted include is "pch.h", "CppUnitTest.h" (test suites only) or spelled from the repository root
                   as "<Project>/<File>.h" -- "<Project>/<Platform>/<File>.h" for a port's own header, from the files
                   beside it only; "Tests/<Project>Tests/<File>.h" for a suite's own header and
@@ -53,12 +58,13 @@ The fifteen rules, in the order they run:
                   that reach the platform (R13).
   OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
                   Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
-  HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite, by its directory,
-                  and matches a header directly inside every project directory.
+  HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
+                  directory, and matches a header directly inside every such project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
                   ARM64 platforms and only the Debug, Release, Asan and Fuzz build types. A project without Asan or
                   Fuzz is mapped to Debug and not built in it; one with it is mapped to Debug and not built in it on
-                  ARM64; a fuzz target is built in Fuzz|x64 alone. No two projects share a GUID.
+                  ARM64; a fuzz target is built in Fuzz|x64 alone; an app is mapped to x64 on ARM64 and built in
+                  Debug|x64 and Release|x64 alone. No two projects share a GUID.
 """
 import argparse
 import os
@@ -100,7 +106,9 @@ PROJECTS = {
   "NccCoreTests": "Tests/NccCoreTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "Hello": "Apps/Hello",
 }
+APPS_DIRECTORY = "Apps"
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # A program a test suite starts, to see from outside what a process the port starts can and cannot do. It sits in
 # Tests/ beside the suites, and like a suite it may reach the platform directly, which is what it is there to try
@@ -110,7 +118,12 @@ TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.start
 APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
-SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS - FUZZ_PROJECTS
+# An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
+# Debug and Release on x64 alone, after the Ncc it references (ADR-027).
+APP_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(APPS_DIRECTORY + "/")}
+APP_CONFIGURATIONS = ("Debug|x64", "Release|x64")
+APP_COMPILER = "Ncc"
+SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS - FUZZ_PROJECTS - APP_PROJECTS
 # Every library carries Fuzz, so that the code a fuzz target reaches is instrumented for coverage (ADR-022).
 FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
 
@@ -151,6 +164,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
+  "Hello": {APP_COMPILER},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
@@ -160,9 +175,11 @@ ALLOWED_DEPENDENCIES = {
 PLATFORM_SUBDIRECTORIES = {"Platform": {"Windows"}}
 
 # Apps/ holds the C that is compiled by ncc and never by MSVC: one directory per body of app sources, flat, of .c and
-# .h files only (R7, ADR-012). It belongs to no project, so this checker is what keeps its shape.
-APPS_DIRECTORY = "Apps"
+# .h files only (R7, ADR-012). These directories belong to no project, so this checker is what keeps their shape; every
+# other directory in Apps/ is an app, which holds its project files beside its C (ADR-027).
+APP_SOURCE_DIRECTORIES = {"Nc", "Libc", "CompilerTests"}
 APP_EXTENSIONS = {".c", ".h"}
+APP_PROJECT_EXTENSIONS = (".vcxproj", ".vcxproj.filters")
 PASCAL_CASE_DIRECTORY = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 PASCAL_CASE_APP_FILE = re.compile(r"^[A-Z][A-Za-z0-9]*\.(c|h)$")
 # The C library keeps the names the C standard gives its headers (R4), and its own declarations keep the standard's
@@ -394,7 +411,7 @@ class Project:
         for group in filters_root:
           if tag(group) == "ItemGroup":
             for item in group:
-              if tag(item) in ("ClCompile", "ClInclude"):
+              if tag(item) in self.source_item_kinds():
                 self.filter_items.add(item.get("Include", ""))
       except ElementTree.ParseError as error:
         self.findings.add("Registration", relative(self.filters_path), f"not well-formed XML: {error}")
@@ -408,7 +425,13 @@ class Project:
   def metadata(self, item, name, configuration="Debug|x64"):
     return self.definitions[configuration].get(item, {}).get(name)
 
+  def source_item_kinds(self):
+    """The item types that list a project's sources: an app's are None items, which MSVC does not compile."""
+    return ("None",) if self.name in APP_PROJECTS else ("ClCompile", "ClInclude")
+
   def expected_configurations(self):
+    if self.name in APP_PROJECTS:
+      return APP_CONFIGURATIONS
     if self.name in FUZZ_PROJECTS:
       return (FUZZ_CONFIGURATION,)
     if self.name in FUZZED_LIBRARIES:
@@ -422,8 +445,8 @@ class Project:
     return match.group(1) if match else None
 
   def listed_files(self):
-    """Include attributes of ClCompile and ClInclude items, as written (backslashes and all)."""
-    return {include for kind in ("ClCompile", "ClInclude") for include, _ in self.items.get(kind, [])}
+    """Include attributes of the source items, as written (backslashes and all)."""
+    return {include for kind in self.source_item_kinds() for include, _ in self.items.get(kind, [])}
 
   def include_directories(self, configuration="Debug|x64"):
     return split_list(self.metadata("ClCompile", "AdditionalIncludeDirectories", configuration))
@@ -454,7 +477,10 @@ def check_shape(project, findings):
   configurations = project.expected_configurations()
   if sorted(project.configurations) != sorted(configurations):
     findings.add(rule, path, f"project configurations are {project.configurations}; they must be {list(configurations)} "
-                             "(§3, ADR-013, ADR-016, ADR-022)")
+                             "(§3, ADR-013, ADR-016, ADR-022, ADR-027)")
+  if project.name in APP_PROJECTS:
+    check_app_shape(project, configurations, findings)
+    return
   if project.name in TEST_PROJECTS:
     configuration_type, subsystem = "DynamicLibrary", "Windows"
     if project.property("ProjectSubType") != "NativeUnitTestProject":
@@ -531,6 +557,35 @@ def check_shape(project, findings):
                              "braces")
 
 
+def check_app_shape(project, configurations, findings):
+  """An app is a Utility project that compiles nothing with MSVC and references the Ncc that builds it (ADR-027)."""
+  rule = "Shape"
+  path = project.relative
+  for configuration in configurations:
+    for name, expected in (("PlatformToolset", "v145"), ("ConfigurationType", "Utility")):
+      actual = project.property(name, configuration)
+      if actual != expected:
+        findings.add(rule, path, f"{name} is {actual!r} in {configuration}, must be {expected!r} (ADR-027)")
+  compiled = sorted(kind for kind in ("ClCompile", "ClInclude") if project.items.get(kind))
+  compiled += sorted(kind for kind in ("ClCompile", "Link") if any(kind in project.definitions[configuration]
+                                                                    for configuration in configurations))
+  if compiled:
+    findings.add(rule, path, f"an app has {sorted(set(compiled))}; MSVC compiles nothing in it, ncc does (ADR-027)")
+  for include, _ in project.items.get("None", []):
+    if pathlib.PurePosixPath(include).suffix not in APP_EXTENSIONS:
+      findings.add(rule, path, f"lists {include!r} as a source; an app's sources are .c and .h (ADR-027)")
+  if not [include for include, _ in project.items.get("None", []) if include.endswith(".c")]:
+    findings.add(rule, path, "an app lists no .c file, so ncc has nothing to compile (ADR-027)")
+  if [pathlib.PureWindowsPath(reference).stem for reference, _ in project.references] != [APP_COMPILER]:
+    findings.add(rule, path, f"an app references {APP_COMPILER}, which builds it, and nothing else (ADR-027)")
+  out_dir = project.property("OutDir", configurations[0])
+  if not out_dir or not out_dir.startswith("$(SolutionDir)"):
+    findings.add(rule, path, f"OutDir is {out_dir!r}; it must be anchored on $(SolutionDir) (§3)")
+  if project.guid() is None:
+    findings.add(rule, path, f"ProjectGuid is {project.property('ProjectGuid')!r}; it must be an uppercase GUID in "
+                             "braces")
+
+
 def check_alignment(project, findings):
   rule = "Alignment"
   path = project.relative
@@ -546,7 +601,9 @@ def check_alignment(project, findings):
         findings.add(rule, path, f"{item}.{name} is {value!r} in Asan, must be {expected!r} (ADR-013)")
   if project.name in SANITIZED_PROJECTS:
     check_sanitizer_alignment(project, findings)
-  check_platform_alignment(project, findings)
+  if project.name not in APP_PROJECTS:
+    # An app has no ARM64 configuration to be held to its x64 one (ADR-027).
+    check_platform_alignment(project, findings)
   check_fuzz_alignment(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
   for name in sorted(set(debug) | set(release)):
@@ -840,6 +897,8 @@ def check_includes_and_edges(projects, findings):
   guid_by_name = {project.name: project.guid() for project in projects}
   for project in projects:
     allowed = ALLOWED_DEPENDENCIES[project.name] | {project.name}
+    # An app's C includes as ncc resolves it, from the app's include directories; check_apps holds its files.
+    checks_includes = project.name not in APP_PROJECTS
     for reference, reference_guid in project.references:
       windows_path = pathlib.PureWindowsPath(reference)
       name = windows_path.stem
@@ -857,7 +916,7 @@ def check_includes_and_edges(projects, findings):
         findings.add("Edges", project.relative,
                      f"references {name} as {reference_guid!r}, but its ProjectGuid is {{{expected_guid}}}")
     for path in project.on_disk_files():
-      if path.suffix not in SOURCE_EXTENSIONS:
+      if path.suffix not in SOURCE_EXTENSIONS or not checks_includes:
         continue
       location = relative(path)
       raw, live_lines = include_lines(path)
@@ -956,6 +1015,9 @@ def check_header_filter(projects, findings):
   for group in re.findall(r"\(([^()]*\|[^()]*)\)", pattern):
     alternatives |= set(group.split("|"))
   for project in projects:
+    if project.name in APP_PROJECTS:
+      # An app holds C, which ncc checks and clang-tidy never reads (ADR-027).
+      continue
     directory = PROJECTS[project.name]
     # A project is named by its directory, with either separator between the parts: Tools[/\\]Assembler.
     named_as = directory.replace("/", r"[/\\]")
@@ -1010,7 +1072,14 @@ def check_solution(projects, findings):
       continue
     rules = {(child.tag, child.get("Solution"), child.get("Project")) for child in element}
     wanted = set()
-    if name in FUZZ_PROJECTS:
+    if name in APP_PROJECTS:
+      # An app is built in Debug and Release on x64 alone: ARM64 maps to x64 and builds nothing, because the ARM64 ncc
+      # can't run where the solution is built, and Asan and Fuzz build no Ncc to run (ADR-027).
+      wanted.add(("Platform", "*|ARM64", "x64"))
+      for other in (sanitizer_name, fuzz_name):
+        wanted |= {("BuildType", f"{other}|*", "Debug"), ("Build", f"{other}|*", "false")}
+      wanted |= {("Build", "Debug|ARM64", "false"), ("Build", "Release|ARM64", "false")}
+    elif name in FUZZ_PROJECTS:
       # A fuzz target has Fuzz|x64 alone: every other configuration maps to it and builds nothing (ADR-022).
       wanted.add(("Platform", "*|ARM64", "x64"))
       for other in ("Debug", "Release", sanitizer_name):
@@ -1023,7 +1092,7 @@ def check_solution(projects, findings):
         wanted |= {("BuildType", unbuilt, "Debug"), ("Build", unbuilt, "false")}
     if rules != wanted:
       findings.add(rule, SOLUTION, f"{name} has the configuration rules {sorted(rules)}; it must have "
-                                   f"{sorted(wanted)} (ADR-013, ADR-016, ADR-022)")
+                                   f"{sorted(wanted)} (ADR-013, ADR-016, ADR-022, ADR-027)")
   seen = {}
   for name, guid in sorted(guid_by_name.items()):
     if guid is None:
@@ -1048,13 +1117,21 @@ def check_apps(findings):
       continue
     if not PASCAL_CASE_DIRECTORY.match(path.name):
       findings.add("Apps", location, "a directory is PascalCase (§1)")
+    is_app = path.name not in APP_SOURCE_DIRECTORIES
+    if is_app and path.name not in APP_PROJECTS:
+      findings.add("Apps", location, f"a directory in {APPS_DIRECTORY}/ that is neither one of "
+                                     f"{sorted(APP_SOURCE_DIRECTORIES)} nor an app with a project of its own (ADR-027)")
+    project_files = {f"{path.name}{extension}" for extension in APP_PROJECT_EXTENSIONS} if is_app else set()
     for inner in sorted(path.rglob("*")):
       inner_location = relative(inner)
       if inner.is_dir():
-        findings.add("Apps", inner_location, "a subdirectory of app sources; they are flat, like a project (§2)")
+        if inner.relative_to(path).parts[0] not in BUILD_OUTPUT_DIRECTORIES:
+          findings.add("Apps", inner_location, "a subdirectory of app sources; they are flat, like a project (§2)")
+        continue
+      if inner.relative_to(path).parts[0] in BUILD_OUTPUT_DIRECTORIES or inner.name in project_files:
         continue
       if inner.suffix not in APP_EXTENSIONS:
-        findings.add("Apps", inner_location, "app sources are .c and .h only (R7)")
+        findings.add("Apps", inner_location, "app sources are .c and .h only, beside an app's own project files (R7)")
         continue
       is_standard = relative(inner.parent) == LIBC_DIRECTORY and inner.name in C_STANDARD_HEADERS
       if not is_standard and not PASCAL_CASE_APP_FILE.match(inner.name):
@@ -1088,8 +1165,10 @@ def main():
     check_alignment(project, findings)
     check_registration(project, findings)
     check_flat(project, findings)
-    check_r7(project, findings)
-    check_r2_r11_and_windows_macros(project, findings)
+    if project.name not in APP_PROJECTS:
+      # An app's files are C, and check_apps holds them to R7, R2 and R11 as C (ADR-027).
+      check_r7(project, findings)
+      check_r2_r11_and_windows_macros(project, findings)
   loaded = [project for project in projects if project.loaded]
   check_tests_directory(findings)
   check_tools_directory(findings)

@@ -14,6 +14,7 @@
 #define ULONG_WIDTH 64
 #define LLONG_WIDTH 64
 #define ULLONG_WIDTH 64
+#define BITINT_MAXWIDTH 64
 
 #define SCHAR_MIN (-127 - 1)
 #define SCHAR_MAX 127

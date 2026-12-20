@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Tools/NccCore/Parser.h"
+#include "Tools/NccCore/ParserLiterals.h"
 #include "Tools/NccCore/Program.h"
 
 #include "PCode/InterfaceEncoding.h"
@@ -19,6 +20,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Neuron::NccCore
@@ -98,6 +100,9 @@ struct ParameterInfo
   TypeId type = NO_TYPE; // as declared and adjusted, with its qualifiers
   Attributes attributes;
   bool isRegister = false;
+  DeclId decl = NO_NODE;        // the parameter, declared where its list is read so that a later size can name it
+  std::vector<ExprId> sizes;    // what a function's entry evaluates for it: each count of a variable length array type it holds
+  bool hasUnsizedArray = false; // `[*]` is somewhere in it
 };
 
 enum class OpKind : std::uint8_t
@@ -114,7 +119,8 @@ struct DeclaratorOp
   Place place;
   std::uint8_t qualifiers = 0;               // a pointer's own qualifiers; for an array of a parameter, the pointer's
   bool isStatic = false;                     // an array's `static` in a parameter
-  std::uint64_t count = ARRAY_COUNT_UNKNOWN; // an array's number of elements
+  std::uint64_t count = ARRAY_COUNT_UNKNOWN; // an array's number of elements, or ARRAY_COUNT_VARIABLE
+  ExprId sizeExpr = NO_NODE;                 // an array of ARRAY_COUNT_VARIABLE: its size, an integer; NO_NODE for `[*]`
   std::vector<ParameterInfo> parameters;     // a function's
   bool isVariadic = false;
   Place variadicPlace;
@@ -166,6 +172,9 @@ struct SpecifierWords
   int boolCount = 0;
   int floatCount = 0;
   int doubleCount = 0;
+  int bitIntCount = 0; // `_BitInt(N)`, with N in bitIntWidth
+  std::uint32_t bitIntWidth = 0;
+  Place bitIntPlace;     // where its width was written
   bool hasOther = false; // a struct, an enum or a typedef name
   bool sawAuto = false;
   Place autoPlace;
@@ -205,6 +214,8 @@ struct Specifiers
   std::uint64_t alignBytes = 0; // the strictest `alignas` among them; zero when there is none, or each was zero
   bool hasAlignas = false;
   Place alignasPlace;
+  bool infersType = false; // `auto` and no type: each declarator's type is its initializer's (C23 6.7.10)
+  Place autoPlace;
 };
 
 struct ConstantValue
@@ -219,10 +230,14 @@ struct LabelInfo
   std::uint32_t number = 0;
   bool isDefined = false;
   Place firstUse;
+  std::vector<std::uint32_t> variablyModified; // where it is defined: the variably modified identifiers in scope there
+  std::vector<std::pair<Place, std::vector<std::uint32_t>>>
+    jumps; // each `goto` to it before it is defined: where it stands, and the same there
 };
 
 struct SwitchContext
 {
+  std::uint32_t variablyModifiedCount = 0; // how many variably modified identifiers had been declared when it began
   StmtId id = NO_NODE;
   TypeId type = NO_TYPE;
   std::vector<std::uint64_t> values;
@@ -244,6 +259,7 @@ struct Scope
 {
   std::map<std::string_view, DeclId> names;
   std::map<std::string_view, TypeId> tags;
+  std::size_t variablyModifiedMark = 0; // how many variably modified identifiers were in scope when it began
 };
 
 /// What the initializer being read is building.
@@ -370,6 +386,8 @@ private:
   // ---- ParserDeclarations.cpp ------------------------------------------------------------------------------------
   [[nodiscard]] Result<void> ParseExternalDeclaration();
   [[nodiscard]] Result<void> ParseDeclaration(std::vector<StmtId>* _statements, Attributes _leading);
+  [[nodiscard]] Result<void> ParseInferredDeclaration(const Specifiers& _specifiers, std::vector<StmtId>* _statements);
+  void ListDeclaration(std::vector<StmtId>* _statements, DeclId _decl, const Place& _place);
   [[nodiscard]] Result<void> ParseStaticAssert();
   [[nodiscard]] Result<Specifiers> ParseSpecifiers(SpecifierContext _context);
   [[nodiscard]] Result<void> ParseTagSpecifier(Specifiers& _specifiers, SpecifierWords& _words);
@@ -381,6 +399,7 @@ private:
   [[nodiscard]] Result<void> ParseMemberDeclaration(std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseMemberDeclarators(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] Result<void> ParseAlignas(SpecifierContext _context, Specifiers& _specifiers);
+  [[nodiscard]] Result<void> ParseBitIntWord(SpecifierWords& _words);
   [[nodiscard]] Result<void> CheckAlignas(const Specifiers& _specifiers, TypeId _type, bool _isAutomatic);
   [[nodiscard]] Result<void> AddAnonymousMember(const Specifiers& _specifiers, std::vector<Member>& _members);
   [[nodiscard]] bool HasMemberNamed(const std::vector<Member>& _members, std::string_view _name) const noexcept;
@@ -398,6 +417,18 @@ private:
   [[nodiscard]] bool IsNestedDeclaratorStart() const noexcept;
   [[nodiscard]] Result<TypeId> ApplyDeclarator(TypeId _base, const Declarator& _declarator, bool _isParameter);
   [[nodiscard]] Result<TypeId> ParseTypeName();
+  [[nodiscard]] Result<TypeId> ParseTypeof();
+  [[nodiscard]] Result<TypeId> MakeVariableArray(TypeId _element, const DeclaratorOp& _op);
+  /// The evaluations of variable length array counts that the types read since `_base` call for, taken off the list
+  /// of those waiting; and an expression that does them first.
+  [[nodiscard]] std::vector<ExprId> TakeSizes(std::size_t _base);
+  [[nodiscard]] ExprId WithSizes(std::size_t _base, ExprId _expr);
+  void ListSizes(std::vector<StmtId>* _statements, const std::vector<ExprId>& _sizes);
+  /// An identifier of variably modified type has come into scope; and a refusal of a type where C allows none.
+  void NoteVariablyModified(TypeId _type);
+  [[nodiscard]] Result<void> CheckVariablyModifiedDeclaration(const Specifiers& _specifiers, TypeId _type, bool _isFunction,
+                                                              const Place& _place) const noexcept;
+  [[nodiscard]] bool IsVariablyModifiedJump(const std::vector<std::uint32_t>& _from, const std::vector<std::uint32_t>& _to) const noexcept;
   [[nodiscard]] Result<TypeId> BaseType(const Specifiers& _specifiers);
   [[nodiscard]] Result<DeclId> DeclareTypedef(const Declarator& _declarator, TypeId _type);
   [[nodiscard]] Result<DeclId> DeclareFunction(const Specifiers& _specifiers, const Declarator& _declarator, TypeId _type);
@@ -431,6 +462,8 @@ private:
   [[nodiscard]] Result<ExprId> ParseSizeof();
   [[nodiscard]] Result<ExprId> ParseAlignof();
   [[nodiscard]] Result<ExprId> ParseImport();
+  [[nodiscard]] Result<ExprId> ParseGeneric();
+  [[nodiscard]] Result<TextEncoding> StringEncodingAhead() const;
   [[nodiscard]] Result<ConstantValue> ParseConstantExpression();
   [[nodiscard]] Result<ExprId> ParseCondition();
 
@@ -459,7 +492,9 @@ private:
   [[nodiscard]] bool IsNodiscardCall(ExprId _expr) const noexcept;
 
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
-  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false);
+  /// `_parsed`: the initializer's expression, already parsed after the `=` at `_equalsPlace` (an inferred type's).
+  [[nodiscard]] Result<void> ParseInitializer(DeclId _decl, bool _isCompoundLiteral = false, ExprId _parsed = NO_NODE,
+                                              Place _equalsPlace = {});
   [[nodiscard]] Result<ExprId> ParseCompoundLiteral(TypeId _type, const Place& _open);
   [[nodiscard]] Result<ExprId> ParseVaArg();
   [[nodiscard]] Result<void> AddBitField(const Specifiers& _specifiers, TypeId _type, std::string_view _name, const Place& _place,
@@ -483,7 +518,8 @@ private:
   [[nodiscard]] Result<void> CheckStaticPiece(ExprId _value, TypeId _type, const Place& _place) const noexcept;
   [[nodiscard]] bool IsAddressConstant(ExprId _value) const noexcept;
   [[nodiscard]] bool IsStaticLvalue(ExprId _lvalue) const noexcept;
-  [[nodiscard]] bool IsCharacterArray(TypeId _type) const noexcept;
+  [[nodiscard]] bool IsStringArray(TypeId _type, TypeKind _unit) const noexcept;
+  [[nodiscard]] bool StringInitializes(TypeId _type) const;
   [[nodiscard]] bool IsAggregate(TypeId _type) const noexcept;
   [[nodiscard]] std::uint64_t SubobjectCount(TypeId _type) const noexcept;
   [[nodiscard]] TypeId SubobjectType(TypeId _type, std::uint64_t _index) const noexcept;
@@ -527,7 +563,16 @@ private:
   std::size_t m_position = 0;
   std::uint32_t m_depth = 0;
 
+  // Variable length arrays (ADR-023). Each count is saved in a hidden local when the declaration, or the type name, that
+  // holds it is reached, and what does that waits here until the statement or the expression that holds it is built.
+  std::vector<ExprId> m_pendingSizes;
+  std::uint32_t m_prototypeDepth = 0;            // above 0 while a function declarator's parameters are read
+  bool m_sawUnsizedArray = false;                // a `[*]` was read in the parameter being read
+  std::vector<std::uint32_t> m_variablyModified; // the identifiers of variably modified type in scope, by when they were declared
+  std::uint32_t m_variablyModifiedCount = 0;
+
   std::vector<Scope> m_scopes;
+  std::string_view m_inferredName; // the name whose type its initializer, being read, infers: it may not appear there
   std::map<std::string_view, DeclId> m_blockExterns;
   std::vector<DeclId> m_tentative;
   std::set<DeclId> m_registerDecls;

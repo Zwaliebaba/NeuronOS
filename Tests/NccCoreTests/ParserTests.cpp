@@ -14,6 +14,22 @@ namespace Neuron::NccCoreTests
 namespace
 {
 
+/// The type of the one string literal in `_literal`, and its bytes in hexadecimal.
+std::string StringOf(std::string_view _literal)
+{
+  const auto parsed = ParseText("void f_(void) { " + std::string(_literal) + "; }");
+  if (parsed->error || parsed->program.strings.size() != 1)
+  {
+    return "fault";
+  }
+  std::string text = TypeText(parsed->program.types, parsed->program.strings[0].type) + " ";
+  for (const char byte : parsed->program.strings[0].bytes)
+  {
+    text += std::format("{:02x}", static_cast<unsigned char>(byte));
+  }
+  return text;
+}
+
 /// What a function's declaration says its type is.
 std::string TypeOfDecl(std::string_view _text, std::string_view _name)
 {
@@ -218,9 +234,34 @@ public:
     ExpectFault(CompileFault::BadCharacter, 1, "int x = 'ab';");
   }
 
-  TEST_METHOD(PrefixedCharacterIsNotSupportedYet)
+  TEST_METHOD(APrefixedCharacterHasItsUnitsType)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = u8'a';");
+    ExpectText("unsigned char", TypeOfDecl("auto x = u8'a';", "x"));
+    ExpectText("unsigned short", TypeOfDecl("auto x = u'a';", "x"));
+    ExpectText("unsigned int", TypeOfDecl("auto x = U'a';", "x"));
+    ExpectText("int", TypeOfDecl("auto x = L'a';", "x"));
+    ExpectText("255", Constant("u8'\\xff'"));
+    ExpectText("8364", Constant("u'\\u20AC'"));
+    ExpectText("8364", Constant("u'\xE2\x82\xAC'"));
+    ExpectText("128512", Constant("U'\\U0001F600'"));
+    ExpectText("128512", Constant("L'\xF0\x9F\x98\x80'"));
+    ExpectText("-1", Constant("L'\\xffffffff'"));
+    ExpectText("4294967295", Constant("U'\\xffffffff'"));
+    ExpectText("65", Constant("'\\u0041'"));
+  }
+
+  TEST_METHOD(ACharacterThatIsNotOneCodeUnitIsRefused)
+  {
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = '\xC3\xA9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = '\\u00e9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = u8'\xC3\xA9';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = u'\\U0001F600';");
+    ExpectFault(CompileFault::BadCharacter, 1, "int x = L'ab';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = u'\\x10000';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = u8'\\x100';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\uD800';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = U'\\U00110000';");
+    ExpectFault(CompileFault::BadEscape, 1, "int x = '\\u12';");
   }
 
   TEST_METHOD(StringIsArrayWithTerminator)
@@ -252,9 +293,41 @@ public:
     Assert::AreEqual<int>(0, bytes[3]);
   }
 
-  TEST_METHOD(PrefixedStringIsNotSupportedYet)
+  TEST_METHOD(APrefixedStringIsItsEncodingsUnits)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { L\"a\"; }");
+    ExpectText("int[3] 61000000ac20000000000000", StringOf("L\"a\\u20AC\""));
+    ExpectText("unsigned short[4] 61003dd800de0000", StringOf("u\"a\\U0001F600\""));
+    ExpectText("unsigned int[2] 00f6010000000000", StringOf("U\"\xF0\x9F\x98\x80\""));
+    ExpectText("unsigned char[3] c3a900", StringOf("u8\"\xC3\xA9\""));
+    ExpectText("char[5] 41c3a9ff00", StringOf("\"\\u0041\\u00e9\\xff\""));
+    ExpectText("unsigned short[3] ffff41000000", StringOf("u\"\\xFFFF\\101\""));
+    ExpectText("unsigned int[3] 610000006200000000000000", StringOf("\"a\" U\"b\""));
+    ExpectText("unsigned char[3] 616200", StringOf("u8\"a\" \"b\""));
+  }
+
+  TEST_METHOD(AStringThatCannotBeEncodedIsRefused)
+  {
+    ExpectFault(CompileFault::StringsDoNotJoin, 1, "void f_(void) { u\"a\" U\"b\"; }");
+    ExpectFault(CompileFault::StringsDoNotJoin, 1, "void f_(void) { L\"a\" \"b\" u8\"c\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { \"\\x100\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { u\"\\x10000\"; }");
+    ExpectFault(CompileFault::BadEscape, 1, "void f_(void) { L\"\\uDC00\"; }");
+  }
+
+  TEST_METHOD(APrefixedStringInitializesAnArrayOfItsUnits)
+  {
+    ExpectText("int[3]", TypeOfDecl("int w[] = L\"ab\";", "w"));
+    ExpectText("int const[2]", TypeOfDecl("const int w[] = { L\"a\" };", "w"));
+    ExpectText("unsigned short[3]", TypeOfDecl("unsigned short w[] = u\"ab\";", "w"));
+    ExpectText("unsigned int[3]", TypeOfDecl("unsigned int w[] = U\"ab\";", "w"));
+    ExpectText("char[3]", TypeOfDecl("char w[] = u8\"ab\";", "w"));
+    ExpectText("unsigned char[3]", TypeOfDecl("unsigned char w[] = \"ab\";", "w"));
+    ExpectParses("int w[3] = L\"abc\";");
+    ExpectParses("struct S { unsigned short name[4]; } s = { u\"abc\" };");
+    ExpectFault(CompileFault::BadInitializer, 1, "int w[2] = L\"abc\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "char w[2] = L\"a\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "unsigned int w[2] = L\"a\";");
+    ExpectFault(CompileFault::BadInitializer, 1, "int w[2] = U\"a\";");
   }
 
   TEST_METHOD(BoolAndNullptrConstants)
@@ -1163,9 +1236,31 @@ public:
   TEST_METHOD(OtherTypesAreNotSupportedYet)
   {
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Complex x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "_BitInt(8) x;");
     ExpectFault(CompileFault::NotSupportedYet, 1, "_Atomic int x;");
-    ExpectFault(CompileFault::NotSupportedYet, 1, "typeof(1) x;");
+  }
+
+  TEST_METHOD(TypeofNamesTheTypeOfAnExpressionOrATypeName)
+  {
+    ExpectText("int", TypeOfDecl("typeof(1) x;", "x"));
+    ExpectText("long", TypeOfDecl("typeof(1L + 'a') x;", "x"));
+    ExpectText("int const", TypeOfDecl("const int c = 1; typeof(c) x = 2;", "x"));
+    ExpectText("int", TypeOfDecl("const int c = 1; typeof_unqual(c) x;", "x"));
+    ExpectText("int[3]", TypeOfDecl("int a[3]; typeof(a) x;", "x"));
+    ExpectText("int*", TypeOfDecl("int a[3]; typeof(&a[0]) x;", "x"));
+    ExpectText("char const*", TypeOfDecl("typeof(const char*) x;", "x"));
+    ExpectText("int* const", TypeOfDecl("typeof(int*) const x = 0;", "x"));
+    ExpectText("double*", TypeOfDecl("typeof(double)* x;", "x"));
+    ExpectText("int const", TypeOfDecl("typeof_unqual(const int) const x = 0;", "x"));
+    ExpectText("4", Constant("sizeof(typeof(1))"));
+    ExpectText("12", Constant("sizeof(typeof(int[3]))"));
+  }
+
+  TEST_METHOD(TypeofIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int typeof(1) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typeof(1) typeof(1) x;");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "struct S { int b : 3; } s; typeof(s.b) x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "typeof 1 x;");
   }
 
   TEST_METHOD(ThreadLocalIsNotSupportedYet)
@@ -1208,10 +1303,43 @@ public:
     ExpectFault(CompileFault::NotSupportedYet, 2, "struct B { alignas(64) char c; };\nvoid f(void) { struct B b; }");
   }
 
-  TEST_METHOD(AutoWithoutATypeIsNotSupportedYet)
+  TEST_METHOD(AutoWithoutATypeInfersItFromTheInitializer)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(void) { auto x = 1; }");
-    ExpectParses("void f_(void) { auto int x = 1; }");
+    ExpectText("int", TypeOfDecl("auto x = 1;", "x"));
+    ExpectText("double", TypeOfDecl("auto x = 1.5;", "x"));
+    ExpectText("unsigned long", TypeOfDecl("auto x = sizeof(int);", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { const int c = 1; auto x = c; }", "x"));
+    ExpectText("int const", TypeOfDecl("void f_(void) { const int c = 1; const auto x = c; }", "x"));
+    ExpectText("int*", TypeOfDecl("int a[3]; auto x = a;", "x"));
+    ExpectText("char*", TypeOfDecl("auto x = \"text\";", "x"));
+    ExpectText("int()*", TypeOfDecl("int f(void); auto x = f;", "x"));
+    ExpectText("int", TypeOfDecl("static auto x = 3;", "x"));
+    ExpectText("int", TypeOfDecl("extern auto x = 3;", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { register auto x = 3; }", "x"));
+    ExpectText("long", TypeOfDecl("auto x = 1L, y = 2L;", "y"));
+    ExpectText("long", TypeOfDecl("void f_(void) { auto x = 1L, y = x; }", "y"));
+    ExpectText("int const", TypeOfDecl("constexpr auto x = 5;", "x"));
+    ExpectText("int", TypeOfDecl("void f_(void) { auto x = 1; }", "x"));
+    ExpectParses("void f_(void) { auto int x = 1; auto y = x + 1; for (auto i = 0; i < y; i++) {} }");
+    ExpectParses("struct P { int x; }; void f_(struct P p) { auto q = p; q.x = 1; }");
+  }
+
+  TEST_METHOD(AutoIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x;");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = {1};");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto* p = 0;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto a[] = \"x\";");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef auto T = 1;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "auto auto x = 1;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "static auto int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "void f(auto int x);");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "unsigned long n = sizeof(auto int);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "auto x = 1, y = 2.0;");
+    ExpectFault(CompileFault::BadInitializer, 1, "void f(void); auto x = f();");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = 1, y;");
+    ExpectFault(CompileFault::BadInitializer, 1, "int x = 1; void f_(void) { auto x = x + 1; }");
+    ExpectFault(CompileFault::BadInitializer, 1, "auto x = sizeof(x);");
   }
 
   TEST_METHOD(AFurtherArgumentHasTheDefaultPromotions)
@@ -1329,9 +1457,30 @@ public:
     ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (int[]){}; }");
   }
 
-  TEST_METHOD(GenericIsNotSupportedYet)
+  TEST_METHOD(GenericChoosesByTheControllingExpressionsType)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int x = _Generic(1, int: 2);");
+    ExpectText("2", Constant("_Generic(1, int: 2, long: 3)"));
+    ExpectText("3", Constant("_Generic(1L, int: 2, long: 3)"));
+    ExpectText("4", Constant("_Generic('a', char: 1, default: 4)"));
+    ExpectText("5", Constant("_Generic(c, int: 5, const int: 6)", "const int c = 1;"));
+    ExpectText("7", Constant("_Generic(a, int*: 7, int[3]: 8)", "int a[3];"));
+    ExpectText("9", Constant("_Generic(\"x\", char*: 9, default: 0)"));
+    ExpectText("1", Constant("_Generic(1.5f, float: 1, double: 2)"));
+    ExpectText("2", Constant("_Generic(1.5, float: 1, double: 2, long double: 3)"));
+    ExpectText("10", Constant("_Generic(f, int (*)(void): 10)", "int f(void);"));
+    ExpectText("11", Constant("_Generic((enum E)0, enum E: 11)", "enum E { A };"));
+    ExpectParses("int g; void f_(void) { _Generic(g, int: g) = 3; }");
+    ExpectParses("void f_(void) { int i = 0; (void)_Generic(i++, int: 1); }");
+  }
+
+  TEST_METHOD(GenericIsRefusedWhereC23RefusesIt)
+  {
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int x = _Generic(1, long: 2);");
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x = _Generic(1, int: 2, signed: 3);");
+    ExpectFault(CompileFault::DuplicateCase, 1, "int x = _Generic(1, default: 2, default: 3);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "struct T; int x = _Generic(1, struct T: 2, default: 3);");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int x = _Generic(1, int(void): 2, default: 3);");
+    ExpectFault(CompileFault::UnexpectedToken, 1, "int x = _Generic(1);");
   }
 
   TEST_METHOD(EnumConstantsCountFromZero)
@@ -1581,6 +1730,7 @@ public:
   TEST_METHOD(DuplicateParameterIsRefused)
   {
     ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a) { return a; }");
+    ExpectFault(CompileFault::Redeclared, 1, "int f(int a, int a);");
   }
 
   TEST_METHOD(IncompleteParameterInDefinitionIsRefused)
@@ -2449,6 +2599,426 @@ public:
   {
     ExpectFault(CompileFault::BadInterface, 2, "struct S { int a; };\nvoid g(void) { __nc_import(struct S); }");
     ExpectFault(CompileFault::BadInterface, 1, "void g(void) { __nc_import(int); }");
+  }
+};
+
+TEST_CLASS(ParserBitIntTests)
+{
+public:
+  TEST_METHOD(EverySpellingOfABitPreciseType)
+  {
+    ExpectText("_BitInt(7)", TypeOfDecl("_BitInt(7) x;", "x"));
+    ExpectText("_BitInt(7)", TypeOfDecl("signed _BitInt(7) x;", "x"));
+    ExpectText("_BitInt(7)", TypeOfDecl("_BitInt(7) signed x;", "x"));
+    ExpectText("unsigned _BitInt(7)", TypeOfDecl("unsigned _BitInt(7) x;", "x"));
+    ExpectText("unsigned _BitInt(7)", TypeOfDecl("_BitInt(7) unsigned x;", "x"));
+    ExpectText("_BitInt(2)", TypeOfDecl("_BitInt(2) x;", "x"));
+    ExpectText("unsigned _BitInt(1)", TypeOfDecl("unsigned _BitInt(1) x;", "x"));
+    ExpectText("_BitInt(64)", TypeOfDecl("_BitInt(64) x;", "x"));
+    ExpectText("unsigned _BitInt(64)", TypeOfDecl("unsigned _BitInt(64) x;", "x"));
+    ExpectText("_BitInt(5)", TypeOfDecl("_BitInt(2 + 3) x;", "x"));
+    ExpectText("_BitInt(8)", TypeOfDecl("_BitInt(sizeof(long)) x;", "x"));
+    ExpectText("_BitInt(7) const", TypeOfDecl("const _BitInt(7) x = 0;", "x"));
+    ExpectText("_BitInt(7)*", TypeOfDecl("_BitInt(7)* x;", "x"));
+    ExpectText("_BitInt(7)[3]", TypeOfDecl("_BitInt(7) x[3];", "x"));
+    ExpectText("unsigned _BitInt(9)", TypeOfDecl("typedef unsigned _BitInt(9) T; T x;", "x"));
+    ExpectText("_BitInt(3)", TypeOfDecl("typeof((_BitInt(3))0) x;", "x"));
+    ExpectText("_BitInt(3)", TypeOfDecl("auto x = (_BitInt(3))0;", "x"));
+  }
+
+  TEST_METHOD(EveryRefusalOfABitPreciseType)
+  {
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(0) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "unsigned _BitInt(0) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(1) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "signed _BitInt(1) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(65) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "unsigned _BitInt(65) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(-3) x;");
+    ExpectFault(CompileFault::OutOfRange, 1, "_BitInt(0x100000000) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "long _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) long x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "short _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) int x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "int _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) char x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) _Bool x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) double x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) void x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "_BitInt(8) _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "signed unsigned _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef int T; T _BitInt(8) x;");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "struct S { int a; } _BitInt(8) x;");
+    ExpectFault(CompileFault::NotConstant, 1, "int n = 8; _BitInt(n) x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "_BitInt x;");
+    ExpectFault(CompileFault::ExpectedToken, 1, "_BitInt(8 x;");
+  }
+
+  TEST_METHOD(SizesAndAlignmentsAreOneTwoFourOrEight)
+  {
+    ExpectText("1", Constant("sizeof(_BitInt(2))"));
+    ExpectText("1", Constant("sizeof(unsigned _BitInt(1))"));
+    ExpectText("1", Constant("sizeof(_BitInt(8))"));
+    ExpectText("2", Constant("sizeof(_BitInt(9))"));
+    ExpectText("2", Constant("sizeof(unsigned _BitInt(16))"));
+    ExpectText("4", Constant("sizeof(_BitInt(17))"));
+    ExpectText("4", Constant("sizeof(_BitInt(32))"));
+    ExpectText("8", Constant("sizeof(_BitInt(33))"));
+    ExpectText("8", Constant("sizeof(unsigned _BitInt(64))"));
+    ExpectText("1", Constant("alignof(_BitInt(7))"));
+    ExpectText("2", Constant("alignof(_BitInt(15))"));
+    ExpectText("4", Constant("alignof(_BitInt(31))"));
+    ExpectText("8", Constant("alignof(unsigned _BitInt(63))"));
+    ExpectText("5", Constant("sizeof(_BitInt(7)[5])"));
+    ExpectText("16", Constant("sizeof(struct { char c; _BitInt(40) b; })"));
+    ExpectText("8", Constant("sizeof(struct { _BitInt(20) a; char c; })"));
+  }
+
+  TEST_METHOD(EachWidthAndEachSignednessIsATypeOfItsOwn)
+  {
+    ExpectText("1", Constant("_Generic((_BitInt(7))0, _BitInt(7): 1, _BitInt(8): 2, unsigned _BitInt(7): 3)"));
+    ExpectText("3", Constant("_Generic((unsigned _BitInt(7))0, _BitInt(7): 1, _BitInt(8): 2, unsigned _BitInt(7): 3)"));
+    ExpectText("2", Constant("_Generic((_BitInt(8))0, signed char: 1, _BitInt(8): 2)"));
+    ExpectText("2", Constant("_Generic((_BitInt(32))0, int: 1, _BitInt(32): 2)"));
+    ExpectText("2", Constant("_Generic((_BitInt(64))0, long: 1, _BitInt(64): 2, long long: 3)"));
+    ExpectText("4", Constant("_Generic((_BitInt(7))0, _BitInt(8): 1, int: 2, unsigned _BitInt(7): 3, default: 4)"));
+    ExpectText("5", Constant("_Generic(x, _BitInt(7): 5, const _BitInt(7): 6)", "const _BitInt(7) x = 0;"));
+  }
+
+  TEST_METHOD(ALiteralHasTheLeastWidthThatHoldsIt)
+  {
+    ExpectText("_BitInt(2)", TypeOfFirst("", "0wb"));
+    ExpectText("_BitInt(2)", TypeOfFirst("", "1wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "2wb"));
+    ExpectText("_BitInt(8)", TypeOfFirst("", "127wb"));
+    ExpectText("_BitInt(9)", TypeOfFirst("", "128wb"));
+    ExpectText("_BitInt(4)", TypeOfFirst("", "0b101wb"));
+    ExpectText("_BitInt(4)", TypeOfFirst("", "07wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "-2wb"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "0uwb"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1uwb"));
+    ExpectText("unsigned _BitInt(2)", TypeOfFirst("", "2uwb"));
+    ExpectText("unsigned _BitInt(8)", TypeOfFirst("", "255uwb"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "256uwb"));
+    ExpectText("_BitInt(64)", TypeOfFirst("", "0x7FFF'FFFF'FFFF'FFFFwb"));
+    ExpectText("unsigned _BitInt(64)", TypeOfFirst("", "0xFFFF'FFFF'FFFF'FFFFuwb"));
+    ExpectText("_BitInt(2)", TypeOfFirst("", "1WB"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1UWB"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1wbu"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1WBU"));
+    ExpectText("unsigned _BitInt(1)", TypeOfFirst("", "1uWB"));
+    ExpectText("Integer:127", ShapeOf("", "127wb"));
+    ExpectText("Integer:255", ShapeOf("", "255uwb"));
+  }
+
+  TEST_METHOD(ALiteralThatDoesNotFitOrIsSpelledWrongIsBadNumber)
+  {
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 0x8000000000000000wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 18446744073709551615wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 0x10000000000000000uwb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wB;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1Wb;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1uwB;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wbw;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1wbul;");
+    ExpectFault(CompileFault::BadNumber, 1, "int x = 1lwb;");
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsNotPromoted)
+  {
+    ExpectText("_BitInt(5)", TypeOfFirst("", "+(_BitInt(5))0"));
+    ExpectText("_BitInt(5)", TypeOfFirst("", "-(_BitInt(5))0"));
+    ExpectText("unsigned _BitInt(5)", TypeOfFirst("", "~(unsigned _BitInt(5))0"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "(_BitInt(7))1 << 2"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "(_BitInt(7))1 << 2ull"));
+    ExpectText("int", TypeOfFirst("", "(_BitInt(7))0 == 1"));
+    ExpectText("int", TypeOfFirst("", "!(_BitInt(7))0"));
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) a;", "a = 3"));
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) a;", "a++"));
+  }
+
+  TEST_METHOD(TheUsualArithmeticConversionsRankByWidth)
+  {
+    ExpectText("int", TypeOfFirst("", "(_BitInt(7))0 + 1"));
+    ExpectText("int", TypeOfFirst("", "(_BitInt(32))0 + 1"));
+    ExpectText("_BitInt(40)", TypeOfFirst("", "(_BitInt(40))0 + 1"));
+    ExpectText("_BitInt(9)", TypeOfFirst("", "(unsigned _BitInt(8))0 + (_BitInt(9))0"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "(unsigned _BitInt(9))0 + (_BitInt(9))0"));
+    ExpectText("unsigned _BitInt(9)", TypeOfFirst("", "(_BitInt(9))0 + (unsigned _BitInt(9))0"));
+    ExpectText("unsigned long", TypeOfFirst("", "(_BitInt(64))0 + 1ul"));
+    ExpectText("unsigned int", TypeOfFirst("", "(unsigned _BitInt(32))0 + 1"));
+    ExpectText("int", TypeOfFirst("", "(unsigned _BitInt(31))0 + 1"));
+    ExpectText("unsigned _BitInt(40)", TypeOfFirst("", "(unsigned _BitInt(40))0 + 1"));
+    ExpectText("_BitInt(40)", TypeOfFirst("", "(_BitInt(40))0 + 1u"));
+    ExpectText("unsigned long", TypeOfFirst("", "(_BitInt(33))0 + 1ul"));
+    ExpectText("long", TypeOfFirst("", "(unsigned _BitInt(33))0 + 1l"));
+    ExpectText("unsigned long", TypeOfFirst("", "(unsigned _BitInt(64))0 + 1l"));
+    ExpectText("unsigned long long", TypeOfFirst("", "(unsigned _BitInt(64))0 + 1ll"));
+    ExpectText("unsigned long long", TypeOfFirst("", "(_BitInt(64))0 + 1ull"));
+    ExpectText("_BitInt(7)", TypeOfFirst("", "1 ? (_BitInt(5))0 : (_BitInt(7))0"));
+    ExpectText("double", TypeOfFirst("", "(_BitInt(5))0 + 1.0"));
+    ExpectText("float", TypeOfFirst("", "(_BitInt(64))0 * 1.0f"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "1wb + 1wb + 3wb"));
+    ExpectText("_BitInt(3)", TypeOfFirst("", "1wb + 2wb"));
+    ExpectText("unsigned _BitInt(2)", TypeOfFirst("", "1uwb + 2uwb"));
+  }
+
+  TEST_METHOD(ConstantsOfABitPreciseTypeWrapToItsWidth)
+  {
+    ExpectText("0", Constant("(unsigned _BitInt(3))7 + 1uwb"));
+    ExpectText("0", Constant("(unsigned _BitInt(3))7 + (unsigned _BitInt(3))1"));
+    ExpectText("7", Constant("(unsigned _BitInt(3))5 - (unsigned _BitInt(3))6"));
+    ExpectText("7", Constant("-(unsigned _BitInt(3))1"));
+    ExpectText("7", Constant("~(unsigned _BitInt(3))0"));
+    ExpectText("-8", Constant("(_BitInt(4))7 + (_BitInt(4))1"));
+    ExpectText("5", Constant("(_BitInt(4))7 * (_BitInt(4))3"));
+    ExpectText("-1", Constant("(_BitInt(4))15"));
+    ExpectText("15", Constant("(unsigned _BitInt(4))-1"));
+    ExpectText("-1", Constant("(_BitInt(40))-1"));
+    ExpectText("1099511627775", Constant("(unsigned _BitInt(40))-1"));
+    ExpectText("-1", Constant("(long)(unsigned _BitInt(64))-1"));
+    ExpectText("1", Constant("(unsigned _BitInt(64))-1 == 18446744073709551615ull"));
+    ExpectText("-3", Constant("(_BitInt(8))-7 / (_BitInt(8))2"));
+    ExpectText("-1", Constant("(_BitInt(8))-7 % (_BitInt(8))2"));
+    ExpectText("-4", Constant("(_BitInt(8))-8 >> 1"));
+    ExpectText("30", Constant("(unsigned _BitInt(5))31 << 1"));
+    ExpectText("-4", Constant("(_BitInt(5))-8 >> 1"));
+    ExpectText("15", Constant("(unsigned _BitInt(5))31 >> 1"));
+    ExpectText("1", Constant("(_BitInt(4))-1 < (_BitInt(4))0"));
+    ExpectText("1", Constant("(unsigned _BitInt(4))15 > (unsigned _BitInt(4))0"));
+    ExpectText("7", Constant("(_BitInt(4))7.9"));
+    ExpectText("0", Constant("(_BitInt(4))16"));
+    ExpectText("1", Constant("(_BitInt(1 + 1))3 == -1"));
+    ExpectText("1", Constant("(_Bool)(_BitInt(40))0x100000000"));
+    ExpectText("-2", Constant("0wb - 2wb"));
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsNotAnEnumsUnderlyingType)
+  {
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "enum E : _BitInt(8) { A };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "enum E : unsigned _BitInt(8) { A };");
+    ExpectFault(CompileFault::BadDeclarationSpecifiers, 1, "typedef _BitInt(8) T; enum E : T { A };");
+    ExpectParses("enum E : unsigned char { A };");
+  }
+
+  TEST_METHOD(ABitFieldMayBeOfABitPreciseType)
+  {
+    ExpectParses("struct S { _BitInt(7) a : 7; unsigned _BitInt(20) b : 5; _BitInt(2) c : 1; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { _BitInt(7) a : 8; };");
+    ExpectFault(CompileFault::BadBitField, 1, "struct S { unsigned _BitInt(20) a : 21; };");
+    ExpectText("_BitInt(7)", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a"));
+    ExpectText("_BitInt(7)", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a + (_BitInt(7))1"));
+    ExpectText("int", TypeOfFirst("struct S { _BitInt(7) a : 3; } s;", "s.a + 1"));
+  }
+
+  TEST_METHOD(ABitPreciseTypeIsAnArgumentAndAParameterLikeAnyOther)
+  {
+    ExpectText("_BitInt(7)", TypeOfFirst("_BitInt(7) f(_BitInt(7) _a, ...); _BitInt(7) v;", "f(v, v)"));
+    ExpectParses("int f_(void* list) { _BitInt(7) v = __nc_va_arg(list, _BitInt(7)); return v; }");
+    ExpectParses("int f_(void* list) { return __nc_va_arg(list, unsigned _BitInt(40)) > 0; }");
+  }
+};
+
+TEST_CLASS(ParserVariablyModifiedTests)
+{
+public:
+  TEST_METHOD(APointerToAVariableLengthArrayIsAType)
+  {
+    ExpectParses("void f_(int n) { int (*p)[n]; }");
+    ExpectParses("void f_(int n, int (*p)[n]) { }");
+    ExpectParses("void f_(int n) { int (*p)[n][n + 1]; }");
+    ExpectParses("void f_(int n) { int (*p[3])[n]; }");
+    ExpectParses("void f_(int n, int (**q)[n]) { int (*const p)[n] = *q; }");
+    const auto parsed = ParseText("void f_(int n) { int (*p)[n]; int (*q)[3]; }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("int[*]*", TypeText(parsed->program.types, Find(*parsed, "p")->type));
+    ExpectText("int[3]*", TypeText(parsed->program.types, Find(*parsed, "q")->type));
+  }
+
+  TEST_METHOD(AParameterThatIsAnArrayOfVariableLengthArraysIsAPointer)
+  {
+    ExpectText("void(int,int,double[*]*)", TypeOfDecl("void f(int n, int m, double a[n][m]) { }", "f"));
+    ExpectText("void(int,int*)", TypeOfDecl("void f(int n, int a[n]) { }", "f"));
+    ExpectText("void(int,int,int,int[*][*]*)", TypeOfDecl("void f(int n, int m, int k, int a[n][m][k]) { }", "f"));
+    ExpectText("void(int,int,int[*]*)", TypeOfDecl("void f(int n, int m, int a[static n][m]);", "f"));
+  }
+
+  TEST_METHOD(AParameterNamesTheOnesBeforeIt)
+  {
+    ExpectParses("void f_(int n, int a[n], int m, int b[n + m]) { }");
+    ExpectParses("void f_(long n, double (*a)[sizeof(int[n])]) { }");
+    ExpectFault(CompileFault::UndeclaredName, 1, "void f_(int a[n], int n);");
+  }
+
+  TEST_METHOD(AStarIsForAPrototype)
+  {
+    ExpectText("void(int,int,double[*]*)", TypeOfDecl("void f(int n, int m, double a[*][*]);", "f"));
+    ExpectText("void(int,int*)", TypeOfDecl("void f(int, int a[*]);", "f"));
+    ExpectParses("void f(int n, int a[n]); void f(int n, int a[*]);");
+    ExpectParses("void f(int (*g)(int n, int a[*]));");
+    ExpectParses("void f_(void) { void g(int, int[*]); }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f(int n, int a[*]) { }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f(int n, double a[*][n]) { }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { int (*p)[*]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(void) { (void)sizeof(int(*)[*]); }");
+    ExpectFault(CompileFault::BadArraySize, 1, "int (*p)[*];");
+  }
+
+  TEST_METHOD(ATypedefOfAVariableLengthArrayIsABlockScopeName)
+  {
+    ExpectParses("void f_(int n) { typedef int T[n]; T* p; T (*q)[2]; }");
+    ExpectParses("void f_(int n) { typedef int (*P)[n]; P p; }");
+    ExpectText("int[*]*", TypeOfDecl("void f_(int n) { typedef int T[n]; T* x; }", "x"));
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\ntypedef int T[n];");
+  }
+
+  TEST_METHOD(SizeofAlignofAndTypeofTakeVariablyModifiedTypes)
+  {
+    ExpectParses("void f_(int n) { (void)sizeof(int[n]); (void)sizeof(int(*)[n]); (void)_Alignof(int[n]); }");
+    ExpectParses("void f_(int n) { typeof(int(*)[n]) p; typeof(p) q; (void)sizeof p; }");
+    ExpectParses("void f_(int n, int (*p)[n]) { (void)sizeof *p; (void)sizeof p[1][2]; }");
+    ExpectText("unsigned long", TypeOfFirst("int n;", "sizeof(int[n])"));
+  }
+
+  TEST_METHOD(SizeofOfAVariableLengthArrayIsNotAConstant)
+  {
+    // The program's to work out where the type is a variable length array, and a constant where it is not.
+    ExpectText("Comma(Assign(Object:,Convert<unsigned long>(Load(Object:n))),VariableSize<int[*]>)", ShapeOf("int n;", "sizeof(int[n])"));
+    ExpectText("Comma(Assign(Object:,Convert<unsigned long>(Load(Object:n))),VariableSize<int[*][3]>)",
+               ShapeOf("int n;", "sizeof(int[n][3])"));
+    ExpectText("Integer:8", ShapeOf("int n;", "sizeof(int(*)[n])"));
+    ExpectText("Integer:12", ShapeOf("int n;", "sizeof(int[3])"));
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { constexpr long v = sizeof(int[n]); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static long v = sizeof(int[n]); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { switch (n) { case sizeof(int[n]): ; } }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static_assert(sizeof(int[n]) == 4); }");
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { enum { E = sizeof(int[n]) }; }");
+    ExpectText("16", Constant("sizeof(int(*)[3]) + 8"));
+  }
+
+  TEST_METHOD(AnObjectOfVariableLengthArrayTypeIsNotSupportedYet)
+  {
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[3][n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int *a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { static int a[n]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { typedef int T[n]; T a; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { typedef int T[n]; T a[2]; }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { for (int a[n]; ; ) { } }");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n, int (*p)[n]) { typeof(*p) a; }");
+    ExpectFault(CompileFault::NotSupportedYet, 2, "int n;\nint a[n];");
+    ExpectFault(CompileFault::NotSupportedYet, 1, "void f_(int n) { int a[n] = {0}; }");
+  }
+
+  TEST_METHOD(AVariablyModifiedTypeIsRefusedWhereCRequiresAConstant)
+  {
+    // File scope, a member, linkage, a compound literal and a `_Generic` association (C23 6.7.6.2, 6.5.3.6, 6.5.2.1).
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint (*p)[n];");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nstatic int (*p)[n];");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint x = (int)sizeof(int[n]);");
+    ExpectFault(CompileFault::BadArraySize, 2, "int n;\nint (*f(void))[n];");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { struct S { int (*p)[n]; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { struct S { int a[n]; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { union U { int (*p)[n]; int x; }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { extern int (*p)[n]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { int (*g(void))[n]; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { (void)(int(*)[n]){ 0 }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n) { (void)(int[n]){ 0 }; }");
+    ExpectFault(CompileFault::BadArraySize, 1, "void f_(int n, int x) { (void)_Generic(x, int(*)[n]: 1, default: 2); }");
+    ExpectParses("void f_(int n, int x) { (void)_Generic(x, int: 1, default: 2); }");
+  }
+
+  TEST_METHOD(ABlockScopeStaticPointerToAVariableLengthArrayIsAllowed)
+  {
+    ExpectParses("void f_(int n) { static int (*p)[n]; static int (*q)[n] = 0; }");
+    // A cast to such a type saves its sizes where it is reached, which no initializer of static storage may do.
+    ExpectFault(CompileFault::NotConstant, 1, "void f_(int n) { static int (*p)[n] = (int (*)[n])0; }");
+  }
+
+  TEST_METHOD(VariablyModifiedTypesAreCompatibleWithArraysOfCompatibleElements)
+  {
+    ExpectParses("void f_(int n) { int (*a)[3]; int (*b)[n]; a = b; b = a; (void)(a == b); }");
+    ExpectParses("void f_(int n, int m) { int (*a)[n]; int (*b)[m]; a = b; b = a; (void)(a - b); }");
+    ExpectParses("void f_(int n, int (*a)[n]); void f_(int n, int (*a)[3]) { }");
+    ExpectParses("void f_(int n) { typedef int T[n]; T* a; int (*b)[2]; a = b; b = a; }");
+    ExpectParses("void f_(int n, void* v) { int (*a)[n] = v; void* w = a; (void)w; }");
+    ExpectParses("void f_(int n) { int (*a)[n]; const int (*b)[n] = a; (void)b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { long (*a)[3]; int (*b)[n]; a = b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { int (*a)[n]; int (*b)[n][2]; a = b; }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "void f_(int n) { int (*a)[n]; const int (*b)[n]; a = b; }");
+  }
+
+  TEST_METHOD(ASizeIsEvaluatedWhereTheDeclarationIsReached)
+  {
+    // The count is saved in a hidden local, in a statement of its own before the declaration.
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Declaration:p]",
+               BodyShape(*ParseText("void f_(int n) { int (*p)[n]; }"), "f_"));
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Null]",
+               BodyShape(*ParseText("void f_(int n) { typedef int T[n]; }"), "f_"));
+    // A cast saves the sizes of its type first, and a constant array saves nothing.
+    ExpectText("Compound[Expression(Assign(Object:,Convert<unsigned long>(Load(Object:n)))) Declaration:p]",
+               BodyShape(*ParseText("void f_(int n) { int (*p)[n]; }"), "f_"));
+  }
+
+  TEST_METHOD(SizeofOfAnExpressionOfVariableLengthTypeEvaluatesIt)
+  {
+    const auto parsed = ParseText("void f_(int n, int (*p)[n]) { (void)sizeof *p++; (void)sizeof p; (void)sizeof(int[n]); }");
+    Assert::IsFalse(parsed->error.has_value());
+    const std::string body = BodyShape(*parsed, "f_");
+    Assert::IsTrue(body.find("Comma(") != std::string::npos);
+    Assert::IsTrue(body.find("PostIncrement") != std::string::npos);
+    Assert::IsTrue(body.find("VariableSize<int[*]>") != std::string::npos);
+    Assert::IsTrue(body.find("Integer:8") != std::string::npos);
+  }
+
+  TEST_METHOD(AJumpIntoTheScopeOfAVariablyModifiedIdentifierIsRefused)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; typedef int T[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { { goto L; } int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { if (n) goto L; int (*p)[n]; L: return; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; static int (*p)[n]; L: ; }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { goto L; { int (*p)[n]; L: ; } }");
+  }
+
+  TEST_METHOD(AJumpWithinOrOutOfThatScopeIsAllowed)
+  {
+    ExpectParses("void f_(int n) { L: ; int (*p)[n]; goto L; }");
+    ExpectParses("void f_(int n) { int (*p)[n]; goto L; L: ; }");
+    ExpectParses("void f_(int n) { { int (*p)[n]; goto L; } L: ; }");
+    ExpectParses("void f_(int n) { goto L; int x; L: ; }");
+    ExpectParses("void f_(int n) { goto L; { int (*p)[n]; } L: ; }");
+    ExpectParses("void f_(int n) { int (*p)[n]; { goto L; } L: ; }");
+    ExpectParses("void f_(int n) { for (;;) { int (*p)[n]; if (n) goto L; } L: ; }");
+    ExpectParses("void f_(int n) { { int (*p)[n]; L: ; goto L; } }");
+  }
+
+  TEST_METHOD(ASwitchMayNotCaseIntoAVariablyModifiedScope)
+  {
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { int (*p)[n]; case 1: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { int (*p)[n]; default: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { case 0: ; int (*p)[n]; case 1: ; } }");
+    ExpectFault(CompileFault::BadJump, 1, "void f_(int n) { switch (n) { typedef int T[n]; case 1: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: ; int (*p)[n]; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: { int (*p)[n]; } case 2: ; default: ; } }");
+    ExpectParses("void f_(int n) { int (*p)[n]; switch (n) { case 1: ; default: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { { int (*p)[n]; } case 1: ; } }");
+    ExpectParses("void f_(int n) { switch (n) { case 1: switch (n) { int (*p)[n]; } } }");
+  }
+
+  TEST_METHOD(AVariableLengthTypeIsNeverInternedAndIsCompatibleWithItself)
+  {
+    const auto parsed = ParseText("void f_(int n) { int (*p)[n]; int (*q)[n]; }");
+    Assert::IsFalse(parsed->error.has_value());
+    const TypeTable& types = parsed->program.types;
+    Assert::IsTrue(Find(*parsed, "p")->type != Find(*parsed, "q")->type);
+    Assert::IsTrue(types.AreCompatible(Find(*parsed, "p")->type, Find(*parsed, "q")->type));
+    const TypeId array = types.Get(Find(*parsed, "p")->type).target;
+    Assert::IsTrue(types.IsVariableLength(array));
+    Assert::IsTrue(types.IsVariablyModified(Find(*parsed, "p")->type));
+    Assert::IsFalse(types.IsVariableLength(Find(*parsed, "p")->type));
+    Assert::IsTrue(types.IsComplete(array));
+    Assert::AreEqual(std::uint64_t{0}, types.SizeOf(array));
   }
 };
 

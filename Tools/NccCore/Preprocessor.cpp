@@ -8,6 +8,7 @@
 #include "pch.h"
 #include "Tools/NccCore/Preprocessor.h"
 
+#include "Tools/NccCore/ParserLiterals.h"
 #include "Tools/NccCore/PreprocessingLexer.h"
 
 #include <algorithm>
@@ -142,6 +143,7 @@ struct CondValue
   }
   const std::string suffix = LowerAscii(std::string_view(text).substr(i));
   bool hasUnsigned = false;
+  bool isBitPrecise = false;
   if (suffix.empty() || suffix == "l" || suffix == "ll")
   {
     hasUnsigned = false;
@@ -152,7 +154,16 @@ struct CondValue
   }
   else if (suffix == "wb" || suffix == "uwb" || suffix == "wbu")
   {
-    return Fail(CompileFault::NotSupportedYet, place);
+    // A `_BitInt` constant is an intmax_t, or a uintmax_t with the `u`, and holds what its width does, which is at most
+    // 64 bits, or 63 for a signed one (C23 6.10.2). Both letters of `wb` are in one case.
+    const std::string_view pair = std::string_view(text).substr(i + (suffix == "uwb" ? 1 : 0), 2);
+    hasUnsigned = suffix != "wb";
+    isBitPrecise = true;
+    if ((pair[0] == 'w') != (pair[1] == 'b') ||
+        (!hasUnsigned && value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
+    {
+      return Fail(CompileFault::BadCondition, place);
+    }
   }
   else
   {
@@ -160,190 +171,23 @@ struct CondValue
   }
   CondValue result;
   result.bits = value;
-  result.isUnsigned = hasUnsigned || value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+  result.isUnsigned = hasUnsigned || (!isBitPrecise && value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
   return result;
 }
 
 [[nodiscard]] Result<CondValue> EvaluateCharacter(const PpToken& _token) noexcept
 {
-  const Place place = _token.token.place;
-  const std::string_view text = _token.token.text;
-  std::size_t start = 0;
-  bool isPlain = false;
-  bool isUnsigned = false;
-  if (text.starts_with("u8"))
+  // The value the same constant has in an expression (ParserLiterals.h): a plain one is a signed `char`, and one whose
+  // type is unsigned is evaluated as uintmax_t (C23 6.10.2).
+  const auto literal = ReadCharacterLiteral(_token.token.text);
+  if (!literal)
   {
-    start = 2;
-    isUnsigned = true;
-  }
-  else if (text.starts_with('u') || text.starts_with('U'))
-  {
-    start = 1;
-    isUnsigned = true;
-  }
-  else if (text.starts_with('L'))
-  {
-    start = 1;
-  }
-  else
-  {
-    isPlain = true;
-  }
-  if (text.size() < start + 3)
-  {
-    return Fail(CompileFault::BadCondition, place);
-  }
-  const std::string_view content = text.substr(start + 1, text.size() - start - 2);
-  std::uint64_t value = 0;
-  std::size_t used = 0;
-  if (content[0] == '\\')
-  {
-    if (content.size() < 2)
-    {
-      return Fail(CompileFault::BadCondition, place);
-    }
-    const char e = content[1];
-    used = 2;
-    switch (e)
-    {
-    case 'n':
-      value = 10;
-      break;
-    case 't':
-      value = 9;
-      break;
-    case 'r':
-      value = 13;
-      break;
-    case 'a':
-      value = 7;
-      break;
-    case 'b':
-      value = 8;
-      break;
-    case 'f':
-      value = 12;
-      break;
-    case 'v':
-      value = 11;
-      break;
-    case '\\':
-    case '\'':
-    case '"':
-      value = static_cast<std::uint64_t>(static_cast<unsigned char>(e));
-      break;
-    case '?':
-      value = 63;
-      break;
-    case 'x':
-    {
-      std::size_t count = 0;
-      while (used < content.size())
-      {
-        const char c = content[used];
-        std::uint64_t digit = 0;
-        if (c >= '0' && c <= '9')
-        {
-          digit = static_cast<std::uint64_t>(c - '0');
-        }
-        else if (c >= 'a' && c <= 'f')
-        {
-          digit = static_cast<std::uint64_t>(c - 'a') + 10;
-        }
-        else if (c >= 'A' && c <= 'F')
-        {
-          digit = static_cast<std::uint64_t>(c - 'A') + 10;
-        }
-        else
-        {
-          break;
-        }
-        value = value * 16 + digit;
-        if (value > 0x10FFFF)
-        {
-          return Fail(CompileFault::BadCondition, place);
-        }
-        ++used;
-        ++count;
-      }
-      if (count == 0)
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      break;
-    }
-    case 'u':
-    case 'U':
-      return Fail(CompileFault::NotSupportedYet, place);
-    default:
-      if (e >= '0' && e <= '7')
-      {
-        used = 1;
-        while (used < content.size() && used < 4 && content[used] >= '0' && content[used] <= '7')
-        {
-          value = value * 8 + static_cast<std::uint64_t>(content[used] - '0');
-          ++used;
-        }
-      }
-      else
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      break;
-    }
-  }
-  else
-  {
-    const auto lead = static_cast<std::uint8_t>(content[0]);
-    if (lead < 0x80)
-    {
-      value = lead;
-      used = 1;
-    }
-    else
-    {
-      if (isPlain)
-      {
-        return Fail(CompileFault::NotSupportedYet, place);
-      }
-      std::size_t length = 2;
-      value = lead & 0x1Fu;
-      if (lead >= 0xF0)
-      {
-        length = 4;
-        value = lead & 0x07u;
-      }
-      else if (lead >= 0xE0)
-      {
-        length = 3;
-        value = lead & 0x0Fu;
-      }
-      if (content.size() < length)
-      {
-        return Fail(CompileFault::BadCondition, place);
-      }
-      for (std::size_t k = 1; k < length; ++k)
-      {
-        value = (value << 6u) | (static_cast<std::uint8_t>(content[k]) & 0x3Fu);
-      }
-      used = length;
-    }
-  }
-  if (used != content.size())
-  {
-    return Fail(CompileFault::NotSupportedYet, place); // more than one character
-  }
-  if (value > 0x10FFFF)
-  {
-    return Fail(CompileFault::BadCondition, place);
-  }
-  if (isPlain && value > 0x7F)
-  {
-    return Fail(CompileFault::NotSupportedYet, place);
+    return Fail(CompileFault::BadCondition, _token.token.place);
   }
   CondValue result;
-  result.bits = value;
-  result.isUnsigned = isUnsigned;
+  result.bits = literal->value;
+  result.isUnsigned =
+    literal->kind == TypeKind::UnsignedChar || literal->kind == TypeKind::UnsignedShort || literal->kind == TypeKind::UnsignedInt;
   return result;
 }
 
@@ -519,16 +363,27 @@ public:
 
   [[nodiscard]] Result<bool> Evaluate() noexcept
   {
-    const Result<CondValue> value = ParseTernary(true);
+    const Result<CondValue> value = EvaluateValue();
     if (!value)
     {
       return std::unexpected(value.error());
+    }
+    return value->bits != 0;
+  }
+
+  /// The value of the whole expression, with its signedness.
+  [[nodiscard]] Result<CondValue> EvaluateValue() noexcept
+  {
+    const Result<CondValue> value = ParseTernary(true);
+    if (!value)
+    {
+      return value;
     }
     if (m_position != m_tokens.size())
     {
       return Fail(CompileFault::BadCondition, m_tokens[m_position].token.place);
     }
-    return value->bits != 0;
+    return value;
   }
 
 private:
@@ -906,6 +761,56 @@ constexpr AttributeValue ATTRIBUTES[] = {
   return slash == std::string_view::npos ? std::string_view() : _name.substr(0, slash);
 }
 
+/// The text of every byte as a decimal number, which an `#embed` makes its tokens of. The tokens point into this table.
+struct DecimalByte
+{
+  std::array<char, 3> digits{};
+  std::uint8_t length = 0;
+};
+
+[[nodiscard]] constexpr std::array<DecimalByte, 256> MakeDecimalBytes() noexcept
+{
+  std::array<DecimalByte, 256> table{};
+  for (std::uint32_t value = 0; value < table.size(); ++value)
+  {
+    DecimalByte& entry = table[value];
+    if (value >= 100u)
+    {
+      entry.digits[entry.length++] = static_cast<char>('0' + value / 100u);
+    }
+    if (value >= 10u)
+    {
+      entry.digits[entry.length++] = static_cast<char>('0' + value / 10u % 10u);
+    }
+    entry.digits[entry.length++] = static_cast<char>('0' + value % 10u);
+  }
+  return table;
+}
+
+constexpr std::array<DecimalByte, 256> DECIMAL_BYTES = MakeDecimalBytes();
+
+/// What follows the header name of an `#embed` or a `__has_embed`.
+struct EmbedParameters
+{
+  std::uint64_t limitBytes = std::numeric_limits<std::uint64_t>::max();
+  std::vector<PpToken> prefix;
+  std::vector<PpToken> suffix;
+  std::vector<PpToken> ifEmpty;
+  bool hasLimit = false;
+  bool hasPrefix = false;
+  bool hasSuffix = false;
+  bool hasIfEmpty = false;
+  bool isUnknown = false; // a parameter that is not one of the standard four, spelled either way
+};
+
+/// The header name of an `#embed` or a `__has_embed`, and where its parameters begin in the tokens it was read from.
+struct EmbedOperand
+{
+  std::string target;
+  bool isQuoted = false;
+  std::size_t parametersFrom = 0;
+};
+
 enum class ConditionKind : std::uint8_t
 {
   If,
@@ -916,9 +821,11 @@ enum class ConditionKind : std::uint8_t
 class Engine
 {
 public:
-  Engine(std::span<const SourceFile> _sources, std::span<const std::string_view> _includeDirectories) noexcept
+  Engine(std::span<const SourceFile> _sources, std::span<const std::string_view> _includeDirectories,
+         std::span<const std::string_view> _embedDirectories) noexcept
     : m_sources(_sources),
-      m_includeDirectories(_includeDirectories)
+      m_includeDirectories(_includeDirectories),
+      m_embedDirectories(_embedDirectories)
   {
   }
 
@@ -947,6 +854,7 @@ private:
   [[nodiscard]] Status DirectiveDefine(const std::vector<PpToken>& _line) noexcept;
   [[nodiscard]] Status DirectiveUndef(const std::vector<PpToken>& _line) noexcept;
   [[nodiscard]] Status DirectiveInclude(const std::vector<PpToken>& _line) noexcept;
+  [[nodiscard]] Status DirectiveEmbed(const std::vector<PpToken>& _line) noexcept;
   [[nodiscard]] Status DirectiveLine(const std::vector<PpToken>& _line) noexcept;
   [[nodiscard]] Status DirectivePragma(const std::vector<PpToken>& _line) noexcept;
   [[nodiscard]] Status ApplyPragma(const std::vector<PpToken>& _tokens, std::size_t _from, Place _place) noexcept;
@@ -955,6 +863,13 @@ private:
   [[nodiscard]] Status InstallMacro(const PpToken& _name, MacroDef&& _def) noexcept;
   [[nodiscard]] std::optional<std::uint32_t> ResolveInclude(std::string_view _target, bool _isQuoted,
                                                             std::uint32_t _fromFile) const noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> ResolveEmbed(std::string_view _target, bool _isQuoted, std::uint32_t _fromFile) const noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> FindFile(std::string_view _target, const std::vector<std::string_view>& _directories,
+                                                      bool _isEmbed) const noexcept;
+  [[nodiscard]] Result<EmbedOperand> ReadEmbedOperand(std::vector<PpToken>& _tokens, Place _place, CompileFault _fault) noexcept;
+  [[nodiscard]] Result<EmbedParameters> ReadEmbedParameters(const std::vector<PpToken>& _tokens, std::size_t _from,
+                                                            CompileFault _fault) noexcept;
+  [[nodiscard]] Result<std::uint64_t> EvaluateLimit(const std::vector<PpToken>& _tokens, Place _place, CompileFault _fault) noexcept;
   [[nodiscard]] Result<bool> HasInclude(const std::vector<PpToken>& _operand, Place _place) noexcept;
   [[nodiscard]] bool IsDefinedName(std::string_view _name) const noexcept;
   [[nodiscard]] std::uint32_t InternName(std::string_view _name);
@@ -966,6 +881,7 @@ private:
   [[nodiscard]] Status ExpandDefined(const PpToken& _token, std::vector<PpToken>& _out) noexcept;
   [[nodiscard]] Status ExpandHasInclude(const PpToken& _token, std::vector<PpToken>& _out) noexcept;
   [[nodiscard]] Status ExpandHasCAttribute(const PpToken& _token, std::vector<PpToken>& _out) noexcept;
+  [[nodiscard]] Status ExpandHasEmbed(const PpToken& _token, std::vector<PpToken>& _out) noexcept;
   [[nodiscard]] Status ExpandPragmaOperator(const PpToken& _token) noexcept;
   [[nodiscard]] Result<std::vector<std::vector<PpToken>>> CollectArguments(const MacroDef& _def, const PpToken& _name) noexcept;
   [[nodiscard]] Result<std::vector<PpToken>> CollectParenthesized(const PpToken& _name) noexcept;
@@ -984,6 +900,7 @@ private:
 
   std::span<const SourceFile> m_sources;
   std::span<const std::string_view> m_includeDirectories;
+  std::span<const std::string_view> m_embedDirectories;
   std::map<std::string_view, std::uint32_t> m_fileByName;
   std::deque<std::string> m_spellings;
   std::unordered_map<std::string_view, std::uint32_t> m_nameIds;
@@ -1076,6 +993,9 @@ void Engine::Predefine() noexcept
   DefineObject("__STDC_NO_COMPLEX__", TokenKind::Number, "1");
   DefineObject("__STDC_NO_THREADS__", TokenKind::Number, "1");
   DefineObject("__STDC_NO_VLA__", TokenKind::Number, "1");
+  DefineObject("__STDC_EMBED_NOT_FOUND__", TokenKind::Number, "0");
+  DefineObject("__STDC_EMBED_FOUND__", TokenKind::Number, "1");
+  DefineObject("__STDC_EMBED_EMPTY__", TokenKind::Number, "2");
   DefineObject("__NCC__", TokenKind::Number, "1");
   DefineObject("__DATE__", TokenKind::String, "\"" + std::string(FIXED_DATE) + "\"");
   DefineObject("__TIME__", TokenKind::String, "\"" + std::string(FIXED_TIME) + "\"");
@@ -1204,6 +1124,10 @@ Result<PpToken> Engine::ReadFromFile() noexcept
       {
         return std::unexpected(handled.error());
       }
+      if (!m_stack.empty())
+      {
+        return ReadToken(); // an `#embed` left its tokens to be read
+      }
       continue;
     }
     if (Skipping())
@@ -1321,7 +1245,7 @@ Status Engine::HandleDirective() noexcept
   }
   if (directive == "embed")
   {
-    return Fail(CompileFault::NotSupportedYet, name.token.place);
+    return DirectiveEmbed(line);
   }
   return Fail(CompileFault::UnknownDirective, name.token.place);
 }
@@ -1704,23 +1628,14 @@ Status Engine::DirectiveUndef(const std::vector<PpToken>& _line) noexcept
   return {};
 }
 
-std::optional<std::uint32_t> Engine::ResolveInclude(std::string_view _target, bool _isQuoted, std::uint32_t _fromFile) const noexcept
+std::optional<std::uint32_t> Engine::FindFile(std::string_view _target, const std::vector<std::string_view>& _directories,
+                                              bool _isEmbed) const noexcept
 {
   if (_target.empty() || _target.front() == '/')
   {
     return std::nullopt;
   }
-  std::vector<std::string_view> directories;
-  if (_isQuoted)
-  {
-    directories.push_back(DirectoryOf(m_sources[_fromFile].name));
-  }
-  for (const std::string_view directory : m_includeDirectories)
-  {
-    directories.push_back(directory);
-  }
-  directories.push_back(std::string_view());
-  for (const std::string_view directory : directories)
+  for (const std::string_view directory : _directories)
   {
     std::string joined;
     if (!directory.empty())
@@ -1735,12 +1650,41 @@ std::optional<std::uint32_t> Engine::ResolveInclude(std::string_view _target, bo
       continue;
     }
     const auto it = m_fileByName.find(*normalized);
-    if (it != m_fileByName.end())
+    if (it != m_fileByName.end() && (_isEmbed || !m_sources[it->second].isResource))
     {
       return it->second;
     }
   }
   return std::nullopt;
+}
+
+std::optional<std::uint32_t> Engine::ResolveInclude(std::string_view _target, bool _isQuoted, std::uint32_t _fromFile) const noexcept
+{
+  std::vector<std::string_view> directories;
+  if (_isQuoted)
+  {
+    directories.push_back(DirectoryOf(m_sources[_fromFile].name));
+  }
+  for (const std::string_view directory : m_includeDirectories)
+  {
+    directories.push_back(directory);
+  }
+  directories.push_back(std::string_view());
+  return FindFile(_target, directories, false);
+}
+
+std::optional<std::uint32_t> Engine::ResolveEmbed(std::string_view _target, bool _isQuoted, std::uint32_t _fromFile) const noexcept
+{
+  std::vector<std::string_view> directories;
+  if (_isQuoted)
+  {
+    directories.push_back(DirectoryOf(m_sources[_fromFile].name));
+  }
+  for (const std::string_view directory : m_embedDirectories)
+  {
+    directories.push_back(directory);
+  }
+  return FindFile(_target, directories, true);
 }
 
 Status Engine::DirectiveInclude(const std::vector<PpToken>& _line) noexcept
@@ -1832,6 +1776,271 @@ Status Engine::DirectiveInclude(const std::vector<PpToken>& _line) noexcept
     return Fail(CompileFault::IncludeTooDeep, name.token.place);
   }
   return PushFrame(*found);
+}
+
+Result<EmbedOperand> Engine::ReadEmbedOperand(std::vector<PpToken>& _tokens, Place _place, CompileFault _fault) noexcept
+{
+  for (const PpToken& token : _tokens)
+  {
+    if (token.bad != CompileFault::None)
+    {
+      return Fail(token.bad, token.token.place);
+    }
+  }
+  if (_tokens.empty())
+  {
+    return Fail(_fault, _place);
+  }
+  EmbedOperand operand;
+  const PpToken& first = _tokens[0];
+  if (first.isHeaderName || (first.token.kind == TokenKind::String && first.token.text.front() == '"'))
+  {
+    operand.target = std::string(first.token.text.substr(1, first.token.text.size() - 2));
+    operand.isQuoted = !first.isHeaderName;
+    operand.parametersFrom = 1;
+    return operand;
+  }
+  // Not written as a header name: what the tokens expand to is one.
+  std::vector<PpToken> in(_tokens);
+  std::vector<PpToken> out;
+  const Status expanded = ExpandSequence(std::move(in), out, _place);
+  if (!expanded)
+  {
+    return std::unexpected(expanded.error());
+  }
+  for (const PpToken& token : out)
+  {
+    if (token.bad != CompileFault::None)
+    {
+      return Fail(token.bad, token.token.place);
+    }
+  }
+  _tokens = std::move(out);
+  if (_tokens.empty())
+  {
+    return Fail(_fault, _place);
+  }
+  if (_tokens[0].token.kind == TokenKind::String && _tokens[0].token.text.front() == '"')
+  {
+    operand.target = std::string(_tokens[0].token.text.substr(1, _tokens[0].token.text.size() - 2));
+    operand.isQuoted = true;
+    operand.parametersFrom = 1;
+    return operand;
+  }
+  if (!IsPunct(_tokens[0], Punctuator::Less))
+  {
+    return Fail(_fault, _place);
+  }
+  std::size_t close = 1;
+  while (close < _tokens.size() && !IsPunct(_tokens[close], Punctuator::Greater))
+  {
+    if (close > 1 && _tokens[close].token.hasSpaceBefore)
+    {
+      operand.target.push_back(' ');
+    }
+    operand.target.append(_tokens[close].token.text);
+    ++close;
+  }
+  if (close >= _tokens.size())
+  {
+    return Fail(_fault, _place);
+  }
+  operand.parametersFrom = close + 1;
+  return operand;
+}
+
+Result<std::uint64_t> Engine::EvaluateLimit(const std::vector<PpToken>& _tokens, Place _place, CompileFault _fault) noexcept
+{
+  if (_tokens.empty())
+  {
+    return Fail(_fault, _place);
+  }
+  std::vector<PpToken> in(_tokens);
+  std::vector<PpToken> out;
+  const bool wasConditionMode = m_conditionMode;
+  m_conditionMode = true;
+  const Status expanded = ExpandSequence(std::move(in), out, _place);
+  m_conditionMode = wasConditionMode;
+  if (!expanded)
+  {
+    return std::unexpected(expanded.error());
+  }
+  for (const PpToken& token : out)
+  {
+    if (token.bad != CompileFault::None)
+    {
+      return Fail(token.bad, token.token.place);
+    }
+  }
+  ConditionParser parser(out, _place);
+  const Result<CondValue> value = parser.EvaluateValue();
+  if (!value)
+  {
+    return std::unexpected(value.error());
+  }
+  if (!value->isUnsigned && (value->bits >> 63u) != 0)
+  {
+    return Fail(_fault, _place); // a limit below zero
+  }
+  return value->bits;
+}
+
+Result<EmbedParameters> Engine::ReadEmbedParameters(const std::vector<PpToken>& _tokens, std::size_t _from, CompileFault _fault) noexcept
+{
+  EmbedParameters parameters;
+  std::size_t index = _from;
+  while (index < _tokens.size())
+  {
+    const PpToken& name = _tokens[index];
+    if (name.token.kind != TokenKind::Identifier)
+    {
+      return Fail(_fault, name.token.place);
+    }
+    ++index;
+    bool isQualified = false;
+    if (index < _tokens.size() && IsPunct(_tokens[index], Punctuator::ColonColon))
+    {
+      if (index + 1 >= _tokens.size() || _tokens[index + 1].token.kind != TokenKind::Identifier)
+      {
+        return Fail(_fault, _tokens[index].token.place);
+      }
+      isQualified = true;
+      index += 2;
+    }
+    bool hasArguments = false;
+    std::vector<PpToken> inner;
+    if (index < _tokens.size() && IsPunct(_tokens[index], Punctuator::LeftParenthesis))
+    {
+      hasArguments = true;
+      std::size_t depth = 0;
+      bool isClosed = false;
+      for (++index; index < _tokens.size() && !isClosed; ++index)
+      {
+        if (IsPunct(_tokens[index], Punctuator::LeftParenthesis))
+        {
+          ++depth;
+        }
+        else if (IsPunct(_tokens[index], Punctuator::RightParenthesis))
+        {
+          if (depth == 0)
+          {
+            isClosed = true;
+            continue;
+          }
+          --depth;
+        }
+        inner.push_back(_tokens[index]);
+      }
+      if (!isClosed)
+      {
+        return Fail(_fault, name.token.place);
+      }
+    }
+    std::string_view spelling = name.token.text;
+    if (spelling.size() > 4 && spelling.starts_with("__") && spelling.ends_with("__"))
+    {
+      spelling = spelling.substr(2, spelling.size() - 4);
+    }
+    const bool isLimit = spelling == "limit";
+    const bool isPrefix = spelling == "prefix";
+    const bool isSuffix = spelling == "suffix";
+    const bool isIfEmpty = spelling == "if_empty";
+    if (isQualified || !(isLimit || isPrefix || isSuffix || isIfEmpty))
+    {
+      parameters.isUnknown = true;
+      continue;
+    }
+    bool& seen = isLimit ? parameters.hasLimit : isPrefix ? parameters.hasPrefix : isSuffix ? parameters.hasSuffix : parameters.hasIfEmpty;
+    if (!hasArguments || seen)
+    {
+      return Fail(_fault, name.token.place);
+    }
+    seen = true;
+    if (isLimit)
+    {
+      const Result<std::uint64_t> limit = EvaluateLimit(inner, name.token.place, _fault);
+      if (!limit)
+      {
+        return std::unexpected(limit.error());
+      }
+      parameters.limitBytes = *limit;
+    }
+    else
+    {
+      (isPrefix ? parameters.prefix : isSuffix ? parameters.suffix : parameters.ifEmpty) = std::move(inner);
+    }
+  }
+  return parameters;
+}
+
+Status Engine::DirectiveEmbed(const std::vector<PpToken>& _line) noexcept
+{
+  const PpToken& name = _line[0];
+  const Place place = name.token.place;
+  std::vector<PpToken> tokens(_line.begin() + 1, _line.end());
+  const Result<EmbedOperand> operand = ReadEmbedOperand(tokens, place, CompileFault::BadDirective);
+  if (!operand)
+  {
+    return std::unexpected(operand.error());
+  }
+  Result<EmbedParameters> parameters = ReadEmbedParameters(tokens, operand->parametersFrom, CompileFault::BadDirective);
+  if (!parameters)
+  {
+    return std::unexpected(parameters.error());
+  }
+  if (parameters->isUnknown)
+  {
+    return Fail(CompileFault::BadDirective, place);
+  }
+  const std::optional<std::uint32_t> found = ResolveEmbed(operand->target, operand->isQuoted, m_frames.back().fileIndex);
+  if (!found.has_value())
+  {
+    return Fail(CompileFault::IncludeNotFound, place);
+  }
+  const std::span<const std::uint8_t> bytes = m_sources[*found].bytes;
+  const std::size_t byteCount = static_cast<std::size_t>(std::min<std::uint64_t>(bytes.size(), parameters->limitBytes));
+  if (byteCount > EMBED_BYTES_MAX)
+  {
+    return Fail(CompileFault::ExpansionTooLarge, place);
+  }
+  Context context;
+  if (byteCount == 0)
+  {
+    context.owned = std::move(parameters->ifEmpty);
+  }
+  else
+  {
+    context.owned = std::move(parameters->prefix);
+    context.owned.reserve(context.owned.size() + parameters->suffix.size() + 2 * byteCount);
+    PpToken number;
+    number.token.kind = TokenKind::Number;
+    number.token.place = place;
+    number.endLine = place.line;
+    PpToken comma = number;
+    comma.token.kind = TokenKind::Punctuator;
+    comma.token.punctuator = Punctuator::Comma;
+    comma.token.text = ",";
+    for (std::size_t i = 0; i < byteCount; ++i)
+    {
+      if (i > 0)
+      {
+        context.owned.push_back(comma);
+      }
+      const DecimalByte& decimal = DECIMAL_BYTES[bytes[i]];
+      number.token.text = std::string_view(decimal.digits.data(), decimal.length);
+      context.owned.push_back(number);
+    }
+    context.owned.insert(context.owned.end(), parameters->suffix.begin(), parameters->suffix.end());
+  }
+  if (context.owned.size() > MACRO_EXPANSION_TOKENS_MAX)
+  {
+    return Fail(CompileFault::ExpansionTooLarge, place);
+  }
+  if (!context.owned.empty())
+  {
+    m_stack.push_back(std::move(context));
+  }
+  return {};
 }
 
 Status Engine::DirectiveLine(const std::vector<PpToken>& _line) noexcept
@@ -2157,6 +2366,42 @@ Status Engine::ExpandHasInclude(const PpToken& _token, std::vector<PpToken>& _ou
   PpToken result = _token;
   result.token.kind = TokenKind::Number;
   result.token.text = *found ? "1" : "0";
+  _out.push_back(result);
+  return {};
+}
+
+Status Engine::ExpandHasEmbed(const PpToken& _token, std::vector<PpToken>& _out) noexcept
+{
+  const Result<std::vector<PpToken>> collected = CollectParenthesized(_token);
+  if (!collected)
+  {
+    return std::unexpected(collected.error());
+  }
+  std::vector<PpToken> tokens = *collected;
+  const Place place = _token.token.place;
+  const Result<EmbedOperand> operand = ReadEmbedOperand(tokens, place, CompileFault::BadCondition);
+  if (!operand)
+  {
+    return std::unexpected(operand.error());
+  }
+  const Result<EmbedParameters> parameters = ReadEmbedParameters(tokens, operand->parametersFrom, CompileFault::BadCondition);
+  if (!parameters)
+  {
+    return std::unexpected(parameters.error());
+  }
+  std::string_view value = "0"; // __STDC_EMBED_NOT_FOUND__
+  if (!parameters->isUnknown)
+  {
+    const std::optional<std::uint32_t> found = ResolveEmbed(operand->target, operand->isQuoted, m_frames.back().fileIndex);
+    if (found.has_value())
+    {
+      const std::uint64_t size = std::min<std::uint64_t>(m_sources[*found].bytes.size(), parameters->limitBytes);
+      value = size == 0 ? "2" : "1"; // __STDC_EMBED_EMPTY__, __STDC_EMBED_FOUND__
+    }
+  }
+  PpToken result = _token;
+  result.token.kind = TokenKind::Number;
+  result.token.text = value;
   _out.push_back(result);
   return {};
 }
@@ -2631,7 +2876,7 @@ Status Engine::ExpandStep(PpToken _token, std::vector<PpToken>& _out) noexcept
     }
     if (name == "__has_embed")
     {
-      return Fail(CompileFault::NotSupportedYet, _token.token.place);
+      return ExpandHasEmbed(_token, _out);
     }
   }
   if (name == "_Pragma")
@@ -2723,6 +2968,10 @@ Result<TokenList> Engine::Run(std::uint32_t _fileIndex) noexcept
   {
     return Fail(CompileFault::NoSource, Place{});
   }
+  if (m_sources[_fileIndex].isResource)
+  {
+    return Fail(CompileFault::NoSource, Place{_fileIndex, 1, 1});
+  }
   for (std::size_t i = 0; i < m_sources.size(); ++i)
   {
     m_fileByName.emplace(m_sources[i].name, static_cast<std::uint32_t>(i));
@@ -2779,9 +3028,10 @@ Result<TokenList> Engine::Run(std::uint32_t _fileIndex) noexcept
 } // namespace
 
 std::expected<TokenList, CompileError> Preprocess(std::span<const SourceFile> _sources, std::uint32_t _fileIndex,
-                                                  std::span<const std::string_view> _includeDirectories) noexcept
+                                                  std::span<const std::string_view> _includeDirectories,
+                                                  std::span<const std::string_view> _embedDirectories) noexcept
 {
-  Engine engine(_sources, _includeDirectories);
+  Engine engine(_sources, _includeDirectories, _embedDirectories);
   return engine.Run(_fileIndex);
 }
 

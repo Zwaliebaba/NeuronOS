@@ -1,7 +1,9 @@
 // ConvertFloat.c — the conversions of text to floating point of stdlib.h (stage 2b): strtod, strtof, strtold and atof
 // (C23 7.24.1.5). The text is read once, into digits or into a mantissa, and Decimal.c rounds it once to the format
-// asked for, so a float is never made by way of a double. They do not set errno, which this library does not have.
+// asked for, so a float is never made by way of a double. They set errno to ERANGE where glibc's do, which is when the
+// result is infinity from a finite number, and when it is zero or a subnormal number that is not the value read.
 #include <ctype.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -352,28 +354,33 @@ double strtod(const char* restrict _text, char** restrict _end)
   {
     *_end = (char*)parsed.end;
   }
+  double value = 0.0;
+  bool isOutOfRange = false;
   uint64_t bits;
   switch (parsed.kind)
   {
   case FloatKindDecimal:
-    return NcLibcDecimalToDouble(parsed.digits, parsed.digitCount, parsed.exponent, parsed.isNegative);
-  case FloatKindHex:
-    return NcLibcBinaryToDouble(parsed.mantissa, parsed.isSticky, parsed.binaryExponent, parsed.isNegative);
-  case FloatKindInfinity:
-    bits = NC_LIBC_DOUBLE_INFINITY_BITS;
+    value = NcLibcDecimalToDoubleWithRange(parsed.digits, parsed.digitCount, parsed.exponent, parsed.isNegative, &isOutOfRange);
     break;
+  case FloatKindHex:
+    value = NcLibcBinaryToDoubleWithRange(parsed.mantissa, parsed.isSticky, parsed.binaryExponent, parsed.isNegative, &isOutOfRange);
+    break;
+  case FloatKindInfinity:
   case FloatKindNan:
-    bits = NC_LIBC_DOUBLE_NAN_BITS;
+    bits = parsed.kind == FloatKindInfinity ? NC_LIBC_DOUBLE_INFINITY_BITS : NC_LIBC_DOUBLE_NAN_BITS;
+    if (parsed.isNegative)
+    {
+      bits |= NC_LIBC_DOUBLE_SIGN_BIT;
+    }
+    memcpy(&value, &bits, sizeof value);
     break;
   default:
-    return 0.0;
+    break;
   }
-  if (parsed.isNegative)
+  if (isOutOfRange)
   {
-    bits |= NC_LIBC_DOUBLE_SIGN_BIT;
+    errno = ERANGE;
   }
-  double value;
-  memcpy(&value, &bits, sizeof value);
   return value;
 }
 
@@ -385,28 +392,33 @@ float strtof(const char* restrict _text, char** restrict _end)
   {
     *_end = (char*)parsed.end;
   }
+  float value = 0.0f;
+  bool isOutOfRange = false;
   uint32_t bits;
   switch (parsed.kind)
   {
   case FloatKindDecimal:
-    return NcLibcDecimalToFloat(parsed.digits, parsed.digitCount, parsed.exponent, parsed.isNegative);
-  case FloatKindHex:
-    return NcLibcBinaryToFloat(parsed.mantissa, parsed.isSticky, parsed.binaryExponent, parsed.isNegative);
-  case FloatKindInfinity:
-    bits = NC_LIBC_FLOAT_INFINITY_BITS;
+    value = NcLibcDecimalToFloatWithRange(parsed.digits, parsed.digitCount, parsed.exponent, parsed.isNegative, &isOutOfRange);
     break;
+  case FloatKindHex:
+    value = NcLibcBinaryToFloatWithRange(parsed.mantissa, parsed.isSticky, parsed.binaryExponent, parsed.isNegative, &isOutOfRange);
+    break;
+  case FloatKindInfinity:
   case FloatKindNan:
-    bits = NC_LIBC_FLOAT_NAN_BITS;
+    bits = parsed.kind == FloatKindInfinity ? NC_LIBC_FLOAT_INFINITY_BITS : NC_LIBC_FLOAT_NAN_BITS;
+    if (parsed.isNegative)
+    {
+      bits |= NC_LIBC_FLOAT_SIGN_BIT;
+    }
+    memcpy(&value, &bits, sizeof value);
     break;
   default:
-    return 0.0f;
+    break;
   }
-  if (parsed.isNegative)
+  if (isOutOfRange)
   {
-    bits |= NC_LIBC_FLOAT_SIGN_BIT;
+    errno = ERANGE;
   }
-  float value;
-  memcpy(&value, &bits, sizeof value);
   return value;
 }
 

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Tools/NccCore/ParserLiterals.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -18,6 +19,9 @@ namespace
 constexpr std::uint64_t INT_MAX_VALUE = 0x7FFFFFFFull;
 constexpr std::uint64_t UINT_MAX_VALUE = 0xFFFFFFFFull;
 constexpr std::uint64_t LONG_MAX_VALUE = 0x7FFFFFFFFFFFFFFFull;
+constexpr std::uint32_t CODE_POINT_MAX = 0x10FFFF;
+constexpr std::uint32_t SURROGATE_FIRST = 0xD800;
+constexpr std::uint32_t SURROGATE_LAST = 0xDFFF;
 
 /// The digit's value in base 16, or 99 for a character that is no digit.
 std::uint32_t DigitValue(char _c) noexcept
@@ -58,9 +62,13 @@ char Lower(char _c) noexcept
   return (_c >= 'A' && _c <= 'Z') ? static_cast<char>(_c - 'A' + 'a') : _c;
 }
 
-/// Reads one escape sequence, `_text[_pos]` being the backslash. `_value` is its value, `_pos` moves past it.
-CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t& _value) noexcept
+/// Reads one escape sequence, `_text[_pos]` being the backslash. `_value` is its value and `_pos` moves past it. A
+/// numeric escape is one code unit, at most `_unitMax`; a universal character name is a code point, which the caller
+/// encodes, and `_isCodePoint` says which it was.
+CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t _unitMax, std::uint32_t& _value,
+                        bool& _isCodePoint) noexcept
 {
+  _isCodePoint = false;
   ++_pos;
   if (_pos >= _text.size())
   {
@@ -99,12 +107,12 @@ CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t
     return CompileFault::None;
   case 'x':
   {
-    std::uint32_t value = 0;
+    std::uint64_t value = 0;
     std::size_t digits = 0;
     while (_pos < _text.size() && DigitValue(_text[_pos]) < 16)
     {
       value = value * 16 + DigitValue(_text[_pos]);
-      if (value > 255)
+      if (value > _unitMax)
       {
         return CompileFault::BadEscape;
       }
@@ -115,7 +123,31 @@ CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t
     {
       return CompileFault::BadEscape;
     }
-    _value = value;
+    _value = static_cast<std::uint32_t>(value);
+    return CompileFault::None;
+  }
+  case 'u':
+  case 'U':
+  {
+    // A universal character name: exactly four or eight hexadecimal digits, naming a code point that is no surrogate
+    // (C23 6.4.3).
+    const std::size_t digits = c == 'u' ? 4 : 8;
+    std::uint64_t value = 0;
+    for (std::size_t index = 0; index < digits; ++index)
+    {
+      if (_pos >= _text.size() || DigitValue(_text[_pos]) >= 16)
+      {
+        return CompileFault::BadEscape;
+      }
+      value = value * 16 + DigitValue(_text[_pos]);
+      ++_pos;
+    }
+    if (value > CODE_POINT_MAX || (value >= SURROGATE_FIRST && value <= SURROGATE_LAST))
+    {
+      return CompileFault::BadEscape;
+    }
+    _value = static_cast<std::uint32_t>(value);
+    _isCodePoint = true;
     return CompileFault::None;
   }
   default:
@@ -131,7 +163,7 @@ CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t
       ++_pos;
       ++digits;
     }
-    if (value > 255)
+    if (value > _unitMax)
     {
       return CompileFault::BadEscape;
     }
@@ -139,6 +171,143 @@ CompileFault ReadEscape(std::string_view _text, std::size_t& _pos, std::uint32_t
     return CompileFault::None;
   }
   return CompileFault::BadEscape;
+}
+
+/// Decodes the UTF-8 character at `_text[_pos]`, which the lexer has checked is well formed, and moves past it.
+std::uint32_t DecodeUtf8(std::string_view _text, std::size_t& _pos) noexcept
+{
+  const auto lead = static_cast<std::uint8_t>(_text[_pos]);
+  std::size_t length = 1;
+  std::uint32_t value = lead;
+  if (lead >= 0xF0)
+  {
+    length = 4;
+    value = lead & 0x07u;
+  }
+  else if (lead >= 0xE0)
+  {
+    length = 3;
+    value = lead & 0x0Fu;
+  }
+  else if (lead >= 0xC0)
+  {
+    length = 2;
+    value = lead & 0x1Fu;
+  }
+  ++_pos;
+  for (std::size_t index = 1; index < length && _pos < _text.size(); ++index, ++_pos)
+  {
+    value = (value << 6u) | (static_cast<std::uint8_t>(_text[_pos]) & 0x3Fu);
+  }
+  return value;
+}
+
+/// Appends one code unit of `_unitBytes` bytes, little-endian.
+void AppendUnit(std::string& _bytes, std::uint32_t _unit, std::uint32_t _unitBytes)
+{
+  for (std::uint32_t index = 0; index < _unitBytes; ++index)
+  {
+    _bytes.push_back(static_cast<char>(static_cast<std::uint8_t>(_unit >> (8u * index))));
+  }
+}
+
+/// Appends a code point in the encoding: UTF-8 bytes, UTF-16 units with a surrogate pair above the first plane, or one
+/// 32-bit unit.
+void AppendCodePoint(std::string& _bytes, std::uint32_t _codePoint, TextEncoding _encoding)
+{
+  switch (_encoding)
+  {
+  case TextEncoding::Plain:
+  case TextEncoding::Utf8:
+    if (_codePoint < 0x80)
+    {
+      _bytes.push_back(static_cast<char>(_codePoint));
+    }
+    else if (_codePoint < 0x800)
+    {
+      _bytes.push_back(static_cast<char>(0xC0u | (_codePoint >> 6u)));
+      _bytes.push_back(static_cast<char>(0x80u | (_codePoint & 0x3Fu)));
+    }
+    else if (_codePoint < 0x10000)
+    {
+      _bytes.push_back(static_cast<char>(0xE0u | (_codePoint >> 12u)));
+      _bytes.push_back(static_cast<char>(0x80u | ((_codePoint >> 6u) & 0x3Fu)));
+      _bytes.push_back(static_cast<char>(0x80u | (_codePoint & 0x3Fu)));
+    }
+    else
+    {
+      _bytes.push_back(static_cast<char>(0xF0u | (_codePoint >> 18u)));
+      _bytes.push_back(static_cast<char>(0x80u | ((_codePoint >> 12u) & 0x3Fu)));
+      _bytes.push_back(static_cast<char>(0x80u | ((_codePoint >> 6u) & 0x3Fu)));
+      _bytes.push_back(static_cast<char>(0x80u | (_codePoint & 0x3Fu)));
+    }
+    return;
+  case TextEncoding::Utf16:
+    if (_codePoint >= 0x10000)
+    {
+      const std::uint32_t above = _codePoint - 0x10000;
+      AppendUnit(_bytes, SURROGATE_FIRST + (above >> 10u), 2);
+      AppendUnit(_bytes, 0xDC00u + (above & 0x3FFu), 2);
+    }
+    else
+    {
+      AppendUnit(_bytes, _codePoint, 2);
+    }
+    return;
+  case TextEncoding::Utf32:
+  case TextEncoding::Wide:
+    AppendUnit(_bytes, _codePoint, 4);
+    return;
+  }
+}
+
+/// The literal's text after its prefix, and the prefix's encoding.
+TextEncoding SplitPrefix(std::string_view& _text) noexcept
+{
+  if (_text.starts_with("u8"))
+  {
+    _text.remove_prefix(2);
+    return TextEncoding::Utf8;
+  }
+  if (_text.starts_with('u'))
+  {
+    _text.remove_prefix(1);
+    return TextEncoding::Utf16;
+  }
+  if (_text.starts_with('U'))
+  {
+    _text.remove_prefix(1);
+    return TextEncoding::Utf32;
+  }
+  if (_text.starts_with('L'))
+  {
+    _text.remove_prefix(1);
+    return TextEncoding::Wide;
+  }
+  return TextEncoding::Plain;
+}
+
+std::uint32_t UnitMax(TextEncoding _encoding) noexcept
+{
+  const std::uint32_t bytes = UnitBytesOf(_encoding);
+  return bytes == 4 ? 0xFFFFFFFFu : (1u << (8u * bytes)) - 1u;
+}
+
+std::expected<IntegerLiteral, CompileFault> BitIntLiteral(std::uint64_t _value, bool _overflow, bool _isUnsigned) noexcept
+{
+  // The least width that holds the value: its bits, and for a signed one a bit more for the sign, but not less than the
+  // least width the type has (C23 6.4.4.1).
+  const auto bits = static_cast<std::uint32_t>(std::bit_width(_value));
+  const std::uint32_t width = _isUnsigned ? std::max<std::uint32_t>(bits, 1) : std::max<std::uint32_t>(bits + 1, 2);
+  if (_overflow || width > BITINT_WIDTH_MAX)
+  {
+    return std::unexpected(CompileFault::BadNumber);
+  }
+  IntegerLiteral literal;
+  literal.value = _value;
+  literal.kind = _isUnsigned ? TypeKind::UnsignedBitInt : TypeKind::BitInt;
+  literal.bitWidth = width;
+  return literal;
 }
 
 } // namespace
@@ -262,7 +431,13 @@ std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view 
     }
     if (lowered == "wb" || lowered == "uwb" || lowered == "wbu")
     {
-      return std::unexpected(CompileFault::NotSupportedYet);
+      // Both letters of `wb` in one case (C23 6.4.4.1); the `u` is free, as it is in `ul`.
+      const std::string_view pair = rest.substr(lowered == "uwb" ? 1 : 0, 2);
+      if ((pair[0] == 'w') != (pair[1] == 'b'))
+      {
+        return std::unexpected(CompileFault::BadNumber);
+      }
+      return BitIntLiteral(value, overflow, lowered != "wb");
     }
     std::size_t index = 0;
     bool unsignedFirst = false;
@@ -523,22 +698,61 @@ std::expected<FloatingLiteral, CompileFault> ReadFloatingLiteral(std::string_vie
   return literal;
 }
 
-std::expected<std::int32_t, CompileFault> ReadCharacterLiteral(std::string_view _text) noexcept
+TextEncoding EncodingOf(std::string_view _text) noexcept
 {
-  if (_text.empty() || _text[0] != '\'')
+  return SplitPrefix(_text);
+}
+
+std::uint32_t UnitBytesOf(TextEncoding _encoding) noexcept
+{
+  switch (_encoding)
   {
-    return std::unexpected(CompileFault::NotSupportedYet);
+  case TextEncoding::Utf16:
+    return 2;
+  case TextEncoding::Utf32:
+  case TextEncoding::Wide:
+    return 4;
+  default:
+    return 1;
   }
-  if (_text.size() < 3 || _text.back() != '\'')
+}
+
+TypeKind UnitKindOf(TextEncoding _encoding) noexcept
+{
+  switch (_encoding)
+  {
+  case TextEncoding::Utf8:
+    return TypeKind::UnsignedChar; // char8_t
+  case TextEncoding::Utf16:
+    return TypeKind::UnsignedShort; // char16_t
+  case TextEncoding::Utf32:
+    return TypeKind::UnsignedInt; // char32_t
+  case TextEncoding::Wide:
+    return TypeKind::Int; // wchar_t
+  default:
+    return TypeKind::Char;
+  }
+}
+
+std::expected<CharacterLiteral, CompileFault> ReadCharacterLiteral(std::string_view _text) noexcept
+{
+  std::string_view text = _text;
+  const TextEncoding encoding = SplitPrefix(text);
+  if (text.empty() || text[0] != '\'')
   {
     return std::unexpected(CompileFault::BadCharacter);
   }
-  const std::string_view body = _text.substr(1, _text.size() - 2);
+  if (text.size() < 3 || text.back() != '\'')
+  {
+    return std::unexpected(CompileFault::BadCharacter);
+  }
+  const std::string_view body = text.substr(1, text.size() - 2);
   std::size_t pos = 0;
   std::uint32_t value = 0;
+  bool isCodePoint = true;
   if (body[0] == '\\')
   {
-    const CompileFault fault = ReadEscape(body, pos, value);
+    const CompileFault fault = ReadEscape(body, pos, UnitMax(encoding), value, isCodePoint);
     if (fault != CompileFault::None)
     {
       return std::unexpected(fault);
@@ -546,45 +760,74 @@ std::expected<std::int32_t, CompileFault> ReadCharacterLiteral(std::string_view 
   }
   else
   {
-    const auto byte = static_cast<unsigned char>(body[0]);
-    if (byte >= 0x80)
-    {
-      return std::unexpected(CompileFault::BadCharacter);
-    }
-    value = byte;
-    pos = 1;
+    value = DecodeUtf8(body, pos);
   }
   if (pos != body.size())
   {
+    return std::unexpected(CompileFault::BadCharacter); // more than one character
+  }
+  // A character must be one code unit of its encoding: in a plain or UTF-8 one, ASCII (C23 6.4.4.5).
+  if (isCodePoint && ((UnitBytesOf(encoding) == 1 && value > 0x7F) || (encoding == TextEncoding::Utf16 && value > 0xFFFF)))
+  {
     return std::unexpected(CompileFault::BadCharacter);
   }
-  return static_cast<std::int32_t>(static_cast<std::int8_t>(static_cast<std::uint8_t>(value)));
+  CharacterLiteral literal;
+  literal.kind = encoding == TextEncoding::Plain ? TypeKind::Int : UnitKindOf(encoding);
+  if (encoding == TextEncoding::Plain)
+  {
+    // A plain one is an int with the value of a `char`, which is signed.
+    literal.value = static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int8_t>(static_cast<std::uint8_t>(value))));
+  }
+  else if (encoding == TextEncoding::Wide)
+  {
+    literal.value = static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(value)));
+  }
+  else
+  {
+    literal.value = value;
+  }
+  return literal;
 }
 
-std::expected<void, CompileFault> AppendStringLiteral(std::string_view _text, std::string& _bytes) noexcept
+std::expected<void, CompileFault> AppendStringLiteral(std::string_view _text, TextEncoding _encoding, std::string& _bytes) noexcept
 {
-  if (_text.size() < 2 || _text[0] != '"' || _text.back() != '"')
+  std::string_view text = _text;
+  SplitPrefix(text);
+  if (text.size() < 2 || text[0] != '"' || text.back() != '"')
   {
-    return std::unexpected(CompileFault::NotSupportedYet);
+    return std::unexpected(CompileFault::BadCharacter);
   }
-  const std::string_view body = _text.substr(1, _text.size() - 2);
+  const std::string_view body = text.substr(1, text.size() - 2);
+  const std::uint32_t unitBytes = UnitBytesOf(_encoding);
   std::size_t pos = 0;
   while (pos < body.size())
   {
     if (body[pos] == '\\')
     {
       std::uint32_t value = 0;
-      const CompileFault fault = ReadEscape(body, pos, value);
+      bool isCodePoint = false;
+      const CompileFault fault = ReadEscape(body, pos, UnitMax(_encoding), value, isCodePoint);
       if (fault != CompileFault::None)
       {
         return std::unexpected(fault);
       }
-      _bytes.push_back(static_cast<char>(static_cast<std::uint8_t>(value)));
+      if (isCodePoint)
+      {
+        AppendCodePoint(_bytes, value, _encoding);
+      }
+      else
+      {
+        AppendUnit(_bytes, value, unitBytes);
+      }
+    }
+    else if (unitBytes == 1)
+    {
+      _bytes.push_back(body[pos]); // UTF-8 already
+      ++pos;
     }
     else
     {
-      _bytes.push_back(body[pos]);
-      ++pos;
+      AppendCodePoint(_bytes, DecodeUtf8(body, pos), _encoding);
     }
   }
   return {};

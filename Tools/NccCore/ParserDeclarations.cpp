@@ -14,8 +14,9 @@ namespace Neuron::NccCore
 namespace
 {
 
-constexpr std::array BUILT_IN_NAMES = std::to_array<std::string_view>(
-  {"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end", "__nc_va_start", "sqrt", "sqrtf"});
+constexpr std::array BUILT_IN_NAMES =
+  std::to_array<std::string_view>({"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end",
+                                   "__nc_va_start", "__nc_sqrt", "__nc_sqrtf"});
 
 /// Whether `_value` is one of the values the integer type `_type` holds.
 bool FitsType(const TypeTable& _types, std::int64_t _value, TypeId _type) noexcept
@@ -188,7 +189,19 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return {};
   };
 
-  if (text == "typedef" || text == "extern" || text == "static" || text == "auto" || text == "register")
+  if (text == "auto")
+  {
+    // A storage class beside a type, and the request to infer one without (C23 6.7.1): ResolveSpecifiers decides.
+    if (_words.sawAuto || _context != SpecifierContext::Declaration)
+    {
+      return bad;
+    }
+    _words.sawAuto = true;
+    _words.autoPlace = place;
+    Take();
+    return true;
+  }
+  if (text == "typedef" || text == "extern" || text == "static" || text == "register")
   {
     StorageClass storage = StorageClass::Typedef;
     if (text == "extern")
@@ -198,12 +211,6 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     else if (text == "static")
     {
       storage = StorageClass::Static;
-    }
-    else if (text == "auto")
-    {
-      storage = StorageClass::Auto;
-      _words.sawAuto = true;
-      _words.autoPlace = place;
     }
     else if (text == "register")
     {
@@ -255,9 +262,37 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return true;
   }
   if (text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" || text == "_Decimal128" ||
-      text == "_BitInt" || text == "typeof" || text == "typeof_unqual" || text == "_Atomic")
+      text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
+  }
+  if (text == "_BitInt")
+  {
+    if (_words.hasOther || _words.bitIntCount > 0)
+    {
+      return bad;
+    }
+    if (const Result<void> width = ParseBitIntWord(_words); !width)
+    {
+      return Failure(width.error());
+    }
+    return true;
+  }
+  if (text == "typeof" || text == "typeof_unqual")
+  {
+    if (_words.hasOther || _words.hasTypeWord)
+    {
+      return bad;
+    }
+    const Result<TypeId> type = ParseTypeof();
+    if (!type)
+    {
+      return Failure(type.error());
+    }
+    _words.otherType = *type;
+    _words.typePlace = place;
+    _words.hasOther = true;
+    return true;
   }
   const bool isBaseWord = text == "void" || text == "char" || text == "short" || text == "int" || text == "long" || text == "signed" ||
                           text == "unsigned" || text == "bool" || text == "_Bool" || text == "float" || text == "double";
@@ -296,6 +331,40 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
   return false;
 }
 
+Result<void> ParserState::ParseBitIntWord(SpecifierWords& _words)
+{
+  // `_BitInt ( constant-expression )`: the width is at least 1, and for a signed one 2, which ResolveSpecifiers checks
+  // when it knows the sign, and at most BITINT_WIDTH_MAX (C23 6.7.2.7).
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ConstantValue> constant = ParseConstantExpression();
+  if (!constant)
+  {
+    return Failure(constant.error());
+  }
+  const bool isNegative = T().IsSigned(constant->type) && static_cast<std::int64_t>(constant->value) < 0;
+  if (isNegative || constant->value == 0 || constant->value > BITINT_WIDTH_MAX)
+  {
+    return Fault(CompileFault::OutOfRange, constant->place);
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!_words.hasTypeWord)
+  {
+    _words.typePlace = place;
+    _words.hasTypeWord = true;
+  }
+  _words.bitIntCount = 1;
+  _words.bitIntWidth = static_cast<std::uint32_t>(constant->value);
+  _words.bitIntPlace = constant->place;
+  return {};
+}
+
 Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifiers& _specifiers, const SpecifierWords& _words)
 {
   const Failure invalid = Fault(CompileFault::BadDeclarationSpecifiers, _words.typePlace);
@@ -316,7 +385,21 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
     const bool isUnsigned = _words.unsignedCount > 0;
     const int sign = _words.signedCount + _words.unsignedCount;
     TypeKind kind = TypeKind::Int;
-    if (floating > 0)
+    TypeId bitIntType = NO_TYPE;
+    if (_words.bitIntCount > 0)
+    {
+      // `_BitInt(N)` beside `signed` or `unsigned` and no other type word; a signed one holds a sign bit and a bit more.
+      if (floating + _words.voidCount + _words.charCount + _words.shortCount + _words.intCount + _words.longCount + _words.boolCount > 0)
+      {
+        return invalid;
+      }
+      if (!isUnsigned && _words.bitIntWidth < 2)
+      {
+        return Fault(CompileFault::OutOfRange, _words.bitIntPlace);
+      }
+      bitIntType = T().BitIntOf(_words.bitIntWidth, isUnsigned);
+    }
+    else if (floating > 0)
     {
       // `float`, `double` and `long double`, which is double here (Design/Compiler.md, "What C means here").
       const bool isLongDouble = _words.doubleCount > 0 && _words.longCount == 1;
@@ -374,15 +457,28 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
     {
       kind = isUnsigned ? TypeKind::UnsignedInt : TypeKind::Int;
     }
-    _specifiers.type = T().Basic(kind);
+    _specifiers.type = bitIntType != NO_TYPE ? bitIntType : T().Basic(kind);
   }
   else
   {
-    if (_words.sawAuto && _context == SpecifierContext::Declaration)
+    if (_words.sawAuto && _context == SpecifierContext::Declaration && _specifiers.storage != StorageClass::Typedef)
     {
-      return Fault(CompileFault::NotSupportedYet, _words.autoPlace);
+      // `auto` and no type: each declarator's type is inferred from its initializer (C23 6.7.10).
+      _specifiers.infersType = true;
+      _specifiers.autoPlace = _words.autoPlace;
+      return {};
     }
-    return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.place);
+    return Fault(CompileFault::BadDeclarationSpecifiers, _words.sawAuto ? _words.autoPlace : _specifiers.place);
+  }
+  if (_words.sawAuto)
+  {
+    // `auto` beside a type is the storage class, of an object in a block.
+    if (_context != SpecifierContext::Declaration || _specifiers.storage != StorageClass::None)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, _words.autoPlace);
+    }
+    _specifiers.storage = StorageClass::Auto;
+    _specifiers.storagePlace = _words.autoPlace;
   }
   _specifiers.hasType = true;
   if ((_specifiers.qualifiers & QUALIFIER_RESTRICT) != 0 && !T().IsPointer(_specifiers.type))
@@ -718,7 +814,7 @@ Result<void> ParserState::AddBitField(const Specifiers& _specifiers, TypeId _typ
     return Failure(width.error());
   }
   const bool isNegative = T().IsSigned(width->type) && static_cast<std::int64_t>(width->value) < 0;
-  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : 8 * T().SizeOf(_type);
+  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : T().BitWidthOf(_type);
   if (isNegative || width->value > widthMax || (width->value == 0 && !_name.empty()))
   {
     return Fault(CompileFault::BadBitField, width->place);
@@ -786,6 +882,10 @@ Result<void> ParserState::ParseMemberDeclarators(const Specifiers& _specifiers, 
     if (typeInfo.kind == TypeKind::Function)
     {
       return Fault(CompileFault::IncompatibleTypes, declarator->place);
+    }
+    if (T().IsVariablyModified(*type))
+    {
+      return Fault(CompileFault::BadArraySize, declarator->place); // C23 6.7.2.1: a member is never variably modified
     }
     if (typeInfo.kind == TypeKind::Array && typeInfo.count == ARRAY_COUNT_UNKNOWN)
     {
@@ -859,7 +959,8 @@ Result<TypeId> ParserState::ParseEnumSpecifier(Specifiers& _specifiers)
   }
   bool isFixed = false;
   TypeId fixedType = NO_TYPE;
-  if (IsPunct(Punctuator::Colon))
+  // A colon not followed by a type is someone else's: a bit-field's width, or a generic association's (C23 6.7.2.2).
+  if (IsPunct(Punctuator::Colon) && StartsTypeName(1))
   {
     Take();
     const Result<Specifiers> underlying = ParseSpecifiers(SpecifierContext::Member);
@@ -867,7 +968,7 @@ Result<TypeId> ParserState::ParseEnumSpecifier(Specifiers& _specifiers)
     {
       return Failure(underlying.error());
     }
-    if (!T().IsInteger(underlying->type) || T().KindOf(underlying->type) == TypeKind::Enum)
+    if (!T().IsInteger(underlying->type) || T().KindOf(underlying->type) == TypeKind::Enum || T().IsBitInt(underlying->type))
     {
       return Fault(CompileFault::BadDeclarationSpecifiers, underlying->place);
     }
@@ -1262,7 +1363,11 @@ Result<void> ParserState::ParseArraySuffix(DeclaratorOp& _op)
   }
   if (IsPunct(Punctuator::Star) && IsPunct(Punctuator::RightBracket, 1))
   {
-    return FaultHere(CompileFault::NotSupportedYet); // `[*]`
+    // `[*]`: a variable length array whose size is not given, in the declaration of a function that is not its definition.
+    Take();
+    Take();
+    _op.count = ARRAY_COUNT_VARIABLE;
+    return {};
   }
   const Place place = Peek().place;
   const Result<ExprId> raw = ParseConditional();
@@ -1292,7 +1397,14 @@ Result<void> ParserState::ParseArraySuffix(DeclaratorOp& _op)
   case ConstantStatus::DividesByZero:
     return Fault(CompileFault::ConstantDividesByZero, place);
   case ConstantStatus::NotConstant:
-    return Fault(CompileFault::NotSupportedYet, place); // an array whose size is not constant
+    // A variable length array: its count is a value of the running program (ADR-023).
+    _op.count = ARRAY_COUNT_VARIABLE;
+    _op.sizeExpr = *value;
+    if (const Result<Place> close = Expect(Punctuator::RightBracket); !close)
+    {
+      return Failure(close.error());
+    }
+    return {};
   }
   if (count == 0 || (T().IsSigned(type) && static_cast<std::int64_t>(count) < 0))
   {
@@ -1359,6 +1471,9 @@ Result<void> ParserState::ResolveMarkers(DeclaratorOp& _op)
 
 Result<ParameterInfo> ParserState::ParseParameter()
 {
+  const std::size_t pendingBase = m_pendingSizes.size();
+  const bool sawUnsizedBefore = m_sawUnsizedArray;
+  m_sawUnsizedArray = false;
   const Result<Specifiers> specifiers = ParseSpecifiers(SpecifierContext::Parameter);
   if (!specifiers)
   {
@@ -1404,6 +1519,20 @@ Result<ParameterInfo> ParserState::ParseParameter()
   info.type = *type;
   info.attributes = declarator->attributes;
   info.isRegister = specifiers->storage == StorageClass::Register;
+  // The parameter is declared here, so that the size of a later one can name it; the function's definition keeps it.
+  info.decl = NewDecl(DeclKind::Object, declarator->name, *type, declarator->place);
+  D(info.decl).isParameter = true;
+  if (!declarator->name.empty())
+  {
+    if (CurrentScope().names.contains(declarator->name))
+    {
+      return Fault(CompileFault::Redeclared, declarator->place); // two parameters of one name, in a declaration too
+    }
+    CurrentScope().names[declarator->name] = info.decl;
+  }
+  info.sizes = TakeSizes(pendingBase);
+  info.hasUnsizedArray = m_sawUnsizedArray;
+  m_sawUnsizedArray = sawUnsizedBefore;
   return info;
 }
 
@@ -1411,6 +1540,7 @@ Result<void> ParserState::ParseFunctionSuffix(DeclaratorOp& _op)
 {
   _op.place = Take().place; // `(`
   PushScope();
+  ++m_prototypeDepth;
   if (IsPunct(Punctuator::RightParenthesis))
   {
     // `()` is `(void)` in C23.
@@ -1446,12 +1576,14 @@ Result<void> ParserState::ParseFunctionSuffix(DeclaratorOp& _op)
   {
     return Failure(close.error());
   }
+  --m_prototypeDepth;
   PopScope();
   return ResolveMarkers(_op);
 }
 
 Result<TypeId> ParserState::ApplyDeclarator(TypeId _base, const Declarator& _declarator, bool _isParameter)
 {
+  const std::size_t pendingBase = m_pendingSizes.size();
   TypeId type = _base;
   for (std::size_t index = 0; index < _declarator.ops.size(); ++index)
   {
@@ -1487,6 +1619,16 @@ Result<TypeId> ParserState::ApplyDeclarator(TypeId _base, const Declarator& _dec
       {
         return Fault(CompileFault::BadDeclarationSpecifiers, op.place);
       }
+      if (op.count == ARRAY_COUNT_VARIABLE)
+      {
+        const Result<TypeId> variable = MakeVariableArray(type, op);
+        if (!variable)
+        {
+          return variable;
+        }
+        type = *variable;
+        break;
+      }
       if (op.count != ARRAY_COUNT_UNKNOWN)
       {
         const std::uint64_t elementSize = T().SizeOf(type);
@@ -1520,6 +1662,9 @@ Result<TypeId> ParserState::ApplyDeclarator(TypeId _base, const Declarator& _dec
       return Failure(depth.error());
     }
   }
+  // The ops are applied from the type outwards, which reads the declarator from its right: the counts are saved in the order
+  // they are written.
+  std::reverse(m_pendingSizes.begin() + static_cast<std::ptrdiff_t>(pendingBase), m_pendingSizes.end());
   if (_isParameter)
   {
     const Type info = T().Get(type);
@@ -1542,6 +1687,127 @@ Result<TypeId> ParserState::ApplyDeclarator(TypeId _base, const Declarator& _dec
     }
   }
   return type;
+}
+
+Result<TypeId> ParserState::MakeVariableArray(TypeId _element, const DeclaratorOp& _op)
+{
+  if (_op.sizeExpr == NO_NODE)
+  {
+    // `[*]` stands only among the parameters of a function declarator.
+    if (m_prototypeDepth == 0)
+    {
+      return Fault(CompileFault::BadArraySize, _op.place);
+    }
+    m_sawUnsizedArray = true;
+    return T().VariableArrayOf(_element, NO_NODE);
+  }
+  // The count is saved in a hidden local of unsigned long, converted when the declaration or the type name is reached.
+  // A parameter's are the function's own, which its definition lists; at file scope the type is refused where it is used.
+  const TypeId word = T().Basic(TypeKind::UnsignedLong);
+  const DeclId count = NewDecl(DeclKind::Object, std::string_view{}, word, _op.place);
+  const bool isAtFileScope = m_prototypeDepth == 0 && IsFileScope();
+  if (m_prototypeDepth == 0 && !isAtFileScope)
+  {
+    m_program.locals.push_back(count);
+  }
+  if (!isAtFileScope)
+  {
+    Expr object;
+    object.kind = ExprKind::Object;
+    object.type = word;
+    object.isLvalue = true;
+    object.decl = count;
+    object.place = _op.place;
+    const ExprId target = NewExpr(object);
+    Expr assign;
+    assign.kind = ExprKind::Assign;
+    assign.type = word;
+    assign.first = target;
+    assign.second = ConvertTo(_op.sizeExpr, word);
+    assign.place = _op.place;
+    m_pendingSizes.push_back(NewExpr(assign));
+  }
+  return T().VariableArrayOf(_element, count);
+}
+
+std::vector<ExprId> ParserState::TakeSizes(std::size_t _base)
+{
+  std::vector<ExprId> sizes;
+  if (_base < m_pendingSizes.size())
+  {
+    sizes.assign(m_pendingSizes.begin() + static_cast<std::ptrdiff_t>(_base), m_pendingSizes.end());
+    m_pendingSizes.resize(_base);
+  }
+  return sizes;
+}
+
+ExprId ParserState::WithSizes(std::size_t _base, ExprId _expr)
+{
+  // The counts first, in the order the types were read, and then the expression: `(counts..., expr)`.
+  const std::vector<ExprId> sizes = TakeSizes(_base);
+  ExprId result = _expr;
+  for (auto size = sizes.rbegin(); size != sizes.rend(); ++size)
+  {
+    Expr comma;
+    comma.kind = ExprKind::Comma;
+    comma.type = E(result).type;
+    comma.first = *size;
+    comma.second = result;
+    comma.place = E(_expr).place;
+    result = NewExpr(comma);
+  }
+  return result;
+}
+
+void ParserState::ListSizes(std::vector<StmtId>* _statements, const std::vector<ExprId>& _sizes)
+{
+  if (_statements == nullptr)
+  {
+    return;
+  }
+  for (const ExprId size : _sizes)
+  {
+    const StmtId statement = NewStmt(StmtKind::Expression, E(size).place);
+    S(statement).expr = size;
+    _statements->push_back(statement);
+  }
+}
+
+void ParserState::NoteVariablyModified(TypeId _type)
+{
+  if (!IsFileScope() && T().IsVariablyModified(_type))
+  {
+    m_variablyModified.push_back(++m_variablyModifiedCount);
+  }
+}
+
+Result<void> ParserState::CheckVariablyModifiedDeclaration(const Specifiers& _specifiers, TypeId _type, bool _isFunction,
+                                                           const Place& _place) const noexcept
+{
+  // C23 6.7.6.2: only an identifier with no linkage, at block scope, has a variably modified type. No object is a
+  // variable length array: ncc offers the types and not the objects (ADR-023).
+  if (!T().IsVariablyModified(_type))
+  {
+    return {};
+  }
+  const bool isTypedef = _specifiers.storage == StorageClass::Typedef;
+  if (!isTypedef && !_isFunction && T().IsVariableLength(_type))
+  {
+    return Fault(CompileFault::NotSupportedYet, _place);
+  }
+  // A function has linkage, whatever its storage class says.
+  if (IsFileScope() || (!isTypedef && (_isFunction || _specifiers.storage == StorageClass::Extern)))
+  {
+    return Fault(CompileFault::BadArraySize, _place);
+  }
+  return {};
+}
+
+bool ParserState::IsVariablyModifiedJump(const std::vector<std::uint32_t>& _from, const std::vector<std::uint32_t>& _to) const noexcept
+{
+  // Into the scope of an identifier that the jump starts outside of: one of those in scope at the label is not in scope
+  // at the `goto`. Both lists are in the order the identifiers were declared.
+  return !std::ranges::includes(_from, _to);
 }
 
 Result<TypeId> ParserState::ParseTypeName()
@@ -1575,6 +1841,10 @@ Result<TypeId> ParserState::ParseTypeName()
   {
     return type;
   }
+  if (IsFileScope() && m_prototypeDepth == 0 && T().IsVariablyModified(*type))
+  {
+    return Fault(CompileFault::BadArraySize, declarator->place);
+  }
   if (const Result<void> checked = CheckAttributes(specifiers->attributes, AttributePlace::Other); !checked)
   {
     return Failure(checked.error());
@@ -1590,6 +1860,46 @@ Result<TypeId> ParserState::ParseTypeName()
 }
 
 // ---- entities --------------------------------------------------------------------------------------------------------
+
+Result<TypeId> ParserState::ParseTypeof()
+{
+  // `typeof ( expression )` or `typeof ( type-name )`, and `typeof_unqual`, which drops the qualifiers (C23 6.7.2.5). The
+  // expression is not converted to a value and is never evaluated: an array stays an array, and a const object const.
+  const bool isUnqualified = IsWord("typeof_unqual");
+  Take();
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  TypeId type = NO_TYPE;
+  if (StartsTypeName())
+  {
+    const Result<TypeId> named = ParseTypeName();
+    if (!named)
+    {
+      return Failure(named.error());
+    }
+    type = *named;
+  }
+  else
+  {
+    const Result<ExprId> expression = ParseExpression();
+    if (!expression)
+    {
+      return Failure(expression.error());
+    }
+    if (IsBitField(*expression))
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(*expression).place);
+    }
+    type = E(*expression).type;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  return isUnqualified ? T().Unqualified(type) : type;
+}
 
 Result<DeclId> ParserState::DeclareTypedef(const Declarator& _declarator, TypeId _type)
 {
@@ -1921,6 +2231,7 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
   {
     return ParseStaticAssert();
   }
+  const std::size_t pendingBase = m_pendingSizes.size();
   if (IsAttributeStart())
   {
     Result<Attributes> more = ParseAttributeSequence();
@@ -1947,6 +2258,10 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
   Specifiers specifiers = std::move(*parsed);
   MergeAttributes(_leading, std::move(specifiers.attributes));
   specifiers.attributes = std::move(_leading);
+  if (specifiers.infersType)
+  {
+    return ParseInferredDeclaration(specifiers, _statements);
+  }
   if (IsPunct(Punctuator::Semicolon))
   {
     Take();
@@ -1971,7 +2286,12 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
     {
       return Failure(type.error());
     }
+    const std::vector<ExprId> sizes = TakeSizes(pendingBase);
     const bool isFunction = !declarator->ops.empty() && declarator->ops.back().kind == OpKind::Function;
+    if (const Result<void> checked = CheckVariablyModifiedDeclaration(specifiers, *type, isFunction, declarator->place); !checked)
+    {
+      return checked;
+    }
     if (isFirst && isFunction && IsPunct(Punctuator::LeftBrace) && specifiers.storage != StorageClass::Typedef)
     {
       if (!isFileScope)
@@ -2029,6 +2349,7 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
     {
       return Failure(id.error());
     }
+    NoteVariablyModified(*type);
     if (hasInitializer)
     {
       if (const Result<void> initializer = ParseInitializer(*id); !initializer)
@@ -2036,20 +2357,118 @@ Result<void> ParserState::ParseDeclaration(std::vector<StmtId>* _statements, Att
         return initializer;
       }
     }
-    if (_statements != nullptr)
+    ListSizes(_statements, sizes);
+    ListDeclaration(_statements, *id, declarator->place);
+    if (!IsPunct(Punctuator::Comma))
     {
-      const Decl& decl = D(*id);
-      if (decl.kind == DeclKind::Object && !decl.hasStaticStorage && !isFileScope)
-      {
-        const StmtId statement = NewStmt(StmtKind::Declaration, declarator->place);
-        S(statement).decl = *id;
-        _statements->push_back(statement);
-      }
-      else
-      {
-        _statements->push_back(NewStmt(StmtKind::Null, declarator->place));
-      }
+      break;
     }
+    Take();
+  }
+  const Result<Place> semicolon = Expect(Punctuator::Semicolon);
+  if (!semicolon)
+  {
+    return Failure(semicolon.error());
+  }
+  return {};
+}
+
+void ParserState::ListDeclaration(std::vector<StmtId>* _statements, DeclId _decl, const Place& _place)
+{
+  // An automatic object is a statement where it is declared, which sets it up; anything else holds its place.
+  if (_statements == nullptr)
+  {
+    return;
+  }
+  const Decl& decl = D(_decl);
+  if (decl.kind == DeclKind::Object && !decl.hasStaticStorage && !IsFileScope())
+  {
+    const StmtId statement = NewStmt(StmtKind::Declaration, _place);
+    S(statement).decl = _decl;
+    _statements->push_back(statement);
+  }
+  else
+  {
+    _statements->push_back(NewStmt(StmtKind::Null, _place));
+  }
+}
+
+Result<void> ParserState::ParseInferredDeclaration(const Specifiers& _specifiers, std::vector<StmtId>* _statements)
+{
+  // C23 6.7.10: each declarator is a name and nothing more, with an initializer that is one expression, and the name's
+  // type is that expression's after its conversion to a value, without qualifiers. One declaration infers one type.
+  TypeId inferred = NO_TYPE;
+  while (true)
+  {
+    const Result<Declarator> declarator = ParseDeclarator(false);
+    if (!declarator)
+    {
+      return Failure(declarator.error());
+    }
+    if (!declarator->ops.empty() || !declarator->hasName)
+    {
+      return Fault(CompileFault::BadDeclarationSpecifiers, _specifiers.autoPlace);
+    }
+    if (!IsPunct(Punctuator::Equal))
+    {
+      return FaultHere(CompileFault::BadInitializer);
+    }
+    const Place equalsPlace = Take().place;
+    if (IsPunct(Punctuator::LeftBrace))
+    {
+      return FaultHere(CompileFault::BadInitializer);
+    }
+    m_inferredName = declarator->name;
+    const Result<ExprId> raw = ParseAssignment();
+    m_inferredName = {};
+    if (!raw)
+    {
+      return Failure(raw.error());
+    }
+    const Result<ExprId> value = Value(*raw);
+    if (!value)
+    {
+      return Failure(value.error());
+    }
+    TypeId type = T().Unqualified(E(*value).type);
+    if (T().Get(type).kind == TypeKind::Function)
+    {
+      type = T().PointerTo(type);
+    }
+    if (T().KindOf(type) == TypeKind::Void || !T().IsComplete(type))
+    {
+      return Fault(CompileFault::BadInitializer, E(*raw).place);
+    }
+    if (inferred != NO_TYPE && type != inferred)
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(*raw).place);
+    }
+    inferred = type;
+    const TypeId declared = T().Qualified(type, _specifiers.qualifiers);
+    if (const Result<void> checked = CheckVariablyModifiedDeclaration(_specifiers, declared, false, declarator->place); !checked)
+    {
+      return checked;
+    }
+    const bool isAutomatic = !IsFileScope() && _specifiers.storage != StorageClass::Static && _specifiers.storage != StorageClass::Extern;
+    if (const Result<void> aligned = CheckAlignas(_specifiers, declared, isAutomatic); !aligned)
+    {
+      return aligned;
+    }
+    const Result<DeclId> id = DeclareObject(_specifiers, *declarator, declared, true);
+    if (!id)
+    {
+      return Failure(id.error());
+    }
+    if (_specifiers.alignBytes > T().AlignOf(declared))
+    {
+      D(*id).alignBytes = std::max(D(*id).alignBytes, _specifiers.alignBytes);
+    }
+    NoteVariablyModified(declared);
+    if (const Result<void> initializer = ParseInitializer(*id, false, *raw, equalsPlace); !initializer)
+    {
+      return initializer;
+    }
+    ListDeclaration(_statements, *id, declarator->place);
     if (!IsPunct(Punctuator::Comma))
     {
       break;
@@ -2092,13 +2511,16 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
     {
       return Fault(CompileFault::IncompleteType, parameter.place);
     }
+    if (parameter.hasUnsizedArray)
+    {
+      return Fault(CompileFault::BadArraySize, parameter.place); // `[*]` is for a declaration that is not a definition
+    }
   }
   PushScope();
   const std::uint32_t parameterFirst = static_cast<std::uint32_t>(m_program.parameters.size());
   for (const ParameterInfo& parameter : op.parameters)
   {
-    const DeclId parameterId = NewDecl(DeclKind::Object, parameter.name, parameter.type, parameter.place);
-    D(parameterId).isParameter = true;
+    const DeclId parameterId = parameter.decl;
     m_program.parameters.push_back(parameterId);
     if (!parameter.name.empty())
     {
@@ -2114,13 +2536,30 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
     }
   }
   const std::uint32_t localFirst = static_cast<std::uint32_t>(m_program.locals.size());
+  // The counts of the variable length array types among the parameters are saved on entry, in the order of the
+  // parameters: the function's first statements.
+  std::vector<StmtId> entry;
+  for (const ParameterInfo& parameter : op.parameters)
+  {
+    for (const ExprId size : parameter.sizes)
+    {
+      m_program.locals.push_back(E(E(size).first).decl);
+    }
+    ListSizes(&entry, parameter.sizes);
+  }
   m_function = FunctionContext{};
   m_function.isActive = true;
   m_function.returnType = T().Unqualified(returnType);
-  const Result<StmtId> body = ParseCompound(false);
-  if (!body)
+  const Result<StmtId> parsed = ParseCompound(false);
+  if (!parsed)
   {
-    return Failure(body.error());
+    return Failure(parsed.error());
+  }
+  StmtId body = *parsed;
+  if (!entry.empty())
+  {
+    entry.push_back(body);
+    body = SingleStatement(entry, _declarator.place);
   }
   PopScope();
   const Place firstUndefined = [&]()
@@ -2142,7 +2581,7 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
     return Fault(CompileFault::BadJump, firstUndefined);
   }
   Decl& function = D(id);
-  function.body = *body;
+  function.body = body;
   function.parameterFirst = parameterFirst;
   function.parameterCount = static_cast<std::uint32_t>(op.parameters.size());
   function.localFirst = localFirst;

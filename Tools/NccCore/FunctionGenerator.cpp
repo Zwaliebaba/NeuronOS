@@ -53,6 +53,14 @@ struct Home
   std::uint64_t offset = 0;
 };
 
+/// How many bytes an element of a pointer's target is: a constant, or for a variable length array the slot that holds it.
+struct ElementSize
+{
+  std::uint64_t bytes = 0;
+  std::uint16_t slot = 0;
+  bool isVariable = false;
+};
+
 /// An address: what a slot holds, plus a number.
 struct Location
 {
@@ -312,7 +320,8 @@ private:
 
   // ---- Types ----
 
-  /// The type an operation reads a value of: an enum as its underlying type, a pointer as unsigned long.
+  /// The type an operation reads a value of: an enum as its underlying type, a pointer as unsigned long, and a `_BitInt`
+  /// as the integer whose slot it lives in: int or unsigned int up to 32 bits, long long or unsigned long long above.
   TypeKind BasicKind(TypeId _type) const noexcept
   {
     const TypeId type = m_types.Unqualified(_type);
@@ -320,6 +329,10 @@ private:
     {
     case TypeKind::Enum:
       return BasicKind(m_types.EnumOf(type).underlying);
+    case TypeKind::BitInt:
+      return m_types.BitWidthOf(type) <= 32 ? TypeKind::Int : TypeKind::LongLong;
+    case TypeKind::UnsignedBitInt:
+      return m_types.BitWidthOf(type) <= 32 ? TypeKind::UnsignedInt : TypeKind::UnsignedLongLong;
     case TypeKind::Pointer:
     case TypeKind::Nullptr:
     case TypeKind::Function:
@@ -374,9 +387,47 @@ private:
     return BasicKind(_type) == TypeKind::Float;
   }
 
-  std::uint64_t PointeeBytes(TypeId _pointer) const noexcept
+  /// What a pointer moves by for one element. When the target is a variable length array that is worked out here, in a
+  /// slot, from the counts its hidden locals hold (ADR-023).
+  ElementSize PointeeSize(TypeId _pointer) noexcept
   {
-    return m_types.SizeOf(m_types.Get(m_types.Unqualified(_pointer)).target);
+    const TypeId target = m_types.Get(m_types.Unqualified(_pointer)).target;
+    if (!m_types.IsVariableLength(target))
+    {
+      return ElementSize{m_types.SizeOf(target), 0, false};
+    }
+    const std::uint16_t slot = AllocateSlot();
+    VariableBytes(target, slot);
+    return ElementSize{0, slot, true};
+  }
+
+  /// The size in bytes of a type that is, or holds, a variable length array, into `_target`: the product of the counts
+  /// of its arrays and the size of what they hold.
+  void VariableBytes(TypeId _type, std::uint16_t _target) noexcept
+  {
+    const Type type = m_types.Get(m_types.Unqualified(_type));
+    if (type.kind != TypeKind::Array || !m_types.IsVariableLength(_type))
+    {
+      EmitConstant(_target, m_types.SizeOf(_type), true);
+      return;
+    }
+    if (type.count != ARRAY_COUNT_VARIABLE)
+    {
+      EmitConstant(_target, type.count, true);
+    }
+    else
+    {
+      const Home count = type.index == NO_NODE ? Home{Home::Kind::Static, 0, 0} : HomeOf(type.index);
+      if (count.kind != Home::Kind::Slot)
+      {
+        Fault(CompileFault::NotSupportedYet, m_place); // `[*]` names no count, and the count of another is never out of a slot
+        return;
+      }
+      Move(_target, count.slot);
+    }
+    const std::uint16_t element = AllocateSlot();
+    VariableBytes(type.target, element);
+    EmitF(Opcode::Mul64, _target, _target, element);
   }
 
   // ---- Constants and addresses ----
@@ -508,12 +559,64 @@ private:
     EmitF(opcode, _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
   }
 
+  /// Brings the value in `_slot`, if its type is a `_BitInt` narrower than its slot, back to what its width holds: a
+  /// signed one sign-extended from its top bit and an unsigned one with nothing above it, as every value of the type
+  /// lives in a slot (ADR-023). Any other type is left as it is.
+  void NormalizeBits(std::uint16_t _slot, TypeId _type) noexcept
+  {
+    if (!m_types.IsBitInt(_type))
+    {
+      return;
+    }
+    const std::uint32_t width = m_types.BitWidthOf(_type);
+    const bool is64 = width > 32;
+    const std::uint32_t slotBits = is64 ? 64u : 32u;
+    if (width == slotBits)
+    {
+      return;
+    }
+    const bool isSigned = m_types.IsSigned(_type);
+    if (!is64 && (width == 8 || width == 16))
+    {
+      EmitF(isSigned ? (width == 8 ? Opcode::SExt8To32 : Opcode::SExt16To32) : (width == 8 ? Opcode::ZExt8 : Opcode::ZExt16), _slot, _slot,
+            0);
+      return;
+    }
+    const std::uint16_t number = AllocateSlot();
+    if (isSigned)
+    {
+      EmitK(Opcode::Const32, number, slotBits - width);
+      EmitF(is64 ? Opcode::Shl64 : Opcode::Shl32, _slot, _slot, number);
+      EmitF(is64 ? Opcode::ShrS64 : Opcode::ShrS32, _slot, _slot, number);
+      return;
+    }
+    EmitConstant(number, (std::uint64_t{1} << width) - 1, is64);
+    EmitF(is64 ? Opcode::And64 : Opcode::And32, _slot, _slot, number);
+  }
+
   void Load(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
     if (near.bitWidth != 0)
     {
       LoadBits(_slot, near, _type);
+      return;
+    }
+    if (m_types.IsBitInt(_type))
+    {
+      // The bytes it takes, extended as its type says; bytes of memory may hold anything, so a width that is not the
+      // bytes' is then cut to.
+      const bool isSigned = m_types.IsSigned(_type);
+      const std::uint64_t bytes = m_types.SizeOf(_type);
+      const Opcode opcode = bytes == 1   ? (isSigned ? Opcode::Ld8S : Opcode::Ld8U)
+                            : bytes == 2 ? (isSigned ? Opcode::Ld16S : Opcode::Ld16U)
+                            : bytes == 4 ? (isSigned ? Opcode::Ld32S : Opcode::Ld32U)
+                                         : Opcode::Ld64;
+      EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+      if (m_types.BitWidthOf(_type) != 8 * bytes)
+      {
+        NormalizeBits(_slot, _type);
+      }
       return;
     }
     Opcode opcode = Opcode::Ld64;
@@ -569,8 +672,15 @@ private:
 
   // ---- Conversions ----
 
-  /// Converts the value in `_source`, of type `_from`, to `_to`, into `_target` (Design/Compiler.md, "Slots").
+  /// Converts the value in `_source`, of type `_from`, to `_to`, into `_target` (Design/Compiler.md, "Slots"). To a
+  /// `_BitInt` it is converted as the integer of its slot, and then cut to its width.
   void Convert(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
+  {
+    ConvertToSlot(_target, _source, _from, _to);
+    NormalizeBits(_target, _to);
+  }
+
+  void ConvertToSlot(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
   {
     const TypeKind to = BasicKind(_to);
     const auto move = [&]() noexcept
@@ -829,24 +939,32 @@ private:
     EmitF(opcode, _target, left, right);
   }
 
-  /// `_pointer` moved by `_index` elements of `_elementBytes`, into `_target`.
-  void MovePointer(std::uint16_t _target, std::uint16_t _pointer, std::uint16_t _index, std::uint64_t _elementBytes) noexcept
+  /// `_pointer` moved by `_index` elements of `_element`, into `_target`.
+  void MovePointer(std::uint16_t _target, std::uint16_t _pointer, std::uint16_t _index, const ElementSize& _element) noexcept
   {
-    if (_elementBytes == 1)
+    if (_element.isVariable)
+    {
+      const std::uint16_t scaled = AllocateSlot();
+      EmitF(Opcode::Mul64, scaled, _index, _element.slot);
+      EmitF(Opcode::Add64, _target, _pointer, scaled);
+      return;
+    }
+    const std::uint64_t elementBytes = _element.bytes;
+    if (elementBytes == 1)
     {
       EmitF(Opcode::Add64, _target, _pointer, _index);
       return;
     }
     const std::uint16_t scaled = AllocateSlot();
     const std::uint16_t size = AllocateSlot();
-    if (std::has_single_bit(_elementBytes))
+    if (std::has_single_bit(elementBytes))
     {
-      EmitK(Opcode::Const32, size, static_cast<std::uint32_t>(std::countr_zero(_elementBytes)));
+      EmitK(Opcode::Const32, size, static_cast<std::uint32_t>(std::countr_zero(elementBytes)));
       EmitF(Opcode::Shl64, scaled, _index, size);
     }
     else
     {
-      EmitConstant(size, _elementBytes, true);
+      EmitConstant(size, elementBytes, true);
       EmitF(Opcode::Mul64, scaled, _index, size);
     }
     EmitF(Opcode::Add64, _target, _pointer, scaled);
@@ -1115,6 +1233,9 @@ private:
     case ExprKind::VaArg:
       VaArg(_expr, _target, _depth);
       return;
+    case ExprKind::VariableSize:
+      VariableBytes(_expr.operationType, _target);
+      return;
     case ExprKind::ImportHandle:
     {
       const std::string_view name = m_types.RecordOf(m_types.Unqualified(_expr.operationType)).tag;
@@ -1144,6 +1265,7 @@ private:
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
       EmitF(Is64(_expr.type) ? Opcode::Sub64 : Opcode::Sub32, _target, zero, value);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::BitNot:
@@ -1160,6 +1282,7 @@ private:
         EmitK(Opcode::Const32, ones, 0xFFFFFFFFu);
       }
       EmitF(is64 ? Opcode::Xor64 : Opcode::Xor32, _target, value, ones);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::LogicalNot:
@@ -1181,29 +1304,35 @@ private:
       const std::uint16_t left = Operand(_expr.first, _depth);
       const std::uint16_t right = Operand(_expr.second, _depth);
       Arithmetic(_expr.op, _target, left, right, ExprOf(_expr.first).type);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::PointerAdd:
     {
       const std::uint16_t pointer = Operand(_expr.first, _depth);
       const std::uint16_t index = Operand(_expr.second, _depth);
-      MovePointer(_target, pointer, index, PointeeBytes(ExprOf(_expr.first).type));
+      MovePointer(_target, pointer, index, PointeeSize(ExprOf(_expr.first).type));
       return;
     }
     case ExprKind::PointerDifference:
     {
       const std::uint16_t left = Operand(_expr.first, _depth);
       const std::uint16_t right = Operand(_expr.second, _depth);
-      const std::uint64_t elementBytes = PointeeBytes(ExprOf(_expr.first).type);
-      if (elementBytes == 1)
+      const ElementSize element = PointeeSize(ExprOf(_expr.first).type);
+      if (!element.isVariable && element.bytes == 1)
       {
         EmitF(Opcode::Sub64, _target, left, right);
         return;
       }
       const std::uint16_t bytes = AllocateSlot();
-      const std::uint16_t size = AllocateSlot();
       EmitF(Opcode::Sub64, bytes, left, right);
-      EmitConstant(size, elementBytes, true);
+      if (element.isVariable)
+      {
+        EmitF(Opcode::DivS64, _target, bytes, element.slot);
+        return;
+      }
+      const std::uint16_t size = AllocateSlot();
+      EmitConstant(size, element.bytes, true);
       EmitF(Opcode::DivS64, _target, bytes, size);
       return;
     }
@@ -1276,12 +1405,13 @@ private:
         EmitK(Opcode::Const32, zero, 0);
         EmitF(Opcode::Sub64, index, zero, right);
       }
-      MovePointer(work, old, index, PointeeBytes(operationType));
+      MovePointer(work, old, index, PointeeSize(operationType));
     }
     else
     {
       Convert(work, old, type, operationType);
       Arithmetic(_expr.op, work, work, right, operationType);
+      NormalizeBits(work, operationType);
     }
     const std::uint16_t result = slot != NO_SLOT ? static_cast<std::uint16_t>(slot) : AllocateSlot();
     Convert(result, work, operationType, type);
@@ -1321,13 +1451,20 @@ private:
     }
     if (m_types.IsPointer(type))
     {
-      const std::uint64_t elementBytes = PointeeBytes(type);
-      if (elementBytes > 0x7FFFFFFFull)
+      const ElementSize element = PointeeSize(type);
+      if (element.isVariable)
       {
-        Fault(CompileFault::OutOfRange, _expr.place);
+        EmitF(isIncrement ? Opcode::Add64 : Opcode::Sub64, value, value, element.slot);
       }
-      const std::int64_t delta = isIncrement ? static_cast<std::int64_t>(elementBytes) : -static_cast<std::int64_t>(elementBytes);
-      EmitK(Opcode::AddI64, value, static_cast<std::uint32_t>(delta));
+      else
+      {
+        if (element.bytes > 0x7FFFFFFFull)
+        {
+          Fault(CompileFault::OutOfRange, _expr.place);
+        }
+        const std::int64_t delta = isIncrement ? static_cast<std::int64_t>(element.bytes) : -static_cast<std::int64_t>(element.bytes);
+        EmitK(Opcode::AddI64, value, static_cast<std::uint32_t>(delta));
+      }
     }
     else if (BasicKind(type) == TypeKind::Bool)
     {
@@ -1354,7 +1491,11 @@ private:
     else
     {
       EmitK(Is64(type) ? Opcode::AddI64 : Opcode::AddI32, value, isIncrement ? 1u : 0xFFFFFFFFu);
-      if (!Is64(type))
+      if (m_types.IsBitInt(type))
+      {
+        NormalizeBits(value, type);
+      }
+      else if (!Is64(type))
       {
         Convert(value, value, m_types.Basic(TypeKind::Int), type); // a char or a short is narrowed again
       }
@@ -1649,10 +1790,10 @@ private:
       }
       return;
     }
-    if (_name == "sqrt" || _name == "sqrtf")
+    if (_name == "__nc_sqrt" || _name == "__nc_sqrtf")
     {
-      // `fsqrt64` and `fsqrt32`, for a declaration of the type math.h gives each: one argument and a result of the type.
-      const TypeKind kind = _name == "sqrt" ? TypeKind::Double : TypeKind::Float;
+      // `fsqrt64` and `fsqrt32`, for a declaration of the type NcLibc.h gives each: one argument and a result of the type.
+      const TypeKind kind = _name == "__nc_sqrt" ? TypeKind::Double : TypeKind::Float;
       if (_expr.argumentCount != 1 || BasicKind(_expr.type) != kind || BasicKind(ExprOf(argument(0)).type) != kind)
       {
         Fault(CompileFault::BadBuiltIn, _expr.place);

@@ -204,10 +204,12 @@ Result<void> ParserState::EnterNesting(const Place& _place) const noexcept
 void ParserState::PushScope()
 {
   m_scopes.emplace_back();
+  m_scopes.back().variablyModifiedMark = m_variablyModified.size();
 }
 
 void ParserState::PopScope() noexcept
 {
+  m_variablyModified.resize(m_scopes.back().variablyModifiedMark);
   m_scopes.pop_back();
 }
 
@@ -407,7 +409,7 @@ TypeId ParserState::StripQualifiers(TypeId _type)
   const Type type = T().Get(_type);
   if (type.kind == TypeKind::Array)
   {
-    return T().ArrayOf(StripQualifiers(type.target), type.count);
+    return T().ArrayWithElement(_type, StripQualifiers(type.target));
   }
   return type.unqualified;
 }

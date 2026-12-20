@@ -161,6 +161,10 @@ Each phase runs once, over everything, and hands the next a whole result.
   which headers a compile will ask for without preprocessing, and the world is closed and small,
   so it does not try.
 - **A file is UTF-8.** Any other byte sequence is an error at the byte where it stands.
+- **A resource is bytes for `#embed` and nothing else** *(owner)*. The front adds every file under
+  each `--embed-dir`, as gcc and clang spell it, as a resource: its bytes are never read as text,
+  and `#include` never finds it. `#embed` looks beside the file that has it when the name is in
+  quotes, and then in the embed directories ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
 
 ### The preprocessor
 
@@ -428,9 +432,10 @@ what the compiler makes of it.
   the order their interfaces are first declared in the files as given. The source asks for it
   through one marker of the NeuronCore header, drafted here as `NC_IMPORT(Type)`, which the
   compiler replaces with that number.
-- **A call that can never be in order is reported, later.** Components.md has the compiler check
-  what it can see of a protocol. That is a help and not the enforcement, and it waits for a
-  later stage.
+- **A call that can never be in order is an error.** Components.md has the compiler check what it
+  can see of a protocol. Stage 3c follows the handle of each import through one function, from
+  any state its protocol can reach, and refuses a call no state it can be in allows. That is a
+  help and not the enforcement ([ADR-026](ADR/ADR-026-stage-3c-protocol-check.md)).
 
 ```c
 static const uint8_t TEXT[] = "hello\n";
@@ -464,6 +469,7 @@ NcResult result = NcConsoleWrite(NC_IMPORT(NcConsole), NcConsoleStreamOutput, TE
 | `char` | Signed, 8 bits |
 | `long double` | `double` |
 | `wchar_t`, `char32_t`; `char16_t` | 32 bits; 16 bits |
+| `_BitInt(N)` | At most 64 bits wide. It takes 1, 2, 4 or 8 bytes, the fewest that hold N bits, aligned to its size ([ADR-023](ADR/ADR-023-stage-3a-language.md)) |
 | Shifting a negative number right | Copies the sign bit |
 | Converting to a narrower signed type | Keeps the low bits |
 | An enum that does not state its type | `int`, or the first of `unsigned`, `long`, `unsigned long` that holds its values |
@@ -481,7 +487,7 @@ Each construct becomes its instruction, and gets whatever that instruction does.
 | In C | What happens |
 |---|---|
 | Signed overflow | Wraps |
-| A shift by the width or more, or by a negative count | The count is taken modulo the width |
+| A shift by the width or more, or by a negative count | The count is taken modulo the width, which for a `_BitInt` is its slot's |
 | Division by zero | Fault 3 |
 | The most negative number divided by −1 | Wraps |
 | A null pointer, followed | Fault 1 |
@@ -525,7 +531,7 @@ This is the draft for that ADR.
   | The library's | Becomes |
   |---|---|
   | `memcpy`, `memmove`; `memset`; `memcmp` | `copy`; `fill`; `compare` |
-  | `sqrt`, `sqrtf` | `fsqrt64`, `fsqrt32` |
+  | `__nc_sqrt`, `__nc_sqrtf` (`sqrt` and `sqrtf` are ordinary functions that set `errno` and then use them) | `fsqrt64`, `fsqrt32` |
   | The bit counts of `<stdbit.h>` | `clz`, `ctz`, `popcnt` |
   | The upper half of a product | `mulhs64`, `mulhu64` |
   | The last step of `exit`; `abort` | `end`; `stop` |
@@ -576,6 +582,22 @@ stage. A later stage adds language and adds no phase.
   round once, from the exact binary or decimal value, on big integers, so the digits are the ones glibc prints.
   `<math.h>` has the routines whose result is exact, and no routine sets `errno`, which the library does not have yet
   ([ADR-021](ADR/ADR-021-stage-2b-library.md)).
+- **Stage 3 is split into the language, the library and the protocol** *(owner)*: 3a, 3b and 3c, one pull request for
+  each piece. Stage 3a infers no more than C23 does: `typeof` keeps an operand's qualifiers, `auto` infers one type
+  for a whole declaration, and `_Generic` drops the controlling expression's qualifiers. A character must be one code
+  unit of its encoding, two different prefixes do not join, and `#embed` reads only what the front put in the set.
+  A `_BitInt` is at most 64 bits wide, lives in one slot cut to its width, and never crosses an interface. A pointer
+  to an array whose size is not constant is offered, and the array as an object is not
+  ([ADR-023](ADR/ADR-023-stage-3a-language.md)).
+- **Stage 3b's library keeps to C, and to glibc where C leaves a choice** *(owner)*: `errno`, with glibc's numbers;
+  `<stdckdint.h>` and `<stdbit.h>` written in C over `_Generic`; one locale, whose multibyte encoding is UTF-8; and the
+  string and conversion basics of `<wchar.h>`. Its `float` mathematics rounds correctly, its `double` mathematics is
+  within one unit in the last place, and MPFR is the oracle for both
+  ([ADR-024](ADR/ADR-024-stage-3b-library.md)).
+- **Stage 3c checks a call against its protocol within one function** *(owner)*: only the handles of
+  imports are followed, a function is entered with them in any state they can reach, and a call
+  that no state it can be in allows is an error. Nothing is reported that the runtime could allow
+  ([ADR-026](ADR/ADR-026-stage-3c-protocol-check.md)).
 - **Not offered, and said so with the standard's own macros:** arrays whose size is not constant,
   as objects (`__STDC_NO_VLA__`); atomics; threads; complex numbers. C23 lets an implementation
   leave each out. `setjmp` is already decided ([Components.md](Components.md#the-compiler)), and
@@ -639,8 +661,8 @@ The owner confirmed each proposal below on 2026-12-19, with what was chosen whil
 3. **Where a build states the memory, the stack, the frame slots and the call area.** Proposed:
    as options to the core, which the front takes from its command line. Then a component's hash
    depends on the command line as well as on the sources. Stating them in the source would
-   avoid that. This belongs with how an app's build is attached to the solution, which
-   AGENTS.md §3 leaves to an ADR.
+   avoid that. An app's project passes them, once ncc's front takes them
+   ([ADR-027](ADR/ADR-027-building-an-app.md)).
 4. **P-code's arithmetic in one place.** It is in `Runtime/Arithmetic.h`, which the compiler may
    not include. Proposed: the compiler works out as little as C requires and a test holds the two
    together. Moving that header into `PCode` would give one definition and no test to keep.
@@ -666,8 +688,6 @@ Decided later. Not to be read as decided by omission.
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
 - **How an app asks for a retry**, and everything else a splittable link needs from C.
-- **How the solution builds an app** (AGENTS.md §3). Where the headers for apps and the library's
-  sources live is `Apps/` ([ADR-012](ADR/ADR-012-ncc-stage-one.md)).
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.

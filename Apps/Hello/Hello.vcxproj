@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- An app: C that ncc compiles into a component, and that MSVC never compiles (ADR-027). It is x64 only, because the
+       solution's ncc for ARM64 can't run on the machine that builds, and a component is the same bytes either way. -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{1868F668-FDCA-4132-81FA-54C03842B3E8}</ProjectGuid>
+    <RootNamespace>Hello</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Hello.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Tools\Ncc\Ncc.vcxproj">
+      <Project>{D467066E-C001-41B5-A5F0-AF89AD6DBD03}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The component: the app's .c files, then the library's, compiled by the ncc this build made (ADR-027). Each file is
+       named from the repository's root with '/', as the tests name it, so the bytes don't depend on the checkout. -->
+  <Target Name="NccInputs">
+    <ItemGroup>
+      <NccSource Include="@(None)" Condition="'%(Extension)' == '.c'" />
+      <NccLibrary Include="$(SolutionDir)Apps\Libc\*.c" />
+      <NccHeader Include="$(SolutionDir)Apps\**\*.h" />
+    </ItemGroup>
+  </Target>
+  <Target Name="NccComponent" AfterTargets="Build" DependsOnTargets="ResolveProjectReferences;NccInputs"
+          Inputs="@(NccSource);@(NccLibrary);@(NccHeader);$(OutDir)Ncc.exe" Outputs="$(OutDir)$(ProjectName).component">
+    <Exec WorkingDirectory="$(SolutionDir)"
+          Command="&quot;$(OutDir)Ncc.exe&quot; &quot;$(OutDir)$(ProjectName).component&quot; @(NccSource->'Apps/$(ProjectName)/%(Filename)%(Extension)', ' ') @(NccLibrary->'Apps/Libc/%(Filename)%(Extension)', ' ') -I Apps/Libc -I Apps" />
+    <ItemGroup>
+      <FileWrites Include="$(OutDir)$(ProjectName).component" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -82,7 +82,8 @@ bool Agree(const TypeTable& _types, TypeId _left, TypeId _right, bool _shallow, 
   case TypeKind::Pointer:
     return Agree(_types, left.target, right.target, true, _depth + 1);
   case TypeKind::Array:
-    return (left.count == right.count || left.count == ARRAY_COUNT_UNKNOWN || right.count == ARRAY_COUNT_UNKNOWN) &&
+    return (left.count == right.count || left.count == ARRAY_COUNT_UNKNOWN || right.count == ARRAY_COUNT_UNKNOWN ||
+            left.count == ARRAY_COUNT_VARIABLE || right.count == ARRAY_COUNT_VARIABLE) &&
            Agree(_types, left.target, right.target, _shallow, _depth + 1);
   case TypeKind::Function:
   {
@@ -130,6 +131,9 @@ bool Agree(const TypeTable& _types, TypeId _left, TypeId _right, bool _shallow, 
     }
     return true;
   }
+  case TypeKind::BitInt:
+  case TypeKind::UnsignedBitInt:
+    return left.count == right.count;
   default:
     return true; // the same kind of basic type
   }
@@ -758,6 +762,7 @@ private:
     {
       if (m_reachedStrings[index] && !tooLarge())
       {
+        address = RoundUp(address, m_types.AlignOf(m_program.strings[index].type)); // a wide one's units are aligned
         m_layout.stringAddresses[index] = address;
         address += m_program.strings[index].bytes.size();
       }
@@ -938,6 +943,10 @@ private:
         return pointer ? Fail(CompileFault::NotConstant, expression.place) : pointer;
       }
       const TypeId pointerType = m_types.Unqualified(m_program.expressions[expression.first].type);
+      if (m_types.IsVariableLength(m_types.Get(pointerType).target))
+      {
+        return Fail(CompileFault::NotConstant, expression.place); // its element's size is the program's to work out
+      }
       return *pointer + (index * m_types.SizeOf(m_types.Get(pointerType).target));
     }
     default:

@@ -33,6 +33,10 @@ inline constexpr TypeId NO_TYPE = 0xFFFFFFFFu;
 /// An array whose number of elements is not given: `int values[]`, before an initializer gives it.
 inline constexpr std::uint64_t ARRAY_COUNT_UNKNOWN = 0xFFFFFFFFFFFFFFFFull;
 
+/// An array whose number of elements is a value of the running program, not a constant: a variable length array type
+/// (C23 6.7.6.2). Its `index` names the hidden local that holds the count, or is NO_NODE for the `[*]` of a prototype.
+inline constexpr std::uint64_t ARRAY_COUNT_VARIABLE = 0xFFFFFFFFFFFFFFFEull;
+
 /// The qualifiers, as bits.
 inline constexpr std::uint8_t QUALIFIER_CONST = 1;
 inline constexpr std::uint8_t QUALIFIER_VOLATILE = 2;
@@ -62,8 +66,13 @@ enum class TypeKind : std::uint8_t
   Array,
   Function,
   Struct,
-  Union
+  Union,
+  BitInt,        // `_BitInt(N)`: signed, with N in `Type::count`
+  UnsignedBitInt // `unsigned _BitInt(N)`
 };
+
+/// The widest `_BitInt` ncc takes, and what `BITINT_MAXWIDTH` says (C23 5.2.5.3.2): one 64-bit slot.
+inline constexpr std::uint32_t BITINT_WIDTH_MAX = 64;
 
 struct Type
 {
@@ -71,8 +80,9 @@ struct Type
   std::uint8_t qualifiers = 0;
   TypeId unqualified = NO_TYPE; // the same type without its qualifiers; itself when it has none
   TypeId target = NO_TYPE;      // Pointer: what it points to. Array: its element. Function: what it returns
-  std::uint64_t count = 0;      // Array: how many elements, or ARRAY_COUNT_UNKNOWN
-  std::uint32_t index = 0;      // Struct and Union: the record's index. Enum: the enum's index. Function: the signature's
+  std::uint64_t count = 0;      // Array: how many elements, or ARRAY_COUNT_UNKNOWN. BitInt: its width in bits
+  std::uint32_t index = 0;      // Struct and Union: the record's index. Enum: the enum's index. Function: the signature's.
+                                // Array of count ARRAY_COUNT_VARIABLE: the hidden local that holds its count, or NO_NODE
 };
 
 /// A member of a struct or a union.
@@ -145,6 +155,13 @@ public:
   [[nodiscard]] TypeId Qualified(TypeId _type, std::uint8_t _qualifiers) noexcept; // adds to what it has
   [[nodiscard]] TypeId PointerTo(TypeId _target) noexcept;
   [[nodiscard]] TypeId ArrayOf(TypeId _element, std::uint64_t _count) noexcept;
+  /// A variable length array type, new each time: two `int[n]` written at different places may have different counts,
+  /// so no two are one type. `_countDecl` is the hidden local that holds the count, or NO_NODE for `[*]`.
+  [[nodiscard]] TypeId VariableArrayOf(TypeId _element, std::uint32_t _countDecl) noexcept;
+  /// The array type `_array` with `_element` in place of its element, of the same count (or the same hidden count).
+  [[nodiscard]] TypeId ArrayWithElement(TypeId _array, TypeId _element) noexcept;
+  /// `_BitInt(_width)` or `unsigned _BitInt(_width)`, for a width from 1 to BITINT_WIDTH_MAX that the caller has checked.
+  [[nodiscard]] TypeId BitIntOf(std::uint32_t _width, bool _isUnsigned) noexcept;
   [[nodiscard]] TypeId FunctionOf(TypeId _returns, std::vector<TypeId> _parameters, bool _isVariadic) noexcept;
 
   /// A new struct or union, incomplete until it is completed, and a new enum.
@@ -167,11 +184,22 @@ public:
   [[nodiscard]] TypeKind KindOf(TypeId _type) const noexcept;
   [[nodiscard]] bool IsComplete(TypeId _type) const noexcept;
 
-  /// The size and alignment of a complete object type. An enum has its underlying type's. 0 for what has none.
+  /// Whether a type is a variable length array type, or an array of one (C23 6.7.6.2): its size is a value of the running
+  /// program, which SizeOf does not give (it returns 0). And whether it is variably modified: that, or a pointer to,
+  /// an array of, or a function returning one.
+  [[nodiscard]] bool IsVariableLength(TypeId _type) const noexcept;
+  [[nodiscard]] bool IsVariablyModified(TypeId _type) const noexcept;
+
+  /// The size and alignment of a complete object type. An enum has its underlying type's. 0 for what has none, and for
+  /// a variable length array type, whose size the generator works out as the program runs.
   [[nodiscard]] std::uint64_t SizeOf(TypeId _type) const noexcept;
   [[nodiscard]] std::uint32_t AlignOf(TypeId _type) const noexcept;
 
-  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums
+  /// The bits a value of an integer type has: a `_BitInt`'s width, and eight for each byte of any other.
+  [[nodiscard]] std::uint32_t BitWidthOf(TypeId _type) const noexcept;
+  [[nodiscard]] bool IsBitInt(TypeId _type) const noexcept; // `_BitInt(N)` or `unsigned _BitInt(N)`
+
+  [[nodiscard]] bool IsInteger(TypeId _type) const noexcept;  // bool, the char types, the integers, enums, `_BitInt`s
   [[nodiscard]] bool IsSigned(TypeId _type) const noexcept;   // an integer type that is signed; an enum by its underlying
   [[nodiscard]] bool IsFloating(TypeId _type) const noexcept; // float, double, long double
   [[nodiscard]] bool IsArithmetic(TypeId _type) const noexcept;

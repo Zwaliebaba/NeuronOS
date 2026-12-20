@@ -4,6 +4,7 @@
 typedef unsigned long size_t;
 typedef long ptrdiff_t;
 typedef long max_align_t;
+typedef int wchar_t; // UTF-32, as clang has it on x86-64 Linux
 
 #define NULL ((void*)0)
 

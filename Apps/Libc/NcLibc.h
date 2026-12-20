@@ -26,6 +26,24 @@ NC_BUILTIN [[noreturn]] void __nc_stop(int _code);
 NC_BUILTIN void* __nc_heap_begin(void);
 NC_BUILTIN void* __nc_heap_end(void);
 
+// The square root as the instruction, correctly rounded, which cannot set errno. `sqrt` and `sqrtf` of math.h put the
+// domain error in front of it, and a routine of the library that cannot pass a negative number calls it directly. A
+// compiler other than ncc (Build/CheckMath.py builds the library with clang) has a definition of its own.
+#ifdef __NCC__
+NC_BUILTIN double __nc_sqrt(double _value);
+NC_BUILTIN float __nc_sqrtf(float _value);
+#else
+static inline double __nc_sqrt(double _value)
+{
+  return __builtin_elementwise_sqrt(_value);
+}
+
+static inline float __nc_sqrtf(float _value)
+{
+  return __builtin_elementwise_sqrt(_value);
+}
+#endif
+
 /// The most significant digits a value of Decimal.c's can hold, and the most it is ever given to convert. The exact decimal
 /// expansion of a double has at most 767 significant digits (the smallest subnormal, 2^-1074, has 751, and the longest
 /// is 767), and the midpoint between two neighboring doubles at most 768. 800 holds either, and leaves room beyond the
@@ -62,3 +80,12 @@ float NcLibcDecimalToFloat(const char* _digits, int _count, int _exponent, bool 
 /// a little more than that: it has bits below the mantissa's least one. `_mantissa` need not be normalized.
 double NcLibcBinaryToDouble(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative);
 float NcLibcBinaryToFloat(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative);
+
+/// Each of the four above, and `*_isOutOfRange` says whether the number was out of the format's range as strtod sets ERANGE
+/// for it, which is glibc's rule: the result is infinity though the number was finite; or it is zero or a subnormal number
+/// and not the value itself; or it is the least normal number from a value that was below it when rounded to the format's
+/// full precision with no least exponent.
+double NcLibcDecimalToDoubleWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange);
+float NcLibcDecimalToFloatWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange);
+double NcLibcBinaryToDoubleWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange);
+float NcLibcBinaryToFloatWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange);

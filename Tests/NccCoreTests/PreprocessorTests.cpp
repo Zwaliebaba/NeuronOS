@@ -47,11 +47,20 @@ public:
   {
     m_names.emplace_back(_name);
     m_texts.emplace_back(_text);
+    m_isResource.push_back(false);
     return *this;
   }
 
-  [[nodiscard]] std::expected<TokenList, CompileError> Preprocess(std::string_view _main,
-                                                                  std::vector<std::string_view> _directories = {}) const
+  /// A file that is bytes for an `#embed`, and nothing an `#include` finds.
+  SourceSet& AddResource(std::string_view _name, std::string_view _bytes)
+  {
+    Add(_name, _bytes);
+    m_isResource.back() = true;
+    return *this;
+  }
+
+  [[nodiscard]] std::expected<TokenList, CompileError> Preprocess(std::string_view _main, std::vector<std::string_view> _directories = {},
+                                                                  std::vector<std::string_view> _embedDirectories = {}) const
   {
     std::vector<SourceFile> files;
     std::uint32_t mainIndex = NccCore::NO_FILE;
@@ -61,13 +70,14 @@ public:
       file.name = m_names[i];
       file.bytes = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(m_texts[i].data()), m_texts[i].size());
       file.isCompiled = m_names[i] == _main;
+      file.isResource = m_isResource[i];
       files.push_back(file);
       if (m_names[i] == _main)
       {
         mainIndex = static_cast<std::uint32_t>(i);
       }
     }
-    return NccCore::Preprocess(files, mainIndex, _directories);
+    return NccCore::Preprocess(files, mainIndex, _directories, _embedDirectories);
   }
 
   [[nodiscard]] std::uint32_t IndexOf(std::string_view _name) const
@@ -85,6 +95,7 @@ public:
 private:
   std::deque<std::string> m_names;
   std::deque<std::string> m_texts;
+  std::vector<bool> m_isResource;
 };
 
 /// A token list that keeps the files it was made from, since the texts of its tokens point into them.
@@ -190,9 +201,10 @@ Listing Listed(std::string_view _text)
   return std::move(*result);
 }
 
-std::string PpSet(const SourceSet& _set, std::string_view _main, std::vector<std::string_view> _directories = {})
+std::string PpSet(const SourceSet& _set, std::string_view _main, std::vector<std::string_view> _directories = {},
+                  std::vector<std::string_view> _embedDirectories = {})
 {
-  const auto result = _set.Preprocess(_main, std::move(_directories));
+  const auto result = _set.Preprocess(_main, std::move(_directories), std::move(_embedDirectories));
   if (!result.has_value())
   {
     return "!" + Describe(result.error());
@@ -200,14 +212,45 @@ std::string PpSet(const SourceSet& _set, std::string_view _main, std::vector<std
   return Spell(*result);
 }
 
-CompileError FaultOfSet(const SourceSet& _set, std::string_view _main, std::vector<std::string_view> _directories = {})
+CompileError FaultOfSet(const SourceSet& _set, std::string_view _main, std::vector<std::string_view> _directories = {},
+                        std::vector<std::string_view> _embedDirectories = {})
 {
-  const auto result = _set.Preprocess(_main, std::move(_directories));
+  const auto result = _set.Preprocess(_main, std::move(_directories), std::move(_embedDirectories));
   if (result.has_value())
   {
     Assert::Fail(Wide("this must fault, and gave: " + Spell(*result)).c_str());
   }
   return result.error();
+}
+
+/// What `_text` preprocesses to when `data` is the bytes 1, 2, 3, `empty` has none and `text` is the bytes of "hi", all
+/// resources, with the top of the set an embed directory.
+std::string PpEmbed(std::string_view _text)
+{
+  SourceSet set;
+  set.Add("main.c", _text)
+    .AddResource("data", std::string_view("\x01\x02\x03", 3))
+    .AddResource("empty", std::string_view())
+    .AddResource("text", "hi")
+    .AddResource("dir/inner.bin", std::string_view("\xFF\x00\x80", 3));
+  return PpSet(set, "main.c", {}, {""});
+}
+
+void ExpectSetFault(const SourceSet& _set, std::string_view _main, CompileFault _fault, std::vector<std::string_view> _directories = {},
+                    std::vector<std::string_view> _embedDirectories = {})
+{
+  const CompileError error = FaultOfSet(_set, _main, std::move(_directories), std::move(_embedDirectories));
+  Assert::AreEqual(static_cast<std::uint32_t>(_fault), static_cast<std::uint32_t>(error.fault), Wide(Describe(error)).c_str());
+}
+
+void ExpectEmbedFault(std::string_view _text, CompileFault _fault)
+{
+  SourceSet set;
+  set.Add("main.c", _text).AddResource("data", std::string_view("\x01\x02\x03", 3)).AddResource("empty", std::string_view());
+  const CompileError error = FaultOfSet(set, "main.c", {}, {""});
+  Assert::AreEqual(static_cast<std::uint32_t>(_fault), static_cast<std::uint32_t>(error.fault),
+                   Wide(Describe(error) + " for: " + std::string(_text)).c_str());
+  Assert::AreEqual(std::uint32_t{1}, error.place.line, Wide(_text).c_str());
 }
 
 /// A condition's answer: `yes` when the group after the `#if` is taken.
@@ -774,11 +817,279 @@ public:
     Assert::AreEqual(std::string("2147483647"), Pp("#line 2147483647\n__LINE__"));
   }
 
-  TEST_METHOD(EmbedIsNotBuiltYet)
+  // ---- Embed --------------------------------------------------------------------------------------------------------
+
+  TEST_METHOD(AnEmbedIsTheBytesOfTheResourceAsNumbers)
   {
-    ExpectFault("#embed \"data.bin\"", CompileFault::NotSupportedYet, 1, 2);
-    ExpectFault("#if __has_embed(\"data.bin\")\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    Assert::AreEqual(std::string("a"), Pp("#if 0\n#embed \"x\"\n#endif\na"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#embed \"data\""));
+    Assert::AreEqual(std::string("{ 1 , 2 , 3 }"), PpEmbed("{\n#embed \"data\"\n}"));
+    Assert::AreEqual(std::string("104 , 105"), PpEmbed("#embed \"text\""));
+    Assert::AreEqual(std::string("255 , 0 , 128"), PpEmbed("#embed \"dir/inner.bin\""));
+    Assert::AreEqual(std::string("a"), PpEmbed("#embed \"empty\"\na"));
+    Assert::AreEqual(std::string("1 , 2 , 3 1 , 2 , 3"), PpEmbed("#embed <data>\n#embed \"data\""));
+  }
+
+  TEST_METHOD(AnEmbedsTokensAreNumbersAndCommasAtTheDirectivesPlace)
+  {
+    SourceSet set;
+    set.Add("main.c", "\n  #  embed \"data\"").AddResource("data", std::string_view("\x07\x80", 2));
+    const auto result = set.Preprocess("main.c", {}, {""});
+    Assert::IsTrue(result.has_value());
+    Assert::AreEqual(std::size_t{4}, result->tokens.size());
+    Assert::IsTrue(result->tokens[0].kind == TokenKind::Number && result->tokens[0].text == "7");
+    Assert::IsTrue(result->tokens[1].kind == TokenKind::Punctuator && result->tokens[1].punctuator == Punctuator::Comma);
+    Assert::IsTrue(result->tokens[2].kind == TokenKind::Number && result->tokens[2].text == "128");
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+      Assert::AreEqual(std::uint32_t{2}, result->tokens[i].place.line);
+      Assert::AreEqual(std::uint32_t{6}, result->tokens[i].place.column);
+    }
+  }
+
+  TEST_METHOD(AnEmbedLimitCapsTheBytes)
+  {
+    Assert::AreEqual(std::string("1 , 2"), PpEmbed("#embed \"data\" limit(2)"));
+    Assert::AreEqual(std::string("1 , 2"), PpEmbed("#embed \"data\" __limit__(1 + 1)"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#embed \"data\" limit(100)"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#embed \"data\" limit(0xFFFFFFFFFFFFFFFFu)"));
+    Assert::AreEqual(std::string("x"), PpEmbed("#embed \"data\" limit(0)\nx"));
+    Assert::AreEqual(std::string("1"), PpEmbed("#define N 1\n#embed \"data\" limit(N)"));
+    Assert::AreEqual(std::string("1 , 2"), PpEmbed("#define N 2\n#embed \"data\" limit(defined(N) + defined N)"));
+  }
+
+  TEST_METHOD(AnEmbedLimitMustBeAConstantExpressionThatIsNotBelowZero)
+  {
+    ExpectEmbedFault("#embed \"data\" limit(-1)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit()", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit(x y)", CompileFault::BadCondition);
+    ExpectEmbedFault("#embed \"data\" limit(1/0)", CompileFault::ConditionDividesByZero);
+    Assert::AreEqual(std::string("1"), PpEmbed("#embed \"data\" limit(-1 + 2)"));
+  }
+
+  TEST_METHOD(AnEmbedPrefixAndSuffixComeOnlyWithBytes)
+  {
+    Assert::AreEqual(std::string("{ 1 , 2 , 3 }"), PpEmbed("#embed \"data\" prefix({) suffix(})"));
+    Assert::AreEqual(std::string("{ 1 } ;"), PpEmbed("#embed \"data\" limit(1) suffix(}) prefix({)\n;"));
+    Assert::AreEqual(std::string("( ) 1"), PpEmbed("#embed \"data\" limit(1) prefix(())"));
+    Assert::AreEqual(std::string("a"), PpEmbed("#embed \"empty\" prefix(p) suffix(s)\na"));
+    Assert::AreEqual(std::string("a"), PpEmbed("#embed \"data\" limit(0) prefix(p) suffix(s)\na"));
+    Assert::AreEqual(std::string("p ( q ) 1 s"), PpEmbed("#embed \"data\" limit(1) prefix(p(q)) __suffix__(s)"));
+  }
+
+  TEST_METHOD(AnEmbedIfEmptyComesOnlyWithoutBytes)
+  {
+    Assert::AreEqual(std::string("0"), PpEmbed("#embed \"empty\" if_empty(0)"));
+    Assert::AreEqual(std::string("0"), PpEmbed("#embed \"data\" limit(0) __if_empty__(0)"));
+    Assert::AreEqual(std::string("0 1"), PpEmbed("#embed \"data\" limit(0) if_empty(0) suffix(s)\n1"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#embed \"data\" if_empty(0)"));
+    Assert::AreEqual(std::string("a"), PpEmbed("#embed \"empty\" if_empty()\na"));
+  }
+
+  TEST_METHOD(AnEmbedsPrefixSuffixAndIfEmptyAreExpandedWhereTheyLand)
+  {
+    Assert::AreEqual(std::string("7 1 , 2 , 3 9"), PpEmbed("#define P 7\n#define S 9\n#embed \"data\" prefix(P) suffix(S)"));
+    Assert::AreEqual(std::string("5"), PpEmbed("#define E 5\n#embed \"empty\" if_empty(E)"));
+  }
+
+  TEST_METHOD(AnEmbedMayNameItsResourceByAMacro)
+  {
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#define R \"data\"\n#embed R"));
+    Assert::AreEqual(std::string("1 , 2"), PpEmbed("#define R \"data\"\n#embed R limit(2)"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#define D data\n#define H < D >\n#embed H"));
+    Assert::AreEqual(std::string("1 , 2 , 3"), PpEmbed("#define R <data>\n#embed R"));
+  }
+
+  TEST_METHOD(AnEmbedParameterGivenTwiceIsAFault)
+  {
+    ExpectEmbedFault("#embed \"data\" limit(1) limit(2)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit(1) __limit__(2)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" prefix(a) prefix(b)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" suffix(a) __suffix__(b)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" if_empty(a) if_empty(b)", CompileFault::BadDirective);
+  }
+
+  TEST_METHOD(AnEmbedParameterThatIsNotStandardIsAFault)
+  {
+    ExpectEmbedFault("#embed \"data\" other(1)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" clang::offset(1)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit(1) vendor::thing", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" __other__", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" 3", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit(1),", CompileFault::BadDirective);
+  }
+
+  TEST_METHOD(AnEmbedWithParenthesesThatDoNotBalanceIsAFault)
+  {
+    ExpectEmbedFault("#embed \"data\" prefix((", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" prefix((a)", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" limit(1", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" suffix(a) )", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data\" prefix", CompileFault::BadDirective);
+  }
+
+  TEST_METHOD(AnEmbedThatIsNotWrittenAsADirectiveIsAFault)
+  {
+    ExpectEmbedFault("#embed", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed 3", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed data", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed <data", CompileFault::BadDirective);
+    ExpectEmbedFault("#embed \"data", CompileFault::UnterminatedString);
+    ExpectEmbedFault("#embed L\"data\"", CompileFault::BadDirective);
+    SourceSet unclosed;
+    unclosed.Add("main.c", "#define H <data\n#embed H").AddResource("data", "x");
+    ExpectSetFault(unclosed, "main.c", CompileFault::BadDirective, {}, {""});
+  }
+
+  TEST_METHOD(AnEmbedOfWhatIsNotThereIsAFaultAtTheDirective)
+  {
+    ExpectEmbedFault("#embed \"nothing\"", CompileFault::IncludeNotFound);
+    ExpectEmbedFault("#embed <nothing>", CompileFault::IncludeNotFound);
+    ExpectEmbedFault("#embed \"/data\"", CompileFault::IncludeNotFound);
+    ExpectEmbedFault("#embed \"../data\"", CompileFault::IncludeNotFound);
+    ExpectEmbedFault("#embed \"\"", CompileFault::IncludeNotFound);
+  }
+
+  TEST_METHOD(AnEmbedInAGroupThatIsSkippedIsNotRead)
+  {
+    Assert::AreEqual(std::string("a"), PpEmbed("#if 0\n#embed \"nothing\" garbage(\n#endif\na"));
+  }
+
+  TEST_METHOD(AnEmbedLooksWhereTheQuotedFormAndTheAngleFormSay)
+  {
+    SourceSet set;
+    set.Add("src/main.c", "#embed \"one\"\n#embed \"two\"\n#embed <three>\n#embed \"three\"")
+      .AddResource("src/one", "a")
+      .AddResource("res/one", "b")
+      .AddResource("res/two", "c")
+      .AddResource("one", "d")
+      .AddResource("three", "e")
+      .AddResource("res/three", "f");
+    Assert::AreEqual(std::string("97 99 102 102"), PpSet(set, "src/main.c", {}, {"res"}));
+    Assert::AreEqual(std::string("97 99 102 102"), PpSet(set, "src/main.c", {"res"}, {"res"}));
+    Assert::AreEqual(std::string("97 99 101 101"), PpSet(set, "src/main.c", {}, {"", "res"}));
+    SourceSet angled;
+    angled.Add("main.c", "#embed <x>").AddResource("x", "q");
+    ExpectSetFault(angled, "main.c", CompileFault::IncludeNotFound);
+    ExpectSetFault(angled, "main.c", CompileFault::IncludeNotFound, {""});
+    Assert::AreEqual(std::string("113"), PpSet(angled, "main.c", {}, {""}));
+  }
+
+  TEST_METHOD(AnEmbedFindsAHeaderToo)
+  {
+    SourceSet set;
+    set.Add("main.c", "#embed \"a.h\"").Add("a.h", "AB");
+    Assert::AreEqual(std::string("65 , 66"), PpSet(set, "main.c"));
+    Assert::AreEqual(std::string("65 , 66"), PpSet(set, "main.c", {}, {""}));
+  }
+
+  TEST_METHOD(AResourceIsNeverFoundByInclude)
+  {
+    SourceSet set;
+    set.Add("main.c", "#include \"data.h\"\nx").AddResource("data.h", "int a;");
+    ExpectSetFault(set, "main.c", CompileFault::IncludeNotFound, {}, {""});
+    SourceSet angled;
+    angled.Add("main.c", "#include <data.h>\nx").AddResource("lib/data.h", "int a;");
+    ExpectSetFault(angled, "main.c", CompileFault::IncludeNotFound, {"lib"}, {"lib"});
+    SourceSet probe;
+    probe.Add("main.c", "#if __has_include(\"data.h\")\nyes\n#else\nno\n#endif").AddResource("data.h", "x");
+    Assert::AreEqual(std::string("no"), PpSet(probe, "main.c", {}, {""}));
+    // A resource of one name does not hide a header of another, nor a later directory's header.
+    SourceSet later;
+    later.Add("main.c", "#include <h.h>").AddResource("one/h.h", "bytes").Add("two/h.h", "from_two");
+    Assert::AreEqual(std::string("from_two"), PpSet(later, "main.c", {"one", "two"}, {"one"}));
+  }
+
+  TEST_METHOD(AResourceMayHoldAnyBytes)
+  {
+    SourceSet set;
+    set.Add("main.c", "#embed \"blob\" limit(8)").AddResource("blob", std::string_view("\xFF\xFE\x00\xC0\x80\xED\xA0\x80\x01", 9));
+    Assert::AreEqual(std::string("255 , 254 , 0 , 192 , 128 , 237 , 160 , 128"), PpSet(set, "main.c", {}, {""}));
+    // The same bytes are not a header or a program.
+    SourceSet asHeader;
+    asHeader.Add("main.c", "#include \"blob\"").Add("blob", std::string_view("\xFF\xFE", 2));
+    ExpectSetFault(asHeader, "main.c", CompileFault::BadEncoding);
+  }
+
+  TEST_METHOD(AResourceIsNotATranslationUnit)
+  {
+    SourceSet set;
+    set.AddResource("main.c", "int a;");
+    ExpectSetFault(set, "main.c", CompileFault::NoSource);
+  }
+
+  TEST_METHOD(AnEmbedMakesNoMoreThanItsCeiling)
+  {
+    SourceSet over;
+    over.Add("main.c", "#embed \"big\"").AddResource("big", std::string(NccCore::EMBED_BYTES_MAX + 1, 'z'));
+    ExpectSetFault(over, "main.c", CompileFault::ExpansionTooLarge, {}, {""});
+    SourceSet capped;
+    capped.Add("main.c", "#embed \"big\" limit(2)").AddResource("big", std::string(NccCore::EMBED_BYTES_MAX + 1, 'z'));
+    Assert::AreEqual(std::string("122 , 122"), PpSet(capped, "main.c", {}, {""}));
+    SourceSet exact;
+    exact.Add("main.c", "#embed \"big\"").AddResource("big", std::string(NccCore::EMBED_BYTES_MAX, 'z'));
+    const auto result = exact.Preprocess("main.c", {}, {""});
+    Assert::IsTrue(result.has_value());
+    Assert::AreEqual(NccCore::EMBED_BYTES_MAX * 2, result->tokens.size()); // a number and a comma for each byte, less one, and End
+    SourceSet padded;
+    padded.Add("main.c", "#embed \"big\" suffix(a b)").AddResource("big", std::string(NccCore::EMBED_BYTES_MAX, 'z'));
+    ExpectSetFault(padded, "main.c", CompileFault::ExpansionTooLarge, {}, {""});
+  }
+
+  // ---- __has_embed --------------------------------------------------------------------------------------------------
+
+  TEST_METHOD(HasEmbedSaysNotFoundFoundOrEmpty)
+  {
+    Assert::AreEqual(std::string("0 1 2"), PpEmbed("#if __has_embed(\"nothing\") == 0\n0\n#endif\n"
+                                                   "#if __has_embed(\"data\") == 1\n1\n#endif\n"
+                                                   "#if __has_embed(\"empty\") == 2\n2\n#endif"));
+    Assert::AreEqual(std::string("0 1 2"), PpEmbed("#if __has_embed(\"nothing\") == __STDC_EMBED_NOT_FOUND__\n0\n#endif\n"
+                                                   "#if __has_embed(<data>) == __STDC_EMBED_FOUND__\n1\n#endif\n"
+                                                   "#if __has_embed(<empty>) == __STDC_EMBED_EMPTY__\n2\n#endif"));
+    Assert::AreEqual(std::string("yes"), PpEmbed("#ifdef __has_embed\nyes\n#endif"));
+    Assert::AreEqual(std::string("no"), PpEmbed("#if __has_embed(\"nothing\")\nyes\n#else\nno\n#endif"));
+  }
+
+  TEST_METHOD(HasEmbedCountsTheBytesAfterTheLimit)
+  {
+    Assert::AreEqual(std::string("1"), PpEmbed("#if __has_embed(\"data\" limit(1)) == 1\n1\n#endif"));
+    Assert::AreEqual(std::string("2"), PpEmbed("#if __has_embed(\"data\" limit(0)) == 2\n2\n#endif"));
+    Assert::AreEqual(std::string("2"), PpEmbed("#if __has_embed(\"data\" __limit__(0)) == __STDC_EMBED_EMPTY__\n2\n#endif"));
+    Assert::AreEqual(std::string("1"), PpEmbed("#if __has_embed(\"data\" limit(9) prefix(x) suffix(y) if_empty(z)) == 1\n1\n#endif"));
+    Assert::AreEqual(std::string("2"), PpEmbed("#if __has_embed(\"data\" if_empty(z) limit(0)) == 2\n2\n#endif"));
+  }
+
+  TEST_METHOD(HasEmbedIsNotFoundForAParameterThatIsNotStandard)
+  {
+    Assert::AreEqual(std::string("0"), PpEmbed("#if __has_embed(\"data\" clang::offset(1)) == 0\n0\n#endif"));
+    Assert::AreEqual(std::string("0"), PpEmbed("#if __has_embed(\"data\" limit(1) other) == 0\n0\n#endif"));
+    Assert::AreEqual(std::string("0"), PpEmbed("#if __has_embed(\"data\" vendor::p(1, (2))) == 0\n0\n#endif"));
+  }
+
+  TEST_METHOD(HasEmbedNamesItsResourceAsAnEmbedDoes)
+  {
+    Assert::AreEqual(std::string("1"), PpEmbed("#define R \"data\"\n#if __has_embed(R) == 1\n1\n#endif"));
+    Assert::AreEqual(std::string("1"), PpEmbed("#define R <data>\n#define L 2\n#if __has_embed(R limit(L)) == 1\n1\n#endif"));
+    Assert::AreEqual(std::string("0"), PpEmbed("#if __has_embed(\"/data\") == 0\n0\n#endif"));
+    SourceSet set;
+    set.Add("main.c", "#if __has_embed(<x>)\nyes\n#else\nno\n#endif").AddResource("x", "q");
+    Assert::AreEqual(std::string("no"), PpSet(set, "main.c"));
+    Assert::AreEqual(std::string("yes"), PpSet(set, "main.c", {}, {""}));
+  }
+
+  TEST_METHOD(HasEmbedMustBeWrittenAsItIs)
+  {
+    for (const char* const text : {"#if __has_embed\n#endif", "#if __has_embed()\n#endif", "#if __has_embed(3)\n#endif",
+                                   "#if __has_embed(\"data\" limit(1)\n#endif", "#if __has_embed(\"data\" limit(1) limit(1))\n#endif",
+                                   "#if __has_embed(\"data\" limit(-1))\n#endif", "#if __has_embed(\"data\" limit)\n#endif"})
+    {
+      ExpectEmbedFault(text, CompileFault::BadCondition);
+    }
+  }
+
+  TEST_METHOD(TheEmbedMacrosAreDefined)
+  {
+    Assert::AreEqual(std::string("0 1 2"), Pp("__STDC_EMBED_NOT_FOUND__ __STDC_EMBED_FOUND__ __STDC_EMBED_EMPTY__"));
   }
 
   // ---- Include ------------------------------------------------------------------------------------------------------
@@ -1747,12 +2058,22 @@ public:
     ExpectIf("'a' < 'b'", true);
   }
 
-  TEST_METHOD(CharacterConstantsThatAreNotBuiltYetAreSaidSo)
+  TEST_METHOD(CharacterConstantsHaveTheValuesTheyHaveInAnExpression)
   {
-    ExpectFault("#if 'ab'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\\u0041'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\xC3\xA9'\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if '\\xff'\n#endif", CompileFault::NotSupportedYet, 1, 5);
+    ExpectIf("'\\xff' == -1 && '\\377' < 0", true);
+    ExpectIf("u8'\\xff' == 255 && L'\\xffffffff' == -1 && U'\\xffffffff' > 0", true);
+    ExpectIf("'\\u0041' == 65 && u'\\u20AC' == 8364 && U'\\U0001F600' == 128512 && L'\\u00e9' == 233", true);
+  }
+
+  TEST_METHOD(CharacterConstantsThatAreNotOneCodeUnitAreRefused)
+  {
+    ExpectFault("#if 'ab'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\\u00e9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\xC3\xA9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u8'\xC3\xA9'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u'\\U0001F600'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if u'\\x10000'\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if '\\uD800'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\q'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\x'\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if '\\x110000'\n#endif", CompileFault::BadCondition, 1, 5);
@@ -1773,8 +2094,21 @@ public:
     ExpectFault("#if 1uu\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if 1.\n#endif", CompileFault::BadCondition, 1, 5);
     ExpectFault("#if 0b2\n#endif", CompileFault::BadCondition, 1, 5);
-    ExpectFault("#if 1wb\n#endif", CompileFault::NotSupportedYet, 1, 5);
-    ExpectFault("#if 1uwb\n#endif", CompileFault::NotSupportedYet, 1, 5);
+    ExpectIf("1wb", true);
+    ExpectIf("0wb", false);
+    ExpectIf("-1wb < 0", true);
+    ExpectIf("1uwb - 2 > 0", true);
+    ExpectIf("1WB == 1 && 1UWB == 1 && 1wbu == 1 && 1WBU == 1 && 0b11wb == 3 && 0x7Fwb == 127", true);
+    ExpectIf("0xFFFFFFFFFFFFFFFFuwb == -1", true);
+    ExpectIf("0xFFFFFFFFFFFFFFFFuwb > 0", true);
+    ExpectIf("0x7FFFFFFFFFFFFFFFwb > 0", true);
+    ExpectIf("0x7FFFFFFFFFFFFFFFwb - 1 < 0x7FFFFFFFFFFFFFFFwb", true);
+    ExpectIf("-1wb > 0u", true);
+    ExpectFault("#if 0x8000000000000000wb\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1wB\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1Wb\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1uwB\n#endif", CompileFault::BadCondition, 1, 5);
+    ExpectFault("#if 1wbl\n#endif", CompileFault::BadCondition, 1, 5);
   }
 
   TEST_METHOD(HasIncludeAsksWhetherAFileIsInTheSet)

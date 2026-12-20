@@ -154,7 +154,9 @@ inline void ExpectParses(std::string_view _text)
     return TypeText(_types, type.target) + "*" + qualifiers;
   case TypeKind::Array:
   {
-    const std::string dimension = "[" + (type.count == ARRAY_COUNT_UNKNOWN ? std::string() : std::to_string(type.count)) + "]";
+    // A variable length array's count is not known here: it is `*`, as a prototype writes one.
+    const std::string count = type.count == ARRAY_COUNT_VARIABLE ? "*" : std::to_string(type.count);
+    const std::string dimension = "[" + (type.count == ARRAY_COUNT_UNKNOWN ? std::string() : count) + "]";
     std::string element = TypeText(_types, type.target);
     if (_types.KindOf(type.target) == TypeKind::Array)
     {
@@ -179,6 +181,10 @@ inline void ExpectParses(std::string_view _text)
     return "union " + std::string(_types.RecordOf(_type).tag) + qualifiers;
   case TypeKind::Enum:
     return "enum " + std::string(_types.EnumOf(_type).tag) + qualifiers;
+  case TypeKind::BitInt:
+    return "_BitInt(" + std::to_string(type.count) + ")" + qualifiers;
+  case TypeKind::UnsignedBitInt:
+    return "unsigned _BitInt(" + std::to_string(type.count) + ")" + qualifiers;
   default:
     return std::string(NAMES[static_cast<std::size_t>(type.kind)]) + qualifiers;
   }
@@ -273,6 +279,8 @@ inline void ExpectParses(std::string_view _text)
     return "ImportHandle<" + TypeText(_program.types, expr.operationType) + ">";
   case ExprKind::VaArg:
     return "VaArg<" + TypeText(_program.types, expr.type) + ">(" + child(expr.first) + ")";
+  case ExprKind::VariableSize:
+    return "VariableSize<" + TypeText(_program.types, expr.operationType) + ">";
   }
   return "?";
 }
