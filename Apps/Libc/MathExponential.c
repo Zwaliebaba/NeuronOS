@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "NcLibc.h"
 #include "NcLibcMath.h"
 
 /// Whether the doubles of the fast paths, rounded at both ends of their error, give one float.
@@ -656,7 +657,7 @@ float asinhf(float _x)
   // asinh a = ln(1 + u) with u = a + a^2 / (1 + sqrt(1 + a^2)). Within 2^-50.
   float result;
   const double square = a * a;
-  if (!RoundsToOne(FastLog1p(a + square / (1.0 + sqrt(1.0 + square))), NC_LIBC_MATH_ZIV_RADIUS, &result))
+  if (!RoundsToOne(FastLog1p(a + square / (1.0 + __nc_sqrt(1.0 + square))), NC_LIBC_MATH_ZIV_RADIUS, &result))
   {
     const NcLibcDd exactSquare = NcLibcDdProduct(a, a);
     const NcLibcDd root = NcLibcDdSqrt(NcLibcDdAdd(FromDouble(1.0), exactSquare));
@@ -687,7 +688,7 @@ float acoshf(float _x)
   // acosh x = ln(1 + u) with t = x - 1 and u = t + sqrt(t (t + 2)). Within 2^-50.
   float result;
   const double t = (double)_x - 1.0;
-  if (!RoundsToOne(FastLog1p(t + sqrt(t * (t + 2.0))), NC_LIBC_MATH_ZIV_RADIUS, &result))
+  if (!RoundsToOne(FastLog1p(t + __nc_sqrt(t * (t + 2.0))), NC_LIBC_MATH_ZIV_RADIUS, &result))
   {
     const NcLibcDd exactT = NcLibcDdSum((double)_x, -1.0);
     const NcLibcDd root = NcLibcDdSqrt(NcLibcDdMultiply(exactT, NcLibcDdAdd(exactT, FromDouble(2.0))));
@@ -789,7 +790,7 @@ float hypotf(float _x, float _y)
   // The squares are exact and their sum has one rounding, and the root another: within 2^-52. A result that may be
   // subnormal goes to the slow path, which says whether it is exact.
   float result;
-  const double fast = sqrt(x * x + y * y);
+  const double fast = __nc_sqrt(x * x + y * y);
   if (fast >= NC_LIBC_MATH_SUBNORMAL_LIMIT && RoundsToOne(fast, NC_LIBC_MATH_ZIV_RADIUS, &result))
   {
     return Settle(result, false);
@@ -923,7 +924,7 @@ static bool ExactPower(double _a, double _y, float* _result, bool* _isExact)
       for (int step = 0; step < -f; ++step)
       {
         // The square root of a double is rounded, and its square may round back to the base: the check is in integers.
-        uint64_t root = (uint64_t)sqrt(base);
+        uint64_t root = (uint64_t)__nc_sqrt(base);
         while (root * root > (uint64_t)base)
         {
           --root;

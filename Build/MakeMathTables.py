@@ -7,12 +7,13 @@
 # them to Apps/Libc/MathTrigTables.c and Apps/Libc/MathTables.c, which are committed. A change to a table is made here
 # and regenerated:
 #
-#   python3 Build/MakeMathTables.py            writes both files
+#   python3 Build/MakeMathTables.py            writes every file
 #   python3 Build/MakeMathTables.py --check    fails when a committed file is not what this would write
 #
 # MathTrigTables.c is used by Apps/Libc/MathTrigonometric.c, and MathTables.c, the double-double constants of the
 # logarithms and exponentials, by MathExponential.c and MathDoubleDouble.c. The tables of other parts of the
-# mathematics belong in their own functions here, and in their own output files.
+# mathematics belong in their own functions here, and in their own output files: the error function's, which
+# Apps/Libc/MathError.c uses, are written to Apps/Libc/MathErrorTables.c by write_error_tables.
 
 import argparse
 import decimal
@@ -23,6 +24,7 @@ import sys
 REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
 TRIG_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathTrigTables.c"
 CONSTANTS_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathTables.c"
+ERROR_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathErrorTables.c"
 
 DIGITS = 200
 decimal.getcontext().prec = DIGITS
@@ -315,20 +317,177 @@ def write_trig_tables():
   return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The error function (Apps/Libc/MathError.c). The sizes are the ones of Apps/Libc/NcLibcMathError.h.
+
+ERF_STEPS = 32  # erf's centers are k/8 from 0 to 4
+ERFCX_FIRST = 4  # erfcx's centers are k/8 from 1/2 ...
+ERFCX_LAST = 81  # ... to 10 and 1/8
+EXP_TERMS = 15  # the coefficients 1/n! of n = 2 to 16, for the exponential's polynomial
+
+
+def erf_series(value):
+  """The sum of 2^n x^(2n+1) / (1 3 5 ... (2n+1)), whose product with exp(-x^2) 2/sqrt(pi) is erf(x). Every term is
+  positive, so nothing is lost to cancellation."""
+  value = decimal.Decimal(value)
+  square = value * value
+  term = value
+  total = value
+  count = 0
+  while term > decimal.Decimal(10) ** -(DIGITS + 10) * total:
+    count += 1
+    term = term * 2 * square / (2 * count + 1)
+    total += term
+  return total
+
+
+def two_over_root_pi():
+  return 2 / PI.sqrt()
+
+
+def erf_decimal(value):
+  value = decimal.Decimal(value)
+  return two_over_root_pi() * (-value * value).exp() * erf_series(value)
+
+
+def erfcx_decimal(value):
+  """exp(x^2) erfc(x) = exp(x^2) - 2/sqrt(pi) * the series, a difference of two numbers that agree to 45 digits at the
+  largest x, which the 200 digits cover."""
+  value = decimal.Decimal(value)
+  return (value * value).exp() - two_over_root_pi() * erf_series(value)
+
+
+def erfc_decimal(value):
+  value = decimal.Decimal(value)
+  return erfcx_decimal(value) * (-value * value).exp()
+
+
+def erf_rows():
+  """For each center k/8, k = 0 to 32: erf(c) and the factor 2/sqrt(pi) exp(-c^2), each as two doubles."""
+  rows = []
+  for step in range(ERF_STEPS + 1):
+    center = decimal.Decimal(step) / 8
+    erf_value = erf_decimal(center) if step else decimal.Decimal(0)
+    gauss = two_over_root_pi() * (-center * center).exp()
+    rows.append(round_to_double(erf_value) + round_to_double(gauss))
+  return rows
+
+
+def erfcx_rows():
+  """For each center k/8, k = 4 to 81: erfcx(c) as two doubles."""
+  return [round_to_double(erfcx_decimal(decimal.Decimal(step) / 8)) for step in range(ERFCX_FIRST, ERFCX_LAST + 1)]
+
+
+def ln2_decimal():
+  """ln 2 = 2 artanh(1/3) = 2 (1/3 + 1/(3 3^3) + 1/(5 3^5) + ...)."""
+  third = decimal.Decimal(1) / 3
+  square = third * third
+  power = third
+  total = third
+  count = 1
+  while power > decimal.Decimal(10) ** -(DIGITS + 5):
+    power *= square
+    count += 2
+    total += power / count
+  return 2 * total
+
+
+def ln2_parts():
+  """ln 2 as three doubles, each the double nearest to what the ones before leave."""
+  rest = ln2_decimal()
+  parts = []
+  for _ in range(3):
+    part = float(rest)
+    parts.append(part)
+    rest -= decimal.Decimal(part)
+  return parts
+
+
+def ln2_short():
+  """ln 2 as its first 32 significant bits and the rest as a double: k times the first is exact for any k of 20 bits."""
+  first = round_bits(ln2_decimal(), 32)
+  return float(first), float(ln2_decimal() - first)
+
+
+def taylor_exponential(count):
+  """The coefficients of x^2, x^3, ... of the exponential: 1/n!, as doubles."""
+  result = []
+  factorial = 1
+  for n in range(2, count + 2):
+    factorial *= n
+    result.append(float(fractions.Fraction(1, factorial)))
+  return result
+
+
+def write_error_tables():
+  """The text of MathErrorTables.c."""
+  root_high, root_low = double_double(two_over_root_pi())
+  ln2 = ln2_parts()
+  short = ln2_short()
+
+  out = []
+  out.append("// MathErrorTables.c — the constants and tables of erff and erfcf (MathError.c).")
+  out.append("//")
+  out.append("// Generated by Build/MakeMathTables.py from the series of the error function and of the exponential,")
+  out.append("// in 200 decimal digits; nothing in it is copied from another library. Do not edit it: change the")
+  out.append("// script and run `python3 Build/MakeMathTables.py`. Build/MakeMathTables.py --check fails when this")
+  out.append("// file is not what the script writes.")
+  out.append('#include "NcLibcMathError.h"')
+  out.append("")
+  out.append("// 2/sqrt(pi) as the sum of two doubles, high part first.")
+  root = [hex_double(root_high), hex_double(root_low)]
+  out.append(format_array("double", "NcLibcErrorTwoOverRootPi", root, 1, ["high", "low"]))
+  out.append("// ln 2 in three doubles whose sum is within 2^-159 of it, and in its first 32 bits and the rest.")
+  ln2_texts = [hex_double(part) for part in ln2]
+  out.append(format_array("double", "NcLibcErrorLn2", ln2_texts, 1, ["first", "second", "third"]))
+  short_texts = [hex_double(part) for part in short]
+  out.append(format_array("double", "NcLibcErrorLn2Short", short_texts, 1, ["32 bits", "the rest"]))
+  out.append("// 1/ln 2, the double nearest to it.")
+  out.append(f"const double NcLibcErrorInverseLn2 = {hex_double(float(1 / ln2_decimal()))};")
+  out.append("")
+  out.append("// The coefficients 1/n! of x^2 to x^16 of the exponential.")
+  exponential = [hex_double(value) for value in taylor_exponential(EXP_TERMS)]
+  exponential_labels = [f"x^{n}" for n in range(2, EXP_TERMS + 2)]
+  out.append(format_array("double", "NcLibcErrorExpCoefficients", exponential, 1, exponential_labels))
+  out.append("// For each center k/8, k = 0 to 32, four doubles: erf(k/8) as the sum of two, then")
+  out.append("// 2/sqrt(pi) exp(-(k/8)^2) the same way.")
+  flat = []
+  labels = []
+  for step, row in enumerate(erf_rows()):
+    for part, value in zip(("erf high", "erf low", "factor high", "factor low"), row):
+      flat.append(hex_double(value))
+      labels.append(f"k = {step}, {part}")
+  out.append(format_array("double", "NcLibcErrorErfTable", flat, 1, labels))
+  out.append("// For each center k/8, k = 4 to 81, two doubles: exp(x^2) erfc(x) at x = k/8 as their sum.")
+  flat = []
+  labels = []
+  for step, row in zip(range(ERFCX_FIRST, ERFCX_LAST + 1), erfcx_rows()):
+    for part, value in zip(("high", "low"), row):
+      flat.append(hex_double(value))
+      labels.append(f"k = {step}, {part}")
+  out.append(format_array("double", "NcLibcErrorErfcxTable", flat, 1, labels))
+  return "\n".join(out)
+
+
 def main():
   parser = argparse.ArgumentParser(description="Writes the math tables of Apps/Libc.")
   parser.add_argument("--check", action="store_true", help="fail if the committed tables differ from what is computed")
   arguments = parser.parse_args()
-  outputs = [(TRIG_OUTPUT, write_trig_tables()), (CONSTANTS_OUTPUT, write_constants())]
+  outputs = [(TRIG_OUTPUT, write_trig_tables), (CONSTANTS_OUTPUT, write_constants), (ERROR_OUTPUT, write_error_tables)]
+  failed = False
+  for path, write in outputs:
+    text = write()
+    if arguments.check:
+      if not path.exists() or path.read_text() != text:
+        print(f"MakeMathTables: {path.relative_to(REPOSITORY)} is out of date: run Build/MakeMathTables.py")
+        failed = True
+    else:
+      path.write_text(text)
+      print(f"MakeMathTables: wrote {path.relative_to(REPOSITORY)}")
   if arguments.check:
-    for path, text in outputs:
-      if path.read_text() != text:
-        sys.exit(f"MakeMathTables: {path.relative_to(REPOSITORY)} is out of date: run Build/MakeMathTables.py")
+    if failed:
+      return 1
     print("MakeMathTables: the tables are current")
-    return 0
-  for path, text in outputs:
-    path.write_text(text)
-    print(f"MakeMathTables: wrote {path.relative_to(REPOSITORY)}")
   return 0
 
 

@@ -388,8 +388,8 @@ int main(int _count, char** _arguments)
     // (Design/Components.md, "P-code"). What ncc folds is what the interpreter computes.
     const ProgramRun run = RunProgram(R"C(#include <stdio.h>
 #include <string.h>
-[[nc::builtin]] double sqrt(double);
-[[nc::builtin]] float sqrtf(float);
+[[nc::builtin]] double __nc_sqrt(double);
+[[nc::builtin]] float __nc_sqrtf(float);
 static void PrintDouble(double _value)
 {
   unsigned long long bits = 0;
@@ -416,8 +416,8 @@ int main(int _count, char** _arguments)
   PrintDouble(-nan + 0);
   PrintFloat((float)-nan);
   PrintDouble((double)(float)nan);
-  PrintDouble(sqrt(-1.0 + zero));
-  PrintFloat(sqrtf(-1.0f + (float)zero));
+  PrintDouble(__nc_sqrt(-1.0 + zero));
+  PrintFloat(__nc_sqrtf(-1.0f + (float)zero));
   return 0;
 }
 )C");
@@ -453,14 +453,14 @@ int main(void)
   {
     const ProgramRun run = RunProgram(R"C(#include <stdio.h>
 #include <string.h>
-[[nc::builtin]] double sqrt(double);
-[[nc::builtin]] float sqrtf(float);
+[[nc::builtin]] double __nc_sqrt(double);
+[[nc::builtin]] float __nc_sqrtf(float);
 int main(int _count, char** _arguments)
 {
   (void)_arguments;
   double two = _count + 1;
-  double root = sqrt(two);
-  float rootSingle = sqrtf((float)two);
+  double root = __nc_sqrt(two);
+  float rootSingle = __nc_sqrtf((float)two);
   unsigned long long bits = 0;
   unsigned int singleBits = 0;
   memcpy(&bits, &root, sizeof bits);
@@ -474,22 +474,26 @@ int main(int _count, char** _arguments)
 
   TEST_METHOD(ABuiltInSqrtOfAnotherTypeIsRefused)
   {
-    // The library without the files of the mathematics (Math*.c), which call sqrt, so that only the built-in's check can refuse it.
-    constexpr std::string_view TEXT = "[[nc::builtin]] float sqrt(float);\nint main(void)\n{\n  return (int)sqrt(4.0f);\n}\n";
+    // None of the library is compiled, only offered: its files declare the built-in as NcLibc.h does, and a declaration of another type
+    // would meet theirs, which is a refusal of another kind, before the built-in's check could refuse the call. So the program starts
+    // itself, as Start.c does.
+    constexpr std::string_view TEXT =
+      "#include \"Nc/NcProgram.h\"\n[[nc::builtin]] float __nc_sqrt(float);\nint main(void)\n{\n  return (int)__nc_sqrt(4.0f);\n}\n"
+      "NcResult NcProgramRun(NcProgram* _program, const uint8_t* _arguments, uint32_t _argumentBytes, int32_t* "
+      "_outStatus)\n{\n  *_outStatus = main();\n  NcResult result = {NcOutcomeDone, NcDetailNone};\n  return result;\n}\n";
     const LibrarySources& library = Library();
     std::vector<NccCore::SourceFile> sources;
     sources.push_back(NccCore::SourceFile{"Program.c", std::span(reinterpret_cast<const std::uint8_t*>(TEXT.data()), TEXT.size()), true});
     for (std::size_t index = 0; index < library.names.size(); ++index)
     {
-      const bool isCompiled = library.isCompiled[index] && !library.names[index].starts_with("Apps/Libc/Math");
-      sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], isCompiled});
+      sources.push_back(NccCore::SourceFile{library.names[index], library.contents[index], false});
     }
     NccCore::CompileOptions options;
     options.includeDirectories = INCLUDE_DIRECTORIES;
     const auto compiled = NccCore::Compile(sources, options);
     Assert::IsFalse(compiled.has_value());
     Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::BadBuiltIn);
-    Assert::AreEqual(4u, compiled.error().place.line);
+    Assert::AreEqual(5u, compiled.error().place.line);
   }
 
   TEST_METHOD(PrintfPrintsALongDoubleAndNumbersThatAreNot)

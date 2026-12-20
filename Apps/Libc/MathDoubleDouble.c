@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "NcLibc.h"
 #include "NcLibcMath.h"
 
 /// 2^27 + 1, which splits a double into a high half of 26 bits and a low half of 26 bits.
@@ -109,7 +110,7 @@ NcLibcDd NcLibcDdDivideDouble(NcLibcDd _left, double _right)
 NcLibcDd NcLibcDdSqrt(NcLibcDd _value)
 {
   // One Newton step from the root of the high half, whose square is taken exactly.
-  const double root = sqrt(_value.high);
+  const double root = __nc_sqrt(_value.high);
   const NcLibcDd square = NcLibcDdProduct(root, root);
   const double remainder = ((_value.high - square.high) - square.low) + _value.low;
   return FastSum(root, remainder / (2.0 * root));
