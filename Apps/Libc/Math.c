@@ -4,6 +4,28 @@
 // and narrow what comes back, which is exact as well wherever the result is a value of a float; where it is not
 // (scalbnf) the rounding is that of one float operation. The long double forms are the double ones: they are the same
 // format.
+//
+// errno is set where C says an error occurs, and, where C says only that one may, as glibc 2.39 does, so that the
+// reference compiler agrees (Build/RunReferenceTests.py). math_errhandling is MATH_ERRNO, and the rounding mode is
+// always to nearest. A result that is exact is never a range error. The table, and what C leaves open:
+//
+//   sqrt, sqrtf, sqrtl      EDOM for an argument below zero (C17 7.12.7.5); not -0 and not a number.
+//   fmod, remainder, and    EDOM for a divisor of zero or an infinite dividend, neither being a number that is not one
+//   their f and l forms     (7.12.10.1, 7.12.10.2: C says a domain error "may" occur; glibc sets it).
+//   remquo, remquof, l      Nothing: C leaves it implementation-defined and glibc sets nothing, though it returns the
+//                           same not-a-number.
+//   scalbn, scalbln, ldexp  ERANGE for a result that is infinite or zero from a finite number that is not zero
+//   and the f and l forms   (7.12.6.13: "may"; glibc's rule). A subnormal result that is not exact is no error.
+//   ilogb, ilogbf, ilogbl   EDOM for 0, an infinity and not a number (7.12.6.5: "may"; glibc's rule).
+//   logb, logbf, logbl      Nothing for 0 (7.12.6.11: "may" be a pole error; glibc sets nothing).
+//   nextafter, nexttoward   ERANGE for an infinite result from a finite number, and for a result that is zero or
+//   and the f and l forms   subnormal from a number that is not zero (7.12.11.3: "may"; glibc's rule).
+//   fdim, fdimf, fdiml      ERANGE for an infinite result from finite numbers (7.12.12.1: a range error "may" occur).
+//   lrint, lround, llrint,  Nothing when the value does not fit, though C says a domain or range error "may" occur
+//   llround and the forms   (7.12.9): glibc sets nothing.
+//
+// Nothing else sets it: the exact routines of the rest cannot go out of range or outside their domain.
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdbool.h>
@@ -138,6 +160,25 @@ float copysignf(float _magnitude, float _sign)
 long double copysignl(long double _magnitude, long double _sign)
 {
   return copysign(_magnitude, _sign);
+}
+
+/// The square root, correctly rounded: a number below zero has none, and is a domain error.
+double sqrt(double _value)
+{
+  if (_value < 0.0)
+  {
+    errno = EDOM;
+  }
+  return __nc_sqrt(_value);
+}
+
+float sqrtf(float _value)
+{
+  if (_value < 0.0f)
+  {
+    errno = EDOM;
+  }
+  return __nc_sqrtf(_value);
 }
 
 long double sqrtl(long double _value)
@@ -434,8 +475,22 @@ static uint64_t ReduceModulo(uint64_t _value, int _shift, uint64_t _modulus)
 // ---------------------------------------------------------------------------------------------------------------------
 // Remainders
 
+/// Sets errno to EDOM where the remainder of the left by the right is a number that is not a number although neither is
+/// one: a divisor of zero, or a dividend that is infinite.
+static void RemainderDomain(double _left, double _right)
+{
+  const uint64_t leftMagnitude = DoubleBits(_left) & ~NC_LIBC_MATH_SIGN_BIT;
+  const uint64_t rightMagnitude = DoubleBits(_right) & ~NC_LIBC_MATH_SIGN_BIT;
+  if (leftMagnitude <= NC_LIBC_MATH_INFINITY_BITS && rightMagnitude <= NC_LIBC_MATH_INFINITY_BITS &&
+      (rightMagnitude == 0 || leftMagnitude == NC_LIBC_MATH_INFINITY_BITS))
+  {
+    errno = EDOM;
+  }
+}
+
 double fmod(double _left, double _right)
 {
+  RemainderDomain(_left, _right);
   const uint64_t leftMagnitude = DoubleBits(_left) & ~NC_LIBC_MATH_SIGN_BIT;
   const uint64_t rightMagnitude = DoubleBits(_right) & ~NC_LIBC_MATH_SIGN_BIT;
   if (rightMagnitude == 0 || leftMagnitude >= NC_LIBC_MATH_INFINITY_BITS || rightMagnitude > NC_LIBC_MATH_INFINITY_BITS)
@@ -522,6 +577,7 @@ static double RemainderAndQuotient(double _left, double _right, int* _quotient)
 
 double remainder(double _left, double _right)
 {
+  RemainderDomain(_left, _right);
   int quotient;
   return RemainderAndQuotient(_left, _right, &quotient);
 }
@@ -641,7 +697,28 @@ double scalbln(double _value, long _exponent)
   int exponent;
   Decompose(DoubleFromBits(magnitude), &mantissa, &exponent);
   // Rounded once, to the nearest, whether the result is normal, subnormal or too large.
-  return NcLibcBinaryToDouble(mantissa, false, exponent + (int)_exponent, (DoubleBits(_value) & NC_LIBC_MATH_SIGN_BIT) != 0);
+  const double result = NcLibcBinaryToDouble(mantissa, false, exponent + (int)_exponent, (DoubleBits(_value) & NC_LIBC_MATH_SIGN_BIT) != 0);
+  const uint64_t resultMagnitude = DoubleBits(result) & ~NC_LIBC_MATH_SIGN_BIT;
+  if (resultMagnitude == 0 || resultMagnitude == NC_LIBC_MATH_INFINITY_BITS)
+  {
+    errno = ERANGE;
+  }
+  return result;
+}
+
+/// The float the scaling of a float gives, which is out of range if it is infinite or zero. The double before it is
+/// exact, so that there is one rounding, to a float.
+static float ScaleFloat(float _value, long _exponent)
+{
+  const float result = (float)scalbln(_value, _exponent);
+  const uint32_t resultMagnitude = FloatBits(result) & ~NC_LIBC_MATH_FLOAT_SIGN_BIT;
+  if ((resultMagnitude == 0 || resultMagnitude == NC_LIBC_MATH_FLOAT_EXPONENT_MASK) &&
+      (FloatBits(_value) & ~NC_LIBC_MATH_FLOAT_SIGN_BIT) != 0 &&
+      (FloatBits(_value) & ~NC_LIBC_MATH_FLOAT_SIGN_BIT) < NC_LIBC_MATH_FLOAT_EXPONENT_MASK)
+  {
+    errno = ERANGE;
+  }
+  return result;
 }
 
 double scalbn(double _value, int _exponent)
@@ -656,17 +733,17 @@ double ldexp(double _value, int _exponent)
 
 float scalblnf(float _value, long _exponent)
 {
-  return (float)scalbln(_value, _exponent);
+  return ScaleFloat(_value, _exponent);
 }
 
 float scalbnf(float _value, int _exponent)
 {
-  return (float)scalbln(_value, _exponent);
+  return ScaleFloat(_value, _exponent);
 }
 
 float ldexpf(float _value, int _exponent)
 {
-  return (float)scalbln(_value, _exponent);
+  return ScaleFloat(_value, _exponent);
 }
 
 long double scalblnl(long double _value, long _exponent)
@@ -689,14 +766,17 @@ int ilogb(double _value)
   const uint64_t magnitude = DoubleBits(_value) & ~NC_LIBC_MATH_SIGN_BIT;
   if (magnitude > NC_LIBC_MATH_INFINITY_BITS)
   {
+    errno = EDOM;
     return FP_ILOGBNAN;
   }
   if (magnitude == NC_LIBC_MATH_INFINITY_BITS)
   {
+    errno = EDOM;
     return INT_MAX;
   }
   if (magnitude == 0)
   {
+    errno = EDOM;
     return FP_ILOGB0;
   }
   uint64_t mantissa;
@@ -746,6 +826,19 @@ long double logbl(long double _value)
 // ---------------------------------------------------------------------------------------------------------------------
 // Neighbors, and the lesser and the greater
 
+/// What a neighbor found sets: out of range if it is infinite where the number it came from was finite, or is zero or
+/// subnormal where that number was not zero.
+static void NeighborRange(double _from, double _neighbor)
+{
+  const uint64_t neighborMagnitude = DoubleBits(_neighbor) & ~NC_LIBC_MATH_SIGN_BIT;
+  const uint64_t fromMagnitude = DoubleBits(_from) & ~NC_LIBC_MATH_SIGN_BIT;
+  if (neighborMagnitude == NC_LIBC_MATH_INFINITY_BITS ? fromMagnitude < NC_LIBC_MATH_INFINITY_BITS
+                                                      : (neighborMagnitude < NC_LIBC_MATH_HIDDEN_BIT && fromMagnitude != 0))
+  {
+    errno = ERANGE;
+  }
+}
+
 double nextafter(double _from, double _toward)
 {
   if (_from != _from || _toward != _toward)
@@ -771,7 +864,9 @@ double nextafter(double _from, double _toward)
   {
     --bits;
   }
-  return DoubleFromBits(bits);
+  const double neighbor = DoubleFromBits(bits);
+  NeighborRange(_from, neighbor);
+  return neighbor;
 }
 
 double nexttoward(double _from, long double _toward)
@@ -802,7 +897,15 @@ float nexttowardf(float _from, long double _toward)
   {
     --bits;
   }
-  return FloatFromBits(bits);
+  const float neighbor = FloatFromBits(bits);
+  const uint32_t neighborMagnitude = bits & ~NC_LIBC_MATH_FLOAT_SIGN_BIT;
+  if (neighborMagnitude == NC_LIBC_MATH_FLOAT_EXPONENT_MASK
+        ? (FloatBits(_from) & ~NC_LIBC_MATH_FLOAT_SIGN_BIT) < NC_LIBC_MATH_FLOAT_EXPONENT_MASK
+        : neighborMagnitude < 0x00800000u)
+  {
+    errno = ERANGE;
+  }
+  return neighbor;
 }
 
 float nextafterf(float _from, float _toward)
@@ -854,7 +957,16 @@ double fdim(double _left, double _right)
   {
     return _left + _right;
   }
-  return _left > _right ? _left - _right : 0.0;
+  if (_left > _right)
+  {
+    const double difference = _left - _right;
+    if (fabs(difference) == HUGE_VAL && fabs(_left) != HUGE_VAL && fabs(_right) != HUGE_VAL)
+    {
+      errno = ERANGE;
+    }
+    return difference;
+  }
+  return 0.0;
 }
 
 float fmaxf(float _left, float _right)
@@ -873,7 +985,16 @@ float fdimf(float _left, float _right)
   {
     return _left + _right;
   }
-  return _left > _right ? _left - _right : 0.0f;
+  if (_left > _right)
+  {
+    const float difference = _left - _right;
+    if (fabsf(difference) == HUGE_VALF && fabsf(_left) != HUGE_VALF && fabsf(_right) != HUGE_VALF)
+    {
+      errno = ERANGE;
+    }
+    return difference;
+  }
+  return 0.0f;
 }
 
 long double fmaxl(long double _left, long double _right)
@@ -889,4 +1010,28 @@ long double fminl(long double _left, long double _right)
 long double fdiml(long double _left, long double _right)
 {
   return fdim(_left, _right);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Not a number, made
+
+/// A quiet number that is not a number. C lets the string say what kind (7.12.11.2: "the n-char-sequence ... is
+/// interpreted in an implementation-defined manner"), and this library has one kind: the string is not read, and the
+/// answer is P-code's own, the positive quiet one. `nan("")` is that, as C asks, and so is any other string.
+double nan(const char* _text)
+{
+  (void)_text;
+  return MakeNan();
+}
+
+float nanf(const char* _text)
+{
+  (void)_text;
+  return (float)MakeNan();
+}
+
+long double nanl(const char* _text)
+{
+  (void)_text;
+  return MakeNan();
 }

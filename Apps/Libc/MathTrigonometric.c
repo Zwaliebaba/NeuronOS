@@ -185,7 +185,7 @@ static DoubleDouble DdSquareRoot(DoubleDouble _a)
   {
     return (DoubleDouble){0.0, 0.0};
   }
-  const double root = sqrt(_a.hi);
+  const double root = __nc_sqrt(_a.hi);
   const DoubleDouble residual = DdSubtract(_a, TwoProduct(root, root));
   return FastTwoSum(root, residual.hi / (2.0 * root));
 }
@@ -634,7 +634,7 @@ float asinf(float _x)
     return TinyResult(_x);
   }
   const double magnitude = (double)FloatFromBits(magnitudeBits);
-  const double value = ArctangentFast(magnitude / sqrt((1.0 - magnitude) * (1.0 + magnitude)));
+  const double value = ArctangentFast(magnitude / __nc_sqrt((1.0 - magnitude) * (1.0 + magnitude)));
   float result;
   if (RoundsSurely(isNegative ? -value : value, &result))
   {
@@ -661,7 +661,7 @@ float acosf(float _x)
     return isNegative ? NcLibcTrigPiFloats[0] : 0.0f;
   }
   const double x = (double)_x;
-  const double value = 2.0 * ArctangentFast(sqrt((1.0 - x) / (1.0 + x)));
+  const double value = 2.0 * ArctangentFast(__nc_sqrt((1.0 - x) / (1.0 + x)));
   float result;
   if (RoundsSurely(value, &result))
   {
