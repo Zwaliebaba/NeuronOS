@@ -1,9 +1,10 @@
-// math.h — the library's (Design/Compiler.md, "The stages"). Stage 2b gave the routines whose result is exact or is
-// one correctly rounded operation (Math.c); stage 3b gives the float mathematics, each function correctly rounded
-// (MathTrigonometric.c, MathExponential.c, MathError.c, MathGamma.c, MathFma.c; ADR-024). sqrt and sqrtf are ordinary
-// functions that set errno and then use the instruction, which is the built-in __nc_sqrt or __nc_sqrtf (NcLibc.h).
-// The rounding mode is always to nearest, there are no exception flags, and math_errhandling is MATH_ERRNO: errno is
-// set where C says an error occurs, and where it says one may, as glibc does (Math.c has the table).
+// math.h — the library's (Design/Compiler.md, "The stages"). Stage 2b gave the routines whose result is exact or is one
+// correctly rounded operation (Math.c); stage 3b gives the float mathematics, each function correctly rounded
+// (MathTrigonometric.c, MathExponential.c, MathError.c, MathGamma.c, MathFma.c), and the double mathematics, each
+// function within one unit in the last place and fma exact (the Math*Double.c files; ADR-024). sqrt and sqrtf are
+// ordinary functions that set errno and then use the instruction, which is the built-in __nc_sqrt or __nc_sqrtf
+// (NcLibc.h). The rounding mode is always to nearest, there are no exception flags, and math_errhandling is MATH_ERRNO:
+// errno is set where C says an error occurs, and where it says one may, as glibc does (Math.c has the table).
 #pragma once
 
 #include <stddef.h>
@@ -214,3 +215,76 @@ long double nanl(const char* _text);
 /// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
 float lgammaf(float _x);
 float tgammaf(float _x);
+
+/// The trigonometric functions of double, each within one unit in the last place (MathTrigonometricDouble.c). The
+/// arguments of the arc functions are in -1 to 1, and atan2 gives the angle of the point (_x, _y) from -pi to pi. errno is
+/// EDOM for sin, cos and tan of an infinity and for asin and acos beyond 1 in magnitude, and ERANGE where the result is
+/// zero or subnormal and not exact.
+double sin(double _x);
+double cos(double _x);
+double tan(double _x);
+double asin(double _x);
+double acos(double _x);
+double atan(double _x);
+double atan2(double _y, double _x);
+long double sinl(long double _x);
+long double cosl(long double _x);
+long double tanl(long double _x);
+long double asinl(long double _x);
+long double acosl(long double _x);
+long double atanl(long double _x);
+long double atan2l(long double _y, long double _x);
+/// The exponentials, logarithms, powers and hyperbolic functions of double, each within one unit in the last place
+/// (MathExponentialDouble.c, MathPowerDouble.c), with the special values of C23 Annex F. errno is EDOM for a result that is not
+/// a number from numbers, and ERANGE for an infinity from finite numbers (an overflow or a pole) and for a zero or subnormal
+/// result that is not exact. A long double function is the double one.
+double exp(double _x);
+double exp2(double _x);
+double expm1(double _x);
+double log(double _x);
+double log2(double _x);
+double log10(double _x);
+double log1p(double _x);
+double pow(double _base, double _exponent);
+double cbrt(double _x);
+double hypot(double _x, double _y);
+double sinh(double _x);
+double cosh(double _x);
+double tanh(double _x);
+double asinh(double _x);
+double acosh(double _x);
+double atanh(double _x);
+long double expl(long double _x);
+long double exp2l(long double _x);
+long double expm1l(long double _x);
+long double logl(long double _x);
+long double log2l(long double _x);
+long double log10l(long double _x);
+long double log1pl(long double _x);
+long double powl(long double _base, long double _exponent);
+long double cbrtl(long double _x);
+long double hypotl(long double _x, long double _y);
+long double sinhl(long double _x);
+long double coshl(long double _x);
+long double tanhl(long double _x);
+long double asinhl(long double _x);
+long double acoshl(long double _x);
+long double atanhl(long double _x);
+/// The fused multiply-add for double: _x * _y + _z rounded once, correctly, whatever the arguments (MathFmaDouble.c).
+double fma(double _x, double _y, double _z);
+long double fmal(long double _x, long double _y, long double _z);
+
+/// The error function and its complement for double, each within one unit in the last place (MathErrorDouble.c). errno
+/// is ERANGE where the result is zero or subnormal and not exact.
+double erf(double _x);
+double erfc(double _x);
+long double erfl(long double _x);
+long double erfcl(long double _x);
+
+/// The logarithm of the absolute value of the gamma function and the gamma function itself, for double, each within one
+/// unit in the last place (MathGammaDouble.c). There is no signgam. lgamma is +infinity at zero and at a negative integer
+/// and tgamma is infinite at +-0 and not defined at a negative integer.
+double lgamma(double _x);
+double tgamma(double _x);
+long double lgammal(long double _x);
+long double tgammal(long double _x);
