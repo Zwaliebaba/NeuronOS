@@ -4,8 +4,8 @@
 # Every number comes from arithmetic on integers, fractions and decimals of the Python standard library: pi from
 # Machin's formula, 2/pi from pi, arctangents from the series for the arctangent after halving the angle. Nothing is
 # taken from another implementation's tables (AGENTS.md R14). One function below makes each table, and `main` writes
-# them to Apps/Libc/MathTrigTables.c and Apps/Libc/MathTables.c, which are committed. A change to a table is made here
-# and regenerated:
+# them to Apps/Libc/MathTrigTables.c, MathGammaTables.c and the other Math*Tables.c files, which are committed. A
+# change to a table is made here and regenerated:
 #
 #   python3 Build/MakeMathTables.py            writes every file
 #   python3 Build/MakeMathTables.py --check    fails when a committed file is not what this would write
@@ -13,16 +13,19 @@
 # MathTrigTables.c is used by Apps/Libc/MathTrigonometric.c, and MathTables.c, the double-double constants of the
 # logarithms and exponentials, by MathExponential.c and MathDoubleDouble.c. The tables of other parts of the
 # mathematics belong in their own functions here, and in their own output files: the error function's, which
-# Apps/Libc/MathError.c uses, are written to Apps/Libc/MathErrorTables.c by write_error_tables.
+# Apps/Libc/MathError.c uses, are written to Apps/Libc/MathErrorTables.c by write_error_tables, and the gamma functions',
+# which Apps/Libc/MathGamma.c uses, to Apps/Libc/MathGammaTables.c by write_gamma_tables.
 
 import argparse
 import decimal
 import fractions
+import math
 import pathlib
 import sys
 
 REPOSITORY = pathlib.Path(__file__).resolve().parent.parent
 TRIG_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathTrigTables.c"
+GAMMA_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathGammaTables.c"
 CONSTANTS_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathTables.c"
 ERROR_OUTPUT = REPOSITORY / "Apps" / "Libc" / "MathErrorTables.c"
 
@@ -35,6 +38,14 @@ ATAN_TABLE_STEPS = 8
 NC_SINE_TERMS = 7
 NC_COSINE_TERMS = 8
 NC_ARCTANGENT_TERMS = 6
+
+# The array sizes below are the ones of Apps/Libc/NcLibcMathGamma.h.
+GAMMA_LOG_FIRST = 48
+GAMMA_LOG_LAST = 96
+GAMMA_ATANH_TERMS = 7
+GAMMA_STIRLING_TERMS = 17
+GAMMA_RECIPROCAL_TERMS = 34
+GAMMA_SINE_TERMS = 17
 
 
 def machin_pi():
@@ -317,6 +328,120 @@ def write_trig_tables():
   return "\n".join(out)
 
 
+def bernoulli_numbers(count):
+  """B_0 to B_count as fractions, by the recurrence sum_{k<=m} C(m+1, k) B_k = 0."""
+  numbers = [fractions.Fraction(1)]
+  for m in range(1, count + 1):
+    numbers.append(-sum(math.comb(m + 1, k) * numbers[k] for k in range(m)) / (m + 1))
+  return numbers
+
+
+BERNOULLI = bernoulli_numbers(150)
+
+
+def fraction_decimal(value):
+  return decimal.Decimal(value.numerator) / decimal.Decimal(value.denominator)
+
+
+def zeta(s, start=100, terms=60):
+  """The Riemann zeta function at an integer s of 2 or more, by Euler and Maclaurin: the terms below `start`, the
+  integral from it, half the term at it and `terms` of the correction by Bernoulli numbers. The error is below 10^-70
+  for every s used here."""
+  total = sum(decimal.Decimal(n) ** -s for n in range(1, start))
+  total += decimal.Decimal(start) ** (1 - s) / (s - 1) + decimal.Decimal(start) ** -s / 2
+  for j in range(1, terms + 1):
+    rising = 1
+    for i in range(2 * j - 1):
+      rising *= s + i
+    total += fraction_decimal(BERNOULLI[2 * j] / math.factorial(2 * j)) * rising * decimal.Decimal(start) ** (-s - 2 * j + 1)
+  return total
+
+
+def euler_constant(start=100, terms=60):
+  """gamma = H_N - ln N - 1/(2N) + sum B_2j / (2j N^2j), the expansion of the harmonic number."""
+  total = sum(decimal.Decimal(1) / n for n in range(1, start + 1)) - decimal.Decimal(start).ln()
+  total -= decimal.Decimal(1) / (2 * start)
+  for j in range(1, terms + 1):
+    total += fraction_decimal(BERNOULLI[2 * j]) / (2 * j) / decimal.Decimal(start) ** (2 * j)
+  return total
+
+
+def reciprocal_gamma_coefficients(count):
+  """c_0 to c_count of 1/Gamma(1+z) = sum c_k z^k: it is exp(sum a_k z^k) with a_1 = gamma and a_k = (-1)^(k+1) zeta(k)/k
+  after it (from the series of ln Gamma(1+z)), and the coefficients of an exponential follow from k f_k = sum j a_j f_(k-j)."""
+  a = [decimal.Decimal(0), euler_constant()]
+  a += [(-1) ** (k + 1) * zeta(k) / k for k in range(2, count + 1)]
+  c = [decimal.Decimal(1)]
+  for k in range(1, count + 1):
+    c.append(sum(j * a[j] * c[k - j] for j in range(1, k + 1)) / k)
+  return c
+
+
+def stirling_coefficients(count):
+  """B_2k / (2k (2k-1)) for k = 1 to count, the coefficients of 1/x^(2k-1) in Stirling's series for ln Gamma."""
+  return [fraction_decimal(BERNOULLI[2 * k] / (2 * k * (2 * k - 1))) for k in range(1, count + 1)]
+
+
+def sine_coefficients(count):
+  """(-1)^k / (2k+1)! for k = 1 to count."""
+  return [decimal.Decimal((-1) ** k) / math.factorial(2 * k + 1) for k in range(1, count + 1)]
+
+
+def flatten(values):
+  """Each value as two doubles, high part first, written as hexadecimal constants."""
+  return [hex_double(part) for value in values for part in round_to_double(value)]
+
+
+def write_gamma_tables():
+  """The text of MathGammaTables.c. It also checks the truncation of each series against the term it leaves out."""
+  tiny = decimal.Decimal(2) ** -110
+  reciprocal = reciprocal_gamma_coefficients(GAMMA_RECIPROCAL_TERMS + 6)
+  # z is at most 1/2 in magnitude, and 1/Gamma(1+z) is at least 0.56 there: the rest of the series is below 2^-110.
+  assert sum(abs(c) * decimal.Decimal(2) ** -k for k, c in enumerate(reciprocal) if k > GAMMA_RECIPROCAL_TERMS) < tiny
+  stirling = stirling_coefficients(GAMMA_STIRLING_TERMS + 1)
+  # For x of 16 or more, the first term left out is below 2^-106 of an absolute value.
+  assert abs(stirling[-1]) / decimal.Decimal(16) ** (2 * GAMMA_STIRLING_TERMS + 1) < decimal.Decimal(2) ** -106
+  del stirling[-1]
+  # |u| is at most pi/2 in the sine, and the first term left out is below 2^-110.
+  assert (PI / 2) ** (2 * GAMMA_SINE_TERMS + 3) / math.factorial(2 * GAMMA_SINE_TERMS + 3) < tiny
+  # The arctangent-hyperbolic series in s with |s| below 2^-7.5: the first term left out is below 2^-110 of the sum.
+  assert decimal.Decimal(2) ** (-15 * (GAMMA_ATANH_TERMS + 1)) < tiny * decimal.Decimal(2) ** 15
+  logs = [(decimal.Decimal(j) / 64).ln() if j != 64 else decimal.Decimal(0) for j in range(GAMMA_LOG_FIRST, GAMMA_LOG_LAST + 1)]
+  atanh = [decimal.Decimal(1) / (2 * k + 1) for k in range(1, GAMMA_ATANH_TERMS + 1)]
+  sine = sine_coefficients(GAMMA_SINE_TERMS)
+  half_ln_two_pi = (2 * PI).ln() / 2
+
+  out = []
+  out.append("// MathGammaTables.c — the constants and tables of lgammaf and tgammaf (MathGamma.c).")
+  out.append("//")
+  out.append("// Generated by Build/MakeMathTables.py from Machin's formula for pi, the Euler-Maclaurin sums for the zeta")
+  out.append("// function and Euler's constant, and the Bernoulli numbers; nothing in it is copied from another library. Do")
+  out.append("// not edit it: change the script and run `python3 Build/MakeMathTables.py`. Build/MakeMathTables.py --check")
+  out.append("// fails when this file is not what the script writes.")
+  out.append('#include "NcLibcMathGamma.h"')
+  out.append("")
+  out.append("// ln 2, pi and ln(2 pi)/2, each as the sum of two doubles, high part first.")
+  out.append(format_array("double", "NcLibcGammaLn2", flatten([decimal.Decimal(2).ln()]), 1, ["high", "low"]))
+  out.append(format_array("double", "NcLibcGammaPi", flatten([PI]), 1, ["high", "low"]))
+  out.append(format_array("double", "NcLibcGammaHalfLn2Pi", flatten([half_ln_two_pi]), 1, ["high", "low"]))
+  out.append("// ln(j/64) for j = 48 to 96, each as the sum of two doubles.")
+  labels = [f"j = {j}, {part}" for j in range(GAMMA_LOG_FIRST, GAMMA_LOG_LAST + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcGammaLogTable", flatten(logs), 1, labels))
+  out.append("// 1/(2k+1) for k = 1 to 7, the coefficients of the series of the arctangent-hyperbolic.")
+  labels = [f"k = {k}, {part}" for k in range(1, GAMMA_ATANH_TERMS + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcGammaAtanhCoefficients", flatten(atanh), 1, labels))
+  out.append("// B_2k / (2k (2k-1)) for k = 1 to 17, the coefficients of 1/x^(2k-1) in Stirling's series.")
+  labels = [f"k = {k}, {part}" for k in range(1, GAMMA_STIRLING_TERMS + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcGammaStirling", flatten(stirling), 1, labels))
+  out.append("// The coefficients c_0 to c_34 of 1/Gamma(1+z) = c_0 + c_1 z + c_2 z^2 + ...")
+  labels = [f"k = {k}, {part}" for k in range(GAMMA_RECIPROCAL_TERMS + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcGammaReciprocal", flatten(reciprocal[: GAMMA_RECIPROCAL_TERMS + 1]), 1, labels))
+  out.append("// (-1)^k / (2k+1)! for k = 1 to 17, the coefficients of the sine after its first term.")
+  labels = [f"k = {k}, {part}" for k in range(1, GAMMA_SINE_TERMS + 1) for part in ("high", "low")]
+  out.append(format_array("double", "NcLibcGammaSine", flatten(sine), 1, labels))
+  return "\n".join(out)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The error function (Apps/Libc/MathError.c). The sizes are the ones of Apps/Libc/NcLibcMathError.h.
 
@@ -473,7 +598,12 @@ def main():
   parser = argparse.ArgumentParser(description="Writes the math tables of Apps/Libc.")
   parser.add_argument("--check", action="store_true", help="fail if the committed tables differ from what is computed")
   arguments = parser.parse_args()
-  outputs = [(TRIG_OUTPUT, write_trig_tables), (CONSTANTS_OUTPUT, write_constants), (ERROR_OUTPUT, write_error_tables)]
+  outputs = [
+    (TRIG_OUTPUT, write_trig_tables),
+    (GAMMA_OUTPUT, write_gamma_tables),
+    (CONSTANTS_OUTPUT, write_constants),
+    (ERROR_OUTPUT, write_error_tables),
+  ]
   failed = False
   for path, write in outputs:
     text = write()

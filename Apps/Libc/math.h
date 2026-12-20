@@ -208,3 +208,8 @@ float fmaf(float _x, float _y, float _z);
 double nan(const char* _text);
 float nanf(const char* _text);
 long double nanl(const char* _text);
+
+/// The logarithm of the absolute value of the gamma function and the gamma function itself, for float, each correctly
+/// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
+float lgammaf(float _x);
+float tgammaf(float _x);
