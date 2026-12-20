@@ -179,11 +179,16 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `receivesChannels`. The launcher makes a pair and hands one end on at once, so this costs it
   nothing.
 - **The AppContainer** is named `NeuronCore.`, sixteen hexadecimal digits of the FNV-1a 64-bit
-  hash of the installation's bytes, a dot, and the program's name, and its SID comes from
-  `DeriveAppContainerSidFromAppContainerName`. No AppContainer profile is created: nothing is
-  registered and nothing is left behind, and the process gets no profile folder or registry hive
-  of its own, which it would have no use for. The hash names the container; it is not a defence,
-  and two installations whose hashes collide would share their programs' SIDs.
+  hash of the installation's bytes, a dot, and the program's name. **Each has a profile**, made
+  with `CreateAppContainerProfile` the first time a program of an installation starts and found by
+  its name after that. Starting a process in an AppContainer that has none was tried first:
+  `CreateProcessW` failed with "file not found" on the CI runner, and Microsoft documents the
+  profile as the way to launch one and nothing else. A profile is a registry key and a folder
+  under the account's local application data, one for each program of each installation, and it
+  stays after the process ends, like the entry on the program's file. The process is not told
+  where its folder is, and as an LPAC it can reach nothing there without a capability. Removing
+  them belongs with installing, which is deferred. The hash names the container; it is not a
+  defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
   exception rather than reporting it, and allows one active process. **The process** starts
   suspended, is put in its job by `PROC_THREAD_ATTRIBUTE_JOB_LIST` before its first instruction,

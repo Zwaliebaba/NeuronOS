@@ -70,6 +70,22 @@ std::filesystem::path InstallationFolder()
   return folder;
 }
 
+/// The folder of the probe's AppContainer profile, under the name the port gives the probe's AppContainer in this
+/// suite's installation (ADR-025).
+std::filesystem::path ProbeProfileFolder()
+{
+  std::uint64_t tag = 0xcbf2'9ce4'8422'2325u;
+  for (const char byte : Utf8(InstallationFolder()))
+  {
+    tag ^= static_cast<std::uint8_t>(byte);
+    tag *= 0x0000'0100'0000'01b3u;
+  }
+  std::array<wchar_t, MAX_PATH> local{};
+  const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local.data(), static_cast<DWORD>(local.size()));
+  Assert::IsTrue(length > 0 && length < local.size());
+  return std::filesystem::path(local.data()) / L"Packages" / std::format(L"NeuronCore.{:016x}.{}", tag, L"PortProbe") / L"AC";
+}
+
 std::unique_ptr<Platform::Port> OpenLauncher()
 {
   auto opened = Platform::OpenPort();
@@ -286,14 +302,15 @@ public:
   {
     if (!ProbeIsBuilt())
       return;
-    // A file this account can read, the account's own profile and this process: none of them is the probe's to reach.
+    // A file this account can read, the account's own profile, this process and the folder of the probe's own
+    // AppContainer: none of them is the probe's to reach.
     const auto readable = InstallationFolder() / L"Readable.txt";
     std::ofstream(readable) << "a file the account can read\n";
     std::array<wchar_t, MAX_PATH> profile{};
     const DWORD profileLength = GetEnvironmentVariableW(L"USERPROFILE", profile.data(), static_cast<DWORD>(profile.size()));
     Assert::IsTrue(profileLength > 0 && profileLength < profile.size());
-    const std::string startup =
-      "confinement\n" + Utf8(readable) + "\n" + Utf8(std::filesystem::path(profile.data())) + "\n" + std::to_string(GetCurrentProcessId());
+    const std::string startup = "confinement\n" + Utf8(readable) + "\n" + Utf8(std::filesystem::path(profile.data())) + "\n" +
+                                std::to_string(GetCurrentProcessId()) + "\n" + Utf8(ProbeProfileFolder());
 
     auto port = OpenLauncher();
     const auto pair = CreatePair(*port);
@@ -318,7 +335,8 @@ public:
         outcomes[report.substr(0, space)] = report.substr(space + 1);
     }
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
-    for (const char* what : {"file", "profile", "registry", "parent", "process", "socket"})
+    Assert::IsTrue(std::filesystem::is_directory(ProbeProfileFolder()), L"the probe's AppContainer has a profile folder");
+    for (const char* what : {"file", "profile", "folder", "registry", "parent", "process", "socket"})
     {
       const std::wstring name(what, what + std::char_traits<char>::length(what));
       Assert::IsTrue(outcomes.contains(what), (L"no report on " + name).c_str());

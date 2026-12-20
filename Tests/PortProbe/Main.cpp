@@ -163,11 +163,12 @@ int AwaitHanded(Port& _port)
 }
 
 /// Everything a confined process must not reach, each tried once and reported as "<what> <outcome>". The lines after
-/// the first name a file the account can read, the account's profile folder, and the suite's process.
+/// the first name a file the account can read, the account's profile folder, the suite's process, and the folder of
+/// the probe's own AppContainer profile.
 int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
 {
   const auto channels = _port.StartupChannels();
-  if (_lines.size() < 4)
+  if (_lines.size() < 5)
     return MISUSED_STATUS;
   const ChannelId report = channels[0];
 
@@ -181,6 +182,13 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
   Report(_port, report, "profile " + Outcome(profile != INVALID_HANDLE_VALUE, GetLastError()));
   if (profile != INVALID_HANDLE_VALUE)
     CloseHandle(profile);
+
+  // The folder Windows made for the probe's own AppContainer: a place it could write to and find again, were it its.
+  const std::wstring written = Wide(_lines[4]) + L"\\PortProbe.txt";
+  const HANDLE own = CreateFileW(written.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  Report(_port, report, "folder " + Outcome(own != INVALID_HANDLE_VALUE, GetLastError()));
+  if (own != INVALID_HANDLE_VALUE)
+    CloseHandle(own);
 
   HKEY key = nullptr;
   const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_READ, &key);
@@ -236,8 +244,8 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
   }
   Report(_port, report, "socket " + Outcome(sent, socketError));
 
-  const auto written = _port.WriteLine("PortProbe: a line from a confined process");
-  Report(_port, report, written ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(written.error())));
+  const auto line = _port.WriteLine("PortProbe: a line from a confined process");
+  Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));
   Report(_port, report, "done");
   return AwaitClose(_port, report);
 }

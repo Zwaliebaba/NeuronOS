@@ -10,7 +10,9 @@
 
 #include <aclapi.h>
 #include <bcrypt.h>
+#include <combaseapi.h>
 #include <realtimeapiset.h>
+#include <sddl.h>
 #include <userenv.h>
 
 #include <algorithm>
@@ -26,6 +28,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "mincore.lib")
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "userenv.lib")
 
 namespace Neuron::Platform
@@ -158,7 +161,8 @@ public:
   OwnerOnlySecurity& operator=(OwnerOnlySecurity&&) = delete;
   ~OwnerOnlySecurity() = default;
 
-  [[nodiscard]] bool Build(ACCESS_MASK _access) noexcept
+  /// One entry, for this process's account: _inheritance says whether a folder's children inherit it.
+  [[nodiscard]] bool Build(ACCESS_MASK _access, BYTE _inheritance = 0) noexcept
   {
     HANDLE token = nullptr;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) == FALSE)
@@ -170,7 +174,7 @@ public:
       return false;
 
     if (InitializeAcl(&m_acl.acl, sizeof(m_acl), ACL_REVISION) == FALSE ||
-        AddAccessAllowedAce(&m_acl.acl, ACL_REVISION, _access, m_user.token.User.Sid) == FALSE ||
+        AddAccessAllowedAceEx(&m_acl.acl, ACL_REVISION, _inheritance, _access, m_user.token.User.Sid) == FALSE ||
         InitializeSecurityDescriptor(&m_descriptor, SECURITY_DESCRIPTOR_REVISION) == FALSE ||
         SetSecurityDescriptorDacl(&m_descriptor, TRUE, &m_acl.acl, FALSE) == FALSE)
       return false;
@@ -181,6 +185,10 @@ public:
   [[nodiscard]] SECURITY_ATTRIBUTES* Attributes() noexcept
   {
     return &m_attributes;
+  }
+  [[nodiscard]] PACL Dacl() noexcept
+  {
+    return &m_acl.acl;
   }
 
 private:
@@ -378,6 +386,46 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
   }
   LocalFree(descriptor);
   return written;
+}
+
+/// Takes the AppContainer's access away from its profile's folder, which Windows grants it: otherwise every process of
+/// the program would hold a folder it could write to and find again (ADR-025, AGENTS.md R26). The folder and the
+/// package folder above it are left to this account alone.
+bool CloseProfileFolder(PSID _container) noexcept
+{
+  LPWSTR sidText = nullptr;
+  if (ConvertSidToStringSidW(_container, &sidText) == FALSE)
+  {
+    NoteFailure(L"ConvertSidToStringSid", GetLastError());
+    return false;
+  }
+  PWSTR found = nullptr;
+  const HRESULT located = GetAppContainerFolderPath(sidText, &found);
+  LocalFree(sidText);
+  if (FAILED(located))
+  {
+    NoteFailure(L"GetAppContainerFolderPath", static_cast<DWORD>(located));
+    return false;
+  }
+  std::wstring folder(found);
+  CoTaskMemFree(found);
+
+  OwnerOnlySecurity security;
+  if (!security.Build(GENERIC_ALL, CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE))
+    return false;
+  const std::size_t separator = folder.find_last_of(L'\\');
+  std::wstring package = separator == std::wstring::npos ? folder : folder.substr(0, separator);
+  for (std::wstring* const path : {&package, &folder})
+  {
+    const DWORD set = SetNamedSecurityInfoW(path->data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                            nullptr, nullptr, security.Dacl(), nullptr);
+    if (set != ERROR_SUCCESS)
+    {
+      NoteFailure(L"CloseProfileFolder", set);
+      return false;
+    }
+  }
+  return true;
 }
 
 /// The two ends of a new pipe: the first made it, and the second opened it at once. Neither is inheritable, and
@@ -871,7 +919,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     NoteFailure(L"AppContainerProfile", static_cast<DWORD>(made));
     return std::unexpected(PortFault::Failed);
   }
-  if (!GrantProgram(path, container.Get()))
+  if (!CloseProfileFolder(container.Get()) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.
@@ -931,17 +979,27 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE childOutput = output == nullptr || output == INVALID_HANDLE_VALUE ? nullptr : inherit(output);
 
-  // The environment: where the start-up pipe is, and where Windows is, which parts of the platform's own code look for.
-  std::wstring environment = std::wstring(STARTUP_VARIABLE) + L"=" + Hex(childStartup == nullptr ? 0u : HandleToULong(childStartup), 8);
-  environment.push_back(L'\0');
-  std::array<wchar_t, MAX_PATH> systemRoot{};
-  const DWORD rootLength = GetEnvironmentVariableW(L"SystemRoot", systemRoot.data(), static_cast<DWORD>(systemRoot.size()));
-  if (rootLength > 0 && rootLength < systemRoot.size())
+  // The environment, sorted by name as Windows keeps one: where the start-up pipe is; where Windows is, which parts of
+  // the platform's own code look for; and the folders Windows moves into the AppContainer's profile, which it fails
+  // to start the process without.
+  std::wstring environment;
+  const auto copyVariable = [&environment](const wchar_t* _name)
   {
-    environment += L"SystemRoot=";
-    environment.append(systemRoot.data(), rootLength);
-    environment.push_back(L'\0');
-  }
+    std::array<wchar_t, MAX_PATH> value{};
+    const DWORD length = GetEnvironmentVariableW(_name, value.data(), static_cast<DWORD>(value.size()));
+    if (length > 0 && length < value.size())
+    {
+      environment += std::wstring(_name) + L"=";
+      environment.append(value.data(), length);
+      environment.push_back(L'\0');
+    }
+  };
+  copyVariable(L"LOCALAPPDATA");
+  environment += std::wstring(STARTUP_VARIABLE) + L"=" + Hex(childStartup == nullptr ? 0u : HandleToULong(childStartup), 8);
+  environment.push_back(L'\0');
+  copyVariable(L"SystemRoot");
+  copyVariable(L"TEMP");
+  copyVariable(L"TMP");
   environment.push_back(L'\0');
   std::array<wchar_t, MAX_PATH> systemDirectory{};
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
