@@ -250,7 +250,7 @@ void ExpectEmbedFault(std::string_view _text, CompileFault _fault)
   const CompileError error = FaultOfSet(set, "main.c", {}, {""});
   Assert::AreEqual(static_cast<std::uint32_t>(_fault), static_cast<std::uint32_t>(error.fault),
                    Wide(Describe(error) + " for: " + std::string(_text)).c_str());
-  Assert::AreEqual(std::uint32_t{1}, error.place.line, Wide(std::string(_text)).c_str());
+  Assert::AreEqual(std::uint32_t{1}, error.place.line, Wide(_text).c_str());
 }
 
 /// A condition's answer: `yes` when the group after the `#if` is taken.
