@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and a fuzz target ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). None of them touches the platform, so there is no port and no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). None of them touches the platform, so there is no port and no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -198,7 +198,8 @@ Tests/
                           and NccCoreTests Runtime, which runs what it compiles
 
 Fuzz/
-└── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
+├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
+└── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC; no project
 ├── Nc                  ← the C headers NeuronCore offers an app
@@ -286,9 +287,9 @@ msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64 /m /v:minimal /
 # The libraries and the suites under AddressSanitizer, one project at a time (ADR-013).
 msbuild NeuronCore.slnx /p:Configuration=Asan /p:Platform=x64 /m:1 /v:minimal /nologo
 
-# The libraries and the fuzz targets, then each target from seeds ncc compiles, for an hour (ADR-022).
+# The libraries and the fuzz targets, then each target for an hour, from seeds that the Debug ncc and Pasm make (ADR-022).
 msbuild NeuronCore.slnx /p:Configuration=Fuzz /p:Platform=x64 /m /v:minimal /nologo
-python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --seconds 3600
+python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --pasm x64\Debug\Pasm.exe --seconds 3600
 ```
 
 **Run the tests.** There are four kinds:
@@ -296,7 +297,7 @@ python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --seconds 3600
 - **Unit tests.** Everything outside a port touches no platform — the library, crypto, encodings, CRDT merges, the verifier and the interpreter, the rules that judge the key-event log — and a `<Project>Tests` suite exercises it. A suite is an MSVC CppUnitTest DLL, shown in Visual Studio's Test Explorer and run in CI through `vstest.console.exe`. This is why a port is kept narrow: whatever is in it can't be tested this way. Two kinds of unit test carry more than the rest. The rules that decide authority and commitment keep no state, and a harness runs them against every ordering up to a stated bound ([`Design/Identity.md`](Design/Identity.md#concurrent-identity-events)). And every P-code instruction has known-answer tests for each case in which it stops the instance, and every verifier rule a component it refuses, written out as encoded instructions: no program that stays inside what C defines reaches those cases, so the compiler tests below never do.
 - **System tests.** Real installations are started on this machine — NeuronCore's own processes, talking over UDP on the loopback interface — a result line is collected from each test and they are stopped, all under a hard timeout. A hang is a failure, not a slow pass. This is where a port, confinement, IPC and the session are tested, because nothing else exercises them. Whether they are driven by a script under `Build/` or by a test suite is settled with the first one.
 - **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by a reference compiler for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines. **The reference compiler is clang on Linux**, where C's types have the sizes P-code gives them, pinned to `LLVM_VERSION` ([ADR-015](Design/ADR/ADR-015-the-reference-compiler.md)). Each program is a file in `Apps/CompilerTests/` whose leading comment states what it prints and the status it ends with: `NccCoreTests` holds ncc to those lines, and `Build/RunReferenceTests.py` holds clang to them, at `-O0` and `-O2` under AddressSanitizer and UndefinedBehaviorSanitizer, which is also where a test program that leaves what C defines is caught. A program only ncc can answer for — a fault, a refusal, an interface NeuronCore offers — stays in the suite with a written expectation, the weaker kind of test.
-- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, a project in `Fuzz/` built in the `Fuzz` configuration, and CI runs each one for a minute from seeds made fresh from the tree: for the component reader, every compiler test compiled by ncc. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. A target checks what the parser promises about what it accepts, not only that it did not crash. MSVC calls its libFuzzer support experimental, and runs it at a tenth of clang's speed: the minute in CI is a smoke test, and a search for deep defects is a longer run by hand, whose findings become known-answer tests ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
+- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, a project in `Fuzz/` built in the `Fuzz` configuration, and CI runs each one for a minute from seeds made fresh from the tree: every compiler test compiled by ncc, and a text in `Build/RunFuzz.py` for what ncc does not write yet, assembled by Pasm. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. A target checks what the parser promises about what it accepts, not only that it did not crash. MSVC calls its libFuzzer support experimental, and runs it at a tenth of clang's speed: the minute in CI is a smoke test, and a search for deep defects is a longer run by hand, whose findings become known-answer tests ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
 
 **What MSVC cannot check, and what stands in for it.** MSVC has AddressSanitizer and no other sanitizer: nothing reports signed overflow, an out-of-range shift or a misaligned access at run time. So the code that must have no undefined behavior (R21, R27) gets it from how it is written — unsigned arithmetic, explicit range checks before a shift or a division — and from tests of exactly those edges, not from a tool. What MSVC does have, AddressSanitizer, runs every unit suite in CI as the `Asan` configuration ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). A report ends the suite's process at the first bad access, so the rest of that suite does not run: fix the access, then run again.
 
@@ -428,7 +429,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
-| **Windows**, **Fuzz\|x64** | build ncc → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc compiles (ADR-022) |
+| **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
 
