@@ -66,6 +66,59 @@ departs from C the library follows C and no compiler test asks for the differenc
   `"C.UTF-8"`, answers `"C.UTF-8"` to each, and refuses any other name. `localeconv` gives the C locale's values. It is
   there so that a compiler test can put glibc, which starts in the `"C"` locale, in the one the library always has.
 
+### Piece 2: the float mathematics
+
+- **Every `float` function of C17's `<math.h>` rounds correctly**: the result is the float nearest the exact value,
+  ties to even, subnormal results included. That is `expf`, `exp2f`, `expm1f`, `logf`, `log2f`, `log10f`, `log1pf`,
+  `powf`, `sinhf`, `coshf`, `tanhf`, `asinhf`, `acoshf`, `atanhf`, `cbrtf`, `hypotf`, `sinf`, `cosf`, `tanf`, `asinf`,
+  `acosf`, `atanf`, `atan2f`, `erff`, `erfcf`, `lgammaf`, `tgammaf` and `fmaf`, beside the exact ones of
+  [ADR-021](ADR-021-stage-2b-library.md).
+- **Each is computed in tiers, with Ziv's test between them.** A fast tier evaluates in `double` with a relative error
+  that is argued at the function and measured against MPFR. If the two ends of a band a few times wider than that
+  error round to the same float, that float is the answer. Otherwise an accurate tier repeats the mathematics in
+  double-double arithmetic, about 2^-100, and rounds once: to odd in the last bit of a double, then to float, which
+  is exact and never rounds twice. The accurate tier runs for fewer than one input in 2^17.
+  - `powf` decides first, in integers, whether the result is a float or the midpoint of two (|x| = m·2^e, m odd: the
+    power is exact only if e·y is an integer and m^y is an integer of fewer than 26 bits). Nothing is snapped to the
+    grid. Its double-double tier has a Ziv test of its own, and behind it is a third tier in 256-bit fixed point,
+    good to 2^-150 (`MathExtendedPrecision.c`), which no random input of the measured runs reached.
+  - `hypotf`'s header proves that its double-double tier decides every input that is not exact.
+  - `sinf`, `cosf` and `tanf` reduce the argument by Cody and Waite's method below 2^16 and by Payne and Hanek's above,
+    in unsigned integer arithmetic on 2/π.
+- **The constants are computed here.** `Build/MakeMathTables.py` computes π, 2/π, ln 2, the arctangents, the Taylor
+  coefficients, the tables of `erf` and `erfc`, and those of the gamma functions (Stirling's coefficients from the
+  Bernoulli numbers, the coefficients of 1/Γ(1+z) from ζ(k) and Euler's constant) from integers, fractions and decimals
+  of Python's standard library. It writes `MathTrigTables.c`, `MathTables.c`, `MathErrorTables.c` and
+  `MathGammaTables.c`, and `--check` fails when a committed file is not what it would write. Nothing is taken from
+  another implementation (AGENTS.md R14).
+- **`math_errhandling` is `MATH_ERRNO`.** ADR-021's departure ends: errno is set.
+  - A function of this piece sets `EDOM` when a number that is not a number comes from arguments that were numbers,
+    `ERANGE` when an infinity comes from finite arguments, which includes a pole, and `ERANGE` when the result is zero
+    or subnormal and not exact. Nothing else sets it.
+  - The exact routines of ADR-021 set it where C17 7.12 says an error occurs. Where C says one *may*, they do what
+    glibc 2.39 does, so that a compiler test agrees: `EDOM` for `fmod` and `remainder` of a zero divisor or an infinite
+    dividend and for `ilogb` of 0, an infinity or a NaN; `ERANGE` for `scalbn`, `scalbln` and `ldexp` when a finite
+    nonzero value becomes 0 or infinity, for `nextafter` and `nexttoward` when the result is infinite from a finite
+    one or zero or subnormal, and for `fdim` when it overflows; nothing for `logb(0)`, `remquo`, the `lrint` family
+    and `nan`. `Math.c` holds the table.
+  - `nan`, `nanf` and `nanl` give a quiet NaN and do not read the string, which C allows.
+- **`sqrt` and `sqrtf` are functions, and the instruction is `__nc_sqrt` and `__nc_sqrtf`.** C asks a domain error of
+  `sqrt` of a negative number once `math_errhandling` has `MATH_ERRNO`, and an instruction cannot set errno. The two
+  built-ins are declared in `NcLibc.h`; `sqrt` sets `EDOM` and then uses its built-in, and a routine of the library
+  that never passes a negative number calls the built-in itself. A call of `sqrt` costs an app one call more than in
+  stage 2b. [Compiler.md](../Compiler.md#what-the-compiler-knows-beyond-a-header)'s table names the new built-ins.
+  The owner chose this over keeping `sqrt` a bare instruction that never sets errno (2026-12-20).
+- **`lgammaf` and `tgammaf` use no reflection through `sin` for `tgammaf`, and no third tier.** `tgammaf` writes x as
+  an integer plus z with |z| ≤ ½ and multiplies Γ(1+z), from the series of its reciprocal, by exact factors.
+  `lgammaf` shifts its argument above 16 for Stirling's series and reflects a negative one. Near a zero of `lgammaf`
+  the accurate tier's error stays below 2^-72 of the result, because no float lies closer than 2^-23 to a zero other
+  than 1 and 2, where the result is +0 exactly; the full runs below are what shows that no float needs more.
+
+- **Each file of the mathematics stands alone in its arithmetic.** `MathTrigonometric.c` and `MathError.c` carry their
+  own double-double helpers, and the exponentials share `MathDoubleDouble.c`. Each file's proof is about its own code,
+  and the measured runs below are of that code; bringing them to one module is a change of its own, with the runs
+  repeated.
+
 ## How it was measured
 
 Piece 1 compared `strtod` and `strtof`, built natively with the pinned clang, with glibc on about 4,800 random decimal
@@ -78,7 +131,25 @@ tests leave them out. The harness is not in the tree.
 `Apps/CompilerTests` hold ncc and the reference compiler to the same lines. What only C answers, where glibc departs or
 lacks a routine (`mbrtoc8` and `c8rtomb` are not in glibc 2.39), is held by NccCoreTests with written expectations.
 
+Piece 2 was measured with `Build/CheckMath.py`, which builds the library's mathematics natively with the pinned clang,
+beside MPFR 4.2.1, and judges value and errno on every input it tries (it runs on demand and not in CI). Each function
+of one argument was run on all 2^32 floats, and each ended with 0 results wrong and 0 errno wrong: the 24 functions
+`expf` to `cbrtf`, `sinf` to `atanf`, `erff`, `erfcf`, `lgammaf` and `tgammaf`. Those whose glibc `long double`
+counterpart is trusted to 2^-20 of a float's unit were decided by MPFR near a midpoint, at every special result and on
+one input in 256 besides; `lgammaf` and `tgammaf` were decided by MPFR on every input. `atan2f`, `powf`, `hypotf` and
+`fmaf` were run on 20 million random arguments spread over the exponents, with every pair of special values, and gave 0
+wrong. Each family was then checked again by a second run with a different stride or seed from the first (one input in 7
+for the six trigonometric functions, in 97 to 997 for the others, 3 million pairs for `atan2f`, `powf` and `hypotf`, 2
+million triples for `fmaf`), and all 28 under AddressSanitizer and UndefinedBehaviorSanitizer on one input in 4,099, all
+with 0 wrong. `powf`'s 256-bit tier was reached by none of 20 million random pairs, and its double-double tier by
+23,450. The inputs nearest a midpoint are known-answer tests in NccCoreTests, and `Apps/CompilerTests/Math*.c` hold ncc
+and glibc to the same lines except where glibc rounds wrongly, which each file's comment lists (170 results and 10 errno
+settings of `lgammaf` and `tgammaf`, for instance).
+
 ## What this forecloses
 
 - A program that needs a locale other than UTF-8, or that compares strings by a locale's collation, does not get it.
 - A program that relies on glibc's six-byte UTF-8 forms gets `EILSEQ`.
+- A program that needs a rounding mode other than to nearest, or the floating-point exception flags, does not get them.
+- An app that calls `sqrt` pays a function call; a library routine that knows its argument is not negative calls the
+  built-in.

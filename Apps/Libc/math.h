@@ -1,8 +1,9 @@
-// math.h — the library's, stage 2b (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one
-// correctly rounded operation. sqrt is an instruction, and the rest of the mathematics (exp, log, pow, the
-// trigonometric functions, fma, hypot, cbrt) comes with stage 3. The rounding mode is always to nearest, there are no
-// exception flags, and errno is not set, which this library does not have: where C says it is, the value C returns is
-// all there is.
+// math.h — the library's (Design/Compiler.md, "The stages"). Stage 2b gave the routines whose result is exact or is
+// one correctly rounded operation (Math.c); stage 3b gives the float mathematics, each function correctly rounded
+// (MathTrigonometric.c, MathExponential.c, MathError.c, MathGamma.c, MathFma.c; ADR-024). sqrt and sqrtf are ordinary
+// functions that set errno and then use the instruction, which is the built-in __nc_sqrt or __nc_sqrtf (NcLibc.h).
+// The rounding mode is always to nearest, there are no exception flags, and math_errhandling is MATH_ERRNO: errno is
+// set where C says an error occurs, and where it says one may, as glibc does (Math.c has the table).
 #pragma once
 
 #include <stddef.h>
@@ -27,7 +28,7 @@
 
 #define MATH_ERRNO 1
 #define MATH_ERREXCEPT 2
-#define math_errhandling 0
+#define math_errhandling MATH_ERRNO
 
 typedef float float_t;
 typedef double double_t;
@@ -55,9 +56,9 @@ int NcLibcIsLessGreater(double _left, double _right);
 #define islessgreater(x, y) NcLibcIsLessGreater((double)(x), (double)(y))
 #define isunordered(x, y) NcLibcIsUnordered((double)(x), (double)(y))
 
-/// The square root is an instruction, correctly rounded.
-NC_BUILTIN double sqrt(double _value);
-NC_BUILTIN float sqrtf(float _value);
+/// The square root, correctly rounded: EDOM for a number below zero, and the instruction for the rest.
+double sqrt(double _value);
+float sqrtf(float _value);
 long double sqrtl(long double _value);
 
 double fabs(double _value);
@@ -156,3 +157,60 @@ long double fmaxl(long double _left, long double _right);
 double fdim(double _left, double _right);
 float fdimf(float _left, float _right);
 long double fdiml(long double _left, long double _right);
+
+/// The exponentials, in float, correctly rounded. errno is ERANGE for an overflow and for a zero or subnormal result that is
+/// not exact.
+float expf(float _value);
+float exp2f(float _value);
+float expm1f(float _value);
+
+/// The logarithms. errno is EDOM for an argument below zero (below -1 for log1p), and ERANGE where the result is an
+/// infinity from a finite argument: log(0) and log1p(-1).
+float logf(float _value);
+float log2f(float _value);
+float log10f(float _value);
+float log1pf(float _value);
+
+/// The hyperbolic functions and their inverses. errno is EDOM for acosh below 1 and for atanh beyond 1 and -1, and ERANGE
+/// for an overflow, for atanh at 1 and -1, and for a zero or subnormal result that is not exact.
+float sinhf(float _value);
+float coshf(float _value);
+float tanhf(float _value);
+float asinhf(float _value);
+float acoshf(float _value);
+float atanhf(float _value);
+
+/// The cube root, and the hypotenuse, which is infinity when either argument is, even if the other is not a number.
+float cbrtf(float _value);
+float hypotf(float _left, float _right);
+
+/// The power, with the special cases of C23 F.10.4.5. errno is EDOM for a negative base and an exponent that is not an
+/// integer, and ERANGE for an overflow, for a zero or subnormal result that is not exact, and for a pole: a zero to a negative
+/// power.
+float powf(float _base, float _exponent);
+
+/// The trigonometric functions of float, each correctly rounded (MathTrigonometric.c). The arguments of the arc functions
+/// are in -1 to 1, and atan2f gives the angle of the point (_x, _y) from -pi to pi.
+float sinf(float _x);
+float cosf(float _x);
+float tanf(float _x);
+float asinf(float _x);
+float acosf(float _x);
+float atanf(float _x);
+float atan2f(float _y, float _x);
+
+/// The error function and its complement, and the fused multiply-add, for float, each correctly rounded
+/// (MathError.c). fmaf is _x * _y + _z rounded once.
+float erff(float _x);
+float erfcf(float _x);
+float fmaf(float _x, float _y, float _z);
+
+/// A quiet number that is not a number, whatever the string. The string is not read.
+double nan(const char* _text);
+float nanf(const char* _text);
+long double nanl(const char* _text);
+
+/// The logarithm of the absolute value of the gamma function and the gamma function itself, for float, each correctly
+/// rounded (MathGamma.c). The gamma function is infinite at zero and not defined at a negative integer.
+float lgammaf(float _x);
+float tgammaf(float _x);

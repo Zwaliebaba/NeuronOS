@@ -1790,10 +1790,10 @@ private:
       }
       return;
     }
-    if (_name == "sqrt" || _name == "sqrtf")
+    if (_name == "__nc_sqrt" || _name == "__nc_sqrtf")
     {
-      // `fsqrt64` and `fsqrt32`, for a declaration of the type math.h gives each: one argument and a result of the type.
-      const TypeKind kind = _name == "sqrt" ? TypeKind::Double : TypeKind::Float;
+      // `fsqrt64` and `fsqrt32`, for a declaration of the type NcLibc.h gives each: one argument and a result of the type.
+      const TypeKind kind = _name == "__nc_sqrt" ? TypeKind::Double : TypeKind::Float;
       if (_expr.argumentCount != 1 || BasicKind(_expr.type) != kind || BasicKind(ExprOf(argument(0)).type) != kind)
       {
         Fault(CompileFault::BadBuiltIn, _expr.place);
