@@ -161,9 +161,9 @@ public:
   TEST_METHOD(ARowNotYetWrittenAnswersFailed)
   {
     auto port = Open();
-    const auto pair = port->CreateChannelPair();
-    Assert::IsFalse(pair.has_value());
-    Assert::IsTrue(pair.error() == Platform::PortFault::Failed);
+    const auto socket = port->OpenUdp(Platform::UdpAddress{});
+    Assert::IsFalse(socket.has_value());
+    Assert::IsTrue(socket.error() == Platform::PortFault::Failed);
     Assert::IsTrue(port->StartupBytes().empty());
   }
 };

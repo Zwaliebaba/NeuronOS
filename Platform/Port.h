@@ -114,6 +114,8 @@ public:
   /// then ChannelWritable says when to try again; Closed if the other end is gone. The bytes are copied.
   [[nodiscard]] virtual std::expected<void, PortFault> Send(ChannelId _channel, std::span<const std::uint8_t> _bytes) noexcept = 0;
 
+  /// Closes an end. Nothing more arrives on it, and what Send already accepted is still sent: the other end sees every
+  /// message, and then ChannelClosed.
   virtual void CloseChannel(ChannelId _channel) noexcept = 0;
 
   /// Hands an end this process holds to a running process it started with receivesChannels, where it arrives as
