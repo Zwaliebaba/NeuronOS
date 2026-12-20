@@ -74,13 +74,13 @@ int main(void)
 )C";
 
 /// Runs the call over the cases and asserts that every one gave what MPFR does.
-void AssertCases(std::string_view _call, const std::string& _cases)
+void AssertCases(std::string_view _call, std::string_view _cases)
 {
   std::string text(PROGRAM_START);
   text += _cases;
   text += "};\n#define CALL ";
   text += _call;
-  text += "\n";
+  text += '\n';
   text += PROGRAM_END;
   const ProgramRun run = RunProgram(text);
   Logger::WriteMessage(run.output.c_str());
@@ -89,7 +89,7 @@ void AssertCases(std::string_view _call, const std::string& _cases)
 }
 
 /// The cases of erff.
-const std::string ERFF_CASES =
+constexpr std::string_view ERFF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0u}, {0x00000001u, 0x00000000u, 0x00000000u, 0x00000001u, 34u},
 {0x007fffffu, 0x00000000u, 0x00000000u, 0x00906eb9u, 0u}, {0x00800000u, 0x00000000u, 0x00000000u, 0x00906ebbu, 0u},
@@ -132,7 +132,7 @@ const std::string ERFF_CASES =
 )C";
 
 /// The cases of erfcf.
-const std::string ERFCF_CASES =
+constexpr std::string_view ERFCF_CASES =
   R"C(
 {0x00000000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0u}, {0x00000001u, 0x00000000u, 0x00000000u, 0x3f800000u, 0u},
 {0x007fffffu, 0x00000000u, 0x00000000u, 0x3f800000u, 0u}, {0x00800000u, 0x00000000u, 0x00000000u, 0x3f800000u, 0u},
@@ -183,7 +183,7 @@ const std::string ERFCF_CASES =
 )C";
 
 /// The cases of fmaf.
-const std::string FMAF_CASES =
+constexpr std::string_view FMAF_CASES =
   R"C(
 {0x00000000u, 0x7f800000u, 0x3f800000u, 0x7fc00000u, 33u}, {0x7f800000u, 0x00000000u, 0x3f800000u, 0x7fc00000u, 33u},
 {0x80000000u, 0x7f800000u, 0x3f800000u, 0x7fc00000u, 33u}, {0x7f800000u, 0x3f800000u, 0xff800000u, 0x7fc00000u, 33u},

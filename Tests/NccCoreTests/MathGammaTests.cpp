@@ -70,13 +70,13 @@ int main(void)
 )C";
 
 /// Runs the call over the cases and asserts that every one gave what MPFR does.
-void AssertCases(std::string_view _call, const std::string& _cases)
+void AssertCases(std::string_view _call, std::string_view _cases)
 {
   std::string text(PROGRAM_START);
   text += _cases;
   text += "};\n#define CALL ";
   text += _call;
-  text += "\n";
+  text += '\n';
   text += PROGRAM_END;
   const ProgramRun run = RunProgram(text);
   Logger::WriteMessage(run.output.c_str());
@@ -85,7 +85,7 @@ void AssertCases(std::string_view _call, const std::string& _cases)
 }
 
 /// The cases of lgammaf.
-const std::string LGAMMAF_CASES =
+constexpr std::string_view LGAMMAF_CASES =
   R"C(
 {0x7f800000u, 0x00000000u, 0x7f800000u, 0u}, {0xff800000u, 0x00000000u, 0x7f800000u, 0u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0xffc00000u, 0x00000000u, 0x7fc00000u, 0u},
@@ -209,7 +209,7 @@ const std::string LGAMMAF_CASES =
 )C";
 
 /// The cases of tgammaf.
-const std::string TGAMMAF_CASES =
+constexpr std::string_view TGAMMAF_CASES =
   R"C(
 {0x7f800000u, 0x00000000u, 0x7f800000u, 0u}, {0xff800000u, 0x00000000u, 0x7fc00000u, 33u},
 {0x7fc00000u, 0x00000000u, 0x7fc00000u, 0u}, {0xffc00000u, 0x00000000u, 0x7fc00000u, 0u},
