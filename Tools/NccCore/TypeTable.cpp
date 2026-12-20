@@ -50,6 +50,11 @@ std::uint64_t SaturatingMultiply(std::uint64_t _left, std::uint64_t _right) noex
   return _left * _right;
 }
 
+bool IsBitIntKind(TypeKind _kind) noexcept
+{
+  return _kind == TypeKind::BitInt || _kind == TypeKind::UnsignedBitInt;
+}
+
 /// The rank of an integer kind that integer promotion leaves: int, long, long long.
 int RankOf(TypeKind _kind) noexcept
 {
@@ -68,7 +73,14 @@ int RankOf(TypeKind _kind) noexcept
 
 bool IsUnsignedKind(TypeKind _kind) noexcept
 {
-  return _kind == TypeKind::UnsignedInt || _kind == TypeKind::UnsignedLong || _kind == TypeKind::UnsignedLongLong;
+  return _kind == TypeKind::UnsignedInt || _kind == TypeKind::UnsignedLong || _kind == TypeKind::UnsignedLongLong ||
+         _kind == TypeKind::UnsignedBitInt;
+}
+
+/// The bytes a `_BitInt` of this width takes, and the alignment it has: 1, 2, 4 or 8 (ADR-023).
+std::uint64_t BitIntBytes(std::uint64_t _width) noexcept
+{
+  return _width <= 8 ? 1 : (_width <= 16 ? 2 : (_width <= 32 ? 4 : 8));
 }
 
 TypeKind UnsignedOf(TypeKind _kind) noexcept
@@ -82,6 +94,31 @@ TypeKind UnsignedOf(TypeKind _kind) noexcept
   default:
     return TypeKind::UnsignedInt;
   }
+}
+
+/// Whether the first integer type ranks below the second (C23 6.3.1.1): by width, a `_BitInt` below a standard type of
+/// its width, and the standard types in the order int, long, long long. `_count` is a `_BitInt`'s width.
+bool RankPrecedes(TypeKind _lower, std::uint64_t _lowerCount, TypeKind _higher, std::uint64_t _higherCount) noexcept
+{
+  const auto widthOf = [](TypeKind _kind, std::uint64_t _count) noexcept -> std::uint64_t
+  {
+    if (IsBitIntKind(_kind))
+    {
+      return _count;
+    }
+    return RankOf(_kind) == 1 ? 32 : 64;
+  };
+  const std::uint64_t lowerWidth = widthOf(_lower, _lowerCount);
+  const std::uint64_t higherWidth = widthOf(_higher, _higherCount);
+  if (lowerWidth != higherWidth)
+  {
+    return lowerWidth < higherWidth;
+  }
+  if (IsBitIntKind(_lower) != IsBitIntKind(_higher))
+  {
+    return IsBitIntKind(_lower);
+  }
+  return RankOf(_lower) < RankOf(_higher);
 }
 
 } // namespace
@@ -160,6 +197,25 @@ TypeId TypeTable::ArrayOf(TypeId _element, std::uint64_t _count) noexcept
   type.kind = TypeKind::Array;
   type.target = _element;
   type.count = _count;
+  const TypeId id = static_cast<TypeId>(m_types.size());
+  type.unqualified = id;
+  m_types.push_back(type);
+  m_derived.emplace(key, id);
+  return id;
+}
+
+TypeId TypeTable::BitIntOf(std::uint32_t _width, bool _isUnsigned) noexcept
+{
+  const TypeKind kind = _isUnsigned ? TypeKind::UnsignedBitInt : TypeKind::BitInt;
+  const auto key = std::make_tuple(static_cast<std::uint8_t>(kind), std::uint8_t{0}, NO_TYPE, std::uint64_t{_width});
+  const auto found = m_derived.find(key);
+  if (found != m_derived.end())
+  {
+    return found->second;
+  }
+  Type type;
+  type.kind = kind;
+  type.count = _width;
   const TypeId id = static_cast<TypeId>(m_types.size());
   type.unqualified = id;
   m_types.push_back(type);
@@ -403,6 +459,9 @@ std::uint64_t TypeTable::SizeOf(TypeId _type) const noexcept
   case TypeKind::Struct:
   case TypeKind::Union:
     return m_records[type.index].sizeBytes;
+  case TypeKind::BitInt:
+  case TypeKind::UnsignedBitInt:
+    return BitIntBytes(type.count);
   }
   return 0;
 }
@@ -430,10 +489,25 @@ std::uint32_t TypeTable::AlignOf(TypeId _type) const noexcept
   }
 }
 
+std::uint32_t TypeTable::BitWidthOf(TypeId _type) const noexcept
+{
+  const Type& type = m_types[_type];
+  if (IsBitIntKind(type.kind))
+  {
+    return static_cast<std::uint32_t>(type.count);
+  }
+  return static_cast<std::uint32_t>(SizeOf(_type) * 8);
+}
+
+bool TypeTable::IsBitInt(TypeId _type) const noexcept
+{
+  return IsBitIntKind(m_types[_type].kind);
+}
+
 bool TypeTable::IsInteger(TypeId _type) const noexcept
 {
   const TypeKind kind = m_types[_type].kind;
-  return (kind >= TypeKind::Bool && kind <= TypeKind::UnsignedLongLong) || kind == TypeKind::Enum;
+  return (kind >= TypeKind::Bool && kind <= TypeKind::UnsignedLongLong) || kind == TypeKind::Enum || IsBitIntKind(kind);
 }
 
 bool TypeTable::IsSigned(TypeId _type) const noexcept
@@ -447,6 +521,7 @@ bool TypeTable::IsSigned(TypeId _type) const noexcept
   case TypeKind::Int:
   case TypeKind::Long:
   case TypeKind::LongLong:
+  case TypeKind::BitInt:
     return true;
   case TypeKind::Enum:
   {
@@ -541,7 +616,7 @@ TypeId TypeTable::CommonArithmetic(TypeId _left, TypeId _right) const noexcept
   {
     return Basic(TypeKind::Float);
   }
-  if (leftKind == rightKind)
+  if (left == right)
   {
     return left;
   }
@@ -549,18 +624,22 @@ TypeId TypeTable::CommonArithmetic(TypeId _left, TypeId _right) const noexcept
   const bool rightUnsigned = IsUnsignedKind(rightKind);
   if (leftUnsigned == rightUnsigned)
   {
-    return RankOf(leftKind) >= RankOf(rightKind) ? left : right;
+    return RankPrecedes(rightKind, m_types[right].count, leftKind, m_types[left].count) ? left : right;
   }
-  const TypeKind unsignedKind = leftUnsigned ? leftKind : rightKind;
-  const TypeKind signedKind = leftUnsigned ? rightKind : leftKind;
-  if (RankOf(unsignedKind) >= RankOf(signedKind))
+  const TypeId unsignedType = leftUnsigned ? left : right;
+  const TypeId signedType = leftUnsigned ? right : left;
+  const TypeKind unsignedKind = m_types[unsignedType].kind;
+  const TypeKind signedKind = m_types[signedType].kind;
+  if (!RankPrecedes(unsignedKind, m_types[unsignedType].count, signedKind, m_types[signedType].count))
   {
-    return Basic(unsignedKind);
+    return unsignedType;
   }
-  if (SizeOf(Basic(signedKind)) > SizeOf(Basic(unsignedKind)))
+  if (BitWidthOf(signedType) > BitWidthOf(unsignedType))
   {
-    return Basic(signedKind);
+    return signedType;
   }
+  // The signed type has the lower rank and cannot hold the unsigned one's values, so the two are of one width and the
+  // signed one is a standard type: a `_BitInt` ranks below a standard type of its width, and above any of less.
   return Basic(UnsignedOf(signedKind));
 }
 

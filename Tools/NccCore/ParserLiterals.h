@@ -19,11 +19,13 @@ namespace Neuron::NccCore
 struct IntegerLiteral
 {
   std::uint64_t value = 0;
-  TypeKind kind = TypeKind::Int; // the type C23 6.4.4.1 gives it: Int to UnsignedLongLong
+  TypeKind kind = TypeKind::Int; // the type C23 6.4.4.1 gives it: Int to UnsignedLongLong, or BitInt or UnsignedBitInt
+  std::uint32_t bitWidth = 0;    // BitInt and UnsignedBitInt: the width the suffix `wb` or `uwb` gives it; zero otherwise
 };
 
 /// An integer constant: decimal, octal, hexadecimal or binary, with digit separators and the suffixes `u`, `l` and `ll`.
-/// BadNumber if it is not one or fits no type it may have, NotSupportedYet for a floating constant or a `wb` suffix.
+/// and `wb` and `uwb`, which make the least `_BitInt` that holds the value (C23 6.4.4.1). BadNumber if it is not one or
+/// fits no type it may have, NotSupportedYet for a floating constant.
 [[nodiscard]] std::expected<IntegerLiteral, CompileFault> ReadIntegerLiteral(std::string_view _text) noexcept;
 
 struct FloatingLiteral

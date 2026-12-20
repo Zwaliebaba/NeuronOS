@@ -261,9 +261,21 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
     return true;
   }
   if (text == "_Complex" || text == "_Imaginary" || text == "_Decimal32" || text == "_Decimal64" || text == "_Decimal128" ||
-      text == "_BitInt" || text == "_Atomic")
+      text == "_Atomic")
   {
     return Fault(CompileFault::NotSupportedYet, place);
+  }
+  if (text == "_BitInt")
+  {
+    if (_words.hasOther || _words.bitIntCount > 0)
+    {
+      return bad;
+    }
+    if (const Result<void> width = ParseBitIntWord(_words); !width)
+    {
+      return Failure(width.error());
+    }
+    return true;
   }
   if (text == "typeof" || text == "typeof_unqual")
   {
@@ -318,6 +330,40 @@ Result<bool> ParserState::TakeSpecifierWord(SpecifierContext _context, Specifier
   return false;
 }
 
+Result<void> ParserState::ParseBitIntWord(SpecifierWords& _words)
+{
+  // `_BitInt ( constant-expression )`: the width is at least 1, and for a signed one 2, which ResolveSpecifiers checks
+  // when it knows the sign, and at most BITINT_WIDTH_MAX (C23 6.7.2.7).
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ConstantValue> constant = ParseConstantExpression();
+  if (!constant)
+  {
+    return Failure(constant.error());
+  }
+  const bool isNegative = T().IsSigned(constant->type) && static_cast<std::int64_t>(constant->value) < 0;
+  if (isNegative || constant->value == 0 || constant->value > BITINT_WIDTH_MAX)
+  {
+    return Fault(CompileFault::OutOfRange, constant->place);
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!_words.hasTypeWord)
+  {
+    _words.typePlace = place;
+    _words.hasTypeWord = true;
+  }
+  _words.bitIntCount = 1;
+  _words.bitIntWidth = static_cast<std::uint32_t>(constant->value);
+  _words.bitIntPlace = constant->place;
+  return {};
+}
+
 Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifiers& _specifiers, const SpecifierWords& _words)
 {
   const Failure invalid = Fault(CompileFault::BadDeclarationSpecifiers, _words.typePlace);
@@ -338,7 +384,21 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
     const bool isUnsigned = _words.unsignedCount > 0;
     const int sign = _words.signedCount + _words.unsignedCount;
     TypeKind kind = TypeKind::Int;
-    if (floating > 0)
+    TypeId bitIntType = NO_TYPE;
+    if (_words.bitIntCount > 0)
+    {
+      // `_BitInt(N)` beside `signed` or `unsigned` and no other type word; a signed one holds a sign bit and a bit more.
+      if (floating + _words.voidCount + _words.charCount + _words.shortCount + _words.intCount + _words.longCount + _words.boolCount > 0)
+      {
+        return invalid;
+      }
+      if (!isUnsigned && _words.bitIntWidth < 2)
+      {
+        return Fault(CompileFault::OutOfRange, _words.bitIntPlace);
+      }
+      bitIntType = T().BitIntOf(_words.bitIntWidth, isUnsigned);
+    }
+    else if (floating > 0)
     {
       // `float`, `double` and `long double`, which is double here (Design/Compiler.md, "What C means here").
       const bool isLongDouble = _words.doubleCount > 0 && _words.longCount == 1;
@@ -396,7 +456,7 @@ Result<void> ParserState::ResolveSpecifiers(SpecifierContext _context, Specifier
     {
       kind = isUnsigned ? TypeKind::UnsignedInt : TypeKind::Int;
     }
-    _specifiers.type = T().Basic(kind);
+    _specifiers.type = bitIntType != NO_TYPE ? bitIntType : T().Basic(kind);
   }
   else
   {
@@ -753,7 +813,7 @@ Result<void> ParserState::AddBitField(const Specifiers& _specifiers, TypeId _typ
     return Failure(width.error());
   }
   const bool isNegative = T().IsSigned(width->type) && static_cast<std::int64_t>(width->value) < 0;
-  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : 8 * T().SizeOf(_type);
+  const std::uint64_t widthMax = T().KindOf(_type) == TypeKind::Bool ? 1 : T().BitWidthOf(_type);
   if (isNegative || width->value > widthMax || (width->value == 0 && !_name.empty()))
   {
     return Fault(CompileFault::BadBitField, width->place);
@@ -903,7 +963,7 @@ Result<TypeId> ParserState::ParseEnumSpecifier(Specifiers& _specifiers)
     {
       return Failure(underlying.error());
     }
-    if (!T().IsInteger(underlying->type) || T().KindOf(underlying->type) == TypeKind::Enum)
+    if (!T().IsInteger(underlying->type) || T().KindOf(underlying->type) == TypeKind::Enum || T().IsBitInt(underlying->type))
     {
       return Fault(CompileFault::BadDeclarationSpecifiers, underlying->place);
     }

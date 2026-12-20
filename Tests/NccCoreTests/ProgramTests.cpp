@@ -576,6 +576,25 @@ int main(void)
     Assert::AreEqual(4u, run.error.place.line);
   }
 
+  TEST_METHOD(ABitPreciseIntegerNeverCrossesAnInterface)
+  {
+    // An operation with a `_BitInt` parameter is refused where the program imports its interface, and the same operation
+    // with a plain integer is not.
+    constexpr std::string_view HEAD = "#include \"Nc/Nc.h\"\nstruct NC_INTERFACE(NC_FUSED) Probe;\ntypedef struct Probe Probe;\n";
+    constexpr std::string_view TAIL =
+      "int main(void)\n{\n  Probe* probe = NC_IMPORT(Probe);\n  (void)ProbeSend(probe, 1);\n  return 0;\n}\n";
+    for (const std::string_view parameter : {"_BitInt(8) _value", "unsigned _BitInt(64) _value", "signed _BitInt(2) _value"})
+    {
+      const std::string text =
+        std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, " + std::string(parameter) + ") NC_WRITE;\n" + std::string(TAIL);
+      const auto compiled = CompileWithLibrary({{"Program.c", text}});
+      Assert::IsFalse(compiled.has_value());
+      Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::TypeCannotCross);
+    }
+    const std::string good = std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _value) NC_WRITE;\n" + std::string(TAIL);
+    Assert::IsTrue(CompileWithLibrary({{"Program.c", good}}).has_value());
+  }
+
   TEST_METHOD(ANameDefinedNowhereButNeverReachedIsNot)
   {
     AssertReturned(RunProgram(R"C(int Missing(void);

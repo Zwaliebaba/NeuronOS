@@ -179,6 +179,10 @@ inline void ExpectParses(std::string_view _text)
     return "union " + std::string(_types.RecordOf(_type).tag) + qualifiers;
   case TypeKind::Enum:
     return "enum " + std::string(_types.EnumOf(_type).tag) + qualifiers;
+  case TypeKind::BitInt:
+    return "_BitInt(" + std::to_string(type.count) + ")" + qualifiers;
+  case TypeKind::UnsignedBitInt:
+    return "unsigned _BitInt(" + std::to_string(type.count) + ")" + qualifiers;
   default:
     return std::string(NAMES[static_cast<std::size_t>(type.kind)]) + qualifiers;
   }

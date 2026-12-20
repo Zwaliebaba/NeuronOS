@@ -143,6 +143,7 @@ struct CondValue
   }
   const std::string suffix = LowerAscii(std::string_view(text).substr(i));
   bool hasUnsigned = false;
+  bool isBitPrecise = false;
   if (suffix.empty() || suffix == "l" || suffix == "ll")
   {
     hasUnsigned = false;
@@ -153,7 +154,16 @@ struct CondValue
   }
   else if (suffix == "wb" || suffix == "uwb" || suffix == "wbu")
   {
-    return Fail(CompileFault::NotSupportedYet, place);
+    // A `_BitInt` constant is an intmax_t, or a uintmax_t with the `u`, and holds what its width does, which is at most
+    // 64 bits, or 63 for a signed one (C23 6.10.2). Both letters of `wb` are in one case.
+    const std::string_view pair = std::string_view(text).substr(i + (suffix == "uwb" ? 1 : 0), 2);
+    hasUnsigned = suffix != "wb";
+    isBitPrecise = true;
+    if ((pair[0] == 'w') != (pair[1] == 'b') ||
+        (!hasUnsigned && value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
+    {
+      return Fail(CompileFault::BadCondition, place);
+    }
   }
   else
   {
@@ -161,7 +171,7 @@ struct CondValue
   }
   CondValue result;
   result.bits = value;
-  result.isUnsigned = hasUnsigned || value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+  result.isUnsigned = hasUnsigned || (!isBitPrecise && value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()));
   return result;
 }
 

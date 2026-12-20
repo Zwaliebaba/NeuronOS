@@ -312,7 +312,8 @@ private:
 
   // ---- Types ----
 
-  /// The type an operation reads a value of: an enum as its underlying type, a pointer as unsigned long.
+  /// The type an operation reads a value of: an enum as its underlying type, a pointer as unsigned long, and a `_BitInt`
+  /// as the integer whose slot it lives in: int or unsigned int up to 32 bits, long long or unsigned long long above.
   TypeKind BasicKind(TypeId _type) const noexcept
   {
     const TypeId type = m_types.Unqualified(_type);
@@ -320,6 +321,10 @@ private:
     {
     case TypeKind::Enum:
       return BasicKind(m_types.EnumOf(type).underlying);
+    case TypeKind::BitInt:
+      return m_types.BitWidthOf(type) <= 32 ? TypeKind::Int : TypeKind::LongLong;
+    case TypeKind::UnsignedBitInt:
+      return m_types.BitWidthOf(type) <= 32 ? TypeKind::UnsignedInt : TypeKind::UnsignedLongLong;
     case TypeKind::Pointer:
     case TypeKind::Nullptr:
     case TypeKind::Function:
@@ -508,12 +513,64 @@ private:
     EmitF(opcode, _slot, _near.base, static_cast<std::uint16_t>(_near.offset));
   }
 
+  /// Brings the value in `_slot`, if its type is a `_BitInt` narrower than its slot, back to what its width holds: a
+  /// signed one sign-extended from its top bit and an unsigned one with nothing above it, as every value of the type
+  /// lives in a slot (ADR-023). Any other type is left as it is.
+  void NormalizeBits(std::uint16_t _slot, TypeId _type) noexcept
+  {
+    if (!m_types.IsBitInt(_type))
+    {
+      return;
+    }
+    const std::uint32_t width = m_types.BitWidthOf(_type);
+    const bool is64 = width > 32;
+    const std::uint32_t slotBits = is64 ? 64u : 32u;
+    if (width == slotBits)
+    {
+      return;
+    }
+    const bool isSigned = m_types.IsSigned(_type);
+    if (!is64 && (width == 8 || width == 16))
+    {
+      EmitF(isSigned ? (width == 8 ? Opcode::SExt8To32 : Opcode::SExt16To32) : (width == 8 ? Opcode::ZExt8 : Opcode::ZExt16), _slot, _slot,
+            0);
+      return;
+    }
+    const std::uint16_t number = AllocateSlot();
+    if (isSigned)
+    {
+      EmitK(Opcode::Const32, number, slotBits - width);
+      EmitF(is64 ? Opcode::Shl64 : Opcode::Shl32, _slot, _slot, number);
+      EmitF(is64 ? Opcode::ShrS64 : Opcode::ShrS32, _slot, _slot, number);
+      return;
+    }
+    EmitConstant(number, (std::uint64_t{1} << width) - 1, is64);
+    EmitF(is64 ? Opcode::And64 : Opcode::And32, _slot, _slot, number);
+  }
+
   void Load(std::uint16_t _slot, Location _location, TypeId _type) noexcept
   {
     const Location near = Near(_location);
     if (near.bitWidth != 0)
     {
       LoadBits(_slot, near, _type);
+      return;
+    }
+    if (m_types.IsBitInt(_type))
+    {
+      // The bytes it takes, extended as its type says; bytes of memory may hold anything, so a width that is not the
+      // bytes' is then cut to.
+      const bool isSigned = m_types.IsSigned(_type);
+      const std::uint64_t bytes = m_types.SizeOf(_type);
+      const Opcode opcode = bytes == 1   ? (isSigned ? Opcode::Ld8S : Opcode::Ld8U)
+                            : bytes == 2 ? (isSigned ? Opcode::Ld16S : Opcode::Ld16U)
+                            : bytes == 4 ? (isSigned ? Opcode::Ld32S : Opcode::Ld32U)
+                                         : Opcode::Ld64;
+      EmitF(opcode, _slot, near.base, static_cast<std::uint16_t>(near.offset));
+      if (m_types.BitWidthOf(_type) != 8 * bytes)
+      {
+        NormalizeBits(_slot, _type);
+      }
       return;
     }
     Opcode opcode = Opcode::Ld64;
@@ -569,8 +626,15 @@ private:
 
   // ---- Conversions ----
 
-  /// Converts the value in `_source`, of type `_from`, to `_to`, into `_target` (Design/Compiler.md, "Slots").
+  /// Converts the value in `_source`, of type `_from`, to `_to`, into `_target` (Design/Compiler.md, "Slots"). To a
+  /// `_BitInt` it is converted as the integer of its slot, and then cut to its width.
   void Convert(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
+  {
+    ConvertToSlot(_target, _source, _from, _to);
+    NormalizeBits(_target, _to);
+  }
+
+  void ConvertToSlot(std::uint16_t _target, std::uint16_t _source, TypeId _from, TypeId _to) noexcept
   {
     const TypeKind to = BasicKind(_to);
     const auto move = [&]() noexcept
@@ -1144,6 +1208,7 @@ private:
       const std::uint16_t zero = AllocateSlot();
       EmitK(Opcode::Const32, zero, 0);
       EmitF(Is64(_expr.type) ? Opcode::Sub64 : Opcode::Sub32, _target, zero, value);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::BitNot:
@@ -1160,6 +1225,7 @@ private:
         EmitK(Opcode::Const32, ones, 0xFFFFFFFFu);
       }
       EmitF(is64 ? Opcode::Xor64 : Opcode::Xor32, _target, value, ones);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::LogicalNot:
@@ -1181,6 +1247,7 @@ private:
       const std::uint16_t left = Operand(_expr.first, _depth);
       const std::uint16_t right = Operand(_expr.second, _depth);
       Arithmetic(_expr.op, _target, left, right, ExprOf(_expr.first).type);
+      NormalizeBits(_target, _expr.type);
       return;
     }
     case ExprKind::PointerAdd:
@@ -1282,6 +1349,7 @@ private:
     {
       Convert(work, old, type, operationType);
       Arithmetic(_expr.op, work, work, right, operationType);
+      NormalizeBits(work, operationType);
     }
     const std::uint16_t result = slot != NO_SLOT ? static_cast<std::uint16_t>(slot) : AllocateSlot();
     Convert(result, work, operationType, type);
@@ -1354,7 +1422,11 @@ private:
     else
     {
       EmitK(Is64(type) ? Opcode::AddI64 : Opcode::AddI32, value, isIncrement ? 1u : 0xFFFFFFFFu);
-      if (!Is64(type))
+      if (m_types.IsBitInt(type))
+      {
+        NormalizeBits(value, type);
+      }
+      else if (!Is64(type))
       {
         Convert(value, value, m_types.Basic(TypeKind::Int), type); // a char or a short is narrowed again
       }
