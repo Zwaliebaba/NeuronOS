@@ -530,7 +530,7 @@ This is the draft for that ADR.
   | The library's | Becomes |
   |---|---|
   | `memcpy`, `memmove`; `memset`; `memcmp` | `copy`; `fill`; `compare` |
-  | `sqrt`, `sqrtf` | `fsqrt64`, `fsqrt32` |
+  | `__nc_sqrt`, `__nc_sqrtf` (`sqrt` and `sqrtf` are ordinary functions that set `errno` and then use them) | `fsqrt64`, `fsqrt32` |
   | The bit counts of `<stdbit.h>` | `clz`, `ctz`, `popcnt` |
   | The upper half of a product | `mulhs64`, `mulhu64` |
   | The last step of `exit`; `abort` | `end`; `stop` |

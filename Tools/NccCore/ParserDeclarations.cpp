@@ -14,8 +14,9 @@ namespace Neuron::NccCore
 namespace
 {
 
-constexpr std::array BUILT_IN_NAMES = std::to_array<std::string_view>(
-  {"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end", "__nc_va_start", "sqrt", "sqrtf"});
+constexpr std::array BUILT_IN_NAMES =
+  std::to_array<std::string_view>({"memcpy", "memmove", "memset", "memcmp", "__nc_end", "__nc_stop", "__nc_heap_begin", "__nc_heap_end",
+                                   "__nc_va_start", "__nc_sqrt", "__nc_sqrtf"});
 
 /// Whether `_value` is one of the values the integer type `_type` holds.
 bool FitsType(const TypeTable& _types, std::int64_t _value, TypeId _type) noexcept

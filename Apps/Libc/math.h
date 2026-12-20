@@ -1,8 +1,8 @@
 // math.h — the library's, stage 2b (Design/Compiler.md, "The stages"): the routines whose result is exact, or is one
 // correctly rounded operation. sqrt is an instruction, and the rest of the mathematics (exp, log, pow, the
 // trigonometric functions, fma, hypot, cbrt) comes with stage 3. The rounding mode is always to nearest, there are no
-// exception flags, and errno is not set, which this library does not have: where C says it is, the value C returns is
-// all there is.
+// exception flags, and math_errhandling is MATH_ERRNO: errno is set where C says an error occurs, and where it says
+// one may, as glibc does (Math.c has the table).
 #pragma once
 
 #include <stddef.h>
@@ -27,7 +27,7 @@
 
 #define MATH_ERRNO 1
 #define MATH_ERREXCEPT 2
-#define math_errhandling 0
+#define math_errhandling MATH_ERRNO
 
 typedef float float_t;
 typedef double double_t;
@@ -55,9 +55,9 @@ int NcLibcIsLessGreater(double _left, double _right);
 #define islessgreater(x, y) NcLibcIsLessGreater((double)(x), (double)(y))
 #define isunordered(x, y) NcLibcIsUnordered((double)(x), (double)(y))
 
-/// The square root is an instruction, correctly rounded.
-NC_BUILTIN double sqrt(double _value);
-NC_BUILTIN float sqrtf(float _value);
+/// The square root, correctly rounded: EDOM for a number below zero, and the instruction for the rest.
+double sqrt(double _value);
+float sqrtf(float _value);
 long double sqrtl(long double _value);
 
 double fabs(double _value);
@@ -166,3 +166,14 @@ float asinf(float _x);
 float acosf(float _x);
 float atanf(float _x);
 float atan2f(float _y, float _x);
+
+/// The error function and its complement, and the fused multiply-add, for float, each correctly rounded
+/// (MathError.c). fmaf is _x * _y + _z rounded once.
+float erff(float _x);
+float erfcf(float _x);
+float fmaf(float _x, float _y, float _z);
+
+/// A quiet number that is not a number, whatever the string. The string is not read.
+double nan(const char* _text);
+float nanf(const char* _text);
+long double nanl(const char* _text);
