@@ -35,10 +35,10 @@
 - [ ] Includes are spelled from the repository root; nothing reaches across a layer (§2); nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13)
 - [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters`; a new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or this PR adds none
 - [ ] No setting from §3 changed or dropped, no warning silenced
-- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, and `Asan` differs from Debug only in what the sanitizer needs
+- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, `Asan` differs from Debug only in what the sanitizer needs, and `Fuzz` from `Asan` only in `EnableFuzzer`
 - [ ] No third-party code and no package (R14); cryptography meets R15, known-answer tests included
 - [ ] Network-crossing calls take a deadline and report the kind of failure (R20), remote writes belong to a durable intent (R22), data leaves only through the egress check (R23), no interface offered to an app names anything on the platform (R26), replicated logic is deterministic (R21)
-- [ ] Every new parser of bytes from another machine or from storage has a fuzz target
+- [ ] Every new parser of bytes from another machine or from storage has a fuzz target, and every fuzz target ran clean in `Fuzz|x64`
 - [ ] Only the lines the task required were changed
 
 ## Anything you had to bend

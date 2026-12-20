@@ -38,6 +38,11 @@ name: Build
 # it. It builds the libraries and the suites and runs the suites; the checkers run once, in the
 # Debug job. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
 #
+# AND FUZZ, the fuzz targets (owner decision, 2026-12-20; ADR-022). Each target in Fuzz/ is built in the
+# Fuzz configuration -- Asan with libFuzzer -- and run for 60 seconds by Build/RunFuzz.py, from seeds it makes fresh:
+# ncc's components of Apps/CompilerTests for the component reader. Sixty seconds is a smoke test: it finds what is
+# shallow and proves the target still runs. Deep fuzzing is a longer run on a developer's machine.
+#
 # ── What is pinned, and what is not ────────────────────────────────────────────────────────
 #
 # THE RUNNER IS THE VISUAL STUDIO 2026 IMAGE, named outright (owner decision, 2026-12-19):
@@ -256,6 +261,71 @@ jobs:
         with:
           name: test-results-asan
           path: TestResults
+          if-no-files-found: ignore
+
+  fuzz:
+    name: Fuzz|x64
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # The fuzz targets load the AddressSanitizer runtime, a DLL beside the compiler and not in System32 (ADR-013), so
+      # the directory of the MSVC tools goes on the PATH for the run.
+      - name: Import the MSVC tools directory
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          $tools = cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set VCToolsInstallDir" |
+            Select-String '^VCToolsInstallDir=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if (-not $tools) { throw "VsDevCmd did not say where the MSVC tools are." }
+          $bin = Join-Path $tools 'bin\Hostx64\x64'
+          Write-Output "MSVC tools: $bin"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      # ncc, which makes the component reader's seeds, in Debug: it has no Fuzz configuration.
+      - name: Build ncc
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /t:Tools\Ncc /p:Configuration=Debug /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror
+
+      - name: Build the fuzz targets
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /p:Configuration=Fuzz /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-fuzz.log`;Verbosity=normal
+
+      - name: Run the fuzz targets
+        shell: pwsh
+        run: python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --seconds 60
+
+      - name: Upload what a fuzz target found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: x64/Fuzz/Work/*/artifacts
+          if-no-files-found: ignore
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-fuzz
+          path: build-fuzz.log
           if-no-files-found: ignore
 
   format:

@@ -9,8 +9,8 @@ Each file runs as
 
   clang-tidy --quiet <file> -- --driver-mode=cl /std:c++23preview /EHsc /DUNICODE /D_UNICODE /W4 /D<defines> /I<dirs>
 
-with the defines and include directories read from the file's .vcxproj (Debug|x64, the configuration CI builds) by
-CheckProjectFiles.py's parser, so the linter and the build cannot disagree about them. UNICODE and _UNICODE come from
+with the defines and include directories read from the file's .vcxproj (Debug|x64, the configuration CI builds, or a
+fuzz target's Fuzz|x64) by CheckProjectFiles.py's parser, so the linter and the build cannot disagree about them. UNICODE and _UNICODE come from
 CharacterSet=Unicode, which every project sets. /W4 is the projects' warning level; /WX is not passed, because
 WarningsAsErrors in .clang-tidy already decides what a finding is. The Windows macro family is not passed: the port's
 own header owns it (AGENTS.md §4), and a /D copy would be a macro redefinition that WarningsAsErrors turns fatal.
@@ -95,10 +95,12 @@ def collect_units(projects):
 
 
 def project_switches(project, dry_run):
+  # A fuzz target has no Debug|x64; its one configuration, Fuzz|x64, is Debug's settings with the sanitizers (ADR-022).
+  configuration = CONFIGURATION if CONFIGURATION in project.configurations else project.configurations[0]
   switches = list(FIXED_SWITCHES)
-  for define in Registry.split_list(project.metadata("ClCompile", "PreprocessorDefinitions", CONFIGURATION)):
+  for define in Registry.split_list(project.metadata("ClCompile", "PreprocessorDefinitions", configuration)):
     switches.append(f"/D{define}")
-  for directory in project.include_directories(CONFIGURATION):
+  for directory in project.include_directories(configuration):
     switches.append("/I" + expand_msbuild(directory, dry_run))
   return switches
 

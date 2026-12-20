@@ -168,7 +168,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 | Rule | Enforced by |
 |---|---|
 | The naming table's casing and prefixes, R1, R3, R5's template parameters, R8 | [`.clang-tidy`](.clang-tidy), gated in CI over the whole tree |
-| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry, R28's one way to a hash, the shape of `Apps/` | `Build/CheckProjectFiles.py`, gated in CI |
+| R2 affixes and `_t`, R7 file names and project registration, R11 spellings, §2 directory shape and include spelling, §3 the settings every project must carry, R28's one way to a hash, the shape of `Apps/` and `Fuzz/` | `Build/CheckProjectFiles.py`, gated in CI |
 | R4, R5's `enum class`, R6, R9, R10, and all of [C for apps](#c-for-apps) | Review. Check your own diff against the table before handing it back. |
 
 **Both checkers gate in CI** (§6). A rule nobody can run is a rule that rots, so a rule that moves into either checker's row gets its check in the same change, and `python Build\CheckProjectFiles.py --list-rules` says what the second one covers.
@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)). None of them touches the platform, so there is no port and no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and a fuzz target ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). None of them touches the platform, so there is no port and no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -197,6 +197,9 @@ Tests/
                         ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
                           and NccCoreTests Runtime, which runs what it compiles
 
+Fuzz/
+└── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
+
 Apps/                   ← an app's C, compiled by ncc and never by MSVC; no project
 ├── Nc                  ← the C headers NeuronCore offers an app
 ├── Libc                ← the C library an app links, as C
@@ -215,13 +218,14 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC; no pr
 
 **The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service or a tool is an executable project, and a test suite is a native unit-test project. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, or inside `Tests/` if it is a test suite.
+**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, and a test suite is a native unit-test project. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, or inside `Fuzz/` if it is a fuzz target.
 
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
 - **`<Project>/<Platform>/`** holds the code for one platform: `Windows/` today. Only the project that implements the platform contract has such a directory, and only the files in it include the platform's headers. Platform-neutral code never includes a header from inside one. It calls the port through the platform contract's headers. That is what keeps the next platform a port rather than a rewrite.
 - **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler, ncc, with its front. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
 - **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19).
+- **`Fuzz/<Name>Fuzz/`** is the directory of a fuzz target, flat like the rest: a console application whose one source file is libFuzzer's entry, and which references the libraries it exercises. `Fuzz/` is a grouping like `Tests/`, holding one directory per target and nothing else ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
 - **`Apps/<Name>/`** is a directory of an app's C, flat like the rest: `.c` and `.h` files, PascalCase, with the C standard's own header names kept in `Apps/Libc`. It belongs to no project: ncc compiles it and MSVC never does. `Apps/` is a grouping like `Tests/`, holding directories and nothing else, and `Build/CheckProjectFiles.py` holds its shape ([ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)).
 
 **Includes are spelled from the repository root.** Write `#include "Broker/CapTable.h"`, even from inside `Broker/`. The repository root, as `$(SolutionDir)`, is the only include directory a project adds for project headers. That makes every edge in the tree greppable: a `#include` of a platform's header outside a port, or of one service's header in another, is a layering violation you can see in the diff. A test suite's own header is spelled from the root like any other, `#include "Tests/PCodeTests/DescriptionBytes.h"`, and so is a development tool's: `#include "Tools/Assembler/Assembler.h"`. The one exception is `#include "pch.h"`, which is each project's own and comes first in every `.cpp`, as MSVC requires.
@@ -262,6 +266,8 @@ That check matters more than it looks, because **CI does not build Release** (§
 
 **There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). Each library and each test suite has it on x64, and an application does not; there is none on ARM64. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on.
 
+**A fourth, `Fuzz`, is `Asan` with libFuzzer** ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). It differs from `Asan` in `EnableFuzzer` alone, and it is x64 only. Each library has it, so that a fuzz target sees coverage in the code it exercises, and a fuzz target has it and nothing else; the suites and the applications are not built in it.
+
 **Build through the solution, never a `.vcxproj` directly.** Output paths and the include directory are anchored on `$(SolutionDir)`, and MSBuild defines `SolutionDir` only for a solution build. `msbuild Broker\Broker.vcxproj` resolves every one of those paths against the *project* folder instead. **It does not fail — that is the problem.** Output lands in the wrong place, and the next solution build links against whichever copy is staler. To build one project, use `/t:<Project>` on the solution.
 
 ```powershell
@@ -279,6 +285,10 @@ msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64 /m /v:minimal /
 
 # The libraries and the suites under AddressSanitizer, one project at a time (ADR-013).
 msbuild NeuronCore.slnx /p:Configuration=Asan /p:Platform=x64 /m:1 /v:minimal /nologo
+
+# The libraries and the fuzz targets, then each target from seeds ncc compiles, for an hour (ADR-022).
+msbuild NeuronCore.slnx /p:Configuration=Fuzz /p:Platform=x64 /m /v:minimal /nologo
+python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --seconds 3600
 ```
 
 **Run the tests.** There are four kinds:
@@ -286,7 +296,7 @@ msbuild NeuronCore.slnx /p:Configuration=Asan /p:Platform=x64 /m:1 /v:minimal /n
 - **Unit tests.** Everything outside a port touches no platform — the library, crypto, encodings, CRDT merges, the verifier and the interpreter, the rules that judge the key-event log — and a `<Project>Tests` suite exercises it. A suite is an MSVC CppUnitTest DLL, shown in Visual Studio's Test Explorer and run in CI through `vstest.console.exe`. This is why a port is kept narrow: whatever is in it can't be tested this way. Two kinds of unit test carry more than the rest. The rules that decide authority and commitment keep no state, and a harness runs them against every ordering up to a stated bound ([`Design/Identity.md`](Design/Identity.md#concurrent-identity-events)). And every P-code instruction has known-answer tests for each case in which it stops the instance, and every verifier rule a component it refuses, written out as encoded instructions: no program that stays inside what C defines reaches those cases, so the compiler tests below never do.
 - **System tests.** Real installations are started on this machine — NeuronCore's own processes, talking over UDP on the loopback interface — a result line is collected from each test and they are stopped, all under a hard timeout. A hang is a failure, not a slow pass. This is where a port, confinement, IPC and the session are tested, because nothing else exercises them. Whether they are driven by a script under `Build/` or by a test suite is settled with the first one.
 - **Compiler tests.** Each test program is built twice: by the compiler into P-code and run on the interpreter, and by a reference compiler for the machine itself. The two must print the same. This is the only outside reference P-code has, so a compiler feature without such a test is unverified. The programs stay inside what C defines. **The reference compiler is clang on Linux**, where C's types have the sizes P-code gives them, pinned to `LLVM_VERSION` ([ADR-015](Design/ADR/ADR-015-the-reference-compiler.md)). Each program is a file in `Apps/CompilerTests/` whose leading comment states what it prints and the status it ends with: `NccCoreTests` holds ncc to those lines, and `Build/RunReferenceTests.py` holds clang to them, at `-O0` and `-O2` under AddressSanitizer and UndefinedBehaviorSanitizer, which is also where a test program that leaves what C defines is caught. A program only ncc can answer for — a fault, a refusal, an interface NeuronCore offers — stays in the suite with a written expectation, the weaker kind of test.
-- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, an executable built with `/fsanitize=fuzzer` and `/fsanitize=address`, and CI runs each one for a bounded time. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. MSVC calls its libFuzzer support experimental; how the fuzz projects are laid out is settled with the first one.
+- **Fuzz targets.** Every parser of bytes that arrive from another machine or from storage — key events, capability tokens, manifests, changes, components, network packets — has a libFuzzer target, a project in `Fuzz/` built in the `Fuzz` configuration, and CI runs each one for a minute from seeds made fresh from the tree: for the component reader, every compiler test compiled by ncc. A parser is where untrusted input meets C++, and a known-answer test only checks the inputs someone thought of. A target checks what the parser promises about what it accepts, not only that it did not crash. MSVC calls its libFuzzer support experimental, and runs it at a tenth of clang's speed: the minute in CI is a smoke test, and a search for deep defects is a longer run by hand, whose findings become known-answer tests ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
 
 **What MSVC cannot check, and what stands in for it.** MSVC has AddressSanitizer and no other sanitizer: nothing reports signed overflow, an out-of-range shift or a misaligned access at run time. So the code that must have no undefined behavior (R21, R27) gets it from how it is written — unsigned arithmetic, explicit range checks before a shift or a division — and from tests of exactly those edges, not from a tool. What MSVC does have, AddressSanitizer, runs every unit suite in CI as the `Asan` configuration ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). A report ends the suite's process at the first bad access, so the rest of that suite does not run: fix the access, then run again.
 
@@ -412,12 +422,13 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has four jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has five jobs:
 
 | Job | Steps |
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
 | **Windows**, **Asan\|x64** | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn |
+| **Windows**, **Fuzz\|x64** | build ncc → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc compiles (ADR-022) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
 
@@ -425,7 +436,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
-**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** The solution and the three scripts exist, so none of today's steps is guarded. A step added before its input exists — the first fuzz target, the first system test — is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
+**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** The solution and the three scripts exist, so none of today's steps is guarded. A step added before its input exists — the first system test — is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
 **CI is the only build an agent in a Linux container gets** (§3). Push, and read the Windows job before you claim anything about the code.
 
@@ -440,7 +451,7 @@ The Windows job runs on the Visual Studio 2026 image, named outright as `windows
 - [ ] Includes are spelled from the root, nothing reaches across a layer (§2), and nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13).
 - [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters` of every project involved. A new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or the change adds none.
 - [ ] No project's `LanguageStandard`, `ConformanceMode`, `WarningLevel`, `TreatWarningAsError` or floating-point setting was changed, and no warning was silenced.
-- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, and `Asan` differs from Debug only in what the sanitizer needs.
+- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, `Asan` differs from Debug only in what the sanitizer needs, and `Fuzz` from `Asan` only in `EnableFuzzer`.
 - [ ] No third-party code and no package (R14). Cryptography meets R15, including the known-answer tests.
 - [ ] A size that came from outside is checked against a ceiling before anything is allocated for it (R16).
 - [ ] Anything that may cross the network travels in the NeuronCore protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Nothing in the runtime relies on what the compiler would or would not emit (R27). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25). Every hash is taken with its kind, and no format fixes the size or the algorithm of a key or a signature (R28).
