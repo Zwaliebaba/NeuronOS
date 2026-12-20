@@ -85,7 +85,10 @@ enum class ExprKind : std::uint8_t
   PostDecrement,     //
   Call,              // calls `first`, a value of type pointer to function, with the arguments, each converted to its
                      // parameter's type. The arguments are `arguments[argumentFirst ...]`
-  ImportHandle       // `NC_IMPORT(Type)`: the handle number of the import of the interface `type` points to
+  ImportHandle,      // `NC_IMPORT(Type)`: the handle number of the import of the interface `type` points to
+  VaArg              // `va_arg(first, type)`: `first` a modifiable lvalue of pointer type into a block of further
+                     // arguments, 8 bytes each. The value is read from where it points, and it moves on by 8. A
+                     // struct or a union is there as the address of a copy, and that address is the value
 };
 
 /// The operator of a Binary or a CompoundAssign.

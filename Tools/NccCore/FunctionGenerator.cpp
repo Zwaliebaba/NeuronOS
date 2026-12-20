@@ -107,6 +107,8 @@ public:
         m_homes[parameter] = Home{Home::Kind::Slot, slot, 0};
       }
     }
+    // A function that takes a varying number of arguments has one more: the address of the block that holds them.
+    m_varargsSlot = m_types.SignatureOf(decl.type).isVariadic ? AllocateSlot() : 0;
     m_output.parameterCount = m_nextSlot;
     for (std::uint32_t index = 0; index < decl.localCount; ++index)
     {
@@ -874,6 +876,9 @@ private:
     case ExprKind::Call:
       Call(expr, _target, _depth);
       break;
+    case ExprKind::VaArg:
+      VaArg(expr, _target, _depth); // moves the list on whether or not its value is wanted
+      break;
     case ExprKind::Comma:
       Value(expr.first, NO_SLOT, _depth + 1);
       m_nextSlot = mark;
@@ -954,6 +959,9 @@ private:
       EmitK(Opcode::Const32, _target, number);
       return;
     }
+    case ExprKind::VaArg:
+      VaArg(_expr, _target, _depth);
+      return;
     case ExprKind::ImportHandle:
     {
       const std::string_view name = m_types.RecordOf(m_types.Unqualified(_expr.operationType)).tag;
@@ -1256,8 +1264,11 @@ private:
     const bool isDirect = callee.kind == ExprKind::FunctionAddress;
 
     // The run of slots: the function's number for a call through a pointer, the stack's address, where a struct
-    // result goes, the arguments.
-    const std::uint32_t parameterCount = 1 + (returnsRecord ? 1 : 0) + _expr.argumentCount;
+    // result goes, the arguments, and for a function that takes a varying number of them, the address of a block on
+    // this function's stack that holds the further ones, 8 bytes each (Design/Compiler.md, "Calls").
+    const Signature& signature = m_types.SignatureOf(functionType);
+    const auto namedCount = static_cast<std::uint32_t>(signature.parameters.size());
+    const std::uint32_t parameterCount = 1 + (returnsRecord ? 1 : 0) + namedCount + (signature.isVariadic ? 1 : 0);
     const std::uint16_t base = AllocateSlots(parameterCount + (isDirect ? 0 : 1));
     if (!isDirect)
     {
@@ -1272,7 +1283,7 @@ private:
       result = next++;
       Materialize(Location{STACK_SLOT, AllocateTemporary(m_types.SizeOf(returns))}, result);
     }
-    for (std::uint32_t index = 0; index < _expr.argumentCount; ++index)
+    for (std::uint32_t index = 0; index < namedCount; ++index)
     {
       const ExprId argument = m_program.arguments[_expr.argumentFirst + index];
       const TypeId type = ExprOf(argument).type;
@@ -1291,6 +1302,10 @@ private:
       {
         Value(argument, slot, _depth + 1);
       }
+    }
+    if (signature.isVariadic)
+    {
+      FurtherArguments(_expr, namedCount, static_cast<std::uint16_t>(next + namedCount), _depth);
     }
     std::uint16_t valueSlot = 0;
     if (returnsValue)
@@ -1318,6 +1333,63 @@ private:
     if (returnsRecord)
     {
       Move(_target, result);
+    }
+  }
+
+  /// The block of a call's further arguments, 8 bytes each, and its address in `_slot`. A struct or a union is copied,
+  /// and the copy's address is what the block holds.
+  void FurtherArguments(const Expr& _expr, std::uint32_t _namedCount, std::uint16_t _slot, std::uint32_t _depth) noexcept
+  {
+    const std::uint32_t furtherCount = _expr.argumentCount - _namedCount;
+    const std::uint64_t block = AllocateTemporary(std::uint64_t{8} * furtherCount);
+    const TypeId word = m_types.Basic(TypeKind::UnsignedLong);
+    for (std::uint32_t index = 0; index < furtherCount; ++index)
+    {
+      const std::uint32_t mark = m_nextSlot;
+      const ExprId argument = m_program.arguments[_expr.argumentFirst + _namedCount + index];
+      const TypeId type = ExprOf(argument).type;
+      const std::uint16_t value = AllocateSlot();
+      if (m_types.IsRecord(type))
+      {
+        const std::uint16_t source = Operand(argument, _depth);
+        const Location copy{STACK_SLOT, AllocateTemporary(m_types.SizeOf(type))};
+        CopyBytes(copy, source, m_types.SizeOf(type));
+        Materialize(copy, value);
+      }
+      else
+      {
+        Value(argument, value, _depth + 1);
+      }
+      Store(value, Location{STACK_SLOT, block + std::uint64_t{8} * index}, word);
+      m_nextSlot = mark;
+    }
+    Materialize(Location{STACK_SLOT, block}, _slot);
+  }
+
+  /// `va_arg`: the value where the list points, then the list moved on by 8.
+  void VaArg(const Expr& _expr, std::uint32_t _target, std::uint32_t _depth) noexcept
+  {
+    const TypeId listType = m_types.Unqualified(ExprOf(_expr.first).type);
+    const std::uint32_t slot = SlotOfLvalue(_expr.first);
+    Location list;
+    std::uint16_t pointer = 0;
+    if (slot != NO_SLOT)
+    {
+      pointer = static_cast<std::uint16_t>(slot);
+    }
+    else
+    {
+      list = LocationOf(_expr.first, _depth + 1);
+      pointer = AllocateSlot();
+      Load(pointer, list, listType);
+    }
+    const std::uint16_t result = _target == NO_SLOT ? AllocateSlot() : static_cast<std::uint16_t>(_target);
+    // A struct's value is its address, which is what the block holds for one.
+    Load(result, Location{pointer, 0}, m_types.IsRecord(_expr.type) ? listType : _expr.type);
+    EmitK(Opcode::AddI64, pointer, 8);
+    if (slot == NO_SLOT)
+    {
+      Store(pointer, list, listType);
     }
   }
 
@@ -1379,6 +1451,17 @@ private:
       EmitK(Opcode::Const32, mask, END_STATUS_COUNT - 1);
       EmitF(Opcode::And32, reduced, value, mask);
       EmitF(Opcode::End, reduced, 0, 0);
+      return;
+    }
+    if (_name == "__nc_va_start")
+    {
+      // The address of the further arguments, which only a function that takes them has.
+      if (m_varargsSlot == 0)
+      {
+        Fault(CompileFault::BadBuiltIn, _expr.place);
+        return;
+      }
+      Move(_target, m_varargsSlot);
       return;
     }
     if (_name == "__nc_heap_begin" || _name == "__nc_heap_end")
@@ -1678,6 +1761,7 @@ private:
   std::uint32_t m_nextSlot = 1;
   std::uint32_t m_slotCountMax = 1;
   std::uint16_t m_resultSlot = 0;
+  std::uint16_t m_varargsSlot = 0; // the slot of the further arguments' address, in a function that has them; else 0
   bool m_returnsRecord = false;
 
   std::uint64_t m_frameBytes = 0;      // the locals that live in memory

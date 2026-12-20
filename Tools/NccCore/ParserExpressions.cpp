@@ -587,18 +587,32 @@ Result<ExprId> ParserState::BuildCall(ExprId _callee, const std::vector<ExprId>&
   }
   const TypeId function = T().Get(pointer).target;
   const Signature signature = T().SignatureOf(function);
-  if (signature.isVariadic)
-  {
-    return Fault(CompileFault::NotSupportedYet, _place);
-  }
-  if (signature.parameters.size() != _arguments.size())
+  const bool countFits =
+    signature.isVariadic ? _arguments.size() >= signature.parameters.size() : _arguments.size() == signature.parameters.size();
+  if (!countFits)
   {
     return Fault(CompileFault::BadCall, _place);
   }
   std::vector<ExprId> converted;
   converted.reserve(_arguments.size());
+  for (std::size_t index = signature.parameters.size(); index < _arguments.size(); ++index)
+  {
+    // A further argument has the default argument promotions (C23 6.5.3.3): an integer narrower than int becomes an
+    // int, and an array or a function has already become a pointer.
+    const TypeId type = E(_arguments[index]).type;
+    if (T().IsVoid(type) || !(T().IsScalar(type) || T().IsRecord(type)))
+    {
+      return Fault(CompileFault::IncompatibleTypes, E(_arguments[index]).place);
+    }
+  }
   for (std::size_t index = 0; index < _arguments.size(); ++index)
   {
+    if (index >= signature.parameters.size())
+    {
+      const TypeId type = E(_arguments[index]).type;
+      converted.push_back(T().IsInteger(type) ? ConvertTo(_arguments[index], T().Promoted(type)) : _arguments[index]);
+      continue;
+    }
     const Result<ExprId> argument = ConvertAssign(_arguments[index], signature.parameters[index], E(_arguments[index]).place);
     if (!argument)
     {
@@ -1195,6 +1209,10 @@ Result<ExprId> ParserState::ParseUnary()
     {
       return ParseAlignof();
     }
+    if (token.text == "__nc_va_arg")
+    {
+      return ParseVaArg();
+    }
     return ParsePostfix();
   }
   if (token.kind != TokenKind::Punctuator || !IsUnaryPunctuator(token.punctuator))
@@ -1260,6 +1278,54 @@ Result<ExprId> ParserState::BuildUnaryOperator(Punctuator _punctuator, ExprId _o
     return converted;
   }
   return MakeUnary(_punctuator == Punctuator::Minus ? ExprKind::Negate : ExprKind::BitNot, promoted, converted, _place);
+}
+
+Result<ExprId> ParserState::ParseVaArg()
+{
+  // `__nc_va_arg(list, type)`, which stdarg.h's `va_arg` becomes. The list is a modifiable lvalue of pointer type: the
+  // value of `__nc_va_start()`, or a copy of it, moved on by each read.
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ExprId> list = ParseAssignment();
+  if (!list)
+  {
+    return list;
+  }
+  if (const Result<void> modifiable = CheckModifiable(*list, E(*list).place); !modifiable)
+  {
+    return Failure(modifiable.error());
+  }
+  if (!T().IsPointer(E(*list).type))
+  {
+    return Fault(CompileFault::IncompatibleTypes, E(*list).place);
+  }
+  if (const Result<Place> comma = Expect(Punctuator::Comma); !comma)
+  {
+    return Failure(comma.error());
+  }
+  const Result<TypeId> type = ParseTypeName();
+  if (!type)
+  {
+    return Failure(type.error());
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  const TypeId unqualified = T().Unqualified(*type);
+  if (!(T().IsScalar(unqualified) || T().IsRecord(unqualified)) || !T().IsComplete(unqualified))
+  {
+    return Fault(CompileFault::IncompatibleTypes, place);
+  }
+  Expr expr;
+  expr.kind = ExprKind::VaArg;
+  expr.type = unqualified;
+  expr.first = *list;
+  expr.place = place;
+  return NewExpr(expr);
 }
 
 Result<ExprId> ParserState::ParseSizeof()

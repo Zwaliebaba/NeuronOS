@@ -1025,15 +1025,27 @@ public:
     ExpectParses("void f_(void) { auto int x = 1; }");
   }
 
-  TEST_METHOD(VariadicDefinitionIsNotSupportedYet)
+  TEST_METHOD(AFurtherArgumentHasTheDefaultPromotions)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 1, "int f(int a, ...) { return a; }");
-    ExpectParses("int f(int a, ...);");
+    const auto parsed = ParseText("struct P { int x; };\nint f(int a, ...);\n"
+                                  "void f_(char c, short s, long l, struct P p, int* q) { f(1, c, s, l, p, q, \"x\"); }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Expression(Call(FunctionAddress:f;Integer:1;Convert<int>(Load(Object:c));Convert<int>(Load(Object:s));"
+               "Load(Object:l);Load(Object:p);Load(Object:q);ArrayToPointer(String#0)))]",
+               BodyShape(*parsed, "f_"));
+    ExpectParses("int f(int a, ...) { return a; }");
+    ExpectFault(CompileFault::BadCall, 2, "int f(int a, int b, ...);\nvoid f_(void) { f(1); }");
+    ExpectFault(CompileFault::IncompatibleTypes, 2, "int f(int a, ...);\nvoid f_(void) { f(1, (void)0); }");
   }
 
-  TEST_METHOD(VariadicCallIsNotSupportedYet)
+  TEST_METHOD(VaArgReadsThroughAModifiableList)
   {
-    ExpectFault(CompileFault::NotSupportedYet, 2, "int f(int a, ...);\nvoid f_(void) { f(1, 2); }");
+    const auto parsed = ParseText("int f_(void* list) { return __nc_va_arg(list, int); }");
+    Assert::IsFalse(parsed->error.has_value());
+    ExpectText("Compound[Return(VaArg<int>(Object:list))]", BodyShape(*parsed, "f_"));
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(int list) { return __nc_va_arg(list, int); }");
+    ExpectFault(CompileFault::NotAnLvalue, 1, "int f_(void* list) { return __nc_va_arg((char*)list, int); }");
+    ExpectFault(CompileFault::IncompatibleTypes, 1, "int f_(void* list) { __nc_va_arg(list, void); return 0; }");
   }
 
   TEST_METHOD(DesignatorsNameTheSubobjectAndTheNextFollowsIt)

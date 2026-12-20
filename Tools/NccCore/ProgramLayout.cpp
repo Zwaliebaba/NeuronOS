@@ -560,6 +560,8 @@ private:
     case ExprKind::String:
       m_reachedStrings[expression.value] = true;
       return {};
+    case ExprKind::VaArg:
+      return WalkExpression(expression.first, _depth + 1);
     case ExprKind::CompoundLiteral:
     {
       const std::uint32_t initializer = DeclOf(expression.decl).initializer;
