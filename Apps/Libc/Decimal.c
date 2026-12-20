@@ -214,9 +214,10 @@ static void BigSubtract(BigNumber* _left, const BigNumber* _right)
 /// caller gives with `_isSticky` has at least 56 bits, three more than a double keeps, so the least bit kept is always
 /// above the top's own.
 static uint64_t RoundToFormat(uint64_t _top, bool _isSticky, long long _lsbExponent, int _mantissaBits, int _minLsbExponent,
-                              uint64_t _exponentFieldMax)
+                              uint64_t _exponentFieldMax, bool* _isOutOfRange)
 {
   const uint64_t infinityBits = _exponentFieldMax << _mantissaBits;
+  *_isOutOfRange = false;
   if (_top == 0)
   {
     return 0;
@@ -235,6 +236,11 @@ static uint64_t RoundToFormat(uint64_t _top, bool _isSticky, long long _lsbExpon
   }
   const long long shift = target - _lsbExponent;
   uint64_t mantissa;
+  // Whether the result is not the exact value: a bit was dropped, or the value had bits below the top.
+  bool isInexact = _isSticky;
+  // Whether the value was a subnormal one that rounded up to the least normal number, and is too small all the same: it
+  // is tiny if it is still below that number when rounded to the format's full precision with no least exponent.
+  bool isTinyUntilRounded = false;
   if (shift <= 0)
   {
     mantissa = _top << (int)(-shift);
@@ -262,20 +268,36 @@ static uint64_t RoundToFormat(uint64_t _top, bool _isSticky, long long _lsbExpon
       remainder = _top & ((1ULL << (int)shift) - 1);
       half = 1ULL << (int)(shift - 1);
     }
+    isInexact = isInexact || remainder != 0 || shift >= 65;
     if (remainder > half || (remainder == half && (_isSticky || (mantissa & 1) != 0)))
     {
+      if (target == _minLsbExponent && mantissa == (1ULL << _mantissaBits) - 1)
+      {
+        // The value is the greatest subnormal number and a fraction f of the next step: the precision's grid below the
+        // least normal number is half as coarse, so the value is tiny until f reaches three quarters.
+        isTinyUntilRounded = shift == 1 || remainder < half + (half >> 1);
+      }
       ++mantissa;
     }
   }
   const long long biased = target - _minLsbExponent;
   if (biased > (long long)_exponentFieldMax)
   {
+    *_isOutOfRange = true;
     return infinityBits;
   }
   // The leading one of a normal number is in the mantissa, and adds one to the exponent field. A subnormal has none and
   // its field is 0; a mantissa that rounded up past the top carries into the next exponent without anything further.
   const uint64_t bits = ((uint64_t)biased << _mantissaBits) + mantissa;
-  return bits >= infinityBits ? infinityBits : bits;
+  if (bits >= infinityBits)
+  {
+    *_isOutOfRange = true;
+    return infinityBits;
+  }
+  // Too small, as glibc's strtod has it: a zero or a subnormal number that is not the value, or the least normal number
+  // from a value that was tiny when rounded to the full precision of the format.
+  *_isOutOfRange = ((bits >> _mantissaBits) == 0 && isInexact) || isTinyUntilRounded;
+  return bits;
 }
 
 static double DoubleFromBits(uint64_t _bits)
@@ -292,16 +314,28 @@ static float FloatFromBits(uint32_t _bits)
   return value;
 }
 
+double NcLibcBinaryToDoubleWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange)
+{
+  const uint64_t bits = RoundToFormat(_mantissa, _isSticky, _exponent, 52, -1074, 2047, _isOutOfRange);
+  return DoubleFromBits(_isNegative ? bits | NC_LIBC_SIGN_BIT : bits);
+}
+
+float NcLibcBinaryToFloatWithRange(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative, bool* _isOutOfRange)
+{
+  const uint32_t bits = (uint32_t)RoundToFormat(_mantissa, _isSticky, _exponent, 23, -149, 255, _isOutOfRange);
+  return FloatFromBits(_isNegative ? bits | 0x80000000u : bits);
+}
+
 double NcLibcBinaryToDouble(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative)
 {
-  const uint64_t bits = RoundToFormat(_mantissa, _isSticky, _exponent, 52, -1074, 2047);
-  return DoubleFromBits(_isNegative ? bits | NC_LIBC_SIGN_BIT : bits);
+  bool isOutOfRange;
+  return NcLibcBinaryToDoubleWithRange(_mantissa, _isSticky, _exponent, _isNegative, &isOutOfRange);
 }
 
 float NcLibcBinaryToFloat(uint64_t _mantissa, bool _isSticky, int _exponent, bool _isNegative)
 {
-  const uint32_t bits = (uint32_t)RoundToFormat(_mantissa, _isSticky, _exponent, 23, -149, 255);
-  return FloatFromBits(_isNegative ? bits | 0x80000000u : bits);
+  bool isOutOfRange;
+  return NcLibcBinaryToFloatWithRange(_mantissa, _isSticky, _exponent, _isNegative, &isOutOfRange);
 }
 
 /// The digit at `_index` of the digits being converted: the last of a digit string that was cut short is the '1' that
@@ -319,8 +353,9 @@ static uint32_t DigitAt(const char* _digits, int _count, bool _isCut, int _index
 /// less than half the least subnormal, and the one from which it is more than the largest finite value, are the
 /// caller's: they spare working out a power of ten that has no use.
 static uint64_t ConvertDecimal(const char* _digits, int _count, int _exponent, int _mantissaBits, int _minLsbExponent,
-                               uint64_t _exponentFieldMax, long long _overflowExponent, long long _underflowExponent)
+                               uint64_t _exponentFieldMax, long long _overflowExponent, long long _underflowExponent, bool* _isOutOfRange)
 {
+  *_isOutOfRange = false;
   long long exponent = _exponent;
   int first = 0;
   while (first < _count && _digits[first] == '0')
@@ -339,10 +374,12 @@ static uint64_t ConvertDecimal(const char* _digits, int _count, int _exponent, i
   }
   if (exponent >= _overflowExponent)
   {
+    *_isOutOfRange = true;
     return _exponentFieldMax << _mantissaBits;
   }
   if (exponent <= _underflowExponent)
   {
+    *_isOutOfRange = true;
     return 0;
   }
 
@@ -436,21 +473,33 @@ static uint64_t ConvertDecimal(const char* _digits, int _count, int _exponent, i
     isSticky = !BigIsZero(&digitsValue);
     lsbExponent = -(long long)scale - k;
   }
-  return RoundToFormat(top, isSticky, lsbExponent, _mantissaBits, _minLsbExponent, _exponentFieldMax);
+  return RoundToFormat(top, isSticky, lsbExponent, _mantissaBits, _minLsbExponent, _exponentFieldMax, _isOutOfRange);
+}
+
+double NcLibcDecimalToDoubleWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange)
+{
+  // 10^310 is beyond the largest double, and anything below 10^-324 is less than half the least one.
+  const uint64_t bits = ConvertDecimal(_digits, _count, _exponent, 52, -1074, 2047, 311, -324, _isOutOfRange);
+  return DoubleFromBits(_isNegative ? bits | NC_LIBC_SIGN_BIT : bits);
+}
+
+float NcLibcDecimalToFloatWithRange(const char* _digits, int _count, int _exponent, bool _isNegative, bool* _isOutOfRange)
+{
+  // 10^39 is beyond the largest float, and anything below 10^-46 is less than half the least one.
+  const uint32_t bits = (uint32_t)ConvertDecimal(_digits, _count, _exponent, 23, -149, 255, 40, -46, _isOutOfRange);
+  return FloatFromBits(_isNegative ? bits | 0x80000000u : bits);
 }
 
 double NcLibcDecimalToDouble(const char* _digits, int _count, int _exponent, bool _isNegative)
 {
-  // 10^310 is beyond the largest double, and anything below 10^-324 is less than half the least one.
-  const uint64_t bits = ConvertDecimal(_digits, _count, _exponent, 52, -1074, 2047, 311, -324);
-  return DoubleFromBits(_isNegative ? bits | NC_LIBC_SIGN_BIT : bits);
+  bool isOutOfRange;
+  return NcLibcDecimalToDoubleWithRange(_digits, _count, _exponent, _isNegative, &isOutOfRange);
 }
 
 float NcLibcDecimalToFloat(const char* _digits, int _count, int _exponent, bool _isNegative)
 {
-  // 10^39 is beyond the largest float, and anything below 10^-46 is less than half the least one.
-  const uint32_t bits = (uint32_t)ConvertDecimal(_digits, _count, _exponent, 23, -149, 255, 40, -46);
-  return FloatFromBits(_isNegative ? bits | 0x80000000u : bits);
+  bool isOutOfRange;
+  return NcLibcDecimalToFloatWithRange(_digits, _count, _exponent, _isNegative, &isOutOfRange);
 }
 
 void NcLibcDecimalRound(double _magnitude, bool _isFixed, int _count, NcLibcDecimal* _out)
