@@ -1,9 +1,9 @@
 # ADR-028 — Several errors from one compile
 
-**Status:** proposed, 2026-12-21. The owner chose that a compile reports several errors in the form
-MSBuild reads, that the parser goes on from the next statement, and that it stops at 20 errors, as
-clang does. The rest is proposed here. Warnings, which the owner settled in the same answers, are the
-next piece's and an ADR of their own.
+**Status:** accepted by the owner, 2026-12-21, as written. The owner chose that a compile reports
+several errors in the form MSBuild reads, that the parser goes on from the next statement, and that
+it stops at 20 errors, as clang does, and then accepted the rest. Warnings, which the owner settled
+in the same answers, are [ADR-029](ADR-029-what-ncc-warns-of.md).
 
 ## Context
 
