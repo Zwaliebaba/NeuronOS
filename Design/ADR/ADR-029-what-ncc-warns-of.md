@@ -1,8 +1,9 @@
 # ADR-029 — What ncc warns of
 
-**Status:** proposed, 2026-12-21. The owner chose the four warnings, that a warning does not fail a
-build on a developer's machine, and that the app's library raises none of them, held by a test, so
-that CI, which builds with `/warnaserror`, fails on one. The rest is proposed here.
+**Status:** accepted by the owner, 2026-12-21, as written. The owner chose the four warnings, that a
+warning does not fail a build on a developer's machine, and that the app's library raises none of
+them, held by a test, so that CI, which builds with `/warnaserror`, fails on one, and then accepted
+the rest.
 
 ## Context
 
