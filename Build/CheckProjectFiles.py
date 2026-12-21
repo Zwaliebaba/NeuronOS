@@ -30,9 +30,9 @@ The fifteen rules, in the order they run:
                   with byte-identical spelling, and every listed file exists. An app lists its .c and .h files as
                   None items, which ncc compiles and MSVC does not (ADR-027).
   Flat            No subdirectory under a project directory, except the <Project>/<Platform>/ directories named in
-                  PLATFORM_SUBDIRECTORIES (Platform/Windows/). Tests/ holds the test suites' directories and nothing else, and
-                  no suite sits at the top level; Tools/ holds the development tools' and Fuzz/ the fuzz targets' in
-                  the same way.
+                  PLATFORM_SUBDIRECTORIES (Platform/Windows/). Tests/ holds the test suites' directories and those
+                  of the programs a suite starts (TEST_PROGRAM_PROJECTS), and nothing else, and no suite sits at the
+                  top level; Tools/ holds the development tools' and Fuzz/ the fuzz targets' in the same way.
   R7              PascalCase.h/.cpp only, plus pch.h and pch.cpp; no .hpp .cc .cxx .inl .hh .hxx .asm .s .S anywhere,
                   and no .c in these C++ projects.
   R2              No type named with an I/C/S/E/T prefix or a Base/Abstract/Impl/_t suffix.
@@ -53,8 +53,9 @@ The fifteen rules, in the order they run:
                   includes "pch.h" first.
   Edges           ProjectReferences and root-spelled includes follow ALLOWED_DEPENDENCIES; a reference names a
                   project of the tree by its path and its ProjectGuid.
-  PlatformHeaders Outside a port's platform directory and a test suite, no Windows SDK header (R12); outside those
-                  and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers that reach the platform (R13).
+  PlatformHeaders Outside a port's platform directory, a test suite and a program a suite starts, no Windows SDK
+                  header (R12); outside those and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers
+                  that reach the platform (R13).
   OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
                   Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
@@ -99,6 +100,7 @@ PROJECTS = {
   "PCodeTests": "Tests/PCodeTests",
   "RuntimeTests": "Tests/RuntimeTests",
   "PlatformTests": "Tests/PlatformTests",
+  "PortProbe": "Tests/PortProbe",
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
@@ -108,8 +110,12 @@ PROJECTS = {
 }
 APPS_DIRECTORY = "Apps"
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
+# A program a test suite starts, to see from outside what a process the port starts can and cannot do. It sits in
+# Tests/ beside the suites, and like a suite it may reach the platform directly, which is what it is there to try
+# (ADR-025). It is an application, so it has no Asan.
+TEST_PROGRAM_PROJECTS = {"PortProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -145,6 +151,8 @@ ALLOWED_DEPENDENCIES = {
   "PCodeTests": {"PCode", "CoreLibrary"},
   # PlatformTests drives the real port of the machine it runs on, through the contract alone (ADR-025).
   "PlatformTests": {"Platform"},
+  # The probe gets its channel and start-up bytes from the port, as any process the port starts does (ADR-025).
+  "PortProbe": {"Platform"},
   # RuntimeTests may also use Assembler: its test programs are .pasm text, assembled in the test process (ADR-001).
   # And ComponentWriter: what the writer writes from parts is verified and run there (ADR-010).
   "RuntimeTests": {"Runtime", "Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -749,8 +757,9 @@ def check_grouping_directory(findings, grouping, members, what):
 
 
 def check_tests_directory(findings):
-  """Tests/ holds one directory per suite, and a suite is nowhere else."""
-  check_grouping_directory(findings, TESTS_DIRECTORY, TEST_PROJECTS, "a test suite")
+  """Tests/ holds one directory per suite or program a suite starts, and a suite is nowhere else."""
+  check_grouping_directory(findings, TESTS_DIRECTORY, TEST_PROJECTS | TEST_PROGRAM_PROJECTS,
+                           "a test suite or a program one starts")
   for path in sorted(ROOT.iterdir()):
     if path.is_dir() and path.name != TESTS_DIRECTORY and path.name.endswith("Tests"):
       findings.add("Flat", relative(path), f"a test suite at the top level; suites live in {TESTS_DIRECTORY}/ (§2)")
@@ -842,7 +851,7 @@ def check_r2_r11_and_windows_macros(project, findings):
   for path in project.on_disk_files():
     if path.suffix not in SOURCE_EXTENSIONS:
       continue
-    sees_windows = project.name in TEST_PROJECTS or path.suffix == ".h"
+    sees_windows = project.name in TEST_PROJECTS | TEST_PROGRAM_PROJECTS or path.suffix == ".h"
     check_r2_r11_in_file(path, relative(path), True, sees_windows, findings)
 
 
@@ -974,7 +983,7 @@ def bare_hash_allowed(project, path):
 
 def check_angle_include(project, path, include, location, line, findings):
   rule = "PlatformHeaders"
-  if project.name in TEST_PROJECTS or project.in_platform_directory(path):
+  if project.name in TEST_PROJECTS | TEST_PROGRAM_PROJECTS or project.in_platform_directory(path):
     return
   if include.replace("\\", "/").lower() in WINDOWS_SDK_HEADERS:
     findings.add(rule, location, f"<{include}> is a Windows SDK header; only a port's platform directory includes one "

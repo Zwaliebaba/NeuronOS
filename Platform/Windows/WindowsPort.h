@@ -102,15 +102,30 @@ private:
     OperationKind kind = OperationKind::Read;
   };
 
+  /// What an end is for. A process names only its channels; the start-up pipes are the port's own, and it never shows
+  /// them above it.
+  enum class EndRole : std::uint8_t
+  {
+    Channel,
+    StartupToChild,     // the launcher's end of a process's start-up pipe: the record, then each handed channel
+    StartupFromLauncher // a process's end of it, kept open only when it was granted receivesChannels
+  };
+
   /// One end of a channel: a pipe, the one read it keeps posted, and the messages Send accepted that the pipe has not
   /// yet taken, of which the front one is being written. An end that was closed stays until what it was sending is
-  /// sent and its operations have finished, because the platform writes into them until then.
+  /// sent and its operations have finished, because the platform writes into them until then. An end is tied to this
+  /// process's completion port, and read from, only once this process uses it: until then it can still be handed to
+  /// another process, which ties it to its own.
   struct ChannelEnd
   {
     ChannelId id{};
+    EndRole role = EndRole::Channel;
     HANDLE pipe = nullptr;
     ChannelOperation read{};
     ChannelOperation write{};
+    bool associated = false;
+    bool readStarted = false;
+    bool sent = false;
     bool reading = false;
     bool writing = false;
     std::vector<std::uint8_t> received;
@@ -121,6 +136,28 @@ private:
     bool peerGone = false;
     bool closing = false;
   };
+
+  /// A process this one started, until its end has been reported.
+  struct ProcessRecord
+  {
+    ProcessId id{};
+    HANDLE completionPort = nullptr; // where the platform's wait posts the process's end
+    HANDLE process = nullptr;
+    HANDLE job = nullptr;
+    HANDLE wait = nullptr;
+    std::uint32_t startupEnd = 0; // the launcher's end of the start-up pipe, while channels may still be handed in
+  };
+
+  [[nodiscard]] std::expected<void, PortFault> ReadStartup() noexcept;
+  [[nodiscard]] ChannelEnd* AddEnd(HANDLE _pipe, EndRole _role) noexcept;
+  [[nodiscard]] bool Associate(ChannelEnd& _end) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> Queue(ChannelEnd& _end, std::span<const std::uint8_t> _bytes) noexcept;
+  void CloseEnd(std::uint32_t _channel) noexcept;
+  void StartFreshReads() noexcept;
+  [[nodiscard]] std::optional<Event> OnHandedIn(std::span<const std::uint8_t> _message) noexcept;
+  [[nodiscard]] std::optional<Event> OnProcessEnded(std::uint32_t _process) noexcept;
+  static void CALLBACK ProcessEndedCallback(void* _record, BOOLEAN _timedOut) noexcept;
+  void EndProcesses() noexcept;
 
   [[nodiscard]] std::optional<Event> OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept;
@@ -147,6 +184,18 @@ private:
   // The end whose message the last Wait returned. Its next read is posted by the next Wait, so that the bytes it
   // returned stay as they were until then.
   std::uint32_t m_deliveredChannel = 0;
+  // Ends made or handed in since the last Wait, whose first read the next Wait posts.
+  std::vector<std::uint32_t> m_freshChannels;
+
+  // What this process was started with (ADR-025).
+  std::vector<std::uint8_t> m_startupBytes;
+  std::vector<ChannelId> m_startupChannels;
+
+  // The installation, once named, and the processes started in it.
+  bool m_installationOpen = false;
+  std::uint64_t m_installationTag = 0;
+  std::map<std::uint32_t, std::unique_ptr<ProcessRecord>> m_processes;
+  std::uint32_t m_lastProcess = 0;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

@@ -18,6 +18,11 @@ change of their own, and processes with confinement after them; where the port f
 who lets a confined process load its own executable; and how a test proves confinement. The last
 three are written below now, and land with the processes row.
 
+Processes landed on 2026-12-20: starting a confined process, its start-up record, handing a channel
+to a running process, stopping one, and the probe that proves confinement. The network and storage
+grants answer `Failed` until their rows. What the platform made exact is written under
+"Processes on Windows" below.
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
@@ -117,8 +122,9 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   profile for each instance is the answer if it ever is not.
 - **How a process learns its start.** The launcher passes each process a start-up record through
   an inherited pipe that is private to the port. The record holds the handles of its channels, the
-  port's own fields (for the object store, the store directory) and the start-up bytes. The
-  child's port reads the record before `main`'s code runs. For a process granted
+  port's own fields (for the object store, the store directory, which comes with the storage row)
+  and the start-up bytes. The child's port reads the record in `OpenPort`, before `main`'s code
+  uses the port. For a process granted
   `receivesChannels`, the pipe stays open and carries each handed channel's handle value and
   label. The launcher has already duplicated the handle into that process, which it can do because
   it created the process.
@@ -149,6 +155,64 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   app was considered and refused: every LPAC on the machine, such as a browser's renderers, could
   then read and run NeuronCore's programs. The ACL entries are a visible side effect on a
   developer's build output, and they are harmless there.
+
+### Processes on Windows
+
+- **The start-up pipe** is a channel pair of the port's own, made as every channel is. The launcher
+  keeps one end and the child inherits the other, whose handle value reaches it in its
+  environment as `NEURONCORE_STARTUP`, eight hexadecimal digits. The environment holds that,
+  `SystemRoot`, and `LOCALAPPDATA`, `TEMP` and `TMP`, which Windows rewrites to point into the
+  AppContainer's profile: without them `CreateProcessW` failed with "environment variable not
+  found" on the CI runner.
+  The record is one message, all little-endian: a `u32` version (1), a `u32` of flags (1 for
+  `receivesChannels`), a `u32` channel count, a `u32` length of the start-up bytes, then each
+  channel's handle value as a `u32`, then the bytes. A handle value fits in 32 bits, because
+  Windows shares handles with 32-bit processes. The child reads it synchronously and gives up
+  after 10 seconds, and a record that is short, long, of another version or over a ceiling makes
+  `OpenPort` fail `Invalid`. A process whose environment has no such variable was started by a
+  person, and its start-up bytes are its command line after the program's name, as UTF-8.
+- **A handed channel** is duplicated into the running process and announced on the start-up pipe
+  as 16 bytes: the handle value as a `u32`, a zero `u32`, and the label as a `u64`. The child's
+  port turns each into `ChannelHandedIn` as it waits.
+- **Only an unused end can be handed.** An end is joined to its port's completion port the first
+  time it is read or written, and Windows keeps that joining with the end's file object, which a
+  handle handed to another process shares. So the port joins an end lazily: a new end posts its
+  first read at the next `Wait`. An end that has been sent on, or waited on since it was made, is
+  `Invalid` to `StartProcess` and to `HandChannel`, and so is a hand to a process not started with
+  `receivesChannels`. The launcher makes a pair and hands one end on at once, so this costs it
+  nothing.
+- **The AppContainer** is named `NeuronCore.`, sixteen hexadecimal digits of the FNV-1a 64-bit
+  hash of the installation's bytes, a dot, and the program's name. **Each has a profile**, made
+  with `CreateAppContainerProfile` the first time a program of an installation starts and found by
+  its name after that. Starting a process in an AppContainer that has none was tried first:
+  `CreateProcessW` failed with "file not found" on the CI runner, and Microsoft documents the
+  profile as the way to launch one and nothing else. A profile is a registry key and a folder
+  under the account's local application data, one for each program of each installation, and it
+  stays after the process ends, like the entry on the program's file. Windows grants the
+  AppContainer its profile's folder, which would give every process of the program a place to
+  write and find again (AGENTS.md R26), so on each start the port gives that folder, and the
+  package folder above it, a protected access-control list for the account alone, and the probe
+  checks that it can write nothing there. The profile's storage in the registry, which Windows
+  names only to a process inside the AppContainer, is tried by the probe too. Removing profiles
+  belongs with installing, which is deferred. The hash names the container; it is not a
+  defence, and two installations whose hashes collide would share their programs' SIDs.
+- **The job** kills its process when the launcher's handle closes, ends it on an unhandled
+  exception rather than reporting it, and allows one active process. **The process** starts
+  suspended, is put in its job by `PROC_THREAD_ATTRIBUTE_JOB_LIST` before its first instruction,
+  and gets `System32` as its working directory and an inheritable copy of the launcher's output
+  handle as its standard output and error, which is where its console lines go. **It is started
+  with `DETACHED_PROCESS`**, with no console of its own. A console program given
+  `CREATE_NO_WINDOW` still gets a console host, a process Windows starts in the program's job;
+  with one active process allowed and no child process, the host cannot start, and the program
+  died in its libraries' start with `STATUS_DLL_INIT_FAILED` on the CI runner. Started detached it
+  needs no host, and both limits stay. Whether a detached process can write to the launcher's
+  console when that is a real console, rather than a pipe as on the CI runner, is not yet shown.
+  The launcher finds the profile functions of `userenv.dll` and `combase.dll` when it starts a
+  process, rather than linking them, so that no confined process loads them. `StopProcess` ends
+  the job, and the process ends with status 1.
+- **`OpenInstallation`** takes UTF-8 bytes naming a folder that exists: 1 to 1,024 bytes, no
+  control character, once. Anything else is `Invalid`. The port reads the folder only to check
+  that it exists until the storage row.
 
 ### The other rows on Windows
 
@@ -250,11 +314,18 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   given, and that the console refuses what is not a line. It runs in Debug and in `Asan` like
   every suite. Channels are tested with both ends in the suite's process. **Confinement is
   proved by a probe** *(owner's decision, 2026-12-20)*: `Tests/PortProbe`, a program the suite
-  starts through `StartProcess`. It tries to open a file, open a socket, start a process, open
-  its parent and read the account's profile, and reports each answer over its channel. The suite
-  holds each answer to `Denied`. The probe is an application, so it has no `Asan`
-  configuration, and the suite's `Asan` run skips the tests that need it. It lands with the
-  processes row, and AGENTS.md §2 makes room for it in `Tests/` then. NeuronCore's own processes
+  starts through `StartProcess`. It tries to open a file, read the account's profile, write in its
+  own profile's folder and in its own registry storage, read the account's registry, open its
+  parent, start a process and send a datagram, and reports each answer over its channel. The
+  suite holds each answer to a refusal. Two refusals are not "access denied": a child process is
+  refused by its own error, and Winsock does not start at all inside an LPAC with no capability,
+  which leaves the probe without a socket as surely. That second fact matters to the UDP row: the
+  network gate will need more than the network capabilities to start Winsock, or to be something
+  other than an LPAC, and that row finds out which. The probe is an application, so it has no `Asan`
+  configuration, and the suite's `Asan` run skips the tests that need it. AGENTS.md §2 makes room
+  for it in `Tests/` as a test program. The suite does not reference the probe's project, because
+  a reference would ask MSBuild to build the probe in `Asan`; the solution builds it beside the
+  suite, and a suite run on its own needs the probe built first. NeuronCore's own processes
   get system tests too, which start real installations under a hard timeout.
 - **Windows 11 and Windows Server 2022 are the oldest supported.** That covers everything named
   here, with room for the later rows: LPAC came with Windows 10 1703, and

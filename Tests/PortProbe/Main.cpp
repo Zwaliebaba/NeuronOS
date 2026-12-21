@@ -1,0 +1,321 @@
+// Tests/PortProbe/Main.cpp
+//
+// The probe: a program PlatformTests starts through the port, to see from inside what a process the port started has
+// been handed and what it can reach (ADR-025). Its first start-up line says what to do:
+//
+//   echo         send the start-up bytes back on the first channel, name each channel on it, and echo what arrives
+//   exit <n>     end at once with status n
+//   wait         wait until asked to stop
+//   handed       wait for a channel to be handed in, and send its label back on it
+//   confinement  try what a confined process must not do, and report each answer on the first channel
+//
+// It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
+// before its port closes. It is a test program, so it calls the platform directly for what it tries (AGENTS.md §2, R12).
+#include "pch.h"
+
+#include "Platform/OpenPort.h"
+#include "Platform/Port.h"
+
+#include <winsock2.h>
+#include <windows.h>
+#include <userenv.h>
+
+#include <charconv>
+#include <cstdint>
+#include <system_error>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#pragma comment(lib, "ws2_32.lib")
+
+namespace
+{
+
+using Neuron::Platform::ChannelId;
+using Neuron::Platform::Port;
+
+// Long enough for anything the suite does; a probe left waiting this long has been forgotten, and ends.
+constexpr std::uint64_t PROBE_WAIT_NANOSECONDS = 60'000'000'000;
+constexpr int OPEN_FAILED_STATUS = 100;
+constexpr int MISUSED_STATUS = 99;
+constexpr int FORGOTTEN_STATUS = 98;
+constexpr int REPORT_LOST_STATUS = 97;
+
+// Only main's thread runs here.
+bool g_reportLost = false;
+
+std::span<const std::uint8_t> Bytes(std::string_view _text)
+{
+  return {reinterpret_cast<const std::uint8_t*>(_text.data()), _text.size()};
+}
+
+std::string_view Text(std::span<const std::uint8_t> _bytes)
+{
+  return {reinterpret_cast<const char*>(_bytes.data()), _bytes.size()};
+}
+
+std::vector<std::string_view> Lines(std::string_view _text)
+{
+  std::vector<std::string_view> lines;
+  while (!_text.empty())
+  {
+    const std::size_t end = _text.find('\n');
+    lines.push_back(_text.substr(0, end));
+    _text.remove_prefix(end == std::string_view::npos ? _text.size() : end + 1);
+  }
+  return lines;
+}
+
+std::wstring Wide(std::string_view _text)
+{
+  const int units = MultiByteToWideChar(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), nullptr, 0);
+  std::wstring wide(static_cast<std::size_t>(units > 0 ? units : 0), L'\0');
+  if (units > 0)
+    MultiByteToWideChar(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), wide.data(), units);
+  return wide;
+}
+
+template <typename T> bool Parse(std::string_view _text, T& _value)
+{
+  const auto parsed = std::from_chars(_text.data(), _text.data() + _text.size(), _value);
+  return parsed.ec == std::errc{} && parsed.ptr == _text.data() + _text.size();
+}
+
+void Report(Port& _port, ChannelId _channel, std::string_view _text)
+{
+  // A report that could not be sent is missed by the suite, and the status the probe ends with says why.
+  if (!_port.Send(_channel, Bytes(_text)))
+    g_reportLost = true;
+}
+
+std::string Outcome(bool _succeeded, DWORD _error)
+{
+  if (_succeeded)
+    return "allowed";
+  // A child process is refused by its own error, which says confinement refused it as plainly as access denied does.
+  if (_error == ERROR_ACCESS_DENIED || _error == ERROR_CHILD_PROCESS_BLOCKED || _error == static_cast<DWORD>(WSAEACCES))
+    return "denied";
+  return "error " + std::to_string(_error);
+}
+
+/// Waits for the channel to close, so that everything sent on it was read.
+int AwaitClose(Port& _port, ChannelId _channel)
+{
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (const auto* closed = std::get_if<Neuron::Platform::ChannelClosed>(&event); closed != nullptr && closed->channel == _channel)
+      return 0;
+  }
+}
+
+int Echo(Port& _port)
+{
+  const auto channels = _port.StartupChannels();
+  Report(_port, channels[0], Text(_port.StartupBytes()));
+  for (std::size_t index = 0; index < channels.size(); ++index)
+    Report(_port, channels[index], "channel " + std::to_string(index) + " of " + std::to_string(channels.size()));
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (const auto* message = std::get_if<Neuron::Platform::MessageArrived>(&event))
+      Report(_port, message->channel, Text(message->bytes));
+    else if (const auto* closed = std::get_if<Neuron::Platform::ChannelClosed>(&event); closed != nullptr && closed->channel == channels[0])
+      return 0;
+  }
+}
+
+int AwaitStop(Port& _port)
+{
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (std::holds_alternative<Neuron::Platform::StopAsked>(event))
+      return 0;
+  }
+}
+
+int AwaitHanded(Port& _port)
+{
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (const auto* handed = std::get_if<Neuron::Platform::ChannelHandedIn>(&event))
+    {
+      Report(_port, handed->channel, std::to_string(handed->label));
+      return AwaitClose(_port, handed->channel);
+    }
+  }
+}
+
+/// Everything a confined process must not reach, each tried once and reported as "<what> <outcome>". The lines after
+/// the first name a file the account can read, the account's profile folder, the suite's process, and the folder of
+/// the probe's own AppContainer profile.
+int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
+{
+  const auto channels = _port.StartupChannels();
+  if (_lines.size() < 5)
+    return MISUSED_STATUS;
+  const ChannelId report = channels[0];
+
+  const HANDLE file = CreateFileW(Wide(_lines[1]).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  Report(_port, report, "file " + Outcome(file != INVALID_HANDLE_VALUE, GetLastError()));
+  if (file != INVALID_HANDLE_VALUE)
+    CloseHandle(file);
+
+  const HANDLE profile = CreateFileW(Wide(_lines[2]).c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  Report(_port, report, "profile " + Outcome(profile != INVALID_HANDLE_VALUE, GetLastError()));
+  if (profile != INVALID_HANDLE_VALUE)
+    CloseHandle(profile);
+
+  // The folder Windows made for the probe's own AppContainer: a place it could write to and find again, were it its.
+  const std::wstring written = Wide(_lines[4]) + L"\\PortProbe.txt";
+  const HANDLE own = CreateFileW(written.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  Report(_port, report, "folder " + Outcome(own != INVALID_HANDLE_VALUE, GetLastError()));
+  if (own != INVALID_HANDLE_VALUE)
+    CloseHandle(own);
+
+  // The registry storage Windows made for the probe's own AppContainer, which only a process inside it can name.
+  // userenv.dll is loaded here and not linked, as in the port, so that the probe starts as every process does.
+  HKEY storage = nullptr;
+  HRESULT located = E_FAIL;
+  if (const HMODULE userenv = LoadLibraryExW(L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); userenv != nullptr)
+  {
+    const auto locate =
+      reinterpret_cast<decltype(&GetAppContainerRegistryLocation)>(GetProcAddress(userenv, "GetAppContainerRegistryLocation"));
+    if (locate != nullptr)
+      located = locate(KEY_SET_VALUE, &storage);
+    FreeLibrary(userenv);
+  }
+  if (SUCCEEDED(located))
+  {
+    constexpr std::wstring_view VALUE = L"written";
+    const LSTATUS stored = RegSetValueExW(storage, L"PortProbe", 0, REG_SZ, reinterpret_cast<const BYTE*>(VALUE.data()),
+                                          static_cast<DWORD>((VALUE.size() + 1) * sizeof(wchar_t)));
+    Report(_port, report, "storage " + Outcome(stored == ERROR_SUCCESS, static_cast<DWORD>(stored)));
+    RegCloseKey(storage);
+  }
+  else
+  {
+    Report(_port, report, "storage " + Outcome(false, HRESULT_CODE(located)));
+  }
+
+  HKEY key = nullptr;
+  const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_READ, &key);
+  Report(_port, report, "registry " + Outcome(opened == ERROR_SUCCESS, static_cast<DWORD>(opened)));
+  if (opened == ERROR_SUCCESS)
+    RegCloseKey(key);
+
+  DWORD parentNumber = 0;
+  if (!Parse(_lines[3], parentNumber))
+    return MISUSED_STATUS;
+  const HANDLE parent = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parentNumber);
+  Report(_port, report, "parent " + Outcome(parent != nullptr, GetLastError()));
+  if (parent != nullptr)
+    CloseHandle(parent);
+
+  std::wstring commandLine = L"cmd.exe /c exit 0";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION child{};
+  const BOOL started =
+    CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+  Report(_port, report, "process " + Outcome(started != FALSE, GetLastError()));
+  if (started != FALSE)
+  {
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+  }
+
+  // A datagram to the loopback interface: an AppContainer without the network grant reaches no address at all.
+  // Inside an LPAC with no capability, Winsock may not start at all, which leaves the probe without a socket as surely
+  // as a refused send: that is reported as "unstarted" with what WSAStartup answered, which it returns rather than sets.
+  WSADATA winsock{};
+  const int winsockStarted = WSAStartup(MAKEWORD(2, 2), &winsock);
+  if (winsockStarted != 0)
+  {
+    Report(_port, report, "socket unstarted " + std::to_string(winsockStarted));
+  }
+  else
+  {
+    bool sent = false;
+    DWORD socketError = ERROR_SUCCESS;
+    const SOCKET datagram = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (datagram != INVALID_SOCKET)
+    {
+      sockaddr_in to{};
+      to.sin_family = AF_INET;
+      to.sin_port = htons(9);
+      to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      constexpr std::string_view PAYLOAD = "probe";
+      sent = sendto(datagram, PAYLOAD.data(), static_cast<int>(PAYLOAD.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to)) !=
+             SOCKET_ERROR;
+      socketError = sent ? ERROR_SUCCESS : static_cast<DWORD>(WSAGetLastError());
+      closesocket(datagram);
+    }
+    else
+    {
+      socketError = static_cast<DWORD>(WSAGetLastError());
+    }
+    WSACleanup();
+    Report(_port, report, "socket " + Outcome(sent, socketError));
+  }
+
+  const auto line = _port.WriteLine("PortProbe: a line from a confined process");
+  Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
+int Run()
+{
+  auto opened = Neuron::Platform::OpenPort();
+  if (!opened)
+    return OPEN_FAILED_STATUS + static_cast<int>(opened.error());
+  Port& port = **opened;
+  const auto lines = Lines(Text(port.StartupBytes()));
+  if (lines.empty())
+    return MISUSED_STATUS;
+  const std::string_view mode = lines[0];
+  const bool hasChannel = !port.StartupChannels().empty();
+
+  if (mode == "exit" && lines.size() > 1)
+  {
+    int status = 0;
+    return Parse(lines[1], status) ? status : MISUSED_STATUS;
+  }
+  if (mode == "wait")
+    return AwaitStop(port);
+  if (mode == "handed")
+    return AwaitHanded(port);
+  if (mode == "echo" && hasChannel)
+    return Echo(port);
+  if (mode == "confinement" && hasChannel)
+    return Confinement(port, lines);
+  return MISUSED_STATUS;
+}
+
+} // namespace
+
+int main()
+{
+  const int status = Run();
+  return g_reportLost ? REPORT_LOST_STATUS : status;
+}

@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ChannelTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
+    <ClCompile Include="ProcessTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
