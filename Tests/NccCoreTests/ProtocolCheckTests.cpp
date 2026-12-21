@@ -84,9 +84,10 @@ void AssertRefused(std::string_view _body)
   const std::string text = Program(_body);
   const auto compiled = CompileWithLibrary({{"Program.c", text}});
   Assert::IsFalse(compiled.has_value(), Wide("this must be refused: " + std::string(_body)).c_str());
-  Assert::AreEqual(static_cast<std::uint32_t>(NccCore::CompileFault::CallOutOfOrder), static_cast<std::uint32_t>(compiled.error().fault),
-                   Wide(std::string(NccCore::Describe(compiled.error().fault)) + " for: " + std::string(_body)).c_str());
-  Assert::AreEqual(MarkedLine(text), compiled.error().place.line, Wide("the line, for: " + std::string(_body)).c_str());
+  Assert::AreEqual(static_cast<std::uint32_t>(NccCore::CompileFault::CallOutOfOrder),
+                   static_cast<std::uint32_t>(compiled.error().First().fault),
+                   Wide(std::string(NccCore::Describe(compiled.error().First().fault)) + " for: " + std::string(_body)).c_str());
+  Assert::AreEqual(MarkedLine(text), compiled.error().First().place.line, Wide("the line, for: " + std::string(_body)).c_str());
 }
 
 /// The program compiles.
@@ -94,8 +95,8 @@ void AssertAccepted(std::string_view _body)
 {
   const auto compiled = CompileWithLibrary({{"Program.c", Program(_body)}});
   const std::string why = compiled.has_value() ? std::string()
-                                               : std::string(NccCore::Describe(compiled.error().fault)) + " at line " +
-                                                   std::to_string(compiled.error().place.line) + " for: " + std::string(_body);
+                                               : std::string(NccCore::Describe(compiled.error().First().fault)) + " at line " +
+                                                   std::to_string(compiled.error().First().place.line) + " for: " + std::string(_body);
   Assert::IsTrue(compiled.has_value(), Wide(why).c_str());
 }
 

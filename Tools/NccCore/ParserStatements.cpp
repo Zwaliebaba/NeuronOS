@@ -59,7 +59,8 @@ Result<StmtId> ParserState::ParseCompound(bool _newScope)
     {
       return FaultHere(CompileFault::ExpectedToken);
     }
-    if (const Result<void> item = ParseBlockItem(children); !item)
+    const RecoveryMark mark = Mark(StartsDeclaration());
+    if (const Result<void> item = ParseBlockItem(children); !item && !Recover(item.error(), mark, RecoveryLevel::Block))
     {
       return Failure(item.error());
     }

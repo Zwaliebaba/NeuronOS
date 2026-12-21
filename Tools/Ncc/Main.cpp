@@ -12,7 +12,7 @@
 // ([`Design/Compiler.md`]).
 //
 // It ends with 0 when it did what was asked, 1 when it was asked wrongly or a file could not be read or written,
-// and 2 when the compiler refused the sources.
+// and 2 when the compiler refused the sources, each of whose errors it has written in the form MSBuild reads (ADR-028).
 #include "pch.h"
 #include "Tools/NccCore/Compiler.h"
 
@@ -313,6 +313,51 @@ struct SourceSet
   return true;
 }
 
+// The name of a file as an error shows it: absolute, so that Visual Studio finds it from MSBuild's log whatever directory
+// it takes a relative name from. The name as it is when the directory's name is outside ASCII.
+[[nodiscard]] std::string PathForError(std::string_view _name)
+{
+  const char separator = static_cast<char>(std::filesystem::path::preferred_separator);
+  std::string path;
+  const bool isAbsolute = _name.starts_with('/') || (_name.size() >= 2 && _name[1] == ':');
+  if (!isAbsolute)
+  {
+    std::error_code error;
+    const std::filesystem::path directory = std::filesystem::current_path(error);
+    if (error || !NarrowOf(directory.native(), path))
+    {
+      return std::string(_name);
+    }
+    if (!path.empty() && path.back() != separator && path.back() != '/')
+    {
+      path += separator;
+    }
+  }
+  for (const char c : _name)
+  {
+    path += c == '/' ? separator : c;
+  }
+  return path;
+}
+
+// One error, in the form MSBuild reads from a tool's output and Visual Studio lists (ADR-028):
+// `file(line,column): error NCE0701: what`, or `ncc : error NCE0101: what` for one that belongs to no file.
+void SayError(const SourceSet& _set, const Neuron::NccCore::CompileError& _error)
+{
+  const std::string_view what = Neuron::NccCore::Describe(_error.fault);
+  const auto code = static_cast<std::uint32_t>(_error.fault);
+  if (_error.place.file < _set.files.size())
+  {
+    const std::string path = PathForError(_set.files[_error.place.file].name);
+    std::fprintf(stderr, "%s(%u,%u): error NCE%04u: %.*s\n", path.c_str(), _error.place.line, _error.place.column, code,
+                 static_cast<int>(what.size()), what.data());
+  }
+  else
+  {
+    std::fprintf(stderr, "ncc : error NCE%04u: %.*s\n", code, static_cast<int>(what.size()), what.data());
+  }
+}
+
 void SayUsage()
 {
   std::fputs("usage: ncc <component> <source.c>... [-I <directory>]... [--embed-dir <directory>]...\n", stderr);
@@ -393,18 +438,13 @@ void SayUsage()
   const auto output = Neuron::NccCore::Compile(set.files, options);
   if (!output.has_value())
   {
-    // The file, the line and the column as Visual Studio reads them from a tool's output: file(line,column): what.
-    const Neuron::NccCore::CompileError& error = output.error();
-    const std::string_view what = Neuron::NccCore::Describe(error.fault);
-    if (error.place.file < set.files.size())
+    for (const Neuron::NccCore::CompileError& error : output.error().errors)
     {
-      const std::string_view file = set.files[error.place.file].name;
-      std::fprintf(stderr, "%.*s(%u,%u): %.*s\n", static_cast<int>(file.size()), file.data(), error.place.line, error.place.column,
-                   static_cast<int>(what.size()), what.data());
+      SayError(set, error);
     }
-    else
+    if (output.error().isStopped)
     {
-      std::fprintf(stderr, "ncc: %.*s\n", static_cast<int>(what.size()), what.data());
+      std::fprintf(stderr, "ncc: stopped after %zu errors\n", output.error().errors.size());
     }
     return EXIT_REFUSED;
   }

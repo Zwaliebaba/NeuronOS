@@ -43,16 +43,17 @@ const Token& EndToken() noexcept
 
 } // namespace
 
-std::expected<void, CompileError> Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program) noexcept
+void Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept
 {
-  ParserState state(_tokens, _file, _program);
-  return state.Run();
+  ParserState state(_tokens, _file, _program, _errors);
+  state.Run();
 }
 
-ParserState::ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program) noexcept
+ParserState::ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept
   : m_tokens(_tokens.tokens),
     m_file(_file),
-    m_program(_program)
+    m_program(_program),
+    m_errors(_errors)
 {
   m_unit = static_cast<std::uint32_t>(m_program.units.size());
   TranslationUnit unit;
@@ -62,17 +63,332 @@ ParserState::ParserState(const TokenList& _tokens, std::uint32_t _file, Program&
   m_scopes.emplace_back();
 }
 
-Result<void> ParserState::Run() noexcept
+void ParserState::Run() noexcept
 {
+  // A run of statements at file scope, which is what follows a `}` that closed a function early, is one error.
+  bool afterStatement = false;
   while (Peek().kind != TokenKind::End)
   {
+    const RecoveryMark mark = Mark(true);
     const Result<void> result = ParseExternalDeclaration();
-    if (!result)
+    if (result)
     {
-      return result;
+      afterStatement = false;
+      continue;
+    }
+    CompileError error = result.error();
+    const Place& first = TokenAt(mark.position).place;
+    const bool isStatement = error.fault == CompileFault::BadDeclarationSpecifiers && error.place.file == first.file &&
+                             error.place.line == first.line && error.place.column == first.column;
+    if (isStatement && afterStatement)
+    {
+      error.fault = CompileFault::FollowsAnError;
+    }
+    afterStatement = isStatement;
+    if (!Recover(error, mark, RecoveryLevel::External))
+    {
+      return;
     }
   }
-  return FinishUnit();
+  // What the end of a unit checks is about declarations an error may have left half made: only a unit with none.
+  if (m_recoveryCount == 0)
+  {
+    if (const Result<void> finished = FinishUnit(); !finished)
+    {
+      m_errors.Add(finished.error());
+    }
+  }
+}
+
+// ---- going on after an error (ADR-028) -------------------------------------------------------------------------------
+
+const Token& ParserState::TokenAt(std::size_t _index) const noexcept
+{
+  if (m_tokens.empty())
+  {
+    return EndToken();
+  }
+  return _index < m_tokens.size() ? m_tokens[_index] : m_tokens.back();
+}
+
+RecoveryMark ParserState::Mark(bool _startsDeclaration) const noexcept
+{
+  RecoveryMark mark;
+  mark.position = m_position;
+  mark.scopeCount = m_scopes.size();
+  mark.variablyModifiedCount = m_variablyModified.size();
+  mark.pendingSizeCount = m_pendingSizes.size();
+  mark.switchCount = m_function.switches.size();
+  mark.breakTargetCount = m_function.breakTargets.size();
+  mark.continueTargetCount = m_function.continueTargets.size();
+  mark.prototypeDepth = m_prototypeDepth;
+  mark.sawUnsizedArray = m_sawUnsizedArray;
+  mark.inferredName = m_inferredName;
+  mark.startsDeclaration = _startsDeclaration;
+  return mark;
+}
+
+bool ParserState::Recover(const CompileError& _error, const RecoveryMark& _mark, RecoveryLevel _level)
+{
+  ++m_recoveryCount;
+  if (!m_errors.Add(_error))
+  {
+    return false;
+  }
+  // What the failed item pushed and did not pop. A scope it opened goes with what was declared in it.
+  m_scopes.resize(_mark.scopeCount);
+  m_variablyModified.resize(_mark.variablyModifiedCount);
+  m_pendingSizes.resize(_mark.pendingSizeCount);
+  if (_level == RecoveryLevel::External)
+  {
+    m_function = FunctionContext{};
+  }
+  else
+  {
+    m_function.switches.resize(_mark.switchCount);
+    m_function.breakTargets.resize(_mark.breakTargetCount);
+    m_function.continueTargets.resize(_mark.continueTargetCount);
+  }
+  m_prototypeDepth = _mark.prototypeDepth;
+  m_sawUnsizedArray = _mark.sawUnsizedArray;
+  m_inferredName = _mark.inferredName;
+  m_isTooDeep = false;
+  m_tooDeepPlace = Place{};
+  SkipFailed(_mark.position, _level);
+  Poison(_error, _mark);
+  return true;
+}
+
+bool ParserState::OpensBody(std::size_t _brace, std::size_t _start) const noexcept
+{
+  // A `{` that begins a body: of a function, after its parameters or its attributes; of `if`, `while`, `for` or
+  // `switch`, after the `)`; of `else`; or a block that is the whole item. A `{` after `=`, a tag or `do` does not end
+  // what it is in: an initializer, a struct, an enumeration or a `do` statement, which go on after its `}`.
+  if (_brace == _start)
+  {
+    return true;
+  }
+  const Token& before = TokenAt(_brace - 1);
+  if (before.kind == TokenKind::Punctuator)
+  {
+    return before.punctuator == Punctuator::RightParenthesis || before.punctuator == Punctuator::RightBracket;
+  }
+  return before.kind == TokenKind::Identifier && before.text == "else";
+}
+
+void ParserState::SkipFailed(std::size_t _start, RecoveryLevel _level) noexcept
+{
+  // An item that took tokens is read again from where it began, so that its brackets are counted from a place where
+  // none was open, and it ends at the first of these at or after the last token the parser took: a `;` outside every
+  // brace; the `}` that closes a body (and a `;` straight after it); or, for a block item or a member, before the `}`
+  // of the block it stands in. A `)` or a `]` with nothing to close is passed over, and so is an `else` after a body.
+  const std::size_t taken = m_position;
+  const Token& first = TokenAt(_start);
+  if (taken == _start && first.kind != TokenKind::End && !(first.kind == TokenKind::Identifier && !IsKeyword(first.text)))
+  {
+    // It failed at its first token and took none, and that is no name, which could begin a statement: a keyword or a
+    // punctuator that does not belong, which alone is skipped.
+    m_position = _start + 1;
+    return;
+  }
+  struct Open
+  {
+    Punctuator punctuator = Punctuator::None;
+    std::size_t index = 0;
+    bool isBody = false; // a `{` that begins a body
+  };
+  std::vector<Open> open; // each bracket still open
+  const auto isPunct = [&](std::size_t _index, Punctuator _punctuator)
+  {
+    const Token& token = TokenAt(_index);
+    return token.kind == TokenKind::Punctuator && token.punctuator == _punctuator;
+  };
+  const auto isWord = [&](std::size_t _index, std::string_view _word)
+  {
+    const Token& token = TokenAt(_index);
+    return token.kind == TokenKind::Identifier && token.text == _word;
+  };
+  for (std::size_t index = _start;; ++index)
+  {
+    const Token& token = TokenAt(index);
+    if (token.kind == TokenKind::End)
+    {
+      m_position = std::min(index, m_tokens.empty() ? std::size_t{0} : m_tokens.size() - 1);
+      return;
+    }
+    const bool mayEnd = index + 1 >= taken;
+    if (token.kind != TokenKind::Punctuator)
+    {
+      continue;
+    }
+    const bool hasBrace = std::ranges::any_of(open, [](const Open& _entry) { return _entry.punctuator == Punctuator::LeftBrace; });
+    switch (token.punctuator)
+    {
+    case Punctuator::LeftParenthesis:
+    case Punctuator::LeftBracket:
+      open.push_back(Open{token.punctuator, index, false});
+      break;
+    case Punctuator::LeftBrace:
+    {
+      // A `[` still open is one a `]` is missing from: `{` does not stand in one. Inside parentheses a `{` begins
+      // something only after a `)`, as a compound literal's does; any other is a stray one, and passed over.
+      std::size_t from = index;
+      while (!open.empty() && open.back().punctuator == Punctuator::LeftBracket)
+      {
+        from = open.back().index;
+        open.pop_back();
+      }
+      if (!open.empty() && open.back().punctuator == Punctuator::LeftParenthesis &&
+          !(index > _start && isPunct(index - 1, Punctuator::RightParenthesis)))
+      {
+        break;
+      }
+      open.push_back(Open{Punctuator::LeftBrace, index, OpensBody(from, _start)});
+      break;
+    }
+    case Punctuator::RightParenthesis:
+    case Punctuator::RightBracket:
+    {
+      const Punctuator opener = token.punctuator == Punctuator::RightParenthesis ? Punctuator::LeftParenthesis : Punctuator::LeftBracket;
+      if (!open.empty() && open.back().punctuator == opener)
+      {
+        open.pop_back();
+      }
+      break;
+    }
+    case Punctuator::RightBrace:
+    {
+      const auto brace =
+        std::ranges::find_if(open.rbegin(), open.rend(), [](const Open& _entry) { return _entry.punctuator == Punctuator::LeftBrace; });
+      if (brace == open.rend())
+      {
+        // A `}` that closes nothing the item opened. One on the line of the token before it, and inside parentheses or
+        // with more of the statement after it on that line, is a stray one, which is passed over. Any other is the
+        // block's own, or at file scope a stray one.
+        const Token& before = TokenAt(index - 1);
+        const Token& after = TokenAt(index + 1);
+        const bool goesOn = after.kind != TokenKind::End && after.place.line == token.place.line && !isWord(index + 1, "else") &&
+                            !isWord(index + 1, "while") && !isPunct(index + 1, Punctuator::Semicolon) &&
+                            !isPunct(index + 1, Punctuator::RightBrace);
+        if (index > _start && before.place.line == token.place.line && (!open.empty() || goesOn))
+        {
+          break;
+        }
+        if (_level == RecoveryLevel::Block)
+        {
+          m_position = index;
+          return;
+        }
+        if (mayEnd)
+        {
+          m_position = index + 1;
+          return;
+        }
+        break;
+      }
+      const bool isBody = brace->isBody;
+      open.erase(std::prev(brace.base()), open.end());
+      if (open.empty() && mayEnd && isBody)
+      {
+        if (isWord(index + 1, "else"))
+        {
+          break;
+        }
+        m_position = isPunct(index + 1, Punctuator::Semicolon) ? index + 2 : index + 1;
+        return;
+      }
+      break;
+    }
+    case Punctuator::Semicolon:
+    {
+      // A `;` ends the item outside every brace the item opened, unless it stands in the parentheses of a `for`: a `(`
+      // or a `[` still open there is one a `)` or a `]` is missing from.
+      const bool inFor = std::ranges::any_of(
+        open, [&](const Open& _entry)
+        { return _entry.punctuator == Punctuator::LeftParenthesis && _entry.index > _start && isWord(_entry.index - 1, "for"); });
+      if (!hasBrace && !inFor && mayEnd)
+      {
+        m_position = index + 1;
+        return;
+      }
+      break;
+    }
+    default:
+      break;
+    }
+  }
+}
+
+void ParserState::Poison(const CompileError& _error, const RecoveryMark& _mark)
+{
+  // The names a failed declaration would have declared, so that using them later is not an error again. A declaration
+  // is what began as one, or an item whose first word is an undeclared name followed by a name or a `*`, which is a
+  // declaration whose type is unknown. Its names are the words outside every bracket and outside every initializer
+  // that a declarator could end at: before `=`, `;`, `,`, `[`, `(`, or the end of the item.
+  const Token& first = TokenAt(_mark.position);
+  const bool isFirstUndeclared =
+    (_error.fault == CompileFault::UndeclaredName || _error.fault == CompileFault::FollowsAnError) && first.kind == TokenKind::Identifier &&
+    _error.place.file == first.place.file && _error.place.line == first.place.line && _error.place.column == first.place.column &&
+    (TokenAt(_mark.position + 1).kind == TokenKind::Identifier ||
+     (TokenAt(_mark.position + 1).kind == TokenKind::Punctuator && TokenAt(_mark.position + 1).punctuator == Punctuator::Star));
+  if (!_mark.startsDeclaration && !isFirstUndeclared)
+  {
+    return;
+  }
+  std::size_t depth = 0;
+  bool inInitializer = false;
+  for (std::size_t index = isFirstUndeclared ? _mark.position + 1 : _mark.position; index < m_position; ++index)
+  {
+    const Token& token = TokenAt(index);
+    if (token.kind == TokenKind::Punctuator)
+    {
+      switch (token.punctuator)
+      {
+      case Punctuator::LeftParenthesis:
+      case Punctuator::LeftBracket:
+      case Punctuator::LeftBrace:
+        ++depth;
+        break;
+      case Punctuator::RightParenthesis:
+      case Punctuator::RightBracket:
+      case Punctuator::RightBrace:
+        if (depth != 0)
+        {
+          --depth;
+        }
+        break;
+      case Punctuator::Equal:
+        inInitializer = inInitializer || depth == 0;
+        break;
+      case Punctuator::Comma:
+        inInitializer = inInitializer && depth != 0;
+        break;
+      default:
+        break;
+      }
+      continue;
+    }
+    if (depth != 0 || inInitializer || token.kind != TokenKind::Identifier || IsKeyword(token.text) || IsTypedefName(token.text) ||
+        LookupName(token.text) != NO_NODE)
+    {
+      continue;
+    }
+    const Token& next = TokenAt(index + 1);
+    const bool endsDeclarator =
+      index + 1 >= m_position ||
+      (next.kind == TokenKind::Punctuator &&
+       (next.punctuator == Punctuator::Equal || next.punctuator == Punctuator::Semicolon || next.punctuator == Punctuator::Comma ||
+        next.punctuator == Punctuator::LeftBracket || next.punctuator == Punctuator::LeftParenthesis));
+    if (endsDeclarator)
+    {
+      CurrentScope().poisoned.insert(token.text);
+    }
+  }
+}
+
+bool ParserState::IsPoisoned(std::string_view _name) const noexcept
+{
+  return std::ranges::any_of(m_scopes, [&](const Scope& _scope) { return _scope.poisoned.contains(_name); });
 }
 
 Result<void> ParserState::FinishUnit()

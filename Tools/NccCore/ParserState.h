@@ -3,7 +3,9 @@
 // The parser's own state, shared by the files that make it up (Parser.cpp, ParserDeclarations.cpp, ParserAttributes.cpp,
 // ParserExpressions.cpp, ParserInitializers.cpp and ParserStatements.cpp). Nothing outside the parser includes it.
 //
-// Every function that can fail returns a std::expected and stops at the first fault (ADR-002). Every recursion counts
+// Every function that can fail returns a std::expected and stops at the first fault (ADR-002). The loops over block
+// items, over the members of a struct and over external declarations catch a fault, report it and skip to where the
+// next item can begin (ADR-028), which puts back what the failed one left pushed. Every recursion counts
 // its depth against NESTING_DEPTH_MAX, and so does the height of every expression it builds, so that a tree the parser
 // hands over is never deeper than a later phase may recurse.
 #pragma once
@@ -258,6 +260,7 @@ struct FunctionContext
 struct Scope
 {
   std::map<std::string_view, DeclId> names;
+  std::set<std::string_view> poisoned; // names a declaration that failed would have declared (ADR-028)
   std::map<std::string_view, TypeId> tags;
   std::size_t variablyModifiedMark = 0; // how many variably modified identifiers were in scope when it began
 };
@@ -282,6 +285,29 @@ struct InitLevel
   bool isDone = false; // a union, once one of its members is initialized
 };
 
+/// Where a parser that met an error goes on from.
+enum class RecoveryLevel : std::uint8_t
+{
+  Block,   // a block item, or a member of a struct: never past the `}` that ends the block, or the struct
+  External // an external declaration: a `}` with no `{` is skipped
+};
+
+/// The parser's state where a block item, a member or an external declaration began: what a recovery puts back.
+struct RecoveryMark
+{
+  std::size_t position = 0;
+  std::size_t scopeCount = 0;
+  std::size_t variablyModifiedCount = 0;
+  std::size_t pendingSizeCount = 0;
+  std::size_t switchCount = 0;
+  std::size_t breakTargetCount = 0;
+  std::size_t continueTargetCount = 0;
+  std::uint32_t prototypeDepth = 0;
+  bool sawUnsizedArray = false;
+  std::string_view inferredName;
+  bool startsDeclaration = false; // what began there is a declaration, whose names a failure poisons
+};
+
 class DepthScope
 {
 public:
@@ -304,9 +330,9 @@ private:
 class ParserState
 {
 public:
-  ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program) noexcept;
+  ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept;
 
-  [[nodiscard]] Result<void> Run() noexcept;
+  void Run() noexcept;
 
 private:
   // ---- Parser.cpp: tokens, scopes, nodes -------------------------------------------------------------------------
@@ -322,6 +348,17 @@ private:
   [[nodiscard]] static Failure Fault(CompileFault _fault, const Place& _place) noexcept;
   [[nodiscard]] Failure FaultHere(CompileFault _fault) const noexcept;
   [[nodiscard]] Result<void> EnterNesting(const Place& _place) const noexcept;
+  [[nodiscard]] const Token& TokenAt(std::size_t _index) const noexcept;
+
+  // ---- Parser.cpp: going on after an error (ADR-028) ---------------------------------------------------------------
+  [[nodiscard]] RecoveryMark Mark(bool _startsDeclaration) const noexcept;
+  /// Reports `_error`, puts the state back as `_mark` holds it, and skips what is left of what failed. False when the
+  /// parser is to stop: the list of errors is full.
+  [[nodiscard]] bool Recover(const CompileError& _error, const RecoveryMark& _mark, RecoveryLevel _level);
+  void SkipFailed(std::size_t _start, RecoveryLevel _level) noexcept;
+  [[nodiscard]] bool OpensBody(std::size_t _brace, std::size_t _start) const noexcept;
+  void Poison(const CompileError& _error, const RecoveryMark& _mark);
+  [[nodiscard]] bool IsPoisoned(std::string_view _name) const noexcept;
 
   void PushScope();
   void PopScope() noexcept;
@@ -559,6 +596,8 @@ private:
   const std::vector<Token>& m_tokens;
   std::uint32_t m_file;
   Program& m_program;
+  ErrorList& m_errors;
+  std::size_t m_recoveryCount = 0; // how many times the parser has gone on after an error, reported or not
   std::uint32_t m_unit = 0;
   std::size_t m_position = 0;
   std::uint32_t m_depth = 0;

@@ -37,7 +37,9 @@ struct Parsed
   std::vector<std::uint8_t> bytes;
   TokenList tokens;
   Program program;
-  std::optional<CompileError> error;
+  std::optional<CompileError> error; // the first
+  std::vector<CompileError> errors;  // every one, in the order they were found
+  bool isStopped = false;
 };
 
 [[nodiscard]] inline std::unique_ptr<Parsed> ParseText(std::string_view _text)
@@ -54,10 +56,13 @@ struct Parsed
     return parsed;
   }
   parsed->tokens = std::move(*tokens);
-  auto result = Parse(parsed->tokens, 0, parsed->program);
-  if (!result)
+  ErrorList errors;
+  Parse(parsed->tokens, 0, parsed->program, errors);
+  parsed->isStopped = errors.IsStopped();
+  parsed->errors = errors.Take();
+  if (!parsed->errors.empty())
   {
-    parsed->error = result.error();
+    parsed->error = parsed->errors.front();
   }
   return parsed;
 }

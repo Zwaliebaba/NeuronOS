@@ -135,6 +135,8 @@ std::string_view Describe(CompileFault _fault) noexcept
     return "a call that its handle's protocol never allows where it stands";
   case CompileFault::BadBuiltIn:
     return "a built-in function ncc does not know, or a call of one it can't make";
+  case CompileFault::FollowsAnError:
+    return "what an earlier error left undeclared";
   case CompileFault::NotSupportedYet:
     return "something this stage of ncc does not build yet";
   case CompileFault::NestedTooDeeply:
@@ -149,6 +151,30 @@ std::string_view Describe(CompileFault _fault) noexcept
     return "a component, or its memory, larger than its ceiling";
   }
   return "a fault this build of ncc does not know";
+}
+
+bool ErrorList::Add(const CompileError& _error)
+{
+  if (m_isStopped)
+  {
+    return false;
+  }
+  if (_error.fault == CompileFault::FollowsAnError)
+  {
+    return true;
+  }
+  if (!m_errors.empty() && m_errors.back().fault == _error.fault && m_errors.back().place.file == _error.place.file &&
+      m_errors.back().place.line == _error.place.line && m_errors.back().place.column == _error.place.column)
+  {
+    return true;
+  }
+  if (m_errors.size() == COMPILE_ERRORS_MAX)
+  {
+    m_isStopped = true;
+    return false;
+  }
+  m_errors.push_back(_error);
+  return true;
 }
 
 } // namespace Neuron::NccCore

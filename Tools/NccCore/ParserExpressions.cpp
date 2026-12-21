@@ -1780,7 +1780,7 @@ Result<ExprId> ParserState::ParseIdentifier()
   const DeclId id = LookupName(token.text);
   if (id == NO_NODE)
   {
-    return Fault(CompileFault::UndeclaredName, token.place);
+    return Fault(IsPoisoned(token.text) ? CompileFault::FollowsAnError : CompileFault::UndeclaredName, token.place);
   }
   const Decl decl = D(id);
   Expr expr;

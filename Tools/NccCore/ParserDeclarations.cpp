@@ -617,13 +617,15 @@ Result<void> ParserState::ParseStructBody(TypeId _record, const Place& _place)
   const DepthScope scope(m_depth);
   Take(); // `{`
   std::vector<Member> members;
+  const std::size_t recoveriesBefore = m_recoveryCount;
   while (!IsPunct(Punctuator::RightBrace))
   {
     if (Peek().kind == TokenKind::End)
     {
       return FaultHere(CompileFault::ExpectedToken);
     }
-    if (const Result<void> member = ParseMemberDeclaration(members); !member)
+    const RecoveryMark mark = Mark(false);
+    if (const Result<void> member = ParseMemberDeclaration(members); !member && !Recover(member.error(), mark, RecoveryLevel::Block))
     {
       return member;
     }
@@ -631,7 +633,8 @@ Result<void> ParserState::ParseStructBody(TypeId _record, const Place& _place)
   const Place closePlace = Take().place;
   if (members.empty())
   {
-    return Fault(CompileFault::NotSupportedYet, closePlace); // a struct with no member
+    // A struct with no member; or one whose every member was an error, which has been reported.
+    return Fault(recoveriesBefore == m_recoveryCount ? CompileFault::NotSupportedYet : CompileFault::FollowsAnError, closePlace);
   }
   bool hasConst = false;
   for (const Member& member : members)
@@ -2550,6 +2553,7 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
   m_function = FunctionContext{};
   m_function.isActive = true;
   m_function.returnType = T().Unqualified(returnType);
+  const std::size_t recoveriesBefore = m_recoveryCount;
   const Result<StmtId> parsed = ParseCompound(false);
   if (!parsed)
   {
@@ -2576,7 +2580,8 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
     }
     return place;
   }();
-  if (firstUndefined.file != NO_FILE)
+  // A label is defined in a statement an error skipped as often as not: a body with an error is not asked for them.
+  if (firstUndefined.file != NO_FILE && recoveriesBefore == m_recoveryCount)
   {
     return Fault(CompileFault::BadJump, firstUndefined);
   }

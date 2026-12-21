@@ -25,16 +25,27 @@ namespace
 /// The most entries the constants section may hold: one for each 64-bit constant that no shorter instruction makes.
 constexpr std::size_t CONSTANT_COUNT_MAX = std::size_t{1} << 20u;
 
-std::unexpected<CompileError> Fail(CompileFault _fault, Place _place) noexcept
+std::unexpected<CompileError> Refuse(CompileFault _fault, Place _place) noexcept
 {
   return std::unexpected(CompileError{_fault, _place});
+}
+
+/// A failure of one error, from a phase that stops at its first.
+std::unexpected<CompileFailure> FailWith(const CompileError& _error)
+{
+  return std::unexpected(CompileFailure{{_error}, false});
+}
+
+std::unexpected<CompileFailure> Fail(CompileFault _fault, Place _place)
+{
+  return FailWith(CompileError{_fault, _place});
 }
 
 std::expected<void, CompileError> CheckSources(std::span<const SourceFile> _sources) noexcept
 {
   if (_sources.size() > SOURCE_FILES_MAX)
   {
-    return Fail(CompileFault::SourceTooLarge, Place{});
+    return Refuse(CompileFault::SourceTooLarge, Place{});
   }
   std::size_t totalBytes = 0;
   bool anyCompiled = false;
@@ -45,17 +56,17 @@ std::expected<void, CompileError> CheckSources(std::span<const SourceFile> _sour
     totalBytes += source.bytes.size();
     if (source.bytes.size() > SOURCE_BYTES_MAX || totalBytes > SOURCE_BYTES_MAX)
     {
-      return Fail(CompileFault::SourceTooLarge, Place{index, 1, 1});
+      return Refuse(CompileFault::SourceTooLarge, Place{index, 1, 1});
     }
     if (!names.emplace(source.name, index).second)
     {
-      return Fail(CompileFault::DuplicateFileName, Place{index, 1, 1});
+      return Refuse(CompileFault::DuplicateFileName, Place{index, 1, 1});
     }
     anyCompiled = anyCompiled || source.isCompiled;
   }
   if (!anyCompiled)
   {
-    return Fail(CompileFault::NoSource, Place{});
+    return Refuse(CompileFault::NoSource, Place{});
   }
   return {};
 }
@@ -118,19 +129,20 @@ std::uint64_t DeepestFrames(const std::vector<GeneratedFunction>& _functions) no
 
 } // namespace
 
-std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _sources, const CompileOptions& _options) noexcept
+std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile> _sources, const CompileOptions& _options) noexcept
 {
   std::expected<void, CompileError> checked = CheckSources(_sources);
   if (!checked)
   {
-    return std::unexpected(checked.error());
+    return FailWith(checked.error());
   }
 
-  // The preprocessor and the parser, one translation unit at a time. The tokens stay alive while the program does:
-  // a name in it may be a spelling the preprocessor made.
+  // The preprocessor and the parser, one translation unit at a time, each read to its end past its errors. The tokens
+  // stay alive while the program does: a name in it may be a spelling the preprocessor made.
   Program program;
   std::deque<TokenList> tokenLists;
-  for (std::uint32_t index = 0; index < _sources.size(); ++index)
+  ErrorList errors;
+  for (std::uint32_t index = 0; index < _sources.size() && !errors.IsStopped(); ++index)
   {
     if (!_sources[index].isCompiled)
     {
@@ -139,21 +151,23 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     std::expected<TokenList, CompileError> tokens = Preprocess(_sources, index, _options.includeDirectories, _options.embedDirectories);
     if (!tokens)
     {
-      return std::unexpected(tokens.error());
+      errors.Add(tokens.error());
+      continue;
     }
     tokenLists.push_back(std::move(*tokens));
-    std::expected<void, CompileError> parsed = Parse(tokenLists.back(), index, program);
-    if (!parsed)
-    {
-      return std::unexpected(parsed.error());
-    }
+    Parse(tokenLists.back(), index, program, errors);
+  }
+  if (!errors.IsEmpty())
+  {
+    const bool isStopped = errors.IsStopped();
+    return std::unexpected(CompileFailure{errors.Take(), isStopped});
   }
 
   // Joining, reaching and laying out.
   std::expected<ProgramLayout, CompileError> laidOut = LayOutProgram(program, _options);
   if (!laidOut)
   {
-    return std::unexpected(laidOut.error());
+    return FailWith(laidOut.error());
   }
   const ProgramLayout& layout = *laidOut;
 
@@ -161,7 +175,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
   std::expected<void, CompileError> protocolsChecked = CheckProtocols(program, layout);
   if (!protocolsChecked)
   {
-    return std::unexpected(protocolsChecked.error());
+    return FailWith(protocolsChecked.error());
   }
 
   // Generating.
@@ -173,7 +187,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     std::expected<GeneratedFunction, CompileError> generated = GenerateFunction(program, layout, constants, decl);
     if (!generated)
     {
-      return std::unexpected(generated.error());
+      return FailWith(generated.error());
     }
     functions.push_back(std::move(*generated));
     output.names.functions.push_back(FunctionName{static_cast<std::uint32_t>(functions.size()),
@@ -184,7 +198,7 @@ std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _
     std::expected<GeneratedFunction, CompileError> generated = GenerateExport(program, layout, constants, exported);
     if (!generated)
     {
-      return std::unexpected(generated.error());
+      return FailWith(generated.error());
     }
     functions.push_back(std::move(*generated));
     const OperationShape& shape = layout.interfaces[exported.interfaceIndex].shape.operations[exported.operationIndex];
