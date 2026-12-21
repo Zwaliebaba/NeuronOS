@@ -80,13 +80,17 @@ struct CompileOutput
 {
   std::vector<std::uint8_t> component;
   NameTable names;
+  std::vector<CompileWarning> warnings; // in the order they were found (ADR-029)
+  bool warningsTruncated = false;       // there were more than COMPILE_WARNINGS_MAX
 };
 
 /// Why a compile made no component: every error it found, in the order it found them (ADR-028).
 struct CompileFailure
 {
-  std::vector<CompileError> errors; // never empty, and no more than COMPILE_ERRORS_MAX
-  bool isStopped = false;           // it stopped at one error more than COMPILE_ERRORS_MAX, and did not read on
+  std::vector<CompileError> errors;     // never empty, and no more than COMPILE_ERRORS_MAX
+  bool isStopped = false;               // it stopped at one error more than COMPILE_ERRORS_MAX, and did not read on
+  std::vector<CompileWarning> warnings; // those found as well (ADR-029)
+  bool warningsTruncated = false;
 
   [[nodiscard]] const CompileError& First() const noexcept
   {

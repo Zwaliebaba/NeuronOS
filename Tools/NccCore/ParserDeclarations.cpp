@@ -1525,6 +1525,7 @@ Result<ParameterInfo> ParserState::ParseParameter()
   // The parameter is declared here, so that the size of a later one can name it; the function's definition keeps it.
   info.decl = NewDecl(DeclKind::Object, declarator->name, *type, declarator->place);
   D(info.decl).isParameter = true;
+  D(info.decl).isMaybeUnused = specifiers->attributes.isMaybeUnused || declarator->attributes.isMaybeUnused;
   if (!declarator->name.empty())
   {
     if (CurrentScope().names.contains(declarator->name))
@@ -2053,6 +2054,10 @@ Result<DeclId> ParserState::DeclareFunction(const Specifiers& _specifiers, const
   {
     D(id).isBuiltIn = true;
   }
+  if (all.isNoreturn || _specifiers.isNoreturn)
+  {
+    D(id).isNoreturn = true;
+  }
   if (const Result<void> operation = SetOperation(id, _specifiers, _declarator); !operation)
   {
     return Failure(operation.error());
@@ -2205,6 +2210,7 @@ Result<DeclId> ParserState::DeclareObject(const Specifiers& _specifiers, const D
   }
   id = NewDecl(DeclKind::Object, name, type, _declarator.place);
   D(id).isConstexpr = _specifiers.isConstexpr;
+  D(id).isMaybeUnused = all.isMaybeUnused;
   CurrentScope().names[name] = id;
   if (storage == StorageClass::Static)
   {
@@ -2553,6 +2559,7 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
   m_function = FunctionContext{};
   m_function.isActive = true;
   m_function.returnType = T().Unqualified(returnType);
+  m_function.recoveriesAtStart = m_recoveryCount;
   const std::size_t recoveriesBefore = m_recoveryCount;
   const Result<StmtId> parsed = ParseCompound(false);
   if (!parsed)
@@ -2565,6 +2572,7 @@ Result<void> ParserState::ParseFunctionDefinition(const Specifiers& _specifiers,
     entry.push_back(body);
     body = SingleStatement(entry, _declarator.place);
   }
+  WarnUnused(CurrentScope());
   PopScope();
   const Place firstUndefined = [&]()
   {

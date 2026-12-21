@@ -12,10 +12,12 @@
 // ([`Design/Compiler.md`]).
 //
 // It ends with 0 when it did what was asked, 1 when it was asked wrongly or a file could not be read or written,
-// and 2 when the compiler refused the sources, each of whose errors it has written in the form MSBuild reads (ADR-028).
+// and 2 when the compiler refused the sources. Each error and each warning is written in the form MSBuild reads (ADR-028,
+// ADR-029), and a warning does not change the status.
 #include "pch.h"
 #include "Tools/NccCore/Compiler.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -340,21 +342,64 @@ struct SourceSet
   return path;
 }
 
-// One error, in the form MSBuild reads from a tool's output and Visual Studio lists (ADR-028):
-// `file(line,column): error NCE0701: what`, or `ncc : error NCE0101: what` for one that belongs to no file.
-void SayError(const SourceSet& _set, const Neuron::NccCore::CompileError& _error)
+// One error or warning, in the form MSBuild reads from a tool's output and Visual Studio lists (ADR-028, ADR-029):
+// `file(line,column): error NCE0701: what`, or `ncc : error NCE0101: what` for one that belongs to no file; and the
+// same with `warning NCW` for a warning.
+struct Diagnostic
 {
-  const std::string_view what = Neuron::NccCore::Describe(_error.fault);
-  const auto code = static_cast<std::uint32_t>(_error.fault);
-  if (_error.place.file < _set.files.size())
+  Neuron::NccCore::Place place;
+  bool isError = false;
+  std::uint32_t code = 0;
+  std::string_view what;
+};
+
+void SayDiagnostic(const SourceSet& _set, const Diagnostic& _diagnostic)
+{
+  const char* category = _diagnostic.isError ? "error NCE" : "warning NCW";
+  if (_diagnostic.place.file < _set.files.size())
   {
-    const std::string path = PathForError(_set.files[_error.place.file].name);
-    std::fprintf(stderr, "%s(%u,%u): error NCE%04u: %.*s\n", path.c_str(), _error.place.line, _error.place.column, code,
-                 static_cast<int>(what.size()), what.data());
+    const std::string path = PathForError(_set.files[_diagnostic.place.file].name);
+    std::fprintf(stderr, "%s(%u,%u): %s%04u: %.*s\n", path.c_str(), _diagnostic.place.line, _diagnostic.place.column, category,
+                 _diagnostic.code, static_cast<int>(_diagnostic.what.size()), _diagnostic.what.data());
   }
   else
   {
-    std::fprintf(stderr, "ncc : error NCE%04u: %.*s\n", code, static_cast<int>(what.size()), what.data());
+    std::fprintf(stderr, "ncc : %s%04u: %.*s\n", category, _diagnostic.code, static_cast<int>(_diagnostic.what.size()),
+                 _diagnostic.what.data());
+  }
+}
+
+// Every error and warning of a compile, in the order of their places, each kind in the order it was found where two
+// share one.
+void SayAll(const SourceSet& _set, std::span<const Neuron::NccCore::CompileError> _errors,
+            std::span<const Neuron::NccCore::CompileWarning> _warnings)
+{
+  std::vector<Diagnostic> all;
+  all.reserve(_errors.size() + _warnings.size());
+  for (const Neuron::NccCore::CompileError& error : _errors)
+  {
+    all.push_back(Diagnostic{error.place, true, static_cast<std::uint32_t>(error.fault), Neuron::NccCore::Describe(error.fault)});
+  }
+  for (const Neuron::NccCore::CompileWarning& warning : _warnings)
+  {
+    all.push_back(Diagnostic{warning.place, false, static_cast<std::uint32_t>(warning.kind), Neuron::NccCore::Describe(warning.kind)});
+  }
+  std::ranges::stable_sort(all,
+                           [](const Diagnostic& _left, const Diagnostic& _right)
+                           {
+                             if (_left.place.file != _right.place.file)
+                             {
+                               return _left.place.file < _right.place.file;
+                             }
+                             if (_left.place.line != _right.place.line)
+                             {
+                               return _left.place.line < _right.place.line;
+                             }
+                             return _left.place.column < _right.place.column;
+                           });
+  for (const Diagnostic& diagnostic : all)
+  {
+    SayDiagnostic(_set, diagnostic);
   }
 }
 
@@ -438,15 +483,21 @@ void SayUsage()
   const auto output = Neuron::NccCore::Compile(set.files, options);
   if (!output.has_value())
   {
-    for (const Neuron::NccCore::CompileError& error : output.error().errors)
+    SayAll(set, output.error().errors, output.error().warnings);
+    if (output.error().warningsTruncated)
     {
-      SayError(set, error);
+      std::fprintf(stderr, "ncc: stopped reporting warnings after %zu\n", output.error().warnings.size());
     }
     if (output.error().isStopped)
     {
       std::fprintf(stderr, "ncc: stopped after %zu errors\n", output.error().errors.size());
     }
     return EXIT_REFUSED;
+  }
+  SayAll(set, {}, output->warnings);
+  if (output->warningsTruncated)
+  {
+    std::fprintf(stderr, "ncc: stopped reporting warnings after %zu\n", output->warnings.size());
   }
   return WriteFile(componentPath, output->component) ? EXIT_DONE : EXIT_NOT_RUN;
 }

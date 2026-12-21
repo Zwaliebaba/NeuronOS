@@ -75,6 +75,10 @@ struct Attributes
   bool isBuiltIn = false;
   Place builtInPlace;
 
+  bool isMaybeUnused = false; // `[[maybe_unused]]`
+  bool isFallthrough = false; // `[[fallthrough]]`
+  bool isNoreturn = false;    // `[[noreturn]]` or `[[_Noreturn]]`
+
   bool hasInterface = false;
   PCode::LinkKind linkKind = PCode::LinkKind::Fused;
   Place interfacePlace;
@@ -250,6 +254,7 @@ struct SwitchContext
 struct FunctionContext
 {
   bool isActive = false;
+  std::size_t recoveriesAtStart = 0; // the parser's count of recoveries when its body began: more, and it had an error
   TypeId returnType = NO_TYPE;
   std::map<std::string_view, LabelInfo> labels;
   std::vector<SwitchContext> switches;
@@ -330,7 +335,7 @@ private:
 class ParserState
 {
 public:
-  ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept;
+  ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors, WarningList& _warnings) noexcept;
 
   void Run() noexcept;
 
@@ -359,6 +364,18 @@ private:
   [[nodiscard]] bool OpensBody(std::size_t _brace, std::size_t _start) const noexcept;
   void Poison(const CompileError& _error, const RecoveryMark& _mark);
   [[nodiscard]] bool IsPoisoned(std::string_view _name) const noexcept;
+
+  // ---- ParserWarnings.cpp (ADR-029) ------------------------------------------------------------------------------
+  void Warn(CompileWarningKind _kind, const Place& _place);
+  /// Warns of each local object, or named parameter, of `_scope` that nothing named; not in a body with an error.
+  void WarnUnused(const Scope& _scope);
+  /// Warns when converting `_value` to the arithmetic type `_target`, as by assignment, may change its value.
+  void WarnConversion(ExprId _value, TypeId _target, const Place& _place);
+  /// Warns when comparing `_left` with `_right` converts a signed value to unsigned.
+  void WarnSignedComparison(ExprId _left, ExprId _right, const Place& _place);
+  /// Warns of each `case` or `default` of the switch body `_body` that the statement before it can run into.
+  void WarnFallthrough(StmtId _body);
+  [[nodiscard]] bool MayCompleteNormally(StmtId _statement) const noexcept;
 
   void PushScope();
   void PopScope() noexcept;
@@ -597,6 +614,7 @@ private:
   std::uint32_t m_file;
   Program& m_program;
   ErrorList& m_errors;
+  WarningList& m_warnings;
   std::size_t m_recoveryCount = 0; // how many times the parser has gone on after an error, reported or not
   std::uint32_t m_unit = 0;
   std::size_t m_position = 0;

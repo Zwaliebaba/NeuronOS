@@ -128,6 +128,61 @@ struct CompileError
 /// What a fault is, in words for whoever wrote the source.
 [[nodiscard]] std::string_view Describe(CompileFault _fault) noexcept;
 
+/// What ncc warns of: something C allows that is often a mistake (ADR-029). A warning does not stop a compile, and the
+/// component is the same with it or without it. The numbers are fixed as the faults' are, and shown as NCW and four
+/// digits.
+enum class CompileWarningKind : std::uint32_t
+{
+  // Names.
+  UnusedVariable = 101,  // a local object nothing names after its declaration
+  UnusedParameter = 102, // a named parameter of a function definition that its body never names
+
+  // Conversions.
+  ConversionLosesValue = 201, // an implicit conversion to a type that can't hold every value of the one converted:
+                              // narrower, of the other signedness, floating to integer, or to a narrower floating type
+
+  // Statements.
+  ImplicitFallthrough = 301, // a `case` or `default` label that the statement before it can run into
+
+  // Comparisons.
+  SignedUnsignedCompared = 401 // a comparison that converts a signed value to unsigned
+};
+
+struct CompileWarning
+{
+  CompileWarningKind kind = CompileWarningKind::UnusedVariable;
+  Place place;
+};
+
+[[nodiscard]] std::string_view Describe(CompileWarningKind _kind) noexcept;
+
+/// The most warnings one compile reports (AGENTS.md R16). Past it, the compile goes on and reports no more of them.
+inline constexpr std::size_t COMPILE_WARNINGS_MAX = 1000;
+
+/// The warnings a compile has found, in the order it found them, and no more than COMPILE_WARNINGS_MAX.
+class WarningList
+{
+public:
+  void Add(const CompileWarning& _warning);
+
+  [[nodiscard]] bool IsTruncated() const noexcept
+  {
+    return m_isTruncated;
+  }
+  [[nodiscard]] const std::vector<CompileWarning>& Warnings() const noexcept
+  {
+    return m_warnings;
+  }
+  [[nodiscard]] std::vector<CompileWarning> Take() noexcept
+  {
+    return std::move(m_warnings);
+  }
+
+private:
+  std::vector<CompileWarning> m_warnings;
+  bool m_isTruncated = false;
+};
+
 /// The most errors one compile reports. It stops at the next one (ADR-028).
 inline constexpr std::size_t COMPILE_ERRORS_MAX = 20;
 

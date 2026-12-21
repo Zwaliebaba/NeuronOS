@@ -189,6 +189,7 @@ struct Stmt
   std::uint64_t value = 0;
   std::uint32_t label = 0;
   DeclId decl = NO_NODE;
+  bool isFallthrough = false; // Null: `[[fallthrough]];`
 };
 
 /// A piece of an object's first value. The object is first all zeros, whatever its storage, when it has an
@@ -286,6 +287,9 @@ struct Decl
   bool isConstexpr = false;
   bool isNodiscard = false;
   bool isBuiltIn = false;       // `[[nc::builtin]]`
+  bool isNoreturn = false;      // a function declared `_Noreturn` or `[[noreturn]]`
+  bool isMaybeUnused = false;   // `[[maybe_unused]]`
+  bool isUsed = false;          // an object something has named since it was declared
   std::uint64_t alignBytes = 0; // an object's `alignas`, when it is stricter than its type's; zero otherwise
 
   std::int64_t value = 0; // EnumConstant: its value

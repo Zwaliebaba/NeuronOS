@@ -30,15 +30,16 @@ std::unexpected<CompileError> Refuse(CompileFault _fault, Place _place) noexcept
   return std::unexpected(CompileError{_fault, _place});
 }
 
-/// A failure of one error, from a phase that stops at its first.
-std::unexpected<CompileFailure> FailWith(const CompileError& _error)
+/// A failure of one error, from a phase that stops at its first, with the warnings reading found.
+std::unexpected<CompileFailure> FailWith(const CompileError& _error, WarningList& _warnings)
 {
-  return std::unexpected(CompileFailure{{_error}, false});
+  const bool warningsTruncated = _warnings.IsTruncated();
+  return std::unexpected(CompileFailure{{_error}, false, _warnings.Take(), warningsTruncated});
 }
 
-std::unexpected<CompileFailure> Fail(CompileFault _fault, Place _place)
+std::unexpected<CompileFailure> Fail(CompileFault _fault, Place _place, WarningList& _warnings)
 {
-  return FailWith(CompileError{_fault, _place});
+  return FailWith(CompileError{_fault, _place}, _warnings);
 }
 
 std::expected<void, CompileError> CheckSources(std::span<const SourceFile> _sources) noexcept
@@ -131,10 +132,11 @@ std::uint64_t DeepestFrames(const std::vector<GeneratedFunction>& _functions) no
 
 std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile> _sources, const CompileOptions& _options) noexcept
 {
+  WarningList warnings;
   std::expected<void, CompileError> checked = CheckSources(_sources);
   if (!checked)
   {
-    return FailWith(checked.error());
+    return FailWith(checked.error(), warnings);
   }
 
   // The preprocessor and the parser, one translation unit at a time, each read to its end past its errors. The tokens
@@ -155,19 +157,20 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
       continue;
     }
     tokenLists.push_back(std::move(*tokens));
-    Parse(tokenLists.back(), index, program, errors);
+    Parse(tokenLists.back(), index, program, errors, warnings);
   }
   if (!errors.IsEmpty())
   {
     const bool isStopped = errors.IsStopped();
-    return std::unexpected(CompileFailure{errors.Take(), isStopped});
+    const bool warningsTruncated = warnings.IsTruncated();
+    return std::unexpected(CompileFailure{errors.Take(), isStopped, warnings.Take(), warningsTruncated});
   }
 
   // Joining, reaching and laying out.
   std::expected<ProgramLayout, CompileError> laidOut = LayOutProgram(program, _options);
   if (!laidOut)
   {
-    return FailWith(laidOut.error());
+    return FailWith(laidOut.error(), warnings);
   }
   const ProgramLayout& layout = *laidOut;
 
@@ -175,7 +178,7 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
   std::expected<void, CompileError> protocolsChecked = CheckProtocols(program, layout);
   if (!protocolsChecked)
   {
-    return FailWith(protocolsChecked.error());
+    return FailWith(protocolsChecked.error(), warnings);
   }
 
   // Generating.
@@ -187,7 +190,7 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
     std::expected<GeneratedFunction, CompileError> generated = GenerateFunction(program, layout, constants, decl);
     if (!generated)
     {
-      return FailWith(generated.error());
+      return FailWith(generated.error(), warnings);
     }
     functions.push_back(std::move(*generated));
     output.names.functions.push_back(FunctionName{static_cast<std::uint32_t>(functions.size()),
@@ -198,7 +201,7 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
     std::expected<GeneratedFunction, CompileError> generated = GenerateExport(program, layout, constants, exported);
     if (!generated)
     {
-      return FailWith(generated.error());
+      return FailWith(generated.error(), warnings);
     }
     functions.push_back(std::move(*generated));
     const OperationShape& shape = layout.interfaces[exported.interfaceIndex].shape.operations[exported.operationIndex];
@@ -230,7 +233,8 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
   {
     return Fail(
       encoded.error().fault == ComponentWriter::WriteFault::TooLarge ? CompileFault::ComponentTooLarge : CompileFault::BadInterface,
-      layout.interfaces.empty() ? Place{} : program.types.RecordOf(layout.interfaces[encoded.error().interfaceIndex].shape.record).place);
+      layout.interfaces.empty() ? Place{} : program.types.RecordOf(layout.interfaces[encoded.error().interfaceIndex].shape.record).place,
+      warnings);
   }
   std::vector<ComponentWriter::InterfaceEntry> entries;
   entries.reserve(layout.interfaces.size());
@@ -268,9 +272,11 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
   if (!written)
   {
     return Fail(written.error().fault == ComponentWriter::WriteFault::TooLarge ? CompileFault::ComponentTooLarge : CompileFault::OutOfRange,
-                Place{});
+                Place{}, warnings);
   }
   output.component = std::move(*written);
+  output.warningsTruncated = warnings.IsTruncated();
+  output.warnings = warnings.Take();
 
   // The names of the data.
   for (DeclId decl = 0; decl < program.declarations.size(); ++decl)
