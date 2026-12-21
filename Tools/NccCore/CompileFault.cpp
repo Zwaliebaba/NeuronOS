@@ -153,6 +153,34 @@ std::string_view Describe(CompileFault _fault) noexcept
   return "a fault this build of ncc does not know";
 }
 
+std::string_view Describe(CompileWarningKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case CompileWarningKind::UnusedVariable:
+    return "a local variable nothing uses";
+  case CompileWarningKind::UnusedParameter:
+    return "a parameter the function never uses";
+  case CompileWarningKind::ConversionLosesValue:
+    return "an implicit conversion that may change the value";
+  case CompileWarningKind::ImplicitFallthrough:
+    return "a label the statement before it falls into, with no [[fallthrough]]";
+  case CompileWarningKind::SignedUnsignedCompared:
+    return "a comparison that converts a signed value to unsigned";
+  }
+  return "a warning this build of ncc does not know";
+}
+
+void WarningList::Add(const CompileWarning& _warning)
+{
+  if (m_warnings.size() == COMPILE_WARNINGS_MAX)
+  {
+    m_isTruncated = true;
+    return;
+  }
+  m_warnings.push_back(_warning);
+}
+
 bool ErrorList::Add(const CompileError& _error)
 {
   if (m_isStopped)

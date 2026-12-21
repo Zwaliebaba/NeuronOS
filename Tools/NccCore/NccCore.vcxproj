@@ -162,6 +162,7 @@
     <ClCompile Include="ParserInitializers.cpp" />
     <ClCompile Include="ParserLiterals.cpp" />
     <ClCompile Include="ParserStatements.cpp" />
+    <ClCompile Include="ParserWarnings.cpp" />
     <ClCompile Include="PreprocessingLexer.cpp" />
     <ClCompile Include="Preprocessor.cpp" />
     <ClCompile Include="ProgramLayout.cpp" />

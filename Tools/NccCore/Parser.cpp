@@ -43,17 +43,19 @@ const Token& EndToken() noexcept
 
 } // namespace
 
-void Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept
+void Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors, WarningList& _warnings) noexcept
 {
-  ParserState state(_tokens, _file, _program, _errors);
+  ParserState state(_tokens, _file, _program, _errors, _warnings);
   state.Run();
 }
 
-ParserState::ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept
+ParserState::ParserState(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors,
+                         WarningList& _warnings) noexcept
   : m_tokens(_tokens.tokens),
     m_file(_file),
     m_program(_program),
-    m_errors(_errors)
+    m_errors(_errors),
+    m_warnings(_warnings)
 {
   m_unit = static_cast<std::uint32_t>(m_program.units.size());
   TranslationUnit unit;

@@ -40,6 +40,7 @@ struct Parsed
   std::optional<CompileError> error; // the first
   std::vector<CompileError> errors;  // every one, in the order they were found
   bool isStopped = false;
+  std::vector<CompileWarning> warnings;
 };
 
 [[nodiscard]] inline std::unique_ptr<Parsed> ParseText(std::string_view _text)
@@ -57,7 +58,9 @@ struct Parsed
   }
   parsed->tokens = std::move(*tokens);
   ErrorList errors;
-  Parse(parsed->tokens, 0, parsed->program, errors);
+  WarningList warnings;
+  Parse(parsed->tokens, 0, parsed->program, errors, warnings);
+  parsed->warnings = warnings.Take();
   parsed->isStopped = errors.IsStopped();
   parsed->errors = errors.Take();
   if (!parsed->errors.empty())

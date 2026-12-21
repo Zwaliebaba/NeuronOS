@@ -56,6 +56,11 @@ interface ([Components.md](Components.md#writing-an-interface)).
   parser skips what is left of a statement, a member or a declaration with an error in it, and
   goes on. What comes after reading runs only when reading found none, and stops at its first
   ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
+- **It warns of four things, and a warning fails nothing** *(owner)*: a local or a parameter
+  nothing uses, an implicit conversion that may change a value, a `case` the statement before it
+  falls into, and a comparison that makes a signed value unsigned. The component is the same with
+  or without them. The app's library raises none, so CI, which builds with `/warnaserror`, fails
+  on one ([ADR-029](ADR/ADR-029-what-ncc-warns-of.md)).
 
 ## Where it lives
 
@@ -616,7 +621,9 @@ stage. A later stage adds language and adds no phase.
   rule was broken, in which file of the set, at which line and column. The words for each
   number are one function, as the assembler has it. The front prints each error in the form
   MSBuild reads, `file(line,column): error NCE0701: words`, with the number as its code and the
-  file's path made absolute ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
+  file's path made absolute ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)). A
+  warning is the same with `warning NCW0201`, and the two are printed in the order of their places
+  ([ADR-029](ADR/ADR-029-what-ncc-warns-of.md)).
 - **Everything the core holds has a ceiling** (AGENTS.md R16), each a named constant: the files
   in a set and their bytes together, how deep one file includes another, the tokens one macro
   may expand to, the nodes of a tree, the functions of a component, and the bytes of the
@@ -693,7 +700,8 @@ Decided later. Not to be read as decided by omission.
 
 - **Optimization**, of any kind: keeping a value across statements, reusing a local's slot,
   leaving out a widening, a `switch` that is not a chain.
-- **Warnings.**
+- **Warnings past the four.** A macro or a `static` function nothing uses, a local read before
+  it is set ([ADR-029](ADR/ADR-029-what-ncc-warns-of.md)).
 - **Going on after an error in a directive.** One ends its translation unit
   ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **A function of more than 65,536 slots.**

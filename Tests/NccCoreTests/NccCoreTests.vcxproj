@@ -151,6 +151,7 @@
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="ProtocolCheckTests.cpp" />
     <ClCompile Include="TypeTableTests.cpp" />
+    <ClCompile Include="WarningTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

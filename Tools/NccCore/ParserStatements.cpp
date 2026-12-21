@@ -68,6 +68,7 @@ Result<StmtId> ParserState::ParseCompound(bool _newScope)
   Take();
   if (_newScope)
   {
+    WarnUnused(CurrentScope());
     PopScope();
   }
   S(id).childFirst = static_cast<std::uint32_t>(m_program.children.size());
@@ -137,7 +138,9 @@ Result<bool> ParserState::ParseDeclarationItem(std::vector<StmtId>& _children)
         return false;
       }
       Take();
-      _children.push_back(NewStmt(StmtKind::Null, place));
+      const StmtId null = NewStmt(StmtKind::Null, place);
+      S(null).isFallthrough = attributes->isFallthrough;
+      _children.push_back(null);
       return true;
     }
   }
@@ -419,6 +422,7 @@ Result<StmtId> ParserState::ParseFor()
     return body;
   }
   S(id).body = *body;
+  WarnUnused(CurrentScope());
   PopScope();
   return id;
 }
@@ -472,6 +476,7 @@ Result<StmtId> ParserState::ParseSwitch()
     return body;
   }
   S(id).body = *body;
+  WarnFallthrough(*body);
   S(id).childFirst = static_cast<std::uint32_t>(m_program.children.size());
   S(id).childCount = static_cast<std::uint32_t>(finished.cases.size());
   m_program.children.insert(m_program.children.end(), finished.cases.begin(), finished.cases.end());
@@ -774,7 +779,9 @@ Result<StmtId> ParserState::ParseAttributedStatement()
   if (IsPunct(Punctuator::Semicolon))
   {
     Take();
-    return NewStmt(StmtKind::Null, place);
+    const StmtId null = NewStmt(StmtKind::Null, place);
+    S(null).isFallthrough = attributes->isFallthrough;
+    return null;
   }
   return ParseStatement();
 }

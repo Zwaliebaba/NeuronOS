@@ -370,7 +370,12 @@ Result<ExprId> ParserState::ConvertAssign(ExprId _value, TypeId _target, const P
   const TypeKind sourceKind = T().KindOf(source);
   if (T().IsArithmetic(target))
   {
-    if (T().IsArithmetic(source) || (targetKind == TypeKind::Bool && (sourceKind == TypeKind::Pointer || sourceKind == TypeKind::Nullptr)))
+    if (T().IsArithmetic(source))
+    {
+      WarnConversion(_value, target, _place);
+      return ConvertTo(_value, target);
+    }
+    if (targetKind == TypeKind::Bool && (sourceKind == TypeKind::Pointer || sourceKind == TypeKind::Nullptr))
     {
       return ConvertTo(_value, target);
     }
@@ -690,6 +695,7 @@ Result<ExprId> ParserState::BuildComparison(Operator _operator, ExprId _left, Ex
   if (T().IsArithmetic(leftType) && T().IsArithmetic(rightType))
   {
     operand = T().CommonArithmetic(leftType, rightType);
+    WarnSignedComparison(_left, _right, _place);
   }
   else
   {
@@ -1788,6 +1794,7 @@ Result<ExprId> ParserState::ParseIdentifier()
   switch (decl.kind)
   {
   case DeclKind::Object:
+    D(id).isUsed = true;
     expr.kind = ExprKind::Object;
     expr.type = decl.type;
     expr.isLvalue = true;

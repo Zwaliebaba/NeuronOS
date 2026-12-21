@@ -42,6 +42,9 @@ void ParserState::MergeAttributes(Attributes& _into, Attributes&& _from)
     _into.isBuiltIn = true;
     _into.builtInPlace = _from.builtInPlace;
   }
+  _into.isMaybeUnused = _into.isMaybeUnused || _from.isMaybeUnused;
+  _into.isFallthrough = _into.isFallthrough || _from.isFallthrough;
+  _into.isNoreturn = _into.isNoreturn || _from.isNoreturn;
   if (_from.hasInterface)
   {
     _into.hasInterface = true;
@@ -197,6 +200,9 @@ Result<void> ParserState::ParseOneAttribute(Attributes& _into)
       {
         return Fault(CompileFault::BadAttribute, Peek().place);
       }
+      _into.isMaybeUnused = _into.isMaybeUnused || name == "maybe_unused";
+      _into.isFallthrough = _into.isFallthrough || name == "fallthrough";
+      _into.isNoreturn = _into.isNoreturn || name == "noreturn" || name == "_Noreturn";
       return {};
     }
     return bad;
