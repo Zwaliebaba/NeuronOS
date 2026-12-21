@@ -82,8 +82,25 @@ struct CompileOutput
   NameTable names;
 };
 
+/// Why a compile made no component: every error it found, in the order it found them (ADR-028).
+struct CompileFailure
+{
+  std::vector<CompileError> errors; // never empty, and no more than COMPILE_ERRORS_MAX
+  bool isStopped = false;           // it stopped at one error more than COMPILE_ERRORS_MAX, and did not read on
+
+  [[nodiscard]] const CompileError& First() const noexcept
+  {
+    return errors.front();
+  }
+};
+
 /// Compiles every file of `_sources` whose `isCompiled` is set, as one component.
-[[nodiscard]] std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _sources,
-                                                                 const CompileOptions& _options) noexcept;
+///
+/// Each translation unit is read to its end, past an error, so that one compile reports what it can (ADR-028): an error
+/// the preprocessor finds ends that unit, and one the parser finds ends the statement, the member or the declaration it
+/// stands in. What comes after reading — joining the units, laying them out, the protocols, generating — runs only when
+/// reading found no error, and stops at its first.
+[[nodiscard]] std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile> _sources,
+                                                                   const CompileOptions& _options) noexcept;
 
 } // namespace Neuron::NccCore

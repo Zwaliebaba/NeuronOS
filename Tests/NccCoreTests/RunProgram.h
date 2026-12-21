@@ -102,7 +102,7 @@ inline const LibrarySources& Library()
 inline constexpr std::string_view INCLUDE_DIRECTORIES[] = {"Apps/Libc", "Apps"};
 
 /// Compiles `_programs` (each a name and its text) with the library.
-inline std::expected<NccCore::CompileOutput, NccCore::CompileError>
+inline std::expected<NccCore::CompileOutput, NccCore::CompileFailure>
 CompileWithLibrary(const std::vector<std::pair<std::string_view, std::string_view>>& _programs,
                    const NccCore::CompileOptions& _options = {})
 {
@@ -138,10 +138,10 @@ inline ProgramRun RunProgramFiles(const std::vector<std::pair<std::string_view, 
                                   const std::vector<std::string>& _arguments = {"program"}, const NccCore::CompileOptions& _options = {})
 {
   ProgramRun run;
-  std::expected<NccCore::CompileOutput, NccCore::CompileError> compiled = CompileWithLibrary(_programs, _options);
+  std::expected<NccCore::CompileOutput, NccCore::CompileFailure> compiled = CompileWithLibrary(_programs, _options);
   if (!compiled)
   {
-    run.error = compiled.error();
+    run.error = compiled.error().First();
     return run;
   }
   run.component = compiled->component;

@@ -504,8 +504,8 @@ int main(int _count, char** _arguments)
     options.includeDirectories = INCLUDE_DIRECTORIES;
     const auto compiled = NccCore::Compile(sources, options);
     Assert::IsFalse(compiled.has_value());
-    Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::BadBuiltIn);
-    Assert::AreEqual(5u, compiled.error().place.line);
+    Assert::IsTrue(compiled.error().First().fault == NccCore::CompileFault::BadBuiltIn);
+    Assert::AreEqual(5u, compiled.error().First().place.line);
   }
 
   TEST_METHOD(PrintfPrintsALongDoubleAndNumbersThatAreNot)
@@ -605,7 +605,7 @@ int main(void)
         std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, " + std::string(parameter) + ") NC_WRITE;\n" + std::string(TAIL);
       const auto compiled = CompileWithLibrary({{"Program.c", text}});
       Assert::IsFalse(compiled.has_value());
-      Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::TypeCannotCross);
+      Assert::IsTrue(compiled.error().First().fault == NccCore::CompileFault::TypeCannotCross);
     }
     const std::string good = std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _value) NC_WRITE;\n" + std::string(TAIL);
     Assert::IsTrue(CompileWithLibrary({{"Program.c", good}}).has_value());
@@ -620,7 +620,7 @@ int main(void)
       std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _n, int (*_rows)[_n]) NC_WRITE;\n" + std::string(TAIL);
     const auto compiled = CompileWithLibrary({{"Program.c", bad}});
     Assert::IsFalse(compiled.has_value());
-    Assert::IsTrue(compiled.error().fault == NccCore::CompileFault::TypeCannotCross);
+    Assert::IsTrue(compiled.error().First().fault == NccCore::CompileFault::TypeCannotCross);
     const std::string good = std::string(HEAD) + "NcResult ProbeSend(Probe* _probe, int _n, int* _rows) NC_WRITE;\n" + std::string(TAIL);
     Assert::IsTrue(CompileWithLibrary({{"Program.c", good}}).has_value());
   }

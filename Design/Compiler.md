@@ -52,9 +52,10 @@ interface ([Components.md](Components.md#writing-an-interface)).
   its hash, so a build that differed from one run to the next would make a different component
   each time. Nothing in the core reads a clock, a path of the machine it runs on, or an order
   that depends on an address or a hash (AGENTS.md R21 names the same things for another reason).
-- **It stops at the first error.** One error, with its place, is what a compile returns. A list
-  of errors needs the parser to recover and carry on, which is work that no program needs in
-  order to run.
+- **It reports several errors, and stops at 20** *(owner)*. Each unit is read to its end: the
+  parser skips what is left of a statement, a member or a declaration with an error in it, and
+  goes on. What comes after reading runs only when reading found none, and stops at its first
+  ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 
 ## Where it lives
 
@@ -130,8 +131,14 @@ struct CompileOutput
   NameTable names; // each function's name, each instruction's file and line, each data label
 };
 
-[[nodiscard]] std::expected<CompileOutput, CompileError> Compile(std::span<const SourceFile> _sources,
-                                                                 const CompileOptions& _options) noexcept;
+struct CompileFailure
+{
+  std::vector<CompileError> errors; // in the order they were found: no more than 20 (ADR-028)
+  bool isStopped = false;           // there was one more
+};
+
+[[nodiscard]] std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile> _sources,
+                                                                   const CompileOptions& _options) noexcept;
 
 } // namespace Neuron::NccCore
 ```
@@ -607,7 +614,9 @@ stage. A later stage adds language and adds no phase.
 
 - **An error is a number and a place** ([ADR-002](ADR/ADR-002-errors-are-returned.md)): which
   rule was broken, in which file of the set, at which line and column. The words for each
-  number are one function, as the assembler has it, and the front prints them with the line.
+  number are one function, as the assembler has it. The front prints each error in the form
+  MSBuild reads, `file(line,column): error NCE0701: words`, with the number as its code and the
+  file's path made absolute ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **Everything the core holds has a ceiling** (AGENTS.md R16), each a named constant: the files
   in a set and their bytes together, how deep one file includes another, the tokens one macro
   may expand to, the nodes of a tree, the functions of a component, and the bytes of the
@@ -684,7 +693,9 @@ Decided later. Not to be read as decided by omission.
 
 - **Optimization**, of any kind: keeping a value across statements, reusing a local's slot,
   leaving out a widening, a `switch` that is not a chain.
-- **More than one error from a compile**, and warnings.
+- **Warnings.**
+- **Going on after an error in a directive.** One ends its translation unit
+  ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
 - **How an app asks for a retry**, and everything else a splittable link needs from C.

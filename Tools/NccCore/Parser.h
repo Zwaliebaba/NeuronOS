@@ -15,9 +15,12 @@
 namespace Neuron::NccCore
 {
 
-/// Parses the tokens of the translation unit whose file is `_file` into `_program`, as a new entry of its units.
-/// Stops at the first fault.
-[[nodiscard]] std::expected<void, CompileError> Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program) noexcept;
+/// Parses the tokens of the translation unit whose file is `_file` into `_program`, as a new entry of its units, and
+/// adds each error it finds to `_errors`. It reads on past an error (ADR-028): what is left of the statement, the
+/// member or the declaration the error stands in is skipped, and a name that such a declaration failed to declare is
+/// remembered, so that a later use of it is not an error of its own. It stops when `_errors` is full. A unit with an
+/// error leaves `_program` fit for nothing but more errors.
+void Parse(const TokenList& _tokens, std::uint32_t _file, Program& _program, ErrorList& _errors) noexcept;
 
 enum class ConstantStatus : std::uint8_t
 {
