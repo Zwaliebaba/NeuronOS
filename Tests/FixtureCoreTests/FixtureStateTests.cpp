@@ -228,9 +228,9 @@ public:
         ++signedCount;
       }
     }
-    // Three events, two certificates, three hosting decisions, two tokens and three creations.
-    Assert::AreEqual(std::size_t{13}, signedCount);
-    Assert::AreEqual(std::uint64_t{3}, chainEnd.number);
+    // Three events, two certificates, five hosting decisions, two tokens, four creations and the app's version.
+    Assert::AreEqual(std::size_t{17}, signedCount);
+    Assert::AreEqual(std::uint64_t{5}, chainEnd.number);
 
     for (const auto& [records, device, certificate] :
          {std::tuple{&state.centerRecords, state.names.centerDevice, state.names.centerCertificate},
@@ -289,12 +289,12 @@ public:
           Assert::IsTrue(judged.TakeRecord(bytes).has_value());
         }
       }
-      for (const Crypto::Hash256& object : {state.names.task, state.names.mergeObject, state.names.centralObject})
+      for (const Crypto::Hash256& object : {state.names.task, state.names.app, state.names.mergeObject, state.names.centralObject})
       {
         Assert::IsNotNull(replayed.FindObject(object));
       }
       const ObjectStoreCore::HeldChain* chain = judged.FindChain(state.names.centerDevice);
-      Assert::IsTrue(chain != nullptr && chain->end.number == 3);
+      Assert::IsTrue(chain != nullptr && chain->end.number == 5);
     }
   }
 
@@ -323,7 +323,7 @@ public:
     Assert::AreEqual(std::size_t{1}, started.size());
     Assert::AreEqual(std::size_t{1}, started.at(0).programs.size());
     const Encoding::StartedProgram& caller = started.at(0).programs.at(0);
-    Assert::IsTrue(state.names.callerComponent == caller.component && caller.storedFor == state.names.mergeObject);
+    Assert::IsTrue(state.names.callerComponent == caller.component && caller.app == state.names.app);
     Assert::IsTrue(caller.holder.kind == Encoding::PrincipalKind::Device && caller.holder.name == state.names.edgeDevice);
     Assert::AreEqual(std::size_t{3}, caller.imports.size());
     const auto* watch = std::get_if<Encoding::WatchImport>(&caller.imports.at(0));
@@ -345,7 +345,8 @@ public:
                                                   .issuedAtSeconds = ISSUED_AT_SECONDS,
                                                   .mergeComponent = world.merge,
                                                   .centralComponent = world.central,
-                                                  .callerComponent = other.value_or(Bytes{})});
+                                                  .callerComponent = other.value_or(Bytes{}),
+                                                  .helperComponents = {}});
     Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
   }
 
@@ -353,8 +354,12 @@ public:
   {
     const World world;
     const Bytes junk{1, 2, 3};
-    const auto state = FixtureCore::BuildFixture(
-      {.seed = 1, .issuedAtSeconds = ISSUED_AT_SECONDS, .mergeComponent = junk, .centralComponent = world.central, .callerComponent = {}});
+    const auto state = FixtureCore::BuildFixture({.seed = 1,
+                                                  .issuedAtSeconds = ISSUED_AT_SECONDS,
+                                                  .mergeComponent = junk,
+                                                  .centralComponent = world.central,
+                                                  .callerComponent = {},
+                                                  .helperComponents = {}});
     Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
   }
 };

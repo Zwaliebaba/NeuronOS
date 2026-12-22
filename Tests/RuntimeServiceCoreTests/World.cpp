@@ -35,8 +35,7 @@ AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::
   }
   std::vector<std::size_t> order;
   AppToPublish app;
-  app.manifest =
-    RuntimeServiceCore::DescribeApp(_version, components, RuntimeServiceCore::ImportableInterfaces(TestInterfaces()), order);
+  app.manifest = RuntimeServiceCore::DescribeApp(_version, components, RuntimeServiceCore::ImportableInterfaces(TestInterfaces()), order);
   for (const std::size_t place : order)
   {
     app.files.push_back(_files[place]);
@@ -113,8 +112,8 @@ void World::AddObject(const Crypto::Hash256& _object, const Encoding::Consistenc
   stored.created = {.mode = _mode,
                     .objectType = COUNTER_TYPE,
                     .owningTask = std::nullopt,
-                    .binding = Encoding::ActiveBinding{
-                      .app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}};
+                    .binding =
+                      Encoding::ActiveBinding{.app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}};
   stored.component = _component;
   AddCreation(_object, std::move(stored));
 }
@@ -137,8 +136,9 @@ void World::AddCreation(const Crypto::Hash256& _object, StoredObject _stored) no
 
 Crypto::Hash256 World::Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows)
 {
-  Encoding::AppPublication publication{
-    .manifest = Encoding::WriteAppManifest(_app.manifest).value_or(std::vector<std::uint8_t>{}), .publisher = _app.publisher, .buildSizes = {}};
+  Encoding::AppPublication publication{.manifest = Encoding::WriteAppManifest(_app.manifest).value_or(std::vector<std::uint8_t>{}),
+                                       .publisher = _app.publisher,
+                                       .buildSizes = {}};
   std::vector<std::vector<std::uint8_t>> contents(1);
   for (const std::vector<std::uint8_t>& file : _app.files)
   {

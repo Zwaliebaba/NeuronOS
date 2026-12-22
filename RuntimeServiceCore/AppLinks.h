@@ -21,9 +21,9 @@ namespace Neuron::RuntimeServiceCore
 enum class LinkFault : std::uint8_t
 {
   None,
-  NotImported,   // the importer has no import of that interface
-  NotExported,   // the exporter has no export of it
-  KindDiffers,   // the interface declares another kind of link than the manifest gives
+  NotImported,     // the importer has no import of that interface
+  NotExported,     // the exporter has no export of it
+  KindDiffers,     // the interface declares another kind of link than the manifest gives
   ImportWithoutEnd // an import across a fused link that no link names, and that NeuronCore does not provide
 };
 
