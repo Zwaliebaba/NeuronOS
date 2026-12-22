@@ -1,0 +1,267 @@
+// ObjectStoreCore/SyncRound.h
+//
+// One round in which this store takes from another device's store what it lacks (ADR-063). The round asks, one
+// question at a time, and keeps what it is answered only after it has been checked:
+//
+//   - a key event or a credential is the bytes its name is the hash of, and is kept once the identity broker has
+//     taken it;
+//   - an item of a device's signing chain is kept once the broker has checked a signature over a link that it leads
+//     to, and a change is that item only if it says of itself the place the chain gives it;
+//   - before it states anything of its chains, the round asks the broker what the two devices share (ADR-118), and
+//     counts only that in what it states;
+//   - a manifest, a chunk or a component is the bytes its name is the hash of, and that name comes from a change or a
+//     manifest that passed the same checks.
+//
+// A change goes in after its chunks and its manifest, in the order of ADR-054, and with it the links before it. So
+// whatever a crash leaves is a store that a later round goes on from, and the round keeps nothing that has to
+// survive it: it is a function of what is in the store and of what the other one answers.
+//
+// It does no I/O. Whoever runs it sends what Next hands out and brings back the answer.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/Change.h"
+#include "Encoding/ServiceParts.h"
+#include "ObjectStoreCore/ObjectStorage.h"
+#include "ObjectStoreCore/SyncAnswers.h"
+#include "Sync/SyncMessage.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::ObjectStoreCore
+{
+
+/// How many records the broker refused are remembered for each device, so that they are not fetched again.
+inline constexpr std::size_t REFUSED_RECORDS_MAX = 4096;
+/// Of an event that waits, so many of the events it rests on are asked for by name (ADR-033), and so many in a round.
+inline constexpr std::size_t RESTED_ON_NAMES_MAX = 16;
+inline constexpr std::size_t RESTED_ON_ASKS_MAX = 256;
+/// How many items of a chain are fetched and committed together.
+inline constexpr std::size_t ROUND_BATCH_ENTRIES_MAX = 64;
+/// How much of manifests, and of chunks that are not whole yet, a round holds in memory (AGENTS.md R16). One more
+/// item may be begun below this, so the most is this and the largest item.
+inline constexpr std::uint64_t ROUND_MANIFEST_BYTES_MAX = std::uint64_t{32} << 20u;
+inline constexpr std::uint64_t ROUND_ITEM_BYTES_MAX = std::uint64_t{32} << 20u;
+/// How often a round asks for the same thing again after it made progress, before it ends and leaves the rest to the
+/// next one.
+inline constexpr std::uint32_t ROUND_COMPARES_MAX = 4096;
+inline constexpr std::uint32_t ROUND_LIST_PAGES_MAX = 4096;
+inline constexpr std::uint32_t ROUND_PASSES_MAX = 4;
+
+/// How far this store has read one list of another store.
+struct ListCursor
+{
+  std::uint64_t start = 0;
+  std::optional<Crypto::Hash256> before; // the record at start - 1
+};
+
+/// What this store remembers of another between rounds. It is forgotten with the process, and then the lists are read
+/// again from their beginning, by name.
+struct PeerCursors
+{
+  ListCursor keyEvents;
+  ListCursor credentials;
+  std::set<Crypto::Hash256> refused;
+  /// Key events the broker found spent as the log stood. They are not fetched from this device again until the log
+  /// has gained an event that can change that, and then all of them are forgotten (ADR-033).
+  std::set<Crypto::Hash256> spent;
+  std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
+
+  /// The log gained an event that can make a spent one count: every key event is looked at again.
+  void StartKeyEventsOver() noexcept
+  {
+    spent.clear();
+    keyEvents = {};
+    ++startOverCount;
+  }
+
+  [[nodiscard]] bool IsSetAside(const Crypto::Hash256& _name) const noexcept
+  {
+    return refused.contains(_name) || spent.contains(_name);
+  }
+};
+
+/// A question for the other store, with the objects it is about as far as this store knows them.
+struct AskPeer
+{
+  std::vector<Crypto::Hash256> objects; // in ascending order
+  Sync::SyncRequest request;
+};
+
+using RoundAsk = std::variant<AskPeer, Encoding::TakeKeyEvents, Encoding::TakeCredentials, Encoding::TakeChain, Encoding::ReadSyncScope>;
+
+class SyncRound
+{
+public:
+  /// The round is with the store of `_peer`. The other three outlive it.
+  SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept;
+
+  /// What to ask next. Nothing while an answer is awaited, while the store has no room for what the round holds, and
+  /// once the round is over.
+  [[nodiscard]] std::optional<RoundAsk> Next() noexcept;
+
+  /// The other store's answer to the last question for it.
+  void TakePeerAnswer(Sync::SyncAnswer _answer) noexcept;
+
+  /// The identity broker's answer to the last question for it. One that is not *done* means that the broker vouches
+  /// for nothing that was shown to it.
+  void TakeBrokerAnswer(const Encoding::StoreToBrokerAnswer& _answer) noexcept;
+
+  [[nodiscard]] bool IsOver() const noexcept;
+  [[nodiscard]] bool AwaitsAnswer() const noexcept;
+  /// Whether the other store answered what no store that keeps the rules answers.
+  [[nodiscard]] bool HasPeerBroken() const noexcept;
+  /// Whether anything was kept.
+  [[nodiscard]] bool HasMadeProgress() const noexcept;
+  /// Whether the store has no room for what the round would keep.
+  [[nodiscard]] bool IsStoreFull() const noexcept;
+
+  /// The objects that have gained changes since this was last asked.
+  [[nodiscard]] std::set<Crypto::Hash256> TakeChangedObjects() noexcept;
+
+private:
+  enum class Phase : std::uint8_t
+  {
+    ListRecords,
+    AwaitList,
+    FetchRecords,
+    AwaitRecords,
+    JudgeRecords,
+    AwaitVerdicts,
+    ReadScope,
+    AwaitScope,
+    Compare,
+    AwaitCompare,
+    NextStretch,
+    AwaitChain,
+    StartBatch,
+    AwaitChanges,
+    FetchItems,
+    AwaitItems,
+    CommitBatch,
+    Over
+  };
+
+  /// A change of the batch that is not in the store yet.
+  struct BatchChange
+  {
+    Encoding::Change change;
+    std::vector<std::uint8_t> bytes;
+    Crypto::Hash256 object{};
+    bool isManifestRead = false;
+    std::vector<Crypto::Hash256> lackingChunks;
+    bool isUndeliverable = false; // the other store did not give what it leads to
+  };
+
+  struct Assembling
+  {
+    Crypto::Hash256 change{};
+    std::uint32_t itemBytes = 0;
+    std::vector<std::uint8_t> bytes;
+  };
+
+  using ItemKey = std::pair<Sync::NeededKind, Crypto::Hash256>;
+
+  // ── The two lists ──
+  void StartList(Sync::RecordList _list) noexcept;
+  [[nodiscard]] ListCursor& Cursor() noexcept;
+  [[nodiscard]] RoundAsk AskList() noexcept;
+  void TakeListed(Sync::RecordsListed& _listed) noexcept;
+  [[nodiscard]] std::optional<RoundAsk> AskRecords() noexcept;
+  void TakeFetched(Sync::RecordsFetched& _fetched) noexcept;
+  [[nodiscard]] std::optional<RoundAsk> AskVerdicts() noexcept;
+  void TakeVerdicts(std::span<const Encoding::RecordVerdict> _verdicts) noexcept;
+  void AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcept;
+  void KeepRecord(const Sync::FetchedRecord& _record) noexcept;
+  void FinishPage() noexcept;
+
+  // ── The chains ──
+  [[nodiscard]] RoundAsk AskCompare() noexcept;
+  [[nodiscard]] std::optional<RoundAsk> PrepareStretch(const Sync::Stretch& _stretch) noexcept;
+  void TakeChainVerdict(std::uint64_t _signedUpTo) noexcept;
+  [[nodiscard]] std::optional<RoundAsk> StartBatch() noexcept;
+  void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
+  [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
+  void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
+  void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
+  void ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept;
+  void CutBatchAtUndeliverable() noexcept;
+  /// False while the store has no room yet.
+  [[nodiscard]] bool KeepWaitingItems() noexcept;
+  void CommitBatch() noexcept;
+  [[nodiscard]] bool CommitUnit(Encoding::StoreCommit& _unit, std::vector<std::vector<std::uint8_t>> _manifests) noexcept;
+  void NoteExamined(const Crypto::Hash256& _device, const Encoding::ItemLink& _link) noexcept;
+  void LeaveStretch() noexcept;
+  void AfterStretches() noexcept;
+
+  void NoteKept() noexcept;
+  void BreakOff() noexcept;
+  [[nodiscard]] const StoreIndex& Index() const noexcept;
+
+  Crypto::Hash256 m_peer{};
+  ObjectStorage& m_storage;
+  RecordPlaces& m_places;
+  PeerCursors& m_cursors;
+  Phase m_phase = Phase::ListRecords;
+  bool m_hasPeerBroken = false;
+  bool m_hasMadeProgress = false;
+  bool m_isStoreFull = false;
+  bool m_isStalled = false;
+  std::set<Crypto::Hash256> m_changedObjects;
+  std::uint32_t m_passCount = 1;
+
+  // The list that is being read.
+  Sync::RecordList m_list = Sync::RecordList::KeyEvents;
+  ListCursor m_listPlace;      // where the next page begins
+  bool m_isCursorHeld = false; // a record before the page's end is neither here nor refused: the cursor stays
+  bool m_hasNotYet = false;    // in any list of this pass
+  std::uint32_t m_pageCount = 0;
+  std::uint64_t m_pageStart = 0;
+  bool m_isLastPage = false;
+  std::vector<Crypto::Hash256> m_page;
+  std::vector<Crypto::Hash256> m_lacking;
+  std::size_t m_lackingNext = 0;
+  std::size_t m_restedOnAskedCount = 0; // in this round
+  std::uint64_t m_startOverCount = 0;   // of the cursors, when this list was begun
+  std::vector<Crypto::Hash256> m_asked;
+  std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_fetched;
+  std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_shown; // to the broker, in the order of its verdicts
+
+  // The chains.
+  /// What the two devices share, as the broker said it after this round's credentials. Nothing until then.
+  SharedObjects m_shared;
+  std::uint32_t m_compareCount = 0;
+  bool m_hasProgressSinceCompare = false;
+  /// For a chain, the link up to which this round has been through what the other store offered.
+  std::map<Crypto::Hash256, Encoding::ItemLink> m_examined;
+  bool m_hasExaminedMore = false;
+  bool m_hasProgressSinceLists = false;
+  std::vector<Sync::Stretch> m_stretches;
+  std::size_t m_stretchNext = 0;
+
+  // The stretch that is being taken: the entries that are not whole here, as far as the broker vouches for them.
+  Crypto::Hash256 m_device{};
+  std::vector<Encoding::ChainEntry> m_entries;
+  std::vector<Sync::LinkedKind> m_kinds;
+  std::vector<std::uint8_t> m_signatures;
+  bool m_reachesSignature = false; // the entries go up to the link the signatures are over
+  std::size_t m_entryNext = 0;
+  std::size_t m_batchEnd = 0;
+  std::map<Crypto::Hash256, BatchChange> m_changes;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_manifests;
+  std::map<ItemKey, Assembling> m_assembling;
+  std::vector<std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>> m_toKeep; // whole, and waiting for room
+  std::set<Crypto::Hash256> m_triedComponents;
+  std::vector<Sync::WantedPiece> m_wanted;
+};
+
+} // namespace Neuron::ObjectStoreCore

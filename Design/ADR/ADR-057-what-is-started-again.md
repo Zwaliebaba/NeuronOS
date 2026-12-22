@@ -24,8 +24,15 @@ starts, and the runtime is the one process that receives any later.
 - **Nothing is started before all that ran is gone.** Otherwise a new object store could open the stores while the old
   one still wrote, and the gate could find its port number taken.
 - **The wait before a start is 0.1 s, and doubles to at most a minute** while a service keeps ending. A run of a minute
-  resets it. The launcher never gives up, because a node may have nobody there to start it again. Only a first start
-  that fails ends the launcher, with the reason: then somebody has just typed the command.
+  resets it. Apart from a store that is refused, below, the launcher never gives up, because a node may have nobody
+  there to start it again. A first start that fails also ends the launcher, with the reason: then somebody has just
+  typed the command.
+- **A store that is refused stops the installation.** The owner decided on 2026-12-22 that a damaged store does not open
+  ([ADR-112](ADR-112-a-damaged-store-is-refused.md)). Every start would end the same way, so the object store ends with a
+  status of its own for it, 100 for a damaged store and 101 for one that this version did not write. On these the
+  launcher says what is wrong and that starting again won't help, stops the others in their order and ends with status 4.
+  They count from the object store alone. From any other service they would only be a way to keep the installation down
+  that is not needed. A store that failed in any other way may come back, and is started again.
 - **A service whose neighbor's channel closes keeps running, and waits.** It can't tell a neighbor that crashed from an
   installation that is stopping, and the launcher can.
 

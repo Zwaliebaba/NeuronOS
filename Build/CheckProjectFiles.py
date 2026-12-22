@@ -155,6 +155,7 @@ PROJECTS = {
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "MergeFuzz": "Fuzz/MergeFuzz",
+  "SyncFuzz": "Fuzz/SyncFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
   "Ledger": "Apps/Ledger",
@@ -243,12 +244,15 @@ ALLOWED_DEPENDENCIES = {
   "Rules": {"Crypto", "CoreLibrary"},
   "RulesTests": {"Rules", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
-  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  # Tests/PlatformTests/StoreContract.h holds what both ports are held to (ADR-113).
+  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary", "PlatformTests"},
   # The services, their programs and the rest of ADR-042.
   "Session": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SessionTests": {"Session", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "Sync": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of the two readers of what object stores say to each other (ADR-062).
+  "SyncFuzz": {"Sync", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The stand-in for every service is also run in the suite's own process, on the simulated platform (ADR-056).
   "LauncherProbe": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

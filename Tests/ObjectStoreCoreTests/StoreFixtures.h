@@ -93,6 +93,18 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
   return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event);
 }
 
+/// A commit of a key event that has no place on a chain.
+[[nodiscard]] inline Encoding::StoreCommit KeyEventAlone(const Bytes& _event)
+{
+  return {.entries = {Encoding::KeyEventEntry{_event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(_event))}}};
+}
+
+[[nodiscard]] inline Encoding::StoreCommit DropOf(std::vector<Hash256> _names)
+{
+  std::ranges::sort(_names);
+  return {.entries = {Encoding::DropKeyEventsEntry{std::move(_names)}}};
+}
+
 [[nodiscard]] inline Encoding::Credential SomeCertificate(std::uint8_t _byte)
 {
   Encoding::Credential credential{.kind = Encoding::CredentialKind::WorkingKeyCertificate,

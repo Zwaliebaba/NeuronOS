@@ -4,13 +4,14 @@
 // the launcher, to the identity broker and to the runtime, and the installation's storage, and nothing else.
 //
 // It answers a call only once everything the answer rests on is durable. If its byte store fails, or holds what it
-// can't read, it ends without answering: the launcher then starts the installation's services again, and what is
-// durable is what there is.
+// can't read, it ends without answering. What is durable is what there is, and the launcher starts the installation's
+// services again, unless the store is one that no start can help.
 #pragma once
 
 #include "Encoding/LauncherRecords.h"
 #include "Ipc/ChannelLink.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "ObjectStoreCore/StoreSync.h"
 #include "Platform/Event.h"
 #include "Platform/Port.h"
 #include "Platform/Program.h"
@@ -26,11 +27,11 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// How the object store ends.
+/// How the object store ends. Besides these it ends with Encoding::STATUS_STORE_DAMAGED and Encoding::STATUS_STORE_UNREAD,
+/// which the launcher knows: the same comes back at every start, until somebody has put the store right.
 inline constexpr std::uint32_t EXIT_STOPPED = 0;      // when it was asked, with everything durable
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1;  // it was not started as a service is
-inline constexpr std::uint32_t EXIT_STORE_FAILED = 2; // the platform's byte store did
-inline constexpr std::uint32_t EXIT_STORE_UNREAD = 3; // a record of it is not one this build wrote. Nothing was changed
+inline constexpr std::uint32_t EXIT_STORE_FAILED = 2; // the platform's byte store did, and may do better next time
 
 class ObjectStore final : public Platform::Program
 {
@@ -71,6 +72,7 @@ private:
 
   Platform::Port& m_port;
   ObjectStorage m_storage;
+  StoreSync m_sync;
   std::unique_ptr<Ipc::ChannelLink> m_launcher;
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::unique_ptr<Ipc::ChannelLink> m_runtime;

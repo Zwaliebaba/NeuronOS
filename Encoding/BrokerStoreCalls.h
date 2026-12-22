@@ -136,8 +136,20 @@ struct ForgetKeptValue
   bool operator==(const ForgetKeptValue&) const = default;
 };
 
+/// Key events that the rules leave out (ADR-033), which the store then holds no longer. It is the only entry of its commit.
+/// A name in `names` that is not held is passed over. The commit is *rejected* with NotHere while one in `after` is not
+/// held: those are the events the broker has judged by, and a crash may not keep the drop without its cause. It is
+/// *rejected* with PCode::Detail::BadValue if an event that stays rests on one that would go.
+struct DropKeyEvents
+{
+  std::vector<Crypto::Hash256> after; // both in ascending order, and either may be empty
+  std::vector<Crypto::Hash256> names;
+
+  bool operator==(const DropKeyEvents&) const = default;
+};
+
 using CommitEntry = std::variant<CommitChange, CommitKeyEvent, CommitCredentials, CommitSignatures, CommitLink, CommitServedIntent,
-                                 CommitKeptValue, ForgetKeptValue>;
+                                 CommitKeptValue, ForgetKeptValue, DropKeyEvents>;
 
 /// All of it, or none. The store writes a commit as one record of its file, which is what makes it so, and a record
 /// holds 4 MiB. Manifests do not count, since they are stored before it. A commit that is larger is *rejected* with
@@ -298,7 +310,8 @@ enum class RecordVerdict : std::uint8_t
 {
   Taken = 1,
   Refused = 2, // it does not read, or its signatures do not hold: it is not to be kept
-  NotYet = 3   // it cites something the broker lacks: to be shown again
+  NotYet = 3,  // it cites something the broker lacks: to be shown again
+  Spent = 4    // a key event the log has no use for as it stands: not to be kept, and to be shown again once the log has changed
 };
 
 struct KeyEventsTaken

@@ -220,7 +220,8 @@ Tests/
 │                       ← one suite per library; RuntimeTests and InstanceCoreTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
-│                         LauncherCoreTests the real port too
+│                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the one header of
+│                         PlatformTests that both ports are held to
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 └── LauncherProbe       ← references Ipc and what it needs: a stand-in for every service, which LauncherCoreTests runs in
                           a simulation and starts as an installation of real processes (ADR-056)
@@ -235,8 +236,10 @@ Fuzz/
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
-                          (ADR-111)
-└── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
+│                         (ADR-111)
+├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
+└── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
+                          to each other (ADR-062)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project

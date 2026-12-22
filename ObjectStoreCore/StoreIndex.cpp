@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include <utility>
 
 namespace Neuron::ObjectStoreCore
 {
@@ -34,7 +35,9 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
     return std::unexpected(record.error() == Encoding::EncodingFault::UnsupportedVersion ? StoreFault::UnsupportedVersion
                                                                                          : StoreFault::Unreadable);
   }
-  if (!HasRoomFor(_record.size()))
+  const auto* commit = std::get_if<Encoding::StoreCommit>(&*record);
+  // What only takes away needs no room.
+  if (!HasRoomFor(_record.size()) && (commit == nullptr || !IsDrop(*commit)))
   {
     return std::unexpected(StoreFault::NoRoom);
   }
@@ -44,7 +47,7 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
   }
   // A crash cut the item off, and what came after the restart follows it.
   m_unfinished.reset();
-  if (const auto* commit = std::get_if<Encoding::StoreCommit>(&*record))
+  if (commit != nullptr)
   {
     auto judged = JudgeCommit(*this, *commit, CommitOrigin::Settled, {});
     if (!judged)
@@ -129,6 +132,7 @@ void StoreIndex::TakePart(NewKeyEvent& _part) noexcept
 {
   Hold(_part.event.bytes.size());
   m_names.insert(_part.event.name);
+  m_signedForTheChain.erase(_part.event.subject);
   if (_part.link)
   {
     TakeLink(_part.link->device, _part.link->link);
@@ -153,7 +157,11 @@ void StoreIndex::TakePart(NewSignatures& _part) noexcept
       Encoding::ItemLink& latest = chain.latestSigned[group];
       if (latest.number < place->second)
       {
-        latest = {place->second, _part.subject};
+        const Crypto::Hash256 before = std::exchange(latest, {place->second, _part.subject}).hash;
+        if (m_signedForTheChain.contains(before) && !IsLatestSigned(before))
+        {
+          DropSignatures(before);
+        }
       }
     }
   }
@@ -194,6 +202,47 @@ void StoreIndex::TakePart(Encoding::KeptValueEntry& _part) noexcept
   }
 }
 
+void StoreIndex::TakePart(DroppedKeyEvents& _part) noexcept
+{
+  for (const HeldKeyEvent& event : m_keyEvents)
+  {
+    if (!_part.names.contains(event.name))
+    {
+      continue;
+    }
+    LetGo(event.bytes.size());
+    m_names.erase(event.name);
+    if (IsLatestSigned(event.subject))
+    {
+      m_signedForTheChain.insert(event.subject);
+    }
+    else
+    {
+      DropSignatures(event.subject);
+    }
+  }
+  std::erase_if(m_keyEvents, [&_part](const HeldKeyEvent& _event) { return _part.names.contains(_event.name); });
+  ++m_keyEventDropCount;
+}
+
+bool StoreIndex::IsLatestSigned(const Crypto::Hash256& _link) const noexcept
+{
+  const auto* place = Find(m_links, _link);
+  const HeldChain* chain = place == nullptr ? nullptr : Find(m_chains, place->first);
+  return chain != nullptr &&
+         std::ranges::any_of(chain->latestSigned, [&_link](const auto& _signed) { return _signed.second.hash == _link; });
+}
+
+void StoreIndex::DropSignatures(const Crypto::Hash256& _subject) noexcept
+{
+  if (const auto held = m_signatures.find(_subject); held != m_signatures.end())
+  {
+    LetGo(held->second.size());
+    m_signatures.erase(held);
+  }
+  m_signedForTheChain.erase(_subject);
+}
+
 void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept
 {
   HeldChain& chain = m_chains[_device];
@@ -203,6 +252,7 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
     return;
   }
   sameNumber.push_back(_entry);
+  Hold(LINK_BYTES);
   m_links.try_emplace(LinkOf(_device, _entry), _device, _entry.number);
 
   for (;;)
@@ -262,6 +312,11 @@ const std::vector<HeldKeyEvent>& StoreIndex::KeyEvents() const noexcept
   return m_keyEvents;
 }
 
+std::uint64_t StoreIndex::KeyEventDropCount() const noexcept
+{
+  return m_keyEventDropCount;
+}
+
 const std::vector<HeldCredential>& StoreIndex::CredentialsHeld() const noexcept
 {
   return m_credentials;
@@ -282,6 +337,16 @@ bool StoreIndex::HoldsLink(const Crypto::Hash256& _link) const noexcept
   return m_links.contains(_link);
 }
 
+const std::pair<Crypto::Hash256, std::uint64_t>* StoreIndex::FindLink(const Crypto::Hash256& _link) const noexcept
+{
+  return Find(m_links, _link);
+}
+
+const std::map<Crypto::Hash256, HeldChain>& StoreIndex::Chains() const noexcept
+{
+  return m_chains;
+}
+
 const std::map<Crypto::Hash256, HeldObject>& StoreIndex::Objects() const noexcept
 {
   return m_objects;
@@ -293,7 +358,7 @@ bool StoreIndex::HasRoomFor(std::uint64_t _bytes) const noexcept
 }
 
 // What is counted is the bytes a record brought. What the maps need beside them is not, and is in proportion to it,
-// since each part of a commit has bytes of its own.
+// since each part of a commit has bytes of its own. Links are counted by themselves (LINK_BYTES).
 void StoreIndex::Hold(std::uint64_t _bytes) noexcept
 {
   m_heldBytes += _bytes;

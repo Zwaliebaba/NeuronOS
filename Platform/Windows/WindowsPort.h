@@ -74,9 +74,11 @@ public:
   void CloseSocket(SocketId _socket) noexcept override;
 
   [[nodiscard]] std::expected<StoreId, PortFault> OpenStore(std::string_view _name) noexcept override;
-  [[nodiscard]] std::expected<void, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept override;
+  [[nodiscard]] std::expected<RecordPlace, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept override;
+  [[nodiscard]] std::expected<void, PortFault> ReadRecord(StoreId _store, RecordPlace _place) noexcept override;
   [[nodiscard]] std::expected<void, PortFault> Flush(StoreId _store) noexcept override;
   void CloseStore(StoreId _store) noexcept override;
+  [[nodiscard]] std::expected<StoreId, PortFault> RemoveStore(std::string_view _name) noexcept override;
 
   [[nodiscard]] std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -165,6 +167,7 @@ private:
   static void CALLBACK ProcessEndedCallback(void* _record, BOOLEAN _timedOut) noexcept;
   void EndProcesses() noexcept;
 
+  [[nodiscard]] std::expected<StoreId, PortFault> StartStore(StoreTask _task, std::string_view _name) noexcept;
   [[nodiscard]] std::expected<void, PortFault> FindStoreDirectory() noexcept;
   [[nodiscard]] std::optional<Event> OnStore(std::uint32_t _store) noexcept;
   void EndStores() noexcept;

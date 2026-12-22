@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -68,6 +69,7 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
   case StoreFault::PieceOutOfPlace:
   case StoreFault::ManifestDiffers:
   case StoreFault::Unsigned:
+  case StoreFault::RestedOn:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);
@@ -192,9 +194,18 @@ public:
   {
     Add(Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = _entry.name, .value = std::nullopt});
   }
+  void Take(Encoding::DropKeyEvents& _entry) noexcept
+  {
+    after = std::move(_entry.after);
+    if (!_entry.names.empty())
+    {
+      Add(Encoding::DropKeyEventsEntry{std::move(_entry.names)});
+    }
+  }
 
   Encoding::StoreCommit commit;
   std::vector<std::vector<std::uint8_t>> manifests;
+  std::vector<Crypto::Hash256> after; // what has to be here first
   bool isReadable = true;
 
 private:
@@ -215,7 +226,11 @@ private:
   {
     return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::Unreadable));
   }
-  auto committed = _storage.Commit(translation.commit, std::move(translation.manifests));
+  if (!std::ranges::all_of(translation.after, [&_storage](const Crypto::Hash256& _name) { return _storage.Index().HoldsRecord(_name); }))
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
+  }
+  auto committed = _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own);
   if (!committed)
   {
     auto answer = NotDone<BrokerToStoreAnswer>(OutcomeOf(committed.error().fault));
@@ -324,12 +339,6 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::CreationRead{creation->bytes});
 }
 
-/// This build does not sync yet, and says so to the other device as a version that does not know the message would.
-[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& /*_storage*/, const Encoding::ServeSync& /*_request*/) noexcept
-{
-  return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::UnsupportedVersion, ServiceDetail::None));
-}
-
 // ── The runtime ──
 
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadObject& _request) noexcept
@@ -342,20 +351,6 @@ private:
   }
   return Done<RuntimeToStoreAnswer>(Encoding::ObjectRead{
     .creation = creation->bytes, .heads = {object->heads.begin(), object->heads.end()}, .changeCount = object->writes.size()});
-}
-
-/// What a device holds is known only from its own store, and until stores sync none has said anything. So each lacks all
-/// of it, which is the side a count may err on (ADR-111).
-[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadSyncState& _request) noexcept
-{
-  const HeldObject* object = _storage.Index().FindObject(_request.object);
-  if (object == nullptr)
-  {
-    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
-  }
-  const std::uint64_t heldCount = object->writes.size() + 1; // and its creation
-  return Done<RuntimeToStoreAnswer>(
-    Encoding::SyncStateRead{.heldCount = heldCount, .missingCounts = std::vector<std::uint64_t>(_request.devices.size(), heldCount)});
 }
 
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadChanges& _request) noexcept
@@ -426,7 +421,7 @@ private:
     commit.entries.emplace_back(
       Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = name, .value = std::nullopt});
   }
-  const auto committed = _storage.Commit(commit, {});
+  const auto committed = _storage.Commit(commit, {}, CommitOrigin::Own);
   return committed ? Done<RuntimeToStoreAnswer>(Encoding::KeptValuesCommitted{})
                    : NotDone<RuntimeToStoreAnswer>(OutcomeOf(committed.error().fault));
 }
@@ -453,14 +448,54 @@ private:
 
 } // namespace
 
-BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore& _request) noexcept
+BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Encoding::BrokerToStore& _request,
+                                 std::uint64_t _nowNanoseconds) noexcept
 {
-  return WithChoice(_request, [&_storage](auto& _one) { return ForBroker(_storage, _one); });
+  // What the other devices are to hear of. A kept value or a served intent is this device's alone.
+  bool isForOthers = false;
+  if (const auto* commit = std::get_if<Encoding::CommitEntries>(&_request))
+  {
+    isForOthers = std::ranges::any_of(commit->entries,
+                                      [](const Encoding::CommitEntry& _entry) noexcept
+                                      {
+                                        return !std::holds_alternative<Encoding::CommitServedIntent>(_entry) &&
+                                               !std::holds_alternative<Encoding::CommitKeptValue>(_entry) &&
+                                               !std::holds_alternative<Encoding::ForgetKeptValue>(_entry);
+                                      });
+  }
+  BrokerToStoreAnswer answer = WithChoice(_request,
+                                          [&](auto& _one)
+                                          {
+                                            if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ServeSync>)
+                                            {
+                                              return _sync.Serve(_one, _nowNanoseconds);
+                                            }
+                                            else
+                                            {
+                                              return ForBroker(_storage, _one);
+                                            }
+                                          });
+  if (isForOthers && answer.outcome == PCode::Outcome::Done)
+  {
+    _sync.NoteOwnCommit(_nowNanoseconds);
+  }
+  return answer;
 }
 
-RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore& _request) noexcept
+RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, const StoreSync& _sync, Encoding::RuntimeToStore& _request) noexcept
 {
-  return WithChoice(_request, [&_storage](auto& _one) { return ForRuntime(_storage, _one); });
+  return WithChoice(_request,
+                    [&](auto& _one)
+                    {
+                      if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadSyncState>)
+                      {
+                        return _sync.ReadState(_one);
+                      }
+                      else
+                      {
+                        return ForRuntime(_storage, _one);
+                      }
+                    });
 }
 
 } // namespace Neuron::ObjectStoreCore

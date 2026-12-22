@@ -12,5 +12,6 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="SimulatedDisk.h" />
+    <ClInclude Include="StoreContract.h" />
   </ItemGroup>
 </Project>

@@ -11,6 +11,7 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SharedLayouts.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <limits>
@@ -57,6 +58,13 @@ template <class Archive>
 void DescribeGranted(Archive& _archive, typename Archive::template Field<std::vector<GrantedCapability>>& _granted) noexcept
 {
   _archive.List(_granted, 0, CALL_HANDLES_MAX, [&_archive](auto& _one) { Describe(_archive, _one); });
+}
+
+/// An entry of this kind has a commit to itself, so that a refusal of it stops nothing else.
+template <class Entry, class Archive, class Entries> void RequireAlone(Archive& _archive, const Entries& _entries) noexcept
+{
+  const auto isOne = [](const auto& _entry) { return std::holds_alternative<Entry>(_entry); };
+  _archive.Require(_entries.size() == 1 || std::ranges::none_of(_entries, isOne), EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SignedRecord>& _signed) noexcept
