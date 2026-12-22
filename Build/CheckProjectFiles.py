@@ -140,6 +140,7 @@ PROJECTS = {
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
   "InstanceCoreTests": "Tests/InstanceCoreTests",
   "FixtureCoreTests": "Tests/FixtureCoreTests",
+  "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "Hello": "Apps/Hello",
@@ -199,6 +200,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # NccCoreTests runs what it compiles: each test program is verified and run by the runtime (ADR-012).
   "NccCoreTests": {"NccCore", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of a call's values: Runtime/CallValues on made-up messages and answers (ADR-022).
+  "CallValuesFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The component reader's fuzz target: Runtime::Component::Verify on made-up bytes (ADR-022).
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.

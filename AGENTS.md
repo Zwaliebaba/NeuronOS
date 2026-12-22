@@ -221,6 +221,7 @@ Tests/
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
+├── CallValuesFuzz      ← references Runtime, PCode, Crypto, CoreLibrary: on a call's values, both ways (ADR-022)
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 └── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 
