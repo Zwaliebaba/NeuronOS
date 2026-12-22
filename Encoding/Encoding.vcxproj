@@ -156,10 +156,12 @@
     <ClCompile Include="CallRecord.cpp" />
     <ClCompile Include="Change.cpp" />
     <ClCompile Include="Credentials.cpp" />
+    <ClCompile Include="DeviceKeys.cpp" />
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
     <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="PeerMessages.cpp" />
     <ClCompile Include="RuntimeBrokerCalls.cpp" />
     <ClCompile Include="RuntimeInstanceCalls.cpp" />
     <ClCompile Include="RuntimePlacementCalls.cpp" />
@@ -177,6 +179,7 @@
     <ClInclude Include="CallRecord.h" />
     <ClInclude Include="Change.h" />
     <ClInclude Include="Credentials.h" />
+    <ClInclude Include="DeviceKeys.h" />
     <ClInclude Include="EncodingFault.h" />
     <ClInclude Include="HostingDecision.h" />
     <ClInclude Include="KeptCalls.h" />
@@ -185,6 +188,7 @@
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
     <ClInclude Include="PeerAddress.h" />
+    <ClInclude Include="PeerMessages.h" />
     <ClInclude Include="RuntimeBrokerCalls.h" />
     <ClInclude Include="RuntimeInstanceCalls.h" />
     <ClInclude Include="RuntimePlacementCalls.h" />

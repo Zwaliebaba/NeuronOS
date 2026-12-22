@@ -6,9 +6,11 @@
     <ClCompile Include="BrokerStoreCallsTests.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
+    <ClCompile Include="DeviceKeysTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
+    <ClCompile Include="PeerMessagesTests.cpp" />
     <ClCompile Include="RuntimeBrokerCallsTests.cpp" />
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />

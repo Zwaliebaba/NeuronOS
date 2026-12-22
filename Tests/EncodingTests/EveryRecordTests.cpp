@@ -7,11 +7,13 @@
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/PeerMessages.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tests/EncodingTests/SampleValues.h"
@@ -63,6 +65,8 @@ constexpr RoundTrip TOKEN = ReadAndWrite<Encoding::ReadToken, Encoding::WriteTok
 constexpr RoundTrip SERVICE_START = ReadAndWrite<Encoding::ReadServiceStart, Encoding::WriteServiceStart>;
 constexpr RoundTrip LAUNCHER_CALL = ReadAndWrite<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>;
 constexpr RoundTrip SERVICE_CALL = ReadAndWrite<Encoding::ReadServiceCall, Encoding::WriteServiceCall>;
+constexpr RoundTrip PEER_REQUEST = ReadAndWrite<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>;
+constexpr RoundTrip PEER_ANSWER = ReadAndWrite<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -101,6 +105,14 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NUMBER_IN_USE, ReadAndWrite<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>},
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_INSTANCE_ENDED, SERVICE_CALL},
+  Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
+  Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
+  Sample{SAMPLE_PEER_FIRST_SEND, PEER_REQUEST},
+  Sample{SAMPLE_PEER_READ, PEER_REQUEST},
+  Sample{SAMPLE_PEER_STORE_MESSAGE, PEER_REQUEST},
+  Sample{SAMPLE_PEER_ANSWERED, PEER_ANSWER},
+  Sample{SAMPLE_PEER_STORE_ANSWERED, PEER_ANSWER},
+  Sample{SAMPLE_PEER_STORE_REFUSED, PEER_ANSWER},
 };
 
 } // namespace
