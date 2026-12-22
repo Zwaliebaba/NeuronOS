@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <utility>
@@ -614,6 +615,23 @@ KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::spa
     }
   }
   return Membership::Member;
+}
+
+bool KeyLog::IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
+{
+  std::vector<Crypto::Hash256> held;
+  std::ranges::copy_if(_position, std::back_inserter(held), [this](const Crypto::Hash256& _name) { return m_events.contains(_name); });
+  const Rules::LogPosition position = Rules::PositionOf(m_judged, held);
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = m_judged.events[index];
+    if (event.kind == Rules::KeyEventKind::Lift && event.subject == _device && event.accepts != Rules::LiftAccepts::Everything &&
+        m_judged.standings[index] == Rules::EventStanding::Counts && !Rules::Contains(position, index))
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 const Encoding::WorkingKeyCertificate* KeyLog::FindCertificate(const Crypto::Hash256& _name) const noexcept
