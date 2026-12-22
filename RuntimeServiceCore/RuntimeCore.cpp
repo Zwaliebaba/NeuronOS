@@ -1,0 +1,2017 @@
+// RuntimeServiceCore/RuntimeCore.cpp
+#include "pch.h"
+#include "RuntimeServiceCore/RuntimeCore.h"
+#include "Crypto/HashKind.h"
+#include "Encoding/LauncherRecords.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/RuntimePlacementCalls.h"
+#include "Encoding/RuntimeStoreCalls.h"
+#include "Encoding/Token.h"
+#include "Ipc/Frame.h"
+#include "RuntimeServiceCore/ContentSeal.h"
+#include "Rules/Intent.h"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <string_view>
+#include <utility>
+
+namespace Neuron::RuntimeServiceCore
+{
+
+namespace
+{
+
+constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
+
+/// The places of the operations in the interfaces of Apps/Nc, which are part of each one's hash.
+constexpr std::uint32_t CONSOLE_WRITE = 0;
+constexpr std::uint32_t COUNTER_ADD = 0;
+constexpr std::uint32_t COUNTER_READ = 1;
+constexpr std::uint32_t VALUE_READ = 0;
+constexpr std::uint32_t VALUE_WRITE = 1;
+constexpr std::uint32_t KEEPER_KEEP = 0;
+constexpr std::uint32_t KEPT_RESOLVED = 0;
+
+/// The largest value an object one device decides holds through NcValue.
+constexpr std::size_t VALUE_BYTES_MAX = std::size_t{512} * 1024;
+/// The largest message an instance may send for one call, which is what one kept value holds.
+constexpr std::uint64_t MESSAGE_BYTES_MAX = Encoding::KEPT_BYTES_MAX;
+constexpr std::size_t KEPT_PER_ACTIVATION_MAX = 8;
+/// The content version of what NcCounter and NcValue write.
+constexpr std::uint32_t CONTENT_VERSION = 1;
+
+[[nodiscard]] constexpr std::uint8_t HexDigit(char _digit) noexcept
+{
+  return static_cast<std::uint8_t>(_digit <= '9' ? _digit - '0' : _digit - 'a' + 10);
+}
+
+[[nodiscard]] constexpr Crypto::Hash256 HashFromHex(std::string_view _hex) noexcept
+{
+  Crypto::Hash256 hash{};
+  for (std::size_t index = 0; index < hash.size() && index * 2 + 1 < _hex.size(); ++index)
+  {
+    hash[index] = static_cast<std::uint8_t>((HexDigit(_hex[index * 2]) << 4u) | HexDigit(_hex[index * 2 + 1]));
+  }
+  return hash;
+}
+
+void AppendU32(std::vector<std::uint8_t>& _bytes, std::uint32_t _value) noexcept
+{
+  for (std::uint32_t shift = 0; shift < 32; shift += 8)
+  {
+    _bytes.push_back(static_cast<std::uint8_t>(_value >> shift));
+  }
+}
+
+void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
+{
+  for (std::uint32_t shift = 0; shift < 64; shift += 8)
+  {
+    _bytes.push_back(static_cast<std::uint8_t>(_value >> shift));
+  }
+}
+
+[[nodiscard]] std::uint32_t U32At(std::span<const std::uint8_t> _bytes, std::size_t _offset) noexcept
+{
+  std::uint32_t value = 0;
+  for (std::size_t index = 0; index < 4; ++index)
+  {
+    value |= static_cast<std::uint32_t>(_bytes[_offset + index]) << (8 * index);
+  }
+  return value;
+}
+
+[[nodiscard]] std::uint64_t U64At(std::span<const std::uint8_t> _bytes, std::size_t _offset) noexcept
+{
+  return static_cast<std::uint64_t>(U32At(_bytes, _offset)) | (static_cast<std::uint64_t>(U32At(_bytes, _offset + 4)) << 32u);
+}
+
+/// The sum, or the nearest end of what 64 bits hold.
+[[nodiscard]] std::int64_t SaturatingAdd(std::int64_t _left, std::int64_t _right) noexcept
+{
+  if (_right > 0 && _left > std::numeric_limits<std::int64_t>::max() - _right)
+  {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  if (_right < 0 && _left < std::numeric_limits<std::int64_t>::min() - _right)
+  {
+    return std::numeric_limits<std::int64_t>::min();
+  }
+  return _left + _right;
+}
+
+[[nodiscard]] std::uint64_t After(std::uint64_t _nowNanoseconds, std::uint64_t _nanoseconds) noexcept
+{
+  return _nanoseconds >= Ipc::NO_DEADLINE - _nowNanoseconds ? Ipc::NO_DEADLINE - 1 : _nowNanoseconds + _nanoseconds;
+}
+
+/// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
+[[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
+{
+  return _detail >= static_cast<std::uint32_t>(Encoding::ServiceDetail::NotHere) && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
+}
+
+[[nodiscard]] std::uint32_t DetailNumber(PCode::Detail _detail) noexcept
+{
+  return static_cast<std::uint32_t>(_detail);
+}
+
+/// What says that two writes across a splittable link ask for the same thing.
+[[nodiscard]] Crypto::Hash256 FingerprintOfCall(const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash, std::uint32_t _operation,
+                                                std::span<const std::uint8_t> _values) noexcept
+{
+  std::vector<std::uint8_t> bytes(_object.begin(), _object.end());
+  bytes.insert(bytes.end(), _interfaceHash.begin(), _interfaceHash.end());
+  AppendU32(bytes, _operation);
+  bytes.insert(bytes.end(), _values.begin(), _values.end());
+  return Crypto::HashOf(Crypto::HashKind::Request, bytes);
+}
+
+/// The results of an answer if it has those of this kind, whatever its outcome. By value: most answers are read where
+/// they are asked about, and nothing may point into one that is gone.
+template <class Results, class Answer>
+[[nodiscard]] std::optional<Results> ResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
+{
+  if (!_answer || !_answer->results || !std::holds_alternative<Results>(*_answer->results))
+  {
+    return std::nullopt;
+  }
+  return std::get<Results>(std::move(*_answer->results));
+}
+
+/// The results of an answer that says the call was done.
+template <class Results, class Answer>
+[[nodiscard]] std::optional<Results> DoneResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
+{
+  if (!_answer || _answer->outcome != PCode::Outcome::Done)
+  {
+    return std::nullopt;
+  }
+  return ResultsOf<Results>(std::move(_answer));
+}
+
+/// A record that could not be written is sent as no bytes, which no reader takes.
+[[nodiscard]] std::vector<std::uint8_t> OrEmpty(std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record) noexcept
+{
+  return _record ? std::move(*_record) : std::vector<std::uint8_t>{};
+}
+
+[[nodiscard]] bool IsNotSent(PCode::Outcome _outcome, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  if (_end)
+  {
+    return *_end == Ipc::CallEnd::NotStarted || *_end == Ipc::CallEnd::NotSent;
+  }
+  return _outcome == PCode::Outcome::Unreachable;
+}
+
+} // namespace
+
+ProvidedInterfaces StandardInterfaces() noexcept
+{
+  return {.console = HashFromHex("16bf47db7df0d7f68087820b0a07f80766c2d464e747dcd339791abf2cfc6857"),
+          .counter = HashFromHex("ca69f6d4ebf14076e912cfbedabb9bc088ff7534e36a2a3a3c5cf8f14984fa2a"),
+          .value = HashFromHex("5a284d4757edf12f03fd2202a55fe14801f6013bf6b69d22d2de3c80b5a74456"),
+          .keeper = HashFromHex("3e94e570750638e32b886a33b4eebb45c53d5724aad6126d8b7484dc2e753bf5"),
+          .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6")};
+}
+
+RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
+  : m_settings(_settings)
+{
+}
+
+// ── Calls and answers ──
+
+std::uint64_t RuntimeCore::Ask(Neighbor _to, std::uint64_t _instance, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
+                               std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept
+{
+  const std::uint64_t tag = ++m_lastTag;
+  m_waiting.emplace(tag, _waiting);
+  if (!_record)
+  {
+    // A call that can't be written is one that was never sent, and ends as one.
+    m_unsendable.push_back(tag);
+    return tag;
+  }
+  m_outputs.emplace_back(OutgoingCall{
+    .to = _to, .instance = _instance, .tag = tag, .record = std::move(*_record), .deadlineNanoseconds = _deadlineNanoseconds});
+  return tag;
+}
+
+void RuntimeCore::AskFor(Serving& _serving, Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
+                         What _what) noexcept
+{
+  ++_serving.waitingCount;
+  Ask(_to, _to == Neighbor::Instance ? _serving.instance : 0, std::move(_record), _serving.deadlineNanoseconds,
+      {.what = _what, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::Settle() noexcept
+{
+  while (!m_unsendable.empty())
+  {
+    const std::uint64_t tag = m_unsendable.front();
+    m_unsendable.pop_front();
+    Handle(tag, {}, Ipc::CallEnd::NotSent);
+  }
+}
+
+void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  const auto found = m_waiting.find(_tag);
+  if (found == m_waiting.end())
+  {
+    return;
+  }
+  const Waiting waiting = found->second;
+  m_waiting.erase(found);
+  if (waiting.serving != 0)
+  {
+    if (Serving* serving = ServingOf(waiting.serving))
+    {
+      --serving->waitingCount;
+      HandleServing(*serving, waiting.what, _record, _end);
+    }
+    return;
+  }
+  if (const auto kept = m_kept.find(waiting.kept); kept != m_kept.end())
+  {
+    HandleKept(kept->second, waiting.what, _record, _end);
+    return;
+  }
+  if (!_end)
+  {
+    HandleStartup(waiting.what, _record);
+  }
+}
+
+void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept
+{
+  const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+  if (_what == What::ListKept)
+  {
+    const auto listed = DoneResultsOf<Encoding::KeptValuesListed>(answer);
+    if (listed == std::nullopt)
+    {
+      return;
+    }
+    for (const Crypto::Hash256& name : listed->names)
+    {
+      Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = name}), Ipc::NO_DEADLINE,
+          {.what = What::ReadKept, .serving = 0, .kept = {}});
+    }
+    if (!listed->isLast && !listed->names.empty())
+    {
+      Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{.after = listed->names.back()}), Ipc::NO_DEADLINE,
+          {.what = What::ListKept, .serving = 0, .kept = {}});
+    }
+    return;
+  }
+  if (_what == What::ReadKept)
+  {
+    const auto read = DoneResultsOf<Encoding::KeptValueRead>(answer);
+    if (read == std::nullopt || !read->bytes)
+    {
+      return;
+    }
+    // Whatever else is kept under the runtime's names is not a record of these, and is left alone.
+    const auto record = ReadRuntimeRecord(*read->bytes);
+    if (record && std::holds_alternative<KeptIntentRecord>(*record))
+    {
+      TakeKept(std::get<KeptIntentRecord>(*record));
+    }
+  }
+}
+
+void RuntimeCore::Start(const Moment& _now) noexcept
+{
+  m_now = _now;
+  Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
+      {.what = What::ListKept, .serving = 0, .kept = {}});
+  Settle();
+}
+
+void RuntimeCore::OnAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
+{
+  m_now = _now;
+  Handle(_tag, _record, std::nullopt);
+  Settle();
+}
+
+void RuntimeCore::OnCallEnded(std::uint64_t _tag, Ipc::CallEnd _end, const Moment& _now) noexcept
+{
+  m_now = _now;
+  Handle(_tag, {}, _end);
+  Settle();
+}
+
+std::vector<Output> RuntimeCore::TakeOutputs() noexcept
+{
+  return std::exchange(m_outputs, {});
+}
+
+bool RuntimeCore::IsStopping() const noexcept
+{
+  return m_isStopping;
+}
+
+std::uint64_t RuntimeCore::WallNanoseconds() const noexcept
+{
+  return m_now.wallNanoseconds < 0 ? 0 : static_cast<std::uint64_t>(m_now.wallNanoseconds);
+}
+
+RuntimeCore::Serving* RuntimeCore::ServingOf(std::uint64_t _id) noexcept
+{
+  const auto found = m_servings.find(_id);
+  return found == m_servings.end() ? nullptr : &found->second;
+}
+
+RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) noexcept
+{
+  const auto found = m_instances.find(_instance);
+  return found == m_instances.end() ? nullptr : ServingOf(found->second);
+}
+
+std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
+{
+  std::uint64_t next = Ipc::NO_DEADLINE;
+  for (const auto& [id, serving] : m_servings)
+  {
+    if (serving.stage != Stage::Committing)
+    {
+      next = std::min(next, serving.deadlineNanoseconds);
+    }
+  }
+  for (const auto& [name, kept] : m_kept)
+  {
+    if (kept.record.state == KeptState::Pending && !kept.isBusy)
+    {
+      next = std::min(next, kept.retryAtNanoseconds);
+    }
+  }
+  return next;
+}
+
+void RuntimeCore::OnTime(const Moment& _now) noexcept
+{
+  m_now = _now;
+  std::vector<std::uint64_t> late;
+  for (const auto& [id, serving] : m_servings)
+  {
+    // A commit that is under way is waited for: its call has the same deadline, and ends by itself.
+    if (serving.deadlineNanoseconds <= m_now.monotonicNanoseconds && serving.stage != Stage::Committing)
+    {
+      late.push_back(id);
+    }
+  }
+  for (const std::uint64_t id : late)
+  {
+    if (Serving* serving = ServingOf(id))
+    {
+      // One that never started did nothing. One that did may have sent a write, and nothing of its own is committed.
+      FinishNone(*serving, serving->stage == Stage::Queued ? PCode::Outcome::Busy : PCode::Outcome::TimedOut);
+    }
+  }
+  std::vector<Crypto::Hash256> due;
+  for (const auto& [name, kept] : m_kept)
+  {
+    if (kept.record.state == KeptState::Pending && !kept.isBusy && kept.retryAtNanoseconds <= m_now.monotonicNanoseconds)
+    {
+      due.push_back(name);
+    }
+  }
+  for (const Crypto::Hash256& name : due)
+  {
+    if (const auto found = m_kept.find(name); found != m_kept.end())
+    {
+      Pump(found->second);
+    }
+  }
+  Settle();
+}
+
+// ── What arrives ──
+
+void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
+                         std::span<const std::uint8_t> _record, const Moment& _now) noexcept
+{
+  m_now = _now;
+  const auto answer = [this, _from, _instance, _call](std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _answer)
+  {
+    m_outputs.emplace_back(OutgoingAnswer{
+      .to = _from, .instance = _instance, .call = _call, .record = _answer ? std::move(*_answer) : std::vector<std::uint8_t>{}});
+  };
+  switch (_from)
+  {
+  case Neighbor::Broker:
+  {
+    auto request = Encoding::ReadBrokerToRuntime(_record);
+    if (request && std::holds_alternative<Encoding::ServeCall>(*request))
+    {
+      OnServeCall(_call, _deadlineNanoseconds, std::move(std::get<Encoding::ServeCall>(*request)));
+    }
+    else if (request)
+    {
+      answer(Encoding::WriteBrokerToRuntimeAnswer({.results = Encoding::ViewTaken{}}));
+    }
+    else
+    {
+      answer(Encoding::WriteBrokerToRuntimeAnswer({.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt}));
+    }
+    break;
+  }
+  case Neighbor::Store:
+  {
+    const auto request = Encoding::ReadStoreToRuntime(_record);
+    if (request && std::holds_alternative<Encoding::SyncStateChanged>(*request))
+    {
+      answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::SyncStateChangeTaken{}}));
+    }
+    else if (request)
+    {
+      answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
+    }
+    else
+    {
+      answer(Encoding::WriteStoreToRuntimeAnswer({.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt}));
+    }
+    break;
+  }
+  case Neighbor::Launcher:
+  {
+    const auto request = Encoding::ReadServiceCall(_record);
+    answer(std::vector<std::uint8_t>{});
+    if (!request)
+    {
+      break;
+    }
+    if (const auto* ended = std::get_if<Encoding::InstanceProcessEnded>(&*request))
+    {
+      if (Serving* serving = ServingOfInstance(ended->instance))
+      {
+        serving->hasInstanceEnded = true;
+        Stopped(*serving, true);
+      }
+    }
+    else
+    {
+      m_isStopping = true;
+    }
+    break;
+  }
+  case Neighbor::Placement:
+    // Placement asks nothing (ADR-111).
+    answer(std::vector<std::uint8_t>{});
+    break;
+  case Neighbor::Instance:
+    OnCallOut(_instance, _call, _deadlineNanoseconds, _record);
+    break;
+  }
+  Settle();
+}
+
+void RuntimeCore::OnInstanceChannel(std::uint64_t _instance, const Moment& _now) noexcept
+{
+  m_now = _now;
+  if (Serving* serving = ServingOfInstance(_instance))
+  {
+    serving->hasChannel = true;
+    StartInstanceIfReady(*serving);
+  }
+  Settle();
+}
+
+void RuntimeCore::OnInstanceGone(std::uint64_t _instance, const Moment& _now) noexcept
+{
+  m_now = _now;
+  if (Serving* serving = ServingOfInstance(_instance))
+  {
+    Stopped(*serving, true);
+  }
+  Settle();
+}
+
+// ── Serving a call ──
+
+void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept
+{
+  Serving serving;
+  serving.brokerCall = _call;
+  serving.deadlineNanoseconds = _deadlineNanoseconds;
+  serving.object = _request.capability.capability.object;
+  if (const auto* first = std::get_if<Encoding::FirstSend>(&_request.purpose))
+  {
+    serving.intent = first->intent;
+    serving.endsAtNanoseconds = first->endsAtNanoseconds;
+  }
+  else if (const auto* retry = std::get_if<Encoding::Retry>(&_request.purpose))
+  {
+    serving.intent = retry->intent;
+    serving.endsAtNanoseconds = retry->endsAtNanoseconds;
+  }
+  serving.call = std::move(_request);
+  Enqueue(std::move(serving));
+}
+
+void RuntimeCore::Enqueue(Serving _serving) noexcept
+{
+  const std::uint64_t id = ++m_lastServing;
+  _serving.id = id;
+  if (_serving.intent)
+  {
+    _serving.record.intent = *_serving.intent;
+    _serving.record.fingerprint = _serving.call.fingerprint;
+  }
+  Serving& serving = m_servings.emplace(id, std::move(_serving)).first->second;
+  // A call across a splittable link states its deadline, or it is not entered (ADR-046, AGENTS.md R20).
+  if (serving.deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    FinishNone(serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (serving.deadlineNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    FinishNone(serving, PCode::Outcome::Busy);
+    return;
+  }
+  ObjectQueue& queue = m_objects[serving.object];
+  if (!queue.active)
+  {
+    queue.active = id;
+    Begin(serving);
+    return;
+  }
+  // What the runtime calls itself is not turned away: nobody would call again.
+  if (serving.brokerCall && queue.waiting.size() >= m_settings.waitingCallsMax)
+  {
+    FinishNone(serving, PCode::Outcome::Busy);
+    return;
+  }
+  queue.waiting.push_back(id);
+}
+
+void RuntimeCore::Begin(Serving& _serving) noexcept
+{
+  if (!_serving.intent)
+  {
+    ReadObject(_serving);
+    return;
+  }
+  _serving.stage = Stage::Records;
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadServedIntent{.intent = *_serving.intent}),
+         What::ServedIntent);
+  AskFor(_serving, Neighbor::Store,
+         Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = ActivationRecordName(*_serving.intent)}), What::ActivationRecord);
+}
+
+void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
+{
+  const Rules::IntentRequest request{.fingerprint = _serving.call.fingerprint,
+                                     .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND,
+                                     .isMarkedRetry = std::holds_alternative<Encoding::Retry>(_serving.call.purpose)};
+  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+                                 .longestEndSeconds = m_settings.longestEndSeconds,
+                                 .forgottenThroughSeconds = 0};
+  // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and in the first stage
+  // no device is an heir, so this one is the receiver the intent is bound to.
+  Rules::IntentRecord record;
+  std::optional<StoredAnswer> stored;
+  if (_serving.served)
+  {
+    record = {.isHeld = true, .fingerprint = _serving.served->fingerprint};
+  }
+  else if (_serving.hasRecord && _serving.record.answer)
+  {
+    record = {.isHeld = true, .fingerprint = _serving.record.fingerprint};
+    stored = _serving.record.answer;
+  }
+  switch (Rules::JudgeRequest(request, record, Rules::ReceiverRole::Bound, true, time))
+  {
+  case Rules::IntentDecision::Start:
+    if (_serving.hasRecord && _serving.record.fingerprint != _serving.call.fingerprint)
+    {
+      FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
+      return;
+    }
+    // What an earlier run of this call noted as sent may have arrived, whatever this run goes on to do.
+    _serving.hasSentWrite = _serving.hasRecord && !_serving.record.sent.empty();
+    ReadObject(_serving);
+    return;
+  case Rules::IntentDecision::AnswerFromRecord:
+    if (stored)
+    {
+      Finish(_serving, std::move(*stored));
+    }
+    else
+    {
+      AnswerFromStored(_serving, _serving.served->reply, _serving.served->fingerprint);
+    }
+    return;
+  case Rules::IntentDecision::RejectDifferent:
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
+    return;
+  case Rules::IntentDecision::NeedsChecking:
+    Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
+    return;
+  case Rules::IntentDecision::RejectCaller:
+  case Rules::IntentDecision::RejectEnd:
+  case Rules::IntentDecision::RejectReceiver:
+    break;
+  }
+  FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+}
+
+void RuntimeCore::ReadObject(Serving& _serving) noexcept
+{
+  _serving.stage = Stage::Object;
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _serving.object}), What::Object);
+  AskFor(_serving, Neighbor::Broker,
+         Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{
+           .holder = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object}}),
+         What::Capabilities);
+}
+
+void RuntimeCore::Prepare(Serving& _serving) noexcept
+{
+  _serving.stage = Stage::Preparing;
+  AskFor(_serving, Neighbor::Store,
+         Encoding::WriteRuntimeToStore(Encoding::ReadItem{
+           .kind = Encoding::StoredItemKind::Component, .name = _serving.creation.binding->component, .object = _serving.object}),
+         What::Component);
+  Launch(_serving);
+}
+
+void RuntimeCore::Launch(Serving& _serving) noexcept
+{
+  _serving.instance = m_lastInstance < Encoding::INSTANCE_NUMBER_MAX ? ++m_lastInstance : (m_lastInstance = 1);
+  m_instances[_serving.instance] = _serving.id;
+  AskFor(_serving, Neighbor::Launcher, Encoding::WriteLauncherCall(Encoding::LaunchInstance{.instance = _serving.instance}), What::Launch);
+}
+
+bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
+{
+  const Crypto::Hash256 wanted = _serving.delivered ? m_settings.interfaces.kept : _serving.creation.binding->exportedInterface;
+  const bool isMerge = std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode);
+  const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
+  Encoding::InstanceMember member;
+  bool hasExport = false;
+  std::size_t nextGranted = 0;
+  for (std::size_t index = 0; index < _shape.interfaces.size(); ++index)
+  {
+    const InterfaceShape& entry = _shape.interfaces[index];
+    if (entry.role == PCode::InterfaceRole::Exported && entry.hash == wanted && !hasExport)
+    {
+      // A call that says it is a read enters no operation that may write (AGENTS.md R22).
+      if (_serving.call.operation >= entry.operations.size() ||
+          (!_serving.intent && entry.operations[_serving.call.operation] != PCode::OperationKind::Read))
+      {
+        return false;
+      }
+      _serving.exportIndex = static_cast<std::uint32_t>(index);
+      hasExport = true;
+    }
+    if (entry.role != PCode::InterfaceRole::Imported)
+    {
+      continue;
+    }
+    Binding binding;
+    if (entry.hash == m_settings.interfaces.console)
+    {
+      binding = ConsoleBinding{};
+    }
+    else if (entry.hash == m_settings.interfaces.counter && isMerge)
+    {
+      binding = CounterBinding{};
+    }
+    else if (entry.hash == m_settings.interfaces.value && isDecided)
+    {
+      binding = ValueBinding{};
+    }
+    else if (entry.hash == m_settings.interfaces.keeper)
+    {
+      binding = KeeperBinding{};
+    }
+    else if (entry.linkKind == PCode::LinkKind::Splittable)
+    {
+      // The next thing the object was delegated that it may call, in the order the broker holds them (ADR-061).
+      while (nextGranted < _serving.granted.size() && ((_serving.granted[nextGranted].rights & Encoding::RIGHT_INVOKE) == 0 ||
+                                                       _serving.granted[nextGranted].capability.object == _serving.object))
+      {
+        ++nextGranted;
+      }
+      if (nextGranted == _serving.granted.size())
+      {
+        return false;
+      }
+      binding = RemoteBinding{
+        .capability = _serving.granted[nextGranted++].capability, .interfaceHash = entry.hash, .operations = entry.operations};
+    }
+    else
+    {
+      return false;
+    }
+    _serving.handles.push_back(std::move(binding));
+    member.imports.emplace_back(Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()),
+                                                         .handle = _serving.handles.size()});
+    _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
+  }
+  member.component = std::move(_serving.component);
+  _outStart.members.push_back(std::move(member));
+  _outStart.memoryBytesMax = _shape.memoryBytes;
+  _outStart.frameSlotCountMax = _shape.frameSlotCount;
+  return hasExport;
+}
+
+void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
+{
+  if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || _serving.component.empty())
+  {
+    return;
+  }
+  const auto shape = m_settings.readShape(_serving.component);
+  Encoding::StartInstance start;
+  if (!shape || !BindHandles(_serving, *shape, start))
+  {
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::WrongInterface));
+    return;
+  }
+  _serving.stage = Stage::Starting;
+  AskFor(_serving, Neighbor::Instance, Encoding::WriteRuntimeToInstance(start), What::InstanceStart);
+}
+
+void RuntimeCore::Enter(Serving& _serving) noexcept
+{
+  _serving.stage = Stage::Entered;
+  AskFor(_serving, Neighbor::Instance,
+         Encoding::WriteRuntimeToInstance(Encoding::EnterInstance{.memberIndex = 0,
+                                                                  .interfaceIndex = _serving.exportIndex,
+                                                                  .operation = _serving.call.operation,
+                                                                  .handles = {},
+                                                                  .values = _serving.call.values}),
+         What::Enter);
+}
+
+void RuntimeCore::Stopped(Serving& _serving, bool _isFault) noexcept
+{
+  if (_serving.stage == Stage::Sealing || _serving.stage == Stage::Committing)
+  {
+    // The operation returned before the instance went: what it did stands.
+    return;
+  }
+  if (_serving.stage != Stage::Starting && _serving.stage != Stage::Entered)
+  {
+    FinishNone(_serving, PCode::Outcome::Busy);
+    return;
+  }
+  // Every write the instance made went through here, so the runtime answers for it (Design/Components.md,
+  // "Components and links"): nothing happened if it had sent no write, and otherwise nobody knows.
+  Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
+                    .detail = _isFault ? DetailNumber(PCode::Detail::Faulted) : 0,
+                    .isWorkOwed = false,
+                    .values = {}});
+}
+
+void RuntimeCore::OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  const auto answer = Encoding::ReadRuntimeToInstanceAnswer(_record);
+  if (_end || !answer)
+  {
+    Stopped(_serving, true);
+    return;
+  }
+  const auto entered = DoneResultsOf<Encoding::InstanceEntered>(answer);
+  if (entered == std::nullopt)
+  {
+    // The instance did not enter the operation.
+    FinishNone(_serving, PCode::EffectOf(answer->outcome) == PCode::Effect::None ? answer->outcome : PCode::Outcome::NotCommitted,
+               answer->detail);
+    return;
+  }
+  if (const auto* faulted = std::get_if<Encoding::InstanceFaulted>(&entered->end))
+  {
+    m_outputs.emplace_back(ConsoleText{"instance " + std::to_string(_serving.instance) + " faulted: kind " + std::to_string(faulted->kind) +
+                                       ", function " + std::to_string(faulted->functionNumber) + ", instruction " +
+                                       std::to_string(faulted->instructionIndex)});
+    Stopped(_serving, true);
+    return;
+  }
+  const auto* returned = std::get_if<Encoding::OperationReturned>(&entered->end);
+  if (returned == nullptr)
+  {
+    Stopped(_serving, false);
+    return;
+  }
+  if (returned->values.size() > Encoding::REMOTE_VALUES_BYTES_MAX || !returned->handles.empty())
+  {
+    // A result that breaks the interface: *rejected* only where that promise holds (ADR-046).
+    Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::Rejected,
+                      .detail = DetailNumber(PCode::Detail::ResultTooLarge),
+                      .isWorkOwed = false,
+                      .values = {}});
+    return;
+  }
+  if (PCode::EffectOf(returned->outcome) != PCode::Effect::Done)
+  {
+    // The component gave up, or does not know. Nothing it staged is committed, and no intent is kept.
+    Finish(_serving, {.outcome = returned->outcome, .detail = returned->detail, .isWorkOwed = false, .values = {}});
+    return;
+  }
+  const bool isWorkOwed = !_serving.stagedKept.empty();
+  _serving.answer = {.outcome = isWorkOwed ? PCode::Outcome::Done : returned->outcome,
+                     .detail = returned->detail,
+                     .isWorkOwed = isWorkOwed,
+                     .values = returned->values};
+  Commit(_serving);
+}
+
+void RuntimeCore::Commit(Serving& _serving) noexcept
+{
+  FlushConsole(_serving);
+  if (_serving.stagedAdd || _serving.stagedValue)
+  {
+    _serving.stage = Stage::Sealing;
+    AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindEpoch{.object = _serving.object}), What::Epoch);
+    return;
+  }
+  if (!_serving.intent || (!_serving.hasRecord && _serving.stagedKept.empty() && !_serving.delivered))
+  {
+    // Nothing of the runtime's rests on this call: served again, it does the same again and changes nothing.
+    Finish(_serving, std::move(_serving.answer));
+    return;
+  }
+  // No version of the object carries the answer, so the activation's own record does, with what it kept.
+  _serving.stage = Stage::Committing;
+  Encoding::CommitKeptValues commit;
+  _serving.record.answer = _serving.answer;
+  commit.set.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
+  for (const KeptIntentRecord& kept : _serving.stagedKept)
+  {
+    commit.set.push_back({.name = KeptIntentName(kept.intent), .bytes = OrEmpty(WriteRuntimeRecord(kept))});
+  }
+  std::ranges::sort(commit.set, {}, &Encoding::KeptValue::name);
+  if (_serving.delivered)
+  {
+    commit.forget.push_back(*_serving.delivered);
+  }
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(commit), What::CommitKept);
+}
+
+void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept
+{
+  _serving.stage = Stage::Committing;
+  Encoding::CommitVersion commit;
+  commit.object = _serving.object;
+  commit.follows = _serving.record.startHeads;
+  commit.intent = _serving.intent;
+  commit.objectType = _serving.creation.objectType;
+  commit.contentVersion = CONTENT_VERSION;
+  commit.chunks.push_back({.address = _chunk, .epoch = _serving.epoch.epoch, .writer = _serving.epoch.writer});
+  if (_serving.intent)
+  {
+    commit.served = Encoding::ServedIntent{.intent = *_serving.intent,
+                                           .caller = _serving.call.caller,
+                                           .fingerprint = _serving.call.fingerprint,
+                                           .endsAtNanoseconds = _serving.endsAtNanoseconds,
+                                           .reply = OrEmpty(WriteStoredAnswer(_serving.answer))};
+  }
+  for (const KeptIntentRecord& kept : _serving.stagedKept)
+  {
+    commit.kept.push_back({.name = KeptIntentName(kept.intent), .bytes = OrEmpty(WriteRuntimeRecord(kept))});
+  }
+  if (_serving.delivered)
+  {
+    if (const auto found = m_kept.find(*_serving.delivered); found != m_kept.end())
+    {
+      KeptIntentRecord delivered = found->second.record;
+      delivered.state = KeptState::Delivered;
+      commit.kept.push_back({.name = *_serving.delivered, .bytes = OrEmpty(WriteRuntimeRecord(delivered))});
+    }
+  }
+  std::ranges::sort(commit.kept, {}, &Encoding::KeptValue::name);
+  AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(commit), What::Commit);
+}
+
+void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  // What became of a commit that got no answer is not known here. The caller asks again under the same intent, and is
+  // then answered from the record or served from the same start.
+  const StoredAnswer unknown{.outcome = PCode::Outcome::TimedOut, .detail = 0, .isWorkOwed = false, .values = {}};
+  if (_end)
+  {
+    if (IsNotSent(PCode::Outcome::Done, _end) && !_serving.hasSentWrite)
+    {
+      FinishNone(_serving, PCode::Outcome::NotCommitted);
+      return;
+    }
+    Finish(_serving, unknown);
+    return;
+  }
+  bool isDone = false;
+  PCode::Outcome outcome = PCode::Outcome::TimedOut;
+  std::uint32_t detail = 0;
+  if (_serving.stagedAdd || _serving.stagedValue)
+  {
+    const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+    const auto committed = ResultsOf<Encoding::VersionCommitted>(answer);
+    if (committed != std::nullopt && committed->refusal.knownIntent && _serving.intent &&
+        committed->refusal.knownIntent->intent == *_serving.intent)
+    {
+      // The same intent was committed meanwhile: its answer is the answer.
+      AnswerFromStored(_serving, committed->refusal.knownIntent->reply, committed->refusal.knownIntent->fingerprint);
+      return;
+    }
+    isDone = answer && answer->outcome == PCode::Outcome::Done && committed != std::nullopt && committed->change.has_value();
+    outcome = answer ? answer->outcome : outcome;
+    detail = answer ? answer->detail : 0;
+  }
+  else
+  {
+    const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+    isDone = DoneResultsOf<Encoding::KeptValuesCommitted>(answer).has_value();
+    outcome = answer ? answer->outcome : outcome;
+    detail = answer ? answer->detail : 0;
+  }
+  if (isDone)
+  {
+    for (const KeptIntentRecord& kept : _serving.stagedKept)
+    {
+      TakeKept(kept);
+    }
+    Finish(_serving, std::move(_serving.answer));
+    return;
+  }
+  if (PCode::EffectOf(outcome) != PCode::Effect::None || outcome == PCode::Outcome::Done)
+  {
+    Finish(_serving, unknown);
+    return;
+  }
+  if (_serving.hasSentWrite)
+  {
+    // The object's own write did not happen, and a write it sent on may have. *Conflict* or *not committed* would say
+    // that nothing happened, and the caller would be right to start again under a new intent (ADR-060).
+    Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
+    return;
+  }
+  FinishNone(_serving, outcome == PCode::Outcome::Conflict ? outcome : PCode::Outcome::NotCommitted, DetailForApp(detail));
+}
+
+void RuntimeCore::AnswerFromStored(Serving& _serving, std::span<const std::uint8_t> _reply, const Crypto::Hash256& _fingerprint) noexcept
+{
+  if (_fingerprint != _serving.call.fingerprint)
+  {
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
+    return;
+  }
+  auto stored = ReadStoredAnswer(_reply);
+  if (!stored)
+  {
+    // The intent was carried out, and what was answered can't be read back.
+    Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
+    return;
+  }
+  Finish(_serving, std::move(*stored));
+}
+
+void RuntimeCore::FinishNone(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  Finish(_serving, {.outcome = _outcome, .detail = _detail, .isWorkOwed = false, .values = {}});
+}
+
+void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
+{
+  FlushConsole(_serving);
+  const std::uint64_t id = _serving.id;
+  const Crypto::Hash256 object = _serving.object;
+  const bool isDone = PCode::EffectOf(_answer.outcome) == PCode::Effect::Done;
+  if (_serving.brokerCall)
+  {
+    Encoding::BrokerToRuntimeAnswer answer{.outcome = _answer.outcome, .detail = _answer.detail, .results = std::nullopt};
+    if (isDone)
+    {
+      answer.results = Encoding::CallServed{.isWorkOwed = _answer.isWorkOwed, .handles = {}, .values = std::move(_answer.values)};
+    }
+    m_outputs.emplace_back(OutgoingAnswer{.to = Neighbor::Broker,
+                                          .instance = 0,
+                                          .call = *_serving.brokerCall,
+                                          .record = OrEmpty(Encoding::WriteBrokerToRuntimeAnswer(answer))});
+  }
+  if (_serving.instance != 0)
+  {
+    m_instances.erase(_serving.instance);
+    m_outputs.emplace_back(InstanceDropped{_serving.instance});
+    if (!_serving.hasInstanceEnded)
+    {
+      Ask(Neighbor::Launcher, 0, Encoding::WriteLauncherCall(Encoding::EndInstance{.instance = _serving.instance}), Ipc::NO_DEADLINE,
+          {.what = What::Ignored, .serving = 0, .kept = {}});
+    }
+  }
+  const std::optional<Crypto::Hash256> delivered = _serving.delivered;
+  std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id; });
+  m_servings.erase(id);
+
+  if (delivered)
+  {
+    if (const auto found = m_kept.find(*delivered); found != m_kept.end())
+    {
+      if (isDone || _answer.outcome == PCode::Outcome::Rejected)
+      {
+        // The object has been told, or has nothing that could be told. The record has done its work.
+        m_kept.erase(found);
+        Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{.set = {}, .forget = {*delivered}}),
+            Ipc::NO_DEADLINE, {.what = What::Ignored, .serving = 0, .kept = {}});
+      }
+      else
+      {
+        found->second.isBusy = false;
+        found->second.retryAtNanoseconds = After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds);
+      }
+    }
+  }
+
+  ObjectQueue& queue = m_objects[object];
+  if (queue.active != id)
+  {
+    std::erase(queue.waiting, id);
+    return;
+  }
+  queue.active.reset();
+  while (!queue.active && !queue.waiting.empty())
+  {
+    const std::uint64_t next = queue.waiting.front();
+    queue.waiting.pop_front();
+    if (Serving* serving = ServingOf(next))
+    {
+      queue.active = next;
+      Begin(*serving);
+    }
+  }
+  if (!queue.active && queue.waiting.empty())
+  {
+    m_objects.erase(object);
+  }
+}
+
+void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const std::uint8_t> _record,
+                                std::optional<Ipc::CallEnd> _end) noexcept
+{
+  switch (_what)
+  {
+  case What::ServedIntent:
+  case What::ActivationRecord:
+  {
+    const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+    const auto served = DoneResultsOf<Encoding::ServedIntentRead>(answer);
+    const auto kept = DoneResultsOf<Encoding::KeptValueRead>(answer);
+    bool isRead = false;
+    if (_what == What::ServedIntent && served != std::nullopt)
+    {
+      _serving.served = served->served;
+      isRead = true;
+    }
+    else if (_what == What::ActivationRecord && kept != std::nullopt)
+    {
+      isRead = true;
+      if (kept->bytes)
+      {
+        auto record = ReadRuntimeRecord(*kept->bytes);
+        isRead = record && std::holds_alternative<ActivationRecord>(*record) &&
+                 std::get<ActivationRecord>(*record).intent == *_serving.intent;
+        if (isRead)
+        {
+          _serving.record = std::move(std::get<ActivationRecord>(*record));
+          _serving.hasRecord = true;
+        }
+      }
+    }
+    if (!isRead)
+    {
+      // Whether the intent was served before is not known, so it is not started. This attempt did nothing.
+      FinishNone(_serving, PCode::Outcome::Busy);
+    }
+    else if (_serving.waitingCount == 0)
+    {
+      JudgeRecords(_serving);
+    }
+    return;
+  }
+  case What::Object:
+  {
+    const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+    const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
+    const auto creation = read != std::nullopt ? Encoding::ReadChange(read->creation) : std::unexpected(Encoding::EncodingFault::Truncated);
+    const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
+    if (created == nullptr || !created->binding)
+    {
+      const bool isNone = answer && answer->outcome != PCode::Outcome::Done && PCode::EffectOf(answer->outcome) == PCode::Effect::None;
+      FinishNone(_serving, _end || !answer ? PCode::Outcome::Busy : (isNone ? answer->outcome : PCode::Outcome::Rejected),
+                 created != nullptr ? DetailNumber(PCode::Detail::WrongInterface) : 0);
+      return;
+    }
+    _serving.creation = *created;
+    if (!_serving.hasRecord)
+    {
+      _serving.record.startHeads = read->heads;
+      _serving.record.startChangeCount = read->changeCount;
+    }
+    break;
+  }
+  case What::Capabilities:
+  {
+    const auto found = DoneResultsOf<Encoding::CapabilitiesFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+    if (found == std::nullopt)
+    {
+      FinishNone(_serving, PCode::Outcome::Busy);
+      return;
+    }
+    _serving.granted = found->capabilities;
+    break;
+  }
+  case What::Component:
+  {
+    const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+    const auto item = DoneResultsOf<Encoding::ItemRead>(answer);
+    if (item == std::nullopt || item->bytes.empty())
+    {
+      FinishNone(_serving, _end || !answer ? PCode::Outcome::Busy : PCode::Outcome::NotAvailableOffline);
+      return;
+    }
+    _serving.component = item->bytes;
+    StartInstanceIfReady(_serving);
+    return;
+  }
+  case What::Launch:
+  {
+    const auto answer = Encoding::ReadLauncherAnswer(_record);
+    if (answer && *answer == Encoding::LauncherAnswer::NumberInUse)
+    {
+      m_instances.erase(_serving.instance);
+      Launch(_serving);
+      return;
+    }
+    if (_end || !answer || *answer != Encoding::LauncherAnswer::Done)
+    {
+      // No instance was started, so there is none to end.
+      _serving.hasInstanceEnded = true;
+      FinishNone(_serving, PCode::Outcome::Busy);
+      return;
+    }
+    _serving.isLaunched = true;
+    StartInstanceIfReady(_serving);
+    return;
+  }
+  case What::InstanceStart:
+    if (!DoneResultsOf<Encoding::InstanceStarted>(Encoding::ReadRuntimeToInstanceAnswer(_record)))
+    {
+      FinishNone(_serving, PCode::Outcome::NotCommitted, DetailNumber(PCode::Detail::Faulted));
+      return;
+    }
+    Enter(_serving);
+    return;
+  case What::Enter:
+    OnEntered(_serving, _record, _end);
+    return;
+  case What::Changes:
+  case What::Judge:
+  case What::Chunk:
+    if (_serving.reading && _serving.callOut)
+    {
+      BaseReading& reading = *_serving.reading;
+      bool isRead = false;
+      if (_what == What::Changes)
+      {
+        if (const auto changes = DoneResultsOf<Encoding::ChangesRead>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+        {
+          isRead = true;
+          const std::uint64_t left = _serving.record.startChangeCount - reading.nextChange;
+          reading.versions.assign(changes->versions.begin(),
+                                  changes->versions.begin() + static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(left, changes->versions.size())));
+          reading.nextChange += reading.versions.size();
+          reading.isLast = changes->isLast || reading.versions.empty() || reading.nextChange >= _serving.record.startChangeCount;
+        }
+      }
+      else if (_what == What::Judge)
+      {
+        const auto judged = DoneResultsOf<Encoding::ChangesJudged>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+        if (judged != std::nullopt && judged->verdicts.size() == reading.versions.size())
+        {
+          isRead = true;
+          const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
+          for (std::size_t index = 0; index < reading.versions.size(); ++index)
+          {
+            const auto manifest = Encoding::ReadManifest(reading.versions[index].manifest);
+            // Only what the broker admits counts, and only content this build wrote is read.
+            if (judged->verdicts[index] != Encoding::ChangeVerdict::Admitted || !manifest || manifest->chunks.size() != 1 ||
+                manifest->contentVersion != CONTENT_VERSION)
+            {
+              continue;
+            }
+            if (isDecided)
+            {
+              reading.chunks.clear();
+              reading.nextChunk = 0;
+            }
+            reading.chunks.push_back(manifest->chunks.front().address);
+          }
+          reading.versions.clear();
+        }
+      }
+      else if (const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+      {
+        const auto content = OpenContent(item->bytes);
+        isRead = content.has_value();
+        if (isRead && std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode))
+        {
+          isRead = content->size() == 8;
+          reading.base.counter = isRead ? SaturatingAdd(reading.base.counter, static_cast<std::int64_t>(U64At(*content, 0))) : 0;
+        }
+        else if (isRead)
+        {
+          reading.base.value.assign(content->begin(), content->end());
+        }
+        ++reading.nextChunk;
+      }
+      if (!isRead)
+      {
+        _serving.reading.reset();
+        AnswerCallOut(_serving, PCode::Outcome::NotAvailableOffline, 0);
+        return;
+      }
+      ContinueBase(_serving);
+    }
+    return;
+  case What::RecordStart:
+    if (_serving.callOut)
+    {
+      if (!DoneResultsOf<Encoding::KeptValuesCommitted>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+      {
+        // The start could not be stored, so nothing is sent (Design/ActiveObjects.md, "Calls").
+        AnswerCallOut(_serving, PCode::Outcome::Unreachable, 0);
+        return;
+      }
+      _serving.hasRecord = true;
+      RemoteCall(_serving);
+    }
+    return;
+  case What::Hosts:
+    if (_serving.callOut)
+    {
+      const auto found = DoneResultsOf<Encoding::HostsFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+      if (found == std::nullopt || found->hosts.empty())
+      {
+        AnswerCallOut(_serving, PCode::Outcome::Unreachable, 0);
+        return;
+      }
+      for (const Encoding::HostCandidate& host : found->hosts)
+      {
+        _serving.callOut->candidates.push_back(host.device);
+      }
+      const auto& remote = std::get<RemoteBinding>(_serving.handles[_serving.callOut->binding]);
+      ++_serving.waitingCount;
+      Ask(Neighbor::Placement, 0,
+          Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = remote.capability.object, .hosts = found->hosts}),
+          _serving.callOut->deadlineNanoseconds, {.what = What::Rank, .serving = _serving.id, .kept = {}});
+    }
+    return;
+  case What::Rank:
+    if (_serving.callOut)
+    {
+      // Without a ranking the hosting set's own order stands.
+      if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(Encoding::ReadRuntimeToPlacementAnswer(_record));
+          ranked != std::nullopt && !ranked->hosts.empty())
+      {
+        _serving.callOut->candidates.clear();
+        for (const Encoding::RankedHost& host : ranked->hosts)
+        {
+          _serving.callOut->candidates.push_back(host.device);
+        }
+      }
+      SendRemote(_serving);
+    }
+    return;
+  case What::Send:
+    if (_serving.callOut)
+    {
+      OnRemoteAnswered(_serving, _record, _end);
+    }
+    return;
+  case What::Epoch:
+  {
+    const auto epoch = DoneResultsOf<Encoding::EpochFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+    if (epoch == std::nullopt)
+    {
+      Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
+                        .detail = 0,
+                        .isWorkOwed = false,
+                        .values = {}});
+      return;
+    }
+    _serving.epoch = *epoch;
+    std::vector<std::uint8_t> content;
+    if (_serving.stagedAdd)
+    {
+      AppendU64(content, static_cast<std::uint64_t>(*_serving.stagedAdd));
+    }
+    else
+    {
+      content = *_serving.stagedValue;
+    }
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = SealContent(content)}), What::KeepChunk);
+    return;
+  }
+  case What::KeepChunk:
+  {
+    const auto kept = DoneResultsOf<Encoding::ChunkKept>(Encoding::ReadRuntimeToStoreAnswer(_record));
+    if (kept == std::nullopt)
+    {
+      Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
+                        .detail = 0,
+                        .isWorkOwed = false,
+                        .values = {}});
+      return;
+    }
+    CommitVersion(_serving, kept->name);
+    return;
+  }
+  case What::Commit:
+  case What::CommitKept:
+    OnCommitted(_serving, _record, _end);
+    return;
+  case What::Ignored:
+  case What::ListKept:
+  case What::ReadKept:
+  case What::KeptHosts:
+  case What::KeptRank:
+  case What::KeptSend:
+  case What::KeptAwait:
+  case What::KeptResolve:
+    return;
+  }
+  // The object and what it may reach are both known.
+  if (_serving.stage == Stage::Object && _serving.waitingCount == 0)
+  {
+    Prepare(_serving);
+  }
+}
+
+// ── What an instance asks ──
+
+void RuntimeCore::AnswerInstance(std::uint64_t _instance, std::uint64_t _call, PCode::Outcome _outcome, std::uint32_t _detail,
+                                 std::vector<std::uint8_t> _values) noexcept
+{
+  Encoding::InstanceToRuntimeAnswer answer{.outcome = _outcome, .detail = _detail, .results = std::nullopt};
+  if (PCode::EffectOf(_outcome) == PCode::Effect::Done)
+  {
+    answer.results = Encoding::CallOutResults{.handles = {}, .values = std::move(_values)};
+  }
+  m_outputs.emplace_back(OutgoingAnswer{
+    .to = Neighbor::Instance, .instance = _instance, .call = _call, .record = OrEmpty(Encoding::WriteInstanceToRuntimeAnswer(answer))});
+}
+
+void RuntimeCore::AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept
+{
+  const std::uint64_t call = _serving.callOut->call;
+  _serving.callOut.reset();
+  AnswerInstance(_serving.instance, call, _outcome, _detail, std::move(_values));
+}
+
+void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
+                            std::span<const std::uint8_t> _record) noexcept
+{
+  Serving* serving = ServingOfInstance(_instance);
+  auto request = Encoding::ReadInstanceToRuntime(_record);
+  if (serving == nullptr || !request)
+  {
+    AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue), {});
+    return;
+  }
+  if (serving->stage != Stage::Entered || serving->callOut)
+  {
+    // An instance makes one call at a time, and none when it is not in one.
+    AnswerInstance(_instance, _call, PCode::Outcome::Busy, 0, {});
+    return;
+  }
+  Encoding::CallOut& callOut = std::get<Encoding::CallOut>(*request);
+  if (callOut.handle == 0 || callOut.handle > serving->handles.size())
+  {
+    AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NoSuchHandle), {});
+    return;
+  }
+  if (!callOut.passedHandles.empty())
+  {
+    // Nothing the runtime provides takes a handle yet (ADR-061).
+    AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue), {});
+    return;
+  }
+  serving->callOut = CallOutState{.call = _call,
+                                  .deadlineNanoseconds = std::min(_deadlineNanoseconds, serving->deadlineNanoseconds),
+                                  .request = std::move(callOut),
+                                  .binding = static_cast<std::size_t>(serving->callOut ? 0 : std::get<Encoding::CallOut>(*request).handle - 1),
+                                  .fingerprint = {},
+                                  .isWrite = false,
+                                  .candidates = {},
+                                  .nextCandidate = 0,
+                                  .isRetrySend = false};
+  serving->callOut->binding = static_cast<std::size_t>(serving->callOut->request.handle - 1);
+  ContinueCallOut(*serving);
+}
+
+void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
+{
+  const Binding& binding = _serving.handles[_serving.callOut->binding];
+  if (std::holds_alternative<ConsoleBinding>(binding))
+  {
+    if (_serving.callOut->request.operation != CONSOLE_WRITE)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+      return;
+    }
+    WriteConsole(_serving, _serving.callOut->request.values);
+    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+  }
+  else if (std::holds_alternative<CounterBinding>(binding))
+  {
+    CounterCall(_serving);
+  }
+  else if (std::holds_alternative<ValueBinding>(binding))
+  {
+    ValueCall(_serving);
+  }
+  else if (std::holds_alternative<KeeperBinding>(binding))
+  {
+    KeeperCall(_serving);
+  }
+  else
+  {
+    RemoteCall(_serving);
+  }
+}
+
+void RuntimeCore::WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept
+{
+  // The stream, the count and the bytes. Both streams go to the one console an installation has.
+  if (_values.size() < 8 || U32At(_values, 4) != _values.size() - 8)
+  {
+    return;
+  }
+  for (const std::uint8_t byte : _values.subspan(8))
+  {
+    if (byte == '\n' || _serving.consoleLine.size() >= 4000)
+    {
+      FlushConsole(_serving);
+    }
+    if (byte != '\n')
+    {
+      // A line holds no control character (Platform/Port.h, WriteLine).
+      _serving.consoleLine.push_back(byte < 0x20 || byte == 0x7f ? '?' : static_cast<char>(byte));
+    }
+  }
+}
+
+void RuntimeCore::FlushConsole(Serving& _serving) noexcept
+{
+  if (!_serving.consoleLine.empty())
+  {
+    m_outputs.emplace_back(ConsoleText{std::exchange(_serving.consoleLine, {})});
+  }
+}
+
+void RuntimeCore::CounterCall(Serving& _serving) noexcept
+{
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (request.operation == COUNTER_ADD)
+  {
+    if (!_serving.intent)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
+      return;
+    }
+    if (request.values.size() != 8)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+      return;
+    }
+    // Staged, and committed with the answer in one step, or not at all.
+    _serving.stagedAdd = SaturatingAdd(_serving.stagedAdd.value_or(0), static_cast<std::int64_t>(U64At(request.values, 0)));
+    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+    return;
+  }
+  if (request.operation != COUNTER_READ || !request.values.empty())
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (!_serving.base)
+  {
+    ReadBase(_serving);
+    return;
+  }
+  std::vector<std::uint8_t> values;
+  AppendU64(values, static_cast<std::uint64_t>(SaturatingAdd(_serving.base->counter, _serving.stagedAdd.value_or(0))));
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
+}
+
+void RuntimeCore::ValueCall(Serving& _serving) noexcept
+{
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (request.operation == VALUE_WRITE)
+  {
+    if (!_serving.intent)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
+      return;
+    }
+    if (request.values.size() < 4 || U32At(request.values, 0) != request.values.size() - 4)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+      return;
+    }
+    if (request.values.size() - 4 > VALUE_BYTES_MAX)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+      return;
+    }
+    _serving.stagedValue = std::vector<std::uint8_t>(request.values.begin() + 4, request.values.end());
+    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+    return;
+  }
+  if (request.operation != VALUE_READ || request.values.size() != 4)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (!_serving.stagedValue && !_serving.base)
+  {
+    ReadBase(_serving);
+    return;
+  }
+  const std::vector<std::uint8_t>& value = _serving.stagedValue ? *_serving.stagedValue : _serving.base->value;
+  if (value.size() > U32At(request.values, 0))
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::ResultTooLarge));
+    return;
+  }
+  std::vector<std::uint8_t> values;
+  AppendU32(values, static_cast<std::uint32_t>(value.size()));
+  values.insert(values.end(), value.begin(), value.end());
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
+}
+
+void RuntimeCore::KeeperCall(Serving& _serving) noexcept
+{
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (!_serving.intent)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
+    return;
+  }
+  if (request.operation != KEEPER_KEEP || request.values.size() != 16)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  // What may be kept is a write that no receiver has given its word on.
+  const bool isOpen =
+    _serving.lastWrite && !_serving.lastWrite->isKept &&
+    (_serving.lastWrite->outcome == PCode::Outcome::Unreachable || _serving.lastWrite->outcome == PCode::Outcome::TimedOut ||
+     _serving.lastWrite->outcome == PCode::Outcome::Busy || _serving.lastWrite->outcome == PCode::Outcome::NotCommitted);
+  if (!isOpen)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NothingToRetry));
+    return;
+  }
+  if (_serving.stagedKept.size() >= KEPT_PER_ACTIVATION_MAX)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+    return;
+  }
+  LastWrite& write = *_serving.lastWrite;
+  const auto& remote = std::get<RemoteBinding>(_serving.handles[write.binding]);
+  KeptIntentRecord kept;
+  kept.object = _serving.object;
+  // The same request under the same ID, whenever it is sent (Design/ActiveObjects.md, "Calls").
+  kept.intent = Encoding::DeriveIntent(*_serving.intent, write.callNumber);
+  kept.attemptNanoseconds = std::max(U64At(request.values, 0), m_settings.attemptGapNanoseconds);
+  kept.token = U64At(request.values, 8);
+  kept.capability = remote.capability;
+  kept.interfaceHash = remote.interfaceHash;
+  kept.operation = write.operation;
+  kept.values = write.values;
+  kept.receiver = write.receiver;
+  kept.wasSent = write.receiver.has_value();
+  // Its end is set at the first attempt that is sent, and the activation's own attempt was one if it was sent.
+  kept.endsAtNanoseconds = kept.wasSent ? _serving.endsAtNanoseconds : 0;
+  _serving.stagedKept.push_back(std::move(kept));
+  write.isKept = true;
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+}
+
+void RuntimeCore::RemoteCall(Serving& _serving) noexcept
+{
+  CallOutState& callOut = *_serving.callOut;
+  const auto& remote = std::get<RemoteBinding>(_serving.handles[callOut.binding]);
+  const Encoding::CallOut& request = callOut.request;
+  if (request.operation >= remote.operations.size())
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (request.values.size() > Encoding::REMOTE_VALUES_BYTES_MAX)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+    return;
+  }
+  callOut.isWrite = remote.operations[request.operation] != PCode::OperationKind::Read;
+  const SentNote* note = nullptr;
+  if (callOut.isWrite)
+  {
+    if (!_serving.intent)
+    {
+      // A write belongs to an intent, and a call that is served as a read has none to derive one from.
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
+      return;
+    }
+    callOut.fingerprint = FingerprintOfCall(remote.capability.object, remote.interfaceHash, request.operation, request.values);
+    const auto found = std::ranges::find(_serving.record.sent, request.callNumber, &SentNote::callNumber);
+    note = found == _serving.record.sent.end() ? nullptr : &*found;
+    if (note != nullptr && note->fingerprint != callOut.fingerprint)
+    {
+      // Sent on, it would carry other contents under an ID already used (Design/ActiveObjects.md, "Calls"). The
+      // instance is stopped, and what an earlier run sent stands.
+      m_outputs.emplace_back(ConsoleText{"an activation asked for something else than when it was first served, and was stopped"});
+      Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking,
+                        .detail = DetailNumber(PCode::Detail::RetryDiffers),
+                        .isWorkOwed = false,
+                        .values = {}});
+      return;
+    }
+    if (note == nullptr && _serving.record.sent.size() >= SENT_NOTES_MAX)
+    {
+      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+      return;
+    }
+  }
+  if (_serving.intent && !_serving.hasRecord)
+  {
+    // Where the activation started is stored before its first call out.
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{
+             .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))}},
+             .forget = {}}),
+           What::RecordStart);
+    return;
+  }
+  if (note != nullptr && !_serving.unsentCalls.contains(request.callNumber))
+  {
+    // It was sent before, by this run or by an earlier one, and stays with its receiver.
+    callOut.candidates = {note->receiver};
+    callOut.isRetrySend = true;
+    SendRemote(_serving);
+    return;
+  }
+  ++_serving.waitingCount;
+  Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = remote.capability.object}),
+      callOut.deadlineNanoseconds, {.what = What::Hosts, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::SendRemote(Serving& _serving) noexcept
+{
+  CallOutState& callOut = *_serving.callOut;
+  const auto& remote = std::get<RemoteBinding>(_serving.handles[callOut.binding]);
+  const Crypto::Hash256 receiver = callOut.candidates[callOut.nextCandidate];
+  Encoding::SendCall send;
+  send.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
+  send.receiver = receiver;
+  send.capability = remote.capability;
+  send.interfaceHash = remote.interfaceHash;
+  send.operation = callOut.request.operation;
+  send.values = callOut.request.values;
+  if (callOut.isWrite)
+  {
+    const Crypto::Hash256 derived = Encoding::DeriveIntent(*_serving.intent, callOut.request.callNumber);
+    if (callOut.isRetrySend)
+    {
+      send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
+    }
+    else
+    {
+      // The note that it is sent, and to whom, becomes durable with the call's link and before anything leaves.
+      auto found = std::ranges::find(_serving.record.sent, callOut.request.callNumber, &SentNote::callNumber);
+      if (found == _serving.record.sent.end())
+      {
+        found = _serving.record.sent.insert(
+          std::ranges::upper_bound(_serving.record.sent, callOut.request.callNumber, {}, &SentNote::callNumber), SentNote{});
+      }
+      *found = {.callNumber = callOut.request.callNumber, .fingerprint = callOut.fingerprint, .receiver = receiver};
+      send.purpose = Encoding::FirstSend{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
+      send.kept.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
+    }
+  }
+  ++_serving.waitingCount;
+  Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(send), callOut.deadlineNanoseconds,
+      {.what = What::Send, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  CallOutState& callOut = *_serving.callOut;
+  const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+  // A call that was sent and got no answer may have arrived.
+  PCode::Outcome outcome = _end ? Ipc::OutcomeOf(*_end) : PCode::Outcome::TimedOut;
+  std::uint32_t detail = 0;
+  std::vector<std::uint8_t> values;
+  if (!_end && answer)
+  {
+    outcome = answer->outcome;
+    detail = DetailForApp(answer->detail);
+    if (const auto answered = ResultsOf<Encoding::CallAnswered>(answer))
+    {
+      values = answered->values;
+    }
+    else if (PCode::EffectOf(outcome) == PCode::Effect::Done)
+    {
+      outcome = PCode::Outcome::TimedOut; // an answer that says done and holds nothing says nothing
+    }
+  }
+  const bool isNotSent = IsNotSent(outcome, _end);
+  const std::uint64_t callNumber = callOut.request.callNumber;
+  if (isNotSent)
+  {
+    outcome = PCode::Outcome::Unreachable;
+    if (callOut.isWrite && !callOut.isRetrySend)
+    {
+      _serving.unsentCalls.insert(callNumber);
+    }
+    // Another host is tried only while nothing was sent (Design/Failure.md, "Intents and safe retries").
+    if (!callOut.isRetrySend && ++callOut.nextCandidate < callOut.candidates.size())
+    {
+      SendRemote(_serving);
+      return;
+    }
+  }
+  else if (callOut.isWrite)
+  {
+    _serving.unsentCalls.erase(callNumber);
+    // A write counts as sent whatever came back, except what promises that it was not (ADR-046).
+    _serving.hasSentWrite = _serving.hasSentWrite || outcome != PCode::Outcome::WaitingForApproval;
+  }
+  if (callOut.isWrite)
+  {
+    const auto note = std::ranges::find(_serving.record.sent, callNumber, &SentNote::callNumber);
+    const bool wasSent = note != _serving.record.sent.end() && !_serving.unsentCalls.contains(callNumber);
+    _serving.lastWrite = LastWrite{.callNumber = callNumber,
+                                   .outcome = outcome,
+                                   .binding = callOut.binding,
+                                   .operation = callOut.request.operation,
+                                   .values = callOut.request.values,
+                                   .receiver = wasSent ? std::optional(note->receiver) : std::nullopt,
+                                   .isKept = false};
+  }
+  AnswerCallOut(_serving, outcome, detail, std::move(values));
+}
+
+void RuntimeCore::ReadBase(Serving& _serving) noexcept
+{
+  _serving.reading = BaseReading{};
+  ContinueBase(_serving);
+}
+
+void RuntimeCore::ContinueBase(Serving& _serving) noexcept
+{
+  BaseReading& reading = *_serving.reading;
+  if (!reading.versions.empty())
+  {
+    Encoding::JudgeChanges judge;
+    for (const Encoding::StoredVersion& version : reading.versions)
+    {
+      judge.changes.push_back(version.change);
+    }
+    AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(judge), What::Judge);
+    return;
+  }
+  const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
+  // Where one device decides, the value is the last admitted version's, so only that one is read, at the end.
+  if (reading.nextChunk < reading.chunks.size() && (!isDecided || reading.isLast))
+  {
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(Encoding::ReadItem{
+             .kind = Encoding::StoredItemKind::Chunk, .name = reading.chunks[reading.nextChunk], .object = _serving.object}),
+           What::Chunk);
+    return;
+  }
+  if (!reading.isLast && reading.nextChange < _serving.record.startChangeCount)
+  {
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(Encoding::ReadChanges{.object = _serving.object, .start = reading.nextChange}), What::Changes);
+    return;
+  }
+  _serving.base = std::move(reading.base);
+  _serving.reading.reset();
+  ContinueCallOut(_serving);
+}
+
+// ── Kept intents ──
+
+void RuntimeCore::TakeKept(const KeptIntentRecord& _record) noexcept
+{
+  const Crypto::Hash256 name = KeptIntentName(_record.intent);
+  if (_record.state == KeptState::Delivered)
+  {
+    Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{.set = {}, .forget = {name}}), Ipc::NO_DEADLINE,
+        {.what = What::Ignored, .serving = 0, .kept = {}});
+    return;
+  }
+  Kept& kept = m_kept.insert_or_assign(name, Kept{.record = _record, .isBusy = false, .retryAtNanoseconds = 0, .candidates = {}, .nextCandidate = 0, .sending = {}}).first->second;
+  if (_record.state == KeptState::Resolved)
+  {
+    Deliver(kept);
+  }
+  else
+  {
+    Pump(kept);
+  }
+}
+
+void RuntimeCore::Later(Kept& _kept, std::uint64_t _afterNanoseconds) noexcept
+{
+  _kept.isBusy = false;
+  _kept.retryAtNanoseconds = After(m_now.monotonicNanoseconds, std::max(_afterNanoseconds, m_settings.attemptGapNanoseconds));
+}
+
+void RuntimeCore::Pump(Kept& _kept) noexcept
+{
+  if (_kept.record.state != KeptState::Pending || _kept.isBusy || _kept.retryAtNanoseconds > m_now.monotonicNanoseconds)
+  {
+    return;
+  }
+  const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
+  if (_kept.record.wasSent)
+  {
+    // It was sent, or a run that ended can't be sure: it stays with its receiver, and is marked (Rules/Intent.h).
+    const Rules::CallerStep step = Rules::NextStep({.wasSent = true}, WallNanoseconds() / NANOSECONDS_PER_SECOND,
+                                                   _kept.record.endsAtNanoseconds / NANOSECONDS_PER_SECOND);
+    if (step == Rules::CallerStep::NeedsChecking)
+    {
+      ResolveKept(_kept, PCode::Outcome::NeedsChecking, 0);
+      return;
+    }
+    _kept.candidates = {*_kept.record.receiver};
+    _kept.nextCandidate = 0;
+    SendKept(_kept);
+    return;
+  }
+  _kept.isBusy = true;
+  Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = _kept.record.capability.object}),
+      After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptHosts, .serving = 0, .kept = name});
+}
+
+void RuntimeCore::SendKept(Kept& _kept) noexcept
+{
+  _kept.isBusy = true;
+  _kept.sending = _kept.record;
+  Encoding::SendCall send;
+  send.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _kept.record.object};
+  send.receiver = _kept.candidates[_kept.nextCandidate];
+  send.capability = _kept.record.capability;
+  send.interfaceHash = _kept.record.interfaceHash;
+  send.operation = _kept.record.operation;
+  send.values = _kept.record.values;
+  const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
+  if (_kept.record.wasSent)
+  {
+    send.purpose = Encoding::Retry{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.record.endsAtNanoseconds};
+  }
+  else
+  {
+    _kept.sending.receiver = send.receiver;
+    _kept.sending.wasSent = true;
+    _kept.sending.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+    send.purpose = Encoding::FirstSend{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.sending.endsAtNanoseconds};
+    send.kept.push_back({.name = name, .bytes = OrEmpty(WriteRuntimeRecord(_kept.sending))});
+  }
+  // Nobody waits for a kept intent, so each attempt takes the deadline the object stated (AGENTS.md R22).
+  Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(send), After(m_now.monotonicNanoseconds, _kept.record.attemptNanoseconds),
+      {.what = What::KeptSend, .serving = 0, .kept = name});
+}
+
+void RuntimeCore::ResolveKept(Kept& _kept, PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  _kept.isBusy = true;
+  _kept.sending = _kept.record;
+  _kept.sending.state = KeptState::Resolved;
+  _kept.sending.outcome = _outcome;
+  _kept.sending.detail = _detail;
+  const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
+  Ask(Neighbor::Store, 0,
+      Encoding::WriteRuntimeToStore(
+        Encoding::CommitKeptValues{.set = {{.name = name, .bytes = OrEmpty(WriteRuntimeRecord(_kept.sending))}}, .forget = {}}),
+      After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptResolve, .serving = 0, .kept = name});
+}
+
+void RuntimeCore::Deliver(Kept& _kept) noexcept
+{
+  _kept.isBusy = true;
+  Serving serving;
+  serving.delivered = KeptIntentName(_kept.record.intent);
+  serving.deadlineNanoseconds = After(m_now.monotonicNanoseconds, m_settings.deliveryNanoseconds);
+  serving.object = _kept.record.object;
+  serving.intent = DeliveryIntent(_kept.record.intent);
+  serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+  serving.call.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _kept.record.object};
+  serving.call.capability.capability.object = _kept.record.object;
+  serving.call.operation = KEPT_RESOLVED;
+  AppendU64(serving.call.values, _kept.record.token);
+  AppendU32(serving.call.values, static_cast<std::uint32_t>(_kept.record.outcome));
+  AppendU32(serving.call.values, _kept.record.detail);
+  serving.call.purpose = Encoding::FirstSend{.intent = *serving.intent, .endsAtNanoseconds = serving.endsAtNanoseconds};
+  serving.call.fingerprint = Crypto::HashOf(Crypto::HashKind::Request, serving.call.values);
+  Enqueue(std::move(serving));
+}
+
+void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
+  switch (_what)
+  {
+  case What::KeptHosts:
+  {
+    const auto found = DoneResultsOf<Encoding::HostsFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+    if (found == std::nullopt || found->hosts.empty())
+    {
+      Later(_kept, m_settings.awaitNanoseconds);
+      return;
+    }
+    _kept.candidates.clear();
+    for (const Encoding::HostCandidate& host : found->hosts)
+    {
+      _kept.candidates.push_back(host.device);
+    }
+    _kept.nextCandidate = 0;
+    Ask(Neighbor::Placement, 0,
+        Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = _kept.record.capability.object, .hosts = found->hosts}),
+        After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
+    return;
+  }
+  case What::KeptRank:
+    if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(Encoding::ReadRuntimeToPlacementAnswer(_record));
+        ranked != std::nullopt && !ranked->hosts.empty())
+    {
+      _kept.candidates.clear();
+      for (const Encoding::RankedHost& host : ranked->hosts)
+      {
+        _kept.candidates.push_back(host.device);
+      }
+    }
+    SendKept(_kept);
+    return;
+  case What::KeptSend:
+  {
+    const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+    const PCode::Outcome outcome = _end ? Ipc::OutcomeOf(*_end) : (answer ? answer->outcome : PCode::Outcome::TimedOut);
+    const bool wasFirst = !_kept.record.wasSent;
+    if (IsNotSent(outcome, _end))
+    {
+      // Nothing was sent, so the intent waits for as long as the object is hosted, and is told when the way is open.
+      if (wasFirst && ++_kept.nextCandidate < _kept.candidates.size())
+      {
+        SendKept(_kept);
+        return;
+      }
+      Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::AwaitDevice{.device = _kept.candidates.front()}),
+          After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptAwait, .serving = 0, .kept = name});
+      return;
+    }
+    if (wasFirst)
+    {
+      _kept.record = _kept.sending;
+    }
+    if (_end || !answer || outcome == PCode::Outcome::TimedOut || outcome == PCode::Outcome::Busy)
+    {
+      Later(_kept, _kept.record.attemptNanoseconds);
+      return;
+    }
+    // Anything else is the receiver's word on the intent.
+    ResolveKept(_kept, outcome, DetailForApp(answer->detail));
+    return;
+  }
+  case What::KeptAwait:
+    Later(_kept, 0);
+    return;
+  case What::KeptResolve:
+    if (!DoneResultsOf<Encoding::KeptValuesCommitted>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+    {
+      Later(_kept, m_settings.awaitNanoseconds);
+      return;
+    }
+    _kept.record = _kept.sending;
+    Deliver(_kept);
+    return;
+  default:
+    return;
+  }
+}
+
+} // namespace Neuron::RuntimeServiceCore
