@@ -265,6 +265,69 @@ public:
     Assert::IsTrue(bench.index.KeyEvents().back().subject == link);
   }
 
+  TEST_METHOD(ADroppedKeyEventIsGoneAndMayComeAgain)
+  {
+    Bench bench;
+    const Bytes inception = Inception();
+    const Hash256 root = KeyEventName(inception);
+    const Bytes parent = KeyEventAfter({root}, 1'000);
+    const Bytes child = KeyEventAfter({KeyEventName(parent)}, 2'000);
+    const Bytes other = KeyEventAfter({root}, 3'000);
+    for (const Bytes& event : {inception, parent, child, other})
+    {
+      RequireTaken(bench.Put(KeyEventAlone(event)));
+    }
+    RequireRefused(StoreFault::RestedOn, bench.Put(DropOf({KeyEventName(parent)})));
+    Assert::AreEqual(std::uint64_t{0}, bench.index.KeyEventDropCount());
+
+    // Together they may go, and a name that is not here is passed over.
+    RequireTaken(bench.Put(DropOf({KeyEventName(parent), KeyEventName(child), Name(0x01)})));
+    Assert::AreEqual(std::uint64_t{1}, bench.index.KeyEventDropCount());
+    Assert::AreEqual(std::size_t{2}, bench.index.KeyEvents().size());
+    Assert::IsFalse(bench.index.HoldsRecord(KeyEventName(parent)));
+    Assert::IsNull(bench.index.FindSignatures(KeyEventName(parent)));
+    RequireRefused(StoreFault::KeyEventMissing, bench.Put(KeyEventAlone(child)));
+    RequireTaken(bench.Put(DropOf({KeyEventName(parent)})));
+    Assert::AreEqual(std::uint64_t{1}, bench.index.KeyEventDropCount(), L"nothing was left to drop");
+
+    RequireTaken(bench.Put(KeyEventAlone(parent)));
+    RequireTaken(bench.Put(KeyEventAlone(child)));
+    Assert::AreEqual(std::size_t{4}, bench.index.KeyEvents().size());
+    Assert::IsTrue(bench.index.KeyEvents().back().name == KeyEventName(child));
+    Assert::IsNotNull(bench.index.FindSignatures(KeyEventName(parent)));
+  }
+
+  TEST_METHOD(ADroppedSuspensionLeavesItsLink)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    RequireTaken(bench.Put({creation}));
+    const Bytes root = Inception();
+    RequireTaken(bench.Put(KeyEventAlone(root)));
+    const Bytes event =
+      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+                                       .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                                                                       .place = {.number = 2, .previous = device.Last().hash},
+                                                                       .device = Name(0x22),
+                                                                       .cut = {}}}));
+    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, KeyEventName(event));
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}));
+    RequireTaken(bench.Put(DropOf({KeyEventName(event)})));
+
+    // The chain goes on over it, and its signature is all there is for the links up to it.
+    Assert::AreEqual(std::size_t{2}, bench.index.FindChain(device.Device())->line.size());
+    Assert::IsTrue(bench.index.HoldsLink(link));
+    Assert::IsNotNull(bench.index.FindSignatures(link));
+
+    // Until a later one is signed.
+    const Encoding::ChainEntry next{.number = 3, .item = Name(0x42), .previous = link};
+    RequireTaken(bench.Put({.entries = {Encoding::ChainLinkEntry{.device = device.Device(), .link = next},
+                                        Encoding::SignatureEntry{SignaturesOver(ObjectStoreCore::LinkOf(device.Device(), next))}}}));
+    Assert::IsNull(bench.index.FindSignatures(link));
+    Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
+  }
+
   TEST_METHOD(SignaturesAreOverWhatIsHere)
   {
     Bench bench;

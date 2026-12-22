@@ -331,6 +331,13 @@ private:
 
 void RecordPlaces::CatchUp(const StoreIndex& _index) noexcept
 {
+  if (m_keyEventDropCount != _index.KeyEventDropCount())
+  {
+    m_keyEventDropCount = _index.KeyEventDropCount();
+    m_keyEvents.clear();
+    m_keyEventCount = 0;
+    m_keyEventDigest = {};
+  }
   for (const std::vector<HeldKeyEvent>& events = _index.KeyEvents(); m_keyEventCount != events.size(); ++m_keyEventCount)
   {
     m_keyEvents.try_emplace(events[m_keyEventCount].name, m_keyEventCount);

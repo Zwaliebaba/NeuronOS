@@ -20,8 +20,8 @@ records of at most 4 MiB, and hands them back only when the store is opened
   component, named by its hash. One larger than a record is several pieces with nothing in between. An item whose last
   piece is missing is not there.
 - **A commit is one record, so it is there whole or not at all.** It is a list of entries, each after those it rests on:
-  a change, a key event, a credential, signatures, a link of a chain, a served intent, or a kept value of the broker's or
-  the runtime's. A commit that does not fit in a record is refused, and never cut in two.
+  a change, a key event, a credential, signatures, a link of a chain, a served intent, a kept value of the broker's or
+  the runtime's, or a drop of key events, which goes alone. A commit that does not fit in a record is refused, and never cut in two.
 - **The head is not stored.** The heads of an object are the changes that nothing here follows, so the changes give
   them. A head in the record would say the same a second time, and could say something else.
 - **A manifest is an item, written before the commit.** A crash in between leaves a manifest that nothing names, as it
@@ -65,7 +65,26 @@ holds places and not bytes.
 
 A store that is full refuses with *not committed* and the detail *no room*, and goes on answering reads.
 
-### Nothing is thrown away
+### Key events are dropped when the rules leave them out
+
+The rules leave out events that are void or say no more than another
+([ADR-033](ADR-033-frontiers-in-layers.md)), so that a flood of them can't fill the log. The broker judges that, and
+names them to the store.
+
+- **A drop is a commit of its own.** What is dropped together may rest on each other. If an event that stays rests on one
+  that would go, all of it is refused. A name that isn't here is passed over.
+- **A drop names what it was judged by**, and is refused while that is not here. Otherwise a crash could keep the drop and
+  lose the event that caused it.
+- **The event and its signatures leave the store, and the list of key events with them.** One that counts again later is
+  taken again, at the end of the list, and so after what it rests on.
+- **A suspension's link stays on its signer's chain**, because what follows it can't be checked without it. So does its
+  signature, while it is the last one on that chain.
+- **A store that is full takes a drop too.**
+
+**This bounds the log and not the file.** The bytes that were written stay on disk until stores are compacted. A stolen
+device that signs one suspension after another leaves a link in memory for each, counted at 512 bytes, until it is removed.
+
+### Nothing else is thrown away
 
 - **The store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay.
   Leaving them out means copying to a new store, and the port can't remove an old one.

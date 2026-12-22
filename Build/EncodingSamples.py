@@ -194,7 +194,8 @@ def signature_record(subject):
 
 
 def store_records():
-  """What the object store appends (ADR-054): a piece of an item, and a commit with each kind of entry."""
+  """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
+  goes with others, and a drop, which goes alone."""
   write = changes()["Write"]
   signatures = signature_record(hash_of(KIND_CHANGE, write))
   caller = u8(3) + name(0x92)
@@ -211,6 +212,7 @@ def store_records():
   return {
     "ItemPiece": VERSION + u8(1) + u8(1) + u32(5) + u32(0) + sized(b"chunk"),
     "CommitOfEachKind": VERSION + u8(2) + listed(entries),
+    "CommitOfADrop": VERSION + u8(2) + listed([u8(8) + listed([name(0x42), name(0x43)])]),
   }
 
 

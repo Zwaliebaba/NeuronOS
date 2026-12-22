@@ -37,6 +37,9 @@ struct Refusal
 /// Manifests by their names.
 using ManifestsByName = std::map<Crypto::Hash256, std::vector<std::uint8_t>>;
 
+/// Whether a commit only takes away, so that a store that is full takes it too.
+[[nodiscard]] bool IsDrop(const Encoding::StoreCommit& _commit) noexcept;
+
 /// Judges a commit against what the index holds, and against `_manifests`, which are to be taken before it.
 [[nodiscard]] std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit,
                                                                CommitOrigin _origin, const ManifestsByName& _manifests) noexcept;

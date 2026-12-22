@@ -158,6 +158,7 @@ private:
   ObjectStorage& m_storage;
   RecordPlaces m_places;
   std::map<Crypto::Hash256, Peer> m_peers;
+  std::uint64_t m_keyEventDropCount = 0;
   std::size_t m_keyEventsSeen = 0;
   bool m_isBrokerGone = false;
 

@@ -82,7 +82,7 @@ private:
   using Records = std::vector<std::vector<std::uint8_t>>;
 
   void Fail(const StorageFailure& _failure) noexcept;
-  [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records) const noexcept;
+  [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records, bool _isDrop) const noexcept;
   void Queue(Records _records) noexcept;
 
   Platform::Port& m_port;

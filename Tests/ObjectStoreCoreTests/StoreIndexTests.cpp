@@ -110,6 +110,34 @@ public:
     Assert::IsNull(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x01)));
   }
 
+  TEST_METHOD(ADropIsReadAgain)
+  {
+    const auto record = [](const Encoding::StoreCommit& _commit) { return Written(Encoding::WriteStoreRecord(_commit)); };
+    const Bytes inception = Inception();
+    const Bytes event = KeyEventAfter({KeyEventName(inception)}, 1'000);
+    StoreIndex index;
+    // Dropped, taken again and dropped again, as a run may leave them.
+    RequireTaken(index, record(KeyEventAlone(inception)));
+    for (int round = 0; round < 2; ++round)
+    {
+      RequireTaken(index, record(KeyEventAlone(event)));
+      Assert::IsTrue(index.HoldsRecord(KeyEventName(event)));
+      RequireTaken(index, record(DropOf({KeyEventName(event)})));
+      Assert::IsFalse(index.HoldsRecord(KeyEventName(event)));
+    }
+    Assert::AreEqual(std::size_t{1}, index.KeyEvents().size());
+  }
+
+  TEST_METHOD(WhatIsDroppedMakesRoom)
+  {
+    const Bytes inception = Inception();
+    StoreIndex index;
+    RequireTaken(index, Written(Encoding::WriteStoreRecord(KeyEventAlone(inception))));
+    Assert::IsFalse(index.HasRoomFor(ObjectStoreCore::HELD_BYTES_MAX));
+    RequireTaken(index, Written(Encoding::WriteStoreRecord(DropOf({KeyEventName(inception)}))));
+    Assert::IsTrue(index.HasRoomFor(ObjectStoreCore::HELD_BYTES_MAX));
+  }
+
   TEST_METHOD(ItHoldsNoMoreThanItMay)
   {
     StoreIndex index;

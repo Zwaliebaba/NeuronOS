@@ -118,7 +118,7 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
   {
     return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
   }
-  if (const auto room = CheckRoom(*records); !room)
+  if (const auto room = CheckRoom(*records, false); !room)
   {
     return std::unexpected(Refusal{.fault = room.error(), .present = {}});
   }
@@ -166,7 +166,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
     return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
   }
   records.push_back(std::move(*record));
-  if (const auto room = CheckRoom(records); !room)
+  if (const auto room = CheckRoom(records, IsDrop(_commit)); !room)
   {
     return std::unexpected(Refusal{.fault = room.error(), .present = {}});
   }
@@ -200,7 +200,7 @@ void ObjectStorage::Fail(const StorageFailure& _failure) noexcept
   m_failure = _failure;
 }
 
-std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records) const noexcept
+std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records, bool _isDrop) const noexcept
 {
   std::uint64_t bytes = 0;
   for (const std::vector<std::uint8_t>& record : _records)
@@ -208,7 +208,7 @@ std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records
     bytes += record.size();
   }
   // The records are larger than what they bring, so whatever is let in here is let in again when it is read.
-  if (!m_index.HasRoomFor(bytes))
+  if (!_isDrop && !m_index.HasRoomFor(bytes))
   {
     return std::unexpected(StoreFault::NoRoom);
   }

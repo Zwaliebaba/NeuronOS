@@ -69,6 +69,7 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
   case StoreFault::PieceOutOfPlace:
   case StoreFault::ManifestDiffers:
   case StoreFault::Unsigned:
+  case StoreFault::RestedOn:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);
@@ -193,9 +194,18 @@ public:
   {
     Add(Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = _entry.name, .value = std::nullopt});
   }
+  void Take(Encoding::DropKeyEvents& _entry) noexcept
+  {
+    after = std::move(_entry.after);
+    if (!_entry.names.empty())
+    {
+      Add(Encoding::DropKeyEventsEntry{std::move(_entry.names)});
+    }
+  }
 
   Encoding::StoreCommit commit;
   std::vector<std::vector<std::uint8_t>> manifests;
+  std::vector<Crypto::Hash256> after; // what has to be here first
   bool isReadable = true;
 
 private:
@@ -215,6 +225,10 @@ private:
   if (!translation.isReadable)
   {
     return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::Unreadable));
+  }
+  if (!std::ranges::all_of(translation.after, [&_storage](const Crypto::Hash256& _name) { return _storage.Index().HoldsRecord(_name); }))
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
   }
   auto committed = _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own);
   if (!committed)

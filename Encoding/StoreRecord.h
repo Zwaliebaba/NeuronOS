@@ -143,9 +143,18 @@ struct KeptValueEntry
   bool operator==(const KeptValueEntry&) const = default;
 };
 
+/// Key events that are no longer here, with their signatures: the rules leave them out (ADR-033). A link that one had on a
+/// chain stays. It is the only entry of its commit, and one of the same name may come again later.
+struct DropKeyEventsEntry
+{
+  std::vector<Crypto::Hash256> names; // in ascending order, at least one
+
+  bool operator==(const DropKeyEventsEntry&) const = default;
+};
+
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
-using StoreEntry =
-  std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry, KeptValueEntry>;
+using StoreEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry,
+                                KeptValueEntry, DropKeyEventsEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit

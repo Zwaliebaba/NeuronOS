@@ -74,6 +74,8 @@ public:
                   Encoding::ForgetKeptValue{.name = Name(0x05)}}};
     RequireRequest(SAMPLE_COMMIT_ENTRIES, everyKind);
     RequireRequest(SAMPLE_COMMIT_CREATION, Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {}}}});
+    RequireRequest(SAMPLE_COMMIT_DROP,
+                   Encoding::CommitEntries{.entries = {Encoding::DropKeyEvents{.after = {Name(0x41)}, .names = {Name(0x42), Name(0x43)}}}});
     RequireRequest(SAMPLE_READ_KEY_EVENTS, Encoding::ReadKeyEvents{.start = 2});
     RequireRequest(SAMPLE_READ_STORED_CREDENTIALS, Encoding::ReadStoredCredentials{.start = 2});
     RequireRequest(SAMPLE_READ_CHAIN, Encoding::ReadChain{.device = Name(0x14), .after = 7});
@@ -167,6 +169,17 @@ public:
     Assert::IsTrue(Encoding::WriteBrokerToStore(commit).has_value());
     commit.entries.push_back(commit.entries[0]);
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteBrokerToStore(commit));
+  }
+
+  TEST_METHOD(ADropHasACommitToItself)
+  {
+    const Encoding::DropKeyEvents drop{.after = {}, .names = {Name(0x42)}};
+    Assert::IsTrue(Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop}}).has_value());
+    RequireFault(EncodingFault::Contradiction,
+                 Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop, Encoding::ForgetKeptValue{.name = Name(0x05)}}}));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop, drop}}));
+    const Encoding::DropKeyEvents turned{.after = {}, .names = {Name(0x43), Name(0x42)}};
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {turned}}));
   }
 
   TEST_METHOD(ALinkSaysWhoseChainItIsOn)

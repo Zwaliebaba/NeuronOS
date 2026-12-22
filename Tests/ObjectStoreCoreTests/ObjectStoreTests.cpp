@@ -121,6 +121,26 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::ChainRead>(1) == Encoding::ChainRead{.stretch = {}, .signatures = {}, .isLast = true});
   }
 
+  TEST_METHOD(KeyEventsAreDroppedOnceTheirCauseIsHere)
+  {
+    const Bytes inception = Inception();
+    const Bytes spent = KeyEventAfter({KeyEventName(inception)}, 1'000);
+    const Bytes cause = KeyEventAfter({KeyEventName(inception)}, 2'000);
+    const auto commitEvent = [](const Bytes& _event)
+    { return Commit({Encoding::CommitKeyEvent{_event}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(_event))}}); };
+    const auto drop = Commit({Encoding::DropKeyEvents{.after = {KeyEventName(cause)}, .names = {KeyEventName(spent)}}});
+    const Conversation talk({commitEvent(inception), commitEvent(spent), drop, commitEvent(cause), drop, drop,
+                             Commit({Encoding::DropKeyEvents{.after = {}, .names = {KeyEventName(inception)}}}),
+                             BrokerToStore{Encoding::ReadKeyEvents{.start = 0}}});
+    const auto& answers = talk.machine.Told().brokerAnswers;
+    RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, answers.at(2));
+    Assert::IsTrue(answers.at(4).outcome == Outcome::Done && answers.at(5).outcome == Outcome::Done);
+    RequireAnswered(Outcome::Rejected, PCode::Detail::BadValue, answers.at(6));
+    const auto& read = talk.Broker<Encoding::KeyEventsRead>(7);
+    Assert::AreEqual(std::size_t{2}, read.events.size());
+    Assert::IsTrue(read.events[0].record == inception && read.events[1].record == cause);
+  }
+
   TEST_METHOD(ADeviceThatSaidNothingLacksEverything)
   {
     DeviceChain device(0x11);

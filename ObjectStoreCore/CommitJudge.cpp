@@ -121,7 +121,7 @@ public:
     {
       return Refuse(StoreFault::KeyEventMissing);
     }
-    NewKeyEvent part{.event = {.name = name, .subject = name, .bytes = _entry.event}, .link = {}};
+    NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = event->seen, .bytes = _entry.event}, .link = {}};
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
       const Verdict place = JudgePlace(suspension->signer.device, suspension->place);
@@ -214,6 +214,32 @@ public:
   [[nodiscard]] Verdict Judge(const Encoding::KeptValueEntry& _entry) noexcept
   {
     m_judged.parts.emplace_back(_entry);
+    return {};
+  }
+
+  /// Judged as if all of them were gone, since what is dropped together may rest on each other.
+  [[nodiscard]] Verdict Judge(const Encoding::DropKeyEventsEntry& _entry) noexcept
+  {
+    DroppedKeyEvents dropped;
+    for (const HeldKeyEvent& event : m_index.KeyEvents())
+    {
+      if (std::ranges::binary_search(_entry.names, event.name))
+      {
+        dropped.names.insert(event.name);
+      }
+    }
+    for (const HeldKeyEvent& event : m_index.KeyEvents())
+    {
+      if (!dropped.names.contains(event.name) &&
+          std::ranges::any_of(event.restsOn, [&dropped](const Crypto::Hash256& _name) { return dropped.names.contains(_name); }))
+      {
+        return Refuse(StoreFault::RestedOn);
+      }
+    }
+    if (!dropped.names.empty())
+    {
+      m_judged.parts.emplace_back(std::move(dropped));
+    }
     return {};
   }
 
@@ -441,6 +467,11 @@ private:
 };
 
 } // namespace
+
+bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
+{
+  return _commit.entries.size() == 1 && std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front());
+}
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,
                                                  const ManifestsByName& _manifests) noexcept

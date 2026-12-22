@@ -85,6 +85,10 @@ struct EntryFinder
   {
     Assert::Fail(L"the script forgets nothing");
   }
+  void operator()(const Encoding::DropKeyEvents&) const
+  {
+    Assert::Fail(L"the script drops nothing");
+  }
 };
 
 [[nodiscard]] Found Find(const StoreIndex& _index, const Step& _step)
@@ -300,6 +304,40 @@ public:
   TEST_METHOD(SwitchedOffAfterEveryStepInAThirdOrder)
   {
     CrashAfterEveryStep(3);
+  }
+
+  TEST_METHOD(ADropIsNeverKeptWithoutItsCause)
+  {
+    const Bytes inception = Inception();
+    const Bytes spent = KeyEventAfter({KeyEventName(inception)}, 1'000);
+    const Bytes cause = KeyEventAfter({KeyEventName(inception)}, 2'000);
+    const auto commit = [](std::vector<Encoding::CommitEntry> _entries)
+    { return Encoding::BrokerToStore{Encoding::CommitEntries{std::move(_entries)}}; };
+    const auto commitEvent = [&commit](const Bytes& _event)
+    { return commit({Encoding::CommitKeyEvent{_event}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(_event))}}); };
+    const Script script{commitEvent(inception), commitEvent(spent), commitEvent(cause),
+                        commit({Encoding::DropKeyEvents{.after = {KeyEventName(cause)}, .names = {KeyEventName(spent)}}})};
+    std::size_t droppedCount = 0;
+    bool isOver = false;
+    for (std::size_t stepCount = 0; !isOver; ++stepCount)
+    {
+      Machine machine(0x5EED);
+      machine.Start(script);
+      for (std::size_t step = 0; step < stepCount; ++step)
+      {
+        machine.Simulation().Step();
+      }
+      const std::size_t answeredCount = machine.Told().AnsweredCount();
+      isOver = answeredCount == script.size();
+      machine.SwitchOff();
+      const StoreIndex index = IndexOf(machine.Stored());
+      const bool isSpentHere = index.HoldsRecord(KeyEventName(spent));
+      const bool isCauseHere = index.HoldsRecord(KeyEventName(cause));
+      Assert::IsTrue(isSpentHere || isCauseHere || answeredCount < 2, L"an event is gone and what it was dropped for too");
+      Assert::IsTrue(!isOver || !isSpentHere, L"a drop that was answered is undone");
+      droppedCount += isCauseHere && !isSpentHere ? 1u : 0u;
+    }
+    Assert::IsTrue(droppedCount != 0);
   }
 
   TEST_METHOD(AByteStoreThatFailsNowAndThen)

@@ -17,8 +17,8 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// Where each key event and each credential stands in its list, and the two digests, kept up as the lists grow. The
-/// lists only grow, and never change at a place they have.
+/// Where each key event and each credential stands in its list, and the two digests, kept up as the lists grow. A list
+/// only grows, until key events are dropped: then theirs is gone through again.
 class RecordPlaces
 {
 public:
@@ -33,6 +33,7 @@ public:
 private:
   std::map<Crypto::Hash256, std::size_t> m_keyEvents;
   std::map<Crypto::Hash256, std::size_t> m_credentials;
+  std::uint64_t m_keyEventDropCount = 0;
   std::size_t m_keyEventCount = 0;
   std::size_t m_credentialCount = 0;
   Sync::RecordDigest m_keyEventDigest;

@@ -188,7 +188,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget | refusal |
+| 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
 | 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
 | 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
@@ -247,7 +247,7 @@ object: capability, and interface, name; or 3 a watched object, name.
 
 ## How it was tested
 
-- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 96 samples, at least
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 97 samples, at least
   one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
 - **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
   changes of every byte. The rules a call has beyond that are broken one at a time.

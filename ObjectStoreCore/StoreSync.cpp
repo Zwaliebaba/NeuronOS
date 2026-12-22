@@ -165,6 +165,11 @@ void StoreSync::FindPeers() noexcept
   const StoreIndex& index = m_storage.Index();
   m_places.CatchUp(index);
   const std::vector<HeldKeyEvent>& events = index.KeyEvents();
+  if (m_keyEventDropCount != index.KeyEventDropCount())
+  {
+    m_keyEventDropCount = index.KeyEventDropCount();
+    m_keyEventsSeen = 0;
+  }
   for (; m_keyEventsSeen != events.size(); ++m_keyEventsSeen)
   {
     const HeldKeyEvent& held = events[m_keyEventsSeen];

@@ -65,9 +65,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _entry.name);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DropKeyEvents>& _entry) noexcept
+{
+  DescribeNames(_archive, _entry.after, 0, DROPPED_KEY_EVENTS_MAX);
+  DescribeNames(_archive, _entry.names, 0, DROPPED_KEY_EVENTS_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitEntries>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, COMMIT_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
+  RequireAlone<DropKeyEvents>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadKeyEvents>& _read) noexcept
