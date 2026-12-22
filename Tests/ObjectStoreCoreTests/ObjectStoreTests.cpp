@@ -121,6 +121,20 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::ChainRead>(1) == Encoding::ChainRead{.stretch = {}, .signatures = {}, .isLast = true});
   }
 
+  TEST_METHOD(ADeviceThatSaidNothingLacksEverything)
+  {
+    DeviceChain device(0x11);
+    const Bytes chunk = TextBytes("one");
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const MadeChange first = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const MadeChange second = device.Write(creation.name, {first.name}, {ChunkName(chunk)});
+    const Conversation talk({Keep(chunk), Commit({creation.entry, first.entry, second.entry}),
+                             RuntimeToStore{Encoding::ReadSyncState{.object = creation.name, .devices = {Name(0x21), Name(0x22)}}},
+                             RuntimeToStore{Encoding::ReadSyncState{.object = Name(0x77), .devices = {Name(0x21)}}}});
+    Assert::IsTrue(talk.Runtime<Encoding::SyncStateRead>(1) == Encoding::SyncStateRead{.changeCount = 2, .missingCounts = {2, 2}});
+    RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, talk.machine.Told().runtimeAnswers.at(2));
+  }
+
   TEST_METHOD(ARefusalSaysWhatThePresentStateIs)
   {
     DeviceChain device(0x11);

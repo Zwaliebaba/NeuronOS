@@ -344,6 +344,20 @@ private:
     .creation = creation->bytes, .heads = {object->heads.begin(), object->heads.end()}, .changeCount = object->writes.size()});
 }
 
+/// What a device holds is known only from its own store, and until stores sync none has said anything. So each lacks all
+/// of it, which is the side a count may err on (ADR-111).
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadSyncState& _request) noexcept
+{
+  const HeldObject* object = _storage.Index().FindObject(_request.object);
+  if (object == nullptr)
+  {
+    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
+  }
+  const std::uint64_t changeCount = object->writes.size();
+  return Done<RuntimeToStoreAnswer>(
+    Encoding::SyncStateRead{.changeCount = changeCount, .missingCounts = std::vector<std::uint64_t>(_request.devices.size(), changeCount)});
+}
+
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadChanges& _request) noexcept
 {
   const StoreIndex& index = _storage.Index();

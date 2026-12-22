@@ -88,4 +88,5 @@ A store that is full refuses with *not committed* and the detail *no room*, and 
 ## What is left open
 
 - Records of a key epoch and wraps handed out later: P20, as new kinds of entry.
-- Sync: P15. Until then *serve sync* is answered *unsupported version*.
+- Sync: P15. Until then *serve sync* is answered *unsupported version*, and
+  *read the sync state* says that every other device lacks every change.
