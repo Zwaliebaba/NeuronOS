@@ -331,11 +331,11 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
     Report(_port, report, "socket " + Outcome(sent, socketError));
   }
 
-  const auto opened = _port.OpenUdp(Neuron::Platform::UdpAddress{});
+  const auto udp = _port.OpenUdp(Neuron::Platform::UdpAddress{});
   Report(_port, report,
-         !opened && opened.error() == Neuron::Platform::PortFault::Denied
+         !udp && udp.error() == Neuron::Platform::PortFault::Denied
            ? std::string("port denied")
-           : "port " + std::to_string(opened ? 0u : static_cast<std::uint32_t>(opened.error())));
+           : "port " + std::to_string(udp ? 0u : static_cast<std::uint32_t>(udp.error())));
 
   const auto line = _port.WriteLine("PortProbe: a line from a confined process");
   Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));
