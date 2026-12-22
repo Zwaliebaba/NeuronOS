@@ -11,23 +11,6 @@
 namespace Neuron::Encoding
 {
 
-template <> struct LastNumber<EvidencePolicy>
-{
-  static constexpr EvidencePolicy VALUE = EvidencePolicy::Signed;
-};
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FirstSend>& _purpose) noexcept
-{
-  DescribeName(_archive, _purpose.intent);
-  DescribeTime(_archive, _purpose.endsAtNanoseconds);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Retry>& _purpose) noexcept
-{
-  DescribeName(_archive, _purpose.intent);
-  DescribeTime(_archive, _purpose.endsAtNanoseconds);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChannelRoute>& _route) noexcept
 {
   DescribeHandle(_archive, _route.handle);
