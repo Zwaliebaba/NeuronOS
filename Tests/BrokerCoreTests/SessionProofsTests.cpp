@@ -190,10 +190,13 @@ public:
     const Encoding::SessionProof old = scene.Proof(LAPTOP);
     scene.books.TakeEvent(suspension);
     Assert::IsFalse(scene.OwnerIn(old).has_value());
-    scene.house.position = {Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record)};
-    scene.house.AddRootEvent(Encoding::LiftSuspension{.device = scene.house.devices[LAPTOP].name, .accepted = Encoding::AcceptNothing{}});
+    scene.house.Show(suspension);
+    const Hash256 lift = scene.house.AddRootEvent(
+      Encoding::LiftSuspension{.device = scene.house.devices[LAPTOP].name, .accepted = Encoding::AcceptNothing{}, .reaches = {}});
     scene.books.TakeEvent(scene.house.events.back());
     Assert::IsFalse(scene.OwnerIn(old).has_value(), L"whoever copied the old key got a session back with the lift");
+    // The new certificate names the lift it was made after.
+    scene.house.position = {lift};
     scene.house.Certify(scene.house.devices[LAPTOP], WALL_START - HOUR, WALL_START + DAY);
     Assert::IsTrue(scene.OwnerOf(LAPTOP).has_value());
   }
@@ -222,8 +225,8 @@ public:
     Assert::IsFalse(scene.proofs.StillStands(laptop, {}));
 
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, LAPTOP, {});
-    scene.house.position = {Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record)};
-    scene.house.AddRootEvent(Encoding::LiftSuspension{.device = laptop, .accepted = Encoding::AcceptNothing{}});
+    scene.house.Show(suspension);
+    scene.house.AddRootEvent(Encoding::LiftSuspension{.device = laptop, .accepted = Encoding::AcceptNothing{}, .reaches = {}});
     const std::vector<Encoding::SignedRecord> both{suspension, scene.house.events.back()};
     for (const Encoding::RecordVerdict verdict : scene.books.identity->log.TakeEvents(both))
     {
@@ -237,7 +240,8 @@ public:
   TEST_METHOD(ARemovedDeviceIsNotBelieved)
   {
     Scene scene;
-    scene.house.AddRootEvent(Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = std::nullopt});
+    scene.house.AddRootEvent(
+      Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = std::nullopt, .keeps = {}});
     scene.books.TakeEvent(scene.house.events.back());
     Assert::IsFalse(scene.OwnerOf(LAPTOP).has_value());
     Assert::IsTrue(scene.OwnerOf(EDGE).has_value());
