@@ -1,0 +1,217 @@
+# The build plan
+
+**As of:** 2026-12-22, written against commit `50aa0f1`. This document says in what order the rest
+of the design is built, what can be built at the same time, and what finishes each piece. It decides
+nothing about what NeuronCore is: where it and a design document differ, the design document is
+right. The owner asked on 2026-12-22 for the whole design to be built without pausing, with each
+pull request merged by whoever wrote it once CI passes.
+
+## What "the whole design" covers
+
+- **In:** everything the design documents decide for the first design
+  ([Vision.md](Vision.md#scope-of-the-first-design)), on Windows. Where a document lists something
+  as deferred and a package below needs it, the package settles it in an ADR.
+- **Out, because the design puts it later:** a Linux, macOS or phone port; more than one person;
+  quorum consensus and failover; live migration; translating P-code to machine code; optimization in
+  ncc; accelerators; import and export with the platform; real outside systems and cloud models,
+  which appear only as mocks.
+- **Fixture keys only.** No package lets a real secret in. That waits for the review AGENTS.md R15
+  asks for, whatever else is finished.
+
+The work passes three milestones:
+
+| Milestone | What it shows | Packages |
+|---|---|---|
+| **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19 |
+| **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P26 |
+| **M3** | The rest: tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P27 to P38 |
+
+## The shape every package builds to
+
+P01 records this in ADR-042 and makes the projects, so that nobody else has to edit the registries.
+
+- **A service is a library and a thin program**, as ncc is `NccCore` and `Ncc`. The library is named
+  `<Program>Core` and has a suite, because a unit-test DLL can't link a program. The program's
+  `Main.cpp` calls `OpenPort` and runs the loop, and does nothing else.
+- **A service does not own its loop.** Its library is a class that is given a `Port&` and is handed
+  one `Event` at a time, and that says when it next wants to be woken. The simulated port can then
+  run a whole installation in one process.
+- **No service links another service's library** (AGENTS.md §2). What two of them share is in
+  `Encoding` or `Ipc`.
+
+| Project | Kind | May depend on, beside `CoreLibrary` |
+|---|---|---|
+| `Encoding` | library | `Crypto`, `PCode` |
+| `Ipc` | library | `Platform`, `Encoding`, `Crypto`, `PCode` |
+| `Merge` | library | `Encoding`, `Crypto`, `PCode` |
+| `Session` | library: the session's state machine, used by the broker | `Encoding`, `Crypto`, `PCode` |
+| `Sync` | library: which changes and chunks each side lacks, used by the object store | `Encoding`, `Crypto`, `PCode` |
+| `LauncherCore`, `Launcher` | service | `Platform`, `Ipc`, `Encoding`, `Crypto`, `PCode` |
+| `GateCore`, `Gate` | service | The same |
+| `PlacementCore`, `Placement` | service | The same |
+| `BrokerCore`, `Broker` | service | The same, `Session` and the rules' project |
+| `ObjectStoreCore`, `ObjectStore` | service | The same, `Sync` and the rules' project |
+| `RuntimeServiceCore`, `RuntimeService` | service | The same as `Launcher`, `Runtime`, `Merge` and the rules' project |
+| `InstanceCore`, `Instance` | the instance's program | The same as `Launcher`, and `Runtime` |
+| `Tools/SimulatedPlatform` | library, never shipped; any service's suite may use it | `Platform` |
+| `Tools/FixtureCore`, `Tools/Fixture` | tool | `Platform`, `Encoding`, `Crypto`, `PCode` |
+
+The project that holds the rules for authority and commitment is named by the thread that builds it,
+which started before this plan. P01 adds the edges to it if it has landed, and that thread adds
+them if it has not.
+
+## The packages
+
+"Needs" names what has to be merged before the package can finish. A package may start earlier, on
+its ADR and on what does not touch the missing piece. **Everything in "done" is beside the standing
+bar:** AGENTS.md §7, green CI, an ADR for each decision, a fuzz target for each new parser, and the
+package's row in [Status.md](Status.md).
+
+### Running already
+
+| Package | Model | ADRs | What waits for it |
+|---|---|---|---|
+| The rules for authority and commitment, with the harness | Fable 5.2 | 032–034 | P08, P11, P14, P15, P22 |
+| UDP in the Windows port | Opus 5.6 | 037 | P09, P19 |
+| Storage in the Windows port | Opus 5.6 | 035–036 | P11, P17, P19 |
+| The signature scheme | Opus 5.6 | 030–031 | P08, P17 |
+| Key wrapping, key derivation, the authenticated cipher and the session's handshake | Opus 5.6 | 038–040 | P20, P21 |
+
+Number 041 was set aside for this plan and stays unused: a plan is not an engineering decision.
+
+### Wave 1: can start now
+
+| # | Package | Owns | Needs | Model | Done when |
+|---|---|---|---|---|---|
+| **P01** | Empty projects and registries | The new directories above; `NeuronCore.slnx`, `.clang-tidy`, `CheckProjectFiles.py`, AGENTS.md §2 | — | Sonnet 5.6 | Every project above builds empty on both processors, each suite has its `SuiteSmoke`, and the checker holds the graph. A project still empty at M3 is removed |
+| **P02** | Canonical encodings: key events, working-key certificates, tokens, hosting decisions, changes, chain links, manifests, epoch records, intents, call records and their answers, sync messages, the datagram's header | `Encoding`, `Crypto/HashKind.h` | P01 | Opus 5.6 | Each record has one spelling, a round-trip test, known bytes written out by hand, a refusal for each rule, and a fuzz target. Every hash kind the design will need is numbered here at once. Keys and signatures carry an algorithm and a length (AGENTS.md R28) |
+| **P03** | IPC: which message goes on which channel, matching a reply to its request, cancelling, backpressure, splitting above the channel's ceiling, a peer that restarts | `Ipc` | P01, P02 for the call record | Opus 5.6 | Every pair of processes in [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) has its messages listed. Launcher requests have a fixed shape. No queue is without a bound |
+| **P04** | The simulated port: many installations in one process, from one seed, with links that cut, processes that stop, clocks that skew and writes that fail | `Tools/SimulatedPlatform` | P01 | Opus 5.6 | It passes the parts of `PlatformTests` that are not about confinement. One seed always gives one run. A crash keeps exactly what `StoreDurable` counted, and may keep more |
+| **P05** | Splittable links in the runtime: deadlines, outcomes whose effect is unknown, `retryi`, handles as values | `Runtime` | — | Opus 5.6 | `SplittableNotBuilt`, `HandleValuesNotBuilt` and `UnknownNotBuilt` are gone, each with tests in `.pasm`, and `ComponentFuzz` still runs clean |
+| **P06** | What an app's C sees: how it asks for a retry, and the interfaces for a counter, for an object one device decides, and for keeping an intent | `Tools/NccCore`, `Apps/Nc`, `Apps/Libc` | — ; P05 to run it | Opus 5.6 | The headers compile under ncc and the reference compiler, and a compiled program makes and retries a splittable call against a provided interface |
+| **P07** | The merge types: the counter first and on its own, then register, set, map and sequence | `Merge` | P01 | **Fable 5.2** | Every order of delivery up to a stated bound gives one value, held changes behave as [Objects.md](Objects.md#crdt-types) says for each type, and each type has one encoding |
+
+### Wave 2: the services
+
+They run side by side once P02 and P03 are merged, because each has its own directory.
+
+| # | Package | Owns | Needs | Model | Done when |
+|---|---|---|---|---|---|
+| **P08** | The identity broker: loads fixture keys, judges the log with the rules, checks tokens and hosting decisions, signs and numbers the chain, makes the egress check | `BrokerCore`, `Broker` | P02, P03, rules, signatures | Opus 5.6 | Each refusal has a test. A chain number is durable before the item leaves, through a crash at any point. Nothing of varying shape is parsed before it is authenticated |
+| **P09** | The network gate: every socket, the cookie, the bound on pieces, no key | `GateCore`, `Gate` | P02, P03, UDP | Opus 5.6 | An address that has not answered never gets more than three times what it sent, and never costs memory. The datagram reader is fuzzed |
+| **P10** | The first stage's session: round trip before a request, resending within the deadline, splitting, the null cipher under the final header | `Session` | P02 | Opus 5.6 | *Unreachable* is returned only when nothing was sent, on every simulated loss pattern up to a stated bound |
+| **P11** | The object store: records, heads, manifests, the durability order, the order of writes this device decides, intents committed with their effect | `ObjectStoreCore`, `ObjectStore` | P02, P03, rules, storage | Opus 5.6 | A simulated crash after every append leaves the effect and its intent both there or both absent, and no change without its chunks |
+| **P12** | The launcher: starts the services confined, hands out channels, starts instances for the runtime, restarts what ended | `LauncherCore`, `Launcher` | P03 | Opus 5.6 | An installation starts and stops on a real machine, each process holds only its row, and a service that ends is replaced with its handles invalidated |
+| **P13** | The instance's program: one memory, one channel, the interpreter's loop | `InstanceCore`, `Instance` | P03, P05 | Sonnet 5.6 | A component runs confined and prints through the runtime's console, and a fault is reported with its place |
+| **P16** | Placement, as the first stage's stub: this machine if it is a host, otherwise the first reachable one | `PlacementCore`, `Placement` | P03 | Sonnet 5.6 | It ranks only machines in the hosting set, and says why it chose |
+| **P17** | The fixture tool: keys, the log, the task, hosting decisions, both objects | `Tools/FixtureCore`, `Tools/Fixture` | P02, signatures, storage | Sonnet 5.6 | It writes two installations whose log passes the real rules, and one seed gives the same bytes |
+
+### Wave 3: where the parts meet
+
+| # | Package | Owns | Needs | Model | Done when |
+|---|---|---|---|---|---|
+| **P14** | The runtime service: handle tables, activations, deadlines, derived, stored and kept intents, what is said for an activation that faulted | `RuntimeServiceCore`, `RuntimeService` | P05, P07, P08, P11, P12, P13 | **Fable 5.2** | Under every crash and lost reply up to a stated bound, an intent takes effect at most once, and no outcome says something other than what happened |
+| **P15** | Sync of heads, and fetching by hash | `Sync`, and its use in `ObjectStoreCore` | P02, P10, P11, rules | **Fable 5.2** | Simulated devices that hold the same changes end with the same value, through cuts, repeats, reordering and restarts, and never refer to a chunk they lack |
+| **P18** | The demonstrator's components: the merge object, the central object and the caller, in C | `Apps/` directories of their own | P06 | Sonnet 5.6 | ncc builds them, and the caller prints each outcome and each change of state |
+| **P19** | System tests: two real installations in CI, a link that is cut by a relay the test runs between them, a hard timeout | A suite and a test program in `Tests/`, `.github/workflows/build.yml` | P08 to P18, UDP | Opus 5.6 | **M1:** the four steps pass in CI, a hang fails, and the kept intent completes once. The loopback exemption covers the two gates and nothing else |
+
+### Wave 4: from a demonstrator to the design
+
+P20, P21 and P24 change `ObjectStoreCore` or `BrokerCore` in the same places, so each waits for the one
+before it in the same directory.
+
+| # | Package | Owns | Needs | Model | Done when |
+|---|---|---|---|---|---|
+| **P20** | Encrypted objects: key epochs, a subkey for each writer, wraps for devices and the recovery key; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
+| **P21** | The real session: the handshake, new keys at intervals, the replay window, a changed address | `Session`, `GateCore` | P19, the encryption thread | Opus 5.6 | A replayed, altered or reordered datagram changes nothing, and both ends are devices the log names |
+| **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested* | `BrokerCore` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included |
+| **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
+| **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P20 | Opus 5.6 | A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
+| **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24 | Opus 5.6 | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
+| **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
+
+### Wave 5: the rest of the design
+
+These mostly own directories of their own, and run side by side where "Needs" allows.
+
+| # | Package | Needs | Model | Done when |
+|---|---|---|---|---|
+| **P27** | The workspace: petname maps, tasks, sensitivity, the task's deciding device, single-writer objects | P20, P07 | Opus 5.6 | An object has one task and one sensitivity, and a sensitive task is refused a rented node |
+| **P28** | Egress in full, export decisions, the effects journal, approvals, budgets | P27 | Opus 5.6 | No path sends without a decision, and two siblings can't cause one effect twice, on every simulated order up to a bound |
+| **P29** | Agents as principals, revokers, and the audit trail | P28 | Opus 5.6 | An agent reaches its task and nothing else, a revoker ends it at once, and the trail shows its gaps |
+| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, and a re-run causes no effect |
+| **P31** | Placement in full: the description of your machines, the constraints, the ranking, the explanation, overrides | P27 | Opus 5.6 | Each constraint of [Execution.md](Execution.md#placement) has a test, and every placement explains itself |
+| **P32** | The app's manifest, publishing, countersigning, fused and splittable links between components | P14 | Opus 5.6 | An app of several components starts only if every link matches, and an unsigned one is refused |
+| **P33** | Names and source lines beside a component, and faults reported with them | P06 | Sonnet 5.6 | A fault prints a function, a file and a line, and the component's bytes are the same with and without |
+| **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
+| **P35** | Verifying ECDSA P-256, for signatures made by a TPM or a security key | Signatures | Opus 5.6 | Published vectors pass, malformed keys and signatures are refused, and it is reached only through the algorithm's number |
+| **P36** | Hardware keys in the port: the device's two keys, a security key with its PIN, what a machine without them does | P22, P35 | Opus 5.6 | It works on the owner's hardware. CI covers only the machine without key hardware |
+| **P37** | A screen: the port's display and input row, how a view draws, and the workspace's view with every state [Failure.md](Failure.md#showing-it-to-you) lists | P27, the owner's choice below | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object |
+| **P38** | Installing and updating, with a floor below which nothing rolls back; reaching a device across NAT, with relays | P21; the owner's release key | Opus 5.6 | An update that is cut off leaves a working installation, an older release is refused, and a relay carries traffic it can't read. **M3** |
+
+## Who runs beside whom
+
+- **What takes longest is one chain:** P02, then P11, then P14, then P19. A day lost there is a day
+  lost at M1. P02 merges its change and intent records first, and its rarer ones after.
+- **CI is the brake, not the number of threads.** Each pull request runs three Windows jobs, and the
+  slowest, `Asan`, took 26 minutes on the last run on `main`. Push when a piece is whole.
+- **P33, P34 and P35 can start as soon as their "Needs" are in**, long before M1. They fill a gap when
+  a wave waits.
+
+**ADR numbers.** Each package has numbers of its own, so that parallel pull requests don't collide. A
+number that is not used stays unused.
+
+| Package | ADRs | Package | ADRs |
+|---|---|---|---|
+| P01 | 042 | P07 | 048, 053 |
+| P02 | 043 | P08 | 049, 050 |
+| P03 | 044 | P09 | 051 |
+| P04 | 045 | P10 | 052 |
+| P05 | 046 | P11 | 054, 055 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38 |
+
+**Merging, for every thread**
+
+1. A package edits only what it owns. Something needed elsewhere is asked of the thread that owns it.
+2. Merge `main` into the branch before merging the pull request, and let CI run on that. Two changes
+   that each pass alone can still break together, and nothing on GitHub prevents it.
+3. After merging, look at the run on `main`. Whoever turned it red repairs it before anything else.
+4. AGENTS.md rules from R29 are numbered when they merge, not before.
+5. Portable code can be read by a second compiler in a Linux container before it is pushed:
+   `g++ -std=c++23 -fsyntax-only -I. -I<project> <file>`. On 2026-12-22 g++ 13.3 accepted every `.cpp`
+   of `CoreLibrary`, `Crypto`, `PCode`, `Runtime`, `Assembler`, `ComponentWriter` and `NccCore`. It
+   is not the build: MSVC in CI is.
+
+## What only the owner can decide
+
+Everything else open in the design is chosen by the package that needs it, and written as an ADR that
+the owner can overturn.
+
+| # | Question | Why it is the owner's | Until it is answered |
+|---|---|---|---|
+| **D1** | May published test vectors be added, with their licence texts? | [Vision.md](Vision.md#open-topics) and AGENTS.md R14 say so | The cryptography threads can't meet AGENTS.md R15 with vectors that are not approved |
+| **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | P34 measures timing by hand only. Recommended: yes |
+| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | P37 waits. Everything else goes on. Recommended: draw it, because one code base fits a second port, at the price of weak accessibility and text input at first |
+| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | Nothing waits: fixture keys only |
+
+## What only the owner can provide
+
+| # | What | For |
+|---|---|---|
+| **H1** | Two Windows machines on one network, and an administrator on them | P26, and M2 |
+| **H2** | A machine with a TPM, and two FIDO2 security keys with PINs | P36 |
+| **H3** | A release key, kept by the owner, and a code-signing certificate if Windows is to trust the installer | P38 |
+| **H4** | Someone other than the author to review the cryptography | Any real secret |
+| **H5** | An ARM64 machine | Any claim that NeuronCore runs there |
+
+## The weak points
+
+- **No one here can run Windows but CI.** Confinement, IPC and UDP are seen working only on the
+  runner, which is Windows Server 2025. The floor, Windows 11 and Server 2022, is not tested.
+- **The rules and the services can drift apart.** The harness proves the rules, and a service that
+  feeds them the wrong facts is still wrong. P11, P14 and P15 are therefore tested on the simulated
+  port and not only on their own.
+- **P02 is a bottleneck by design.** A format changed after wave 2 touches every service, so P02 lists
+  every record the later packages need, even those it does not encode yet.
+- **Everything is reviewed by the kind of author that wrote it.** That is accepted for a prototype on
+  fixture keys, and is the reason H4 stands before any real secret.
