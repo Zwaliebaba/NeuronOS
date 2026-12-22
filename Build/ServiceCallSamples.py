@@ -107,6 +107,7 @@ def runtime_and_broker():
       "CommitPlainVersion": request(5, version + NO + NO + u32(1) + u32(2) + listed([]) + NO + listed([])),
       "JudgeChanges": request(6, listed([sized(b"\x31"), sized(b"\x32\x33")])),
       "AwaitDevice": request(7, name(0x14)),
+      "FindEpoch": request(8, name(0x68)),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -118,6 +119,7 @@ def runtime_and_broker():
       "VersionConflicted": refused(CONFLICT, HEADS_MOVED, u8(5) + NO + listed([name(0x61), name(0x63)]) + NO + NO),
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
+      "EpochFound": done(8, name(0xA2) + name(0x11)),
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + listed([GRANTED]) + VALUES),
@@ -141,6 +143,7 @@ def runtime_and_store():
       "ReadServedIntent": request(6, name(0x72)),
       "RuntimeReadsKeptValue": request(7, name(0x01)),
       "RuntimeListsKeptValues": request(8, name(0x01)),
+      "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -152,9 +155,11 @@ def runtime_and_store():
       "NoServedIntentRead": done(6, NO),
       "RuntimeKeptValueRead": done(7, optional(sized(b"\x0a"))),
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
+      "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
     },
-    ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5))},
-    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1)},
+    ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
+                                "SyncStateChanged": request(2, name(0x68))},
+    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2)},
   }
 
 
