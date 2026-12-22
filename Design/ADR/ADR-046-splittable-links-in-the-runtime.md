@@ -136,7 +136,8 @@ a retry may have, and who holds a handle given with a call that was not done.
   The decoder on its own read 3.4 million made-up messages with handles and took 1.4 million: one that
   is refused wrote nothing, and one that is taken encodes back to the same bytes and handles.
 - **In the tree.** `Fuzz/CallValuesFuzz` holds the decoder to what is said above, with handles, in
-  every CI run ([ADR-022](ADR-022-fuzzing-the-component-reader.md)). The instance has no such target.
+  every CI run, and `Fuzz/InstanceFuzz` does the same for the instance, retries included
+  ([ADR-022](ADR-022-fuzzing-the-component-reader.md)).
 
 ## Open
 

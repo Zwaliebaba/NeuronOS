@@ -229,6 +229,7 @@ Fuzz/
 ├── CallValuesFuzz      ← references Runtime, PCode, Crypto, CoreLibrary: on a call's values, both ways (ADR-022)
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
+├── InstanceFuzz        ← references Runtime, PCode, Crypto, CoreLibrary: on a running instance, run in two ways (ADR-022)
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
