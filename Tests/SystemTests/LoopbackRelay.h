@@ -111,7 +111,7 @@ public:
     {
       // The installations' own numbers are free until their gates bind them. All four sockets are open at once here, so
       // that no two are given the same number.
-      const std::array<LoopbackSocket, 2> chosen;
+      std::array<LoopbackSocket, 2> chosen;
       for (std::size_t index = 0; index < m_ends.size(); ++index)
       {
         m_ends[index].installation = LoopbackSocket::AddressOf(chosen[index].PortNumber());

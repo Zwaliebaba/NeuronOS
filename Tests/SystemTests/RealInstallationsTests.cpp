@@ -7,6 +7,7 @@
 //
 // The programs and the apps are built in Debug and Release and not in Asan, so the suite's Asan run skips this.
 #include "pch.h"
+#include "LauncherCore/Launcher.h" // before <windows.h>, whose min and max are macros
 
 #include "Tests/SystemTests/LoopbackRelay.h"
 
@@ -14,8 +15,6 @@
 
 #include <sddl.h>
 #include <userenv.h>
-
-#include "LauncherCore/Launcher.h"
 
 #include <algorithm>
 #include <array>

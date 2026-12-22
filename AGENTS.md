@@ -220,6 +220,8 @@ Tests/
 │                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests the real port too
+├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
+│                         what they need: two whole installations, simulated and real (ADR-070)
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
