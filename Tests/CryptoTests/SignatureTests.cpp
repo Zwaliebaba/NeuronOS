@@ -51,6 +51,7 @@ public:
   {
     Assert::AreEqual(1u, static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519));
     Assert::AreEqual(2u, static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SlhDsaSha2Small128));
+    Assert::AreEqual(3u, static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::EcdsaP256));
   }
 
   TEST_METHOD(AKeysSignatureIsItsOwn)

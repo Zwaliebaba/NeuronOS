@@ -25,6 +25,7 @@
     <ClCompile Include="XWing.cpp" />
     <ClCompile Include="Sha256.cpp" />
     <ClCompile Include="SlhDsa.cpp" />
+    <ClCompile Include="EcdsaP256.cpp" />
     <ClCompile Include="HashBasedSigningKey.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -55,6 +56,7 @@
     <ClInclude Include="XWing.h" />
     <ClInclude Include="Sha256.h" />
     <ClInclude Include="SlhDsa.h" />
+    <ClInclude Include="EcdsaP256.h" />
     <ClInclude Include="HashBasedSigningKey.h" />
   </ItemGroup>
 </Project>

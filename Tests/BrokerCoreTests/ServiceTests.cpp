@@ -3,6 +3,7 @@
 // What a broker does for the services of its own machine: it starts from what the store holds, answers the runtime's
 // questions, commits versions, and sends calls. The other machine is played by the test, which sees what leaves.
 #include "pch.h"
+#include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
@@ -102,6 +103,20 @@ struct Scene
             .kept = {}};
   }
 
+  /// What hands `_holder` more objects than one check has rounds in which to ask the store for a creation. The store holds
+  /// the creations, and the broker has not read them.
+  [[nodiscard]] std::vector<Encoding::RemoteCapability> HandOver(const Hash256& _holder, std::vector<Credential>& _outTokens)
+  {
+    std::vector<Encoding::RemoteCapability> handles;
+    for (const Hash256& object : house.CreateMany(BrokerCore::CHECK_ROUNDS_MAX + 5))
+    {
+      _outTokens.push_back(house.Token(CENTER, ObjectPrincipal(_holder), object, RIGHT_INVOKE));
+      handles.push_back({object, Encoding::Delegation{Encoding::NameOf(_outTokens.back()), {}}});
+    }
+    machine.At(0).store.creations.insert(house.creations.begin(), house.creations.end());
+    return handles;
+  }
+
   [[nodiscard]] StoreStandIn& Store() const
   {
     return machine.At(0).store;
@@ -147,7 +162,7 @@ public:
     Scene scene;
     scene.Start();
     Assert::IsTrue(scene.machine.HasSaid("fixture keys"));
-    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("nothing between machines is encrypted"); }));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("what is stored is not encrypted"); }));
   }
 
   TEST_METHOD(AStoreWithoutKeys)
@@ -699,6 +714,33 @@ public:
     scene.RefusesToSend(send, DetailOf(Detail::CapabilityInvalid)); // of another task
     send.passedHandles = {{scene.house.ledger, Encoding::Delegation{Encoding::NameOf(good), {}}}};
     Assert::IsTrue(scene.machine.Ask(0, send).outcome == Outcome::Done);
+  }
+
+  TEST_METHOD(ACallThatHandsOverManyObjects)
+  {
+    Scene scene;
+    Encoding::SendCall send = scene.FirstSend();
+    send.passedHandles = scene.HandOver(scene.house.counter, scene.Store().credentials);
+    scene.Start();
+    Assert::IsTrue(scene.machine.Ask(0, send).outcome == Outcome::Done);
+  }
+
+  TEST_METHOD(AnAnswerThatHandsBackManyObjects)
+  {
+    Scene scene;
+    std::vector<Credential> tokens;
+    const std::vector<Encoding::RemoteCapability> handles = scene.HandOver(scene.house.starter, tokens);
+    Held(scene.machine.around.stranger).answer = [&tokens, &handles](const Session::RequestArrived&)
+    {
+      return std::optional(*Encoding::WritePeerAnswer(Encoding::PeerCallAnswer{
+        .answer =
+          *Encoding::WriteAnswerRecord({.outcome = Outcome::Done, .detail = 0, .isWorkOwed = false, .handles = handles, .values = {}}),
+        .credentials = *Encoding::WriteCredentials(Household::Together(tokens))}));
+    };
+    scene.Start();
+    const auto answer = scene.machine.Ask(0, scene.Send());
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    Assert::AreEqual(handles.size(), ResultOf<Encoding::CallAnswered>(answer).handles.size());
   }
 
   TEST_METHOD(ACallToAnObjectHereDoesNotPassTheGate)

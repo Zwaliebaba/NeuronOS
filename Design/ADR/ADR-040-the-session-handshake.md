@@ -35,19 +35,26 @@ out. Vision.md names WireGuard and the Noise framework as the closer pattern.
 - **Every failure ends the handshake.** A message that is not authentic, a size that does not fit, a
   step out of order and an X25519 result of zeros all wipe the secrets, and nothing continues from
   there. So a forged reply that arrives before the real one costs the starter a new handshake. Whoever
-  can do that can also drop the reply.
+  can do that can also drop the reply. *Amended by
+  [ADR-074](ADR-074-who-is-at-each-end-of-a-session.md): that holds in `Crypto`. The session reads
+  each message on a copy of the handshake, and still takes the real one.*
 - **The prologue is the version.** Both ends hash what they believe they agreed on. If a datagram was
   changed to make them agree on something older, the reply does not open.
 - **A datagram has a number, and the number is the nonce** (`Crypto/SessionCipher.h`). It is counted in
   memory. That does not break the rule that no nonce rests on a remembered counter
   ([Objects.md](../Objects.md#what-the-algorithms-must-give)), because the key is not remembered either:
   after a restart there is a new handshake and a new key. The datagram's header is authenticated with it.
+  **A virtual machine that is set back to a snapshot with a session open is the exception:** key and number
+  come back together, so numbers are used twice with other contents, and whoever recorded both can read
+  the difference of the two and forge datagrams of that session. Nothing here can notice it. Don't take such
+  a machine back to a snapshot that holds its memory. One that holds only its disk is no danger to a session.
 - **The receiver keeps a window of 2,048 numbers**, in the ring of RFC 6479. A number is marked only
   after its datagram proved authentic, so a forger can't move the window. One key opens nothing more
   after 2^36 forgeries, which is the limit RFC 9001 gives for this cipher, and encrypts at most 2^60
   datagrams.
 - **New keys come from a new handshake**, not from a ratchet: only a new exchange also locks out
-  somebody who copied the current keys. When to do it is for the session, which does not exist yet.
+  somebody who copied the current keys. When to do it is in
+  [ADR-075](ADR-075-new-keys-and-a-new-address.md).
 
 ### What was weighed and not chosen
 
@@ -74,8 +81,9 @@ out. Vision.md names WireGuard and the Noise framework as the closer pattern.
   agreements and an encapsulation for a stranger, and holds its state. The cookie that has to come
   first is the session's, and is not here.
 
-Also not here: the header and its connection ID, splitting the two large messages over datagrams, the
-certificate's format, timers and retransmission. The reply is 1,200 bytes before its certificate, so it
+Also not here, and since decided: the header and its connection ID, splitting the two large messages
+over datagrams, timers and retransmission ([ADR-052](ADR-052-datagrams-and-the-session.md)), and the
+certificate's format ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)). The reply is 1,200 bytes before its certificate, so it
 never fits in one datagram that gets through everywhere.
 
 ## How it was tested

@@ -7,20 +7,25 @@
 // Advance after that and whenever NextWakeNanoseconds says, and takes the datagrams and the events out. All times are
 // of the clock that only moves forward.
 //
-// THE FIRST STAGE HAS NO ENCRYPTION and its handshake proves nothing about who is there (Session/NullCipher.h).
+// Both ends of every connection are devices the owner of the endpoint named and that proved it (ADR-074), and nothing is
+// ever sent without a cipher. The keys of a connection are renewed by making another one beside it (ADR-075).
 #pragma once
 
 #include "Crypto/Hash256.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/PeerAddress.h"
 #include "Session/Connection.h"
+#include "Session/KeyAgreement.h"
 #include "Session/Randomness.h"
+#include "Session/HandshakeBudget.h"
 #include "Session/SessionEvent.h"
+#include "Session/SessionIdentity.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -30,14 +35,39 @@ namespace Neuron::Session
 
 /// How long a machine is tried before a request to it ends as unreachable, if its deadline does not come first.
 inline constexpr std::uint64_t REACH_NANOSECONDS = 5'000'000'000;
-/// How long a connection that has gone silent is asked for a sign of life before a new one is tried beside it.
-inline constexpr std::uint64_t RECONNECT_NANOSECONDS = 1'000'000'000;
+/// How long a new connection is given for its first sign of life before another is tried beside it, at least and at most.
+/// Between them it goes by how long the handshake took.
+inline constexpr std::uint64_t OPENING_NANOSECONDS_MIN = 1'000'000'000;
+inline constexpr std::uint64_t OPENING_NANOSECONDS_MAX = 3'000'000'000;
+/// How long a connection is kept that has had no sign of life at all. The other end may have it, and have sent on it, while
+/// the way was cut.
+inline constexpr std::uint64_t UNSHARED_CONNECTION_NANOSECONDS = 60'000'000'000;
+/// How long one hello is sent. After this the starter begins again, with other keys and a session key of that day.
+inline constexpr std::uint64_t HELLO_NANOSECONDS = 60'000'000'000;
 inline constexpr std::uint64_t IDLE_CONNECTION_NANOSECONDS = 300'000'000'000;
 inline constexpr std::uint64_t HALF_OPEN_NANOSECONDS = 10'000'000'000;
 
+// How long one connection's keys are used (ADR-075). A connection that is in use is replaced after the first of these, and
+// asked nothing more after the third. What is on its way may still end on it, until the last.
+inline constexpr std::uint64_t NEW_KEYS_NANOSECONDS = 3600 * std::uint64_t{1'000'000'000};
+/// The end that did not start the connection waits this much longer, so that they do not both begin.
+inline constexpr std::uint64_t NEW_KEYS_ANSWERER_NANOSECONDS = NEW_KEYS_NANOSECONDS + 600 * std::uint64_t{1'000'000'000};
+inline constexpr std::uint64_t OLD_KEYS_NANOSECONDS = 2 * NEW_KEYS_NANOSECONDS;
+inline constexpr std::uint64_t KEYS_NANOSECONDS_MAX = 24 * NEW_KEYS_NANOSECONDS;
+/// A connection that is due for new keys and is not in use goes after this much silence. It is longer than
+/// KEEP_ALIVE_NANOSECONDS, so the other end does not wait for an answer on it.
+inline constexpr std::uint64_t IDLE_OLD_KEYS_NANOSECONDS = 60'000'000'000;
+/// How long after it failed new keys are tried for again, while the old ones still serve.
+inline constexpr std::uint64_t NEW_KEYS_PAUSE_NANOSECONDS = 60'000'000'000;
+
 inline constexpr std::size_t REQUESTS_PER_DEVICE_MAX = 64;
 inline constexpr std::size_t CONNECTIONS_MAX = 64;
+/// So that one device can't keep the others out, whatever has become of it.
+inline constexpr std::size_t CONNECTIONS_PER_DEVICE_MAX = 8;
 inline constexpr std::size_t HALF_OPEN_MAX = 64;
+/// How many of them one sender may have. Who it is shows only in the last message, so this goes by the address (IsSameSender),
+/// as it does at the gate (ADR-051).
+inline constexpr std::size_t HALF_OPEN_PER_SENDER_MAX = 8;
 /// The room for messages that wait or are on their way out, and for those that are half there, over all connections.
 inline constexpr std::size_t OUTGOING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
 inline constexpr std::size_t INCOMING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
@@ -53,11 +83,11 @@ enum class AskFault : std::uint32_t
 class Endpoint
 {
 public:
-  /// `_randomness` outlives the endpoint.
-  Endpoint(const Crypto::Hash256& _ownDevice, Randomness& _randomness) noexcept;
+  /// `_identity` and `_randomness` outlive the endpoint.
+  Endpoint(const Crypto::Hash256& _ownDevice, SessionIdentity& _identity, Randomness& _randomness) noexcept;
 
   /// The devices the key-event log names now, this one or not. Every request to another device ends, and nothing is
-  /// taken from it any more.
+  /// taken from it any more. The same goes for a connection whose proof no longer stands, although its device is named.
   void SetPeers(std::span<const Crypto::Hash256> _devices) noexcept;
 
   /// Sends a request to a device, which is tried at the address unless a connection to it is there already. One
@@ -93,7 +123,9 @@ private:
     Encoding::ConnectionId ownId = 0;
     Encoding::PeerAddress address;
     std::optional<Encoding::Cookie> cookie;
-    std::optional<std::uint64_t> firstHelloNanoseconds;
+    std::unique_ptr<KeyAgreement> agreement; // from the first hello on, and the same hello each time
+    std::uint64_t begunNanoseconds = 0;
+    std::uint64_t helloNanoseconds = 0; // when the first hello was sent
     std::uint64_t nextSendNanoseconds = 0;
     std::uint32_t sendCount = 0; // of what is being sent now, the knock or the hello
   };
@@ -101,8 +133,11 @@ private:
   /// The answerer's side of one, from the hello to the finish.
   struct HalfOpen
   {
-    ConnectionEnds ends;
+    Encoding::ConnectionId starterId = 0;
+    Encoding::PeerAddress address;
     std::uint64_t repliedAtNanoseconds = 0;
+    std::vector<std::uint8_t> hello;
+    std::unique_ptr<KeyAgreement> agreement;
     std::vector<std::vector<std::uint8_t>> reply;
   };
 
@@ -113,10 +148,13 @@ private:
     Encoding::PeerAddress address;       // where it was last asked for
     std::optional<Dial> dial;
     Encoding::ConnectionId current = 0; // the connection new requests go to, or zero
+    // The connection this end has finished and the other end has not been heard on, or zero. It carries nothing yet.
+    Encoding::ConnectionId opening = 0;
+    std::uint64_t openingUntilNanoseconds = 0; // when another is tried beside it
+    std::uint64_t nextNewKeysNanoseconds = 0;  // when new keys for `current` may be tried for
   };
 
   [[nodiscard]] std::optional<Encoding::ConnectionId> DrawId() noexcept;
-  [[nodiscard]] std::vector<std::uint8_t> OwnGreeting() const noexcept;
   [[nodiscard]] std::size_t OpenRequestCount(const Crypto::Hash256& _device, const Peer& _peer) const noexcept;
   [[nodiscard]] std::size_t OutgoingBytes() const noexcept;
   [[nodiscard]] std::size_t IncomingBytes() const noexcept;
@@ -130,21 +168,31 @@ private:
                 std::uint64_t _nowNanoseconds) noexcept;
   void OnSealed(const Encoding::PeerAddress& _address, const Encoding::SealedDatagram& _datagram, std::uint64_t _nowNanoseconds) noexcept;
 
-  /// Makes room for one more connection. False when every connection is in use.
-  [[nodiscard]] bool MakeRoom() noexcept;
-  void Open(const ConnectionEnds& _ends, std::vector<std::vector<std::uint8_t>>&& _finish, std::uint64_t _presentAtNanoseconds,
-            std::uint64_t _nowNanoseconds) noexcept;
+  /// Whether this is exactly where a machine is that was heard on a connection, or that was asked for.
+  [[nodiscard]] bool IsKnownSender(const Encoding::PeerAddress& _address) const noexcept;
+  /// Makes room for one more connection to a device. One that has all it may loses the one it was silent on for the longest,
+  /// and rather one that is not in use. False when every connection is in use, or when the only ones that are not are other
+  /// devices' and this one has a connection already.
+  [[nodiscard]] bool MakeRoom(const Crypto::Hash256& _device, const Peer& _peer) noexcept;
+  void MakeHalfOpenRoom(const Encoding::PeerAddress& _address) noexcept;
+  /// Makes a connection the one that new requests go to, with all that waits or has not left the previous one.
+  void Adopt(Peer& _peer, Connection& _connection, std::uint64_t _nowNanoseconds) noexcept;
   void AdvanceReaches(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
   void AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
-  void AdvanceDial(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
+  /// Gets new keys for a connection that is in use and old, while it goes on.
+  void AdvanceNewKeys(Peer& _peer, const Connection& _current, std::uint64_t _nowNanoseconds) noexcept;
+  void GiveUpOpening(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
+  void AdvanceDial(Peer& _peer, const Encoding::PeerAddress& _address, std::uint64_t _nowNanoseconds) noexcept;
   void Send(const Encoding::PeerAddress& _address, const std::vector<std::vector<std::uint8_t>>& _datagrams) noexcept;
 
   Crypto::Hash256 m_ownDevice;
+  SessionIdentity& m_identity;
   Randomness& m_randomness;
   RequestId m_nextRequestId = 1;
   std::map<Crypto::Hash256, Peer> m_peers;
   std::map<Encoding::ConnectionId, Connection> m_connections; // by this end's ID
   std::map<Encoding::ConnectionId, HalfOpen> m_halfOpen;      // the same
+  HandshakeBudget m_budget;
   std::vector<OutgoingDatagram> m_datagrams;
   std::vector<SessionEvent> m_events;
 };

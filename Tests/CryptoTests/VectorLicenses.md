@@ -59,6 +59,8 @@ converted from JSON to C++. Its notice:
 - `testvectors_v1/chacha20_poly1305_test.json` and `xchacha20_poly1305_test.json` at the same commit, in
   `WycheproofAead.h`, `x25519_test.json` in `WycheproofX25519.h`, and `mlkem_768_test.json` and
   `mlkem_768_encaps_test.json` in `MlKem768Vectors.h`, converted in the same way and cut to what is used.
+- `testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json` at commit cb2308fa39a7, in
+  `WycheproofEcdsaP256.h`, converted from JSON to C++ without its comments and flags.
 
 https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 
@@ -272,6 +274,8 @@ https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
   (https://github.com/usnistgov/ACVP-Server, gen-val/json-files, SLH-DSA-keyGen-FIPS205,
   SLH-DSA-sigGen-FIPS205 and SLH-DSA-sigVer-FIPS205), in `NistSlhDsa.h`, chosen and converted from
   JSON to C++.
+- The same protocol's cases for ECDSA on P-256 (ECDSA-SigVer-FIPS186-5 with SHA2-256, and
+  ECDSA-KeyVer-FIPS186-5), in `NistEcdsaP256.h`, converted from JSON to C++.
 
 Their source is the National Institute of Standards and Technology. Its terms for them, from the
 repository's README:
@@ -299,5 +303,6 @@ equipment, and the unavailability or interruption of operation. This software is
 used in any situation where a failure could cause risk of injury or damage to property. The software
 developed by NIST employees is not subject to copyright protection within the United States.
 
-Changed here on 2026-12-22: a few cases of each kind chosen, written as C++ instead of JSON, and a
-signature that the suite produces held by its SHA-256.
+Changed here on 2026-12-22: written as C++ instead of JSON. For SLH-DSA, a few cases of each kind
+chosen, and a signature that the suite produces held by its SHA-256. For ECDSA, only the cases for
+P-256 taken, a key written as one uncompressed point, and r and s as one signature.

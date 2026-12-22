@@ -79,14 +79,18 @@ std::expected<void, Refusal> CheckEgress(const LocalIdentity& _identity, const C
   {
     return {};
   }
+  // All of them are looked at before anything is fetched, so that one round fetches for all.
+  bool isMissing = false;
   for (const Crypto::Hash256& object : _objects)
   {
-    if (const auto hosting = _identity.authority.FindHosting(object, _device); !hosting)
+    const auto hosting = _identity.authority.FindHosting(object, _device);
+    if (!hosting && hosting.error() != Refusal::CreationMissing)
     {
       return std::unexpected(hosting.error());
     }
+    isMissing = isMissing || !hosting;
   }
-  return {};
+  return isMissing ? std::expected<void, Refusal>(std::unexpected(Refusal::CreationMissing)) : std::expected<void, Refusal>{};
 }
 
 std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const Encoding::Credentials& _credentials) noexcept

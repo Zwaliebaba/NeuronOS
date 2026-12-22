@@ -122,6 +122,35 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindPassedGrant(c
   return FindGrant(_receiver, _device, held);
 }
 
+std::expected<std::vector<Encoding::GrantedCapability>, Refusal>
+Authority::FindPassedGrants(const Encoding::Principal& _receiver, const Crypto::Hash256& _device,
+                            std::span<const Encoding::RemoteCapability> _capabilities, const Crypto::Hash256& _callee) const noexcept
+{
+  std::vector<Encoding::GrantedCapability> granted;
+  bool isMissing = false;
+  for (const Encoding::RemoteCapability& capability : _capabilities)
+  {
+    const auto one = FindPassedGrant(_receiver, _device, capability, _callee);
+    if (one)
+    {
+      granted.push_back(*one);
+    }
+    else if (one.error() == Refusal::CreationMissing)
+    {
+      isMissing = true;
+    }
+    else
+    {
+      return Refuse(one.error());
+    }
+  }
+  if (isMissing)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  return granted;
+}
+
 std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const Encoding::Principal& _holder,
                                                                           const Crypto::Hash256& _device,
                                                                           const Encoding::Delegation& _delegation,

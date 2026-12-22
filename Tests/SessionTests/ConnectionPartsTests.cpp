@@ -3,9 +3,7 @@
 // The parts a connection is made of, each on its own.
 #include "pch.h"
 #include "CppUnitTest.h"
-#include "Crypto/ChaCha20Poly1305.h"
 #include "Session/ArrivalLog.h"
-#include "Session/NullCipher.h"
 #include "Session/OutgoingMessage.h"
 #include "Session/PathEstimate.h"
 #include "Session/RequestWindow.h"
@@ -15,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <set>
-#include <span>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -154,23 +151,6 @@ public:
       path.OnLost(time, time);
     }
     Assert::AreEqual(2 * Encoding::DATAGRAM_BYTES_MAX, path.WindowBytes());
-  }
-
-  TEST_METHOD(TheNullCipherChecksItsTagAndItsSizes)
-  {
-    Session::NullSender sender;
-    Session::NullReceiver receiver;
-    const Bytes plaintext{1, 2, 3};
-    Bytes sealed(plaintext.size() + Crypto::AEAD_TAG_BYTES);
-    Assert::IsFalse(sender.Seal({}, plaintext, std::span(sealed).first(5)));
-    Assert::IsTrue(sender.NextNumber() == std::uint64_t{0});
-    Assert::IsTrue(sender.Seal({}, plaintext, sealed));
-    Assert::IsTrue(sender.NextNumber() == std::uint64_t{1});
-    Bytes opened(plaintext.size());
-    Assert::IsTrue(receiver.Open(0, {}, sealed, opened));
-    Assert::IsTrue(opened == plaintext);
-    sealed.back() = 1;
-    Assert::IsFalse(receiver.Open(0, {}, sealed, opened));
   }
 };
 

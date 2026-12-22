@@ -19,7 +19,8 @@ namespace Neuron::Crypto
 inline constexpr std::size_t HASH_KIND_BYTES = 4;
 
 /// What a hash names. Numbers 1 to 8 are the owner's (2026-12-19), in the order Design/Objects.md lists the kinds, and
-/// 9 to 16 came with the canonical encodings (ADR-043), and 20 and 21 with the keys of an epoch (ADR-049). None of them
+/// 9 to 16 came with the canonical encodings (ADR-043), 20 and 21 with the keys of an epoch (ADR-049), and 22 with the
+/// session (ADR-074). None of them
 /// ever changes: a kind says what a thing is, and is not the version of its encoding. Zero is never a kind.
 enum class HashKind : std::uint32_t
 {
@@ -40,7 +41,8 @@ enum class HashKind : std::uint32_t
   Request = 15,
   ChainLink = 16,
   KeyGrant = 20,
-  WrapContext = 21
+  WrapContext = 21,
+  SessionCertificate = 22
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

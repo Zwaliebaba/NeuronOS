@@ -87,7 +87,8 @@ The suite was built and run in the container under clang, and under g++ with Add
 UndefinedBehaviorSanitizer. MSVC builds it in CI only, in Debug and Asan. **Release was not built
 with MSVC and no timing was measured.** An optimizer can put a branch where the source has none, so
 constant time is not established until it is measured on the build that ships
-([Vision.md](../Vision.md#open-topics)). Nobody but its author has reviewed it (AGENTS.md R15).
+([Vision.md](../Vision.md#open-topics)). [ADR-101](ADR-101-secrets-and-the-optimized-build.md) has
+since done that for x64, but for the making of a key. Nobody but its author has reviewed it (AGENTS.md R15).
 
 X-Wing and HPKE were written from their drafts' own sources. X25519, SHA-3 and ML-KEM were written from
 knowledge of their standards, before the texts could be reached from the container. It is the answers above

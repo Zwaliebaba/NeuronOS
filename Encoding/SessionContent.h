@@ -1,11 +1,10 @@
 // Encoding/SessionContent.h
 //
-// What a sealed datagram holds once it is opened, and what the null handshake says (ADR-052). A message between two
+// What a sealed datagram holds once it is opened (ADR-052). A message between two
 // machines is a request or the answer to one. It is cut into pieces, each datagram carries as many items as fit, and
 // the other end says which datagrams arrived.
 #pragma once
 
-#include "Crypto/Hash256.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/EncodingFault.h"
 
@@ -19,8 +18,6 @@
 
 namespace Neuron::Encoding
 {
-
-inline constexpr std::uint16_t SESSION_GREETING_VERSION = 1;
 
 /// The largest request or answer a session carries: a call at its ceiling with its credentials and signatures.
 inline constexpr std::size_t SESSION_MESSAGE_BYTES_MAX = std::size_t{24} * 1024 * 1024;
@@ -92,19 +89,7 @@ struct SessionContent
   bool operator==(const SessionContent&) const = default;
 };
 
-/// What all three messages of the null handshake hold: that there is no encryption, which the version says, and who
-/// the sender claims to be. The real handshake begins with another version, so neither is taken for the other.
-struct SessionGreeting
-{
-  Crypto::Hash256 device{};
-
-  bool operator==(const SessionGreeting&) const = default;
-};
-
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteSessionContent(const SessionContent& _content) noexcept;
 [[nodiscard]] std::expected<SessionContent, EncodingFault> ReadSessionContent(std::span<const std::uint8_t> _bytes) noexcept;
-
-[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteSessionGreeting(const SessionGreeting& _greeting) noexcept;
-[[nodiscard]] std::expected<SessionGreeting, EncodingFault> ReadSessionGreeting(std::span<const std::uint8_t> _bytes) noexcept;
 
 } // namespace Neuron::Encoding

@@ -167,6 +167,7 @@
     <ClCompile Include="PeerSessions.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
+    <ClCompile Include="SessionProofs.cpp" />
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
@@ -194,6 +195,7 @@
     <ClInclude Include="PeerSessions.h" />
     <ClInclude Include="RuntimeQuestions.h" />
     <ClInclude Include="ServingParts.h" />
+    <ClInclude Include="SessionProofs.h" />
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoreQuestions.h" />
