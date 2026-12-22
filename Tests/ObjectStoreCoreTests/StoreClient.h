@@ -29,9 +29,18 @@ namespace Neuron::ObjectStoreCoreTests
 
 inline constexpr std::string_view INSTALLATION = "home";
 
-/// One call to the store. Calls of one service that follow each other are made without waiting for an answer.
+/// One call to the store.
 using Step = std::variant<Encoding::BrokerToStore, Encoding::RuntimeToStore>;
 using Script = std::vector<Step>;
+
+/// How a script is run.
+struct ClientHabits
+{
+  /// Whether each call waits for the answer to the one before it. Otherwise the calls of one service that follow each
+  /// other are made at once, and one that takes more than a frame may be overtaken on its way (ADR-044).
+  bool waitsForEach = false;
+  bool stopsAtEnd = false;
+};
 
 /// What the script's calls were answered, which outlives the machine that is switched off.
 struct Progress
@@ -51,11 +60,11 @@ struct Progress
 class StoreClient final : public Platform::Program
 {
 public:
-  StoreClient(Platform::Port& _port, const Script& _script, Progress& _progress, bool _stopsAtEnd)
+  StoreClient(Platform::Port& _port, const Script& _script, Progress& _progress, const ClientHabits& _habits)
     : m_port(_port),
       m_script(_script),
       m_progress(_progress),
-      m_stopsAtEnd(_stopsAtEnd)
+      m_habits(_habits)
   {
   }
 
@@ -149,7 +158,7 @@ private:
     {
       const Step& step = m_script[m_next];
       const std::size_t service = step.index() == 0 ? BROKER : RUNTIME;
-      if (m_openCount != 0 && service != m_lastService)
+      if (m_openCount != 0 && (service != m_lastService || m_habits.waitsForEach))
       {
         return;
       }
@@ -162,7 +171,7 @@ private:
       m_lastService = service;
       ++m_openCount;
     }
-    if (m_stopsAtEnd && !m_isStopAsked && m_openCount == 0)
+    if (m_habits.stopsAtEnd && !m_isStopAsked && m_openCount == 0)
     {
       const auto stop = Encoding::WriteServiceCall(Encoding::StopService{});
       m_isStopAsked = m_links[LAUNCHER]->Calls().Call(*stop, 64, Ipc::NO_DEADLINE).has_value();
@@ -185,7 +194,7 @@ private:
   Platform::Port& m_port;
   const Script& m_script;
   Progress& m_progress;
-  bool m_stopsAtEnd;
+  ClientHabits m_habits;
   std::array<std::unique_ptr<Ipc::ChannelLink>, 3> m_links;
   std::size_t m_next = 0;
   std::size_t m_openCount = 0;

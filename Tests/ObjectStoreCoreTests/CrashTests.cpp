@@ -5,18 +5,16 @@
 // there without its manifest and its chunks, and whatever anybody was told is still so.
 #include "pch.h"
 #include "ObjectStoreCore/ObjectStore.h"
-#include "Tests/ObjectStoreCoreTests/StoreClient.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
-#include "Tools/SimulatedPlatform/Simulation.h"
+#include "Tests/ObjectStoreCoreTests/StoreMachine.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <memory>
-#include <ranges>
 #include <span>
-#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -28,9 +26,7 @@ namespace
 {
 
 using ObjectStoreCore::StoreIndex;
-using Records = std::vector<Bytes>;
 
-constexpr std::uint64_t MINUTE = 60'000'000'000;
 constexpr std::uint8_t DEVICE = 0x11;
 
 /// What a commit's caller may see of it afterwards, one for each thing it added.
@@ -180,11 +176,7 @@ struct EntryFinder
   const auto signedChange = [](const MadeChange& _made) { return Encoding::CommitSignatures{SignaturesOver(_made.link)}; };
 
   DeviceChain device(DEVICE);
-  const Bytes inception = Written(Encoding::WriteKeyEvent({.seen = {},
-                                                           .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
-                                                                                       .fallbackCommitment = Name(0x32),
-                                                                                       .recoveryKey = SomeKeys(0x33),
-                                                                                       .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+  const Bytes inception = Inception();
   broker({Encoding::CommitKeyEvent{inception}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(inception))}});
   const Hash256 one = keepChunk("one");
   const Hash256 two = keepChunk("two");
@@ -223,80 +215,6 @@ struct EntryFinder
     }
   }
   return longest;
-}
-
-class Machine
-{
-public:
-  explicit Machine(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {})
-    : m_choices(_seed),
-      m_simulation(m_choices, _settings)
-  {
-    const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 1}, 0);
-    m_machine = m_simulation.AddMachine({&address, 1});
-    m_simulation.AddInstallation(m_machine, INSTALLATION);
-    m_simulation.AddProgram("ObjectStore",
-                            [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
-    m_simulation.AddProgram("Client", [this](Platform::Port& _port)
-                            { return std::make_unique<StoreClient>(_port, m_script, m_progress, m_stopsAtEnd); });
-  }
-
-  /// Switches the machine on, with this to do.
-  void Start(Script _script, bool _stopsAtEnd = false)
-  {
-    m_script = std::move(_script);
-    m_stopsAtEnd = _stopsAtEnd;
-    m_progress = {};
-    m_simulation.Launch(m_machine, "Client", {});
-  }
-
-  void SwitchOff()
-  {
-    m_simulation.CutPower(m_machine);
-  }
-
-  [[nodiscard]] bool RunUntilAnswered()
-  {
-    return m_simulation.RunUntil([this] { return m_progress.AnsweredCount() == m_script.size() || m_progress.storeExitStatus; }, MINUTE);
-  }
-
-  [[nodiscard]] Records Stored() const
-  {
-    return m_simulation.StoreRecords(m_machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
-  }
-
-  [[nodiscard]] const Progress& Told() const
-  {
-    return m_progress;
-  }
-  [[nodiscard]] SimulatedPlatform::Simulation& Simulation()
-  {
-    return m_simulation;
-  }
-  [[nodiscard]] SimulatedPlatform::MachineNumber Number() const
-  {
-    return m_machine;
-  }
-
-private:
-  SimulatedPlatform::SeededChoices m_choices;
-  SimulatedPlatform::Simulation m_simulation;
-  SimulatedPlatform::MachineNumber m_machine{};
-  Script m_script;
-  Progress m_progress;
-  bool m_stopsAtEnd = false;
-};
-
-void RequireAllDone(const Progress& _progress)
-{
-  for (const auto& answer : _progress.brokerAnswers)
-  {
-    Assert::IsTrue(answer.outcome == PCode::Outcome::Done, std::format(L"the broker was told detail {}", answer.detail).c_str());
-  }
-  for (const auto& answer : _progress.runtimeAnswers)
-  {
-    Assert::IsTrue(answer.outcome == PCode::Outcome::Done, std::format(L"the runtime was told detail {}", answer.detail).c_str());
-  }
 }
 
 /// Holds what is stored to what was told, and says how much of the script is done.
@@ -421,7 +339,7 @@ public:
     {
       const Script script = SomeWork();
       Machine machine(seed);
-      machine.Start(script, true);
+      machine.Start(script, {.stopsAtEnd = true});
       Assert::IsTrue(machine.Simulation().RunUntil([&machine] { return machine.Told().storeExitStatus.has_value(); }, MINUTE));
       Assert::AreEqual(ObjectStoreCore::EXIT_STOPPED, *machine.Told().storeExitStatus);
       Assert::AreEqual(script.size(), DoneCount(IndexOf(machine.Stored()), script));

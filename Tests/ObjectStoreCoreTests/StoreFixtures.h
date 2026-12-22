@@ -73,6 +73,16 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
   return {.keys = {{.algorithm = 1, .bytes = Bytes(32, _byte)}}};
 }
 
+/// The first key event there is.
+[[nodiscard]] inline Bytes Inception()
+{
+  return Written(Encoding::WriteKeyEvent({.seen = {},
+                                          .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
+                                                                      .fallbackCommitment = Name(0x32),
+                                                                      .recoveryKey = SomeKeys(0x33),
+                                                                      .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+}
+
 [[nodiscard]] inline Bytes KeyEventAfter(const std::vector<Hash256>& _seen, std::uint64_t _timeNanoseconds)
 {
   return Written(Encoding::WriteKeyEvent({.seen = _seen, .body = Encoding::LowerTimeFloor{_timeNanoseconds}}));

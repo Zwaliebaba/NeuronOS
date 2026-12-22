@@ -215,11 +215,7 @@ public:
   TEST_METHOD(AKeyEventComesSignedAndAfterThoseItHadSeen)
   {
     Bench bench;
-    const Bytes inception = Written(Encoding::WriteKeyEvent({.seen = {},
-                                                             .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
-                                                                                         .fallbackCommitment = Name(0x32),
-                                                                                         .recoveryKey = SomeKeys(0x33),
-                                                                                         .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+    const Bytes inception = Inception();
     const Hash256 first = KeyEventName(inception);
     const Bytes next = KeyEventAfter({first}, 1'000);
     const Encoding::SignatureEntry signedNext{SignaturesOver(KeyEventName(next))};
@@ -239,11 +235,7 @@ public:
     Bench bench;
     DeviceChain device(0x11);
     RequireTaken(bench.Put({device.Create(Encoding::MergeMode{})}));
-    const Bytes root = Written(Encoding::WriteKeyEvent({.seen = {},
-                                                        .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
-                                                                                    .fallbackCommitment = Name(0x32),
-                                                                                    .recoveryKey = SomeKeys(0x33),
-                                                                                    .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+    const Bytes root = Inception();
     const Hash256 rootName = KeyEventName(root);
     RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{root}, Encoding::SignatureEntry{SignaturesOver(rootName)}}}));
 
