@@ -67,6 +67,23 @@ public:
     Assert::IsTrue(Rules::Admit(judged, {}, item) == Admission::Refused);
   }
 
+  TEST_METHOD(AnItemThatNamesItsOwnRemovalStopsCountingWhenTheRemovalArrives)
+  {
+    // ADR-033: a name that is not held is not there. An item below every cut that names its signer's removal is
+    // admitted by a holder that does not have the removal yet, and refused once it has. Admission is judged again
+    // when the log changes, so every holder ends with the same answer, and only a device that signed after its own
+    // removal loses by it.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    const std::vector<Rules::ChainItem> chain = ChainOf(LAPTOP_TAG, 3);
+    const std::vector<Crypto::Hash256> namesRemoval{Id(20)};
+    Assert::IsTrue(Rules::Admit(world.Judge(), chain, LaptopItem(1, namesRemoval, household)) == Admission::Admitted);
+    world.Add(MakeRemove(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2)), household);
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(1, namesRemoval, household)) == Admission::Refused);
+    Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(1, household, household)) == Admission::Admitted);
+  }
+
   TEST_METHOD(ACutNamesALinkAndWhatIsNotBehindItIsHeld)
   {
     World world = Household();

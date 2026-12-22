@@ -5,6 +5,7 @@
 // Finding are checked counterexamples: orderings in which the design does not do what it says (ADR-032).
 #include "pch.h"
 #include "Tests/RulesTests/LogWorld.h"
+#include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
 
 #include <algorithm>
@@ -508,6 +509,36 @@ public:
       ++orderCount;
     } while (std::next_permutation(places.begin(), places.end()));
     Assert::IsTrue(orderCount == 5040);
+  }
+
+  TEST_METHOD(ADeviceWritesWhatAnEventRestsOnAndNamesTheRest)
+  {
+    // Rules::ListsFor, which every maker of key events uses (ADR-033).
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeSuspend(Id(21), LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)));
+    world.AddAfterAll(MakeSuspend(Id(22), LAPTOP, PHONE, LinkAt(PHONE_TAG, 2)));
+    const Rules::JudgedLog view = world.Judge();
+
+    // A removal by the new key rests on the replacement that made it a root key and on the device's addition, names
+    // everything else but the suspensions, and keeps no suspension unless it is told to.
+    const Rules::KeyEvent removal = MakeRemove(Id(23), THIRD_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1));
+    Rules::KeyEventLists lists = Rules::ListsFor(view, removal);
+    Assert::IsTrue(lists.restsOn == std::vector<Crypto::Hash256>{LAPTOP, Id(20)});
+    Assert::IsTrue(lists.hadSeen == std::vector<Crypto::Hash256>{INCEPTION, PHONE, NODE});
+    Assert::IsTrue(lists.keeps.empty() && lists.reaches.empty());
+    const std::vector<Crypto::Hash256> kept{Id(22), Id(99)};
+    lists = Rules::ListsFor(view, removal, kept);
+    Assert::IsTrue(lists.keeps == std::vector<Crypto::Hash256>{Id(22)});
+
+    // A lift reaches the suspensions of its subject, for each signer up to the highest number held.
+    lists = Rules::ListsFor(view, MakeLift(Id(24), FIRST_KEY, PHONE, Rules::LiftAccepts::Nothing));
+    Assert::IsTrue(lists.restsOn == std::vector<Crypto::Hash256>{PHONE, INCEPTION});
+    Assert::IsTrue(lists.reaches.size() == 1 && lists.reaches[0].signer == LAPTOP && lists.reaches[0].number == 2);
+
+    // A suspension and the inception have no lists.
+    lists = Rules::ListsFor(view, MakeSuspend(Id(25), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    Assert::IsTrue(lists.restsOn.empty() && lists.hadSeen.empty());
   }
 
   TEST_METHOD(ALogHasACeilingAndNoEventTwice)

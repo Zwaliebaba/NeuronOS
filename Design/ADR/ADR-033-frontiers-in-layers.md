@@ -185,6 +185,16 @@ before.
   made its signer an heir. An epoch record's position names the withdrawals. Nothing reads a position in a call or a
   token.
 
+- **Who fills the lists.** `Rules::ListsFor` writes them from what the signer holds, and every maker of key events
+  uses it: the fixture tool in the first stage, and whatever signs key events later. It names everything the signer
+  holds, so an honest event voids nothing its signer knew of, and it keeps no suspension unless told to.
+- **A name that is not held is not there, in a position too.** The rules only ever ask whether a position names an
+  event that is in the log, so a name of a dropped event changes no answer. It follows that an item can count and
+  stop counting: an item that names its signer's removal is admitted by a holder that does not have the removal, and
+  refused once it has. Admission is judged again when the log changes, so every holder ends with the same answer,
+  and only a device that signed after its own removal loses by it. A lift or the naming of an heir that has not
+  arrived leaves the work held, not refused, and it is admitted when the event arrives.
+
 ### Ceilings
 
 Layer 0 (inception and switches) 32 events, layers 1 to 3 (replacements; other root-key events; suspensions) 512
@@ -205,9 +215,12 @@ every heir as the whole log does.
 
 ### What was run
 
-82 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders
+84 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders
 checked at every depth: 111,768 and 177,212 logs. The same again with every event resting on every event that claims
-to have made its key a root key, void or not, which is what a made-up event may do. Not yet built by MSVC.
+to have made its key a root key, void or not, which is what a made-up event may do. By hand at depth 4, with the
+holders checked up to depth 3: 21,345,432 and 39,515,196 logs, none failed, in 25 minutes. That run was made before
+the last two changes (the surplus set aside before judging, and `Rules::ListsFor`), which were run again at depth 3.
+Not yet built by MSVC.
 
 ### Limits found and left
 
@@ -223,6 +236,11 @@ to have made its key a root key, void or not, which is what a made-up event may 
   included. A void one is dropped, and what it kept out is taken when it is offered again.
 - More events than every layer full are not judged at all (1,568). Whoever feeds the judge gives it one signer's
   suspensions 64 at a time at most.
+- Sync lists key events by place, and a list that only grows (ADR-062). So a store that drops an event it had listed
+  keeps the event's name at its place and drops the body. An event that is spent when it arrives is never listed:
+  the broker answers that it is refused as the log stands, and sync asks again for it only after the log has
+  changed. A device that makes its own suspensions push each other out leaves one name for each, which the limit on
+  events of one signer in a period keeps small. Sync's thread owns how this is written into ADR-062.
 - A removal by omission is not a removal: a replacement that leaves a device's addition unnamed voids it, and while
   a contest lasts that is kept, but a switch that names the addition brings the device back. The broker removes a
   device with a removal.

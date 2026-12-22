@@ -12,6 +12,7 @@
 #include "Crypto/Hash256.h"
 #include "Rules/Admission.h"
 #include "Rules/KeyEvent.h"
+#include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
 
 #include <algorithm>
@@ -327,12 +328,6 @@ private:
     return _event.kind == Rules::KeyEventKind::ReplaceRootKey && _event.addedKey == _key;
   }
 
-  [[nodiscard]] static bool StandsIn(const Rules::JudgedLog& _view, const Crypto::Hash256& _id) noexcept
-  {
-    const std::size_t index = Rules::FindEvent(_view, _id);
-    return index != Rules::NO_EVENT && (_view.standings[index] == Rules::EventStanding::Counts || Rules::IsRemovalInForce(_view, index));
-  }
-
   // Whether an event of this kind, signed by a root key, rests on the earlier event `_on`.
   [[nodiscard]] static bool RestsOn(const Rules::KeyEvent& _event, const Rules::KeyEvent& _on) noexcept
   {
@@ -391,70 +386,77 @@ private:
       return _event.id;
     }
 
-    // The devices an event names it rests on, whether or not its signer says it had seen them added.
-    const bool namesDevice = _event.kind == KeyEventKind::Remove || _event.kind == KeyEventKind::Lift ||
-                             _event.kind == KeyEventKind::AcceptHeld || _event.kind == KeyEventKind::NameHeir;
-    if (namesDevice)
-    {
-      draft.restsOn.push_back(_event.subject);
-      if (_event.namesHeir && _event.heir != _event.subject)
-      {
-        draft.restsOn.push_back(_event.heir);
-      }
-    }
-    // What the signer makes of what it has seen: its authority rests on events that count there.
-    Rules::JudgedLog view;
-    bool hasCountingRest = false;
     if (!restsOnEveryMaker)
     {
+      // What a device writes: the lists the rules derive from what its signer has seen. The tests were written when
+      // a removal voided only what it had not seen, so here a removal keeps every suspension its signer has seen.
       const std::vector<Rules::KeyEvent> all = Events();
       std::vector<Rules::KeyEvent> seenEvents;
+      std::vector<Crypto::Hash256> seenSuspensions;
       seenEvents.reserve(draft.sees.size());
       for (const std::size_t place : draft.sees)
       {
         seenEvents.push_back(all[place]);
+        if (all[place].kind == KeyEventKind::Suspend)
+        {
+          seenSuspensions.push_back(all[place].id);
+        }
       }
-      view = Rules::JudgeLog(seenEvents, INCEPTION);
+      Rules::KeyEventLists lists = Rules::ListsFor(Rules::JudgeLog(seenEvents, INCEPTION), _event, seenSuspensions);
+      draft.restsOn = std::move(lists.restsOn);
+      draft.hadSeen = std::move(lists.hadSeen);
+      draft.keeps = std::move(lists.keeps);
+      draft.reaches = std::move(lists.reaches);
+    }
+    else
+    {
+      // The devices an event names it rests on, whether or not its signer says it had seen them added.
+      const bool namesDevice = _event.kind == KeyEventKind::Remove || _event.kind == KeyEventKind::Lift ||
+                               _event.kind == KeyEventKind::AcceptHeld || _event.kind == KeyEventKind::NameHeir;
+      if (namesDevice)
+      {
+        draft.restsOn.push_back(_event.subject);
+        if (_event.namesHeir && _event.heir != _event.subject)
+        {
+          draft.restsOn.push_back(_event.heir);
+        }
+      }
       for (const std::size_t place : draft.sees)
       {
-        hasCountingRest = hasCountingRest || (RestsOn(_event, drafts[place].event) && StandsIn(view, drafts[place].event.id));
-      }
-    }
-    for (const std::size_t place : draft.sees)
-    {
-      const Rules::KeyEvent& seen = drafts[place].event;
-      const bool isNamed = std::find(draft.restsOn.begin(), draft.restsOn.end(), seen.id) != draft.restsOn.end();
-      if (seen.kind == KeyEventKind::Suspend)
-      {
-        if (_event.kind == KeyEventKind::Remove && seen.signer == _event.subject)
+        const Rules::KeyEvent& seen = drafts[place].event;
+        const bool isNamed = std::find(draft.restsOn.begin(), draft.restsOn.end(), seen.id) != draft.restsOn.end();
+        if (seen.kind == KeyEventKind::Suspend)
         {
-          draft.keeps.push_back(seen.id);
-        }
-        if ((_event.kind == KeyEventKind::Lift || _event.kind == KeyEventKind::AcceptHeld) && seen.subject == _event.subject)
-        {
-          auto reach = std::find_if(draft.reaches.begin(), draft.reaches.end(),
-                                    [&](const Rules::SuspensionReach& _reach) { return _reach.signer == seen.signer; });
-          if (reach == draft.reaches.end())
+          if (_event.kind == KeyEventKind::Remove && seen.signer == _event.subject)
           {
-            draft.reaches.push_back(Rules::SuspensionReach{seen.signer, seen.number});
+            draft.keeps.push_back(seen.id);
           }
-          else if (reach->number < seen.number)
+          if ((_event.kind == KeyEventKind::Lift || _event.kind == KeyEventKind::AcceptHeld) && seen.subject == _event.subject)
           {
-            reach->number = seen.number;
+            auto reach = std::find_if(draft.reaches.begin(), draft.reaches.end(),
+                                      [&](const Rules::SuspensionReach& _reach) { return _reach.signer == seen.signer; });
+            if (reach == draft.reaches.end())
+            {
+              draft.reaches.push_back(Rules::SuspensionReach{seen.signer, seen.number});
+            }
+            else if (reach->number < seen.number)
+            {
+              reach->number = seen.number;
+            }
           }
         }
-      }
-      else if (isNamed)
-      {
-        continue;
-      }
-      else if (RestsOn(_event, seen) && (!hasCountingRest || StandsIn(view, seen.id)))
-      {
-        draft.restsOn.push_back(seen.id);
-      }
-      else
-      {
-        draft.hadSeen.push_back(seen.id);
+        else if (isNamed)
+        {
+          continue;
+        }
+        else if (RestsOn(_event, seen))
+        {
+          draft.restsOn.push_back(seen.id);
+        }
+        else
+        {
+          draft.hadSeen.push_back(seen.id);
+        }
       }
     }
     draft.hadSeen.insert(draft.hadSeen.end(), _unknown.begin(), _unknown.end());
