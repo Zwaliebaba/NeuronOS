@@ -23,8 +23,7 @@ constexpr std::string_view INSTALLATION = "center";
 Platform::Port& StartTool(SimulatedPlatform::Simulation& _simulation, SimulatedPlatform::MachineNumber _machine)
 {
   Platform::Port& port = _simulation.PortOf(_simulation.Launch(_machine, "Fixture", ""));
-  Assert::IsTrue(
-    port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size()}).has_value());
+  Assert::IsTrue(port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size()}).has_value());
   return port;
 }
 
@@ -63,26 +62,24 @@ public:
     simulation.AddProgram("Fixture", {});
     simulation.FailStore(machine, INSTALLATION, Encoding::OBJECT_STORE_NAME, Platform::PortFault::Failed);
     const World world;
-    const auto written =
-      FixtureCore::WriteStore(StartTool(simulation, machine), world.Build().centerRecords, TIMEOUT_NANOSECONDS);
+    const auto written = FixtureCore::WriteStore(StartTool(simulation, machine), world.Build().centerRecords, TIMEOUT_NANOSECONDS);
     Assert::IsTrue(!written && written.error() == FixtureCore::FixtureFault::StoreNotWritten);
   }
 
   TEST_METHOD(TheCommandLineIsReadOrRefused)
   {
-    const auto options = FixtureCore::ReadFixtureOptions(
-      R"(--seed 1 --center "C:\a b\center" --edge edge --merge m.ncc --central c.ncc --time 1800000000)");
+    const auto options =
+      FixtureCore::ReadFixtureOptions(R"(--seed 1 --center "C:\a b\center" --edge edge --merge m.ncc --central c.ncc --time 1800000000)");
     Assert::IsTrue(options.has_value() && options->seed == 1 && options->centerFolder == R"(C:\a b\center)" &&
                    options->callerComponent.empty() && options->issuedAtSeconds == ISSUED_AT_SECONDS);
-    for (const std::string_view line : {
-           "--seed 1 --center a --edge b --merge m",                        // no central component
-           "--center a --edge b --merge m --central c",                     // no seed
-           "--seed x --center a --edge b --merge m --central c",            // not a number
-           "--seed 1 --center a --edge a --merge m --central c",            // one folder for both
-           "--seed 1 --seed 2 --center a --edge b --merge m --central c",   // twice
-           "--seed 1 --center a --edge b --merge m --central c --time 0",   // no time
-           "--seed 1 --center \"a --edge b --merge m --central c",          // a quote that is not closed
-           "--seed 1 --center a --edge b --merge m --central c --other d"}) // unknown
+    for (const std::string_view line : {"--seed 1 --center a --edge b --merge m",                        // no central component
+                                        "--center a --edge b --merge m --central c",                     // no seed
+                                        "--seed x --center a --edge b --merge m --central c",            // not a number
+                                        "--seed 1 --center a --edge a --merge m --central c",            // one folder for both
+                                        "--seed 1 --seed 2 --center a --edge b --merge m --central c",   // twice
+                                        "--seed 1 --center a --edge b --merge m --central c --time 0",   // no time
+                                        "--seed 1 --center \"a --edge b --merge m --central c",          // a quote that is not closed
+                                        "--seed 1 --center a --edge b --merge m --central c --other d"}) // unknown
     {
       Assert::IsFalse(FixtureCore::ReadFixtureOptions(line).has_value());
     }

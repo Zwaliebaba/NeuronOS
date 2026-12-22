@@ -3,6 +3,7 @@
 #include "Tools/FixtureCore/ComponentInterface.h"
 #include "Crypto/HashKind.h"
 #include "PCode/ComponentFile.h"
+#include "PCode/InterfaceDescription.h"
 #include "PCode/InterfaceSection.h"
 
 #include <optional>
@@ -10,6 +11,17 @@
 
 namespace Neuron::FixtureCore
 {
+
+namespace
+{
+
+/// Whether the name carries the module word of what NeuronCore offers apps (AGENTS.md §1, "C for apps").
+[[nodiscard]] bool IsOffered(std::span<const std::uint8_t> _name) noexcept
+{
+  return _name.size() >= 2 && _name[0] == 'N' && _name[1] == 'c';
+}
+
+} // namespace
 
 std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const std::uint8_t> _component) noexcept
 {
@@ -22,9 +34,9 @@ std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const
     return std::unexpected(FixtureFault::ComponentRefused);
   }
   std::vector<PCode::InterfaceSectionEntry> entries;
-  if (PCode::ReadInterfaceSection(_component.subspan(static_cast<std::size_t>(layout.interfaceOffset),
-                                                     static_cast<std::size_t>(header.interfaceBytes)),
-                                  entries) != PCode::InterfaceSectionFault::None)
+  if (PCode::ReadInterfaceSection(
+        _component.subspan(static_cast<std::size_t>(layout.interfaceOffset), static_cast<std::size_t>(header.interfaceBytes)), entries) !=
+      PCode::InterfaceSectionFault::None)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
@@ -32,6 +44,15 @@ std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const
   for (const PCode::InterfaceSectionEntry& entry : entries)
   {
     if (entry.role != PCode::InterfaceRole::Exported)
+    {
+      continue;
+    }
+    PCode::InterfaceDescription description;
+    if (PCode::ReadInterfaceDescription(entry.description, description) != PCode::DescriptionFault::None)
+    {
+      return std::unexpected(FixtureFault::ComponentRefused);
+    }
+    if (IsOffered(description.name))
     {
       continue;
     }

@@ -25,6 +25,7 @@ nothing that joins the runtime to the port.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
+| **The fixture tool** | Writes the starting state of the first stage's two installations. Its keys are public | `Tools/FixtureCore`, `Tools/Fixture`; [ADR-066](ADR/ADR-066-the-fixture.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port
@@ -65,7 +66,7 @@ Still to be built:
 - The canonical encodings of key events, tokens, changes and calls.
 - The launcher, the identity broker, the network gate, the object store, the runtime's service and
   its instance program.
-- The fixture tool that makes the key-event log, and the counter, the one merge type of this stage.
+- The counter, the one merge type of this stage.
 
 ## Waiting for the owner
 

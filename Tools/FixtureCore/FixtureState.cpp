@@ -89,16 +89,14 @@ public:
       return {};
     }
     Encoding::SignatureRecord record{.subject = _subject, .groups = {}};
-    record.groups.push_back({.keyGroup = GroupName(_signer.group),
-                             .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+    record.groups.push_back({.keyGroup = GroupName(_signer.group), .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
     return Take(Encoding::WriteSignatureRecord(record));
   }
 
   /// One commit, appended to each of the stores given.
   void Commit(std::initializer_list<Records*> _stores, std::vector<Encoding::StoreEntry> _entries) noexcept
   {
-    const std::vector<std::uint8_t> record =
-      Take(Encoding::WriteStoreRecord(Encoding::StoreCommit{.entries = std::move(_entries)}));
+    const std::vector<std::uint8_t> record = Take(Encoding::WriteStoreRecord(Encoding::StoreCommit{.entries = std::move(_entries)}));
     for (Records* store : _stores)
     {
       store->push_back(record);
@@ -196,26 +194,25 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   {
     const std::vector<std::uint8_t> bytes = builder.Take(Encoding::WriteKeyEvent(_event));
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, bytes);
-    builder.Commit(both, {Encoding::KeyEventEntry{.event = bytes},
-                          Encoding::SignatureEntry{.signatures = builder.Sign(root, name)}});
+    builder.Commit(both, {Encoding::KeyEventEntry{.event = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(root, name)}});
     return name;
   };
 
   names.identity = addEvent({.seen = {}, .body = inception});
-  names.centerDevice = addEvent({.seen = After(names.identity),
-                                 .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
-                                                             .nodePlace = std::nullopt,
-                                                             .isInteractive = true,
-                                                             .signingKeys = centerKey.group,
-                                                             .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE,
-                                                                                         "center unwrapping key")}});
-  names.edgeDevice = addEvent({.seen = After(names.centerDevice),
-                               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                                           .nodePlace = Encoding::NodePlace::OnPremises,
-                                                           .isInteractive = false,
-                                                           .signingKeys = edgeKey.group,
-                                                           .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE,
-                                                                                       "edge unwrapping key")}});
+  names.centerDevice =
+    addEvent({.seen = After(names.identity),
+              .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                          .nodePlace = std::nullopt,
+                                          .isInteractive = true,
+                                          .signingKeys = centerKey.group,
+                                          .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "center unwrapping key")}});
+  names.edgeDevice =
+    addEvent({.seen = After(names.centerDevice),
+              .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
+                                          .nodePlace = Encoding::NodePlace::OnPremises,
+                                          .isInteractive = false,
+                                          .signingKeys = edgeKey.group,
+                                          .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "edge unwrapping key")}});
   // Everything after the log cites its last event, which has seen the others.
   const Encoding::LogPosition position = After(names.edgeDevice);
 
@@ -269,28 +266,25 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
     chainEnd = {.number = change.place.number, .hash = Encoding::LinkOf(signer.device, change.place, name)};
     // A signature on an item with a place is made over its link (ADR-043).
-    builder.Commit(both, {Encoding::ChangeEntry{.change = bytes},
-                          Encoding::SignatureEntry{.signatures = builder.Sign(centerWorking, chainEnd.hash)}});
+    builder.Commit(
+      both, {Encoding::ChangeEntry{.change = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(centerWorking, chainEnd.hash)}});
     return name;
   };
 
   const Encoding::DecidedByOneDevice decidedByCenter{.device = names.centerDevice};
-  names.task = create({.mode = decidedByCenter,
-                       .objectType = OBJECT_TYPE_TASK,
-                       .owningTask = std::nullopt,
-                       .binding = std::nullopt});
-  names.mergeObject = create(
-    {.mode = Encoding::MergeMode{},
-     .objectType = OBJECT_TYPE_COUNTER,
-     .owningTask = names.task,
-     .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.mergeComponent),
-                                        .exportedInterface = *mergeInterface}});
-  names.centralObject = create(
-    {.mode = decidedByCenter,
-     .objectType = OBJECT_TYPE_CENTRAL,
-     .owningTask = names.task,
-     .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
-                                        .exportedInterface = *centralInterface}});
+  names.task = create({.mode = decidedByCenter, .objectType = OBJECT_TYPE_TASK, .owningTask = std::nullopt, .binding = std::nullopt});
+  names.mergeObject =
+    create({.mode = Encoding::MergeMode{},
+            .objectType = OBJECT_TYPE_COUNTER,
+            .owningTask = names.task,
+            .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.mergeComponent),
+                                               .exportedInterface = *mergeInterface}});
+  names.centralObject =
+    create({.mode = decidedByCenter,
+            .objectType = OBJECT_TYPE_CENTRAL,
+            .owningTask = names.task,
+            .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
+                                               .exportedInterface = *centralInterface}});
 
   // ── Who may host, decided by the task's deciding device ──
 

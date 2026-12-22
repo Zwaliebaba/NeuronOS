@@ -14,7 +14,8 @@
 namespace Neuron::FixtureCore
 {
 
-/// The hash of the description of the one interface `_component` exports.
+/// The hash of the description of the interface `_component` is called by: the one it exports that is its own. An
+/// interface whose name begins with `Nc` is one NeuronCore offers, such as NcKept, which the runtime calls (ADR-068).
 [[nodiscard]] std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const std::uint8_t> _component) noexcept;
 
 } // namespace Neuron::FixtureCore

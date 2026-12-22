@@ -13,12 +13,10 @@
 
 #include <cstddef>
 #include <cstdio>
-#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace
@@ -34,31 +32,23 @@ constexpr std::size_t READ_CHUNK_BYTES = 65536;
 constexpr std::size_t COMPONENT_FILE_BYTES_MAX = std::size_t{15} * 1024 * 1024; // below what one item may be
 constexpr std::uint64_t STORE_TIMEOUT_NANOSECONDS = 30'000'000'000;
 
-constexpr std::string_view MARKER_NAME = "FIXTURE-KEYS.txt";
-constexpr std::string_view MARKER_TEXT = "This installation was made by NeuronCore's fixture tool. Its private keys come from a small\n"
-                                         "number and protect nothing. Put nothing real into it.\n";
-
 void Say(std::string_view _what, std::string_view _subject = {})
 {
   std::fprintf(stderr, "Fixture: %.*s %.*s\n", static_cast<int>(_what.size()), _what.data(), static_cast<int>(_subject.size()),
                _subject.data());
 }
 
-[[nodiscard]] std::filesystem::path PathOf(std::string_view _utf8)
-{
-  return std::filesystem::path(std::u8string(_utf8.begin(), _utf8.end()));
-}
-
-[[nodiscard]] std::FILE* OpenFile(const std::filesystem::path& _path, const wchar_t* _mode) noexcept
+/// The path is a narrow string as the C library reads one, so a component's path is ASCII. Null when it can't be opened.
+[[nodiscard]] std::FILE* OpenFile(const std::string& _path) noexcept
 {
   std::FILE* file = nullptr;
-  return _wfopen_s(&file, _path.c_str(), _mode) == 0 ? file : nullptr;
+  return fopen_s(&file, _path.c_str(), "rb") == 0 ? file : nullptr;
 }
 
 /// Reads a whole file of at most COMPONENT_FILE_BYTES_MAX, a chunk at a time (AGENTS.md R16).
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> ReadFile(std::string_view _path)
 {
-  std::FILE* file = OpenFile(PathOf(_path), L"rb");
+  std::FILE* file = OpenFile(std::string(_path));
   if (file == nullptr)
   {
     Say("can't open", _path);
@@ -87,38 +77,24 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return bytes;
 }
 
-/// Makes the folder and writes one installation into it, on a port of its own: a port opens one installation.
+/// Writes one installation, on a port of its own: a port opens one installation. The folder has to be there, as it has
+/// to be for the launcher (ADR-056).
 [[nodiscard]] bool WriteInstallation(std::string_view _folder, std::span<const std::vector<std::uint8_t>> _records)
 {
-  std::error_code error;
-  std::filesystem::create_directories(PathOf(_folder), error);
-  if (error)
-  {
-    Say("can't make the folder", _folder);
-    return false;
-  }
   const auto port = Neuron::Platform::OpenPort();
   const std::span<const std::uint8_t> installation{
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a path's characters read as the bytes they are
     reinterpret_cast<const std::uint8_t*>(_folder.data()), _folder.size()};
   if (!port || !(*port)->OpenInstallation(installation))
   {
-    Say("can't open the installation", _folder);
+    Say("can't open the installation, whose folder has to exist:", _folder);
     return false;
   }
   const auto written = Neuron::FixtureCore::WriteStore(**port, _records, STORE_TIMEOUT_NANOSECONDS);
   if (!written)
   {
-    Say(written.error() == FixtureFault::StoreNotEmpty ? "the object store holds records already in"
-                                                       : "can't write the object store of",
+    Say(written.error() == FixtureFault::StoreNotEmpty ? "the object store holds records already in" : "can't write the object store of",
         _folder);
-    return false;
-  }
-  std::FILE* marker = OpenFile(PathOf(_folder) / MARKER_NAME, L"wb");
-  const bool isWritten = marker != nullptr && std::fwrite(MARKER_TEXT.data(), 1, MARKER_TEXT.size(), marker) == MARKER_TEXT.size();
-  if (marker == nullptr || std::fclose(marker) != 0 || !isWritten)
-  {
-    Say("can't write the marker file in", _folder);
     return false;
   }
   return true;
@@ -153,8 +129,8 @@ int main()
   }
   const auto mergeComponent = ReadFile(options->mergeComponent);
   const auto centralComponent = ReadFile(options->centralComponent);
-  const auto callerComponent = options->callerComponent.empty() ? std::optional(std::vector<std::uint8_t>{})
-                                                                : ReadFile(options->callerComponent);
+  const auto callerComponent =
+    options->callerComponent.empty() ? std::optional(std::vector<std::uint8_t>{}) : ReadFile(options->callerComponent);
   if (!mergeComponent || !centralComponent || !callerComponent)
   {
     return EXIT_NOT_RUN;
@@ -169,7 +145,8 @@ int main()
   if (!state)
   {
     const bool isComponent = state.error() == FixtureFault::ComponentRefused;
-    Say(isComponent ? "a component is not one, or does not export exactly one interface" : "the time can't be written in a record");
+    Say(isComponent ? "a component is not one, or does not export exactly one interface of its own"
+                    : "the time can't be written in a record");
     return isComponent ? EXIT_REFUSED : EXIT_NOT_RUN;
   }
   if (!WriteInstallation(options->centerFolder, state->centerRecords) || !WriteInstallation(options->edgeFolder, state->edgeRecords))

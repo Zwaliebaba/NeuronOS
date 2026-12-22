@@ -22,11 +22,13 @@ using Bytes = std::vector<std::uint8_t>;
 
 inline constexpr std::uint64_t ISSUED_AT_SECONDS = 1'800'000'000;
 
-/// A component that exports one interface, whose one operation is named `_operation`.
+/// A component that exports one interface of its own, whose one operation is named `_operation`, and, as an object
+/// that keeps writes does, one that the runtime calls.
 inline Bytes ComponentExporting(std::string_view _operation)
 {
   const std::string text = ".version 1\n.interface Object fused export\n  .operation " + std::string(_operation) +
-                           " write\n    .export Run\n.end\n.function Run returns params 1 slots 1\n ret s0\n.end\n";
+                           " write\n    .export Run\n.end\n.interface NcKept fused export\n  .operation Resolved write\n"
+                           "    .export Run\n.end\n.function Run returns params 1 slots 1\n ret s0\n.end\n";
   const auto component = Assembler::Assemble(text);
   Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(component.has_value(), L"the test's component must assemble");
   return component ? *component : Bytes{};

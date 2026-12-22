@@ -57,10 +57,10 @@ Crypto::Hash256 RequireSigned(const Groups& _groups, const Encoding::StoreEntry&
                  L"the signer is a group of the fixture's");
   const Encoding::PublicKey& key = found->second.keys.front();
   const Encoding::Signature& signature = group.signatures.front();
-  Assert::IsTrue(Crypto::VerifySignature({.algorithm = static_cast<Crypto::SignatureAlgorithm>(key.algorithm), .bytes = key.bytes},
-                                         _subject,
-                                         {.algorithm = static_cast<Crypto::SignatureAlgorithm>(signature.algorithm),
-                                          .bytes = signature.bytes}) == Crypto::SignatureFault::None);
+  Assert::IsTrue(
+    Crypto::VerifySignature({.algorithm = static_cast<Crypto::SignatureAlgorithm>(key.algorithm), .bytes = key.bytes}, _subject,
+                            {.algorithm = static_cast<Crypto::SignatureAlgorithm>(signature.algorithm), .bytes = signature.bytes}) ==
+    Crypto::SignatureFault::None);
   return group.keyGroup;
 }
 
@@ -142,8 +142,8 @@ public:
       const Rules::JudgedLog log = Rules::JudgeLog(events, state.names.identity);
       Assert::IsTrue(log.fault == Rules::LogFault::None && log.hasInception && !log.isContested);
       Assert::AreEqual(std::size_t{3}, log.events.size());
-      Assert::IsTrue(std::ranges::all_of(log.standings, [](Rules::EventStanding _standing)
-                                         { return _standing == Rules::EventStanding::Counts; }));
+      Assert::IsTrue(
+        std::ranges::all_of(log.standings, [](Rules::EventStanding _standing) { return _standing == Rules::EventStanding::Counts; }));
       Assert::AreEqual(std::size_t{2}, Rules::MemberCount(log));
       const Rules::DeviceStanding center = Rules::StandingOf(log, state.names.centerDevice);
       const Rules::DeviceStanding edge = Rules::StandingOf(log, state.names.edgeDevice);
@@ -158,9 +158,9 @@ public:
     const auto state = world.Build();
     const auto entries = EntriesOf(state.centerRecords);
     Groups groups;
-    std::map<Crypto::Hash256, Encoding::KeyGroup> signing;  // by device
-    std::map<Crypto::Hash256, Encoding::KeyGroup> working;  // by certificate
-    std::map<Crypto::Hash256, Crypto::Hash256> certifies;   // certificate to device
+    std::map<Crypto::Hash256, Encoding::KeyGroup> signing; // by device
+    std::map<Crypto::Hash256, Encoding::KeyGroup> working; // by certificate
+    std::map<Crypto::Hash256, Crypto::Hash256> certifies;  // certificate to device
     Encoding::ItemLink chainEnd;
     std::size_t signedCount = 0;
     for (std::size_t index = 0; index < entries.size(); ++index)
@@ -223,8 +223,7 @@ public:
                        L"the creations follow each other on one chain");
         const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change->change);
         chainEnd = {.number = read->place.number, .hash = Encoding::LinkOf(read->signer.device, read->place, name)};
-        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
-                       NameOfGroup(working.at(read->signer.certificate)));
+        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) == NameOfGroup(working.at(read->signer.certificate)));
         ++signedCount;
       }
     }
@@ -243,7 +242,7 @@ public:
         {
           Assert::IsTrue(kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS &&
                          kept->value.has_value());
-          const auto keys = Encoding::ReadDeviceKeys(*kept->value);
+          const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
           Assert::IsTrue(keys.has_value() && keys->sealing == Encoding::KeySealing::Open);
           Assert::IsTrue(keys->identity == state.names.identity && keys->device == device && keys->certificate == certificate);
           Assert::IsTrue(Makes(keys->deviceKeys, signing.at(device)));

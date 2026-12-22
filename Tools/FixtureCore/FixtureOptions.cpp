@@ -2,9 +2,7 @@
 #include "pch.h"
 #include "Tools/FixtureCore/FixtureOptions.h"
 
-#include <charconv>
 #include <optional>
-#include <system_error>
 
 namespace Neuron::FixtureCore
 {
@@ -12,14 +10,26 @@ namespace Neuron::FixtureCore
 namespace
 {
 
+/// A decimal number that fits 64 bits.
 [[nodiscard]] std::optional<std::uint64_t> ReadNumber(std::string_view _text) noexcept
 {
-  std::uint64_t number = 0;
-  const char* const end = _text.data() + _text.size();
-  const auto [stop, error] = std::from_chars(_text.data(), end, number);
-  if (_text.empty() || error != std::errc{} || stop != end)
+  if (_text.empty())
   {
     return std::nullopt;
+  }
+  std::uint64_t number = 0;
+  for (const char character : _text)
+  {
+    if (character < '0' || character > '9')
+    {
+      return std::nullopt;
+    }
+    const auto digit = static_cast<std::uint64_t>(character - '0');
+    if (number > (UINT64_MAX - digit) / 10)
+    {
+      return std::nullopt;
+    }
+    number = number * 10 + digit;
   }
   return number;
 }
