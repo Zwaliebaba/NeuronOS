@@ -63,13 +63,14 @@ gets no peer address and the broker does, because the gate sends where the broke
 
 ### Stopping
 
-Ctrl+C stops an installation. The launcher asks the services one after another, `StopService`, in the reverse of the
-order they were started, and asks the next when the last has ended. So a service can still use those before it: the
-runtime can write to the object store until its own end, and the object store stops when nobody can ask it anything.
+Ctrl+C stops an installation, and so does closing the console's window. The launcher asks the services one after another,
+`StopService`, in the reverse of the order they were started, and asks the next when the last has ended. So a service can
+still use those before it: the runtime can write to the object store until its own end, and the object store stops when
+nobody can ask it anything.
 
-A service answers with an empty record, does what must be done and ends with status 0. All together have 4 seconds.
-Whoever has not ended by then ends with the launcher, because each process's job closes with it. That has to be safe
-anyway: a power cut gives no seconds at all.
+A service answers with an empty record, does what must be done and ends with status 0. All together have 4 seconds,
+because Windows ends a program 5 seconds after its console's window is closed. Whoever has not ended by then ends with
+the launcher, because each process's job closes with it. That has to be safe anyway: a power cut gives no seconds at all.
 
 The instances are not asked. They end with their runtime, which is the one to have told them.
 
@@ -95,9 +96,6 @@ processes, one copy of the program for each service because what a program may r
 - **A service that hangs is not noticed** until the installation is stopped. The launcher sees that a process ended, not
   that it stopped working. A regular call would show it, and also end a service whose machine was asleep or slow. It
   waits until there is a service that has hung.
-- **Closing the console's window does not yet stop cleanly.** Windows ends a process once its handler for that event
-  returns, and the port's returns at once. Ctrl+C is not affected. The 4 seconds are chosen to fit in the 5 that Windows
-  gives a handler that waits, for when the port has one.
 - **It limits neither memory nor processor time**, which Platform.md defers.
 
 ## Alternatives
