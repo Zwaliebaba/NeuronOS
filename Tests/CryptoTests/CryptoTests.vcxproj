@@ -157,6 +157,13 @@
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
+    <ClCompile Include="PlatformComparisonTests.cpp" />
+    <ClCompile Include="PlatformCrypto.cpp" />
+    <ClCompile Include="SecretOperations.cpp" />
+    <ClCompile Include="SecretStepsTests.cpp" />
+    <ClCompile Include="StepObserver.cpp" />
+    <ClCompile Include="StepRecorder.cpp" />
+    <ClCompile Include="TimingTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -167,6 +174,11 @@
     <ClInclude Include="WycheproofAead.h" />
     <ClInclude Include="WycheproofX25519.h" />
     <ClInclude Include="NistSlhDsa.h" />
+    <ClInclude Include="PlatformCrypto.h" />
+    <ClInclude Include="RandomInputs.h" />
+    <ClInclude Include="SecretOperations.h" />
+    <ClInclude Include="StepObserver.h" />
+    <ClInclude Include="StepRecorder.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
