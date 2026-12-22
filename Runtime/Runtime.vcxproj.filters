@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="CallValues.cpp" />
     <ClCompile Include="Component.cpp" />
+    <ClCompile Include="HandleTable.cpp" />
     <ClCompile Include="Instance.cpp" />
     <ClCompile Include="Member.cpp" />
   </ItemGroup>
@@ -12,6 +13,7 @@
     <ClInclude Include="Arithmetic.h" />
     <ClInclude Include="CallValues.h" />
     <ClInclude Include="Component.h" />
+    <ClInclude Include="HandleTable.h" />
     <ClInclude Include="Instance.h" />
     <ClInclude Include="Member.h" />
     <ClInclude Include="Memory.h" />
