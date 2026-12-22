@@ -6,6 +6,8 @@
     <ClCompile Include="BrokerStoreCallsTests.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
+    <ClCompile Include="ChunkTests.cpp" />
+    <ClCompile Include="EpochRecordTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
