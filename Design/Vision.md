@@ -206,14 +206,15 @@ another notation may be added beside it, and is not required.
   - **A second implementation to test against.** R14 binds what ships, and a test suite may use the
     platform (R13). So each primitive can be run against the platform's own cryptographic library
     on the same inputs, random ones included, without NeuronCore ever shipping or calling that
-    library.
+    library. *Done for every primitive Windows has*
+    ([ADR-100](ADR/ADR-100-comparing-with-the-platforms-cryptography.md)).
   - **Timing, measured on the build that ships.** Nothing in MSVC shows that code runs in constant
     time, and an optimizer can turn source without a branch into code with one. Whether a secret
-    decides how long an operation takes has to be measured, on the optimized build.
-  - **CI builds Debug only** (AGENTS.md §6), until Release is added for `Crypto` and `CryptoTests`
-    alone *(owner's decision, 2026-12-22)*. Constant time, and a wipe that the optimizer does not
-    remove, are properties of the optimized build, which CI never makes. The new
-    decision narrows the one of 2026-12-19.
+    decides how long an operation takes has to be measured, on the optimized build. *Done on x64, and not on ARM64*
+    ([ADR-101](ADR/ADR-101-secrets-and-the-optimized-build.md)).
+  - **CI builds Release for `Crypto` and `CryptoTests` alone** (AGENTS.md §6; *owner's decision,
+    2026-12-22*, which narrows the one of 2026-12-19). Constant time, and a wipe that the optimizer
+    does not remove, are properties of the optimized build.
   - **How much is written here.** A signature scheme, a key agreement, an encryption construction
     and a session come next, and after them the schemes that hold against a quantum computer.
     ML-KEM and ML-DSA are where practiced implementers have shipped faults in timing: KyberSlash

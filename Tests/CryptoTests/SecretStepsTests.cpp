@@ -76,8 +76,9 @@ std::string FindDifferenceIn(void (*_leak)(OneByte&))
                             .load = [&state](std::span<const std::uint8_t> _secret) { state.secret = _secret[0]; },
                             .run = [&state, _leak] { _leak(state); },
                             .special = {}};
-  StepLog first(4096);
-  StepLog other(4096);
+  // The sanitizer's build takes thousands of steps for a loop of 200.
+  StepLog first(std::size_t{1} << 16u);
+  StepLog other(std::size_t{1} << 16u);
   return FindDifference(operation, {{Bytes{3}, Bytes{3}, Bytes{200}}}, first, other);
 }
 
