@@ -157,14 +157,6 @@ public:
     Assert::IsFalse(result.has_value());
     Assert::IsTrue(result.error() == Platform::PortFault::Invalid);
   }
-
-  TEST_METHOD(ARowNotYetWrittenAnswersFailed)
-  {
-    auto port = Open();
-    const auto store = port->OpenStore("NotYet");
-    Assert::IsFalse(store.has_value());
-    Assert::IsTrue(store.error() == Platform::PortFault::Failed);
-  }
 };
 
 } // namespace Neuron::PlatformTests

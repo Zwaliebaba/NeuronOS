@@ -189,11 +189,6 @@ public:
       Assert::IsFalse(refused.has_value());
       Assert::IsTrue(refused.error() == Platform::PortFault::Invalid);
     }
-    start.program = PROBE;
-    start.grants.storage = true;
-    const auto storage = port->StartProcess(start);
-    Assert::IsFalse(storage.has_value());
-    Assert::IsTrue(storage.error() == Platform::PortFault::Failed);
   }
 
   TEST_METHOD(AProcessGetsItsStartupBytesAndChannelsInOrder)

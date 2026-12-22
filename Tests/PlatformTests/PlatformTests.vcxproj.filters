@@ -6,8 +6,11 @@
     <ClCompile Include="PortTests.cpp" />
     <ClCompile Include="ProcessTests.cpp" />
     <ClCompile Include="UdpTests.cpp" />
+    <ClCompile Include="StoreLogTests.cpp" />
+    <ClCompile Include="StoreTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SimulatedDisk.h" />
   </ItemGroup>
 </Project>
