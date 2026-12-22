@@ -95,6 +95,8 @@ const wchar_t* NameOf(PlatformHash _hash)
 {
   switch (_hash)
   {
+  case PlatformHash::Sha256:
+    return BCRYPT_SHA256_ALGORITHM;
   case PlatformHash::Sha512:
     return BCRYPT_SHA512_ALGORITHM;
   case PlatformHash::Sha3With256Bits:
@@ -319,6 +321,34 @@ Bytes MlKemDecapsulateOnPlatform(std::span<const std::uint8_t> _seed, std::span<
   Check(decapsulate(key.get(), Pointer(_ciphertext), Size(_ciphertext), shared.data(), Size(shared), &byteCount, 0), L"decapsulating");
   Assert::IsTrue(byteCount == shared.size());
   return shared;
+}
+
+PlatformEcdsaSignature SignEcdsaP256OnPlatform(std::span<const std::uint8_t> _digest)
+{
+  const Algorithm algorithm = OpenAlgorithm(BCRYPT_ECDSA_P256_ALGORITHM);
+  BCRYPT_KEY_HANDLE handle = nullptr;
+  Check(BCryptGenerateKeyPair(algorithm.get(), &handle, 256, 0), L"making a P-256 key");
+  const Key key(handle);
+  Check(BCryptFinalizeKeyPair(key.get(), 0), L"finishing a P-256 key");
+  PlatformEcdsaSignature made{.publicKey = ExportKey(key, BCRYPT_ECCPUBLIC_BLOB), .signature = Bytes(64)};
+  made.publicKey.erase(made.publicKey.begin(), made.publicKey.begin() + sizeof(BCRYPT_ECCKEY_BLOB));
+  ULONG byteCount = 0;
+  Check(BCryptSignHash(key.get(), nullptr, Pointer(_digest), Size(_digest), made.signature.data(), Size(made.signature), &byteCount, 0),
+        L"signing with P-256");
+  Assert::IsTrue(made.publicKey.size() == 64 && byteCount == made.signature.size());
+  return made;
+}
+
+bool VerifyEcdsaP256OnPlatform(std::span<const std::uint8_t> _publicKey, std::span<const std::uint8_t> _digest,
+                               std::span<const std::uint8_t> _signature)
+{
+  const Algorithm algorithm = OpenAlgorithm(BCRYPT_ECDSA_P256_ALGORITHM);
+  Bytes blob;
+  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC, .cbKey = 32});
+  blob.insert(blob.end(), _publicKey.begin(), _publicKey.end());
+  const Key key = ImportKeyPair(algorithm, BCRYPT_ECCPUBLIC_BLOB, blob, 0);
+  // It says no in more than one way: a number out of range is not called a wrong signature.
+  return BCryptVerifySignature(key.get(), nullptr, Pointer(_digest), Size(_digest), Pointer(_signature), Size(_signature), 0) >= 0;
 }
 
 } // namespace Neuron::CryptoTests

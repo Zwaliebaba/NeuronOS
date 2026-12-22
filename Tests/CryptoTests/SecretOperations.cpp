@@ -11,6 +11,7 @@
 #include "Crypto/Keccak.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/MlKem768.h"
+#include "Crypto/Sha256.h"
 #include "Crypto/Sha512.h"
 #include "Crypto/X25519.h"
 
@@ -195,6 +196,13 @@ std::vector<SecretOperation> MakeSecretOperations()
                                         }));
   operations.push_back(MakePlain<MESSAGE_BYTES, 64>("BLAKE2b-512", [](auto& _buffers)
                                                     { _buffers.isDone = Crypto::Blake2b(_buffers.secret, _buffers.output); }));
+  operations.push_back(MakePlain<MESSAGE_BYTES, Crypto::SHA256_HASH_BYTES>("SHA-256",
+                                                                           [](auto& _buffers)
+                                                                           {
+                                                                             Crypto::Sha256 hash;
+                                                                             hash.Update(_buffers.secret);
+                                                                             hash.Finish(_buffers.output);
+                                                                           }));
   operations.push_back(MakePlain<MESSAGE_BYTES, Crypto::SHA512_HASH_BYTES>("SHA-512",
                                                                            [](auto& _buffers)
                                                                            {

@@ -5,10 +5,12 @@
 #include "pch.h"
 #include "Crypto/ChaCha20.h"
 #include "Crypto/ChaCha20Poly1305.h"
+#include "Crypto/EcdsaP256.h"
 #include "Crypto/Ed25519.h"
 #include "Crypto/FieldElement25519.h"
 #include "Crypto/Keccak.h"
 #include "Crypto/MlKem768.h"
+#include "Crypto/Sha256.h"
 #include "Crypto/Sha512.h"
 #include "Crypto/X25519.h"
 #include "Crypto/XWing.h"
@@ -42,6 +44,22 @@ std::uint32_t ReadWord(std::span<const std::uint8_t> _bytes, std::size_t _index)
     word |= std::uint32_t{_bytes[_index * 4 + byte]} << (8 * byte);
   }
   return word;
+}
+
+template <typename Hash, std::size_t HashBytes> void CompareSha2(PlatformHash _theirs)
+{
+  RandomInputs inputs;
+  for (int round = 0; round < FAST_ROUND_COUNT; ++round)
+  {
+    const Bytes message = inputs.Draw(inputs.Below(MESSAGE_BYTES_MAX));
+    const std::size_t split = inputs.Below(message.size() + 1);
+    Hash hash;
+    hash.Update(std::span(message).first(split));
+    hash.Update(std::span(message).subspan(split));
+    std::array<std::uint8_t, HashBytes> result{};
+    hash.Finish(result);
+    Assert::IsTrue(ToBytes(result) == HashOnPlatform(_theirs, message, result.size()), inputs.Describe(L"another hash").c_str());
+  }
 }
 
 void CompareKeccak(Crypto::KeccakFunction _ours, PlatformHash _theirs, std::size_t _hashBytes)
@@ -107,21 +125,10 @@ Bytes XWingDecapsulateOnPlatform(std::span<const std::uint8_t> _seed, std::span<
 TEST_CLASS(PlatformComparisonTests)
 {
 public:
-  TEST_METHOD(Sha512)
+  TEST_METHOD(Sha256AndSha512)
   {
-    RandomInputs inputs;
-    for (int round = 0; round < FAST_ROUND_COUNT; ++round)
-    {
-      const Bytes message = inputs.Draw(inputs.Below(MESSAGE_BYTES_MAX));
-      const std::size_t split = inputs.Below(message.size() + 1);
-      Crypto::Sha512 hash;
-      hash.Update(std::span(message).first(split));
-      hash.Update(std::span(message).subspan(split));
-      std::array<std::uint8_t, Crypto::SHA512_HASH_BYTES> result{};
-      hash.Finish(result);
-      Assert::IsTrue(ToBytes(result) == HashOnPlatform(PlatformHash::Sha512, message, result.size()),
-                     inputs.Describe(L"another hash").c_str());
-    }
+    CompareSha2<Crypto::Sha256, Crypto::SHA256_HASH_BYTES>(PlatformHash::Sha256);
+    CompareSha2<Crypto::Sha512, Crypto::SHA512_HASH_BYTES>(PlatformHash::Sha512);
   }
 
   TEST_METHOD(Sha3AndShake)
@@ -216,6 +223,29 @@ public:
       const Bytes hash = HashOnPlatform(PlatformHash::Sha512, seed, 64);
       std::copy_n(hash.begin(), scalar.size(), scalar.begin());
       Assert::IsTrue(Crypto::FieldToBytes(u) == X25519PublicKeyOnPlatform(scalar), inputs.Describe(L"another public key").c_str());
+    }
+  }
+
+  // Windows signs, because nothing here does (ADR-102), and both check.
+  TEST_METHOD(EcdsaP256)
+  {
+    RandomInputs inputs;
+    for (int round = 0; round < SLOW_ROUND_COUNT; ++round)
+    {
+      auto digest = inputs.DrawArray<Crypto::ECDSA_P256_DIGEST_BYTES>();
+      const PlatformEcdsaSignature made = SignEcdsaP256OnPlatform(digest);
+      std::array<std::uint8_t, Crypto::ECDSA_P256_PUBLIC_KEY_BYTES> publicKey{0x04};
+      std::ranges::copy(made.publicKey, publicKey.begin() + 1);
+      std::array<std::uint8_t, Crypto::ECDSA_P256_SIGNATURE_BYTES> signature{};
+      std::ranges::copy(made.signature, signature.begin());
+      Assert::IsTrue(Crypto::VerifyEcdsaP256(publicKey, digest, signature), L"a signature of Windows's was refused");
+
+      // One bit changed in the digest or the signature.
+      const std::size_t place = inputs.Below(digest.size() + signature.size());
+      std::uint8_t& changed = place < digest.size() ? digest[place] : signature[place - digest.size()];
+      changed ^= static_cast<std::uint8_t>(1u << inputs.Below(8));
+      Assert::IsFalse(Crypto::VerifyEcdsaP256(publicKey, digest, signature), L"a changed signature was taken");
+      Assert::IsFalse(VerifyEcdsaP256OnPlatform(made.publicKey, digest, signature));
     }
   }
 

@@ -21,6 +21,7 @@ namespace Neuron::CryptoTests
 
 enum class PlatformHash
 {
+  Sha256,
   Sha512,
   Sha3With256Bits,
   Sha3With512Bits,
@@ -55,5 +56,15 @@ struct PlatformEncapsulation
 [[nodiscard]] Bytes MlKemPublicKeyOnPlatform(std::span<const std::uint8_t> _seed);
 [[nodiscard]] PlatformEncapsulation MlKemEncapsulateOnPlatform(std::span<const std::uint8_t> _publicKey);
 [[nodiscard]] Bytes MlKemDecapsulateOnPlatform(std::span<const std::uint8_t> _seed, std::span<const std::uint8_t> _ciphertext);
+
+/// A new key on P-256 and its signature on `_digest`: x and y, then r and s, each 32 bytes, big-endian.
+struct PlatformEcdsaSignature
+{
+  Bytes publicKey;
+  Bytes signature;
+};
+[[nodiscard]] PlatformEcdsaSignature SignEcdsaP256OnPlatform(std::span<const std::uint8_t> _digest);
+[[nodiscard]] bool VerifyEcdsaP256OnPlatform(std::span<const std::uint8_t> _publicKey, std::span<const std::uint8_t> _digest,
+                                             std::span<const std::uint8_t> _signature);
 
 } // namespace Neuron::CryptoTests
