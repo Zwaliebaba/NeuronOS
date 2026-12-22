@@ -9,8 +9,13 @@ its source. None of this ships: it is in a test suite only.
 
 - RFC 8032, section 7.1: tests 1, 2, 3 and SHA(abc), in `Ed25519Tests.cpp`, and the answer for "abc"
   in `Sha512Tests.cpp`.
+- RFC 7693, appendix A: BLAKE2b of "abc", in `Blake2bTests.cpp`.
+- RFC 7748, sections 5.2 and 6.1: X25519, in `X25519Tests.cpp`.
+- RFC 8439, sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 and appendix A.3: ChaCha20 and Poly1305, in
+  `ChaCha20Poly1305Tests.cpp`.
 
-Copyright (c) 2017 IETF Trust and the persons identified as authors of the code. All rights reserved.
+Copyright (c) 2015, 2016, 2017 and 2018 IETF Trust and the persons identified as authors of the code. All
+rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification, are permitted
 provided that the following conditions are met:
@@ -33,10 +38,27 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT
 TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+## NIST
+
+- `usnistgov/ACVP-Server`, `ML-KEM-keyGen-FIPS203` case 26, in `MlKem768Tests.cpp`, and
+  `ML-KEM-encapDecap-FIPS203` case 26, in `MlKem768Vectors.h`.
+
+The National Institute of Standards and Technology is the source. The cases were changed on 2026-12-22:
+converted from JSON to C++. Its notice:
+
+> NIST-developed software is provided by NIST as a public service. You may use, copy, and distribute copies of the software in any medium, provided that you keep intact this entire notice. You may improve, modify, and create derivative works of the software or any portion of the software, and you may copy and distribute such modifications or works. Modified works should carry a notice stating that you changed the software and should note the date and nature of any such change. Please explicitly acknowledge the National Institute of Standards and Technology as the source of the software. 
+>
+> NIST-developed software is expressly provided "AS IS." NIST MAKES NO WARRANTY OF ANY KIND, EXPRESS, IMPLIED, IN FACT, OR ARISING BY OPERATION OF LAW, INCLUDING, WITHOUT LIMITATION, THE IMPLIED WARRANTY OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT, AND DATA ACCURACY. NIST NEITHER REPRESENTS NOR WARRANTS THAT THE OPERATION OF THE SOFTWARE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT ANY DEFECTS WILL BE CORRECTED. NIST DOES NOT WARRANT OR MAKE ANY REPRESENTATIONS REGARDING THE USE OF THE SOFTWARE OR THE RESULTS THEREOF, INCLUDING BUT NOT LIMITED TO THE CORRECTNESS, ACCURACY, RELIABILITY, OR USEFULNESS OF THE SOFTWARE.
+>
+> You are solely responsible for determining the appropriateness of using and distributing the software and you assume all risks associated with its use, including but not limited to the risks and costs of program errors, compliance with applicable laws, damage to or loss of data, programs or equipment, and the unavailability or interruption of operation. This software is not intended to be used in any situation where a failure could cause risk of injury or damage to property. The software developed by NIST employees is not subject to copyright protection within the United States.
+
 ## Project Wycheproof
 
 - `testvectors_v1/ed25519_test.json` at commit cb2308fa39a7, in `WycheproofEd25519.h`, converted from
   JSON to C++.
+- `testvectors_v1/chacha20_poly1305_test.json` and `xchacha20_poly1305_test.json` at the same commit, in
+  `WycheproofAead.h`, `x25519_test.json` in `WycheproofX25519.h`, and `mlkem_768_test.json` and
+  `mlkem_768_encaps_test.json` in `MlKem768Vectors.h`, converted in the same way and cut to what is used.
 
 https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 

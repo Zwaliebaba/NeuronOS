@@ -27,11 +27,12 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
 KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
 KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST, \
   KIND_CHAIN_LINK = range(9, 17)
+KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
-           "AnswerRecord", "Credentials", "SignatureRecord", "StartedPrograms", "ServiceStart", "LauncherCall",
-           "LauncherAnswer", "ServiceCall", "StoreRecord"]
+           "AnswerRecord", "Credentials", "SignatureRecord", "StartedPrograms", "EpochRecord", "KeyGrant", "Chunk",
+           "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord"]
 
 
 def u8(value):
@@ -186,6 +187,19 @@ def answers():
   }
 
 
+def wrapped(fill, algorithm, byte, count):
+  return name(fill) + u32(algorithm) + sized(bytes([byte]) * count)
+
+
+def epoch_head():
+  hosting = listed([name(0xB1), name(0xB2)])
+  return VERSION + name(0x68) + SIGNER + link_place(8, 0x61) + POSITION + hosting + name(0xB3)
+
+
+def grant_head():
+  return VERSION + name(0xA2) + SIGNER + link_place(9, 0x61) + POSITION + optional(name(0xB1))
+
+
 def signature_record(subject):
   sign = lambda key_group, *signatures: group_name(key_group) + listed(
     [u32(algorithm) + sized(bytes([fill]) * count) for algorithm, fill, count in signatures])
@@ -242,6 +256,10 @@ def samples():
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
   found.append(("ManifestOfTwoChunks", "Manifest", KIND_MANIFEST, head + chunks))
+  epoch = epoch_head() + wrapped(0xC1, 257, 0xD1, 40) + listed([wrapped(0xC0, 257, 0xD2, 40), wrapped(0xC2, 300, 0xD3, 7)])
+  found.append(("Epoch", "EpochRecord", KIND_EPOCH, epoch))
+  found.append(("Grant", "KeyGrant", KIND_KEY_GRANT, grant_head() + wrapped(0xC3, 257, 0xD4, 40)))
+  found.append(("Chunk", "Chunk", KIND_CHUNK, VERSION + sized(b"\xE1" * 35)))
   found.append(("ManifestOfNothing", "Manifest", KIND_MANIFEST, head + listed([])))
   found += [(sample, "CallRecord", KIND_CALL, data) for sample, data in calls().items()]
   found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
@@ -271,8 +289,8 @@ def follow_chain(device, items):
 
 
 def named_values():
-  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint and a
-  chain's links."""
+  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, a chain's
+  links, and what a wrap is bound to."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
@@ -280,6 +298,8 @@ def named_values():
     "RequestFingerprint": hash_of(KIND_REQUEST, request),
     "FirstLink": follow_chain(name(0x11), [name(0xB1)]),
     "ThirdLink": follow_chain(name(0x11), [name(0xB1), name(0xB2), name(0xB3)]),
+    "EpochContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_EPOCH) + epoch_head()),
+    "GrantContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_KEY_GRANT) + grant_head()),
   }
 
 

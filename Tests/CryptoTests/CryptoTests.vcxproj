@@ -138,13 +138,22 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Blake2bTests.cpp" />
+    <ClCompile Include="ChaCha20Poly1305Tests.cpp" />
     <ClCompile Include="ConstantTimeTests.cpp" />
+    <ClCompile Include="ContentCipherTests.cpp" />
+    <ClCompile Include="HandshakeTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
+    <ClCompile Include="HkdfTests.cpp" />
+    <ClCompile Include="KeccakTests.cpp" />
+    <ClCompile Include="KeyWrapTests.cpp" />
+    <ClCompile Include="MlKem768Tests.cpp" />
     <ClCompile Include="SecureWipeTests.cpp" />
     <ClCompile Include="Sha512Tests.cpp" />
     <ClCompile Include="FieldElement25519Tests.cpp" />
     <ClCompile Include="Ed25519Tests.cpp" />
     <ClCompile Include="SignatureTests.cpp" />
+    <ClCompile Include="SessionCipherTests.cpp" />
+    <ClCompile Include="X25519Tests.cpp" />
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
@@ -153,6 +162,10 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="HexBytes.h" />
     <ClInclude Include="WycheproofEd25519.h" />
+    <ClInclude Include="TestBytes.h" />
+    <ClInclude Include="MlKem768Vectors.h" />
+    <ClInclude Include="WycheproofAead.h" />
+    <ClInclude Include="WycheproofX25519.h" />
     <ClInclude Include="NistSlhDsa.h" />
   </ItemGroup>
   <ItemGroup>
