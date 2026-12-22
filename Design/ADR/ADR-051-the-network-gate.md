@@ -117,7 +117,7 @@ cost nothing to change.
   and the gate as a program on a simulated machine: a handshake both ways, a flood from made-up addresses with a broker that does not
   answer, more to send than the platform holds, and each way it ends.
 - **`Fuzz/GateFuzz`** runs scripts of what arrives and what the broker sends, and holds the gate to the promises
-  above. It ran 957,000 scripts in three runs of 55 s, clean.
+  above. It ran 1.69 million scripts in five runs of 50 s, clean.
 - **36 single changes** to the code were each run against the suite. Eight were not noticed. Five of those have a test
   now. The other three change nothing that can be seen: two make the gate do later or again what it does anyway, and in
   the third the IPC cancels the call by itself.
