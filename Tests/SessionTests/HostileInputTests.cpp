@@ -1,16 +1,20 @@
 // Tests/SessionTests/HostileInputTests.cpp
 //
-// The null cipher lets anybody through, so here everything a session reads can be wrong: real traffic with bytes
-// changed on the way, and content nobody honest would send. Nothing may end twice, run on or leave its bounds, which
-// AddressSanitizer watches in the Asan configuration.
+// What can be wrong with what a session reads: real traffic with bytes changed on the way, what strangers send, and content
+// that nobody honest would put under the session's keys, since a device of yours may have been taken over. Nothing may end
+// twice, run on or leave its bounds, which AddressSanitizer watches in the Asan configuration.
 #include "pch.h"
 #include "CppUnitTest.h"
 #include "Session/Endpoint.h"
+#include "Session/KeyAgreement.h"
 #include "Tests/SessionTests/SimulatedLink.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <set>
+#include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -47,12 +51,8 @@ public:
   {
     auto content = Encoding::WriteSessionContent(_content);
     Assert::IsTrue(content.has_value());
-    content->resize(content->size() + Crypto::AEAD_TAG_BYTES);
-    const auto datagram = Encoding::WriteDatagram(
-      Encoding::SealedDatagram{.receiverId = m_receiverId, .keyPhase = 0, .number = m_nextNumber, .sealed = *content});
-    Assert::IsTrue(datagram.has_value());
+    link.At(1).Receive(AddressOf(0), std::vector<Bytes>{link.observer.Seal(m_receiverId, m_nextNumber, *content)}, link.now);
     m_nextNumber += 1;
-    link.At(1).Receive(AddressOf(0), std::vector<Bytes>{*datagram}, link.now);
   }
 
   SimulatedLink link;
@@ -70,6 +70,40 @@ private:
                                            .index = _index,
                                            .count = _count,
                                            .bytes = Bytes(_byteCount, std::uint8_t{5})}}};
+}
+
+[[nodiscard]] Bytes HelloWith(std::uint64_t _starterId, const Bytes& _message)
+{
+  return Encoding::WriteDatagram(
+           Encoding::HelloDatagram{.starterId = _starterId, .cookie = {}, .place = {.index = 0, .count = 1}, .piece = _message})
+    .value_or(Bytes{});
+}
+
+/// A hello as a stranger makes it, who has a session key and no device of yours.
+[[nodiscard]] Bytes StrangersHello()
+{
+  PlainIdentity identity(50);
+  SeededRandomness randomness(50);
+  const auto agreement = Session::KeyAgreement::Start(identity, randomness, 1);
+  Assert::IsTrue(agreement != nullptr);
+  return agreement->Message();
+}
+
+/// The hello's two datagrams, with a cookie that a gate has already looked at.
+[[nodiscard]] std::vector<Bytes> PiecesOf(std::uint64_t _starterId, const Bytes& _hello)
+{
+  std::vector<Bytes> datagrams;
+  for (std::uint8_t index = 0; index < 2; ++index)
+  {
+    const std::span<const std::uint8_t> rest = std::span(_hello).subspan(index * Encoding::HELLO_PIECE_BYTES);
+    const auto datagram =
+      Encoding::WriteDatagram(Encoding::HelloDatagram{.starterId = _starterId,
+                                                      .cookie = {},
+                                                      .place = {.index = index, .count = 2},
+                                                      .piece = rest.first(std::min(rest.size(), Encoding::HELLO_PIECE_BYTES))});
+    datagrams.push_back(datagram.value_or(Bytes{}));
+  }
+  return datagrams;
 }
 
 } // namespace
@@ -91,9 +125,6 @@ public:
           _bytes[place] = static_cast<std::uint8_t>(random.Next() & 0xFFu);
         }
       };
-      // What was changed may be a request's name, so a request can come twice here and be answered to no avail.
-      link.onArrived = [](SimulatedLink& _link, std::uint8_t _machine, const Session::RequestArrived& _request)
-      { static_cast<void>(_link.At(_machine).Answer(_request.exchange, Bytes(_request.request), _link.now + SECOND)); };
       std::vector<Session::RequestId> ids;
       for (std::uint8_t request = 0; request < 6; ++request)
       {
@@ -103,7 +134,18 @@ public:
       link.Run(4 * SECOND);
       for (const Session::RequestId id : ids)
       {
-        Assert::IsTrue(link.EndOf(0, id) != nullptr, L"a request did not end");
+        const Session::RequestEnded* ended = link.EndOf(0, id);
+        Assert::IsTrue(ended != nullptr, L"a request did not end");
+        const auto request = static_cast<std::uint8_t>(id - ids.front());
+        Assert::IsTrue(ended->outcome != Session::RequestOutcome::Answered || ended->answer == Bytes(1 + request * 700u, request));
+      }
+      // What arrives is what was sent, and each request once.
+      std::set<std::uint8_t> seen;
+      for (const Session::RequestArrived& arrived : link.machines[1]->arrived)
+      {
+        const std::uint8_t request = arrived.request.front();
+        Assert::IsTrue(arrived.device == DeviceName(0) && arrived.request == Bytes(1 + request * 700u, request));
+        Assert::IsTrue(seen.insert(request).second, L"a request was handed over twice");
       }
     }
   }
@@ -175,48 +217,107 @@ public:
     Assert::AreEqual(std::size_t{1}, open.link.machines[1]->arrived.size());
   }
 
-  TEST_METHOD(AFinishIsFromTheDeviceThatSaidHello)
+  TEST_METHOD(ABuildWithoutEncryptionGetsNoAnswer)
   {
-    SimulatedLink link(3);
-    const auto hello = Encoding::WriteSessionGreeting({.device = DeviceName(0)});
-    const auto finish = Encoding::WriteSessionGreeting({.device = DeviceName(2)});
-    Assert::IsTrue(hello.has_value() && finish.has_value());
-    const auto helloDatagram =
-      Encoding::WriteDatagram(Encoding::HelloDatagram{.starterId = 5, .cookie = {}, .place = {.index = 0, .count = 1}, .piece = *hello});
-    link.At(1).Receive(AddressOf(0), std::vector<Bytes>{helloDatagram.value_or(Bytes{})}, link.now);
-    const auto replies = link.At(1).TakeDatagrams();
-    Assert::AreEqual(std::size_t{1}, replies.size());
-    const auto reply = Encoding::ReadDatagram(replies.front().bytes);
-    const auto* read = reply ? std::get_if<Encoding::ReplyDatagram>(&*reply) : nullptr;
-    Assert::IsTrue(read != nullptr);
-    const auto finishWith = [&](const Bytes& _greeting)
+    // The first stage's hello: version 1, and the name of the device in the clear.
+    Bytes greeting{1, 0};
+    greeting.resize(2 + Crypto::HASH256_BYTES, std::uint8_t{1});
+    SimulatedLink link;
+    link.At(1).Receive(AddressOf(0), std::vector<Bytes>{HelloWith(7, greeting)}, link.now);
+    link.At(1).Advance(link.now);
+    Assert::IsTrue(link.At(1).TakeDatagrams().empty());
+
+    // And its reply, to a hello of this build's.
+    std::size_t replyCount = 0;
+    link.fateOf = [&](std::uint8_t _from, std::uint8_t, const Bytes& _bytes)
     {
-      const auto datagram = Encoding::WriteDatagram(
-        Encoding::FinishDatagram{.answererId = read->answererId, .place = {.index = 0, .count = 1}, .piece = _greeting});
-      link.At(1).Receive(AddressOf(0), std::vector<Bytes>{datagram.value_or(Bytes{})}, link.now);
-      link.At(1).Advance(link.now);
-      return link.At(1).TakeDatagrams().size();
+      const auto datagram = Encoding::ReadDatagram(_bytes);
+      const auto* reply = datagram ? std::get_if<Encoding::ReplyDatagram>(&*datagram) : nullptr;
+      if (reply == nullptr || _from != 1)
+      {
+        return Fate{ONE_WAY_NANOSECONDS};
+      }
+      ++replyCount;
+      const auto old = Encoding::WriteDatagram(Encoding::ReplyDatagram{
+        .starterId = reply->starterId, .answererId = reply->answererId, .place = {.index = 0, .count = 1}, .piece = greeting});
+      link.At(0).Receive(AddressOf(1), std::vector<Bytes>{old.value_or(Bytes{})}, link.now);
+      return Fate{};
     };
-    Assert::AreEqual(std::size_t{0}, finishWith(*finish), L"a connection was opened for another device");
-    Assert::AreEqual(std::size_t{1}, finishWith(*hello), L"an open connection begins with a ping");
+    const auto id = link.Ask(0, 1, {1}, 20 * SECOND);
+    link.Run(20 * SECOND);
+    Assert::IsTrue(replyCount > 0);
+    Assert::IsTrue(link.EndOf(0, id) != nullptr && link.EndOf(0, id)->outcome == Session::RequestOutcome::Unreachable);
+    Assert::IsTrue(link.requestBytesSent.empty());
   }
 
   TEST_METHOD(AStrangersHellosTakeABoundedRoom)
   {
     SimulatedLink link;
-    const auto greeting = Encoding::WriteSessionGreeting({.device = DeviceName(0)});
-    Assert::IsTrue(greeting.has_value());
-    for (std::uint64_t starter = 1; starter <= 10 * Session::HALF_OPEN_MAX; ++starter)
+    const Bytes hello = StrangersHello();
+    // As many senders as there are places, each with more hellos than it may have, for as long as the honest one tries.
+    std::uint64_t starter = 1;
+    const auto flood = [&]
     {
-      const auto hello = Encoding::WriteDatagram(
-        Encoding::HelloDatagram{.starterId = starter, .cookie = {}, .place = {.index = 0, .count = 1}, .piece = *greeting});
-      Assert::IsTrue(hello.has_value());
-      link.At(1).Receive(AddressOf(0), std::vector<Bytes>{*hello}, link.now);
-    }
-    // The newest hello still gets through.
+      for (std::uint8_t sender = 0; sender < 32; ++sender)
+      {
+        Encoding::PeerAddress address = AddressOf(100);
+        address.ipv6[0] = 0x20;
+        address.ipv6[7] = sender;
+        address.ipv6[12] = static_cast<std::uint8_t>(starter & 0xFFu); // changes, and costs its sender nothing
+        link.At(1).Receive(address, PiecesOf(starter, hello), link.now);
+        ++starter;
+      }
+    };
     const auto id = link.Ask(0, 1, {1}, 2 * SECOND);
-    link.Run(2 * SECOND);
+    for (std::uint32_t step = 0; step < 20; ++step)
+    {
+      flood();
+      link.Run(5 * MILLISECOND);
+    }
+    link.Run(SECOND);
     Assert::IsTrue(link.EndOf(0, id) != nullptr && link.EndOf(0, id)->outcome == Session::RequestOutcome::Answered);
+    Assert::IsTrue(link.machines[1]->arrived.size() == 1);
+  }
+
+  TEST_METHOD(OneSenderPushesOutOnlyItsOwnHellos)
+  {
+    SimulatedLink link;
+    const Bytes hello = StrangersHello();
+    Encoding::PeerAddress elsewhere = AddressOf(77);
+    elsewhere.ipv6[0] = 0x20;
+    // The honest finish takes a while, and meanwhile one sender fills all that it can.
+    link.fateOf = [&](std::uint8_t, std::uint8_t, const Bytes& _bytes)
+    { return Fate{_bytes[2] == 5 ? 100 * MILLISECOND : ONE_WAY_NANOSECONDS}; };
+    const auto id = link.Ask(0, 1, {1}, 2 * SECOND);
+    link.Run(4 * ONE_WAY_NANOSECONDS + MILLISECOND);
+    for (std::uint64_t starter = 1; starter <= 4 * Session::HALF_OPEN_MAX; ++starter)
+    {
+      link.At(1).Receive(elsewhere, PiecesOf(starter, hello), link.now);
+    }
+    link.Run(500 * MILLISECOND);
+    Assert::IsTrue(link.EndOf(0, id) != nullptr && link.EndOf(0, id)->outcome == Session::RequestOutcome::Answered);
+  }
+
+  TEST_METHOD(AReplayedDatagramChangesNothing)
+  {
+    SimulatedLink link;
+    std::vector<std::pair<std::uint8_t, Bytes>> seen;
+    link.fateOf = [&seen](std::uint8_t _from, std::uint8_t, const Bytes& _bytes)
+    {
+      seen.emplace_back(_from, _bytes);
+      return Fate{ONE_WAY_NANOSECONDS};
+    };
+    link.Ask(0, 1, {1}, SECOND);
+    link.Run(SECOND);
+    const auto recorded = seen;
+    for (const auto& [from, bytes] : recorded)
+    {
+      link.At(from == 0 ? 1 : 0).Receive(AddressOf(from), std::vector<Bytes>{bytes}, link.now);
+    }
+    const std::size_t sentCount = link.sentCount;
+    link.Run(SECOND);
+    Assert::AreEqual(std::size_t{1}, link.machines[1]->arrived.size());
+    Assert::AreEqual(sentCount, link.sentCount, L"an endpoint answered what it had seen before");
   }
 };
 

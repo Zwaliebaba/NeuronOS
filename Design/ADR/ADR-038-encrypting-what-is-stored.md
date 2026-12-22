@@ -81,7 +81,8 @@ The suite was built and run in the container under clang, and under g++ with Add
 UndefinedBehaviorSanitizer. MSVC builds it in CI only, in Debug and Asan. **Release was not built
 with MSVC, and no timing was measured on any build**: that the code is free of branches and lookups
 on secrets is a claim from reading it ([Vision.md](../Vision.md#open-topics), "Assurance for the
-cryptography"). Nobody but its author has reviewed it, so it is not yet trusted with a real secret
+cryptography"). [ADR-101](ADR-101-secrets-and-the-optimized-build.md) has since shown it of the
+machine code of MSVC's Release on x64. Nobody but its author has reviewed it, so it is not yet trusted with a real secret
 (AGENTS.md R15).
 
 ## What this forecloses

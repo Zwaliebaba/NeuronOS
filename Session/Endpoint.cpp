@@ -93,10 +93,29 @@ JoinMessage(const Kind& _first, std::span<const std::vector<std::uint8_t>> _data
   return std::min(_request.deadlineNanoseconds, _request.waitingSinceNanoseconds + REACH_NANOSECONDS);
 }
 
+/// From when on an end of a connection tries for new keys.
+[[nodiscard]] std::uint64_t NewKeysAtNanoseconds(const Connection& _connection) noexcept
+{
+  return _connection.OpenedNanoseconds() + (_connection.IsStarter() ? NEW_KEYS_NANOSECONDS : NEW_KEYS_ANSWERER_NANOSECONDS);
+}
+
+/// How long a connection that is not in use is kept without a sign of life.
+[[nodiscard]] std::uint64_t ForgottenAtNanoseconds(const Connection& _connection) noexcept
+{
+  if (!_connection.IsShared())
+  {
+    return _connection.OpenedNanoseconds() + UNSHARED_CONNECTION_NANOSECONDS;
+  }
+  const std::uint64_t heard = _connection.LastHeardNanoseconds();
+  return std::min(heard + IDLE_CONNECTION_NANOSECONDS,
+                  std::max(heard, _connection.OpenedNanoseconds() + NEW_KEYS_ANSWERER_NANOSECONDS) + IDLE_OLD_KEYS_NANOSECONDS);
+}
+
 } // namespace
 
-Endpoint::Endpoint(const Crypto::Hash256& _ownDevice, Randomness& _randomness) noexcept
+Endpoint::Endpoint(const Crypto::Hash256& _ownDevice, SessionIdentity& _identity, Randomness& _randomness) noexcept
   : m_ownDevice(_ownDevice),
+    m_identity(_identity),
     m_randomness(_randomness)
 {
 }
@@ -124,7 +143,8 @@ void Endpoint::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
   }
   for (auto entry = m_connections.begin(); entry != m_connections.end();)
   {
-    if (!isGone(entry->second.Ends().device))
+    const ConnectionEnds& ends = entry->second.Ends();
+    if (!isGone(ends.device) && m_identity.StillStands(ends.device, ends.proof))
     {
       ++entry;
       continue;
@@ -132,7 +152,6 @@ void Endpoint::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
     entry->second.Close(m_events);
     entry = m_connections.erase(entry);
   }
-  std::erase_if(m_halfOpen, [&isGone](const auto& _entry) { return isGone(_entry.second.ends.device); });
 
   for (const Crypto::Hash256& device : _devices)
   {
@@ -168,7 +187,7 @@ std::expected<RequestId, AskFault> Endpoint::Ask(const Crypto::Hash256& _device,
   WaitingRequest request{
     .id = id, .bytes = std::move(_request), .deadlineNanoseconds = _deadlineNanoseconds, .waitingSinceNanoseconds = _nowNanoseconds};
   const auto connection = m_connections.find(peer.current);
-  if (connection != m_connections.end())
+  if (connection != m_connections.end() && _nowNanoseconds - connection->second.OpenedNanoseconds() < OLD_KEYS_NANOSECONDS)
   {
     connection->second.Ask(std::move(request), _nowNanoseconds);
   }
@@ -289,8 +308,14 @@ void Endpoint::Advance(std::uint64_t _nowNanoseconds) noexcept
   for (auto entry = m_connections.begin(); entry != m_connections.end();)
   {
     Connection& connection = entry->second;
+    if (_nowNanoseconds - connection.OpenedNanoseconds() >= KEYS_NANOSECONDS_MAX)
+    {
+      connection.Close(m_events);
+      entry = m_connections.erase(entry);
+      continue;
+    }
     connection.Advance(_nowNanoseconds, m_datagrams, m_events);
-    if (connection.IsIdle() && _nowNanoseconds - connection.LastHeardNanoseconds() >= IDLE_CONNECTION_NANOSECONDS)
+    if (connection.IsIdle() && _nowNanoseconds >= ForgottenAtNanoseconds(connection))
     {
       entry = m_connections.erase(entry);
     }
@@ -327,16 +352,25 @@ std::uint64_t Endpoint::NextWakeNanoseconds() const noexcept
       connection != m_connections.end() ? connection->second.WaitingSinceNanoseconds() : std::nullopt;
     if (waitingSince)
     {
-      wake = std::min(wake, *waitingSince + RECONNECT_NANOSECONDS);
+      wake = std::min(wake, *waitingSince + connection->second.PatienceNanoseconds());
+    }
+    if (m_connections.contains(peer.opening))
+    {
+      wake = std::min(wake, peer.openingUntilNanoseconds);
+    }
+    else if (connection != m_connections.end() && !peer.dial && !connection->second.IsIdle())
+    {
+      wake = std::min(wake, std::max(NewKeysAtNanoseconds(connection->second), peer.nextNewKeysNanoseconds));
+    }
+    if (connection != m_connections.end() && !connection->second.IsIdle())
+    {
+      wake = std::min(wake, connection->second.OpenedNanoseconds() + OLD_KEYS_NANOSECONDS);
     }
   }
   for (const auto& [ownId, connection] : m_connections)
   {
     wake = std::min(wake, connection.NextWakeNanoseconds());
-    if (connection.IsIdle())
-    {
-      wake = std::min(wake, connection.LastHeardNanoseconds() + IDLE_CONNECTION_NANOSECONDS);
-    }
+    wake = std::min(wake, connection.IsIdle() ? ForgottenAtNanoseconds(connection) : connection.OpenedNanoseconds() + KEYS_NANOSECONDS_MAX);
   }
   return wake;
 }
@@ -369,11 +403,6 @@ std::optional<Encoding::ConnectionId> Endpoint::DrawId() noexcept
     }
   }
   return std::nullopt;
-}
-
-std::vector<std::uint8_t> Endpoint::OwnGreeting() const noexcept
-{
-  return Encoding::WriteSessionGreeting({.device = m_ownDevice}).value_or(std::vector<std::uint8_t>{});
 }
 
 std::size_t Endpoint::OpenRequestCount(const Crypto::Hash256& _device, const Peer& _peer) const noexcept
@@ -438,143 +467,262 @@ void Endpoint::OnCookie(const Encoding::PeerAddress& _address, const Encoding::C
 void Endpoint::OnHello(const Encoding::PeerAddress& _address, Encoding::ConnectionId _starterId, std::span<const std::uint8_t> _hello,
                        std::uint64_t _nowNanoseconds) noexcept
 {
-  const auto greeting = Encoding::ReadSessionGreeting(_hello);
-  if (!greeting || !m_peers.contains(greeting->device))
-  {
-    return;
-  }
-  const auto isSameStarter = [&](const ConnectionEnds& _ends)
-  { return _ends.peerId == _starterId && _ends.device == greeting->device && _ends.address == _address; };
+  // A hello that is sent again is answered with the same reply. One with other bytes is another handshake, whatever ID it
+  // bears: its sender may have copied that.
   for (const auto& [ownId, halfOpen] : m_halfOpen)
   {
-    if (isSameStarter(halfOpen.ends))
+    if (halfOpen.starterId == _starterId && halfOpen.address == _address && std::ranges::equal(halfOpen.hello, _hello))
     {
       Send(_address, halfOpen.reply);
       return;
     }
   }
-  if (std::ranges::any_of(m_connections, [&isSameStarter](const auto& _entry) { return isSameStarter(_entry.second.Ends()); }))
+  if (std::ranges::any_of(m_connections, [&](const auto& _entry)
+                          { return _entry.second.Ends().peerId == _starterId && _entry.second.Ends().address == _address; }))
   {
     return; // a hello that was late: the starter has had its reply
   }
 
+  if (!m_budget.Take(_address, IsKnownSender(_address), _nowNanoseconds))
+  {
+    return; // as if it had been lost: the starter sends it again
+  }
   const std::optional<Encoding::ConnectionId> ownId = DrawId();
   if (!ownId)
   {
     return;
   }
-  Datagrams reply =
-    CutMessage(OwnGreeting(), Encoding::REPLY_PIECE_BYTES, [&](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
-               { return Encoding::ReplyDatagram{.starterId = _starterId, .answererId = *ownId, .place = _place, .piece = _piece}; });
-  if (m_halfOpen.size() >= HALF_OPEN_MAX)
+  auto agreement = KeyAgreement::Answer(m_identity, m_randomness, _hello, _starterId, *ownId);
+  if (agreement == nullptr)
   {
-    m_halfOpen.erase(std::ranges::min_element(m_halfOpen, {}, [](const auto& _entry) { return _entry.second.repliedAtNanoseconds; }));
+    return;
   }
+  Datagrams reply =
+    CutMessage(agreement->Message(), Encoding::REPLY_PIECE_BYTES, [&](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
+               { return Encoding::ReplyDatagram{.starterId = _starterId, .answererId = *ownId, .place = _place, .piece = _piece}; });
+  MakeHalfOpenRoom(_address);
   Send(_address, reply);
-  m_halfOpen.emplace(*ownId, HalfOpen{.ends = {.ownId = *ownId, .peerId = _starterId, .device = greeting->device, .address = _address},
+  m_halfOpen.emplace(*ownId, HalfOpen{.starterId = _starterId,
+                                      .address = _address,
                                       .repliedAtNanoseconds = _nowNanoseconds,
+                                      .hello = std::vector<std::uint8_t>(_hello.begin(), _hello.end()),
+                                      .agreement = std::move(agreement),
                                       .reply = std::move(reply)});
 }
 
 void Endpoint::OnReply(const Encoding::PeerAddress& _address, const Encoding::ReplyDatagram& _datagram,
                        std::span<const std::uint8_t> _reply, std::uint64_t _nowNanoseconds) noexcept
 {
-  const auto greeting = Encoding::ReadSessionGreeting(_reply);
-  if (!greeting)
+  const auto entry = std::ranges::find_if(m_peers,
+                                          [&](const auto& _entry)
+                                          {
+                                            const std::optional<Dial>& dial = _entry.second.dial;
+                                            return dial && dial->ownId == _datagram.starterId && dial->address == _address;
+                                          });
+  if (entry == m_peers.end())
   {
     return;
   }
-  // A machine that is there and is not the one that was asked for is no answer: the dial goes on until it ends.
-  const auto entry = m_peers.find(greeting->device);
-  const std::optional<Dial> dial = entry != m_peers.end() ? entry->second.dial : std::nullopt;
-  if (!dial || dial->ownId != _datagram.starterId || dial->address != _address || !dial->firstHelloNanoseconds || !MakeRoom())
+  auto& [device, peer] = *entry;
+  if (!peer.dial || peer.dial->agreement == nullptr || _nowNanoseconds - peer.dial->helloNanoseconds >= HELLO_NANOSECONDS)
   {
+    return;
+  }
+  // A reply that is not from the machine that was asked for is no answer: the dial goes on until it ends.
+  std::optional<Agreed> agreed = peer.dial->agreement->TakeReply(_reply, _datagram.answererId, device);
+  if (!agreed)
+  {
+    return;
+  }
+  const Encoding::ConnectionId ownId = peer.dial->ownId;
+  // From the first hello on, so it is too long rather than too short when some were lost.
+  const std::uint64_t roundTrip = _nowNanoseconds - peer.dial->helloNanoseconds;
+  peer.dial.reset();
+  if (!MakeRoom(device, peer))
+  {
+    peer.nextNewKeysNanoseconds = _nowNanoseconds + NEW_KEYS_PAUSE_NANOSECONDS;
     return;
   }
   Datagrams finish =
-    CutMessage(OwnGreeting(), Encoding::FINISH_PIECE_BYTES, [&](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
+    CutMessage(agreed->finish, Encoding::FINISH_PIECE_BYTES, [&](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
                { return Encoding::FinishDatagram{.answererId = _datagram.answererId, .place = _place, .piece = _piece}; });
-  Open({.ownId = dial->ownId, .peerId = _datagram.answererId, .device = greeting->device, .address = _address}, std::move(finish),
-       *dial->firstHelloNanoseconds, _nowNanoseconds);
+  // The other end may not take the finish. Until it is heard on the new connection, nothing goes there.
+  const ConnectionEnds ends{
+    .ownId = ownId, .peerId = _datagram.answererId, .device = device, .address = _address, .proof = std::move(agreed->proof)};
+  m_connections.try_emplace(ownId, ends, std::move(agreed->keys), std::move(finish), _nowNanoseconds, _nowNanoseconds);
+  peer.opening = ownId;
+  peer.openingUntilNanoseconds = _nowNanoseconds + std::clamp(2 * roundTrip, OPENING_NANOSECONDS_MIN, OPENING_NANOSECONDS_MAX);
 }
 
 void Endpoint::OnFinish(const Encoding::PeerAddress& _address, Encoding::ConnectionId _answererId, std::span<const std::uint8_t> _finish,
                         std::uint64_t _nowNanoseconds) noexcept
 {
-  const auto greeting = Encoding::ReadSessionGreeting(_finish);
   const auto entry = m_halfOpen.find(_answererId);
-  if (!greeting || entry == m_halfOpen.end() || entry->second.ends.device != greeting->device || entry->second.ends.address != _address ||
-      !MakeRoom())
+  // Its age is asked here too: after a machine slept this may be the first thing that runs.
+  if (entry == m_halfOpen.end() || entry->second.address != _address ||
+      _nowNanoseconds - entry->second.repliedAtNanoseconds >= HALF_OPEN_NANOSECONDS)
   {
     return;
   }
-  const ConnectionEnds ends = entry->second.ends;
+  std::optional<Agreed> agreed = entry->second.agreement->TakeFinish(_finish);
+  if (!agreed)
+  {
+    if (entry->second.agreement->IsOver())
+    {
+      m_halfOpen.erase(entry);
+    }
+    return;
+  }
+  const ConnectionEnds ends{.ownId = _answererId,
+                            .peerId = entry->second.starterId,
+                            .device = agreed->device,
+                            .address = _address,
+                            .proof = std::move(agreed->proof)};
   const std::uint64_t repliedAt = entry->second.repliedAtNanoseconds;
   m_halfOpen.erase(entry);
-  Open(ends, {}, repliedAt, _nowNanoseconds);
+  // Only now does it show who that was.
+  const auto peer = m_peers.find(ends.device);
+  if (peer == m_peers.end() || !MakeRoom(ends.device, peer->second))
+  {
+    return;
+  }
+  Connection& connection =
+    m_connections.try_emplace(ends.ownId, ends, std::move(agreed->keys), Datagrams{}, repliedAt, _nowNanoseconds).first->second;
+  Adopt(peer->second, connection, _nowNanoseconds);
 }
 
 void Endpoint::OnSealed(const Encoding::PeerAddress& _address, const Encoding::SealedDatagram& _datagram,
                         std::uint64_t _nowNanoseconds) noexcept
 {
   const auto entry = m_connections.find(_datagram.receiverId);
-  // The first stage's addresses are fixed. Following a machine to another one takes a cipher that shows who sent this.
-  if (entry == m_connections.end() || entry->second.Ends().address != _address)
+  if (entry == m_connections.end() || _nowNanoseconds - entry->second.OpenedNanoseconds() >= KEYS_NANOSECONDS_MAX)
   {
     return;
   }
+  Connection& connection = entry->second;
+  const bool wasShared = connection.IsShared();
   const std::size_t heldBytes = IncomingBytes();
-  entry->second.Receive(_datagram, INCOMING_BYTES_MAX - std::min(heldBytes, INCOMING_BYTES_MAX), _nowNanoseconds, m_events);
+  connection.Receive(_address, _datagram, INCOMING_BYTES_MAX - std::min(heldBytes, INCOMING_BYTES_MAX), _nowNanoseconds, m_events);
+  const auto peer = m_peers.find(connection.Ends().device);
+  if (peer == m_peers.end() || wasShared || !connection.IsShared())
+  {
+    return;
+  }
+  // One that was given up may be heard late, and then a newer one may be there already.
+  const auto current = m_connections.find(peer->second.current);
+  if (peer->second.opening == entry->first || current == m_connections.end() ||
+      current->second.OpenedNanoseconds() <= connection.OpenedNanoseconds())
+  {
+    Adopt(peer->second, connection, _nowNanoseconds);
+  }
 }
 
-bool Endpoint::MakeRoom() noexcept
+bool Endpoint::IsKnownSender(const Encoding::PeerAddress& _address) const noexcept
 {
+  return std::ranges::any_of(m_connections, [&_address](const auto& _entry)
+                             { return _entry.second.IsShared() && _entry.second.Ends().address == _address; }) ||
+         std::ranges::any_of(m_peers, [&_address](const auto& _entry) { return _entry.second.address == _address; });
+}
+
+bool Endpoint::MakeRoom(const Crypto::Hash256& _device, const Peer& _peer) noexcept
+{
+  const auto longestSilent = [this](const auto& _mayLeave)
+  {
+    auto leaving = m_connections.end();
+    for (auto entry = m_connections.begin(); entry != m_connections.end(); ++entry)
+    {
+      if (_mayLeave(entry->second) &&
+          (leaving == m_connections.end() || entry->second.LastHeardNanoseconds() < leaving->second.LastHeardNanoseconds()))
+      {
+        leaving = entry;
+      }
+    }
+    return leaving;
+  };
+  const auto isDevices = [&_device](const Connection& _connection) { return _connection.Ends().device == _device; };
+
+  const auto count = std::ranges::count_if(m_connections, [&isDevices](const auto& _entry) { return isDevices(_entry.second); });
+  if (static_cast<std::size_t>(count) >= CONNECTIONS_PER_DEVICE_MAX)
+  {
+    auto leaving = longestSilent([&](const Connection& _connection)
+                                 { return isDevices(_connection) && _connection.IsIdle() && _connection.Ends().ownId != _peer.current; });
+    if (leaving == m_connections.end())
+    {
+      leaving =
+        longestSilent([&](const Connection& _connection) { return isDevices(_connection) && _connection.Ends().ownId != _peer.current; });
+    }
+    leaving->second.Close(m_events);
+    m_connections.erase(leaving);
+    return true;
+  }
   if (m_connections.size() < CONNECTIONS_MAX)
   {
     return true;
   }
-  auto longestSilent = m_connections.end();
-  for (auto entry = m_connections.begin(); entry != m_connections.end(); ++entry)
-  {
-    if (entry->second.IsIdle() &&
-        (longestSilent == m_connections.end() || entry->second.LastHeardNanoseconds() < longestSilent->second.LastHeardNanoseconds()))
-    {
-      longestSilent = entry;
-    }
-  }
-  if (longestSilent == m_connections.end())
+  const bool isFirst = !m_connections.contains(_peer.current);
+  const auto leaving =
+    longestSilent([&](const Connection& _connection) { return _connection.IsIdle() && (isFirst || isDevices(_connection)); });
+  if (leaving == m_connections.end())
   {
     return false;
   }
-  m_connections.erase(longestSilent);
+  m_connections.erase(leaving);
   return true;
 }
 
-void Endpoint::Open(const ConnectionEnds& _ends, Datagrams&& _finish, std::uint64_t _presentAtNanoseconds,
-                    std::uint64_t _nowNanoseconds) noexcept
+void Endpoint::MakeHalfOpenRoom(const Encoding::PeerAddress& _address) noexcept
 {
-  const auto entry = m_peers.find(_ends.device);
-  if (entry == m_peers.end())
+  const auto countOf = [this](const Encoding::PeerAddress& _sender)
+  {
+    return static_cast<std::size_t>(
+      std::ranges::count_if(m_halfOpen, [&_sender](const auto& _entry) { return IsSameSender(_entry.second.address, _sender); }));
+  };
+  const bool isSendersFull = countOf(_address) >= HALF_OPEN_PER_SENDER_MAX;
+  if (!isSendersFull && m_halfOpen.size() < HALF_OPEN_MAX)
   {
     return;
   }
-  Peer& peer = entry->second;
-  std::vector<WaitingRequest> waiting = std::exchange(peer.waiting, {});
-  const auto previous = m_connections.find(peer.current);
+  // The oldest of the sender that has the most, which may be this one. So whoever has only one keeps it until there are
+  // more senders than places.
+  auto leaving = m_halfOpen.end();
+  std::size_t mostCount = 0;
+  for (auto entry = m_halfOpen.begin(); entry != m_halfOpen.end(); ++entry)
+  {
+    if (isSendersFull && !IsSameSender(entry->second.address, _address))
+    {
+      continue;
+    }
+    const std::size_t count = countOf(entry->second.address);
+    if (count > mostCount || (count == mostCount && entry->second.repliedAtNanoseconds < leaving->second.repliedAtNanoseconds))
+    {
+      leaving = entry;
+      mostCount = count;
+    }
+  }
+  m_halfOpen.erase(leaving);
+}
+
+void Endpoint::Adopt(Peer& _peer, Connection& _connection, std::uint64_t _nowNanoseconds) noexcept
+{
+  std::vector<WaitingRequest> waiting = std::exchange(_peer.waiting, {});
+  const auto previous = m_connections.find(_peer.current);
   if (previous != m_connections.end())
   {
     for (WaitingRequest& request : previous->second.TakeUnsent(_nowNanoseconds))
     {
       waiting.push_back(std::move(request));
     }
+    previous->second.SeekPresence(false);
   }
-  Connection& connection =
-    m_connections.try_emplace(_ends.ownId, _ends, std::move(_finish), _presentAtNanoseconds, _nowNanoseconds).first->second;
-  peer.current = _ends.ownId;
-  peer.dial.reset();
+  _peer.current = _connection.Ends().ownId;
+  if (_peer.opening == _peer.current)
+  {
+    _peer.opening = 0;
+  }
+  _peer.dial.reset();
   for (WaitingRequest& request : waiting)
   {
-    connection.Ask(std::move(request), _nowNanoseconds);
+    _connection.Ask(std::move(request), _nowNanoseconds);
   }
 }
 
@@ -601,16 +749,22 @@ void Endpoint::AdvanceReaches(Peer& _peer, std::uint64_t _nowNanoseconds) noexce
 void Endpoint::AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
 {
   AdvanceReaches(_peer, _nowNanoseconds);
+  GiveUpOpening(_peer, _nowNanoseconds);
   const auto current = m_connections.find(_peer.current);
   if (current != m_connections.end())
   {
     const std::optional<std::uint64_t> waitingSince = current->second.WaitingSinceNanoseconds();
-    if (!waitingSince || _nowNanoseconds - *waitingSince < RECONNECT_NANOSECONDS)
+    const bool isSilent = waitingSince && _nowNanoseconds - *waitingSince >= current->second.PatienceNanoseconds();
+    if (!isSilent && _nowNanoseconds - current->second.OpenedNanoseconds() < OLD_KEYS_NANOSECONDS)
     {
+      AdvanceNewKeys(_peer, current->second, _nowNanoseconds);
       return;
     }
     // The other machine may have restarted and forgotten this connection. What has left stays with it until it ends.
-    _peer.waiting = current->second.TakeUnsent(_nowNanoseconds);
+    for (WaitingRequest& request : current->second.TakeUnsent(_nowNanoseconds))
+    {
+      _peer.waiting.push_back(std::move(request));
+    }
     current->second.SeekPresence(false);
   }
   _peer.current = 0;
@@ -629,12 +783,59 @@ void Endpoint::AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
     _peer.dial.reset();
     return;
   }
-  AdvanceDial(_peer, _nowNanoseconds);
+  if (_peer.opening == 0)
+  {
+    AdvanceDial(_peer, _peer.address, _nowNanoseconds);
+  }
 }
 
-void Endpoint::AdvanceDial(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
+void Endpoint::AdvanceNewKeys(Peer& _peer, const Connection& _current, std::uint64_t _nowNanoseconds) noexcept
 {
-  if (!_peer.dial || _peer.dial->address != _peer.address)
+  const std::uint64_t dueNanoseconds = NewKeysAtNanoseconds(_current);
+  if (_nowNanoseconds < dueNanoseconds)
+  {
+    _peer.dial.reset(); // of a time when this connection was not there
+    return;
+  }
+  // Once begun it goes on, also when the last request has ended meanwhile: most take less time than a handshake.
+  const bool isBegun = _peer.dial || (!_current.IsIdle() && _nowNanoseconds >= _peer.nextNewKeysNanoseconds);
+  if (_peer.opening != 0 || !isBegun)
+  {
+    return;
+  }
+  if (_peer.dial && _nowNanoseconds - _peer.dial->begunNanoseconds >= REACH_NANOSECONDS)
+  {
+    _peer.dial.reset();
+  }
+  else
+  {
+    AdvanceDial(_peer, _current.Ends().address, _nowNanoseconds);
+  }
+  if (!_peer.dial)
+  {
+    _peer.nextNewKeysNanoseconds = _nowNanoseconds + NEW_KEYS_PAUSE_NANOSECONDS;
+  }
+}
+
+void Endpoint::GiveUpOpening(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
+{
+  if (!m_connections.contains(_peer.opening))
+  {
+    _peer.opening = 0;
+  }
+  else if (_nowNanoseconds >= _peer.openingUntilNanoseconds)
+  {
+    // It stays, and serves after all if the other end is heard on it later.
+    _peer.opening = 0;
+    _peer.nextNewKeysNanoseconds = _nowNanoseconds + NEW_KEYS_PAUSE_NANOSECONDS;
+  }
+}
+
+void Endpoint::AdvanceDial(Peer& _peer, const Encoding::PeerAddress& _address, std::uint64_t _nowNanoseconds) noexcept
+{
+  const bool isHelloOld =
+    _peer.dial && _peer.dial->agreement != nullptr && _nowNanoseconds - _peer.dial->helloNanoseconds >= HELLO_NANOSECONDS;
+  if (!_peer.dial || _peer.dial->address != _address || isHelloOld)
   {
     const std::optional<Encoding::ConnectionId> ownId = DrawId();
     if (!ownId)
@@ -643,9 +844,11 @@ void Endpoint::AdvanceDial(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
       return; // without randomness no machine is reached, and what waits ends in time
     }
     _peer.dial = Dial{.ownId = *ownId,
-                      .address = _peer.address,
+                      .address = _address,
                       .cookie = std::nullopt,
-                      .firstHelloNanoseconds = std::nullopt,
+                      .agreement = nullptr,
+                      .begunNanoseconds = _nowNanoseconds,
+                      .helloNanoseconds = 0,
                       .nextSendNanoseconds = _nowNanoseconds,
                       .sendCount = 0};
   }
@@ -661,10 +864,21 @@ void Endpoint::AdvanceDial(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
   }
   if (dial.cookie)
   {
-    dial.firstHelloNanoseconds = dial.firstHelloNanoseconds.value_or(_nowNanoseconds);
+    // The keys of a handshake are made only for a machine that answered.
+    if (dial.agreement == nullptr)
+    {
+      dial.agreement = KeyAgreement::Start(m_identity, m_randomness, dial.ownId);
+      dial.helloNanoseconds = _nowNanoseconds;
+    }
+    if (dial.agreement == nullptr)
+    {
+      _peer.dial.reset();
+      return;
+    }
     Send(
       dial.address,
-      CutMessage(OwnGreeting(), Encoding::HELLO_PIECE_BYTES, [&dial](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
+      CutMessage(dial.agreement->Message(), Encoding::HELLO_PIECE_BYTES,
+                 [&dial](Encoding::PiecePlace _place, std::span<const std::uint8_t> _piece)
                  { return Encoding::HelloDatagram{.starterId = dial.ownId, .cookie = *dial.cookie, .place = _place, .piece = _piece}; }));
   }
   else if (auto knock = Encoding::WriteDatagram(Encoding::KnockDatagram{.starterId = dial.ownId}))

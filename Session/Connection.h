@@ -7,15 +7,20 @@
 // Two promises rest here. A request ends as *unreachable* only if no part of it was sent, and none is sent unless the
 // other end answered something this end sent in the last PRESENCE_NANOSECONDS. And a request is handed to the other
 // machine at most once: one that has left is never moved to another connection.
+//
+// Its keys are those of one handshake, and it has no others: new keys come with a new connection (ADR-075). Each datagram
+// proves that the other machine made it, so the connection can follow that machine to another address. It goes there once
+// something it sent there and nowhere else has arrived, and what it sent to the address it knows has not.
 #pragma once
 
+#include "Crypto/Handshake.h"
 #include "Crypto/Hash256.h"
+#include "Crypto/SessionCipher.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/PieceAssembly.h"
 #include "Encoding/SessionContent.h"
 #include "Session/ArrivalLog.h"
-#include "Session/NullCipher.h"
 #include "Session/OutgoingMessage.h"
 #include "Session/PathEstimate.h"
 #include "Session/RequestWindow.h"
@@ -46,6 +51,14 @@ inline constexpr std::uint64_t KEEP_ALIVE_NANOSECONDS = 30'000'000'000;
 /// How many answers of one connection may be on their way at once.
 inline constexpr std::size_t OUTGOING_ANSWERS_MAX = 256;
 
+/// What comes from a new address is answered with a check of it at most this often, and the address that is known is asked
+/// as often meanwhile.
+inline constexpr std::uint64_t ADDRESS_CHECK_INTERVAL_NANOSECONDS = 100'000'000;
+/// How often the known address is asked before the connection may leave it.
+inline constexpr std::uint32_t KNOWN_ADDRESS_CHECKS = 5;
+/// How long no other address is looked at after the known one has answered. Somebody may be sending copies from there.
+inline constexpr std::uint64_t ADDRESS_CHECK_PAUSE_NANOSECONDS = 1'000'000'000;
+
 /// A request as it is handed to a connection, and back again if it has not left.
 struct WaitingRequest
 {
@@ -62,18 +75,25 @@ struct ConnectionEnds
   Encoding::ConnectionId peerId = 0;
   Crypto::Hash256 device{};
   Encoding::PeerAddress address;
+  std::vector<std::uint8_t> proof; // that it is that device, as it showed in the handshake
 };
 
 class Connection
 {
 public:
-  /// `_presentAtNanoseconds` is when this end sent what the other end answered in the handshake. `_finish` is the
-  /// handshake's last message as datagrams, which the starter sends until it hears from the answerer. The answerer
-  /// gives none, and begins with a ping.
-  Connection(const ConnectionEnds& _ends, std::vector<std::vector<std::uint8_t>>&& _finish, std::uint64_t _presentAtNanoseconds,
-             std::uint64_t _nowNanoseconds) noexcept;
+  /// `_presentAtNanoseconds` is when this end sent what the other end answered in the handshake, or will have answered
+  /// with its first datagram. `_finish` is the handshake's last message as datagrams, which the starter sends until it hears
+  /// from the answerer. The answerer gives none, and begins with a ping.
+  Connection(const ConnectionEnds& _ends, Crypto::SessionKeys&& _keys, std::vector<std::vector<std::uint8_t>>&& _finish,
+             std::uint64_t _presentAtNanoseconds, std::uint64_t _nowNanoseconds) noexcept;
 
   [[nodiscard]] const ConnectionEnds& Ends() const noexcept;
+  /// Whether this end began the handshake.
+  [[nodiscard]] bool IsStarter() const noexcept;
+  /// Whether the other end has these keys, for all this end knows. The starter has to hear from it first: until then the
+  /// finish may be lost, or refused by a machine that doesn't know this one.
+  [[nodiscard]] bool IsShared() const noexcept;
+  [[nodiscard]] std::uint64_t OpenedNanoseconds() const noexcept;
 
   void Ask(WaitingRequest&& _request, std::uint64_t _nowNanoseconds) noexcept;
   /// False when no such request arrived or it has been answered, and when too many answers are on their way.
@@ -85,8 +105,8 @@ public:
 
   /// Takes a datagram in. One whose messages need more than `_roomBytes` in all is dropped as if it had been lost, so
   /// its sender slows down and sends it again.
-  void Receive(const Encoding::SealedDatagram& _datagram, std::size_t _roomBytes, std::uint64_t _nowNanoseconds,
-               std::vector<SessionEvent>& _outEvents) noexcept;
+  void Receive(const Encoding::PeerAddress& _from, const Encoding::SealedDatagram& _datagram, std::size_t _roomBytes,
+               std::uint64_t _nowNanoseconds, std::vector<SessionEvent>& _outEvents) noexcept;
 
   /// Does what is due, and writes what may be sent now.
   void Advance(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams, std::vector<SessionEvent>& _outEvents) noexcept;
@@ -98,6 +118,8 @@ public:
   [[nodiscard]] bool IsReached(std::uint64_t _nowNanoseconds) const noexcept;
   /// Since when a sign that the other end is there has been waited for, or nothing when none is.
   [[nodiscard]] std::optional<std::uint64_t> WaitingSinceNanoseconds() const noexcept;
+  /// How long such a wait may last before another connection is tried: longer than an answer takes on this way.
+  [[nodiscard]] std::uint64_t PatienceNanoseconds() const noexcept;
   /// Hands back the requests that have not left, in the order they were asked.
   [[nodiscard]] std::vector<WaitingRequest> TakeUnsent(std::uint64_t _nowNanoseconds) noexcept;
 
@@ -137,6 +159,18 @@ private:
     std::size_t sizeBytes = 0;
     std::vector<SentPiece> pieces;
     std::vector<Encoding::MessageName> withdrawals;
+    std::optional<Encoding::PeerAddress> checked; // where it went, when that was to see whether the other end is there
+  };
+
+  /// Where the newest datagram of the other end came from, when that is not where it is.
+  struct Elsewhere
+  {
+    Encoding::PeerAddress address;
+    std::uint64_t sinceNanoseconds = 0;
+    bool isCheckDue = true;
+    bool isConfirmed = false;          // something that was sent there and nowhere else has arrived
+    std::uint32_t knownCheckCount = 0; // of the address that is known
+    std::uint64_t knownCheckedNanoseconds = 0;
   };
 
   using Requests = std::map<std::uint64_t, Request>;
@@ -148,6 +182,10 @@ private:
   [[nodiscard]] std::optional<Encoding::MessageName> NextToSend(std::uint64_t _nowNanoseconds) const noexcept;
 
   [[nodiscard]] bool HasRoomFor(const Encoding::SessionContent& _content, std::size_t _roomBytes) const noexcept;
+  void NoticeAddress(const Encoding::PeerAddress& _from, std::uint64_t _nowNanoseconds) noexcept;
+  /// When the known address is asked again, or given up, unless it answers.
+  [[nodiscard]] std::optional<std::uint64_t> AddressTimeNanoseconds() const noexcept;
+  void MoveTo(const Encoding::PeerAddress& _address) noexcept;
   void OnArrivedDatagrams(const Encoding::ArrivedDatagrams& _arrived, std::uint64_t _nowNanoseconds) noexcept;
   void OnPiece(const Encoding::MessagePiece& _piece, std::uint64_t _nowNanoseconds, std::vector<SessionEvent>& _outEvents) noexcept;
   void OnRequestPiece(const Encoding::MessagePiece& _piece, std::uint64_t _nowNanoseconds, std::vector<SessionEvent>& _outEvents) noexcept;
@@ -164,13 +202,23 @@ private:
   void Probe(std::uint64_t _nowNanoseconds) noexcept;
   [[nodiscard]] std::optional<std::uint64_t> LossTimeNanoseconds() const noexcept;
   [[nodiscard]] std::optional<std::uint64_t> ProbeTimeNanoseconds() const noexcept;
+  /// Asks both addresses, and moves when only the other one answers.
+  void CheckAddresses(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept;
+  /// Sends a ping, which is no larger than what called for it, so nobody is flooded in somebody else's name.
+  void PingAddress(const Encoding::PeerAddress& _address, std::uint64_t _nowNanoseconds,
+                   std::vector<OutgoingDatagram>& _outDatagrams) noexcept;
+  /// Seals and sends one datagram. Its number, or nothing when it was not sent.
+  [[nodiscard]] std::optional<std::uint64_t> Seal(const Encoding::SessionContent& _content, const Encoding::PeerAddress& _to,
+                                                  std::vector<OutgoingDatagram>& _outDatagrams) noexcept;
   /// Writes one datagram, or nothing when there is nothing to say or, for what waits for an answer, no room on the way.
   [[nodiscard]] bool SendDatagram(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept;
   void FillContent(std::uint64_t _nowNanoseconds, Encoding::SessionContent& _outContent, SentDatagram& _outSent) noexcept;
 
   ConnectionEnds m_ends;
-  NullSender m_sender;
-  NullReceiver m_receiver;
+  Crypto::SessionSender m_sender;
+  Crypto::SessionReceiver m_receiver;
+  bool m_isStarter;
+  std::uint64_t m_openedNanoseconds;
   PathEstimate m_path;
 
   // What this end sends.
@@ -190,6 +238,9 @@ private:
   bool m_isPingDue = false;
 
   // What this end knows of the other one.
+  bool m_isShared;
+  std::optional<Elsewhere> m_elsewhere;
+  std::uint64_t m_nextCheckNanoseconds = 0; // of any other address
   std::uint64_t m_presentAtNanoseconds;
   bool m_isPresenceSought = false;
   std::optional<std::uint64_t> m_waitingSinceNanoseconds;

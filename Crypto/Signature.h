@@ -26,7 +26,10 @@ enum class SignatureAlgorithm : std::uint32_t
   Ed25519 = 1,
   /// FIPS 205's SLH-DSA-SHA2-128s, for the fallback key (ADR-031): slh_sign with an empty context, over the hash, not
   /// hashed first. A public key has 32 bytes and a signature 7,856.
-  SlhDsaSha2Small128 = 2
+  SlhDsaSha2Small128 = 2,
+  /// FIPS 186-5's ECDSA on P-256, checked only, for keys in a TPM (ADR-102). The hash is the digest itself: nothing hashes
+  /// it again. A public key is SEC 1's uncompressed point, 65 bytes, and a signature is r and s, 64 bytes (ADR-103).
+  EcdsaP256 = 3
 };
 
 // The ceilings a length from outside is checked against before anything is allocated for it (AGENTS.md R16, R28). They

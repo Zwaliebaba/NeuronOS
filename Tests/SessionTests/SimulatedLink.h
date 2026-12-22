@@ -7,9 +7,12 @@
 
 #include "CppUnitTest.h"
 #include "Crypto/Hash256.h"
+#include "Crypto/X25519.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/SessionContent.h"
 #include "Session/Endpoint.h"
+#include "Session/SessionIdentity.h"
+#include "Tests/SessionTests/SessionObserver.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -84,13 +87,72 @@ public:
     {
       byte = static_cast<std::uint8_t>(m_numbers.Next() & 0xFFu);
     }
+    if (_outBytes.size() == Crypto::HANDSHAKE_RANDOM_BYTES)
+    {
+      std::ranges::copy(_outBytes, handshakes.emplace_back().begin());
+    }
     return !isBroken;
   }
 
   bool isBroken = false;
+  std::vector<SessionObserver::Random> handshakes; // what was drawn for each
 
 private:
   SeededNumbers m_numbers;
+};
+
+/// A proof is the device's name and its session key, and is good as it stands. What a real one has to show is the broker's to
+/// check, and tested there.
+class PlainIdentity : public Session::SessionIdentity
+{
+public:
+  explicit PlainIdentity(std::uint8_t _machine)
+    : m_machine(_machine)
+  {
+    ChangeKey(0);
+  }
+
+  /// Another key from here on, as a broker draws one each day.
+  void ChangeKey(std::uint8_t _generation)
+  {
+    auto key = std::make_shared<Session::OwnSessionKey>();
+    std::ranges::fill(key->privateKey.Fill(), static_cast<std::uint8_t>(_generation * 16 + m_machine + 1));
+    Crypto::SessionPublicKey publicKey{};
+    Crypto::X25519PublicKey(key->privateKey.View(), publicKey);
+    const Crypto::Hash256 name = DeviceName(m_machine);
+    key->proof.assign(name.begin(), name.end());
+    key->proof.insert(key->proof.end(), publicKey.begin(), publicKey.end());
+    ownKey = std::move(key);
+  }
+
+  [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override
+  {
+    return ownKey;
+  }
+
+  [[nodiscard]] std::optional<Crypto::Hash256> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+                                                       std::span<const std::uint8_t> _proof) noexcept override
+  {
+    Crypto::Hash256 device{};
+    if (_proof.size() != device.size() + _sessionKey.size() || !std::ranges::equal(_proof.last(_sessionKey.size()), _sessionKey))
+    {
+      return std::nullopt;
+    }
+    std::ranges::copy(_proof.first(device.size()), device.begin());
+    return device;
+  }
+
+  [[nodiscard]] bool StillStands(const Crypto::Hash256& /*_device*/, std::span<const std::uint8_t> _proof) noexcept override
+  {
+    return !std::ranges::equal(_proof, withdrawn);
+  }
+
+  Bytes withdrawn; // a proof that no longer stands
+
+  std::shared_ptr<const Session::OwnSessionKey> ownKey;
+
+private:
+  std::uint8_t m_machine;
 };
 
 /// What the network does with one datagram: when each copy of it arrives, counted from when it was sent.
@@ -100,11 +162,13 @@ struct Machine
 {
   explicit Machine(std::uint8_t _index, std::uint64_t _seed)
     : randomness(_seed),
-      endpoint(std::make_unique<Session::Endpoint>(DeviceName(_index), randomness))
+      identity(_index),
+      endpoint(std::make_unique<Session::Endpoint>(DeviceName(_index), identity, randomness))
   {
   }
 
   SeededRandomness randomness;
+  PlainIdentity identity;
   std::unique_ptr<Session::Endpoint> endpoint;
   std::map<Session::RequestId, Session::RequestEnded> ended;
   std::map<Session::RequestId, std::uint64_t> endedAt;
@@ -217,6 +281,12 @@ public:
     }
   }
 
+  [[nodiscard]] Encoding::PeerAddress WhereIs(std::uint8_t _machine) const
+  {
+    const auto moved = movedTo.find(_machine);
+    return moved != movedTo.end() ? moved->second : AddressOf(_machine);
+  }
+
   [[nodiscard]] const Session::RequestEnded* EndOf(std::uint8_t _machine, Session::RequestId _id) const
   {
     const auto entry = machines[_machine]->ended.find(_id);
@@ -231,6 +301,10 @@ public:
   std::function<void(Bytes&)> alter;
   std::size_t sentCount = 0;
   std::size_t sentBytes = 0;
+  SessionObserver observer;
+  bool isObserved = true; // which takes as long as the endpoints do, so a test of much traffic does without
+  /// Where a machine's datagrams come from, when it is not where it was at first.
+  std::map<std::uint8_t, Encoding::PeerAddress> movedTo;
   /// The first byte of every piece of a request that a machine handed to its gate, whatever became of it.
   std::set<std::pair<std::uint8_t, std::uint8_t>> requestBytesSent;
 
@@ -239,6 +313,7 @@ private:
   {
     std::uint8_t from;
     std::uint8_t to;
+    Encoding::PeerAddress address; // which the machine may have left since
     Bytes bytes;
   };
 
@@ -260,8 +335,11 @@ private:
       {
         isBusy = true;
         const auto to = static_cast<std::uint8_t>(datagram.address.ipv6[15] - 1);
-        NoteRequestBytes(index, datagram.bytes);
-        Travel(index, to, std::move(datagram.bytes));
+        if (isObserved)
+        {
+          Observe(index, to, datagram.bytes);
+        }
+        Travel(index, to, datagram.address, std::move(datagram.bytes));
       }
       for (Session::SessionEvent& event : machine.endpoint->TakeEvents())
       {
@@ -286,17 +364,24 @@ private:
     return isBusy;
   }
 
-  void NoteRequestBytes(std::uint8_t _from, const Bytes& _bytes)
+  void Observe(std::uint8_t _from, std::uint8_t _to, const Bytes& _bytes)
   {
+    using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const auto datagram = Encoding::ReadDatagram(_bytes);
-    Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(datagram.has_value(), L"an endpoint sent what is no datagram");
-    const auto* sealed = std::get_if<Encoding::SealedDatagram>(&*datagram);
+    Assert::IsTrue(datagram.has_value(), L"an endpoint sent what is no datagram");
+    if (_to < machines.size())
+    {
+      observer.OnSent(Held(datagram), machines[_to]->randomness.handshakes, *machines[_to]->identity.ownKey);
+    }
+    const auto* sealed = std::get_if<Encoding::SealedDatagram>(&Held(datagram));
     if (sealed == nullptr)
     {
       return;
     }
-    const auto content = Encoding::ReadSessionContent(sealed->sealed.first(sealed->sealed.size() - Crypto::AEAD_TAG_BYTES));
-    Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(content.has_value(), L"an endpoint sealed what can't be read");
+    const auto opened = observer.Open(*sealed);
+    Assert::IsTrue(opened.has_value(), L"an endpoint sealed under keys that no handshake gave");
+    const auto content = Encoding::ReadSessionContent(Held(opened));
+    Assert::IsTrue(content.has_value(), L"an endpoint sealed what can't be read");
     for (const Encoding::SessionItem& item : content->items)
     {
       const auto* piece = std::get_if<Encoding::MessagePiece>(&item);
@@ -307,20 +392,20 @@ private:
     }
   }
 
-  void Travel(std::uint8_t _from, std::uint8_t _to, Bytes&& _bytes)
+  void Travel(std::uint8_t _from, std::uint8_t _to, const Encoding::PeerAddress& _address, Bytes&& _bytes)
   {
     ++sentCount;
     sentBytes += _bytes.size();
     for (const std::uint64_t delay : fateOf(_from, _to, _bytes))
     {
-      m_onTheWay.emplace(std::pair{now + delay, m_order}, Travelling{.from = _from, .to = _to, .bytes = _bytes});
+      m_onTheWay.emplace(std::pair{now + delay, m_order}, Travelling{.from = _from, .to = _to, .address = _address, .bytes = _bytes});
       ++m_order;
     }
   }
 
   void Deliver(const Travelling& _datagram)
   {
-    if (_datagram.to >= machines.size() || machines[_datagram.to]->isOff)
+    if (_datagram.to >= machines.size() || machines[_datagram.to]->isOff || _datagram.address != WhereIs(_datagram.to))
     {
       return;
     }
@@ -355,7 +440,7 @@ private:
     }
     else
     {
-      machine.endpoint->Receive(AddressOf(_datagram.from), std::vector<Bytes>{_datagram.bytes}, now);
+      machine.endpoint->Receive(WhereIs(_datagram.from), std::vector<Bytes>{_datagram.bytes}, now);
     }
   }
 
@@ -363,7 +448,7 @@ private:
   {
     auto bytes = Encoding::WriteDatagram(Encoding::CookieDatagram{.starterId = _starterId, .cookie = _cookie});
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(bytes.has_value());
-    Travel(_asked.to, _asked.from, *std::move(bytes));
+    Travel(_asked.to, _asked.from, WhereIs(_asked.from), *std::move(bytes));
   }
 
   void Collect(Machine& _machine, const Travelling& _datagram, Encoding::ConnectionId _id, Encoding::PiecePlace _place, std::size_t _kind)
@@ -381,7 +466,7 @@ private:
       message.push_back(bytes);
     }
     _machine.pieces.erase(key);
-    _machine.endpoint->Receive(AddressOf(_datagram.from), message, now);
+    _machine.endpoint->Receive(WhereIs(_datagram.from), message, now);
   }
 
   std::uint64_t m_seed;

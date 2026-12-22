@@ -64,20 +64,6 @@ public:
     Assert::AreEqual(Encoding::SEALED_CONTENT_BYTES_MAX, BytesOf(SAMPLE_CONTENT_OF_A_FULL_PIECE).size());
   }
 
-  TEST_METHOD(TheBytesOfAGreeting)
-  {
-    const auto written = Encoding::WriteSessionGreeting({.device = Name(0x11)});
-    Assert::IsTrue(written.has_value() && *written == BytesOf(SAMPLE_GREETING));
-    const auto read = Encoding::ReadSessionGreeting(*written);
-    Assert::IsTrue(read.has_value() && read->device == Name(0x11));
-    RequireFault(EncodingFault::NameMissing, Encoding::WriteSessionGreeting({}));
-
-    // The real handshake has another version, so a build with the null cipher refuses it and the other way round.
-    Bytes real = *written;
-    real[0] = 2;
-    RequireFault(EncodingFault::UnsupportedVersion, Encoding::ReadSessionGreeting(real));
-  }
-
   TEST_METHOD(RangesAreInOrderAndApart)
   {
     Assert::IsTrue(Encoding::WriteSessionContent(ArrivedRanges({{.first = 0, .last = 0}, {.first = 2, .last = UINT64_MAX}})).has_value());

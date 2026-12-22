@@ -7,6 +7,11 @@
 //   unreachable: not a byte of it was handed to the gate, and timed out: some of it was
 //   answered: with the answer
 //   the other machine is handed the request at most once, and not at all when it was unreachable
+//
+// From the knock to the answer there are nine messages, when nothing is lost. So nine have a fate of their own on a new
+// connection that is then cut. Every pattern makes its own keys, which takes a Debug build a minute and a half for 1,000. So
+// there are eight when the link stays, seven on a connection that is there, and three when there are four fates. With
+// NEURON_EVERY_LOSS_PATTERN there are ten and five, which is what to run after a change to the session.
 #include "pch.h"
 #include "CppUnitTest.h"
 #include "Session/Endpoint.h"
@@ -16,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -27,14 +33,35 @@ namespace
 
 using Session::RequestOutcome;
 
+#ifdef NEURON_EVERY_LOSS_PATTERN
+constexpr std::uint32_t LOSSES_OF_NEW = 10;
+constexpr std::uint32_t LOSSES_AND_THEN_NONE = 10;
+constexpr std::uint32_t LOSSES = 10;
+constexpr std::uint32_t FATES = 5;
+#else
+constexpr std::uint32_t LOSSES_OF_NEW = 9;
+constexpr std::uint32_t LOSSES_AND_THEN_NONE = 8;
+constexpr std::uint32_t LOSSES = 7;
+constexpr std::uint32_t FATES = 3;
+#endif
+
+enum class Before : std::uint8_t
+{
+  Nothing,
+  Silence, // a connection that has been silent for longer than a sign of life holds
+  OldKeys  // a connection with an unanswered request, whose keys are about to be renewed
+};
+
 struct Situation
 {
   std::uint64_t fateCount;    // of what may become of a datagram: arrives, lost, arrives twice, arrives late
-  std::uint32_t patternCount; // how many datagrams have a fate of their own
+  std::uint32_t patternCount; // how many datagrams have a fate of their own. The pieces of one handshake message share one
   bool isLinkCutAfterwards;
-  bool isConnectedBefore; // and has been silent for longer than a sign of life holds
+  Before before;
   std::size_t requestBytes;
 };
+
+constexpr std::uint8_t REQUEST_BYTE = 9;
 
 using OutcomeCounts = std::array<std::size_t, 3>;
 
@@ -53,29 +80,66 @@ using OutcomeCounts = std::array<std::size_t, 3>;
   }
 }
 
+/// Whether it holds a piece of a handshake message that is not the first.
+[[nodiscard]] bool IsLaterPiece(const Bytes& _bytes)
+{
+  const auto datagram = Encoding::ReadDatagram(_bytes);
+  return datagram && std::visit(
+                       []<class Kind>(const Kind& _kind)
+                       {
+                         if constexpr (requires { _kind.place; })
+                         {
+                           return _kind.place.index != 0;
+                         }
+                         else
+                         {
+                           return false;
+                         }
+                       },
+                       *datagram);
+}
+
 [[nodiscard]] RequestOutcome RunPattern(const Situation& _situation, std::uint64_t _pattern)
 {
   static constexpr std::uint64_t TIME_LEFT = 3 * SECOND;
-  static constexpr std::uint8_t REQUEST_BYTE = 9;
-
   SimulatedLink link;
-  if (_situation.isConnectedBefore)
+  if (_situation.before == Before::Silence)
   {
     link.Ask(0, 1, {1}, SECOND);
     link.Run(20 * SECOND);
   }
+  else if (_situation.before == Before::OldKeys)
+  {
+    link.onArrived = [](SimulatedLink& _link, std::uint8_t _machine, const Session::RequestArrived& _request)
+    {
+      if (_request.request.front() == REQUEST_BYTE)
+      {
+        _link.AnswerWithTheSame(_machine, _request);
+      }
+    };
+    link.Ask(0, 1, {1}, 3 * Session::NEW_KEYS_NANOSECONDS);
+    link.RunUntil(UINT64_MAX, [&link] { return !link.machines[1]->arrived.empty(); });
+    // The connection was opened two or three trips ago, so the handshake begins within the next ones.
+    link.Run(Session::NEW_KEYS_NANOSECONDS - 3 * ONE_WAY_NANOSECONDS);
+  }
   const std::size_t arrivedBefore = link.machines[1]->arrived.size();
   std::uint32_t datagramCount = 0;
-  link.fateOf = [&, rest = _pattern](std::uint8_t, std::uint8_t, const Bytes&) mutable
+  Fate fate;
+  link.fateOf = [&, rest = _pattern](std::uint8_t, std::uint8_t, const Bytes& _bytes) mutable
   {
+    if (IsLaterPiece(_bytes))
+    {
+      return fate;
+    }
     if (datagramCount >= _situation.patternCount)
     {
-      return _situation.isLinkCutAfterwards ? Fate{} : Fate{ONE_WAY_NANOSECONDS};
+      fate = _situation.isLinkCutAfterwards ? Fate{} : Fate{ONE_WAY_NANOSECONDS};
+      return fate;
     }
     ++datagramCount;
-    const std::uint64_t choice = rest % _situation.fateCount;
+    fate = FateOf(rest % _situation.fateCount);
     rest /= _situation.fateCount;
-    return FateOf(choice);
+    return fate;
   };
 
   const std::uint64_t deadline = link.now + TIME_LEFT;
@@ -122,41 +186,55 @@ void RequireEveryOutcome(const OutcomeCounts& _counts)
 TEST_CLASS(LossPatternTests)
 {
 public:
-  TEST_METHOD(EveryLossOfTheFirstTenAndThenACut)
+  TEST_METHOD(EveryLossOfTheFirstMessagesAndThenACut)
   {
-    RequireEveryOutcome(
-      RunEveryPattern({.fateCount = 2, .patternCount = 10, .isLinkCutAfterwards = true, .isConnectedBefore = false, .requestBytes = 3}));
+    RequireEveryOutcome(RunEveryPattern(
+      {.fateCount = 2, .patternCount = LOSSES_OF_NEW, .isLinkCutAfterwards = true, .before = Before::Nothing, .requestBytes = 3}));
   }
 
-  TEST_METHOD(EveryLossOfTheFirstTenAndThenNone)
+  TEST_METHOD(EveryLossOfTheFirstMessagesAndThenNone)
   {
-    const OutcomeCounts counts =
-      RunEveryPattern({.fateCount = 2, .patternCount = 10, .isLinkCutAfterwards = false, .isConnectedBefore = false, .requestBytes = 3});
+    const OutcomeCounts counts = RunEveryPattern(
+      {.fateCount = 2, .patternCount = LOSSES_AND_THEN_NONE, .isLinkCutAfterwards = false, .before = Before::Nothing, .requestBytes = 3});
     Assert::IsTrue(counts[0] > counts[1] + counts[2]);
   }
 
   TEST_METHOD(EveryLossOnASilentConnectionAndThenACut)
   {
     RequireEveryOutcome(
-      RunEveryPattern({.fateCount = 2, .patternCount = 10, .isLinkCutAfterwards = true, .isConnectedBefore = true, .requestBytes = 3}));
+      RunEveryPattern({.fateCount = 2, .patternCount = LOSSES, .isLinkCutAfterwards = true, .before = Before::Silence, .requestBytes = 3}));
   }
 
   TEST_METHOD(EveryLossOfARequestInPiecesAndThenACut)
   {
-    RequireEveryOutcome(
-      RunEveryPattern({.fateCount = 2, .patternCount = 10, .isLinkCutAfterwards = true, .isConnectedBefore = true, .requestBytes = 3000}));
+    RequireEveryOutcome(RunEveryPattern(
+      {.fateCount = 2, .patternCount = LOSSES, .isLinkCutAfterwards = true, .before = Before::Silence, .requestBytes = 1200}));
   }
 
-  TEST_METHOD(EveryLossRepeatAndDelayOfTheFirstFiveAndThenACut)
+  TEST_METHOD(EveryLossRepeatAndDelayOfTheFirstMessagesAndThenACut)
   {
     static_cast<void>(
-      RunEveryPattern({.fateCount = 4, .patternCount = 5, .isLinkCutAfterwards = true, .isConnectedBefore = false, .requestBytes = 3}));
+      RunEveryPattern({.fateCount = 4, .patternCount = FATES, .isLinkCutAfterwards = true, .before = Before::Nothing, .requestBytes = 3}));
   }
 
-  TEST_METHOD(EveryLossRepeatAndDelayOfTheFirstFiveAndThenNone)
+  TEST_METHOD(EveryLossRepeatAndDelayOfTheFirstMessagesAndThenNone)
   {
-    static_cast<void>(
-      RunEveryPattern({.fateCount = 4, .patternCount = 5, .isLinkCutAfterwards = false, .isConnectedBefore = true, .requestBytes = 3000}));
+    static_cast<void>(RunEveryPattern(
+      {.fateCount = 4, .patternCount = FATES, .isLinkCutAfterwards = false, .before = Before::Silence, .requestBytes = 3000}));
+  }
+
+  TEST_METHOD(EveryLossWhileTheKeysAreRenewedAndThenNone)
+  {
+    const OutcomeCounts counts = RunEveryPattern(
+      {.fateCount = 2, .patternCount = LOSSES, .isLinkCutAfterwards = false, .before = Before::OldKeys, .requestBytes = 3000});
+    Assert::AreEqual(std::size_t{0}, counts[2], L"a request was lost with the old keys");
+  }
+
+  TEST_METHOD(EveryLossWhileTheKeysAreRenewedAndThenACut)
+  {
+    const OutcomeCounts counts =
+      RunEveryPattern({.fateCount = 2, .patternCount = LOSSES, .isLinkCutAfterwards = true, .before = Before::OldKeys, .requestBytes = 3});
+    Assert::IsTrue(counts[1] + counts[2] != 0);
   }
 };
 

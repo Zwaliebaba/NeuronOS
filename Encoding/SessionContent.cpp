@@ -6,12 +6,6 @@
 
 namespace Neuron::Encoding
 {
-namespace
-{
-
-inline constexpr std::size_t SESSION_GREETING_BYTES_MAX = 2 + Crypto::HASH256_BYTES;
-
-} // namespace
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ArrivedDatagrams>& _arrived) noexcept
 {
@@ -52,11 +46,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _withdrawal.message);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SessionGreeting>& _greeting) noexcept
-{
-  DescribeName(_archive, _greeting.device);
-}
-
 template <class Archive> void DescribeItems(Archive& _archive, typename Archive::template Field<SessionContent>& _content) noexcept
 {
   _archive.List(_content.items, 1, SEALED_CONTENT_BYTES_MAX, [&_archive](auto& _item) { DescribeChoice(_archive, _item); });
@@ -84,16 +73,6 @@ std::expected<SessionContent, EncodingFault> ReadSessionContent(std::span<const 
     return std::unexpected(fault);
   }
   return content;
-}
-
-std::expected<std::vector<std::uint8_t>, EncodingFault> WriteSessionGreeting(const SessionGreeting& _greeting) noexcept
-{
-  return WriteRecord(_greeting, SESSION_GREETING_VERSION, SESSION_GREETING_BYTES_MAX);
-}
-
-std::expected<SessionGreeting, EncodingFault> ReadSessionGreeting(std::span<const std::uint8_t> _bytes) noexcept
-{
-  return ReadRecord<SessionGreeting>(_bytes, SESSION_GREETING_VERSION, SESSION_GREETING_BYTES_MAX);
 }
 
 } // namespace Neuron::Encoding

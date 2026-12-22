@@ -36,7 +36,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
     checks(_store, identity->creations),
-    sessions(_port, _gate, identity->Self(), _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
+    sessions(_port, _gate, *identity, _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
     watch(_port, sessions),
     view(_runtime),
     parts{.port = _port,
@@ -186,7 +186,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   }
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
-  Say("nothing between machines is encrypted or proves who sent it, and key epochs are a stub. Don't use it for real data.");
+  Say("what is stored is not encrypted, and nobody but its author has reviewed the cryptography. Don't use it for real data.");
 }
 
 Platform::NextTurn Broker::EndTurn() noexcept

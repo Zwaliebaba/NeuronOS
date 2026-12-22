@@ -119,6 +119,9 @@ public:
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;
 
+  /// The signing keys of a device that was ever added, by the name of their group.
+  [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
+
   /// The certificates that name this device and these working keys. A renewed one may keep the key.
   [[nodiscard]] std::vector<Crypto::Hash256> CertificatesOf(const Crypto::Hash256& _device,
                                                             const Encoding::KeyGroup& _workingKeys) const noexcept;

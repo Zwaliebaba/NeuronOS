@@ -61,8 +61,9 @@ order in which nothing that is not yet authentic is read further than its framin
 Only then does the runtime see it. A call that is refused is told which kind of reason it was, so that its sender can
 tell what sync will settle from what it won't. What doesn't read as a message of a broker gets no answer at all.
 
-**In the first stage the session authenticates nobody** (ADR-052's null cipher), so step 2 does all of the work, and the
-framing of a message and of its credentials is read from whoever sent it. Those readers are fuzzed for that reason.
+The session has shown before that which device is at the other end
+([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)), so the framing is read from a device of yours. A device that was
+taken over is one of yours too, so the readers are fuzzed, and step 2 is done as if the session had shown nothing.
 
 ### What is judged by the clock and what is not
 
@@ -138,7 +139,7 @@ is begun again. A gate that is taken over gains nothing by this, because it neve
 ### Epochs are a stub
 
 `FindEpoch` answers with a name that is made from the object's (`Encoding/StubEpoch.h`), for an object the device may
-write. Nothing is encrypted under it. P21 replaces it.
+write. Nothing is encrypted under it. P20 replaces it.
 
 ## How it is tested
 
@@ -161,7 +162,8 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
   would have to say so, on both sides (P22).
 - **Secrets pass through the IPC's buffers, which are not wiped** (R15). It is the device's own keys, once at each
   start.
-- **The answer to a call is not signed.** Until the session has its cipher, whoever is on the network can forge one.
+- **The answer to a call is not signed.** The session shows that it came from the device that was asked (ADR-074), and
+  nothing shows that to a third one.
 - **A replayed read is served again.** A replayed first send is caught by the runtime's record of the intent.
 - **Whether a privileged call is recent enough is not checked.** That comes with P22.
 - **One commit at a time bounds the broker to the store's rate of durable writes.** Items that wait could share one.

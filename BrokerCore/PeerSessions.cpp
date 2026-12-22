@@ -29,12 +29,13 @@ bool PortRandomness::Fill(std::span<std::uint8_t> _outBytes) noexcept
   return m_port.FillRandom(_outBytes).has_value();
 }
 
-PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const Crypto::Hash256& _ownDevice,
+PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const LocalIdentity& _identity,
                            const std::optional<Encoding::PeerAddress>& _peerAddress, OnRequest&& _onRequest) noexcept
   : m_port(_port),
     m_gate(_gate),
     m_randomness(_port),
-    m_endpoint(_ownDevice, m_randomness),
+    m_proofs(_port, _identity),
+    m_endpoint(_identity.Self(), m_proofs, m_randomness),
     m_peerAddress(_peerAddress),
     m_onRequest(std::move(_onRequest))
 {

@@ -72,8 +72,9 @@ public:
     link.Run(SECOND);
     RequireOutcome(link, id, RequestOutcome::Answered);
     Assert::IsTrue(link.EndOf(ASKER, id)->answer == Bytes{1, 2, 3});
-    // Knock and cookie, hello and reply, request and answer: three round trips, and one for the next.
-    Assert::AreEqual(start + 6 * ONE_WAY_NANOSECONDS, link.machines[ASKER]->endedAt[id]);
+    // Knock and cookie, hello and reply, finish and ping, request and answer: four round trips, and one for the next. The
+    // ping is what shows that the other machine took this one for a device of the owner's.
+    Assert::AreEqual(start + 8 * ONE_WAY_NANOSECONDS, link.machines[ASKER]->endedAt[id]);
     Assert::IsTrue(link.machines[OTHER]->arrived.front().device == DeviceName(ASKER));
 
     const std::uint64_t again = link.now;
@@ -205,6 +206,7 @@ public:
   TEST_METHOD(TheLargestMessageFitsAndOneByteMoreDoesNot)
   {
     SimulatedLink link;
+    link.isObserved = false;
     link.onArrived = [](SimulatedLink& _link, std::uint8_t _machine, const Session::RequestArrived& _request)
     {
       Assert::AreEqual(Encoding::SESSION_MESSAGE_BYTES_MAX, _request.request.size());
@@ -397,6 +399,7 @@ public:
     // Seven devices send messages that together need more room than one endpoint gives.
     static constexpr std::uint8_t SENDERS = 7;
     SimulatedLink link(SENDERS + 1);
+    link.isObserved = false;
     link.onArrived = [](SimulatedLink& _link, std::uint8_t _machine, const Session::RequestArrived& _request)
     { Assert::IsTrue(_link.At(_machine).Answer(_request.exchange, {1}, _link.now + 60 * SECOND)); };
     std::vector<Session::RequestId> ids;
@@ -423,7 +426,9 @@ public:
       return entry != link.machines[ASKER]->reached.end() ? std::optional(entry->second) : std::nullopt;
     };
     const auto first = reach(2 * SECOND);
-    link.Run(4 * ONE_WAY_NANOSECONDS);
+    link.Run(6 * ONE_WAY_NANOSECONDS - 1);
+    Assert::IsFalse(endOf(first).has_value());
+    link.Run(1);
     Assert::IsTrue(endOf(first) == true);
     Assert::IsTrue(link.requestBytesSent.empty());
 

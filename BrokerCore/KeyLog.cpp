@@ -785,6 +785,12 @@ const Encoding::KeyGroup* KeyLog::FindWorkingKeys(const Crypto::Hash256& _group)
   return found == m_workingKeys.end() ? nullptr : &found->second;
 }
 
+const Encoding::KeyGroup* KeyLog::FindDeviceKeys(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_deviceKeys.find(_group);
+  return found == m_deviceKeys.end() ? nullptr : &found->second;
+}
+
 std::vector<Crypto::Hash256> KeyLog::CertificatesOf(const Crypto::Hash256& _device, const Encoding::KeyGroup& _workingKeys) const noexcept
 {
   std::vector<Crypto::Hash256> names;

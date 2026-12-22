@@ -24,7 +24,7 @@ name: Build
 # one, as it holds Release to Debug. It holds the settings, not the code: code that compiles only
 # for x64 shows first in the next ARM64 build.
 #
-# DEBUG, NOT RELEASE (owner decision, 2026-12-19). The Windows build is the slow half of the
+# DEBUG, NOT RELEASE (owner decision, 2026-12-19), but for Crypto and CryptoTests, below. The Windows build is the slow half of the
 # pipeline and a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
 # four things (AGENTS.md §3). What stands in for the missing build is the "Check the build shape"
 # step below: Build/CheckProjectFiles.py fails when Debug and Release drift apart on any setting
@@ -32,6 +32,10 @@ name: Build
 # include directory or sit on an older language standard. It does NOT stand in for running Release:
 # undefined behavior that only the optimizer exposes is found by whoever builds Release, and MSVC
 # has no sanitizer that finds it. Before claiming anything about Release, build and test it.
+#
+# RELEASE FOR CRYPTO AND CRYPTOTESTS ALONE (owner decision, 2026-12-22; ADR-101). Whether a secret decides how long
+# something takes is a property of what the optimizer made, so it is checked there and nowhere else. It is the last part
+# of the Fuzz job and not a job of its own: that job ends long before Asan does, and a job waits for a runner.
 #
 # AND ASAN, the suites under AddressSanitizer (owner decision, 2026-12-19; ADR-013). It is Debug
 # with /fsanitize=address, in a job of its own so that it runs beside the Debug job and not after
@@ -100,8 +104,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    # The suites alone take over 20 minutes, and clang-tidy follows them.
-    timeout-minutes: 60
+    # The suites alone took 46 minutes on 2026-12-22, and clang-tidy follows them.
+    timeout-minutes: 90
 
     env:
       CONFIGURATION: Debug
@@ -203,6 +207,12 @@ jobs:
           $suites | ForEach-Object { Write-Output "suite: $_" }
           & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
           if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+
+      # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
+      # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
+      - name: Run the demonstrator
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
 
       # After the build, so that a compile error is reported as a compile error rather than as
       # forty linter findings about a file that does not parse.
@@ -338,6 +348,28 @@ jobs:
         shell: pwsh
         run: python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --pasm x64\Debug\Pasm.exe --seconds 60
 
+      # The two projects the owner's decision names, and CoreLibrary, which they reference. It runs when a fuzz target
+      # has failed as well, because the two have nothing to do with each other.
+      - name: Build the cryptography in Release
+        id: release
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" /p:Configuration=Release /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-release.log`;Verbosity=normal
+
+      # The console says what each test wrote: how many steps a primitive takes, and what was measured of its time.
+      - name: Test the cryptography in Release
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          & $vstest x64\Release\CryptoTests.dll /Platform:x64 "/Logger:console;verbosity=detailed" /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+
       - name: Upload what a fuzz target found
         if: failure()
         uses: actions/upload-artifact@v4
@@ -351,7 +383,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log-fuzz
-          path: build-fuzz.log
+          path: |
+            build-fuzz.log
+            build-release.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-release
+          path: TestResults
           if-no-files-found: ignore
 
   format:

@@ -222,6 +222,26 @@ public:
     }
   }
 
+  TEST_METHOD(ACopyThatFailsLeavesTheFirstAsItWas)
+  {
+    Pair pair;
+    pair.WriteFinish();
+    Bytes changed = pair.finish;
+    changed.back() ^= 1u;
+    Bytes payload(pair.starterPayload.size());
+    Handshake attempt(pair.answerer);
+    Assert::IsFalse(attempt.ReadFinish(changed, payload));
+    Assert::IsFalse(attempt.ReadFinish(pair.finish, payload));
+
+    Handshake copy(pair.answerer);
+    Assert::IsTrue(copy.ReadFinish(pair.finish, payload));
+    Assert::IsTrue(pair.answerer.ReadFinish(pair.finish, payload));
+    Assert::IsTrue(payload == pair.starterPayload);
+    const auto ofCopy = copy.TakeKeys();
+    const auto ofFirst = pair.answerer.TakeKeys();
+    Assert::IsTrue(ofCopy && ofFirst && std::ranges::equal(ofCopy->sendKey.View(), ofFirst->sendKey.View()));
+  }
+
   TEST_METHOD(PointOfSmallOrderIsRefused)
   {
     Pair fromStarter;

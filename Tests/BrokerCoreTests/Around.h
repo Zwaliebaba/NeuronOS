@@ -17,6 +17,7 @@
 #include "Platform/Program.h"
 #include "Session/Endpoint.h"
 #include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/HouseholdIdentity.h"
 #include "Tests/BrokerCoreTests/StoreStandIn.h"
 
 #include <algorithm>
@@ -150,7 +151,8 @@ public:
       {
         devices.push_back(device.name);
       }
-      m_endpoint = std::make_unique<Session::Endpoint>(devices[m_state.stranger->device], m_randomness);
+      m_identity.emplace(m_state.household, m_state.stranger->device);
+      m_endpoint = std::make_unique<Session::Endpoint>(devices[m_state.stranger->device], *m_identity, m_randomness);
       m_endpoint->SetPeers(devices);
     }
     return EndTurn();
@@ -528,6 +530,7 @@ private:
   std::vector<Ends> m_ends;
   std::vector<Travelling> m_onTheWay;
   std::map<std::tuple<std::size_t, std::size_t, Encoding::ConnectionId, std::size_t>, std::map<std::uint32_t, Bytes>> m_pieces;
+  std::optional<HouseholdIdentity> m_identity;
   std::unique_ptr<Session::Endpoint> m_endpoint;
   std::map<Session::RequestId, Stranger::Request*> m_requests;
 };

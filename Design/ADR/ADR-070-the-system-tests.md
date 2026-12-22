@@ -34,8 +34,11 @@ its own machine until an administrator exempts it ([ADR-037](ADR-037-udp-on-wind
 adds the two gates' AppContainers to the machine's list, reads the list again, fails unless it holds
 those two more and no other program of either installation, and puts the list back at the end. Run
 without an administrator's rights, it fails with the two commands that exempt them for good: the
-installations' folders are always the same, so the AppContainers are too. It does not skip, because
-a skipped test reads as a pass.
+installations' folders are always the same, so the AppContainers are too. It does not skip.
+
+**In `Asan` the real test is marked as ignored**, because no program or app is built there. vstest then
+reports it as skipped. A test that returns early would be counted as passed. The tests of other suites that need a program
+Asan does not build are marked the same way.
 
 **A hang is a failure.** Everything the real test waits for counts against one limit of 240 seconds.
 Whatever still runs when the test ends is ended with its launcher. A simulated run has limits in
@@ -48,6 +51,11 @@ before its commit says its line again when it is run again.
 
 **The components** are compiled in the suite from `Apps/` for the simulated runs, because Asan
 builds no app. The real run uses the files the solution built.
+
+**The same four steps can be watched.** `Build/RunDemonstrator.py` does what the real test does with
+somebody at the keyboard, who cuts and restores the link ([Demonstrator.md](../Demonstrator.md)). It is a
+second writer of the same steps, so CI runs it without a keyboard, and it exempts the gates with
+`CheckNetIsolation`, as a person would.
 
 ## What it does not show
 

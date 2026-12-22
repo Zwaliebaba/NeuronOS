@@ -21,6 +21,7 @@ constexpr std::uint32_t IDLE_PROBES_MAX = 6;
 // How many unanswered probes are remembered one by one.
 constexpr std::uint32_t REMEMBERED_PROBES_MAX = 64;
 constexpr std::size_t WITHDRAWALS_MAX = 1024;
+constexpr std::uint64_t PATIENCE_NANOSECONDS_MIN = 1'000'000'000;
 
 // What each item takes in a sealed datagram, as Encoding/SessionContent.cpp lays it out.
 constexpr std::size_t CONTENT_COUNT_BYTES = 4;
@@ -31,12 +32,17 @@ constexpr std::size_t PIECE_ITEM_BYTES = Encoding::MESSAGE_PIECE_OVERHEAD_BYTES 
 
 } // namespace
 
-Connection::Connection(const ConnectionEnds& _ends, std::vector<std::vector<std::uint8_t>>&& _finish, std::uint64_t _presentAtNanoseconds,
-                       std::uint64_t _nowNanoseconds) noexcept
+Connection::Connection(const ConnectionEnds& _ends, Crypto::SessionKeys&& _keys, std::vector<std::vector<std::uint8_t>>&& _finish,
+                       std::uint64_t _presentAtNanoseconds, std::uint64_t _nowNanoseconds) noexcept
   : m_ends(_ends),
+    m_sender(std::move(_keys.sendKey)),
+    m_receiver(std::move(_keys.receiveKey)),
+    m_isStarter(!_finish.empty()),
+    m_openedNanoseconds(_nowNanoseconds),
     m_finish(std::move(_finish)),
     m_finishAtNanoseconds(_nowNanoseconds),
-    m_isPingDue(m_finish.empty()),
+    m_isPingDue(!m_isStarter),
+    m_isShared(!m_isStarter),
     m_presentAtNanoseconds(_presentAtNanoseconds),
     m_lastHeardNanoseconds(_nowNanoseconds)
 {
@@ -45,6 +51,21 @@ Connection::Connection(const ConnectionEnds& _ends, std::vector<std::vector<std:
 const ConnectionEnds& Connection::Ends() const noexcept
 {
   return m_ends;
+}
+
+bool Connection::IsStarter() const noexcept
+{
+  return m_isStarter;
+}
+
+bool Connection::IsShared() const noexcept
+{
+  return m_isShared;
+}
+
+std::uint64_t Connection::OpenedNanoseconds() const noexcept
+{
+  return m_openedNanoseconds;
 }
 
 void Connection::Ask(WaitingRequest&& _request, std::uint64_t _nowNanoseconds) noexcept
@@ -85,10 +106,10 @@ void Connection::Close(std::vector<SessionEvent>& _outEvents) noexcept
   }
 }
 
-void Connection::Receive(const Encoding::SealedDatagram& _datagram, std::size_t _roomBytes, std::uint64_t _nowNanoseconds,
-                         std::vector<SessionEvent>& _outEvents) noexcept
+void Connection::Receive(const Encoding::PeerAddress& _from, const Encoding::SealedDatagram& _datagram, std::size_t _roomBytes,
+                         std::uint64_t _nowNanoseconds, std::vector<SessionEvent>& _outEvents) noexcept
 {
-  // The first stage has one set of keys, which are none.
+  // A connection has one set of keys for as long as it lasts, so there is no other phase.
   if (_datagram.keyPhase != 0 || !m_arrivals.IsNew(_datagram.number))
   {
     return;
@@ -104,7 +125,13 @@ void Connection::Receive(const Encoding::SealedDatagram& _datagram, std::size_t 
     return;
   }
 
+  // One that comes late says where the other end was, and not where it is.
+  if (m_arrivals.Ranges().empty() || _datagram.number > m_arrivals.Ranges().back().last)
+  {
+    NoticeAddress(_from, _nowNanoseconds);
+  }
   m_arrivals.Add(_datagram.number);
+  m_isShared = true;
   m_lastHeardNanoseconds = _nowNanoseconds;
   m_finish.clear();
   for (const Encoding::SessionItem& item : content->items)
@@ -139,6 +166,7 @@ void Connection::Advance(std::uint64_t _nowNanoseconds, std::vector<OutgoingData
     m_isPingDue = true;
   }
   SendFinish(_nowNanoseconds, _outDatagrams);
+  CheckAddresses(_nowNanoseconds, _outDatagrams);
   while (SendDatagram(_nowNanoseconds, _outDatagrams))
   {
   }
@@ -167,6 +195,7 @@ std::uint64_t Connection::NextWakeNanoseconds() const noexcept
   {
     wake = std::min(wake, m_lastHeardNanoseconds + KEEP_ALIVE_NANOSECONDS);
   }
+  wake = std::min(wake, AddressTimeNanoseconds().value_or(UINT64_MAX));
   wake = std::min(wake, LossTimeNanoseconds().value_or(UINT64_MAX));
   return std::min(wake, ProbeTimeNanoseconds().value_or(UINT64_MAX));
 }
@@ -184,6 +213,11 @@ bool Connection::IsReached(std::uint64_t _nowNanoseconds) const noexcept
 std::optional<std::uint64_t> Connection::WaitingSinceNanoseconds() const noexcept
 {
   return m_waitingSinceNanoseconds;
+}
+
+std::uint64_t Connection::PatienceNanoseconds() const noexcept
+{
+  return std::max(m_path.ProbeTimeoutNanoseconds(0), PATIENCE_NANOSECONDS_MIN);
 }
 
 std::vector<WaitingRequest> Connection::TakeUnsent(std::uint64_t _nowNanoseconds) noexcept
@@ -338,6 +372,55 @@ bool Connection::HasRoomFor(const Encoding::SessionContent& _content, std::size_
   return neededBytes == 0 || (neededBytes <= _roomBytes && requestCount <= PARTIAL_MESSAGES_MAX);
 }
 
+void Connection::NoticeAddress(const Encoding::PeerAddress& _from, std::uint64_t _nowNanoseconds) noexcept
+{
+  if (_from == m_ends.address)
+  {
+    m_elsewhere.reset();
+    return;
+  }
+  if (_nowNanoseconds < m_nextCheckNanoseconds)
+  {
+    return;
+  }
+  m_nextCheckNanoseconds = _nowNanoseconds + ADDRESS_CHECK_INTERVAL_NANOSECONDS;
+  if (!m_elsewhere || m_elsewhere->address != _from)
+  {
+    m_elsewhere = Elsewhere{.address = _from, .sinceNanoseconds = _nowNanoseconds};
+  }
+  m_elsewhere->isCheckDue = !m_elsewhere->isConfirmed;
+}
+
+std::optional<std::uint64_t> Connection::AddressTimeNanoseconds() const noexcept
+{
+  if (!m_elsewhere)
+  {
+    return std::nullopt;
+  }
+  if (m_elsewhere->knownCheckCount < KNOWN_ADDRESS_CHECKS)
+  {
+    return m_elsewhere->knownCheckCount == 0 ? m_elsewhere->sinceNanoseconds
+                                             : m_elsewhere->knownCheckedNanoseconds + ADDRESS_CHECK_INTERVAL_NANOSECONDS;
+  }
+  // An address that has not answered either is no reason to go, however long the known one is silent.
+  return m_elsewhere->isConfirmed ? std::optional(m_elsewhere->knownCheckedNanoseconds + m_path.ProbeTimeoutNanoseconds(0)) : std::nullopt;
+}
+
+void Connection::MoveTo(const Encoding::PeerAddress& _address) noexcept
+{
+  m_ends.address = _address;
+  m_elsewhere.reset();
+  // Nothing is known of the new way, and what went the old one says nothing about it.
+  m_path = PathEstimate{};
+  m_probeCount = 0;
+  for (const auto& [number, sent] : m_onTheWay)
+  {
+    SendAgain(sent);
+  }
+  m_onTheWay.clear();
+  m_onTheWayBytes = 0;
+}
+
 void Connection::OnArrivedDatagrams(const Encoding::ArrivedDatagrams& _arrived, std::uint64_t _nowNanoseconds) noexcept
 {
   std::optional<std::uint64_t> highest;
@@ -353,6 +436,16 @@ void Connection::OnArrivedDatagrams(const Encoding::ArrivedDatagrams& _arrived, 
       m_presentAtNanoseconds = std::max(m_presentAtNanoseconds, sent.sentAtNanoseconds);
       m_path.OnArrived(sent.sentAtNanoseconds, sent.sizeBytes);
       m_onTheWayBytes -= sent.sizeBytes;
+      if (m_elsewhere && sent.checked == m_elsewhere->address)
+      {
+        m_elsewhere->isConfirmed = true;
+      }
+      else if (m_elsewhere && sent.sentAtNanoseconds >= m_elsewhere->sinceNanoseconds)
+      {
+        // It is still where it was, whoever sent its datagrams on from somewhere else.
+        m_elsewhere.reset();
+        m_nextCheckNanoseconds = _nowNanoseconds + ADDRESS_CHECK_PAUSE_NANOSECONDS;
+      }
       for (const SentPiece& piece : sent.pieces)
       {
         OutgoingMessage* message = FindOutgoing(piece.message);
@@ -590,7 +683,11 @@ void Connection::NoticeLosses(std::uint64_t _nowNanoseconds) noexcept
       ++entry;
       continue;
     }
-    m_path.OnLost(sent.sentAtNanoseconds, _nowNanoseconds);
+    if (!sent.checked)
+    {
+      // A check says something about an address, and nothing about how much the way carries.
+      m_path.OnLost(sent.sentAtNanoseconds, _nowNanoseconds);
+    }
     m_onTheWayBytes -= sent.sizeBytes;
     SendAgain(sent);
     entry = m_onTheWay.erase(entry);
@@ -641,29 +738,86 @@ std::optional<std::uint64_t> Connection::ProbeTimeNanoseconds() const noexcept
   return m_lastAskedNanoseconds + m_path.ProbeTimeoutNanoseconds(m_probeCount);
 }
 
-bool Connection::SendDatagram(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept
+void Connection::CheckAddresses(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept
 {
-  Encoding::SessionContent content;
-  SentDatagram sent;
-  FillContent(_nowNanoseconds, content, sent);
-  const std::optional<std::uint64_t> number = m_sender.NextNumber();
-  if (content.items.empty() || !number)
+  if (!m_elsewhere)
   {
-    return false;
+    return;
   }
-  const auto plaintext = Encoding::WriteSessionContent(content);
-  if (!plaintext)
+  Elsewhere& elsewhere = *m_elsewhere;
+  if (std::exchange(elsewhere.isCheckDue, false))
   {
-    return false;
+    PingAddress(elsewhere.address, _nowNanoseconds, _outDatagrams);
+  }
+  const std::optional<std::uint64_t> due = AddressTimeNanoseconds();
+  if (!due || *due > _nowNanoseconds)
+  {
+    return;
+  }
+  if (elsewhere.knownCheckCount == KNOWN_ADDRESS_CHECKS)
+  {
+    MoveTo(Encoding::PeerAddress(elsewhere.address));
+    return;
+  }
+  ++elsewhere.knownCheckCount;
+  elsewhere.knownCheckedNanoseconds = _nowNanoseconds;
+  PingAddress(m_ends.address, _nowNanoseconds, _outDatagrams);
+}
+
+void Connection::PingAddress(const Encoding::PeerAddress& _address, std::uint64_t _nowNanoseconds,
+                             std::vector<OutgoingDatagram>& _outDatagrams) noexcept
+{
+  const auto number = Seal({.items = {Encoding::Ping{}}}, _address, _outDatagrams);
+  if (!number)
+  {
+    return;
+  }
+  if (m_onTheWay.empty())
+  {
+    m_lastAskedNanoseconds = _nowNanoseconds; // else a probe is waited for already, and is not to be put off
+  }
+  const std::size_t sizeBytes = _outDatagrams.back().bytes.size();
+  m_onTheWayBytes += sizeBytes;
+  m_onTheWay.emplace(
+    *number,
+    SentDatagram{.sentAtNanoseconds = _nowNanoseconds, .sizeBytes = sizeBytes, .pieces = {}, .withdrawals = {}, .checked = _address});
+}
+
+std::optional<std::uint64_t> Connection::Seal(const Encoding::SessionContent& _content, const Encoding::PeerAddress& _to,
+                                              std::vector<OutgoingDatagram>& _outDatagrams) noexcept
+{
+  const std::optional<std::uint64_t> number = m_sender.NextNumber();
+  const auto plaintext = Encoding::WriteSessionContent(_content);
+  if (!number || !plaintext)
+  {
+    return std::nullopt;
   }
   std::vector<std::uint8_t> sealed(plaintext->size() + Crypto::AEAD_TAG_BYTES);
   const Encoding::SealedDatagram datagram{.receiverId = m_ends.peerId, .keyPhase = 0, .number = *number, .sealed = sealed};
   if (!m_sender.Seal(Encoding::SealedHeader(datagram), *plaintext, sealed))
   {
-    return false;
+    return std::nullopt;
   }
   auto bytes = Encoding::WriteDatagram(datagram);
   if (!bytes)
+  {
+    return std::nullopt;
+  }
+  _outDatagrams.push_back({.address = _to, .bytes = *std::move(bytes)});
+  return number;
+}
+
+bool Connection::SendDatagram(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept
+{
+  Encoding::SessionContent content;
+  SentDatagram sent;
+  FillContent(_nowNanoseconds, content, sent);
+  if (content.items.empty())
+  {
+    return false;
+  }
+  const std::optional<std::uint64_t> number = Seal(content, m_ends.address, _outDatagrams);
+  if (!number)
   {
     return false;
   }
@@ -676,11 +830,10 @@ bool Connection::SendDatagram(std::uint64_t _nowNanoseconds, std::vector<Outgoin
     m_isPingDue = false;
     m_lastAskedNanoseconds = _nowNanoseconds;
     sent.sentAtNanoseconds = _nowNanoseconds;
-    sent.sizeBytes = bytes->size();
+    sent.sizeBytes = _outDatagrams.back().bytes.size();
     m_onTheWayBytes += sent.sizeBytes;
     m_onTheWay.emplace(*number, std::move(sent));
   }
-  _outDatagrams.push_back({.address = m_ends.address, .bytes = *std::move(bytes)});
   return true;
 }
 
