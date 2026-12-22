@@ -3,20 +3,24 @@
 // What ncc makes of calls across a splittable link, and of a retry of one (ADR-047; Design/Components.md, "The
 // interface's encoding" and "Handles and protocol state"). The components are compiled, verified and run on the
 // interpreter with this file standing where the instance would: it reads what each `calli` and `retryi` was given, and
-// answers it. So what is held here is ncc's half, and which outcome a retry gets is the runtime's.
+// answers it. So what is held here is ncc's half, and which outcome a retry gets is the runtime's. The last tests run a
+// component as a whole instance (ADR-046), where the two halves meet.
 #include "pch.h"
 
 #include "Tests/NccCoreTests/RunProgram.h"
 
 #include "PCode/Outcome.h"
+#include "Runtime/Instance.h"
 #include "Runtime/Member.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -140,6 +144,70 @@ SeenRun RunRunner(std::string_view _body, std::span<const std::uint64_t> _answer
   constexpr std::array<std::uint64_t, 1> ARGUMENTS{0};
   return RunExport(_body, ARGUMENTS, _answers);
 }
+
+/// A component whose Runner calls a Journal, as an instance, with the test on the far side of the Journal.
+class RunnerInstance
+{
+public:
+  explicit RunnerInstance(std::string_view _body)
+  {
+    const auto compiled = CompileWithLibrary({{"Program.c", Program(_body)}});
+    Assert::IsTrue(compiled.has_value(), L"it must compile");
+    std::expected<Runtime::Component, Runtime::VerifyError> component = Runtime::Component::Verify(compiled->component);
+    Assert::IsTrue(component.has_value(), L"what ncc wrote must verify");
+    m_component.emplace(std::move(*component));
+    m_memory.resize(m_component->Header().memoryBytes);
+    std::vector<Runtime::ProvidedInterface> provided;
+    std::vector<Runtime::ImportBinding> imports;
+    std::uint32_t runner = 0;
+    for (std::uint32_t index = 0; index < m_component->Interfaces().size(); ++index)
+    {
+      const Runtime::ComponentInterface& listed = m_component->Interfaces()[index];
+      if (listed.role == PCode::InterfaceRole::Imported)
+      {
+        imports.push_back(
+          Runtime::ImportBinding{.target = Runtime::ImportTarget::Provided, .index = static_cast<std::uint32_t>(provided.size())});
+        provided.push_back(Runtime::ProvidedInterface{listed.hash, 1024});
+      }
+      else if (listed.role == PCode::InterfaceRole::Exported)
+      {
+        runner = index;
+      }
+    }
+    const Runtime::InstanceComponent member{&*m_component, m_memory, imports};
+    std::expected<Runtime::Instance, Runtime::StartFault> instance =
+      Runtime::Instance::Start(std::span(&member, 1), provided, Runtime::InstanceLimits{TEST_FRAME_SLOTS_MAX});
+    Assert::IsTrue(instance.has_value(), L"it must start");
+    m_instance.emplace(std::move(*instance));
+    PCode::Detail detail = PCode::Detail::None;
+    Assert::IsTrue(m_instance->Call(0, runner, 0, {}, detail) == Runtime::EnterStatus::Entered);
+  }
+
+  /// Runs to the next call of the Journal.
+  [[nodiscard]] Runtime::OutgoingCall NextCall()
+  {
+    Assert::IsTrue(m_instance->Run(STEPS_MAX).status == Runtime::RunStatus::CallsOut, L"it must call out");
+    return m_instance->PendingCall();
+  }
+
+  [[nodiscard]] Runtime::AnswerStatus Answer(PCode::Outcome _outcome, std::span<const std::uint8_t> _results = {})
+  {
+    return m_instance->AnswerPending(_outcome, 0, _results);
+  }
+
+  /// Runs to the end: what RunnerRun returned.
+  [[nodiscard]] std::uint64_t Returned()
+  {
+    const Runtime::RunResult result = m_instance->Run(STEPS_MAX);
+    Assert::IsTrue(result.status == Runtime::RunStatus::Returned, L"it must return");
+    return result.value;
+  }
+
+private:
+  std::optional<Runtime::Component> m_component;
+  std::vector<std::uint8_t> m_memory;
+  std::optional<Runtime::Instance> m_instance;
+};
 
 /// The program is refused with BadRetry on line `_line` of `_body`.
 void AssertBadRetry(std::uint32_t _line, std::string_view _body)
@@ -316,6 +384,70 @@ NcResult RunnerRun(Runner* _runner)
     Assert::IsFalse(compiled.has_value());
     Assert::AreEqual(static_cast<std::uint32_t>(NccCore::CompileFault::ResultDiscarded),
                      static_cast<std::uint32_t>(compiled.error().First().fault));
+  }
+
+  TEST_METHOD(ARetryLoopRunsInAnInstanceUntilTheWriteIsResolved)
+  {
+    RunnerInstance runner(R"C(static const uint8_t ENTRY[3] = {1, 2, 3};
+NcResult RunnerRun(Runner* _runner)
+{
+  (void)_runner;
+  uint64_t entry = 0;
+  NcResult result = JournalAppend(J, 100, ENTRY, sizeof ENTRY, &entry);
+  while (result.outcome == NcOutcomeTimedOut)
+  {
+    result = NC_RETRY(JournalAppend(J, 200, ENTRY, sizeof ENTRY, &entry));
+  }
+  return (NcResult){result.outcome, NC_DETAIL_FIRST + (uint32_t)entry};
+}
+)C");
+    const Runtime::OutgoingCall first = runner.NextCall();
+    const std::vector<std::uint8_t> message(first.message.begin(), first.message.end());
+    Assert::IsFalse(first.isRetry);
+    Assert::AreEqual(std::uint64_t{100}, first.waitNanoseconds);
+    Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
+
+    const Runtime::OutgoingCall second = runner.NextCall();
+    Assert::IsTrue(second.isRetry);
+    Assert::AreEqual(std::uint64_t{200}, second.waitNanoseconds);
+    Assert::AreEqual(first.entryNumber, second.entryNumber);
+    Assert::AreEqual(first.callNumber, second.callNumber);
+    Assert::IsTrue(std::ranges::equal(message, second.message));
+    // That this attempt was never sent says nothing of the write, so the app may not be told so and end its loop.
+    Assert::IsTrue(runner.Answer(PCode::Outcome::Unreachable) == Runtime::AnswerStatus::OnlyTheAttempt);
+    Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
+
+    Assert::IsTrue(runner.NextCall().isRetry);
+    constexpr std::array<std::uint8_t, 8> ENTRY_NUMBER{7};
+    Assert::IsTrue(runner.Answer(PCode::Outcome::Done, ENTRY_NUMBER) == Runtime::AnswerStatus::Delivered);
+    Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Done, 256 + 7), runner.Returned());
+  }
+
+  TEST_METHOD(ARetryWithOtherBytesIsRefusedAndTheWriteStaysUnresolved)
+  {
+    // Each detail NeuronCore gives is handed out as one of the component's own, since those below 256 do not pass.
+    RunnerInstance runner(R"C(NcResult RunnerRun(Runner* _runner)
+{
+  (void)_runner;
+  uint64_t entry = 0;
+  uint8_t bytes[2] = {1, 2};
+  (void)JournalAppend(J, 1, bytes, sizeof bytes, &entry);
+  bytes[1] = 3;
+  const NcResult differs = NC_RETRY(JournalAppend(J, 1, bytes, sizeof bytes, &entry));
+  const NcResult unresolved = JournalOpen(J, 1);
+  bytes[1] = 2;
+  const NcResult same = NC_RETRY(JournalAppend(J, 1, bytes, sizeof bytes, &entry));
+  const NcResult nothing = NC_RETRY(JournalAppend(J, 1, bytes, sizeof bytes, &entry));
+  return (NcResult){same.outcome, 1000 + 100 * differs.detail + 10 * unresolved.detail + nothing.detail};
+}
+)C");
+    static_cast<void>(runner.NextCall());
+    Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
+    Assert::IsTrue(runner.NextCall().isRetry);
+    constexpr std::array<std::uint8_t, 8> ENTRY_NUMBER{1};
+    Assert::IsTrue(runner.Answer(PCode::Outcome::Done, ENTRY_NUMBER) == Runtime::AnswerStatus::Delivered);
+    // RetryDiffers is 7, Unresolved 5, NothingToRetry 6.
+    Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Done, 1756), runner.Returned());
   }
 };
 
