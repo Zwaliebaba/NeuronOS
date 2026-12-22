@@ -1,0 +1,665 @@
+// LauncherCore/Launcher.cpp
+#include "pch.h"
+#include "LauncherCore/Launcher.h"
+
+#include <algorithm>
+#include <format>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace Neuron::LauncherCore
+{
+
+namespace
+{
+
+/// What the launcher takes from the runtime at once. It answers each call in the turn it arrives in, so this only
+/// bounds what a runtime that has been taken over can make it hold.
+constexpr std::uint32_t RUNTIME_CALL_COUNT_MAX = 64;
+constexpr Ipc::Window RUNTIME_WINDOW{.callCountMax = RUNTIME_CALL_COUNT_MAX,
+                                     .callBytesMax = RUNTIME_CALL_COUNT_MAX * Encoding::LAUNCHER_CALL_BYTES,
+                                     .answerBytesMax = RUNTIME_CALL_COUNT_MAX * Encoding::LAUNCHER_ANSWER_BYTES};
+/// Nobody else may call the launcher.
+constexpr Ipc::Window NO_CALLS{};
+
+[[nodiscard]] std::string_view NameOf(Platform::PortFault _fault) noexcept
+{
+  switch (_fault)
+  {
+  case Platform::PortFault::Full:
+    return "no room for now";
+  case Platform::PortFault::Closed:
+    return "the other end is gone";
+  case Platform::PortFault::Invalid:
+    return "there is no such thing, or it is not usable";
+  case Platform::PortFault::Denied:
+    return "it is not allowed";
+  case Platform::PortFault::Exhausted:
+    return "the machine has no more room for it";
+  case Platform::PortFault::Failed:
+    break;
+  }
+  return "the platform failed";
+}
+
+} // namespace
+
+Launcher::Launcher(Platform::Port& _port, std::span<const std::uint8_t> _commandLine, const InstallationPlan& _plan) noexcept
+  : m_port(_port),
+    m_commandLine(_commandLine),
+    m_plan(_plan)
+{
+}
+
+Launcher::~Launcher() = default;
+
+Platform::NextTurn Launcher::Start() noexcept
+{
+  auto options = ReadLauncherOptions({reinterpret_cast<const char*>(m_commandLine.data()), m_commandLine.size()});
+  if (!options)
+  {
+    Say(std::format("Launcher: {}.", options.error()));
+    return {.exitStatus = EXIT_NOT_UNDERSTOOD};
+  }
+  m_options = std::move(*options);
+
+  const std::string& installation = m_options.installation;
+  const auto opened = m_port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(installation.data()), installation.size()});
+  if (!opened)
+  {
+    Say(std::format("Launcher: the installation can't be opened: {}.", NameOf(opened.error())));
+    return {.exitStatus = EXIT_NOT_STARTED};
+  }
+  // The first time, someone is there to read what is wrong. What was started ends with the launcher.
+  if (!StartAll())
+  {
+    return {.exitStatus = EXIT_NOT_STARTED};
+  }
+  Say("Launcher: the installation is running.");
+  return EndTurn();
+}
+
+Platform::NextTurn Launcher::OnEvent(const Platform::Event& _event) noexcept
+{
+  // The links first: what a service sent before it ended is taken before its end is.
+  for (Service& service : m_services)
+  {
+    if (service.link)
+    {
+      service.link->Handle(_event);
+    }
+  }
+  if (const auto* ended = std::get_if<Platform::ProcessEnded>(&_event))
+  {
+    TakeCallEvents();
+    OnProcessEnded(*ended);
+  }
+  else if (std::holds_alternative<Platform::StopAsked>(_event))
+  {
+    BeginStop();
+  }
+  else if (std::holds_alternative<Platform::ConsoleWritable>(_event) && m_lostLineCount != 0)
+  {
+    const std::uint64_t lostLineCount = std::exchange(m_lostLineCount, 0);
+    Say(std::format("Launcher: {} lines were lost while the console was full.", lostLineCount));
+  }
+  return EndTurn();
+}
+
+Platform::NextTurn Launcher::EndTurn() noexcept
+{
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  if (m_phase == Phase::Restarting && NothingRuns() && m_restartAtNanoseconds <= now)
+  {
+    m_phase = Phase::Running;
+    if (StartAll())
+    {
+      Say("Launcher: the installation is running again.");
+    }
+    else
+    {
+      RestartAll(m_allDelay.AfterRunning(0));
+    }
+  }
+  for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
+  {
+    if (m_phase == Phase::Running && m_services[index].replaceAtNanoseconds.value_or(Platform::WAIT_FOREVER) <= now)
+    {
+      ReplaceAlone(index);
+    }
+  }
+  do
+  {
+    ReportEndedInstances();
+    if (m_phase == Phase::Stopping && !m_exitStatus)
+    {
+      GoOnStopping();
+    }
+  } while (TakeCallEvents());
+  if (m_exitStatus)
+  {
+    return {.exitStatus = m_exitStatus};
+  }
+
+  Platform::NextTurn next;
+  for (Service& service : m_services)
+  {
+    if (service.link)
+    {
+      service.link->SendWaiting();
+      next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, service.link->Calls().NextDeadlineNanoseconds());
+    }
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, service.replaceAtNanoseconds.value_or(Platform::WAIT_FOREVER));
+  }
+  if (m_phase == Phase::Restarting && NothingRuns())
+  {
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, m_restartAtNanoseconds);
+  }
+  if (m_phase == Phase::Stopping)
+  {
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, m_stopDeadlineNanoseconds);
+  }
+  return next;
+}
+
+// ── Starting ──
+
+std::expected<void, Platform::PortFault> Launcher::StartAll() noexcept
+{
+  // Every channel is made before any process, because a process gets its channels only as it starts.
+  Channels made;
+  std::array<Channels, SERVICE_COUNT> handed;
+  std::array<Platform::ChannelId, SERVICE_COUNT> launcherEnds{};
+  const auto makePair = [&]() noexcept -> std::expected<Platform::ChannelPair, Platform::PortFault>
+  {
+    const auto pair = m_port.CreateChannelPair();
+    if (pair)
+    {
+      made.push_back(pair->first);
+      made.push_back(pair->second);
+    }
+    else
+    {
+      Say(std::format("Launcher: a channel could not be made: {}.", NameOf(pair.error())));
+      CloseAll(made);
+    }
+    return pair;
+  };
+  for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
+  {
+    const auto pair = makePair();
+    if (!pair)
+    {
+      return std::unexpected(pair.error());
+    }
+    launcherEnds[index] = pair->first;
+    handed[index].push_back(pair->second);
+  }
+  for (const PlannedChannel& channel : SERVICE_CHANNELS)
+  {
+    const auto pair = makePair();
+    if (!pair)
+    {
+      return std::unexpected(pair.error());
+    }
+    handed[IndexOf(channel.first)].push_back(pair->first);
+    handed[IndexOf(channel.second)].push_back(pair->second);
+  }
+
+  for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
+  {
+    if (const auto started = StartService(index, launcherEnds[index], handed[index]); !started)
+    {
+      // Closing an end that a process was handed does nothing: it is that process's now.
+      CloseAll(made);
+      return started;
+    }
+  }
+  m_allStartedNanoseconds = m_port.MonotonicNanoseconds();
+  return {};
+}
+
+std::expected<void, Platform::PortFault> Launcher::StartService(std::size_t _index, Platform::ChannelId _launcherEnd,
+                                                                std::span<const Platform::ChannelId> _handed) noexcept
+{
+  const ServicePlan& plan = m_plan.services[_index];
+  Encoding::ServiceStart start{.service = plan.service, .channels = {InstallationProcess::Launcher}, .ownAddress = {}, .peerAddress = {}};
+  for (const PlannedChannel& channel : SERVICE_CHANNELS)
+  {
+    if (const InstallationProcess other = OtherEnd(channel, plan.service); other != InstallationProcess::Launcher)
+    {
+      start.channels.push_back(other);
+    }
+  }
+  if (plan.service == InstallationProcess::Gate)
+  {
+    start.ownAddress = m_options.ownAddress;
+  }
+  if (plan.service == InstallationProcess::Broker)
+  {
+    start.peerAddress = m_options.peerAddress;
+  }
+
+  const auto bytes = Encoding::WriteServiceStart(start);
+  const auto process = !bytes ? std::unexpected(Platform::PortFault::Invalid)
+                              : m_port.StartProcess(
+                                  {.program = plan.program, .channels = _handed, .startupBytes = *bytes, .grants = plan.grants});
+  if (!process)
+  {
+    Say(std::format("Launcher: {} could not be started: {}.", plan.spokenName, NameOf(process.error())));
+    return std::unexpected(process.error());
+  }
+  Service& service = m_services[_index];
+  service.process = *process;
+  service.link = std::make_unique<Ipc::ChannelLink>(
+    m_port, _launcherEnd, plan.service == InstallationProcess::RuntimeService ? RUNTIME_WINDOW : NO_CALLS);
+  service.startedNanoseconds = m_port.MonotonicNanoseconds();
+  service.replaceAtNanoseconds.reset();
+  return {};
+}
+
+void Launcher::ReplaceAlone(std::size_t _index) noexcept
+{
+  const ServicePlan& plan = m_plan.services[_index];
+  Service& service = m_services[_index];
+  service.replaceAtNanoseconds.reset();
+
+  struct NewEnd
+  {
+    std::size_t neighbor;
+    Platform::ChannelId channel;
+  };
+  std::vector<NewEnd> newEnds;
+  Channels made;
+  Channels handed;
+  auto pair = m_port.CreateChannelPair();
+  const Platform::ChannelId launcherEnd = pair ? pair->first : Platform::ChannelId{};
+  if (pair)
+  {
+    made = {pair->first, pair->second};
+    handed.push_back(pair->second);
+  }
+  for (const PlannedChannel& channel : SERVICE_CHANNELS)
+  {
+    const InstallationProcess other = OtherEnd(channel, plan.service);
+    if (other == InstallationProcess::Launcher || !pair)
+    {
+      continue;
+    }
+    pair = m_port.CreateChannelPair();
+    if (pair)
+    {
+      made.insert(made.end(), {pair->first, pair->second});
+      handed.push_back(pair->first);
+      newEnds.push_back({.neighbor = IndexOf(other), .channel = pair->second});
+    }
+  }
+  if (!pair || !StartService(_index, launcherEnd, handed))
+  {
+    CloseAll(made);
+    service.replaceAtNanoseconds = m_port.MonotonicNanoseconds() + service.delay.AfterRunning(0);
+    return;
+  }
+  for (const NewEnd& end : newEnds)
+  {
+    const auto neighbor = m_services[end.neighbor].process;
+    if (!neighbor || !m_port.HandChannel(end.channel, *neighbor, Encoding::LabelOf(plan.service)))
+    {
+      // A neighbor that is ending takes everything with it when its end is heard of. Any other fault is the platform's,
+      // and the service, without its channel, is of no use: it is tried again.
+      m_port.CloseChannel(end.channel);
+      EndServiceFor(_index, "could not be given its channel to another service");
+      return;
+    }
+  }
+  Say(std::format("Launcher: {} is running again.", plan.spokenName));
+}
+
+void Launcher::CloseAll(const Channels& _channels) noexcept
+{
+  for (const Platform::ChannelId channel : _channels)
+  {
+    m_port.CloseChannel(channel);
+  }
+}
+
+// ── Ending ──
+
+void Launcher::OnProcessEnded(const Platform::ProcessEnded& _ended) noexcept
+{
+  for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
+  {
+    if (m_services[index].process == _ended.process)
+    {
+      OnServiceEnded(index, _ended.exitStatus);
+      return;
+    }
+  }
+  const auto found = m_instances.find(_ended.process);
+  if (found != m_instances.end())
+  {
+    if (found->second.number)
+    {
+      m_endedInstances.push_back({.instance = *found->second.number, .exitStatus = _ended.exitStatus});
+    }
+    m_instances.erase(found);
+  }
+}
+
+void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noexcept
+{
+  const ServicePlan& plan = m_plan.services[_index];
+  Service& service = m_services[_index];
+  service.process.reset();
+  service.link.reset();
+  if (plan.service == InstallationProcess::RuntimeService)
+  {
+    DropInstances();
+  }
+  if (m_phase == Phase::Stopping)
+  {
+    // Out of its turn, or in it and with something wrong.
+    const bool wasAsked = m_isStopAsked && _index + 1 == m_stillToStop;
+    if (!wasAsked || _exitStatus != 0)
+    {
+      m_isStopRough = true;
+      Say(std::format("Launcher: {} ended with status {} while stopping.", plan.spokenName, _exitStatus));
+    }
+    return;
+  }
+  if (m_phase == Phase::Restarting)
+  {
+    return;
+  }
+
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  if (plan.isReplacedAlone)
+  {
+    const std::uint64_t delay = service.delay.AfterRunning(now - service.startedNanoseconds);
+    service.replaceAtNanoseconds = now + delay;
+    Say(std::format("Launcher: {} ended with status {} and is started again.", plan.spokenName, _exitStatus));
+    return;
+  }
+  Say(std::format("Launcher: {} ended with status {}. Every service is started again.", plan.spokenName, _exitStatus));
+  RestartAll(m_allDelay.AfterRunning(now - m_allStartedNanoseconds));
+}
+
+void Launcher::EndServiceFor(std::size_t _index, std::string_view _reason) noexcept
+{
+  // What becomes of its place is decided when its end is heard of, as for one that ended by itself.
+  if (const auto process = m_services[_index].process)
+  {
+    Say(std::format("Launcher: {} {}, and is ended.", m_plan.services[_index].spokenName, _reason));
+    m_port.StopProcess(*process);
+  }
+}
+
+void Launcher::RestartAll(std::uint64_t _delayNanoseconds) noexcept
+{
+  m_phase = Phase::Restarting;
+  m_restartAtNanoseconds = m_port.MonotonicNanoseconds() + _delayNanoseconds;
+  DropInstances();
+  for (Service& service : m_services)
+  {
+    service.replaceAtNanoseconds.reset();
+    service.link.reset();
+    if (service.process)
+    {
+      m_port.StopProcess(*service.process);
+    }
+  }
+}
+
+void Launcher::DropInstances() noexcept
+{
+  m_endedInstances.clear();
+  for (auto& [process, instance] : m_instances)
+  {
+    instance.number.reset();
+    m_port.StopProcess(process);
+  }
+}
+
+bool Launcher::NothingRuns() const noexcept
+{
+  return m_instances.empty() && std::ranges::none_of(m_services, [](const Service& _service) { return _service.process.has_value(); });
+}
+
+// ── Calls ──
+
+bool Launcher::TakeCallEvents() noexcept
+{
+  bool wasAny = false;
+  for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
+  {
+    // Nothing done for an event takes a link away: that waits until the end of its process is heard of.
+    Ipc::ChannelLink* const link = m_services[index].link.get();
+    while (link != nullptr)
+    {
+      const auto event = link->Calls().NextEvent();
+      if (!event)
+      {
+        break;
+      }
+      wasAny = true;
+      OnCallEvent(index, *event);
+    }
+  }
+  return wasAny;
+}
+
+void Launcher::OnCallEvent(std::size_t _index, const Ipc::CallEvent& _event) noexcept
+{
+  if (const auto* arrived = std::get_if<Ipc::CallArrived>(&_event))
+  {
+    // Only the runtime has a window to call in.
+    OnRuntimeCall(_index, *arrived);
+  }
+  else if (const auto* ended = std::get_if<Ipc::CallEnded>(&_event))
+  {
+    // A report has no deadline, and the runtime does not refuse one. A service that refuses to stop is ended.
+    if (ended->end == Ipc::CallEnd::NotStarted)
+    {
+      EndServiceFor(_index, "refused what the launcher asked");
+    }
+  }
+  else if (const auto* answered = std::get_if<Ipc::AnswerArrived>(&_event))
+  {
+    if (!answered->record.empty())
+    {
+      EndServiceFor(_index, "gave an answer that is none");
+    }
+  }
+  else if (const auto* closed = std::get_if<Ipc::ConnectionClosed>(&_event))
+  {
+    // A service that ends while it is stopping closes its channel first. At any other time one without its channel to
+    // the launcher can't be asked anything, whether it is on its way out or not.
+    const bool isStopping = m_phase == Phase::Stopping && m_isStopAsked && _index + 1 == m_stillToStop;
+    if (closed->reason == Ipc::CloseReason::BrokenByOtherEnd || closed->reason == Ipc::CloseReason::ChannelFailed)
+    {
+      EndServiceFor(_index, "broke the rules of its channel to the launcher");
+    }
+    else if (closed->reason == Ipc::CloseReason::OtherEndGone && !isStopping)
+    {
+      m_port.StopProcess(*m_services[_index].process);
+    }
+  }
+}
+
+void Launcher::OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept
+{
+  const auto call = Encoding::ReadLauncherCall(_arrived.record);
+  if (!call)
+  {
+    EndServiceFor(_index, "asked for something the launcher does not know");
+    return;
+  }
+  const Encoding::LauncherAnswer answer = std::visit([this](const auto& _asked) { return Carry(_asked); }, *call);
+  const auto bytes = Encoding::WriteLauncherAnswer(answer);
+  // A caller that left no room for an answer of three bytes has a defect, or has been taken over.
+  if (!bytes || !m_services[_index].link->Calls().Answer(_arrived.call, *bytes))
+  {
+    EndServiceFor(_index, "left no room for the launcher's answer");
+  }
+}
+
+Encoding::LauncherAnswer Launcher::Carry(const Encoding::StartInstance& _start) noexcept
+{
+  using Encoding::LauncherAnswer;
+  const auto isIt = [&_start](const auto& _entry) { return _entry.second.number == _start.instance; };
+  const auto wasIt = [&_start](const Encoding::InstanceEnded& _ended) { return _ended.instance == _start.instance; };
+  if (std::ranges::any_of(m_instances, isIt) || std::ranges::any_of(m_endedInstances, wasIt))
+  {
+    return LauncherAnswer::NumberInUse;
+  }
+  if (m_instances.size() + m_endedInstances.size() >= INSTANCE_COUNT_MAX)
+  {
+    return LauncherAnswer::TooMany;
+  }
+  const auto runtime = m_services[IndexOf(InstallationProcess::RuntimeService)].process;
+  if (m_phase != Phase::Running || !runtime)
+  {
+    return LauncherAnswer::NotStarted;
+  }
+  const auto pair = m_port.CreateChannelPair();
+  if (!pair)
+  {
+    return LauncherAnswer::NotStarted;
+  }
+  const auto process =
+    m_port.StartProcess({.program = m_plan.instanceProgram, .channels = {&pair->first, 1}, .startupBytes = {}, .grants = {}});
+  if (!process)
+  {
+    CloseAll({pair->first, pair->second});
+    return LauncherAnswer::NotStarted;
+  }
+  Instance& instance = m_instances[*process];
+  if (!m_port.HandChannel(pair->second, *runtime, _start.instance))
+  {
+    m_port.CloseChannel(pair->second);
+    m_port.StopProcess(*process);
+    return LauncherAnswer::NotStarted;
+  }
+  instance.number = _start.instance;
+  return LauncherAnswer::Done;
+}
+
+Encoding::LauncherAnswer Launcher::Carry(const Encoding::StopInstance& _stop) noexcept
+{
+  const auto found =
+    std::ranges::find_if(m_instances, [&_stop](const auto& _entry) { return _entry.second.number == _stop.instance; });
+  if (found == m_instances.end())
+  {
+    return Encoding::LauncherAnswer::NoSuchInstance;
+  }
+  m_port.StopProcess(found->first);
+  return Encoding::LauncherAnswer::Done;
+}
+
+void Launcher::ReportEndedInstances() noexcept
+{
+  const std::size_t index = IndexOf(InstallationProcess::RuntimeService);
+  while (!m_endedInstances.empty() && m_services[index].link)
+  {
+    const auto bytes = Encoding::WriteServiceCall(m_endedInstances.front());
+    const auto called =
+      bytes ? m_services[index].link->Calls().Call(*bytes, 0, Ipc::NO_DEADLINE) : std::unexpected(Ipc::CallFault::TooLarge);
+    if (!called)
+    {
+      if (called.error() == Ipc::CallFault::TooLarge)
+      {
+        // It asked for instances and takes no word of their end.
+        EndServiceFor(index, "takes no calls from the launcher");
+        m_endedInstances.clear();
+      }
+      return; // RoomAgain, or the runtime's end, comes later
+    }
+    m_endedInstances.pop_front();
+  }
+}
+
+// ── Stopping ──
+
+void Launcher::BeginStop() noexcept
+{
+  if (m_phase == Phase::Stopping)
+  {
+    return;
+  }
+  if (m_phase == Phase::Restarting)
+  {
+    m_exitStatus = EXIT_STOPPED; // everything has been ended already
+    return;
+  }
+  Say("Launcher: the installation is stopping.");
+  m_phase = Phase::Stopping;
+  m_stopDeadlineNanoseconds = m_port.MonotonicNanoseconds() + STOP_NANOSECONDS;
+  m_stillToStop = SERVICE_COUNT;
+  for (Service& service : m_services)
+  {
+    service.replaceAtNanoseconds.reset();
+  }
+}
+
+void Launcher::GoOnStopping() noexcept
+{
+  while (m_stillToStop != 0 && !m_services[m_stillToStop - 1].process)
+  {
+    --m_stillToStop;
+    m_isStopAsked = false;
+  }
+  if (m_stillToStop == 0)
+  {
+    Say("Launcher: the installation has stopped.");
+    m_exitStatus = m_isStopRough ? EXIT_STOPPED_ROUGHLY : EXIT_STOPPED;
+    return;
+  }
+  const std::size_t index = m_stillToStop - 1;
+  if (m_stopDeadlineNanoseconds <= m_port.MonotonicNanoseconds())
+  {
+    // What still runs ends with the launcher.
+    Say(std::format("Launcher: {} did not stop in time.", m_plan.services[index].spokenName));
+    m_exitStatus = EXIT_STOPPED_ROUGHLY;
+    return;
+  }
+  if (m_isStopAsked)
+  {
+    return;
+  }
+  const auto bytes = Encoding::WriteServiceCall(Encoding::StopService{});
+  const auto called = bytes ? m_services[index].link->Calls().Call(*bytes, 0, m_stopDeadlineNanoseconds)
+                            : std::unexpected(Ipc::CallFault::TooLarge);
+  if (called)
+  {
+    m_isStopAsked = true;
+  }
+  else if (called.error() == Ipc::CallFault::TooLarge)
+  {
+    EndServiceFor(index, "can't be asked to stop");
+    m_isStopAsked = true;
+  }
+  // Full: it has not said yet what it takes, or RoomAgain comes. Closed: it is ending, and is heard of.
+}
+
+void Launcher::Say(std::string_view _line) noexcept
+{
+  // What the launcher does never waits for the console, or depends on there being one.
+  if (const auto written = m_port.WriteLine(_line); !written && written.error() == Platform::PortFault::Full)
+  {
+    ++m_lostLineCount;
+  }
+}
+
+std::size_t Launcher::IndexOf(InstallationProcess _service) const noexcept
+{
+  // Every service is in every plan once, so it is found.
+  std::size_t index = 0;
+  while (index + 1 < SERVICE_COUNT && m_plan.services[index].service != _service)
+  {
+    ++index;
+  }
+  return index;
+}
+
+} // namespace Neuron::LauncherCore
