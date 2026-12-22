@@ -1,13 +1,14 @@
 // Tests/CryptoTests/ChaCha20Poly1305Tests.cpp
 //
 // Known answers for ChaCha20, Poly1305 and the two together (AGENTS.md R15, ADR-038). They are RFC 8439's own, from
-// sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 and appendix A.3, and draft-irtf-cfrg-xchacha-03's for HChaCha20. The tags at
-// other sizes were produced by pyca/cryptography, which is OpenSSL.
+// sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 and appendix A.3, and Project Wycheproof's, which also hold XChaCha20
+// (VectorLicenses.md). The tags at other sizes were produced by pyca/cryptography, which is OpenSSL.
 #include "pch.h"
 #include "Crypto/ChaCha20Poly1305.h"
 #include "Crypto/ChaCha20.h"
 #include "Crypto/Poly1305.h"
 #include "Tests/CryptoTests/TestBytes.h"
+#include "Tests/CryptoTests/WycheproofAead.h"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <string>
 #include <string_view>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -27,6 +29,27 @@ namespace
 
 constexpr std::string_view SUNSCREEN = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, "
                                        "sunscreen would be it.";
+
+std::array<std::uint8_t, 32> KeyOf(const WycheproofAeadCase& _item)
+{
+  std::array<std::uint8_t, 32> key{};
+  std::ranges::copy(BytesFromHex(_item.key), key.begin());
+  return key;
+}
+
+void CheckCase(const WycheproofAeadCase& _item, const std::array<std::uint8_t, 32>& _key, const std::array<std::uint8_t, 12>& _nonce)
+{
+  const std::wstring place = L"case " + std::to_wstring(_item.number);
+  const Bytes associated = BytesFromHex(_item.associated);
+  const Bytes plaintext = BytesFromHex(_item.plaintext);
+  const Bytes expected = BytesFromHex(_item.sealed);
+  Bytes sealed(expected.size());
+  Assert::IsTrue(Crypto::AeadSeal(_key, _nonce, associated, plaintext, sealed), place.c_str());
+  Assert::IsTrue((sealed == expected) == _item.isValid, place.c_str());
+  Bytes opened(plaintext.size());
+  Assert::IsTrue(Crypto::AeadOpen(_key, _nonce, associated, expected, opened) == _item.isValid, place.c_str());
+  Assert::IsTrue(opened == (_item.isValid ? plaintext : Bytes(plaintext.size())), place.c_str());
+}
 
 Bytes TagOf(const std::array<std::uint8_t, 32>& _key, std::span<const std::uint8_t> _message)
 {
@@ -79,16 +102,9 @@ public:
     Assert::IsFalse(Crypto::ChaCha20Xor(key, nonce, 0, Bytes(63), output));
   }
 
-  TEST_METHOD(HChaCha20OfTheDraft)
-  {
-    std::array<std::uint8_t, 32> derivedKey{};
-    Crypto::HChaCha20(CountingBytes<32>(0), HexBytes<16>("000000090000004a0000000031415927"), derivedKey);
-    Assert::IsTrue(ToBytes(derivedKey) == BytesFromHex("82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc"));
-  }
-
   TEST_METHOD(XChaCha20UsesTheWholeNonce)
   {
-    // Produced by a Python program of the same draft on OpenSSL's ChaCha20.
+    // Produced by a Python program of draft-irtf-cfrg-xchacha on OpenSSL's ChaCha20.
     const Bytes plaintext = SequenceBytes(130);
     Bytes ciphertext(plaintext.size());
     Assert::IsTrue(Crypto::XChaCha20Xor(CountingBytes<32>(0), CountingBytes<24>(0x40), 0, plaintext, ciphertext));
@@ -195,6 +211,26 @@ public:
       Assert::IsTrue(Crypto::AeadSeal(CountingBytes<32>(0x80), HexBytes<12>("000000000001020304050607"),
                                       SequenceBytes(answer.associatedBytes), plaintext, sealed));
       Assert::IsTrue(ToBytes(std::span(sealed).last(Crypto::AEAD_TAG_BYTES)) == BytesFromHex(answer.tagHex));
+    }
+  }
+
+  TEST_METHOD(EveryCaseOfWycheproof)
+  {
+    for (const WycheproofAeadCase& item : WYCHEPROOF_CHACHA20_POLY1305)
+    {
+      std::array<std::uint8_t, 12> nonce{};
+      std::ranges::copy(BytesFromHex(item.nonce), nonce.begin());
+      CheckCase(item, KeyOf(item), nonce);
+    }
+    // XChaCha20-Poly1305 is the same cipher, under the key HChaCha20 gives for the first 16 bytes of the nonce.
+    for (const WycheproofAeadCase& item : WYCHEPROOF_XCHACHA20_POLY1305)
+    {
+      const Bytes longNonce = BytesFromHex(item.nonce);
+      std::array<std::uint8_t, 32> key{};
+      Crypto::HChaCha20(KeyOf(item), std::span(longNonce).first<16>(), key);
+      std::array<std::uint8_t, 12> nonce{};
+      std::ranges::copy(std::span(longNonce).last<8>(), nonce.begin() + 4);
+      CheckCase(item, key, nonce);
     }
   }
 

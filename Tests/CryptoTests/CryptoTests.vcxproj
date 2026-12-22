@@ -156,6 +156,9 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="HexBytes.h" />
     <ClInclude Include="TestBytes.h" />
+    <ClInclude Include="MlKem768Vectors.h" />
+    <ClInclude Include="WycheproofAead.h" />
+    <ClInclude Include="WycheproofX25519.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
