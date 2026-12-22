@@ -7,6 +7,8 @@
 
 #include "Platform/Windows/WindowsSdk.h"
 
+#include "Platform/Windows/UdpSocket.h"
+
 #include "Platform/Event.h"
 #include "Platform/Identifiers.h"
 #include "Platform/Port.h"
@@ -150,6 +152,10 @@ private:
 
   [[nodiscard]] std::expected<void, PortFault> ReadStartup() noexcept;
   [[nodiscard]] ChannelEnd* AddEnd(HANDLE _pipe, EndRole _role) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> StartSockets() noexcept;
+  [[nodiscard]] std::optional<Event> OnSocketCompleted(OVERLAPPED& _overlapped, DWORD _transferredBytes, DWORD _error) noexcept;
+  [[nodiscard]] UdpSocket* SocketOfOperation(const OVERLAPPED& _overlapped) noexcept;
+  void ResumeSockets() noexcept;
   [[nodiscard]] bool Associate(ChannelEnd& _end) noexcept;
   [[nodiscard]] std::expected<void, PortFault> Queue(ChannelEnd& _end, std::span<const std::uint8_t> _bytes) noexcept;
   void CloseEnd(std::uint32_t _channel) noexcept;
@@ -167,7 +173,7 @@ private:
   void ResumeDelivered() noexcept;
   void LoseWrites(ChannelEnd& _end) noexcept;
   void FinishIfDone(ChannelEnd& _end) noexcept;
-  void DrainChannels() noexcept;
+  void Drain() noexcept;
 
   static DWORD WINAPI ConsoleWriterMain(void* _self) noexcept;
   void RunConsoleWriter() noexcept;
@@ -186,6 +192,14 @@ private:
   std::uint32_t m_deliveredChannel = 0;
   // Ends made or handed in since the last Wait, whose first read the next Wait posts.
   std::vector<std::uint32_t> m_freshChannels;
+
+  // Sockets by number, and those closed whose operations have not all completed. The platform's socket library is
+  // started when the first socket is opened.
+  std::map<std::uint32_t, std::unique_ptr<UdpSocket>> m_sockets;
+  std::vector<std::unique_ptr<UdpSocket>> m_closingSockets;
+  std::uint32_t m_lastSocket = 0;
+  bool m_socketsStarted = false;
+  bool m_startedByPort = false;
 
   // What this process was started with (ADR-025).
   std::vector<std::uint8_t> m_startupBytes;

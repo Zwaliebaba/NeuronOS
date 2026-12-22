@@ -7,6 +7,7 @@
 //   exit <n>     end at once with status n
 //   wait         wait until asked to stop
 //   handed       wait for a channel to be handed in, and send its label back on it
+//   network      open a UDP socket through the port and send one datagram, and report both
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
 // It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
@@ -164,6 +165,23 @@ int AwaitHanded(Port& _port)
   }
 }
 
+/// What a process granted the network does with it. The address is one set aside for documentation (RFC 5737): nothing
+/// answers there, and nothing is sent to anyone.
+int Network(Port& _port)
+{
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto socket = _port.OpenUdp(Neuron::Platform::UdpAddress{});
+  if (!socket)
+  {
+    Report(_port, report, "open " + std::to_string(static_cast<std::uint32_t>(socket.error())));
+    return AwaitClose(_port, report);
+  }
+  Report(_port, report, "open done");
+  const auto sent = _port.SendDatagram(*socket, Neuron::Platform::Ipv4Address({192, 0, 2, 1}, 9), Bytes("probe"));
+  Report(_port, report, sent ? std::string("send done") : "send " + std::to_string(static_cast<std::uint32_t>(sent.error())));
+  return AwaitClose(_port, report);
+}
+
 /// Everything a confined process must not reach, each tried once and reported as "<what> <outcome>". The lines after
 /// the first name a file the account can read, the account's profile folder, the suite's process, and the folder of
 /// the probe's own AppContainer profile.
@@ -278,6 +296,12 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
     Report(_port, report, "socket " + Outcome(sent, socketError));
   }
 
+  const auto opened = _port.OpenUdp(Neuron::Platform::UdpAddress{});
+  Report(_port, report,
+         !opened && opened.error() == Neuron::Platform::PortFault::Denied
+           ? std::string("port denied")
+           : "port " + std::to_string(opened ? 0u : static_cast<std::uint32_t>(opened.error())));
+
   const auto line = _port.WriteLine("PortProbe: a line from a confined process");
   Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));
   Report(_port, report, "done");
@@ -307,6 +331,8 @@ int Run()
     return AwaitHanded(port);
   if (mode == "echo" && hasChannel)
     return Echo(port);
+  if (mode == "network" && hasChannel)
+    return Network(port);
   if (mode == "confinement" && hasChannel)
     return Confinement(port, lines);
   return MISUSED_STATUS;
