@@ -551,9 +551,10 @@ This is the draft for that ADR.
   | The handle of an import | Its number |
   | Where the heap begins and ends: `__nc_heap_begin`, `__nc_heap_end` | Two addresses the compiler knows ([ADR-017](ADR/ADR-017-the-allocator.md)) |
 
-- **`retryi` has no spelling yet.** No splittable link is started
-  ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)), and how an app asks for a retry is
-  settled with them.
+- **`retryi` is spelled `NC_RETRY(call)`**, which `Nc.h` makes `__nc_retry(call)`: the call, made as a
+  retry of the write that is unresolved on its handle. The call is of a write on a splittable
+  interface this component imports, and anything else is an error
+  ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)).
 
 ## The stages
 
@@ -706,7 +707,6 @@ Decided later. Not to be read as decided by omission.
   ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
-- **How an app asks for a retry**, and everything else a splittable link needs from C.
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.
