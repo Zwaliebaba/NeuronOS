@@ -189,8 +189,8 @@ Platform                ← the platform contract: headers that name no platform
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043)
-├── Ipc                 ← references Encoding, Platform, PCode, Crypto, CoreLibrary: the IPC between the processes
 └── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
+Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
@@ -206,13 +206,14 @@ Tests/
 │   SimulatedPlatformTests
 │                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and IpcTests
-│                         SimulatedPlatform
+│                         SimulatedPlatform and the real port
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
-└── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+└── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project
