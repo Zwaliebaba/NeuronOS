@@ -1,0 +1,319 @@
+// Tests/LauncherCoreTests/LauncherTests.cpp
+//
+// The launcher with an installation of stand-ins, in a simulation: starting, stopping, and what happens when a service
+// ends. What it takes from the runtime is in RuntimeCallTests.cpp, and that a real process is confined to what it was
+// granted is in RealInstallationTests.cpp.
+#include "pch.h"
+#include "Tests/LauncherCoreTests/SimulatedInstallation.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::LauncherCoreTests
+{
+namespace
+{
+
+/// The services in the order they said that they were stopping.
+[[nodiscard]] std::vector<std::string> StoppingOrder(SimulatedInstallation& _installation)
+{
+  std::vector<std::string> order;
+  for (const auto& line : _installation.Simulation().ConsoleLines())
+  {
+    if (line.text.ends_with(": stopping"))
+    {
+      order.push_back(line.text.substr(0, line.text.find(':')));
+    }
+  }
+  return order;
+}
+
+[[nodiscard]] std::vector<ProcessNumber> Services(const SimulatedInstallation& _installation)
+{
+  std::vector<ProcessNumber> services;
+  for (const std::string_view program : SERVICE_PROGRAMS)
+  {
+    services.push_back(_installation.The(program));
+  }
+  return services;
+}
+
+/// How many processes of the installation differ between the two.
+[[nodiscard]] std::size_t ReplacedCount(const std::vector<ProcessNumber>& _before, const std::vector<ProcessNumber>& _after)
+{
+  std::size_t count = 0;
+  for (std::size_t index = 0; index < _before.size(); ++index)
+  {
+    count += _before[index] == _after[index] ? 0 : 1;
+  }
+  return count;
+}
+
+} // namespace
+
+TEST_CLASS(LauncherTests)
+{
+public:
+  TEST_METHOD(EachServiceGetsItsRowAndNoMore)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    installation.RequireLine("Gate: started with Launcher Broker, address 4100, network granted, storage denied");
+    installation.RequireLine("Broker: started with Launcher Gate ObjectStore RuntimeService, peer 4200, network denied, storage denied");
+    installation.RequireLine("ObjectStore: started with Launcher Broker RuntimeService, network denied, storage granted");
+    installation.RequireLine("RuntimeService: started with Launcher Broker ObjectStore Placement, network denied, storage denied");
+    installation.RequireLine("Placement: started with Launcher RuntimeService, network denied, storage denied");
+    installation.RequireLine("Instance: started with 1 channel, network denied, storage denied");
+  }
+
+  TEST_METHOD(EachChannelLeadsToWhomTheStartSaysItDoes)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    for (const auto& [one, other] : {std::pair{"Gate", "Broker"}, std::pair{"Broker", "ObjectStore"}, std::pair{"Broker", "RuntimeService"},
+                                     std::pair{"ObjectStore", "RuntimeService"}, std::pair{"RuntimeService", "Placement"}})
+    {
+      installation.RequireLine(std::format("{}: answered by {}", one, other));
+      installation.RequireLine(std::format("{}: answered by {}", other, one));
+      installation.RequireLine(std::format("{}: called by {}", one, other));
+      installation.RequireLine(std::format("{}: called by {}", other, one));
+    }
+    installation.RequireLine("RuntimeService: answered by Instance");
+  }
+
+  TEST_METHOD(AnInstallationStopsFromTheRuntimeDown)
+  {
+    for (std::uint64_t seed = 1; seed <= 20; ++seed)
+    {
+      SimulatedInstallation installation(seed);
+      installation.LaunchAndSettle();
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+      const std::vector<std::string> expected{"RuntimeService", "Placement", "Broker", "Gate", "ObjectStore"};
+      Assert::IsTrue(StoppingOrder(installation) == expected);
+      Assert::IsTrue(installation.Simulation().Running(installation.Machine(), "Instance").empty());
+    }
+  }
+
+  TEST_METHOD(AStopThatComesAtAnyMomentIsCarriedOut)
+  {
+    for (std::uint64_t moment = 0; moment < 60; ++moment)
+    {
+      SimulatedInstallation installation(moment + 1);
+      installation.Launch();
+      installation.Simulation().RunFor(moment * MILLISECOND);
+      const auto status = installation.Stop();
+      Assert::IsTrue(status == LauncherCore::EXIT_STOPPED, std::format(L"asked after {} ms", moment).c_str());
+    }
+  }
+
+  TEST_METHOD(AServiceThatDoesNotStopIsEndedInTime)
+  {
+    SimulatedInstallation installation;
+    installation.Simulation().AddProgram("Broker", {}); // it never takes a turn
+    installation.Launch();
+    installation.Simulation().RunFor(SECOND);
+    const std::uint64_t asked = installation.Simulation().NowNanoseconds();
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED_ROUGHLY);
+    Assert::IsTrue(installation.Simulation().NowNanoseconds() - asked < LauncherCore::STOP_NANOSECONDS + 10 * MILLISECOND);
+    installation.RequireLine("Launcher: the identity broker did not stop in time.");
+    for (const std::string_view program : SERVICE_PROGRAMS)
+    {
+      Assert::IsTrue(installation.Simulation().Running(installation.Machine(), program).empty());
+    }
+  }
+
+  TEST_METHOD(AServiceThatFailsWhileStoppingIsNotReplaced)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    const ProcessNumber store = installation.The("ObjectStore");
+    installation.Simulation().AskToStop(installation.The("Launcher"));
+    Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.CountOf(": stopping") == 1; }, SECOND));
+    installation.Simulation().Crash(store, 5);
+    Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.Status().has_value(); }, 5 * SECOND));
+    Assert::IsTrue(installation.Status() == LauncherCore::EXIT_STOPPED_ROUGHLY);
+    Assert::AreEqual<std::size_t>(1, installation.CountOf("ObjectStore: started"));
+  }
+
+  TEST_METHOD(PlacementIsReplacedAlone)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    const auto before = Services(installation);
+    const ProcessNumber instance = installation.The("Instance");
+    installation.Simulation().Crash(installation.The("Placement"), 7);
+    installation.Simulation().RunFor(SECOND);
+    Assert::AreEqual<std::size_t>(1, ReplacedCount(before, Services(installation)));
+    Assert::IsTrue(instance == installation.The("Instance"));
+    installation.RequireLine("Launcher: the placement scheduler ended with status 7 and is started again.");
+    installation.RequireLine("Placement: started with Launcher RuntimeService, network denied, storage denied", 2);
+    installation.RequireLine("RuntimeService: answered by Placement", 2);
+    installation.RequireLine("Placement: answered by RuntimeService", 2);
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+  }
+
+  TEST_METHOD(AnyOtherServiceTakesEverythingWithIt)
+  {
+    for (const std::string_view program : {"ObjectStore", "Gate", "Broker", "RuntimeService"})
+    {
+      SimulatedInstallation installation;
+      installation.LaunchAndSettle();
+      const auto before = Services(installation);
+      installation.Simulation().Crash(installation.The(program));
+      // At no time is there a second process of a program: the store's files and the gate's address have one owner.
+      Assert::IsTrue(installation.Simulation().RunUntil(
+        [&]
+        {
+          for (const std::string_view other : SERVICE_PROGRAMS)
+          {
+            Assert::IsTrue(installation.Simulation().Running(installation.Machine(), other).size() <= 1);
+          }
+          return installation.CountOf(": answered by ") == 2 * GREETING_COUNT;
+        },
+        5 * SECOND));
+      Assert::AreEqual(LauncherCore::SERVICE_COUNT, ReplacedCount(before, Services(installation)));
+      static_cast<void>(installation.The("Instance"));
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    }
+  }
+
+  TEST_METHOD(WithABrokerThatTakesANewChannelTheGateIsReplacedAlone)
+  {
+    SimulatedInstallation installation(1, GateAlonePlan());
+    installation.LaunchAndSettle();
+    const auto before = Services(installation);
+    installation.Simulation().Crash(installation.The("Gate"));
+    installation.Simulation().RunFor(SECOND);
+    Assert::AreEqual<std::size_t>(1, ReplacedCount(before, Services(installation)));
+    installation.RequireLine("Broker: answered by Gate", 2);
+    installation.RequireLine("Gate: answered by Broker", 2);
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+  }
+
+  TEST_METHOD(AServiceThatKeepsEndingIsTriedLessAndLessOften)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    installation.Simulation().AddProgram("Placement",
+                                         [](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
+                                         {
+                                           static_cast<void>(_port.WriteLine("Placement: started and ending"));
+                                           class Ending final : public Platform::Program
+                                           {
+                                             [[nodiscard]] Platform::NextTurn Start() noexcept override
+                                             {
+                                               return {.exitStatus = 9};
+                                             }
+                                             [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& /*_event*/) noexcept override
+                                             {
+                                               return {.exitStatus = 9};
+                                             }
+                                           };
+                                           return std::make_unique<Ending>();
+                                         });
+    installation.Simulation().Crash(installation.The("Placement"));
+    installation.Simulation().RunFor(600 * SECOND);
+    // Waits of 0.1 s doubling to 51.2 s are ten starts in 102 s, and then one follows each minute.
+    const std::size_t starts = installation.CountOf("Placement: started and ending");
+    Assert::IsTrue(starts >= 17 && starts <= 19, std::format(L"{} starts", starts).c_str());
+    Assert::AreEqual<std::size_t>(1, installation.CountOf("RuntimeService: started"));
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+  }
+
+  TEST_METHOD(WhatCantBeStartedEndsTheLauncherWithAReason)
+  {
+    SimulatedInstallation misspelled;
+    misspelled.Launch("--installation home");
+    misspelled.Simulation().RunFor(SECOND);
+    Assert::IsTrue(misspelled.Status() == LauncherCore::EXIT_NOT_UNDERSTOOD);
+    misspelled.RequireLine("Launcher: --installation and --address are needed.");
+
+    SimulatedInstallation elsewhere;
+    elsewhere.Launch("--installation away --address 10.0.0.1:4100");
+    elsewhere.Simulation().RunFor(SECOND);
+    Assert::IsTrue(elsewhere.Status() == LauncherCore::EXIT_NOT_STARTED);
+    Assert::AreEqual<std::size_t>(1, elsewhere.CountOf("the installation can't be opened"));
+
+    LauncherCore::InstallationPlan plan = LauncherCore::NEURONCORE_PLAN;
+    plan.services.back().program = "NoSuchProgram";
+    SimulatedInstallation incomplete(1, plan);
+    incomplete.Launch();
+    incomplete.Simulation().RunFor(SECOND);
+    Assert::IsTrue(incomplete.Status() == LauncherCore::EXIT_NOT_STARTED);
+    Assert::AreEqual<std::size_t>(1, incomplete.CountOf("could not be started"));
+    for (const std::string_view program : SERVICE_PROGRAMS)
+    {
+      Assert::IsTrue(incomplete.Simulation().Running(incomplete.Machine(), program).empty());
+    }
+  }
+
+  TEST_METHOD(AConsoleThatIsGoneOrStalledStopsNothing)
+  {
+    for (const auto state : {SimulatedPlatform::ConsoleState::Gone, SimulatedPlatform::ConsoleState::Stalled})
+    {
+      SimulatedInstallation installation;
+      installation.Simulation().SetConsole(installation.Machine(), state);
+      installation.Launch();
+      installation.Simulation().RunFor(SECOND);
+      static_cast<void>(Services(installation));
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    }
+  }
+
+  TEST_METHOD(WhateverCrashesTheInstallationComesBackWhole)
+  {
+    constexpr std::array<std::string_view, 6> PROGRAMS{"ObjectStore", "Gate", "Broker", "Placement", "RuntimeService", "Instance"};
+    for (std::uint64_t seed = 1; seed <= 150; ++seed)
+    {
+      SimulatedInstallation installation(seed, seed % 2 == 0 ? GateAlonePlan() : LauncherCore::NEURONCORE_PLAN);
+      SimulatedPlatform::SeededNumbers numbers(seed);
+      installation.Launch();
+      for (int crash = 0; crash < 6; ++crash)
+      {
+        installation.Simulation().RunFor(numbers.Next() % (300 * MILLISECOND));
+        const auto running = installation.Simulation().Running(installation.Machine(), PROGRAMS[numbers.Next() % PROGRAMS.size()]);
+        if (!running.empty())
+        {
+          installation.Simulation().Crash(running.front());
+        }
+      }
+      installation.Simulation().RunFor(20 * SECOND);
+      const std::wstring which = std::format(L"seed {}", seed);
+      const auto services = Services(installation);
+      Assert::IsTrue(installation.Simulation().Running(installation.Machine(), "Instance").size() <= 1, which.c_str());
+
+      // Every neighbor reaches the process that is there now: one more end brings everything back, and all answer again.
+      const std::size_t answers = installation.CountOf(": answered by ");
+      installation.Simulation().Crash(installation.The("Broker"));
+      Assert::IsTrue(
+        installation.Simulation().RunUntil([&] { return installation.CountOf(": answered by ") == answers + GREETING_COUNT; }, 60 * SECOND),
+        which.c_str());
+      Assert::AreEqual(LauncherCore::SERVICE_COUNT, ReplacedCount(services, Services(installation)), which.c_str());
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED, which.c_str());
+    }
+  }
+
+  TEST_METHOD(OneSeedGivesOneRun)
+  {
+    std::array<std::uint64_t, 2> fingerprints{};
+    for (std::uint64_t& fingerprint : fingerprints)
+    {
+      SimulatedInstallation installation(42);
+      installation.LaunchAndSettle();
+      installation.Simulation().Crash(installation.The("Gate"));
+      installation.Simulation().RunFor(SECOND);
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+      fingerprint = installation.Simulation().Fingerprint();
+    }
+    Assert::AreEqual(fingerprints[0], fingerprints[1]);
+  }
+};
+
+} // namespace Neuron::LauncherCoreTests

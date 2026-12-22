@@ -16,6 +16,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -64,7 +65,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 10> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -73,7 +74,11 @@ constexpr std::array<Check, 10> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckCallRecord,
                                        CheckRecord<Encoding::ReadAnswerRecord, Encoding::WriteAnswerRecord>,
                                        CheckRecord<Encoding::ReadCredentials, Encoding::WriteCredentials>,
-                                       CheckRecord<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>};
+                                       CheckRecord<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>,
+                                       CheckRecord<Encoding::ReadServiceStart, Encoding::WriteServiceStart>,
+                                       CheckRecord<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>,
+                                       CheckRecord<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>,
+                                       CheckRecord<Encoding::ReadServiceCall, Encoding::WriteServiceCall>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

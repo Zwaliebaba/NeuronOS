@@ -340,6 +340,30 @@ inline constexpr std::string_view SAMPLE_SIGNATURES =
   "838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383838383"
   "8383";
 
+inline constexpr std::string_view SAMPLE_START_GATE =
+  "01000202000000010300000000000000000000ffffc0000201041000";
+
+inline constexpr std::string_view SAMPLE_START_BROKER_WITH_PEER =
+  "01000304000000010204050120010db80000000000000000000000016810";
+
+inline constexpr std::string_view SAMPLE_START_PLACEMENT =
+  "01000602000000010500";
+
+inline constexpr std::string_view SAMPLE_START_INSTANCE =
+  "0100010100000000000000";
+
+inline constexpr std::string_view SAMPLE_STOP_INSTANCE =
+  "010002ffffffffffffff7f";
+
+inline constexpr std::string_view SAMPLE_NUMBER_IN_USE =
+  "010002";
+
+inline constexpr std::string_view SAMPLE_STOP_SERVICE =
+  "010001";
+
+inline constexpr std::string_view SAMPLE_INSTANCE_ENDED =
+  "0100020700000000000000050000c0";
+
 inline constexpr std::string_view SAMPLE_PAIR_NAME =
   "e11e72cfb76ac5b5980fbd0e21c5c8f582a4e0d9836c1a6642ddee7b2dff6b9a";
 
