@@ -150,6 +150,7 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "InstanceFuzz": "Fuzz/InstanceFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
+  "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
@@ -221,9 +222,13 @@ ALLOWED_DEPENDENCIES = {
   "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
+  # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).
+  "GateFuzz": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
+  "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
@@ -252,8 +257,8 @@ ALLOWED_DEPENDENCIES = {
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCore": {"Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCore": {"Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCore": {"Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -265,7 +270,7 @@ ALLOWED_DEPENDENCIES = {
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Broker": {"BrokerCore", "Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Broker": {"BrokerCore", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

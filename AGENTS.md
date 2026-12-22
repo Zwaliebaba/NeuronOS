@@ -231,6 +231,7 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── InstanceFuzz        ← references Runtime, PCode, Crypto, CoreLibrary: on a running instance, run in two ways (ADR-022)
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
+├── GateFuzz            ← references GateCore and what it references: on what the network gate does with a datagram (ADR-051)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services

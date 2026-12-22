@@ -32,7 +32,9 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "StartedPrograms", "EpochRecord", "KeyGrant", "Chunk",
-           "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord"]
+           "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
+           "Datagram", "SessionContent", "SessionGreeting",
+           "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer"]
 
 
 def u8(value):
@@ -244,6 +246,47 @@ def launcher_records():
   ]
 
 
+def broker_records():
+  """What the identity broker keeps (ADR-050), and what two brokers say to each other (ADR-110)."""
+  secret = lambda algorithm, fill, count: u32(algorithm) + sized(bytes([fill]) * count)
+  keys = VERSION + u8(1) + name(0xC1) + name(0x11) + name(0x12) + listed([secret(1, 0xC2, 32)])
+  chain = u8(1) + link_place(8, 0x61)
+  return [
+    ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)])),
+    ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
+    ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
+    ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
+    ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
+    ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),
+    ("PeerStoreAnswered", "PeerAnswer", VERSION + u8(2) + u8(1) + u32(0) + sized(b"\x09")),
+    ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
+  ]
+
+
+def datagrams():
+  """What two machines send, from the tables in ADR-052. A datagram has at most 1,200 bytes."""
+  starter, answerer, cookie = u64(0x0102030405060708), u64(0x1112131415161718), b"\xB1" * 32
+  return {
+    "Knock": VERSION + u8(1) + starter + bytes(1189),
+    "Cookie": VERSION + u8(2) + starter + cookie,
+    "HelloFirstPiece": VERSION + u8(3) + starter + cookie + u8(0) + u8(2) + b"\xB2" * 1155,
+    "HelloLastPiece": VERSION + u8(3) + starter + cookie + u8(1) + u8(2) + b"\xB3" * 61,
+    "ReplyPiece": VERSION + u8(4) + starter + answerer + u8(0) + u8(1) + b"\xB4" * 5,
+    "FinishPiece": VERSION + u8(5) + answerer + u8(1) + u8(3) + b"\xB5" * 1187,
+    "Sealed": VERSION + u8(6) + answerer + u8(9) + u64(0x2122232425262728) + b"\xB6" * 17,
+  }
+
+
+def session_contents():
+  """What a sealed datagram holds, from ADR-052. It has no version of its own: the datagram's header has it."""
+  request, answer = u8(0) + u64(7), u8(1) + u64(6)
+  arrived = u8(1) + listed([u64(3) + u64(5), u64(9) + u64(9)])
+  return {
+    "ContentOfEachItem": listed([arrived, u8(2), u8(3) + answer + u32(1) + u32(2) + sized(b"\xB7" * 9), u8(4) + request]),
+    "ContentOfAFullPiece": listed([u8(3) + request + u32(0) + u32(2) + sized(b"\xB8" * 1138)]),
+  }
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -264,6 +307,10 @@ def samples():
   found += [(sample, "CallRecord", KIND_CALL, data) for sample, data in calls().items()]
   found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
 
+  found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
+  found += [(sample, "SessionContent", None, data) for sample, data in session_contents().items()]
+  found.append(("Greeting", "SessionGreeting", None, VERSION + name(0x11)))
+
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
@@ -277,6 +324,7 @@ def samples():
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))
   found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
+  found += [(sample, record, None, data) for sample, record, data in broker_records()]
   return found
 
 

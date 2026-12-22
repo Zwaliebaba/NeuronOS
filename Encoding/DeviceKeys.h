@@ -1,0 +1,97 @@
+// Encoding/DeviceKeys.h
+//
+// What the identity broker has to know before it can check anything, and what it signs with (ADR-050): which identity
+// this device belongs to, which device it is, and its keys. The object store keeps the record for the broker as a kept
+// value, and shows it to no other service. The fixture tool writes it, and the broker reads it when it starts.
+//
+// The identity's name here is where all trust begins: a key-event log counts only if it starts with that event.
+//
+// The first stage has no key hardware, so nothing can seal the secrets, and the record says so: its sealing is Open.
+// That is for fixture keys and for nothing else. A real secret waits for a sealing that is not (Design/Identity.md,
+// "Keys, signatures and algorithms").
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/EncodingFault.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+// The names of the broker's kept values: a number, and zeros. No other name is the broker's (ADR-050).
+inline constexpr Crypto::Hash256 KEPT_DEVICE_KEYS{1};
+inline constexpr Crypto::Hash256 KEPT_TIME_FLOOR{2};
+
+inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 1;
+inline constexpr std::size_t DEVICE_KEYS_BYTES_MAX = 4096;
+inline constexpr std::uint16_t TIME_FLOOR_VERSION = 1;
+inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 32;
+
+/// The largest secret a signing key is made from: SLH-DSA's has 128 bytes, and Ed25519's 32.
+inline constexpr std::size_t SIGNING_SECRET_BYTES_MAX = 128;
+
+/// How the secrets are kept from whoever can read the store.
+enum class KeySealing : std::uint8_t
+{
+  Open = 1 // not at all: for fixture keys
+};
+
+/// What a signing key is made from. It wipes itself, so it is moved nowhere that does not (AGENTS.md R15).
+struct SigningSecret
+{
+  std::uint32_t algorithm = 0;
+  std::uint32_t byteCount = 0;
+  std::array<std::uint8_t, SIGNING_SECRET_BYTES_MAX> bytes{};
+
+  SigningSecret() = default;
+  /// Takes at most SIGNING_SECRET_BYTES_MAX bytes. More make a secret that no record holds.
+  SigningSecret(std::uint32_t _algorithm, std::span<const std::uint8_t> _bytes) noexcept;
+  SigningSecret(const SigningSecret&) = default;
+  SigningSecret& operator=(const SigningSecret&) = default;
+  ~SigningSecret();
+
+  /// Not in constant time: for tests, and for nothing that decides over a secret.
+  bool operator==(const SigningSecret&) const = default;
+
+  [[nodiscard]] std::span<const std::uint8_t> Bytes() const noexcept;
+};
+
+/// R8: a public aggregate, so plain fields.
+struct DeviceKeys
+{
+  KeySealing sealing = KeySealing::Open;
+  Crypto::Hash256 identity{};    // the inception event
+  Crypto::Hash256 device{};      // the event that added this device
+  Crypto::Hash256 certificate{}; // of the working key
+  /// One for each key of the group the device was added with, in ascending order of algorithm.
+  std::vector<SigningSecret> deviceKeys;
+  /// One for each key of the group the certificate names, in the same order.
+  std::vector<SigningSecret> workingKeys;
+
+  bool operator==(const DeviceKeys&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDeviceKeys(const DeviceKeys& _keys) noexcept;
+[[nodiscard]] std::expected<DeviceKeys, EncodingFault> ReadDeviceKeys(std::span<const std::uint8_t> _bytes) noexcept;
+
+/// The time floor as it was last made durable (Design/Identity.md, "When a suspension bites").
+struct TimeFloor
+{
+  std::uint64_t timeNanoseconds = 0; // since 1970-01-01 00:00 UTC, never zero
+  /// The time a root key last lowered the floor to, or zero. A lowering is done once: done again at every start, it
+  /// would undo whatever raised the floor since.
+  std::uint64_t loweredToNanoseconds = 0;
+
+  bool operator==(const TimeFloor&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTimeFloor(const TimeFloor& _floor) noexcept;
+[[nodiscard]] std::expected<TimeFloor, EncodingFault> ReadTimeFloor(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

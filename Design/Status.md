@@ -23,7 +23,12 @@ and nothing joins the runtime to the port yet.
 | **The assembler and the component writer** | Built | `Tools/Assembler`, `Tools/Pasm`, `Tools/ComponentWriter` |
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
-| **Cryptography** | BLAKE2b, hashes that say their kind, constant-time comparison, and signatures with Ed25519 and, for the fallback key, SLH-DSA. No key agreement or encryption. Nobody but the author has reviewed it. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md), [ADR-030](ADR/ADR-030-ed25519.md), [ADR-031](ADR/ADR-031-the-fallback-keys-signature.md) |
+| **Cryptography** | BLAKE2b, hashes that say their kind, constant-time comparison, and signatures with Ed25519 and, for the fallback key, SLH-DSA, the content cipher, key wrapping and the session handshake, which nothing uses yet. Nobody but the author has reviewed it. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md), [ADR-030](ADR/ADR-030-ed25519.md), [ADR-031](ADR/ADR-031-the-fallback-keys-signature.md) |
+| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. Nothing uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **The network gate** | The first stage's: cookies, the pieces of a message, limits on what one sender and all of them may cost, and sending for the broker. It has run on simulated machines only, against a stand-in for the broker. | `GateCore`, `Gate`; [ADR-051](ADR/ADR-051-the-network-gate.md) |
+| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. The identity broker uses it, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **A simulated platform**, for tests | Built. It confines nothing. The launcher and the identity broker are tested on it. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
+| **Identity broker** | Built: it judges the log with the rules, checks tokens and hosting decisions, signs and numbers its chain, makes the egress check, and talks to another broker. Its keys lie open in the store, the session under it encrypts nothing, and key epochs are a stub. It has run only in a simulation, with stand-ins for the other services. | `BrokerCore`, `Broker`; [ADR-050](ADR/ADR-050-what-the-broker-checks-and-signs.md), [ADR-110](ADR/ADR-110-what-two-brokers-say.md) |
 | **The merge types** | Counter, register, set, map and sequence, and the bytes of a change's operations, as a library that nothing calls yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md), [ADR-053](ADR/ADR-053-the-content-of-a-change.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
@@ -51,7 +56,7 @@ and nothing joins the runtime to the port yet.
 | Active objects and hosting | [ActiveObjects.md](ActiveObjects.md) |
 | Placement, egress and checking results | [Execution.md](Execution.md) |
 | Intents, retries and the evidence for an outcome | [Failure.md](Failure.md) |
-| The services, and the network gate | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
+| The services | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
 | The session between machines | [Vision.md](Vision.md#open-topics), an open topic |
 | The workspace and agents, which are not in the first stage | [Workspace.md](Workspace.md) |
 
@@ -65,7 +70,7 @@ Still to be built:
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
 - The canonical encodings of key events, tokens, changes and calls.
-- The identity broker, the network gate and the runtime's service.
+- The runtime's service.
 - The fixture tool that makes the key-event log.
 
 ## Waiting for the owner

@@ -174,7 +174,10 @@ def broker_and_store():
   entries = [u8(1) + sized(b"\x31") + sized(b"\x33"), u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
              u8(5) + name(0x11) + ENTRY_EIGHT, u8(6) + SERVED, u8(7) + u8(2) + name(0x01) + sized(b"\x0a"), u8(8) + name(0x05)]
   signatures = listed([sized(b"\x23"), sized(b"\x25\x26")])
-  sync = listed([name(0x68), name(0x73)]) + sized(b"\x51")
+  sync = listed([name(0x68), name(0x73)]) + listed([name(0x74)]) + sized(b"\x51")
+  carried = listed([name(0x68), name(0x73)]) + sized(b"\x51")
+  scope = u8(1) + listed([name(0x68) + u8(1), name(0x73) + u8(2), name(0x74) + u8(3)])
+  everything = u8(2)
   return {
     ("BrokerToStore", False): {
       "CommitEntries": request(1, listed(entries)),
@@ -184,7 +187,8 @@ def broker_and_store():
       "ReadChain": request(4, name(0x14) + u64(7)),
       "BrokerReadsKeptValue": request(5, name(0x05)),
       "BrokerListsKeptValues": request(6, bytes(32)),
-      "ServeSync": request(7, name(0x14) + sized(b"\x51")),
+      "ServeSync": request(7, name(0x14) + sized(b"\x51") + scope),
+      "ServeSyncOfEverything": request(7, name(0x14) + sized(b"\x51") + everything),
       "ReadCreation": request(8, name(0x68)),
     },
     ("BrokerToStore", True): {
@@ -204,13 +208,16 @@ def broker_and_store():
       "TakeKeyEvents": request(1, listed([SIGNED])),
       "TakeCredentials": request(2, sized(b"\x24")),
       "TakeChain": request(3, name(0x14) + STRETCH + signatures),
-      "CarrySync": request(4, name(0x14) + sync),
+      "CarrySync": request(4, name(0x14) + carried),
+      "ReadSyncScope": request(5, name(0x14)),
     },
     ("StoreToBroker", True): {
       "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3)])),
       "CredentialsTaken": done(2, listed([u8(3)])),
       "ChainTaken": done(3, u64(8)),
       "SyncCarried": done(4, sized(b"\x51")),
+      "SyncScopeRead": done(5, scope),
+      "ScopeOfEverythingRead": done(5, everything),
     },
   }
 
