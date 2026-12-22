@@ -444,7 +444,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     auto wrap = wrapContext ? Encoding::WrapEpochKey(*wrapContext, _reader, appKey, drawn) : std::nullopt;
     if (!wrap)
     {
-      return builder.Take(std::unexpected(Encoding::EncodingFault::Truncated)), Encoding::WrappedKey{};
+      static_cast<void>(builder.Take(std::unexpected(Encoding::EncodingFault::Truncated)));
+      return Encoding::WrappedKey{};
     }
     return std::move(*wrap);
   };

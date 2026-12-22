@@ -158,9 +158,9 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   Records records;
   std::erase_if(_keyRecords, [this](const KeyRecord& _record)
                 { return m_index.FindItem(_record.first, Encoding::NameOfItem(_record.first, _record.second)) != nullptr; });
-  for (const auto& [kind, record] : _keyRecords)
+  for (const auto& [kind, keyRecord] : _keyRecords)
   {
-    auto pieces = Encoding::WriteItem(kind, record);
+    auto pieces = Encoding::WriteItem(kind, keyRecord);
     if (!pieces)
     {
       return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
@@ -189,10 +189,10 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   }
 
   Queue(std::move(records));
-  for (auto& [kind, record] : _keyRecords)
+  for (auto& [kind, keyRecord] : _keyRecords)
   {
-    const Crypto::Hash256 name = Encoding::NameOfItem(kind, record);
-    m_index.TakeItem(kind, name, std::move(record));
+    const Crypto::Hash256 name = Encoding::NameOfItem(kind, keyRecord);
+    m_index.TakeItem(kind, name, std::move(keyRecord));
   }
   for (auto& [name, manifest] : manifests)
   {
