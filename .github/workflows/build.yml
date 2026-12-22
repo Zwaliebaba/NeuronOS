@@ -71,11 +71,15 @@ name: Build
 # release and the same SHA-256, on the Reference job. Bumping LLVM_VERSION moves the format check
 # and the reference together, so fix what both say in the same change.
 
+# A change of Markdown alone runs nothing: no job reads a document, and a run is three Windows builds. A job that comes to
+# read one removes these lines.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
     branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 concurrency:
