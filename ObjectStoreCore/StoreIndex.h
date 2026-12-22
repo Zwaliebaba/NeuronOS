@@ -28,8 +28,8 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// How much the index holds before it takes nothing more (AGENTS.md R16). The port gives a store's records only when it
-/// is opened, so all that is stored is in memory. ADR-054 says what has to change before large blobs.
+/// How much the index holds before it takes nothing more (AGENTS.md R16). All that is stored is in memory,
+/// and ADR-054 says what has to change before large blobs.
 inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
 
 /// What a link of a chain counts for. The item it was made with may be dropped while the link stays, so it is counted by

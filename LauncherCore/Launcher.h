@@ -41,6 +41,7 @@ inline constexpr std::uint32_t EXIT_STOPPED = 0;         // every service ended 
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1;     // the installation could not be started
 inline constexpr std::uint32_t EXIT_NOT_UNDERSTOOD = 2;  // the command line
 inline constexpr std::uint32_t EXIT_STOPPED_ROUGHLY = 3; // a service had to be ended, or ended with something wrong
+inline constexpr std::uint32_t EXIT_STORE_REFUSED = 4;   // the object store can't use what is stored, and a person has to see to it
 
 /// Instances that run at once, those that are ending or not yet reported included (AGENTS.md R16).
 inline constexpr std::size_t INSTANCE_COUNT_MAX = 256;
@@ -119,6 +120,8 @@ private:
   void ReportEndedInstances() noexcept;
 
   // ── Stopping ──
+  /// Stops the installation for good, because every start would end the same way.
+  void StopForStore(std::uint32_t _exitStatus) noexcept;
   void BeginStop() noexcept;
   void GoOnStopping() noexcept;
 
@@ -149,6 +152,7 @@ private:
   std::size_t m_stillToStop = 0; // the services before this one in the plan, which stop later
   bool m_isStopAsked = false;    // of the last of them
   bool m_isStopRough = false;
+  bool m_isStoreRefused = false;
 
   std::uint64_t m_lostLineCount = 0; // that the console had no room for
 };

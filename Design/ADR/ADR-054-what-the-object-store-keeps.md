@@ -7,7 +7,7 @@ The records are permanent from the first store that is kept.
 
 [Objects.md](../Objects.md#durability) asks that an effect and its intent are there together or not at all, and that no
 change refers to a chunk that isn't stored. The port keeps an order within one byte store and none between two, takes
-records of at most 4 MiB, and handed them back only when the store is opened
+records of at most 4 MiB, and handed them back only when the store was opened
 ([ADR-025](ADR-025-the-platform-contract.md), [ADR-035](ADR-035-byte-stores-on-windows.md)).
 
 ## Decision

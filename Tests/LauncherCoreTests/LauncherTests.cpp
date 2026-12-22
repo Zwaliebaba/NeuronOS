@@ -12,6 +12,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -203,6 +204,41 @@ public:
     installation.RequireLine("Broker: answered by Gate", 2);
     installation.RequireLine("Gate: answered by Broker", 2);
     Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+  }
+
+  TEST_METHOD(AStoreThatIsRefusedStopsTheInstallationForGood)
+  {
+    for (const auto& [status, reason] : {std::pair{Encoding::STATUS_STORE_DAMAGED, "what the object store keeps is damaged"},
+                                         std::pair{Encoding::STATUS_STORE_UNREAD, "what the object store keeps was not written by"}})
+    {
+      SimulatedInstallation installation;
+      installation.LaunchAndSettle();
+      installation.Simulation().Crash(installation.The("ObjectStore"), status);
+      Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.Status().has_value(); }, 5 * SECOND));
+      Assert::IsTrue(installation.Status() == LauncherCore::EXIT_STORE_REFUSED);
+      Assert::AreEqual<std::size_t>(1, installation.CountOf(reason));
+      Assert::AreEqual<std::size_t>(1, installation.CountOf("ObjectStore: started"));
+      // The others are asked, as at any stop.
+      const std::vector<std::string> expected{"RuntimeService", "Placement", "Broker", "Gate"};
+      Assert::IsTrue(StoppingOrder(installation) == expected);
+    }
+  }
+
+  TEST_METHOD(OnlyTheStoreAndOnlyThoseTwoStatusesStopTheInstallation)
+  {
+    // 2 and 3 are other ends of the store, or of any process whose C runtime gave up.
+    for (const auto& [program, status] :
+         {std::pair{"Broker", Encoding::STATUS_STORE_DAMAGED}, std::pair{"RuntimeService", Encoding::STATUS_STORE_UNREAD},
+          std::pair{"Gate", Encoding::STATUS_STORE_DAMAGED}, std::pair{"ObjectStore", 2u}, std::pair{"ObjectStore", 3u}})
+    {
+      SimulatedInstallation installation;
+      installation.LaunchAndSettle();
+      installation.Simulation().Crash(installation.The(program), status);
+      installation.Simulation().RunFor(5 * SECOND);
+      Assert::IsFalse(installation.Status().has_value());
+      Assert::AreEqual<std::size_t>(2, installation.CountOf(std::format("{}: started", program)));
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    }
   }
 
   TEST_METHOD(AServiceThatKeepsEndingIsTriedLessAndLessOften)
