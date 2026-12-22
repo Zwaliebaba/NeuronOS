@@ -348,6 +348,7 @@ public:
       }
     }
     Logger::WriteMessage(sentToProbe ? "EXPERIMENT launcher sent\n" : "EXPERIMENT launcher did not send\n");
+    port->StopProcess(process);
   }
 
   TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)

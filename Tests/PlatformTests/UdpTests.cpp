@@ -84,7 +84,6 @@ Bound Open(Platform::Port& _port, Platform::UdpAddress _bind)
     Assert::IsTrue(opened.error() == Platform::PortFault::Failed || opened.error() == Platform::PortFault::Denied);
   }
   Assert::Fail(L"no port number could be bound");
-  return {};
 }
 
 std::vector<std::uint8_t> Pattern(std::size_t _sizeBytes, std::uint8_t _seed)
