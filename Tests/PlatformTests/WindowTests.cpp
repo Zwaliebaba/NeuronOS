@@ -167,6 +167,18 @@ private:
   DPI_AWARENESS_CONTEXT m_awareness = nullptr;
 };
 
+/// A test that needs the probe, which Asan does not build. There it is marked as ignored, so that vstest counts it as skipped and not
+/// as passed (ADR-070).
+#if defined(__SANITIZE_ADDRESS__)
+#   define PROBE_TEST_METHOD(_name)     \
+     BEGIN_TEST_METHOD_ATTRIBUTE(_name) \
+     TEST_IGNORE()                      \
+     END_TEST_METHOD_ATTRIBUTE()        \
+     TEST_METHOD(_name)
+#else
+#   define PROBE_TEST_METHOD(_name) TEST_METHOD(_name)
+#endif
+
 /// What the probe reports of the window it opens, started with these grants.
 std::string ProbeDisplay(const Platform::ProcessGrants& _grants)
 {
@@ -286,14 +298,14 @@ public:
     WindowContract::Open(world);
   }
 
-  TEST_METHOD(AProcessGrantedTheDisplayShowsAFrame)
+  PROBE_TEST_METHOD(AProcessGrantedTheDisplayShowsAFrame)
   {
     const std::string reports = ProbeDisplay({.display = true});
     Assert::AreEqual(std::string("window open\nframe shown\nlimits 0xfe\n"), reports, Wide(reports).c_str());
   }
 
   /// A process without the grant has no window and no key, whether it asks the port or Windows itself.
-  TEST_METHOD(AProcessWithoutTheDisplayHasNoWindowAndNoKeys)
+  PROBE_TEST_METHOD(AProcessWithoutTheDisplayHasNoWindowAndNoKeys)
   {
     const std::string reports = ProbeDisplay({.network = true, .storage = true, .receivesChannels = true});
     Assert::AreEqual(std::string("window refused 4\nplatform denied\n"), reports, Wide(reports).c_str());
