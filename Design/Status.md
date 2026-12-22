@@ -11,8 +11,8 @@ there, and nothing has run on ARM64 ([ADR-016](ADR/ADR-016-arm64-is-built-not-ru
 ## In short
 
 The tools that make a component, and the machine that verifies and runs one, are built. The
-distributed system the design is about is not started: there is no service, no launcher, and
-nothing that joins the runtime to the port.
+distributed system the design is about has its launcher and its first service, the object store,
+and nothing joins the runtime to the port yet.
 
 ## What is built
 
@@ -23,10 +23,12 @@ nothing that joins the runtime to the port.
 | **The assembler and the component writer** | Built | `Tools/Assembler`, `Tools/Pasm`, `Tools/ComponentWriter` |
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
-| **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
-| **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
+| **Cryptography** | BLAKE2b, hashes that say their kind, constant-time comparison, and signatures with Ed25519 and, for the fallback key, SLH-DSA. No key agreement or encryption. Nobody but the author has reviewed it. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md), [ADR-030](ADR/ADR-030-ed25519.md), [ADR-031](ADR/ADR-031-the-fallback-keys-signature.md) |
+| **The merge types** | Counter, register, set, map and sequence, and the bytes of a change's operations, as a library that nothing calls yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md), [ADR-053](ADR/ADR-053-the-content-of-a-change.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
+| **Launcher** | Built: it starts the services confined, starts instances for the runtime, starts again what ended, and stops everything. So far it has only started stand-ins, not the services themselves. A service that hangs is not noticed. | `LauncherCore`, `Launcher`; [ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), [ADR-057](ADR/ADR-057-what-is-started-again.md) |
+| **Object store** | The service: what it keeps, the order it writes in and when it answers. Not yet: sync, epoch keys, an heir's writes, large blobs | `ObjectStoreCore`, `ObjectStore`; [ADR-054](ADR/ADR-054-what-the-object-store-keeps.md), [ADR-055](ADR/ADR-055-when-the-object-store-answers.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port
@@ -49,7 +51,7 @@ nothing that joins the runtime to the port.
 | Active objects and hosting | [ActiveObjects.md](ActiveObjects.md) |
 | Placement, egress and checking results | [Execution.md](Execution.md) |
 | Intents, retries and the evidence for an outcome | [Failure.md](Failure.md) |
-| The services, the launcher, the network gate, and the IPC messages between them | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
+| The services, and the network gate | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
 | The session between machines | [Vision.md](Vision.md#open-topics), an open topic |
 | The workspace and agents, which are not in the first stage | [Workspace.md](Workspace.md) |
 
@@ -62,11 +64,8 @@ Still to be built:
 - **The rules that decide authority and commitment, as code, with the harness that runs them
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
-- A signature scheme for the software device keys, which needs an ADR first
-  ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.
-- The launcher, the identity broker, the network gate, the object store, the runtime's service and
-  its instance program.
+- The identity broker, the network gate and the runtime's service.
 - The fixture tool that makes the key-event log.
 
 ## Waiting for the owner

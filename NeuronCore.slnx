@@ -346,6 +346,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/LauncherProbe/LauncherProbe.vcxproj" Id="5ddb58fc-ce8c-5122-95a8-c5b95e3d9881">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tests/LauncherCoreTests/LauncherCoreTests.vcxproj" Id="bb4f290f-15da-4322-8f30-b442db8b22a5">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
@@ -457,6 +463,26 @@
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Fuzz/ServiceCallsFuzz/ServiceCallsFuzz.vcxproj" Id="e3b6f0c2-5d18-4a97-8c41-0f2a9b7d6e35">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/MergeFuzz/MergeFuzz.vcxproj" Id="059b9acb-1730-4ef7-be31-80dd2dbbe035">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/InstanceFuzz/InstanceFuzz.vcxproj" Id="58ab1ec2-447a-4faa-91a8-9f6aa0b80114">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Debug|*" Project="Fuzz" />
       <BuildType Solution="Release|*" Project="Fuzz" />

@@ -18,8 +18,10 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/StartedPrograms.h"
+#include "Encoding/StoreRecord.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -66,7 +68,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 19> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -79,7 +81,12 @@ constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>,
                                        CheckRecord<Encoding::ReadEpochRecord, Encoding::WriteEpochRecord>,
                                        CheckRecord<Encoding::ReadKeyGrant, Encoding::WriteKeyGrant>,
-                                       CheckRecord<Encoding::ReadChunk, Encoding::WriteChunk>};
+                                       CheckRecord<Encoding::ReadChunk, Encoding::WriteChunk>,
+                                       CheckRecord<Encoding::ReadServiceStart, Encoding::WriteServiceStart>,
+                                       CheckRecord<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>,
+                                       CheckRecord<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>,
+                                       CheckRecord<Encoding::ReadServiceCall, Encoding::WriteServiceCall>,
+                                       CheckRecord<Encoding::ReadStoreRecord, Encoding::WriteStoreRecord>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

@@ -9,11 +9,6 @@
 namespace Neuron::Encoding
 {
 
-template <> struct LastNumber<CredentialKind>
-{
-  static constexpr CredentialKind VALUE = CredentialKind::HostingDecision;
-};
-
 namespace
 {
 

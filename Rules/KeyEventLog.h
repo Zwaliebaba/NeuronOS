@@ -22,6 +22,8 @@ inline constexpr std::size_t KEY_EVENT_CEILING = 512;
 
 inline constexpr std::size_t NO_EVENT = static_cast<std::size_t>(-1);
 
+struct JudgedLog;
+
 enum class EventStanding : std::uint8_t
 {
   /// Its signers had the authority to sign it, according to its past, and nothing voids it.
@@ -31,8 +33,14 @@ enum class EventStanding : std::uint8_t
   /// It was voided: by a removal that had not seen it, by a switch, by a conflict, or because what it rests on is void.
   Void,
   /// An event it had seen is not among those given, so it is not judged yet and has no effect.
-  Incomplete
+  Incomplete,
+  /// A removal of a device that is void only because the identity is contested. Until a switch ends the contest the
+  /// device stays removed and the cut holds, and nothing else the event says has effect: it names no heir (ADR-032).
+  Kept
 };
+
+/// Whether the event at `_event` removes a device as things stand: a removal that counts or is kept.
+[[nodiscard]] bool IsRemovalInForce(const JudgedLog& _log, std::size_t _event) noexcept;
 
 enum class LogFault : std::uint32_t
 {

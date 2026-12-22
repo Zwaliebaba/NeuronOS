@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)).
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, not all of them written yet ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -217,20 +217,25 @@ Tools/                  ← development tools and what only they and the tests u
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
 │   NccCoreTests and one <Library>Tests for every library above
-│                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+│                       ← one suite per library; RuntimeTests and InstanceCoreTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
-│                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests the real port too
-└── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
+│                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
+│                         LauncherCoreTests the real port too
+├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
+└── LauncherProbe       ← references Ipc and what it needs: a stand-in for every service, which LauncherCoreTests runs in
+                          a simulation and starts as an installation of real processes (ADR-056)
 
 Fuzz/
 ├── CallValuesFuzz      ← references Runtime, PCode, Crypto, CoreLibrary: on a call's values, both ways (ADR-022)
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
+├── InstanceFuzz        ← references Runtime, PCode, Crypto, CoreLibrary: on a running instance, run in two ways (ADR-022)
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
-└── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
+├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
                           (ADR-111)
+└── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project
@@ -260,7 +265,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 - **`<Project>/<Platform>/`** holds the code for one platform: `Windows/` today. Only the project that implements the platform contract has such a directory, and only the files in it include the platform's headers. Platform-neutral code never includes a header from inside one. It calls the port through the platform contract's headers. That is what keeps the next platform a port rather than a rewrite.
 - **`Tools/<Project>/`** is the directory of a development tool's project, flat like the rest: the writer of a component, the assembler with its front, and the compiler, ncc, with its front. `Tools/` is a grouping and not a project: it holds one directory per project and nothing else, and no such project sits at the top level. What a NeuronCore installation is made of — the library, a port, a service — stays at the top level, so the two are told apart by where they are ([ADR-011](Design/ADR/ADR-011-development-tools-live-in-tools.md)). A tool's test suite is in `Tests/` like any other.
-- **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19). The one other kind of directory there is a **test program**, an executable a suite starts as a process of its own: `Tests/PortProbe`, which `PlatformTests` starts confined and which reports what it could reach ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)). A test program is listed in `Build/CheckProjectFiles.py`, is never shipped, and has no `Asan` or `Fuzz` build.
+- **`Tests/<Project>Tests/`** is the directory of a test suite, flat like the rest. `Tests/` is a grouping and not a project: it holds one directory per suite and nothing else, so no file sits directly in it, and no suite sits at the top level (owner decision, 2026-12-19). The one other kind of directory there is a **test program**, an executable a suite starts as a process of its own: `Tests/PortProbe`, which `PlatformTests` starts confined and which reports what it could reach ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and `Tests/LauncherProbe`, of which `LauncherCoreTests` starts a whole installation ([ADR-056](Design/ADR/ADR-056-what-the-launcher-starts-and-grants.md)). A test program is listed in `Build/CheckProjectFiles.py`, is never shipped, and has no `Asan` or `Fuzz` build.
 - **`Fuzz/<Name>Fuzz/`** is the directory of a fuzz target, flat like the rest: a console application whose one source file is libFuzzer's entry, and which references the libraries it exercises. `Fuzz/` is a grouping like `Tests/`, holding one directory per target and nothing else ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)).
 - **`Apps/<Name>/`** is a directory of an app's C, flat like the rest: `.c` and `.h` files, PascalCase, with the C standard's own header names kept in `Apps/Libc`. ncc compiles it and MSVC never does. `Nc`, `Libc` and `CompilerTests` belong to no project. Every other directory is an app, which also holds its own `.vcxproj` and `.filters`: a Utility project that references Ncc and runs it ([ADR-027](Design/ADR/ADR-027-building-an-app.md)). `Apps/` is a grouping like `Tests/`, holding directories and nothing else, and `Build/CheckProjectFiles.py` holds its shape ([ADR-012](Design/ADR/ADR-012-ncc-stage-one.md)).
 

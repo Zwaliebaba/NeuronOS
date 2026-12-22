@@ -6,6 +6,8 @@
 //   echo         send the start-up bytes back on the first channel, name each channel on it, and echo what arrives
 //   exit <n>     end at once with status n
 //   wait         wait until asked to stop
+//   close        started by itself, in a console of its own: close that console's window, and once asked to stop take a
+//                second over it, write a line, and end with status 42
 //   handed       wait for a channel to be handed in, and send its label back on it
 //   network      open a UDP socket through the port and send one datagram, and report both
 //   store <name> open the store, report "opened <count>", then append and flush without end, reporting "durable <count>"
@@ -48,6 +50,9 @@ constexpr int OPEN_FAILED_STATUS = 100;
 constexpr int MISUSED_STATUS = 99;
 constexpr int FORGOTTEN_STATUS = 98;
 constexpr int REPORT_LOST_STATUS = 97;
+constexpr int NO_WINDOW_STATUS = 96;
+constexpr int STOPPED_CLEANLY_STATUS = 42;
+constexpr std::uint64_t CLEAN_STOP_NANOSECONDS = 1'000'000'000;
 
 // Only main's thread runs here.
 bool g_reportLost = false;
@@ -150,6 +155,22 @@ int AwaitStop(Port& _port)
     if (std::holds_alternative<Neuron::Platform::StopAsked>(event))
       return 0;
   }
+}
+
+/// Does what a person does who closes the console window of a running installation, which takes a while to stop.
+int CloseOwnConsole(Port& _port)
+{
+  const HWND window = GetConsoleWindow();
+  if (window == nullptr || PostMessageW(window, WM_CLOSE, 0, 0) == FALSE)
+    return NO_WINDOW_STATUS;
+  if (const int status = AwaitStop(_port); status != 0)
+    return status;
+  const std::uint64_t stopped = _port.MonotonicNanoseconds() + CLEAN_STOP_NANOSECONDS;
+  while (!std::holds_alternative<Neuron::Platform::TimedOut>(_port.Wait(stopped)))
+    continue;
+  if (!_port.WriteLine("PortProbe: stopped"))
+    return REPORT_LOST_STATUS;
+  return STOPPED_CLEANLY_STATUS;
 }
 
 int AwaitHanded(Port& _port)
@@ -400,6 +421,8 @@ int Run()
   }
   if (mode == "wait")
     return AwaitStop(port);
+  if (mode == "close")
+    return CloseOwnConsole(port);
   if (mode == "handed")
     return AwaitHanded(port);
   if (mode == "echo" && hasChannel)

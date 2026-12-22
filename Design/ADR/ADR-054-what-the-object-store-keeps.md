@@ -1,0 +1,92 @@
+# ADR-054 — What the object store keeps, and what it judges
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+The records are permanent from the first store that is kept.
+
+## Context
+
+[Objects.md](../Objects.md#durability) asks that an effect and its intent are there together or not at all, and that no
+change refers to a chunk that isn't stored. The port keeps an order within one byte store and none between two, takes
+records of at most 4 MiB, and hands them back only when the store is opened
+([ADR-025](ADR-025-the-platform-contract.md), [ADR-035](ADR-035-byte-stores-on-windows.md)).
+
+## Decision
+
+### The records
+
+- **There is one byte store, `Objects`.** With a second one for chunks, a crash could keep a change and lose the chunk
+  it refers to, although the chunk was written first.
+- **A record is a piece of an item or a commit** (`Encoding/StoreRecord.h`). An item is a chunk, a manifest or a
+  component, named by its hash. One larger than a record is several pieces with nothing in between. An item whose last
+  piece is missing is not there.
+- **A commit is one record, so it is there whole or not at all.** It is a list of entries, each after those it rests on:
+  a change, a key event, a credential, signatures, a link of a chain, a served intent, or a kept value of the broker's or
+  the runtime's. A commit that does not fit in a record is refused, and never cut in two.
+- **The head is not stored.** The heads of an object are the changes that nothing here follows, so the changes give
+  them. A head in the record would say the same a second time, and could say something else.
+- **A manifest is an item, written before the commit.** A crash in between leaves a manifest that nothing names, as it
+  can leave a chunk that nothing names. Both do no harm and take room.
+
+### What the store judges
+
+**It judges whether a commit fits with what is here, and not whether anyone was allowed to make it.** That everything a
+commit names is here, that names are the hashes of the bytes, that a manifest is its change's, and that a chain goes on
+from its end. Whether a signature holds, a signer had the authority or a change counts is the identity broker's to say,
+which has the keys, the log and the rules ([ADR-032](ADR-032-the-rules-for-authority-and-commitment.md)).
+
+A commit is judged whole before any of it is taken. There are two ways to come in:
+
+| | This device makes it now | It is settled: from another device, or read again after a restart |
+|---|---|---|
+| Place on the chain | The next number, after the end of the line | Any. Gaps are filled later, and of two entries with one number both are kept |
+| An object that one device decides, or only one writes | Follows exactly the present heads, and the creation names this device | Not asked |
+| What is here already | Refused, for an intent; otherwise passed over | Passed over |
+
+- **A refusal has used no number.** It carries the present end of the chain, the heads and the served intent that was
+  known, so that the broker goes on from there with no second question.
+- **What a signature is over is the link** for an item with a place on a chain
+  ([ADR-043](ADR-043-the-canonical-encodings.md)), and the name for a key event or a credential without one.
+- **A key event or a credential comes with its signatures in the same commit, or is refused.** A change is taken without
+  its signature, because one signature covers the links before it too.
+
+### An heir is refused for now
+
+The store takes the deciding device from the object's creation. After a removal that names an heir, the heir decides,
+and which entries are in order depends on the key-event log. The store does not judge that log, so **it refuses the heir's
+writes** as *not decided here*. That is the safe side: the object stays frozen. P22 has to have the broker state the
+deciding device and the head by its rules, in place of these two checks.
+
+### All of it is in memory
+
+**The process holds the bytes of everything it stores, at most 1 GiB of it.** The port has no call that reads a record
+again. That is enough for the first stage, whose objects are a counter and a lock. **Large blobs (P24) can't be
+built on it.** They need a row in the platform contract that reads a stored record by its place, and then the index
+holds places and not bytes.
+
+A store that is full refuses with *not committed* and the detail *no room*, and goes on answering reads.
+
+### Nothing is thrown away
+
+- **The store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay.
+  Leaving them out means copying to a new store, and the port can't remove an old one.
+- **A served intent is never forgotten.** Its end is the broker's to judge, against a time the store does not have
+  (`Rules/Intent.h`). Forgetting also needs the latest end that was forgotten kept durably. Neither is here.
+
+## How it was tested
+
+- `Tests/ObjectStoreCoreTests` takes each rule above and breaks it alone, with fixture records and no real key.
+- `Tests/EncodingTests` holds a sample of every entry against `Build/EncodingSamples.py`, a writer that shares no code
+  with `Encoding/`. `Fuzz/EncodingFuzz` runs the reader of these records with the others.
+
+## What this forecloses
+
+- **A part of a commit.** Whatever must be true together has to fit in 4 MiB, reply and kept values included.
+- **A second process that reads the store**, because the index is in this one and the port lets one open it.
+- **Another reader of `Objects` that skips what it does not know.** An entry of an unknown kind is an unknown
+  version, and the store is then left as it is ([ADR-055](ADR-055-when-the-object-store-answers.md)).
+
+## What is left open
+
+- Records of a key epoch and wraps handed out later: P20, as new kinds of entry.
+- Sync: P15. Until then *serve sync* is answered *unsupported version*, and
+  *read the sync state* says that every other device lacks every change.

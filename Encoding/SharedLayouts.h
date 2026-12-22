@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Crypto/HashKind.h"
+#include "Encoding/Credentials.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
@@ -19,6 +20,11 @@
 
 namespace Neuron::Encoding
 {
+
+template <> struct LastNumber<CredentialKind>
+{
+  static constexpr CredentialKind VALUE = CredentialKind::HostingDecision;
+};
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
 inline constexpr std::uint64_t TIME_NANOSECONDS_MAX = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());

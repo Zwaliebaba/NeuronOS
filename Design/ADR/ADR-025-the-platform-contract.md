@@ -118,7 +118,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   starts: an instance still gets its one channel only at start, and the runtime is the one process
   that receives channels later. It does so only because the launcher granted it
   `receivesChannels`, and only from the launcher. The request the launcher reads from the runtime
-  has a fixed shape.
+  has a fixed shape. *(Widened by the owner, 2026-12-22,
+  [ADR-057](ADR-057-what-is-started-again.md): the broker receives a channel too, to a gate that was replaced.)*
 - **Instances of one installation share one AppContainer**, the instance program's. A profile for
   each instance would mean a write to the registry for each one started. They are kept apart by
   the DACL on their process and thread objects, and by holding nothing to open: an instance has no
@@ -137,6 +138,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **Configuration comes in on the launcher's command line.** The port hands the launcher its
   command line as UTF-8 start-up bytes. The launcher reads the installation, its UDP address and
   its peer's address from them, and passes each service, over its channels, what its row needs.
+  *(Changed by [ADR-056](ADR-056-what-the-launcher-starts-and-grants.md): it comes in the service's start-up
+  bytes.)*
   The installation's bytes go back to the launcher's port through `OpenInstallation`, unread, so
   no path is ever interpreted above the port. The fixture keys reach the identity broker as
   records in the installation's byte stores, written there by the fixture tool.
@@ -298,7 +301,13 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   a write that failed.
 - **Stopping.** The launcher's port turns the console's interrupt and close events into
   `StopAsked`. `StopProcess` ends a process through its job. Asking a service to stop cleanly is
-  a message over its channel, above the port.
+  a message over its channel, above the port. When a console is closed, Windows ends the process as
+  soon as the port's handler returns, or after a time limit, five seconds by default. So the handler
+  does not return, and the program has that long to stop; it is never removed either, because a
+  removal could wait for a handler that waits. The handler treats a logoff and a shutdown the same
+  way, but Windows documents that it does not send those to an interactive program that has loaded
+  `user32.dll` or `gdi32.dll`, so they may end an installation without `StopAsked`. That is a crash
+  as far as its stores are concerned, and loses nothing durable (ADR-035).
 
 ### Where it lives, and what it runs on
 

@@ -2,10 +2,12 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="PlacementCoreSmoke.cpp" />
+    <ClCompile Include="HostRanking.cpp" />
+    <ClCompile Include="PlacementService.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="PlacementCoreSmoke.h" />
+    <ClInclude Include="HostRanking.h" />
+    <ClInclude Include="PlacementService.h" />
   </ItemGroup>
 </Project>
