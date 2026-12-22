@@ -92,13 +92,13 @@ public:
   {
     return m_handed;
   }
-  [[nodiscard]] const std::vector<Encoding::InstanceEnded>& Ended() const
+  [[nodiscard]] const std::vector<Encoding::InstanceProcessEnded>& Ended() const
   {
     return m_ended;
   }
   /// Whether reports are answered as they come.
-  bool m_answersReports = true;
-  std::deque<Ipc::IncomingCallId> m_unanswered;
+  bool answersReports = true;
+  std::deque<Ipc::IncomingCallId> unanswered;
 
 private:
   void Take(const Ipc::CallEvent& _event)
@@ -113,17 +113,17 @@ private:
     {
       const auto call = Encoding::ReadServiceCall(arrived->record);
       Assert::IsTrue(call.has_value());
-      if (const auto* ended = std::get_if<Encoding::InstanceEnded>(&*call))
+      if (const auto* ended = std::get_if<Encoding::InstanceProcessEnded>(&*call))
       {
         m_ended.push_back(*ended);
       }
-      if (m_answersReports)
+      if (answersReports)
       {
         Assert::IsTrue(m_link->Calls().Answer(arrived->call, {}).has_value());
       }
       else
       {
-        m_unanswered.push_back(arrived->call);
+        unanswered.push_back(arrived->call);
       }
     }
   }
@@ -134,7 +134,7 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_link;
   std::vector<LauncherAnswer> m_answers;
   std::map<std::uint64_t, Platform::ChannelId> m_handed;
-  std::vector<Encoding::InstanceEnded> m_ended;
+  std::vector<Encoding::InstanceProcessEnded> m_ended;
 };
 
 [[nodiscard]] std::size_t InstanceCount(SimulatedInstallation& _installation)
@@ -156,22 +156,22 @@ public:
   {
     SimulatedInstallation installation;
     HandRuntime runtime(installation);
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{41}));
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{42}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{41}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{42}));
     Assert::IsTrue(runtime.Handed().contains(41) && runtime.Handed().contains(42) && runtime.Handed().size() == 2);
-    RequireAnswer(LauncherAnswer::NumberInUse, runtime.Ask(Encoding::StartInstance{42}));
+    RequireAnswer(LauncherAnswer::NumberInUse, runtime.Ask(Encoding::LaunchInstance{42}));
     Assert::AreEqual<std::size_t>(2, InstanceCount(installation));
 
     installation.Simulation().Crash(installation.Simulation().Running(installation.Machine(), "Instance").front(), 0xC000'0005u);
     runtime.Settle();
-    Assert::IsTrue(runtime.Ended() == std::vector{Encoding::InstanceEnded{.instance = 41, .exitStatus = 0xC000'0005u}});
+    Assert::IsTrue(runtime.Ended() == std::vector{Encoding::InstanceProcessEnded{.instance = 41, .exitStatus = 0xC000'0005u}});
 
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StopInstance{42}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{42}));
     Assert::AreEqual<std::size_t>(2, runtime.Ended().size());
     Assert::AreEqual<std::uint64_t>(42, runtime.Ended().back().instance);
-    RequireAnswer(LauncherAnswer::NoSuchInstance, runtime.Ask(Encoding::StopInstance{42}));
+    RequireAnswer(LauncherAnswer::NoSuchInstance, runtime.Ask(Encoding::EndInstance{42}));
     // A number that has been reported is free.
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{42}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{42}));
   }
 
   TEST_METHOD(NoMoreInstancesRunThanTheLauncherStarts)
@@ -180,12 +180,12 @@ public:
     HandRuntime runtime(installation);
     for (std::uint64_t number = 1; number <= LauncherCore::INSTANCE_COUNT_MAX; ++number)
     {
-      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{number}));
+      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{number}));
     }
-    RequireAnswer(LauncherAnswer::TooMany, runtime.Ask(Encoding::StartInstance{1000}));
+    RequireAnswer(LauncherAnswer::TooMany, runtime.Ask(Encoding::LaunchInstance{1000}));
     Assert::AreEqual(LauncherCore::INSTANCE_COUNT_MAX, InstanceCount(installation));
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StopInstance{1}));
-    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{1000}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{1}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{1000}));
   }
 
   TEST_METHOD(ReportsWaitForARuntimeThatIsBehindAndNoneIsLost)
@@ -195,18 +195,18 @@ public:
     constexpr std::uint64_t COUNT = 10;
     for (std::uint64_t number = 1; number <= COUNT; ++number)
     {
-      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StartInstance{number}));
+      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{number}));
     }
-    runtime.m_answersReports = false;
+    runtime.answersReports = false;
     for (std::uint64_t number = 1; number <= COUNT; ++number)
     {
-      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::StopInstance{number}));
+      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{number}));
     }
     Assert::AreEqual<std::size_t>(REPORTS.callCountMax, runtime.Ended().size());
     // One whose report is still waiting keeps its number.
-    RequireAnswer(LauncherAnswer::NumberInUse, runtime.Ask(Encoding::StartInstance{COUNT}));
-    runtime.m_answersReports = true;
-    for (const Ipc::IncomingCallId call : runtime.m_unanswered)
+    RequireAnswer(LauncherAnswer::NumberInUse, runtime.Ask(Encoding::LaunchInstance{COUNT}));
+    runtime.answersReports = true;
+    for (const Ipc::IncomingCallId call : runtime.unanswered)
     {
       Assert::IsTrue(runtime.Calls().Answer(call, {}).has_value());
     }
@@ -214,15 +214,26 @@ public:
     Assert::AreEqual<std::size_t>(COUNT, runtime.Ended().size());
   }
 
+  TEST_METHOD(NoInstanceIsStartedWhileTheInstallationStops)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{1}));
+    runtime.answersReports = false; // nor the call to stop
+    installation.Simulation().AskToStop(installation.The("Launcher"));
+    RequireAnswer(LauncherAnswer::NotStarted, runtime.Ask(Encoding::LaunchInstance{2}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{1}));
+  }
+
   TEST_METHOD(ARuntimeThatAsksForSomethingElseIsEnded)
   {
     const std::vector<std::vector<std::uint8_t>> records{
       {},
       {1, 0, 1},
-      {2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0},     // another version
-      {1, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0},     // a third thing to ask
-      {1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},     // no number
-      {1, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0x80},  // the label of a service's channel
+      {2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0},    // another version
+      {1, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0},    // a third thing to ask
+      {1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},    // no number
+      {1, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0x80}, // the label of a service's channel
     };
     for (const std::vector<std::uint8_t>& record : records)
     {
@@ -242,13 +253,13 @@ public:
     SimulatedInstallation cramped;
     HandRuntime first(cramped);
     first.Settle();
-    Assert::IsTrue(first.Calls().Call(*Encoding::WriteLauncherCall(Encoding::StopInstance{1}), 0, Ipc::NO_DEADLINE).has_value());
+    Assert::IsTrue(first.Calls().Call(*Encoding::WriteLauncherCall(Encoding::EndInstance{1}), 0, Ipc::NO_DEADLINE).has_value());
     first.Settle();
     Assert::IsTrue(cramped.Simulation().ExitStatus(first.Process()).has_value());
 
     SimulatedInstallation deaf;
     HandRuntime second(deaf, Ipc::Window{});
-    RequireAnswer(LauncherAnswer::Done, second.Ask(Encoding::StartInstance{1}));
+    RequireAnswer(LauncherAnswer::Done, second.Ask(Encoding::LaunchInstance{1}));
     deaf.Simulation().Crash(deaf.The("Instance"));
     second.Settle();
     Assert::IsTrue(deaf.Simulation().ExitStatus(second.Process()).has_value());
@@ -281,11 +292,11 @@ public:
     link.SendWaiting();
     link.Handle(port.Wait(port.MonotonicNanoseconds() + SECOND));
     const auto refused =
-      link.Calls().Call(*Encoding::WriteLauncherCall(Encoding::StartInstance{1}), Encoding::LAUNCHER_ANSWER_BYTES, Ipc::NO_DEADLINE);
+      link.Calls().Call(*Encoding::WriteLauncherCall(Encoding::LaunchInstance{1}), Encoding::LAUNCHER_ANSWER_BYTES, Ipc::NO_DEADLINE);
     Assert::IsTrue(!refused && refused.error() == Ipc::CallFault::TooLarge);
     // And one that does not keep to its window is ended.
     std::vector<std::uint8_t> frame;
-    const auto record = *Encoding::WriteLauncherCall(Encoding::StartInstance{1});
+    const auto record = *Encoding::WriteLauncherCall(Encoding::LaunchInstance{1});
     Ipc::WriteFrame(Ipc::CallFirstFrame{.callNumber = 1,
                                         .remainingNanoseconds = Ipc::NO_DEADLINE,
                                         .recordBytes = Encoding::LAUNCHER_CALL_BYTES,
@@ -295,7 +306,8 @@ public:
     Assert::IsTrue(port.Send(port.StartupChannels().front(), frame).has_value());
     installation.Simulation().RunFor(50 * MILLISECOND);
     Assert::IsTrue(installation.Simulation().ExitStatus(gate).has_value());
-    Assert::AreEqual<std::size_t>(0, installation.CountOf("Instance: started with") - installation.CountOf("RuntimeService: answered by Instance"));
+    Assert::AreEqual<std::size_t>(0, installation.CountOf("Instance: started with") -
+                                       installation.CountOf("RuntimeService: answered by Instance"));
   }
 
   TEST_METHOD(ANewRuntimeStartsWithNoInstancesAndItsNumbersFree)

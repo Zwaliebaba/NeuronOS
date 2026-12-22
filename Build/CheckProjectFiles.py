@@ -132,6 +132,7 @@ PROJECTS = {
   "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
   "SessionTests": "Tests/SessionTests",
   "SyncTests": "Tests/SyncTests",
+  "LauncherProbe": "Tests/LauncherProbe",
   "LauncherCoreTests": "Tests/LauncherCoreTests",
   "GateCoreTests": "Tests/GateCoreTests",
   "PlacementCoreTests": "Tests/PlacementCoreTests",
@@ -153,9 +154,9 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # A program a test suite starts, to see from outside what a process the port starts can and cannot do. It sits in
 # Tests/ beside the suites, and like a suite it may reach the platform directly, which is what it is there to try
 # (ADR-025). It is an application, so it has no Asan.
-TEST_PROGRAM_PROJECTS = {"PortProbe"}
+TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -227,7 +228,9 @@ ALLOWED_DEPENDENCIES = {
   "Sync": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "LauncherCoreTests": {"LauncherCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The stand-in for every service is also run in the suite's own process, on the simulated platform (ADR-056).
+  "LauncherProbe": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "LauncherCoreTests": {"LauncherCore", "LauncherProbe", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "GateCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

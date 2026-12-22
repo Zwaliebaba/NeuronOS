@@ -55,15 +55,15 @@ public:
 
   TEST_METHOD(CallsAndAnswers)
   {
-    RequireSample(SAMPLE_LAUNCHER_STARTS_INSTANCE, Encoding::LauncherCall{Encoding::StartInstance{1}}, Encoding::WriteLauncherCall,
+    RequireSample(SAMPLE_LAUNCH_INSTANCE, Encoding::LauncherCall{Encoding::LaunchInstance{1}}, Encoding::WriteLauncherCall,
                   Encoding::ReadLauncherCall);
-    RequireSample(SAMPLE_LAUNCHER_STOPS_INSTANCE, Encoding::LauncherCall{Encoding::StopInstance{Encoding::INSTANCE_NUMBER_MAX}},
+    RequireSample(SAMPLE_END_INSTANCE, Encoding::LauncherCall{Encoding::EndInstance{Encoding::INSTANCE_NUMBER_MAX}},
                   Encoding::WriteLauncherCall, Encoding::ReadLauncherCall);
-    RequireSample(SAMPLE_NUMBER_IN_USE, Encoding::LauncherAnswer::NumberInUse, Encoding::WriteLauncherAnswer,
-                  Encoding::ReadLauncherAnswer);
+    RequireSample(SAMPLE_NUMBER_IN_USE, Encoding::LauncherAnswer::NumberInUse, Encoding::WriteLauncherAnswer, Encoding::ReadLauncherAnswer);
     RequireSample(SAMPLE_STOP_SERVICE, Encoding::ServiceCall{Encoding::StopService{}}, Encoding::WriteServiceCall,
                   Encoding::ReadServiceCall);
-    RequireSample(SAMPLE_INSTANCE_ENDED, Encoding::ServiceCall{Encoding::InstanceEnded{.instance = 7, .exitStatus = 0xC000'0005u}},
+    RequireSample(SAMPLE_INSTANCE_PROCESS_ENDED,
+                  Encoding::ServiceCall{Encoding::InstanceProcessEnded{.instance = 7, .exitStatus = 0xC000'0005u}},
                   Encoding::WriteServiceCall, Encoding::ReadServiceCall);
   }
 
@@ -99,7 +99,7 @@ public:
     start.ownAddress = IPV4;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteServiceStart(start));
     start = GateStart();
-    start.ownAddress->portNumber = 0;
+    start.ownAddress = Encoding::NetworkAddress{.ipv6 = {1}, .portNumber = 0};
     RequireFault(EncodingFault::UnknownNumber, Encoding::WriteServiceStart(start));
   }
 
@@ -107,9 +107,10 @@ public:
   {
     for (const std::uint64_t number : {std::uint64_t{0}, Encoding::INSTANCE_NUMBER_MAX + 1, ~std::uint64_t{0}})
     {
-      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::StartInstance{number}));
-      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::StopInstance{number}));
-      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteServiceCall(Encoding::InstanceEnded{.instance = number, .exitStatus = 0}));
+      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::LaunchInstance{number}));
+      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::EndInstance{number}));
+      RequireFault(EncodingFault::UnknownNumber,
+                   Encoding::WriteServiceCall(Encoding::InstanceProcessEnded{.instance = number, .exitStatus = 0}));
     }
     Assert::IsTrue(Encoding::LabelOf(InstallationProcess::Launcher) > Encoding::INSTANCE_NUMBER_MAX);
     Assert::IsTrue(Encoding::LabelOf(InstallationProcess::Gate) != Encoding::LabelOf(InstallationProcess::Placement));
@@ -117,8 +118,8 @@ public:
 
   TEST_METHOD(ACallToTheLauncherIsAlwaysAsLong)
   {
-    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCHER_STARTS_INSTANCE).size());
-    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCHER_STOPS_INSTANCE).size());
+    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCH_INSTANCE).size());
+    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_END_INSTANCE).size());
     Assert::AreEqual(Encoding::LAUNCHER_ANSWER_BYTES, BytesOf(SAMPLE_NUMBER_IN_USE).size());
     RequireFault(EncodingFault::TooLarge, Encoding::ReadLauncherCall(std::vector<std::uint8_t>(Encoding::LAUNCHER_RECORD_BYTES_MAX + 1)));
   }
