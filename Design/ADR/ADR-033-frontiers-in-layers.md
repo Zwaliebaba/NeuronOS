@@ -213,6 +213,12 @@ marked. The harness checks that such holders, offered the same events in three d
 end with the same judged events, and that those say the same about the root keys, the contest, every device and
 every heir as the whole log does.
 
+- An epoch record's position has to hold every withdrawal in force, and the layer ceilings allow 1,024 of those
+  (512 replacements of a root key, 512 removals and rotations), while a position in the encoding holds 256 names.
+  Past 256 withdrawals in force no record can cite them all, and every write starts a new epoch: it fails closed,
+  and it is slow. `Rules::WithdrawalsSeen` writes the position. The epoch record needs its own ceiling of 1,024
+  names in the encoding, or the rule has to read less; that is for the change that builds epochs (P20).
+
 ### What was run
 
 84 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders

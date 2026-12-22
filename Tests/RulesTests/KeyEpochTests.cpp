@@ -33,6 +33,9 @@ public:
     const std::vector<Crypto::Hash256> fewer{LAPTOP, PHONE};
     epoch = Rules::EpochRecord{afterRemoval, fewer, {}};
     Assert::IsTrue(Rules::MayWriteUnder(judged, epoch, {}));
+    // That is the position a device writes: the withdrawals in force in its view, and nothing else.
+    Assert::IsTrue(Rules::WithdrawalsSeen(judged) == afterRemoval);
+    Assert::IsTrue(Rules::WithdrawalsSeen(Household().Judge()).empty());
     // An epoch that cites a position this device does not hold cannot be checked.
     const std::vector<Crypto::Hash256> unknown{Id(77)};
     epoch = Rules::EpochRecord{unknown, fewer, {}};
