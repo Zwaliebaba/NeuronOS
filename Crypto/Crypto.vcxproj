@@ -153,6 +153,8 @@
     <ClCompile Include="Blake2b.cpp" />
     <ClCompile Include="ConstantTime.cpp" />
     <ClCompile Include="HashKind.cpp" />
+    <ClCompile Include="SecureWipe.cpp" />
+    <ClCompile Include="FieldElement25519.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -160,6 +162,8 @@
     <ClInclude Include="ConstantTime.h" />
     <ClInclude Include="Hash256.h" />
     <ClInclude Include="HashKind.h" />
+    <ClInclude Include="SecureWipe.h" />
+    <ClInclude Include="FieldElement25519.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">

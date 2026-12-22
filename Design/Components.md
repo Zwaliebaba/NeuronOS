@@ -1,8 +1,8 @@
 # Components, P-code and the compiler
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. Four sections are drafts
-that the owner has not yet reviewed, and each says so at its head. It covers the scope set
-in [Vision.md](Vision.md#scope-of-the-first-design), and builds on [Execution.md](Execution.md),
+**Status:** first design, agreed with the owner; last changed 2026-12-22, when the owner accepted
+the four parts that were still drafts. It covers the scope set in
+[Vision.md](Vision.md#scope-of-the-first-design), and builds on [Execution.md](Execution.md),
 [Failure.md](Failure.md), [ActiveObjects.md](ActiveObjects.md) and [Platform.md](Platform.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
@@ -574,8 +574,7 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **A compiler written here turns C into P-code.** It builds apps and nothing else. NeuronCore
   itself — the services, the port, the runtime, the compiler and the assembler — is C++23 built
   with MSVC (AGENTS.md §3).
-- **The compiler is called ncc**, and how it is built is drafted in [Compiler.md](Compiler.md),
-  for the owner's review.
+- **The compiler is called ncc**, and how it is built is in [Compiler.md](Compiler.md).
 - **It accepts ordinary C**, as C23, with pointers and casts. Apps are the only C in the tree.
   What makes an app safe to run is the flat memory and the runtime's checks, not a restriction on
   the language.
@@ -716,8 +715,8 @@ This is what the compiler writes and what the runtime is given: one file for one
 
 ## The interface's encoding
 
-**This section is a draft for the owner's review.** It follows from [Interfaces](#interfaces) and
-[What a call carries](#what-a-call-carries); nothing in it has been built. Every number is
+This section was accepted by the owner on 2026-12-22. It follows from [Interfaces](#interfaces) and
+[What a call carries](#what-a-call-carries). Every number is
 little-endian, and nothing in a description or in a call's values is padded.
 
 **The interface section of a component file**
@@ -789,7 +788,8 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
   parent to derive from. The runtime stores that intent before it delivers the call, and if the
   machine restarts before the call has finished, the same event is delivered again under the same
   intent. Its writes are then recognized and not repeated.
-- **After *timed out*, the app asks for the same call again with `retryi`**, and the runtime uses
+- **After *timed out*, the app asks for the same call again with `retryi`**, in C
+  `NC_RETRY(call)` ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)), and the runtime uses
   the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
   same intents as they would have.
 - **A handle has at most one write whose outcome is unknown** *(follows)*. Until it is resolved,
@@ -911,10 +911,10 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 
 ## Writing an interface
 
-**This section is a draft for the owner's review.** The example below was compiled as C23 by clang
+This section was accepted by the owner on 2026-12-22. The example below was compiled as C23 by clang
 23.1.7 with its warnings as errors, with every macro expanding to nothing, before NeuronCore's own
-code moved to C++ and MSVC; MSVC has not read it. It passes the repository's clang-format. No
-compiler of ours has read it, because there is none yet.
+code moved to C++ and MSVC; MSVC has not read it. It passes the repository's clang-format.
+It was written before ncc was.
 
 **The macros**, all from one NeuronCore header. For NeuronCore's compiler each expands to an
 attribute; for any other compiler, to nothing.
@@ -1046,11 +1046,11 @@ NcResult JournalClose(Journal* _journal, uint64_t _waitNanoseconds) NC_WRITE
   This one is the one the repository's formatter lays out readably without being told about the
   macros.
 
-**What a program with `main` uses** — a draft of two interfaces NeuronCore offers. It compiles and
+**What a program with `main` uses** — two interfaces NeuronCore offers. It compiles and
 is formatted like the example above.
 
 ```c
-// What a program with main uses. A draft of two interfaces NeuronCore offers.
+// What a program with main uses. Two interfaces NeuronCore offers.
 #pragma once
 
 #include <stdint.h>
@@ -1094,8 +1094,8 @@ NcResult NcProgramRun(NcProgram* _program, const uint8_t* _arguments NC_COUNT(_a
 ## The text form
 
 **The assembler in this tree reads this form as it is written here.** What writing it added to
-the draft is in [ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md), and is for the
-owner to confirm.
+the draft is in [ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md), which the
+owner has confirmed.
 
 - **One line is one thing**: an instruction, a directive or a label. A label may also stand in
   front of the instruction or the directive it names, on the same line. A `;` begins a comment

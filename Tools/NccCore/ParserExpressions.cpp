@@ -1541,6 +1541,53 @@ Result<ExprId> ParserState::ParseImport()
   return NewExpr(expr);
 }
 
+Result<ExprId> ParserState::ParseRetry()
+{
+  // `__nc_retry ( call )`, which Nc.h's `NC_RETRY` becomes (ADR-047). It is the call itself, marked, so its value and its
+  // type are the call's. Only a write across a splittable link can be left with an outcome to resolve, so a retry of
+  // anything else could only ever be answered "nothing to retry".
+  const Place place = Take().place;
+  if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
+  {
+    return Failure(open.error());
+  }
+  const Result<ExprId> call = ParseAssignment();
+  if (!call)
+  {
+    return call;
+  }
+  if (const Result<Place> close = Expect(Punctuator::RightParenthesis); !close)
+  {
+    return Failure(close.error());
+  }
+  if (!IsSplittableWrite(*call))
+  {
+    return Fault(CompileFault::BadRetry, place);
+  }
+  m_program.expressions[*call].isRetry = true;
+  return call;
+}
+
+bool ParserState::IsSplittableWrite(ExprId _expr) const noexcept
+{
+  if (E(_expr).kind != ExprKind::Call || E(E(_expr).first).kind != ExprKind::FunctionAddress)
+  {
+    return false;
+  }
+  const Decl& operation = D(E(E(_expr).first).decl);
+  if (!operation.operation.isOperation || operation.operation.kind != PCode::OperationKind::Write)
+  {
+    return false;
+  }
+  const std::vector<TypeId>& parameters = T().SignatureOf(operation.type).parameters;
+  if (parameters.empty() || !T().IsPointer(T().Unqualified(parameters.front())))
+  {
+    return false;
+  }
+  const TypeId handle = T().Get(T().Unqualified(parameters.front())).target;
+  return T().IsRecord(handle) && T().RecordOf(handle).interfaceMarker.linkKind == PCode::LinkKind::Splittable;
+}
+
 Result<ExprId> ParserState::ParseGeneric()
 {
   // `_Generic ( expression , type : expression , ... )` (C23 6.5.2.1). The controlling expression is never evaluated;
@@ -1964,6 +2011,10 @@ Result<ExprId> ParserState::ParseLeaf()
     if (token.text == "__nc_import")
     {
       return ParseImport();
+    }
+    if (token.text == "__nc_retry")
+    {
+      return ParseRetry();
     }
     if (token.text == "_Generic")
     {
