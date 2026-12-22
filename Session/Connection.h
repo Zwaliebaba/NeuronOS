@@ -154,7 +154,7 @@ private:
   void OnAnswerPiece(const Encoding::MessagePiece& _piece, std::vector<SessionEvent>& _outEvents) noexcept;
   void OnWithdrawal(const Encoding::MessageName& _message) noexcept;
 
-  Requests::iterator EndRequest(Requests::iterator _request, std::vector<SessionEvent>& _outEvents) noexcept;
+  Requests::iterator EndRequest(const Requests::iterator& _request, std::vector<SessionEvent>& _outEvents) noexcept;
   void NoticeWaiting(std::uint64_t _nowNanoseconds) noexcept;
   void EndWhatIsOver(std::uint64_t _nowNanoseconds, std::vector<SessionEvent>& _outEvents) noexcept;
   void SendFinish(std::uint64_t _nowNanoseconds, std::vector<OutgoingDatagram>& _outDatagrams) noexcept;

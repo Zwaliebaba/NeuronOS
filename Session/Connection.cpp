@@ -464,7 +464,7 @@ void Connection::OnWithdrawal(const Encoding::MessageName& _message) noexcept
   m_settledRequests.Settle(_message.number);
 }
 
-Connection::Requests::iterator Connection::EndRequest(Requests::iterator _request, std::vector<SessionEvent>& _outEvents) noexcept
+Connection::Requests::iterator Connection::EndRequest(const Requests::iterator& _request, std::vector<SessionEvent>& _outEvents) noexcept
 {
   const Request& request = _request->second;
   const bool hasLeft = request.message.HasLeft();
