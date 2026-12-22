@@ -70,6 +70,39 @@ root key, a switch from an older past is already possible, and Identity.md accep
 **A store refuses at the door** every event its own past does not authorize, and every event whose frontier names a
 lower layer.
 
+## Revised after the identity broker's review
+
+The broker's review found four faults in the first draft above. The layering stands. These parts change, and until
+they are worked through with the harness this ADR is a direction and not yet a rule.
+
+1. **A position is a frontier of layers 0 to 2.** Tokens, hosting decisions, changes and calls cite a log position.
+   If a position could name suspensions, a change signed during a flood would cite flood events and could never be
+   judged once they are gone. Who is a device of yours is decided in layers 0 to 2 alone, so a position needs no
+   more. That is an encoding change to all four records.
+2. **Nothing is void for good.** A removal that counts can become void later, by a switch or a contest, and what it
+   had voided is then back. So what is left out of a layer is a function of the events held and of nothing else, a
+   device that deleted such an event takes it again when sync offers it, and an event that an accepted event cites
+   is always fetched and kept. Honest signers cite only events that count for them when they sign, so a flood that
+   was already void when it arrived is cited by nothing.
+3. **A full layer takes no more events. It does not suspend everybody.** The first draft's "every device counts as
+   suspended" would have cut the devices off from the removal that ends the flood. Instead a layer at its ceiling
+   refuses further events of that layer at the door, and the layers above are untouched, so the remedy still
+   travels. The thief can then keep a suspension of the stolen device from arriving, and the answer to that is the
+   removal. Key events are synchronized with every device that is yours and not removed, suspended or not: a
+   suspended device has to be able to learn of its lift.
+4. **Suspensions are bounded by what they mean, not by a count of events.** A suspension is an item on its signer's
+   chain and has a number. For each signer and each device it suspends, only the strictest suspension that no lift
+   covers is live: the lowest cut, then the lower hash. A lift names a signer, the device and a chain number, and
+   ends every suspension up to it. A removal voids every suspension of the device above the number it names, which is
+   0 unless you keep some. A flood can only tighten a suspension that the device could have signed anyway, the live
+   set is at most one for each pair of devices, and no list of hashes is needed in layer 3.
+5. **Deleting needs a call the store does not have, and a rule for sync**, which point 2 gives: offered again, an
+   event is taken if the function of point 2 does not leave it out.
+
+What is still open: whether point 4's ordering can be turned by a signer that forks its chain, the same bound for
+layer 2, where a list of hashes is still needed and may be long, and how many void events that honest events did
+cite a device has to keep. The harness has to answer these before the rule is fixed.
+
 ## What this asks of others
 
 - **Encodings (ADR-043):** a key event carries the second list, and the frontier rule is part of a valid event.
