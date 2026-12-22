@@ -31,7 +31,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "ServiceStart", "LauncherCall", "LauncherAnswer",
-           "ServiceCall", "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer"]
+           "ServiceCall", "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer", "StartedPrograms"]
 
 
 def u8(value):
@@ -249,6 +249,12 @@ def samples():
   found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
   found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
+
+  capability = name(0x74) + optional(name(0x75) + optional(name(0x76)))
+  imports = [u8(1), u8(2) + capability + name(0x71), u8(3) + name(0x74)]
+  program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
+  found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
+  found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))
   return found
 
 

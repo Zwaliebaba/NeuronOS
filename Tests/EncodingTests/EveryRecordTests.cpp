@@ -14,6 +14,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tests/EncodingTests/SampleValues.h"
@@ -113,6 +114,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_PEER_ANSWERED, PEER_ANSWER},
   Sample{SAMPLE_PEER_STORE_ANSWERED, PEER_ANSWER},
   Sample{SAMPLE_PEER_STORE_REFUSED, PEER_ANSWER},
+  Sample{SAMPLE_STARTED_PROGRAM, ReadAndWrite<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>},
 };
 
 } // namespace
