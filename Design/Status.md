@@ -25,6 +25,7 @@ nothing that joins the runtime to the port.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. Nothing uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
@@ -66,7 +67,7 @@ Still to be built:
 - The canonical encodings of key events, tokens, changes and calls.
 - The launcher, the identity broker, the network gate, the object store, the runtime's service and
   its instance program.
-- The fixture tool that makes the key-event log, and the counter, the one merge type of this stage.
+- The fixture tool that makes the key-event log.
 
 ## Waiting for the owner
 

@@ -440,6 +440,10 @@ shows it beside the held text.
 Merge code is replicated logic and follows AGENTS.md R21: deterministic, with no floating point, no
 wall-clock time and one canonical encoding.
 
+**The algorithm behind each type is in [ADR-048](ADR/ADR-048-the-merge-types.md).** An object keeps
+the operations it was given and computes its value from them when it is read, so the order in which
+changes arrive can't change the value.
+
 ## Deferred
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
@@ -463,7 +467,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Key epochs in detail.** How long the records of old epochs are kept.
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
   what gives way when it is full.
-- **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are
-  shown to you.
+- **How concurrent register values are shown to you.** The algorithm behind each type is decided
+  ([ADR-048](ADR/ADR-048-the-merge-types.md)); how an operation is stored is not yet.
 - **App-supplied merge functions**, if the fixed set proves too small.
 - **Moving a deciding device, and quorum consensus**, together with the fencing rule both need.
