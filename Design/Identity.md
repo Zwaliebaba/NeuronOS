@@ -338,9 +338,10 @@ remedy that is not in that event from the start can never be added to it.
 
 - **The inception event holds the hash of the fallback key's public key, and not the key.** Until
   the key is used, nothing in the log gives a quantum computer anything to work from.
-- **The fallback key signs with a scheme that rests on a hash function alone.** It is used once
-  (below), so a scheme made for one signature is enough, and such a scheme needs nothing beyond the
-  hash that is already written here. Which one is an ADR.
+- **The fallback key signs with a scheme that rests on a hash function alone.** It is meant to be
+  used once (below), but two root keys apart can each sign a contradictory switch, so the scheme
+  survives signing twice. It is SLH-DSA-SHA2-128s, on SHA-256
+  ([ADR-031](ADR/ADR-031-the-fallback-keys-signature.md)).
 - **It is made in software when the identity is, written down, and kept by no device.** It belongs
   where the second root security key is: somewhere safe. It has no PIN.
 - **Alone it authorizes nothing.** It signs one kind of event, the **switch**, and a switch counts
@@ -561,9 +562,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   each sign only with the schemes, and over the formats, that they were built for. What every
   choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
   A working key signs with Ed25519, and so does a software key that stands in for a device's
-  hardware key ([ADR-030](ADR/ADR-030-ed25519.md)). Still open there: the scheme of the fallback
-  key, the schemes of the hardware keys, and the list of algorithms the first key-event log
-  accepts.
+  hardware key ([ADR-030](ADR/ADR-030-ed25519.md)). The fallback key signs with SLH-DSA
+  ([ADR-031](ADR/ADR-031-the-fallback-keys-signature.md)). Still open there: the schemes of the
+  hardware keys, and the list of algorithms the first key-event log accepts.
 - **Working keys.** How long one lives, and what a device does with the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
   exactly which pairs of events count as contradictory; two removals of one device do not. Until

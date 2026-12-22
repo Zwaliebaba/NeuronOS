@@ -159,6 +159,9 @@
     <ClCompile Include="Ed25519.cpp" />
     <ClCompile Include="Signature.cpp" />
     <ClCompile Include="SigningKey.cpp" />
+    <ClCompile Include="Sha256.cpp" />
+    <ClCompile Include="SlhDsa.cpp" />
+    <ClCompile Include="HashBasedSigningKey.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -173,6 +176,9 @@
     <ClInclude Include="Ed25519.h" />
     <ClInclude Include="Signature.h" />
     <ClInclude Include="SigningKey.h" />
+    <ClInclude Include="Sha256.h" />
+    <ClInclude Include="SlhDsa.h" />
+    <ClInclude Include="HashBasedSigningKey.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">
