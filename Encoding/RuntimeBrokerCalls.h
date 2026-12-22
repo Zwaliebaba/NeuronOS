@@ -139,8 +139,8 @@ struct FindKeepingKey
   bool operator==(const FindKeepingKey&) const = default;
 };
 
-using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
-                                     FindEpoch, FindKeepingKey>;
+using RuntimeToBroker =
+  std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice, FindEpoch, FindKeepingKey>;
 
 struct HostsFound
 {

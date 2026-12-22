@@ -115,12 +115,11 @@ std::optional<std::vector<std::uint8_t>> OpenedContent(std::span<const std::uint
   return RuntimeServiceCore::OpenContent(key, EPOCH, EDGE, _chunk);
 }
 
-std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault> OpenedRecord(
-  const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept
+std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault>
+OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept
 {
   const auto found = _kept.find(_name);
-  const auto opened =
-    found != _kept.end() ? RuntimeServiceCore::KeepingSeal{KEEPING_KEY}.OpenRecord(_name, found->second) : std::nullopt;
+  const auto opened = found != _kept.end() ? RuntimeServiceCore::KeepingSeal{KEEPING_KEY}.OpenRecord(_name, found->second) : std::nullopt;
   return opened ? RuntimeServiceCore::ReadRuntimeRecord(*opened) : std::unexpected(Encoding::EncodingFault::Truncated);
 }
 

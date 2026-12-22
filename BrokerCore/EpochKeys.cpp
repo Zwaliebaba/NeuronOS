@@ -52,28 +52,26 @@ template <class Result, class Request, class Fn> void EpochKeys::AskStore(const 
     return;
   }
   // Without a deadline: the store answers what it holds, and a store that is gone ends the installation.
-  m_parts.store.Call(std::move(*record), EPOCH_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
-                     [goOn = std::forward<Fn>(_goOn)](CallResult&& _result)
-                     {
-                       auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-                       if (bytes == nullptr)
-                       {
-                         return; // the store is gone, and with it whoever would be answered
-                       }
-                       auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
-                       if (!answer)
-                       {
-                         goOn(static_cast<Result*>(nullptr),
-                              Failure{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::Faulted)});
-                         return;
-                       }
-                       Result* result =
-                         answer->outcome == PCode::Outcome::Done && answer->results ? std::get_if<Result>(&*answer->results) : nullptr;
-                       goOn(result, Failure{.outcome = result != nullptr || answer->outcome != PCode::Outcome::Done
-                                                         ? answer->outcome
-                                                         : PCode::Outcome::Rejected,
-                                            .detail = answer->detail});
-                     });
+  m_parts.store.Call(
+    std::move(*record), EPOCH_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
+    [goOn = std::forward<Fn>(_goOn)](CallResult&& _result)
+    {
+      auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+      if (bytes == nullptr)
+      {
+        return; // the store is gone, and with it whoever would be answered
+      }
+      auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
+      if (!answer)
+      {
+        goOn(static_cast<Result*>(nullptr), Failure{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::Faulted)});
+        return;
+      }
+      Result* result = answer->outcome == PCode::Outcome::Done && answer->results ? std::get_if<Result>(&*answer->results) : nullptr;
+      goOn(result,
+           Failure{.outcome = result != nullptr || answer->outcome != PCode::Outcome::Done ? answer->outcome : PCode::Outcome::Rejected,
+                   .detail = answer->detail});
+    });
 }
 
 void EpochKeys::Say(Ipc::IncomingCallId _call, Failure _failure) noexcept
@@ -160,8 +158,8 @@ void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _que
       {
         return CheckStep::NeedsCreations;
       }
-      FindWritable(std::make_shared<Writing>(Writing{
-        .call = _call, .object = object, .deadlineNanoseconds = deadline, .candidates = {}, .next = 0, .started = {}, .made = {}}));
+      FindWritable(std::make_shared<Writing>(
+        Writing{.call = _call, .object = object, .deadlineNanoseconds = deadline, .candidates = {}, .next = 0, .started = {}, .made = {}}));
       return CheckStep::Done;
     });
 }
@@ -370,9 +368,8 @@ bool EpochKeys::IsWritable(const Crypto::Hash256& _epoch, const Known& _known) c
   // The recovery key is the one that stands, and every wrap is of a kind the log still accepts.
   const Encoding::KeyGroup* recovery = identity.log.RecoveryKey();
   const auto recoveryName = recovery != nullptr ? Encoding::NameOf(*recovery) : std::unexpected(Encoding::EncodingFault::Truncated);
-  if (!identity.log.IsWrappingAccepted(Crypto::WRAP_ALGORITHM_XWING) || !recoveryName ||
-      *recoveryName != _known.record.recovery.keyGroup || !IsXWing(_known.record.recovery) ||
-      !std::ranges::all_of(_known.record.readers, IsXWing))
+  if (!identity.log.IsWrappingAccepted(Crypto::WRAP_ALGORITHM_XWING) || !recoveryName || *recoveryName != _known.record.recovery.keyGroup ||
+      !IsXWing(_known.record.recovery) || !std::ranges::all_of(_known.record.readers, IsXWing))
   {
     return false;
   }
@@ -771,20 +768,18 @@ void EpochKeys::Receive(const Crypto::Hash256& _from, const Encoding::PeerKeyAsk
                 reject(granting->onAnswer, PCode::Outcome::Busy, 0);
                 return;
               }
-              m_parts.committer.Commit([this, granting](const Encoding::ChainPlace& _place) { return BuildGrant(*granting, _place); },
-                                       [this, granting, reject](CommitEnd&& _end)
-                                       {
-                                         m_granting.erase({granting->epoch, granting->to});
-                                         if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done || granting->grant.empty())
-                                         {
-                                           reject(granting->onAnswer,
-                                                  _end.outcome == PCode::Outcome::Done ? PCode::Outcome::Rejected : _end.outcome,
-                                                  _end.detail);
-                                           return;
-                                         }
-                                         granting->onAnswer(
-                                           {.outcome = PCode::Outcome::Done, .detail = 0, .grant = std::move(granting->grant)});
-                                       });
+              m_parts.committer.Commit(
+                [this, granting](const Encoding::ChainPlace& _place) { return BuildGrant(*granting, _place); },
+                [this, granting, reject](CommitEnd&& _end)
+                {
+                  m_granting.erase({granting->epoch, granting->to});
+                  if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done || granting->grant.empty())
+                  {
+                    reject(granting->onAnswer, _end.outcome == PCode::Outcome::Done ? PCode::Outcome::Rejected : _end.outcome, _end.detail);
+                    return;
+                  }
+                  granting->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .grant = std::move(granting->grant)});
+                });
             },
             .record = {},
             .peers = {}}));

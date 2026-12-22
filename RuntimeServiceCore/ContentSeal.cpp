@@ -1,4 +1,5 @@
 // RuntimeServiceCore/ContentSeal.cpp
+#include "pch.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 
 #include "Crypto/SecureWipe.h"
@@ -124,8 +125,8 @@ void EpochKeys::Keep(const Crypto::Hash256& _epoch, std::span<const std::uint8_t
 }
 
 KeepingSeal::KeepingSeal(std::span<const std::uint8_t, Crypto::CONTENT_KEY_BYTES> _keepingKey) noexcept
-  : m_records(KeepingWriter(_keepingKey, RECORDS_LABEL))
-  , m_replies(KeepingWriter(_keepingKey, REPLIES_LABEL))
+  : m_records(KeepingWriter(_keepingKey, RECORDS_LABEL)),
+    m_replies(KeepingWriter(_keepingKey, REPLIES_LABEL))
 {
 }
 

@@ -160,7 +160,7 @@ private:
     bool isManifestRead = false;
     std::vector<Crypto::Hash256> lackingChunks;
     std::vector<Crypto::Hash256> lackingEpochs; // the records of the epochs its manifest names
-    bool isUndeliverable = false; // the other store did not give what it leads to
+    bool isUndeliverable = false;               // the other store did not give what it leads to
   };
 
   struct Assembling

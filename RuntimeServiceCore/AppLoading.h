@@ -58,8 +58,8 @@ class AppLoading
 public:
   /// `_component` is any build of the component to run, and `_provided` the interfaces NeuronCore stands behind. The keys
   /// it is given by the broker are kept in `_keys`, which outlives it.
-  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape,
-             std::vector<Crypto::Hash256> _provided, EpochKeys& _keys) noexcept;
+  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape, std::vector<Crypto::Hash256> _provided,
+             EpochKeys& _keys) noexcept;
 
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;

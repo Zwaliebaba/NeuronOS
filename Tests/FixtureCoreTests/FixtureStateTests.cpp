@@ -244,8 +244,10 @@ public:
                        L"the epoch's record follows the creations on the same chain");
         Assert::IsTrue(link->device == state.names.centerDevice, L"the publisher starts the app's epoch");
         chainEnd = {.number = link->link.number,
-                    .hash = Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.item)};
-        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) == NameOfGroup(working.at(state.names.centerCertificate)));
+                    .hash =
+                      Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.item)};
+        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
+                       NameOfGroup(working.at(state.names.centerCertificate)));
         ++signedCount;
         ++epochCount;
       }

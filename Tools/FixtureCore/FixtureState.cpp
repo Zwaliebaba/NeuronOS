@@ -327,20 +327,18 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   };
 
   names.identity = addEvent({.seen = {}, .body = inception});
-  names.centerDevice =
-    addEvent({.seen = After(names.identity),
-              .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
-                                          .nodePlace = std::nullopt,
-                                          .isInteractive = true,
-                                          .signingKeys = centerKey.group,
-                                          .unwrappingKeys = centerUnwrapping.group}});
-  names.edgeDevice =
-    addEvent({.seen = After(names.centerDevice),
-              .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                          .nodePlace = Encoding::NodePlace::OnPremises,
-                                          .isInteractive = false,
-                                          .signingKeys = edgeKey.group,
-                                          .unwrappingKeys = edgeUnwrapping.group}});
+  names.centerDevice = addEvent({.seen = After(names.identity),
+                                 .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                             .nodePlace = std::nullopt,
+                                                             .isInteractive = true,
+                                                             .signingKeys = centerKey.group,
+                                                             .unwrappingKeys = centerUnwrapping.group}});
+  names.edgeDevice = addEvent({.seen = After(names.centerDevice),
+                               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
+                                                           .nodePlace = Encoding::NodePlace::OnPremises,
+                                                           .isInteractive = false,
+                                                           .signingKeys = edgeKey.group,
+                                                           .unwrappingKeys = edgeUnwrapping.group}});
   // Everything after the log cites its last event, which has seen the others.
   const Encoding::LogPosition position = After(names.edgeDevice);
 
@@ -415,7 +413,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .issuedAtNanoseconds = issuedAt,
                                              .expiresAtNanoseconds = expiresAt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
-                        builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
+                         builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
   };
 
   // Its one version, whose signature by the central machine is yours (ADR-096).
@@ -547,10 +545,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   const auto keepKeys = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
                             const SignerKey& _deviceKey, const SignerKey& _workingKey, const UnwrappingKey& _unwrappingKey) noexcept
   {
-    builder.Commit({&_store}, {Encoding::KeptValueEntry{
-                                .service = Encoding::KeepingService::Broker,
-                                .name = Encoding::KEPT_DEVICE_KEYS,
-                                .value = DeviceKeysRecord(builder, names.identity, _device, _certificate, _deviceKey, _workingKey, _unwrappingKey)}});
+    builder.Commit({&_store}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
+                                                        .name = Encoding::KEPT_DEVICE_KEYS,
+                                                        .value = DeviceKeysRecord(builder, names.identity, _device, _certificate,
+                                                                                  _deviceKey, _workingKey, _unwrappingKey)}});
   };
   keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping);
   keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);

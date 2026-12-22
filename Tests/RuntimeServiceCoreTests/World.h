@@ -63,8 +63,8 @@ inline const Encoding::SecretKeyBytes KEEPING_KEY = NameOf(4, 3);
 [[nodiscard]] std::vector<std::uint8_t> SealedContent(std::span<const std::uint8_t> _content) noexcept;
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> OpenedContent(std::span<const std::uint8_t> _chunk) noexcept;
 /// A record of the runtime's as the store holds it under `_name`, opened with the keeping key.
-[[nodiscard]] std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault> OpenedRecord(
-  const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept;
+[[nodiscard]] std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault>
+OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept;
 
 [[nodiscard]] inline RuntimeServiceCore::ProvidedInterfaces TestInterfaces() noexcept
 {
@@ -370,7 +370,7 @@ public:
   App callerApp;
   App frontApp;
   std::map<Crypto::Hash256, Encoding::ChangeVerdict> verdicts; // of changes the broker does not admit
-  bool isKeyGivenAtStart = true; // the runtime has its keeping key before the first call comes
+  bool isKeyGivenAtStart = true;                               // the runtime has its keeping key before the first call comes
   std::vector<Encoding::GrantedCapability> grantedFirst;       // to the objects here, before what they always hold
 
   // What lasts through a crash of the runtime.

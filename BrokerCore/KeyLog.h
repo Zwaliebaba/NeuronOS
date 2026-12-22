@@ -128,9 +128,9 @@ private:
   std::map<Crypto::Hash256, Encoding::WorkingKeyCertificate> m_certificates;
   std::map<Crypto::Hash256, Crypto::Hash256> m_unwrappingDevices; // by the name of the group a device unwraps with
   const Encoding::KeyGroup* m_recoveryKey = nullptr;              // in an event of m_events
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;  // by the name of the group
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;    // by the name of the group
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;   // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;     // and its ways of wrapping
   Rules::JudgedLog m_judged;
   Encoding::LogPosition m_position;
 };

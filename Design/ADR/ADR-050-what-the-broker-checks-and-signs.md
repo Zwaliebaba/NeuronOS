@@ -137,10 +137,11 @@ ends, and nothing of it is carried over. **The sessions with other machines go o
 the gate, and the gate passes on the datagrams of connections it doesn't know (ADR-051). A handshake that was under way
 is begun again. A gate that is taken over gains nothing by this, because it never held a session's key.
 
-### Epochs are a stub
+### Epochs
 
-`FindEpoch` answers with a name that is made from the object's (`Encoding/StubEpoch.h`), for an object the device may
-write. Nothing is encrypted under it. P21 replaces it.
+The broker starts key epochs, opens their wraps and hands a key out later
+([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)). It signs no version under an epoch that it
+would not write under now.
 
 ## How it is tested
 

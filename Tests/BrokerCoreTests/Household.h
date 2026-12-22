@@ -390,7 +390,6 @@ private:
     position = {name};
     return name;
   }
-
 };
 
 } // namespace Neuron::BrokerCoreTests

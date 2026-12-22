@@ -120,13 +120,13 @@ struct FixtureEpoch
 [[nodiscard]] inline FixtureEpoch GrantOf(const FixtureEpoch& _epoch, const Hash256& _keyGroup)
 {
   const Encoding::ChainPlace place{.number = 2, .previous = ObjectStoreCore::LinkOf(_epoch.link.device, _epoch.link.link)};
-  FixtureEpoch grant{.record = Written(Encoding::WriteKeyGrant(
-                       {.head = {.epoch = _epoch.name,
-                                 .signer = {.device = _epoch.link.device, .certificate = Name(0x12)},
-                                 .place = place,
-                                 .position = {Name(0x61)},
-                                 .hostingDecision = std::nullopt},
-                        .reader = {.keyGroup = _keyGroup, .algorithm = 257, .bytes = Bytes(16, 0x56)}})),
+  FixtureEpoch grant{.record =
+                       Written(Encoding::WriteKeyGrant({.head = {.epoch = _epoch.name,
+                                                                 .signer = {.device = _epoch.link.device, .certificate = Name(0x12)},
+                                                                 .place = place,
+                                                                 .position = {Name(0x61)},
+                                                                 .hostingDecision = std::nullopt},
+                                                        .reader = {.keyGroup = _keyGroup, .algorithm = 257, .bytes = Bytes(16, 0x56)}})),
                      .name = {},
                      .link = {}};
   grant.name = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, grant.record);

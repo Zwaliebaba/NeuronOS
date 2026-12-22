@@ -21,8 +21,9 @@ itself reads it, and refuses a store that holds anything.
   sentence that says so, the number and the key's purpose. The same number and time give the same
   bytes. A seed is a small decimal number on purpose: it can't be taken for a real source of
   randomness. `DeviceKeys` says *Open*, which no build that takes a real secret accepts.
-- **What has no scheme yet is a stub that says so.** The unwrapping and recovery keys carry
-  algorithm `0xFFFFFFFF`, which is far from any wrap's number. The fallback key is committed to and
+- **The unwrapping and recovery keys are real ones, from the seed**, and the app is sealed in a real
+  epoch that both machines open ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)).
+  Nobody holds the recovery key's secret. The fallback key is committed to and
   can never be shown, so a fixture identity can't switch its root keys.
 - **The log** is an inception with two root keys, the central machine as a home device and the edge
   as a node on your premises. No root secret is written anywhere.

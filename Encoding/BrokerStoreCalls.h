@@ -251,8 +251,8 @@ struct ReadEpoch
   bool operator==(const ReadEpoch&) const = default;
 };
 
-using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues,
-                                   ServeSync, ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch>;
+using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync,
+                                   ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch>;
 
 struct EntriesCommitted
 {
@@ -325,9 +325,8 @@ struct EpochRead
   bool operator==(const EpochRead&) const = default;
 };
 
-using BrokerToStoreAnswer =
-  ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed,
-                             CreationRead, KeyGrantKept, EpochsListed, EpochRead>>;
+using BrokerToStoreAnswer = ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead,
+                                                       KeptValuesListed, SyncServed, CreationRead, KeyGrantKept, EpochsListed, EpochRead>>;
 
 // ── The store asks the broker ──
 

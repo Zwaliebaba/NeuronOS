@@ -1251,7 +1251,8 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
   _serving.stage = Stage::Committing;
   Encoding::CommitKeptValues commit;
   _serving.record.answer = _serving.answer;
-  commit.set.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)});
+  commit.set.push_back(
+    {.name = ActivationRecordName(*_serving.intent), .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)});
   for (const KeptIntentRecord& kept : _serving.stagedKept)
   {
     commit.set.push_back({.name = KeptIntentName(kept.intent), .bytes = SealedRecord(KeptIntentName(kept.intent), kept)});
@@ -1836,8 +1837,8 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       Finish(_serving, failed);
       return;
     }
-    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = std::move(*chunk)}),
-           What::KeepChunk);
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = std::move(*chunk)}), What::KeepChunk);
     return;
   }
   case What::KeepChunk:
@@ -2312,11 +2313,12 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
   if (_serving.intent && !_serving.hasRecord)
   {
     // Where the activation started is stored before its first call out.
-    AskFor(
-      _serving, Neighbor::Store,
-      Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{
-        .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)}}, .forget = {}}),
-      What::RecordStart);
+    AskFor(_serving, Neighbor::Store,
+           Encoding::WriteRuntimeToStore(
+             Encoding::CommitKeptValues{.set = {{.name = ActivationRecordName(*_serving.intent),
+                                                 .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)}},
+                                        .forget = {}}),
+           What::RecordStart);
     return;
   }
   if (note != nullptr && !_serving.unsentCalls.contains(request.callNumber))

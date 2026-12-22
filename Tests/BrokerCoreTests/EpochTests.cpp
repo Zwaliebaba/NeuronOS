@@ -71,8 +71,9 @@ struct Home
   [[nodiscard]] Encoding::EpochFound Find(const Hash256& _object, std::optional<Hash256> _epoch = {})
   {
     const auto answer = Ask(_object, _epoch);
-    Assert::IsTrue(answer.outcome == Outcome::Done,
-                   std::format(L"no epoch was found: outcome {}, detail {}", static_cast<std::uint32_t>(answer.outcome), answer.detail).c_str());
+    Assert::IsTrue(
+      answer.outcome == Outcome::Done,
+      std::format(L"no epoch was found: outcome {}, detail {}", static_cast<std::uint32_t>(answer.outcome), answer.detail).c_str());
     return ResultOf<Encoding::EpochFound>(answer);
   }
 
@@ -288,8 +289,8 @@ public:
     Home home;
     // A decision that runs out soon, for the same host.
     home.Store().credentials.clear();
-    for (const Credential& certificate : {home.house.devices[CENTER].certificate, home.house.devices[EDGE].certificate,
-                                          home.house.devices[LAPTOP].certificate})
+    for (const Credential& certificate :
+         {home.house.devices[CENTER].certificate, home.house.devices[EDGE].certificate, home.house.devices[LAPTOP].certificate})
     {
       home.Store().credentials.push_back(certificate);
     }
@@ -344,21 +345,21 @@ public:
     const MadeEpoch offChain = MakeEpoch(plain, LAPTOP, plain.counter, {CENTER, LAPTOP});
     // One with a reader that the log does not name: somebody else reads what is written under it.
     MadeEpoch withStranger;
-    Home home(CENTER, 1,
-              [&withStranger](Household& _house)
-              {
-                Encoding::EpochRecord record =
-                  *Encoding::ReadEpochRecord(MakeEpoch(_house, LAPTOP, _house.counter, {CENTER, LAPTOP}, 0x4C).record);
-                Encoding::EpochKey key;
-                std::ranges::fill(key.Fill(), std::uint8_t{0x4C});
-                std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> random{};
-                random.fill(0x53);
-                record.readers.push_back(*Encoding::WrapEpochKey(*Encoding::WrapContextOf(record.head), Household::Wrapping(77), key, random));
-                std::ranges::sort(record.readers, {}, &Encoding::WrappedKey::keyGroup);
-                withStranger.record = *Encoding::WriteEpochRecord(record);
-                withStranger.name = Crypto::HashOf(Crypto::HashKind::EpochRecord, withStranger.record);
-                _house.Extend(LAPTOP, withStranger.name);
-              });
+    Home home(
+      CENTER, 1,
+      [&withStranger](Household& _house)
+      {
+        Encoding::EpochRecord record = *Encoding::ReadEpochRecord(MakeEpoch(_house, LAPTOP, _house.counter, {CENTER, LAPTOP}, 0x4C).record);
+        Encoding::EpochKey key;
+        std::ranges::fill(key.Fill(), std::uint8_t{0x4C});
+        std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> random{};
+        random.fill(0x53);
+        record.readers.push_back(*Encoding::WrapEpochKey(*Encoding::WrapContextOf(record.head), Household::Wrapping(77), key, random));
+        std::ranges::sort(record.readers, {}, &Encoding::WrappedKey::keyGroup);
+        withStranger.record = *Encoding::WriteEpochRecord(record);
+        withStranger.name = Crypto::HashOf(Crypto::HashKind::EpochRecord, withStranger.record);
+        _house.Extend(LAPTOP, withStranger.name);
+      });
     static_cast<void>(home.Store().TakeEpoch(offChain.record));
     static_cast<void>(home.Store().TakeEpoch(withStranger.record));
     home.Start();
@@ -371,13 +372,12 @@ public:
     for (const Hash256& epoch : {offChain.name, withStranger.name})
     {
       static_cast<void>(home.Find(home.house.counter, epoch));
-      const auto refused =
-        home.machine.Ask(0, home.Version(home.house.counter, 2, {.epoch = epoch, .writer = found.writer, .key = {}}));
+      const auto refused = home.machine.Ask(0, home.Version(home.house.counter, 2, {.epoch = epoch, .writer = found.writer, .key = {}}));
       Assert::AreEqual(DetailOf(ServiceDetail::EpochEnded), refused.detail);
     }
     // Nor one that another device is said to have sealed.
-    const auto refused =
-      home.machine.Ask(0, home.Version(home.house.counter, 2, {.epoch = found.epoch, .writer = home.house.devices[LAPTOP].name, .key = {}}));
+    const auto refused = home.machine.Ask(
+      0, home.Version(home.house.counter, 2, {.epoch = found.epoch, .writer = home.house.devices[LAPTOP].name, .key = {}}));
     Assert::AreEqual(DetailOf(ServiceDetail::EpochEnded), refused.detail);
   }
 
@@ -452,12 +452,14 @@ public:
     const std::uint64_t before = home.Store().Number();
     const auto ask = [&home](const Hash256& _object, const Hash256& _epoch)
     {
-      const auto ended = home.machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyAsk{.object = _object, .epoch = _epoch}));
+      const auto ended =
+        home.machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyAsk{.object = _object, .epoch = _epoch}));
       Assert::IsTrue(ended.outcome == Session::RequestOutcome::Answered);
       return std::get<Encoding::PeerKeyAnswer>(*Encoding::ReadPeerAnswer(ended.answer));
     };
     // The counter is not placed on the edge, so its key is not for it. Nor under the name of an object that is.
-    Assert::IsTrue(ask(home.house.counter, counter.epoch).outcome == Outcome::Rejected, L"the key of an object that is not placed on the node was wrapped for it");
+    Assert::IsTrue(ask(home.house.counter, counter.epoch).outcome == Outcome::Rejected,
+                   L"the key of an object that is not placed on the node was wrapped for it");
     Assert::IsTrue(ask(home.house.starter, counter.epoch).outcome == Outcome::Rejected);
     Assert::IsTrue(ask(home.house.starter, Filled(0x99)).outcome == Outcome::Rejected);
     Assert::AreEqual(before, home.Store().Number());

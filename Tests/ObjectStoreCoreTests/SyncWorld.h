@@ -234,13 +234,13 @@ public:
     Encoding::WrappedKey recovery{.keyGroup = Name(0x53), .algorithm = 257, .bytes = Bytes(16, 0x54)};
     Encoding::WrappedKey reader{.keyGroup = Name(0x55), .algorithm = 257, .bytes = Bytes(16, 0x54)};
     FixtureEpoch epoch{.record = Written(Encoding::WriteEpochRecord({.head = {.object = _object,
-                                                                             .signer = {.device = m_device, .certificate = Name(0x12)},
-                                                                             .place = place,
-                                                                             .position = {Name(0x61)},
-                                                                             .hostingDecisions = {},
-                                                                             .keyCommitment = Name(0x52)},
-                                                                    .recovery = std::move(recovery),
-                                                                    .readers = {std::move(reader)}})),
+                                                                              .signer = {.device = m_device, .certificate = Name(0x12)},
+                                                                              .place = place,
+                                                                              .position = {Name(0x61)},
+                                                                              .hostingDecisions = {},
+                                                                              .keyCommitment = Name(0x52)},
+                                                                     .recovery = std::move(recovery),
+                                                                     .readers = {std::move(reader)}})),
                        .name = {},
                        .link = {}};
     epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);

@@ -266,7 +266,8 @@ object: capability, and interface, name; or 3 a watched object, name.
 
 ## What is left open
 
-- **Epoch keys, and any other call that carries a secret.** *Find an epoch* gives its name and not its key. The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
+- **Wiping what carried a secret.** Since P20 *find an epoch* gives the key, and *find the keeping key* the device's own
+  ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)). The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
   secret. That is settled with the calls themselves.
 - **Creating an object from an app, and minting a token** for a handle that is passed to another machine.
 - **Suspending an instance.**

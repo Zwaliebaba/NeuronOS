@@ -86,9 +86,9 @@ public:
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const Conversation talk(
       {Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
-       Commit({write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}),
-       BrokerToStore{Encoding::ReadCreation{creation.name}}, BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}},
-       RuntimeToStore{Encoding::ReadObject{creation.name}}, RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
+       Commit({write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}), BrokerToStore{Encoding::ReadCreation{creation.name}},
+       BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}}, RuntimeToStore{Encoding::ReadObject{creation.name}},
+       RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
        RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
     RequireAllDone(talk.machine.Told());
     Assert::IsTrue(talk.Runtime<Encoding::ChunkKept>(0).name == ChunkName(chunk));
@@ -117,8 +117,8 @@ public:
     const Encoding::ReadEpoch read{.epoch = epoch.name, .keyGroup = Name(0x57)};
     const Conversation talk(
       {Keep(chunk), Commit({creation.entry}), BrokerToStore{list}, BrokerToStore{read}, Commit({early.entry}),
-       Commit(EpochEntries(creation.name)), BrokerToStore{list}, BrokerToStore{read},
-       BrokerToStore{Encoding::KeepKeyGrant{stray.record}}, BrokerToStore{Encoding::KeepKeyGrant{grant.record}}, BrokerToStore{read},
+       Commit(EpochEntries(creation.name)), BrokerToStore{list}, BrokerToStore{read}, BrokerToStore{Encoding::KeepKeyGrant{stray.record}},
+       BrokerToStore{Encoding::KeepKeyGrant{grant.record}}, BrokerToStore{read},
        BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x58)}},
        Commit({Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Grant, .record = grant.record},
                Encoding::CommitSignatures{SignaturesOver(ObjectStoreCore::LinkOf(grant.link.device, grant.link.link))}}),
@@ -199,7 +199,8 @@ public:
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange first = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const MadeChange second = device.Write(creation.name, {first.name}, {ChunkName(chunk)});
-    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({first.entry, second.entry}),
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
+                             Commit({first.entry, second.entry}),
                              RuntimeToStore{Encoding::ReadSyncState{.object = creation.name, .devices = {Name(0x21), Name(0x22)}}},
                              RuntimeToStore{Encoding::ReadSyncState{.object = Name(0x77), .devices = {Name(0x21)}}}});
     Assert::IsTrue(talk.Runtime<Encoding::SyncStateRead>(1) == Encoding::SyncStateRead{.heldCount = 3, .missingCounts = {3, 3}});
@@ -213,9 +214,8 @@ public:
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const MadeChange late = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
-    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({write.entry}), Commit({late.entry}),
-                             Commit({write.entry}),
-                             Commit({Encoding::CommitServedIntent{Served(0x72, "first")}}),
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({write.entry}),
+                             Commit({late.entry}), Commit({write.entry}), Commit({Encoding::CommitServedIntent{Served(0x72, "first")}}),
                              Commit({Encoding::CommitServedIntent{Served(0x72, "second")}})});
     const auto& answers = talk.machine.Told().brokerAnswers;
     RequireAnswered(Outcome::Conflict, ServiceDetail::HeadsMoved, answers.at(3));

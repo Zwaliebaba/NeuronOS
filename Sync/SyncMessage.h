@@ -160,8 +160,8 @@ struct FetchChanges
 /// What a change leads to and a store keeps by its hash.
 enum class NeededKind : std::uint8_t
 {
-  Manifest = 1, // the one a write names
-  Chunk = 2,    // one that this manifest names
+  Manifest = 1,  // the one a write names
+  Chunk = 2,     // one that this manifest names
   Component = 3, // the one the creation of an active object names
   Epoch = 4      // the record of an epoch that this manifest names beside a chunk (ADR-072)
 };

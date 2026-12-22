@@ -88,16 +88,17 @@ struct TwoBrokers
                                        .values = {intent},
                                        .kept = {{.name = Filled(intent), .bytes = {intent}}}},
          .timeLeftNanoseconds = 20 * SECOND});
-      asked.push_back({.request = Encoding::CommitVersion{.object = house.starter,
-                                                          .follows = {house.starter},
-                                                          .delegation = {},
-                                                          .intent = {},
-                                                          .objectType = 6,
-                                                          .contentVersion = 1,
-                                                          .chunks = {{.address = Filled(intent), .epoch = epoch, .writer = house.devices[EDGE].name}},
-                                                          .served = {},
-                                                          .kept = {}},
-                       .timeLeftNanoseconds = 20 * SECOND});
+      asked.push_back(
+        {.request = Encoding::CommitVersion{.object = house.starter,
+                                            .follows = {house.starter},
+                                            .delegation = {},
+                                            .intent = {},
+                                            .objectType = 6,
+                                            .contentVersion = 1,
+                                            .chunks = {{.address = Filled(intent), .epoch = epoch, .writer = house.devices[EDGE].name}},
+                                            .served = {},
+                                            .kept = {}},
+         .timeLeftNanoseconds = 20 * SECOND});
     }
   }
 

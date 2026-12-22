@@ -377,7 +377,8 @@ private:
   // ── What the store holds of the runtime's own (ADR-073) ──
   void AskKeepingKey() noexcept;
   [[nodiscard]] std::vector<std::uint8_t> SealedRecord(const Crypto::Hash256& _name, const RuntimeRecord& _record) const noexcept;
-  [[nodiscard]] std::optional<RuntimeRecord> OpenedRecord(const Crypto::Hash256& _name, std::span<const std::uint8_t> _sealed) const noexcept;
+  [[nodiscard]] std::optional<RuntimeRecord> OpenedRecord(const Crypto::Hash256& _name,
+                                                          std::span<const std::uint8_t> _sealed) const noexcept;
   [[nodiscard]] std::vector<std::uint8_t> SealedReply(const Crypto::Hash256& _intent, const StoredAnswer& _answer) const noexcept;
 
   // ── Serving a call ──

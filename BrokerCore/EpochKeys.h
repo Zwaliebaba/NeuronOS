@@ -149,8 +149,8 @@ private:
   void Say(Ipc::IncomingCallId _call, Failure _failure) noexcept;
 
   ServingParts& m_parts;
-  std::map<Crypto::Hash256, Known> m_known;                       // by the epoch's name
-  std::map<Crypto::Hash256, Crypto::Hash256> m_writing;           // the epoch each object was last written under here
+  std::map<Crypto::Hash256, Known> m_known;                         // by the epoch's name
+  std::map<Crypto::Hash256, Crypto::Hash256> m_writing;             // the epoch each object was last written under here
   std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> m_granting; // an epoch and a device: a grant is being committed
 };
 
