@@ -73,7 +73,7 @@ struct EntryFinder
   }
   void operator()(const Encoding::CommitLink& _entry) const
   {
-    found.Count(index.HoldsPlaceOf(_entry.entry.item));
+    found.Count(index.HoldsLink(ObjectStoreCore::LinkOf(_entry.device, _entry.entry)));
   }
   void operator()(const Encoding::CommitServedIntent& _entry) const
   {
@@ -177,7 +177,7 @@ struct EntryFinder
     script.emplace_back(Encoding::RuntimeToStore{Encoding::KeepChunk{.object = Name(0x01), .chunk = TextBytes(_text)}});
     return ChunkName(TextBytes(_text));
   };
-  const auto signedChange = [](const MadeChange& _made) { return Encoding::CommitSignatures{SignaturesOver(_made.name)}; };
+  const auto signedChange = [](const MadeChange& _made) { return Encoding::CommitSignatures{SignaturesOver(_made.link)}; };
 
   DeviceChain device(DEVICE);
   const Bytes inception = Written(Encoding::WriteKeyEvent({.seen = {},
@@ -307,7 +307,7 @@ void RequireAllDone(const Progress& _progress)
   const std::size_t doneCount = DoneCount(index, _script);
   Assert::IsTrue(doneCount >= _machine.Told().AnsweredCount(), L"something that was answered is gone");
   const auto* chain = index.FindChain(Name(DEVICE));
-  Assert::IsTrue(LongestChainTold(_machine.Told()) <= (chain == nullptr ? 0 : chain->line.size()), L"something that was read is gone");
+  Assert::IsTrue(LongestChainTold(_machine.Told()) <= (chain == nullptr ? std::size_t{0} : chain->line.size()), L"something that was read is gone");
   RequireAllDone(_machine.Told());
   return doneCount;
 }

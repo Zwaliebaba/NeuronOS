@@ -235,7 +235,7 @@ private:
   std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, events.size()));
   for (; next != events.size(); ++next)
   {
-    Encoding::SignedRecord event{.record = events[next].bytes, .signatures = CopyOrEmpty(_storage.Index().FindSignatures(events[next].name))};
+    Encoding::SignedRecord event{.record = events[next].bytes, .signatures = CopyOrEmpty(_storage.Index().FindSignatures(events[next].subject))};
     if (!part.Takes(event.record.size() + event.signatures.size()))
     {
       break;
@@ -287,10 +287,9 @@ private:
     result.isLast = end == held;
     for (const auto& [keyGroup, latest] : chain->latestSigned)
     {
-      const auto& [number, item] = latest;
-      const std::vector<std::uint8_t>* signatures = _storage.Index().FindSignatures(item);
-      // Once each, with the part that has the entry they are over, or with the first if that is asked for no more.
-      const bool isDue = number <= end && (number > start || _request.after >= held);
+      const std::vector<std::uint8_t>* signatures = _storage.Index().FindSignatures(latest.hash);
+      // Once each, with the part that has the link they are over, or with the first if that is asked for no more.
+      const bool isDue = latest.number <= end && (latest.number > start || _request.after >= held);
       if (isDue && signatures != nullptr && !std::ranges::contains(result.signatures, *signatures))
       {
         result.signatures.push_back(*signatures);

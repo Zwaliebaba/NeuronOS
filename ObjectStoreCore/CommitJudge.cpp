@@ -120,7 +120,7 @@ public:
     {
       return Refuse(StoreFault::KeyEventMissing);
     }
-    NewKeyEvent part{.event = {.name = name, .bytes = _entry.event}, .link = {}};
+    NewKeyEvent part{.event = {.name = name, .subject = name, .bytes = _entry.event}, .link = {}};
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
       const Verdict place = JudgePlace(suspension->signer.device, suspension->place);
@@ -130,9 +130,10 @@ public:
       }
       part.link = {.device = suspension->signer.device,
                    .link = {.number = suspension->place.number, .item = name, .previous = suspension->place.previous}};
+      part.event.subject = LinkOf(part.link->device, part.link->link);
     }
+    m_toBeSigned.push_back(part.event.subject);
     m_judged.parts.emplace_back(std::move(part));
-    m_toBeSigned.push_back(name);
     return {};
   }
 
@@ -231,15 +232,13 @@ private:
     {
       return {};
     }
-    const std::optional<Encoding::ChainEntry> end = ChainEndOf(_device);
-    const bool follows =
-      end ? _place.number == end->number + 1 && _place.previous == LinkHash(*end) : _place.number == 1; // whose `previous` is zeros
-    if (follows)
+    const Encoding::ItemLink end = ChainEndOf(_device);
+    if (_place.number == end.number + 1 && _place.previous == end.hash)
     {
       return {};
     }
     Refusal refusal{.fault = StoreFault::ChainMoved, .present = {}};
-    refusal.present.chainEnd = end ? Encoding::ItemLink{.number = end->number, .hash = LinkHash(*end)} : Encoding::ItemLink{};
+    refusal.present.chainEnd = end;
     return std::unexpected(std::move(refusal));
   }
 
@@ -366,28 +365,33 @@ private:
     return heads;
   }
 
-  /// Only of the device that commits, whose every new entry follows the one before it.
-  [[nodiscard]] std::optional<Encoding::ChainEntry> ChainEndOf(const Crypto::Hash256& _device) const noexcept
+  /// The entry a part puts on a chain, if it does.
+  [[nodiscard]] static std::optional<Encoding::ChainLinkEntry> LinkIn(const CommitPart& _part) noexcept
   {
-    std::optional<Encoding::ChainEntry> end;
-    if (const HeldChain* held = m_index.FindChain(_device); held != nullptr && !held->line.empty())
+    if (const auto* change = std::get_if<NewChange>(&_part))
     {
-      end = held->line.back();
+      const Encoding::ChainPlace& place = change->change.place;
+      return Encoding::ChainLinkEntry{.device = change->change.signer.device,
+                                      .link = {.number = place.number, .item = change->name, .previous = place.previous}};
     }
+    if (const auto* event = std::get_if<NewKeyEvent>(&_part))
+    {
+      return event->link;
+    }
+    const auto* link = std::get_if<Encoding::ChainLinkEntry>(&_part);
+    return link == nullptr ? std::nullopt : std::optional(*link);
+  }
+
+  /// Only of the device that commits, whose every new entry follows the one before it.
+  [[nodiscard]] Encoding::ItemLink ChainEndOf(const Crypto::Hash256& _device) const noexcept
+  {
+    const HeldChain* held = m_index.FindChain(_device);
+    Encoding::ItemLink end = held == nullptr ? Encoding::ItemLink{} : held->end;
     for (const CommitPart& part : m_judged.parts)
     {
-      if (const auto* change = std::get_if<NewChange>(&part); change != nullptr && change->change.signer.device == _device)
+      if (const auto link = LinkIn(part); link && link->device == _device)
       {
-        end = Encoding::ChainEntry{
-          .number = change->change.place.number, .item = change->name, .previous = change->change.place.previous};
-      }
-      if (const auto* event = std::get_if<NewKeyEvent>(&part); event != nullptr && event->link && event->link->device == _device)
-      {
-        end = event->link->link;
-      }
-      if (const auto* link = std::get_if<Encoding::ChainLinkEntry>(&part); link != nullptr && link->device == _device)
-      {
-        end = link->link;
+        end = {.number = link->link.number, .hash = LinkOf(_device, link->link)};
       }
     }
     return end;
@@ -406,14 +410,15 @@ private:
                                });
   }
 
+  /// What has a place on a chain is signed by its link, and what has none by its name.
   [[nodiscard]] bool IsSubjectHere(const Crypto::Hash256& _subject) const noexcept
   {
-    return m_index.HoldsPlaceOf(_subject) || HoldsRecord(_subject) || FindNew(_subject) != nullptr ||
+    return m_index.HoldsLink(_subject) || HoldsRecord(_subject) ||
            std::ranges::any_of(m_judged.parts,
                                [&_subject](const CommitPart& _part)
                                {
-                                 const auto* link = std::get_if<Encoding::ChainLinkEntry>(&_part);
-                                 return link != nullptr && link->link.item == _subject;
+                                 const auto link = LinkIn(_part);
+                                 return link && LinkOf(link->device, link->link) == _subject;
                                });
   }
 

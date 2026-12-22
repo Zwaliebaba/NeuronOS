@@ -105,10 +105,12 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
           .reply = TextBytes(_reply)};
 }
 
-/// A change, its manifest if it is a write, and its name, which is an object's too if it creates one.
+/// A change, its manifest if it is a write, and its name, which is an object's too if it creates one. Its signatures
+/// are over its link.
 struct MadeChange
 {
   Hash256 name{};
+  Hash256 link{};
   Encoding::CommitChange entry;
 };
 
@@ -154,7 +156,7 @@ public:
   [[nodiscard]] Encoding::CommitLink Link(std::uint8_t _item)
   {
     const Encoding::ChainEntry entry{.number = m_last.number + 1, .item = Name(_item), .previous = m_last.hash};
-    m_last = {.number = entry.number, .hash = ObjectStoreCore::LinkHash(entry)};
+    m_last = {.number = entry.number, .hash = ObjectStoreCore::LinkOf(m_device, entry)};
     return {.device = m_device, .entry = entry};
   }
 
@@ -180,9 +182,8 @@ private:
                                                   .intent = _intent,
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
-    m_last = {.number = place.number,
-              .hash = ObjectStoreCore::LinkHash({.number = place.number, .item = name, .previous = place.previous})};
-    return {.name = name, .entry = {.change = std::move(change), .manifest = std::move(_manifest)}};
+    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
+    return {.name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest)}};
   }
 
   Hash256 m_device;

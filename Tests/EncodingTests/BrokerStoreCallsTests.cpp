@@ -124,14 +124,15 @@ public:
     RequireFault(EncodingFault::NameMissing, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {nobodys}}));
   }
 
-  TEST_METHOD(AStretchOfAChainHasNoGapAndNoOtherChainInIt)
+  TEST_METHOD(AStretchOfAChainHasNoGap)
   {
     Encoding::TakeChain chain = SampleChain();
     chain.entries[1].number = 10;
     RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
+    // That it has no other chain in it shows only to whoever works out its links.
     chain = SampleChain();
     chain.entries[1].previous = Name(0x47);
-    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
+    Assert::IsTrue(Encoding::WriteStoreToBroker(chain).has_value());
   }
 
   TEST_METHOD(OnlyTheFirstOfAChainFollowsNothing)

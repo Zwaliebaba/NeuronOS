@@ -72,21 +72,20 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_entry.number != 0 && (_entry.number == 1) == IsZero(_entry.previous), EncodingFault::BadLink);
 }
 
-/// A stretch of one chain: each entry is the one before it and one more.
+/// A stretch of one chain, by its numbers. Whether each entry names the link before it is for whoever knows the device
+/// (Encoding/SigningChain.h, LinkOf).
 template <class Archive>
 void DescribeChainEntries(Archive& _archive, typename Archive::template Field<std::vector<ChainEntry>>& _entries) noexcept
 {
   std::uint64_t lastNumber = 0;
-  Crypto::Hash256 lastItem{};
   _archive.List(_entries, 0, SERVICE_LIST_MAX,
-                [&_archive, &lastNumber, &lastItem](auto& _entry)
+                [&_archive, &lastNumber](auto& _entry)
                 {
                   Describe(_archive, _entry);
                   // No entry has number zero, so that is the first of the list, which follows nothing here.
                   const bool isFirst = lastNumber == 0;
-                  _archive.Require(isFirst || (_entry.number - 1 == lastNumber && _entry.previous == lastItem), EncodingFault::BadLink);
+                  _archive.Require(isFirst || _entry.number - 1 == lastNumber, EncodingFault::BadLink);
                   lastNumber = _entry.number;
-                  lastItem = _entry.item;
                 });
 }
 

@@ -141,9 +141,7 @@ public:
     // The same place on the chain a second time.
     device.GoBackTo(before);
     const auto moved = RequireRefused(StoreFault::ChainMoved, bench.Put({device.Write(creation.name, {creation.name}, {chunk})}));
-    Assert::IsTrue(moved.present.chainEnd ==
-                   Encoding::ItemLink{.number = 2,
-                                      .hash = ObjectStoreCore::LinkHash({.number = 2, .item = first.name, .previous = before.hash})});
+    Assert::IsTrue(moved.present.chainEnd == Encoding::ItemLink{.number = 2, .hash = first.link});
   }
 
   TEST_METHOD(AnObjectDecidedElsewhereIsNotWrittenHere)
@@ -262,12 +260,16 @@ public:
     RequireRefused(StoreFault::ChainMoved, bench.Put({.entries = {Encoding::KeyEventEntry{tooFar},
                                                                   Encoding::SignatureEntry{SignaturesOver(KeyEventName(tooFar))}}}));
     const Bytes event = suspend(2);
-    RequireTaken(bench.Put(
-      {.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
+    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, KeyEventName(event));
+    // What has a place on a chain is signed by its link, and a signature over its name does not count.
+    RequireRefused(StoreFault::Unsigned, bench.Put({.entries = {Encoding::KeyEventEntry{event},
+                                                                Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}));
     const auto* chain = bench.index.FindChain(device.Device());
     Assert::AreEqual(std::size_t{2}, chain->line.size());
     Assert::IsTrue(chain->line.back().item == KeyEventName(event));
-    Assert::IsTrue(chain->latestSigned.at(Name(0x31)) == std::pair{std::uint64_t{2}, KeyEventName(event)});
+    Assert::IsTrue(chain->latestSigned.at(Name(0x31)) == Encoding::ItemLink{.number = 2, .hash = link});
+    Assert::IsTrue(bench.index.KeyEvents().back().subject == link);
   }
 
   TEST_METHOD(SignaturesAreOverWhatIsHere)
@@ -276,9 +278,10 @@ public:
     RequireRefused(StoreFault::SubjectMissing, bench.Put({.entries = {Encoding::SignatureEntry{SignaturesOver(Name(0x42))}}}));
     DeviceChain device(0x11);
     const auto link = device.Link(0x42);
+    const Hash256 subject = ObjectStoreCore::LinkOf(link.device, link.entry);
     RequireTaken(bench.Put({.entries = {Encoding::ChainLinkEntry{.device = link.device, .link = link.entry},
-                                        Encoding::SignatureEntry{SignaturesOver(Name(0x42))}}}));
-    Assert::IsNotNull(bench.index.FindSignatures(Name(0x42)));
+                                        Encoding::SignatureEntry{SignaturesOver(subject)}}}));
+    Assert::IsNotNull(bench.index.FindSignatures(subject));
   }
 
   TEST_METHOD(AnIntentIsServedOnce)

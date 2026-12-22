@@ -54,8 +54,8 @@ enum class StoreFault : std::uint32_t
   IntentKnown          // an intent that has a record already
 };
 
-/// How a chain's entries are tied together: what an entry's `previous` holds of the one before it.
-[[nodiscard]] Crypto::Hash256 LinkHash(const Encoding::ChainEntry& _entry) noexcept;
+/// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
+[[nodiscard]] Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
 
 struct HeldChange
 {
@@ -84,6 +84,7 @@ struct HeldCredential
 struct HeldKeyEvent
 {
   Crypto::Hash256 name{};
+  Crypto::Hash256 subject{}; // of its signatures: its link if it has a place on a chain, and otherwise its name
   std::vector<std::uint8_t> bytes;
 };
 
@@ -92,11 +93,12 @@ struct HeldChain
 {
   /// By number. Two with one number are a fork, and the one held first stands first.
   std::map<std::uint64_t, std::vector<Encoding::ChainEntry>> entries;
-  /// The entries from number 1 on without a gap, each following the one before it, along those held first. The last is
-  /// the end that a new item of this device's follows.
+  /// The entries from number 1 on without a gap, each following the one before it, along those held first.
   std::vector<Encoding::ChainEntry> line;
-  /// For each key group that signed, the entry with the highest number that has its signature.
-  std::map<Crypto::Hash256, std::pair<std::uint64_t, Crypto::Hash256>> latestSigned;
+  /// The link that the last of the line makes, which a new item of the device's follows.
+  Encoding::ItemLink end;
+  /// For each key group that signed, the link with the highest number that has its signature.
+  std::map<Crypto::Hash256, Encoding::ItemLink> latestSigned;
 };
 
 // What a judged commit adds, each as its reader read it.
@@ -164,8 +166,8 @@ public:
 
   /// Whether a key event or a credential is here.
   [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept;
-  /// Whether an item is known to stand on a chain, itself here or not.
-  [[nodiscard]] bool HoldsPlaceOf(const Crypto::Hash256& _item) const noexcept;
+  /// Whether a link is on a chain that is here, its item here or not.
+  [[nodiscard]] bool HoldsLink(const Crypto::Hash256& _link) const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
 
@@ -202,8 +204,8 @@ private:
   std::map<Crypto::Hash256, HeldObject> m_objects;
   std::map<Crypto::Hash256, HeldChange> m_changes;
   std::map<Crypto::Hash256, HeldChain> m_chains;
-  /// Where an item stands: its signer's name and its number.
-  std::map<Crypto::Hash256, std::pair<Crypto::Hash256, std::uint64_t>> m_places;
+  /// Where a link stands: its device's name and its number.
+  std::map<Crypto::Hash256, std::pair<Crypto::Hash256, std::uint64_t>> m_links;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_signatures;
   std::vector<HeldKeyEvent> m_keyEvents;
   std::vector<HeldCredential> m_credentials;

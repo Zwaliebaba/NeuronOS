@@ -20,9 +20,9 @@ template <class Map> [[nodiscard]] auto* Find(Map& _map, const typename std::rem
 
 } // namespace
 
-Crypto::Hash256 LinkHash(const Encoding::ChainEntry& _entry) noexcept
+Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept
 {
-  return _entry.item;
+  return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.item);
 }
 
 std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint8_t> _record) noexcept
@@ -143,13 +143,13 @@ void StoreIndex::TakePart(HeldCredential& _part) noexcept
 
 void StoreIndex::TakePart(NewSignatures& _part) noexcept
 {
-  if (const auto* place = Find(m_places, _part.subject))
+  if (const auto* place = Find(m_links, _part.subject))
   {
     HeldChain& chain = m_chains[place->first];
     for (const Crypto::Hash256& group : _part.keyGroups)
     {
-      auto& latest = chain.latestSigned[group];
-      if (latest.first < place->second)
+      Encoding::ItemLink& latest = chain.latestSigned[group];
+      if (latest.number < place->second)
       {
         latest = {place->second, _part.subject};
       }
@@ -201,22 +201,22 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
     return;
   }
   sameNumber.push_back(_entry);
-  m_places.try_emplace(_entry.item, _device, _entry.number);
+  m_links.try_emplace(LinkOf(_device, _entry), _device, _entry.number);
 
   for (;;)
   {
-    const Crypto::Hash256 previous = chain.line.empty() ? Crypto::Hash256{} : LinkHash(chain.line.back());
-    const auto* next = Find(chain.entries, chain.line.size() + 1);
+    const auto* next = Find(chain.entries, chain.end.number + 1);
     if (next == nullptr)
     {
       return;
     }
-    const auto follower = std::ranges::find(*next, previous, &Encoding::ChainEntry::previous);
+    const auto follower = std::ranges::find(*next, chain.end.hash, &Encoding::ChainEntry::previous);
     if (follower == next->end())
     {
       return;
     }
     chain.line.push_back(*follower);
+    chain.end = {.number = follower->number, .hash = LinkOf(_device, *follower)};
   }
 }
 
@@ -275,9 +275,9 @@ bool StoreIndex::HoldsRecord(const Crypto::Hash256& _name) const noexcept
   return m_names.contains(_name);
 }
 
-bool StoreIndex::HoldsPlaceOf(const Crypto::Hash256& _item) const noexcept
+bool StoreIndex::HoldsLink(const Crypto::Hash256& _link) const noexcept
 {
-  return m_places.contains(_item);
+  return m_links.contains(_link);
 }
 
 const std::map<Crypto::Hash256, HeldObject>& StoreIndex::Objects() const noexcept
