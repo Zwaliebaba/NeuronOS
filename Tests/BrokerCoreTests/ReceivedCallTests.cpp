@@ -3,6 +3,7 @@
 // Calls that arrive at the center from the edge, which the test plays and which says what it likes. Every refusal has a
 // test here, and none of the refused calls reaches the runtime.
 #include "pch.h"
+#include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
@@ -40,6 +41,20 @@ struct Scene
   {
     Held(machine.around.stranger).device = EDGE;
     machine.At(0).store.credentials.push_back(counterHosting);
+  }
+
+  /// What hands `_holder` more objects than one check has rounds in which to ask the store for a creation. The store holds
+  /// the creations, and the broker has not read them.
+  [[nodiscard]] std::vector<Encoding::RemoteCapability> HandOver(const Hash256& _holder, std::vector<Credential>& _outTokens)
+  {
+    std::vector<Encoding::RemoteCapability> handles;
+    for (const Hash256& object : house.CreateMany(BrokerCore::CHECK_ROUNDS_MAX + 5))
+    {
+      _outTokens.push_back(house.Token(CENTER, ObjectPrincipal(_holder), object, RIGHT_INVOKE));
+      handles.push_back({object, Encoding::Delegation{Encoding::NameOf(_outTokens.back()), {}}});
+    }
+    machine.At(0).store.creations.insert(house.creations.begin(), house.creations.end());
+    return handles;
   }
 
   [[nodiscard]] Encoding::Delegation ByToken() const
@@ -388,6 +403,15 @@ public:
     Assert::IsTrue(Held(passed.front().capability.delegation).hostingDecision == Encoding::NameOf(scene.counterHosting));
   }
 
+  TEST_METHOD(ACallThatHandsOverManyObjects)
+  {
+    Scene scene;
+    Encoding::CallRecord call = scene.Call();
+    call.route.passedHandles = scene.HandOver(scene.house.counter, scene.attached);
+    Assert::IsTrue(scene.Send(scene.Sign(call)).outcome == Outcome::Done);
+    Assert::AreEqual(call.route.passedHandles.size(), scene.machine.At(0).served.front().passedHandles.size());
+  }
+
   // ── What comes back ──
 
   TEST_METHOD(ARuntimesRefusalComesBackAsItIs)
@@ -449,6 +473,21 @@ public:
     const Encoding::AnswerRecord bad = answerWith({scene.house.ledger, Encoding::Delegation{Filled(1), {}}});
     Assert::IsTrue(bad.outcome == Outcome::Rejected);
     Assert::IsTrue(bad.handles.empty() && bad.values.empty());
+  }
+
+  TEST_METHOD(AnAnswerThatHandsBackManyObjects)
+  {
+    Scene scene;
+    const std::vector<Encoding::RemoteCapability> handles = scene.HandOver(scene.house.starter, scene.machine.At(0).store.credentials);
+    scene.machine.At(0).store.credentials.push_back(scene.starterHosting);
+    scene.machine.At(0).serve = [&handles](const Encoding::ServeCall&)
+    {
+      return Encoding::BrokerToRuntimeAnswer{
+        .outcome = Outcome::Done, .detail = 0, .results = Encoding::CallServed{.isWorkOwed = false, .handles = handles, .values = {}}};
+    };
+    const Encoding::AnswerRecord answer = scene.Send(scene.Sign(scene.Call()));
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    Assert::AreEqual(handles.size(), answer.handles.size());
   }
 
   // ── Another store ──
