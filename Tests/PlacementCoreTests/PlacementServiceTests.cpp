@@ -245,7 +245,7 @@ public:
   {
     Fixture fixture;
     const auto placement = fixture.Placement();
-    static_cast<void>(fixture.Call(*fixture.launcher, Ask(Encoding::InstanceEnded{.instance = 1, .exitStatus = 0}), 0));
+    static_cast<void>(fixture.Call(*fixture.launcher, Ask(Encoding::InstanceProcessEnded{.instance = 1, .exitStatus = 0}), 0));
     Assert::IsTrue(fixture.ExitStatusOf(placement) == PlacementCore::EXIT_BROKEN_CONTRACT);
   }
 };
