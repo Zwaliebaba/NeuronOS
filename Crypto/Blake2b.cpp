@@ -4,6 +4,7 @@
 // offset counter t, the mixing function G and the compression function F (sections 2.1, 3.1 and 3.2).
 #include "pch.h"
 #include "Crypto/Blake2b.h"
+#include "Crypto/SecureWipe.h"
 #include "CoreLibrary/LittleEndian.h"
 
 #include <algorithm>
@@ -17,7 +18,6 @@ namespace Neuron::Crypto
 namespace
 {
 
-constexpr std::size_t BLOCK_BYTES = 128;
 constexpr std::size_t ROUND_COUNT = 12;
 
 // RFC 7693 section 2.6: the same initialization vector as SHA-512.
@@ -93,29 +93,71 @@ void Compress(std::array<std::uint64_t, 8>& _h, const std::uint8_t* _block, std:
   {
     _h[index] ^= v[index] ^ v[index + 8];
   }
-}
-
-// Copies `_byteCount` bytes of the message that is `_first` followed by `_second`, from `_offsetBytes` on. The caller
-// asks for no more than the message has.
-void CopyFromBoth(std::span<const std::uint8_t> _first, std::span<const std::uint8_t> _second, std::size_t _offsetBytes,
-                  std::size_t _byteCount, std::uint8_t* _out) noexcept
-{
-  std::size_t copiedBytes = 0;
-  if (_offsetBytes < _first.size())
-  {
-    copiedBytes = std::min(_byteCount, _first.size() - _offsetBytes);
-    if (copiedBytes != 0)
-    {
-      std::memcpy(_out, _first.data() + _offsetBytes, copiedBytes);
-    }
-  }
-  if (copiedBytes < _byteCount)
-  {
-    std::memcpy(_out + copiedBytes, _second.data() + (_offsetBytes + copiedBytes - _first.size()), _byteCount - copiedBytes);
-  }
+  SecureWipeObject(m);
+  SecureWipeObject(v);
 }
 
 } // namespace
+
+Blake2bStream::Blake2bStream() noexcept
+  : Blake2bStream(BLAKE2B_MAX_HASH_BYTES)
+{
+}
+
+Blake2bStream::Blake2bStream(std::size_t _hashBytes) noexcept
+  : m_h(INITIALIZATION_VECTOR)
+{
+  // RFC 7693 section 2.5: the parameter block, for no key: 0x0101kknn with kk zero and nn the size of the result.
+  m_h[0] ^= 0x01010000u ^ static_cast<std::uint64_t>(_hashBytes);
+}
+
+Blake2bStream::~Blake2bStream()
+{
+  SecureWipeObject(m_h);
+  SecureWipeObject(m_block);
+}
+
+void Blake2bStream::Add(std::span<const std::uint8_t> _piece) noexcept
+{
+  // A full block is compressed only once a byte after it is known: a message that ends on a block boundary ends with a
+  // full block and not with an empty one, and the last block is compressed differently.
+  while (!_piece.empty())
+  {
+    if (m_blockBytes == BLAKE2B_BLOCK_BYTES)
+    {
+      m_offsetBytes += BLAKE2B_BLOCK_BYTES;
+      Compress(m_h, m_block.data(), m_offsetBytes, false);
+      m_blockBytes = 0;
+    }
+    // Whole blocks that something follows are read where they lie.
+    while (m_blockBytes == 0 && _piece.size() > BLAKE2B_BLOCK_BYTES)
+    {
+      m_offsetBytes += BLAKE2B_BLOCK_BYTES;
+      Compress(m_h, _piece.data(), m_offsetBytes, false);
+      _piece = _piece.subspan(BLAKE2B_BLOCK_BYTES);
+    }
+    const std::size_t takenBytes = std::min(_piece.size(), BLAKE2B_BLOCK_BYTES - m_blockBytes);
+    std::memcpy(m_block.data() + m_blockBytes, _piece.data(), takenBytes);
+    m_blockBytes += takenBytes;
+    _piece = _piece.subspan(takenBytes);
+  }
+}
+
+void Blake2bStream::Finish(std::span<std::uint8_t> _outHash) noexcept
+{
+  // The last block is filled up with zeros. An empty message is one block of them.
+  std::fill(m_block.begin() + static_cast<std::ptrdiff_t>(m_blockBytes), m_block.end(), static_cast<std::uint8_t>(0));
+  m_offsetBytes += m_blockBytes;
+  Compress(m_h, m_block.data(), m_offsetBytes, true);
+
+  std::array<std::uint8_t, BLAKE2B_MAX_HASH_BYTES> wholeHash{};
+  for (std::size_t index = 0; index < m_h.size(); ++index)
+  {
+    CoreLibrary::StoreLe64(wholeHash.data() + index * 8, m_h[index]);
+  }
+  std::copy_n(wholeHash.begin(), std::min(_outHash.size(), wholeHash.size()), _outHash.begin());
+  SecureWipeObject(wholeHash);
+}
 
 bool Blake2b(std::span<const std::uint8_t> _message, std::span<std::uint8_t> _outHash) noexcept
 {
@@ -128,47 +170,10 @@ bool Blake2b(std::span<const std::uint8_t> _first, std::span<const std::uint8_t>
   {
     return false;
   }
-
-  // RFC 7693 section 2.5: the parameter block, for no key: 0x0101kknn with kk zero and nn the size of the result.
-  std::array<std::uint64_t, 8> h = INITIALIZATION_VECTOR;
-  h[0] ^= 0x01010000u ^ static_cast<std::uint64_t>(_outHash.size());
-
-  // Every block but the last is compressed as it stands. The last is whatever remains, 1 to 128 bytes, or none at all
-  // for an empty message, filled up with zeros: a message that ends on a block boundary still ends with a full block
-  // and not with an empty one. A block that lies in one part is read where it is; the one block that can lie across
-  // both is put together first.
-  const std::size_t messageBytes = _first.size() + _second.size();
-  std::array<std::uint8_t, BLOCK_BYTES> block{};
-  std::size_t offsetBytes = 0;
-  while (messageBytes - offsetBytes > BLOCK_BYTES)
-  {
-    const std::uint8_t* whole = block.data();
-    if (offsetBytes >= _first.size())
-    {
-      whole = _second.data() + (offsetBytes - _first.size());
-    }
-    else if (_first.size() - offsetBytes >= BLOCK_BYTES)
-    {
-      whole = _first.data() + offsetBytes;
-    }
-    else
-    {
-      CopyFromBoth(_first, _second, offsetBytes, BLOCK_BYTES, block.data());
-    }
-    offsetBytes += BLOCK_BYTES;
-    Compress(h, whole, offsetBytes, false);
-  }
-
-  std::array<std::uint8_t, BLOCK_BYTES> lastBlock{};
-  CopyFromBoth(_first, _second, offsetBytes, messageBytes - offsetBytes, lastBlock.data());
-  Compress(h, lastBlock.data(), messageBytes, true);
-
-  std::array<std::uint8_t, BLAKE2B_MAX_HASH_BYTES> wholeHash{};
-  for (std::size_t index = 0; index < 8; ++index)
-  {
-    CoreLibrary::StoreLe64(wholeHash.data() + index * 8, h[index]);
-  }
-  std::memcpy(_outHash.data(), wholeHash.data(), _outHash.size());
+  Blake2bStream stream(_outHash.size());
+  stream.Add(_first);
+  stream.Add(_second);
+  stream.Finish(_outHash);
   return true;
 }
 
