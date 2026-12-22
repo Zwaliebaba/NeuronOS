@@ -415,6 +415,26 @@ public:
     }
   }
 
+  TEST_METHOD(TheEffectCanHappenAndTheCallerCanLearnOfIt)
+  {
+    // The other half of the test above, which rules that start nothing would pass: the plain case is reachable. So is
+    // a retry that is answered from the record, and a first send that the heir runs.
+    const auto isReached = [](bool (*_isIt)(const State&))
+    {
+      Model model;
+      State found;
+      return model.Explore(_isIt, found);
+    };
+    Assert::IsTrue(
+      isReached([](const State& _state) { return _state.status == CallerStatus::Done && _state.effects == 1 && _state.runs == 1; }));
+    Assert::IsTrue(isReached(
+      [](const State& _state)
+      {
+        return _state.status == CallerStatus::Done && _state.runs == 1 && _state.inFlight[RetryToBound] && !_state.inFlight[FirstToBound];
+      }));
+    Assert::IsTrue(isReached([](const State& _state) { return _state.hasHeirRunFirstSend && _state.effects == 1; }));
+  }
+
   TEST_METHOD(WithoutLoweringTheDesignsOwnRulesAreEnough)
   {
     // Failure.md as written, with no mark of what was forgotten, in a world where no time floor is ever lowered.

@@ -333,6 +333,11 @@ struct Explorer
     const std::size_t count = _log.events.size();
     for (std::size_t index = 0; index < count; ++index)
     {
+      if (_log.standings[index] == EventStanding::Kept)
+      {
+        Expect(_log.isContested && _log.events[index].kind == KeyEventKind::Remove,
+               "something other than a removal is kept, or without a contest");
+      }
       if (_log.standings[index] != EventStanding::Counts)
       {
         continue;
@@ -372,7 +377,16 @@ struct Explorer
         if (event.kind == KeyEventKind::ReplaceRootKey && RestsOnRootAuthority(against.kind) && against.kind != KeyEventKind::Switch &&
             against.signer == event.subject)
         {
-          Expect(hadSeen, "an event counts that a removed root key signed and its removal had not seen");
+          // Unless a switch that had seen the removal named the key again, and the event had seen that switch.
+          bool isGivenBack = false;
+          for (std::size_t later = 0; later < count; ++later)
+          {
+            const Rules::KeyEvent& from = _log.events[later];
+            isGivenBack = isGivenBack || (from.kind == KeyEventKind::Switch && _log.standings[later] == EventStanding::Counts &&
+                                          (from.rootKeys[0] == against.signer || from.rootKeys[1] == against.signer) &&
+                                          Rules::HasSeen(_log, later, index) && Rules::HasSeen(_log, other, later));
+          }
+          Expect(hadSeen || isGivenBack, "an event counts that a removed root key signed and its removal had not seen");
         }
         if (event.kind == KeyEventKind::Remove && against.kind == KeyEventKind::Suspend && against.signer == event.subject)
         {
@@ -390,6 +404,95 @@ struct Explorer
         {
           Expect(!areApart, "two replacements of a root key count that had not seen each other");
         }
+      }
+    }
+  }
+
+  // The other half: what must happen. Every check above is passed by rules that let nothing count, so here an event
+  // that had seen everything, and that the log before it gives every right to, has to count. A switch with the
+  // committed fallback key and a root key counts even while contested, which is what ends a contest.
+  void CheckItTakesEffect(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after, const Rules::KeyEvent& _last)
+  {
+    if (pasts.back() + 1 != 1u << AddedCount() || hasSeenHousehold.back() == 0)
+    {
+      return;
+    }
+    const bool isRootKey = _last.signer == _before.rootKeys[0] || _last.signer == _before.rootKeys[1];
+    const Rules::DeviceStanding subject = Rules::StandingOf(_before, _last.subject);
+    bool isDue = false;
+    switch (_last.kind)
+    {
+    case KeyEventKind::AddDevice:
+    case KeyEventKind::LowerTimeFloor:
+      isDue = isRootKey && !_before.isContested;
+      break;
+    case KeyEventKind::Remove:
+      isDue = isRootKey && !_before.isContested && subject.isYours && !_last.namesHeir;
+      break;
+    case KeyEventKind::Lift:
+    case KeyEventKind::AcceptHeld:
+      isDue = isRootKey && !_before.isContested && subject.isYours;
+      break;
+    case KeyEventKind::Switch:
+      isDue = isRootKey && _last.fallbackKey == _before.fallbackCommitment;
+      break;
+    case KeyEventKind::Suspend:
+    {
+      const Rules::DeviceStanding signer = Rules::StandingOf(_before, _last.signer);
+      isDue = signer.isYours && !signer.isRemoved && signer.isInteractive && subject.isYours;
+      break;
+    }
+    case KeyEventKind::Inception:
+    case KeyEventKind::NameHeir:
+    case KeyEventKind::ReplaceRootKey:
+    case KeyEventKind::StateAlgorithms:
+    case KeyEventKind::RotateRecoveryKey:
+      break;
+    }
+    if (isDue)
+    {
+      Expect(StandingOfEvent(_after, _last.id) == EventStanding::Counts, "an event with every right to count does not");
+    }
+    if (_last.kind == KeyEventKind::Switch && isDue)
+    {
+      Expect(_after.rootKeys == _last.rootKeys, "a switch counts and the root keys are not the ones it names");
+    }
+    if (_last.kind == KeyEventKind::Remove && isDue)
+    {
+      Expect(Rules::StandingOf(_after, _last.subject).isRemoved, "a removal counts and the device is not removed");
+    }
+    if (_last.kind == KeyEventKind::Suspend && isDue)
+    {
+      Expect(Rules::StandingOf(_after, _last.subject).isSuspended, "a suspension counts and the device is not suspended");
+    }
+  }
+
+  // And for work: what a device of yours signed is admitted, and what the laptop decided is in order, as long as no
+  // event in the log is aimed at that device at all.
+  void CheckUntouchedWorkStands(const Rules::JudgedLog& _log, const Reading& _reading)
+  {
+    const std::array<Crypto::Hash256, 3> devices{LAPTOP, PHONE, NODE};
+    for (std::size_t device = 0; device < devices.size(); ++device)
+    {
+      bool isAimedAt = false;
+      for (const Draft& draft : world.drafts)
+      {
+        isAimedAt = isAimedAt || ((draft.event.kind == KeyEventKind::Suspend || draft.event.kind == KeyEventKind::Remove) &&
+                                  draft.event.subject == devices[device]);
+      }
+      if (isAimedAt || !Rules::StandingOf(_log, devices[device]).isYours)
+      {
+        continue;
+      }
+      // Six readings for each device: its items 1 to 3, each citing the household and then the late position.
+      for (std::size_t number = 0; number < 3; ++number)
+      {
+        Expect(_reading.admissions[device * 6 + number * 2] == Rules::Admission::Admitted, "work of an untouched device is not admitted");
+      }
+      if (device == 0)
+      {
+        Expect(_reading.entries[0] == Rules::EntryStanding::InOrder && _reading.entries[1] == Rules::EntryStanding::InOrder,
+               "what an untouched deciding device decided is not in order");
       }
     }
   }
@@ -454,6 +557,16 @@ struct Explorer
       }
       return;
     }
+
+    if (last.kind == KeyEventKind::Switch && StandingOfEvent(_after, last.id) == EventStanding::Counts &&
+        pasts.back() + 1 == 1u << AddedCount() && hasSeenHousehold.back() != 0)
+    {
+      // Rule 6: contested until the fallback key is used. A switch that had seen everything ends every contest.
+      Expect(!_after.isContested, "the identity is contested after a switch that had seen everything");
+    }
+
+    CheckItTakesEffect(_before, _after, last);
+    CheckUntouchedWorkStands(_after, after);
 
     const bool isSignedByRootKey = last.signer == _before.rootKeys[0] || last.signer == _before.rootKeys[1];
     if (last.kind != KeyEventKind::Switch && !isSignedByRootKey)
