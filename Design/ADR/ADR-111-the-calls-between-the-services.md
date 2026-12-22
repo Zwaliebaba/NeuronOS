@@ -23,7 +23,7 @@ build plan need the same list before any of them can be written.
 | Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch | serve a call, the view changed |
 | Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; keep a chunk; commit kept values | an object changed, its sync state changed |
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
-| Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync |
+| Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync; read the sync scope |
 | Identity broker, network gate | `BrokerGateCalls.h` | send datagrams | a message arrived |
 
 Placement asks nothing. The gate reaches the broker alone, and so does everything that leaves the machine. An instance
@@ -95,6 +95,7 @@ and a longer one is asked for in parts.
 | A kept value, and the reply kept with an intent | 1 MiB; 16 values in one commit of the runtime's |
 | Entries in one commit | 64, and 4 MiB together without their manifests |
 | A sync message | 8 MiB |
+| The objects in a sync scope | 4096 |
 | A stored item in one answer | 16 MiB less 1 KiB |
 | Members of an instance | 16 |
 | Hosts found | 256 |
@@ -191,7 +192,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
 | 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
 | 5, 6 Kept values | as the runtime's 7 and 8 | the same |
-| 7 Serve sync | device, name; message, bytes | the objects it concerns, names; message, bytes |
+| 7 Serve sync | device, name; message, bytes; the sync scope | the objects it carries changes or items of, names; the objects it carries the creation of and nothing else, names; message, bytes |
 | 8 Read a creation | object, name | the change that created it, bytes |
 
 **Store to broker**
@@ -202,6 +203,19 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 2 Take credentials | credentials, bytes | the same for each item |
 | 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
 | 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |
+| 5 Read the sync scope | device, name | the sync scope |
+
+**The sync scope** is what this device and another share ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)). It is a
+choice: 1, a list of at most 4096 objects in ascending order of their names, each a name and how far it is shared (1 its
+content may be sent to that device, 2 it is withheld and only taken from that device, 3 its creation alone may be sent);
+or 2, every object, with nothing after it. A scope that nobody filled in is the empty list, which allows nothing.
+
+- **It tells the store what to offer, and replaces no check.** The broker still makes the egress check on the objects
+  named beside every message that leaves, because a store that was taken over goes by no scope.
+- **It is good for one round or one message.** A hosting decision can end in between, so the store asks again each round
+  and keeps none.
+- **A device that shares more than 4096 objects is refused, and not told a part of them**, since a list that was cut
+  short would look like a smaller scope.
 
 **Broker to gate**, 1 send datagrams, and **gate to broker**, 1 a message arrived: address; a list of datagrams, bytes.
 Neither has results.
@@ -222,7 +236,7 @@ Neither has results.
 
 ## How it was tested
 
-- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 92 samples, at least
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 96 samples, at least
   one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
 - **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
   changes of every byte. The rules a call has beyond that are broken one at a time.
