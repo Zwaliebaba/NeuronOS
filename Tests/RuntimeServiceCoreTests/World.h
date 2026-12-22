@@ -94,13 +94,17 @@ inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
   if (_file.size() == 1 && _file[0] == VAULT_COMPONENT)
   {
     shape.interfaces = {
-      InterfaceShape{PCode::InterfaceRole::Imported, provided.value, PCode::LinkKind::Fused, {PCode::OperationKind::Read, PCode::OperationKind::Write}},
+      InterfaceShape{
+        PCode::InterfaceRole::Imported, provided.value, PCode::LinkKind::Fused, {PCode::OperationKind::Read, PCode::OperationKind::Write}},
       InterfaceShape{PCode::InterfaceRole::Exported, VAULT_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
     };
     return shape;
   }
   return std::nullopt;
 }
+
+/// For a result that changes nothing in a test whichever way it went.
+template <class Result> void Disregard(const Result& /*result*/) noexcept {}
 
 [[nodiscard]] inline std::vector<std::uint8_t> Bytes64(std::uint64_t _value) noexcept
 {
@@ -154,8 +158,9 @@ using AppStep = std::variant<AppCall, AppReturn, AppFault>;
 
 /// An app: what it does next in an operation, given the answers it has had so far. It is asked again from the start
 /// whenever the operation is entered again, and so has to be deterministic between calls, as a component has.
-using App = std::function<AppStep(std::uint32_t _exportIndex, std::uint32_t _operation, std::span<const std::uint8_t> _values,
-                                  const std::vector<AppReply>& _replies)>;
+/// Its arguments: the place of the export that is entered in the component's list, the operation, its values, and the
+/// answers so far.
+using App = std::function<AppStep(std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>&)>;
 
 /// An instance's process, as far as the runtime can tell one from the real program (InstanceCore).
 struct FakeInstance
@@ -186,12 +191,12 @@ struct StoredObject
 struct Ledger
 {
   std::int64_t total = 0;
-  std::map<Crypto::Hash256, std::int64_t> posts;        // by intent: what was asked
-  std::map<Crypto::Hash256, std::int64_t> answers;      // and the total that was answered
-  std::set<Crypto::Hash256> firstSends;                 // intents that arrived unmarked
-  bool sawOtherContents = false;                        // one intent with two amounts
-  bool sawRetryOfUnknown = false;                       // a marked retry of an intent never seen
-  bool sawWrongReceiver = false;                        // a call for an object it does not host
+  std::map<Crypto::Hash256, std::int64_t> posts;   // by intent: what was asked
+  std::map<Crypto::Hash256, std::int64_t> answers; // and the total that was answered
+  std::set<Crypto::Hash256> firstSends;            // intents that arrived unmarked
+  bool sawOtherContents = false;                   // one intent with two amounts
+  bool sawRetryOfUnknown = false;                  // a marked retry of an intent never seen
+  bool sawWrongReceiver = false;                   // a call for an object it does not host
 };
 
 class World
@@ -227,7 +232,8 @@ public:
   void Restart() noexcept;
 
   /// Answers a call of the runtime's to a service, or nothing where no answer comes before the call's deadline.
-  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Serve(RuntimeServiceCore::Neighbor _to, std::span<const std::uint8_t> _record) noexcept;
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Serve(RuntimeServiceCore::Neighbor _to,
+                                                               std::span<const std::uint8_t> _record) noexcept;
 
   /// Runs the instance's app as far as its next call out or its end.
   [[nodiscard]] InstanceMove NextMove(FakeInstance& _instance) const noexcept;

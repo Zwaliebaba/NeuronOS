@@ -2,9 +2,18 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="RecordTests.cpp" />
+    <ClCompile Include="Rig.cpp" />
+    <ClCompile Include="ServedCallTests.cpp" />
+    <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Around.h" />
+    <ClInclude Include="Rig.h" />
+    <ClInclude Include="Scenario.h" />
+    <ClInclude Include="World.h" />
   </ItemGroup>
 </Project>

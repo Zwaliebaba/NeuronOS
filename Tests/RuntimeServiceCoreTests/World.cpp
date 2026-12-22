@@ -140,7 +140,8 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     {
       return ServeStore(*request);
     }
-    return Encoding::WriteRuntimeToStoreAnswer(Refused<Encoding::RuntimeToStoreAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::None))
+    return Encoding::WriteRuntimeToStoreAnswer(
+             Refused<Encoding::RuntimeToStoreAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::None))
       .value_or(std::vector<std::uint8_t>{});
   case RuntimeServiceCore::Neighbor::Broker:
     if (const auto request = Encoding::ReadRuntimeToBroker(_record))
@@ -153,10 +154,11 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
   case RuntimeServiceCore::Neighbor::Placement:
   {
     Encoding::RuntimeToPlacementAnswer answer{.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt};
-    if (const auto request = Encoding::ReadRuntimeToPlacement(_record))
+    const auto request = Encoding::ReadRuntimeToPlacement(_record);
+    if (const auto* rank = request ? std::get_if<Encoding::RankHosts>(&*request) : nullptr)
     {
       Encoding::HostsRanked ranked;
-      for (const Encoding::HostCandidate& host : std::get<Encoding::RankHosts>(*request).hosts)
+      for (const Encoding::HostCandidate& host : rank->hosts)
       {
         ranked.hosts.push_back({.device = host.device,
                                 .reason = host.isThisDevice  ? Encoding::PlacementReason::ThisDevice
@@ -186,10 +188,9 @@ std::vector<std::uint8_t> World::ServeLauncher(const Encoding::LauncherCall& _ca
   {
     answer = instances.insert(launch->instance).second ? Encoding::LauncherAnswer::Done : Encoding::LauncherAnswer::NumberInUse;
   }
-  else
+  else if (const auto* end = std::get_if<Encoding::EndInstance>(&_call))
   {
-    answer = instances.erase(std::get<Encoding::EndInstance>(_call).instance) == 1 ? Encoding::LauncherAnswer::Done
-                                                                                   : Encoding::LauncherAnswer::NoSuchInstance;
+    answer = instances.erase(end->instance) == 1 ? Encoding::LauncherAnswer::Done : Encoding::LauncherAnswer::NoSuchInstance;
   }
   return Encoding::WriteLauncherAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }
@@ -198,7 +199,8 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
 {
   using Answer = Encoding::RuntimeToStoreAnswer;
   Answer answer = Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NotHere);
-  const auto done = [&answer](auto _results) { answer = Answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_results)}; };
+  const auto done = [&answer](auto _results)
+  { answer = Answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_results)}; };
   if (const auto* read = std::get_if<Encoding::ReadObject>(&_request))
   {
     if (const auto found = objects.find(read->object); found != objects.end())
@@ -273,8 +275,8 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     if (const auto found = objects.find(sync->object); found != objects.end())
     {
-      done(Encoding::SyncStateRead{
-        .heldCount = found->second.versions.size() + 1, .missingCounts = std::vector<std::uint64_t>(sync->devices.size(), 0)});
+      done(Encoding::SyncStateRead{.heldCount = found->second.versions.size() + 1,
+                                   .missingCounts = std::vector<std::uint64_t>(sync->devices.size(), 0)});
     }
   }
   return Encoding::WriteRuntimeToStoreAnswer(answer).value_or(std::vector<std::uint8_t>{});
@@ -284,7 +286,8 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
 {
   using Answer = Encoding::RuntimeToBrokerAnswer;
   Answer answer = Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NotHere);
-  const auto done = [&answer](auto _results) { answer = Answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_results)}; };
+  const auto done = [&answer](auto _results)
+  { answer = Answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_results)}; };
   if (const auto* hosts = std::get_if<Encoding::FindHosts>(&_request))
   {
     const bool isLedger = hosts->object == LEDGER;
@@ -300,11 +303,13 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     if (capabilities->holder.name == TALLY)
     {
       // Its own object first, which no import of its component is to be handed.
-      found.capabilities.push_back(
-        {.capability = {.object = TALLY, .delegation = std::nullopt}, .rights = Encoding::RIGHTS_ALL, .expiresAtNanoseconds = std::nullopt});
-      found.capabilities.push_back({.capability = {.object = LEDGER, .delegation = Encoding::Delegation{.token = NameOf(9, 1), .hostingDecision = std::nullopt}},
-                                    .rights = Encoding::RIGHT_INVOKE,
+      found.capabilities.push_back({.capability = {.object = TALLY, .delegation = std::nullopt},
+                                    .rights = Encoding::RIGHTS_ALL,
                                     .expiresAtNanoseconds = std::nullopt});
+      found.capabilities.push_back(
+        {.capability = {.object = LEDGER, .delegation = Encoding::Delegation{.token = NameOf(9, 1), .hostingDecision = std::nullopt}},
+         .rights = Encoding::RIGHT_INVOKE,
+         .expiresAtNanoseconds = std::nullopt});
     }
     done(std::move(found));
   }
@@ -361,8 +366,8 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
     {
       return Answer{.outcome = PCode::Outcome::Rejected,
                     .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::IntentKnown),
-                    .results = Encoding::VersionCommitted{.change = std::nullopt,
-                                                          .refusal = {.heads = {}, .knownIntent = known->second, .chainEnd = std::nullopt}}};
+                    .results = Encoding::VersionCommitted{
+                      .change = std::nullopt, .refusal = {.heads = {}, .knownIntent = known->second, .chainEnd = std::nullopt}}};
     }
   }
   const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(object.created.mode);
@@ -370,8 +375,8 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
   {
     return Answer{.outcome = PCode::Outcome::Conflict,
                   .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::HeadsMoved),
-                  .results = Encoding::VersionCommitted{.change = std::nullopt,
-                                                        .refusal = {.heads = object.heads, .knownIntent = std::nullopt, .chainEnd = std::nullopt}}};
+                  .results = Encoding::VersionCommitted{
+                    .change = std::nullopt, .refusal = {.heads = object.heads, .knownIntent = std::nullopt, .chainEnd = std::nullopt}}};
   }
   const Encoding::ChainPlace place{.number = ++chainNumber, .previous = chainEnd};
   const Encoding::Manifest manifest{.object = _commit.object,
@@ -382,22 +387,22 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
                                     .chunks = _commit.chunks};
   Encoding::StoredVersion version;
   version.manifest = Encoding::WriteManifest(manifest).value_or(std::vector<std::uint8_t>{});
-  const Encoding::Change change{
-    .signer = {.device = EDGE, .certificate = NameOf(7, 1)},
-    .place = place,
-    .position = {NameOf(8, 1)},
-    .delegation = _commit.delegation,
-    .intent = _commit.intent,
-    .body = Encoding::WriteObject{.object = _commit.object,
-                                  .follows = _commit.follows,
-                                  .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, version.manifest)}};
+  const Encoding::Change change{.signer = {.device = EDGE, .certificate = NameOf(7, 1)},
+                                .place = place,
+                                .position = {NameOf(8, 1)},
+                                .delegation = _commit.delegation,
+                                .intent = _commit.intent,
+                                .body = Encoding::WriteObject{.object = _commit.object,
+                                                              .follows = _commit.follows,
+                                                              .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, version.manifest)}};
   version.change = Encoding::WriteChange(change).value_or(std::vector<std::uint8_t>{});
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, version.change);
   chainEnd = Encoding::LinkOf(EDGE, place, name);
   // One durable step: the version, the intent's record and what the runtime keeps with it.
   object.versions.push_back(std::move(version));
   object.versionIntents.push_back(_commit.intent);
-  std::erase_if(object.heads, [&_commit](const Crypto::Hash256& _head) { return std::ranges::find(_commit.follows, _head) != _commit.follows.end(); });
+  std::erase_if(object.heads,
+                [&_commit](const Crypto::Hash256& _head) { return std::ranges::find(_commit.follows, _head) != _commit.follows.end(); });
   object.heads.push_back(name);
   std::ranges::sort(object.heads);
   if (_commit.served)
@@ -471,7 +476,8 @@ std::optional<Encoding::RuntimeToBrokerAnswer> World::Send(const Encoding::SendC
   }
   return Answer{.outcome = PCode::Outcome::Done,
                 .detail = 0,
-                .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = Bytes64(static_cast<std::uint64_t>(total))}};
+                .results =
+                  Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = Bytes64(static_cast<std::uint64_t>(total))}};
 }
 
 } // namespace Neuron::RuntimeServiceCoreTests

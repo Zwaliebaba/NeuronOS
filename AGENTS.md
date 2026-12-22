@@ -201,7 +201,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 ├── LauncherCore, GateCore, PlacementCore
 ├── BrokerCore          ← and Session, Rules
 ├── ObjectStoreCore     ← and Sync
-├── RuntimeServiceCore  ← and Runtime, Merge
+├── RuntimeServiceCore  ← and Runtime, Merge, Rules
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
@@ -230,6 +230,8 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
+├── RuntimeRecordsFuzz  ← references RuntimeServiceCore, Encoding, PCode, Crypto, CoreLibrary: on the readers of what the
+│                         runtime's service has the store keep (ADR-060)
 ├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
 │                         (ADR-111)
 └── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)

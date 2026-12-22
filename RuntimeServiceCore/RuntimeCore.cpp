@@ -52,7 +52,7 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   Crypto::Hash256 hash{};
   for (std::size_t index = 0; index < hash.size() && index * 2 + 1 < _hex.size(); ++index)
   {
-    hash[index] = static_cast<std::uint8_t>((HexDigit(_hex[index * 2]) << 4u) | HexDigit(_hex[index * 2 + 1]));
+    hash[index] = static_cast<std::uint8_t>(static_cast<std::uint32_t>(HexDigit(_hex[index * 2]) << 4u) | HexDigit(_hex[index * 2 + 1]));
   }
   return hash;
 }
@@ -110,7 +110,8 @@ void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
 /// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
 [[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
 {
-  return _detail >= static_cast<std::uint32_t>(Encoding::ServiceDetail::NotHere) && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
+  return _detail >= static_cast<std::uint32_t>(Encoding::ServiceDetail::NotHere) && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0
+                                                                                                                                  : _detail;
 }
 
 [[nodiscard]] std::uint32_t DetailNumber(PCode::Detail _detail) noexcept
@@ -119,8 +120,8 @@ void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
 }
 
 /// What says that two writes across a splittable link ask for the same thing.
-[[nodiscard]] Crypto::Hash256 FingerprintOfCall(const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash, std::uint32_t _operation,
-                                                std::span<const std::uint8_t> _values) noexcept
+[[nodiscard]] Crypto::Hash256 FingerprintOfCall(const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash,
+                                                std::uint32_t _operation, std::span<const std::uint8_t> _values) noexcept
 {
   std::vector<std::uint8_t> bytes(_object.begin(), _object.end());
   bytes.insert(bytes.end(), _interfaceHash.begin(), _interfaceHash.end());
@@ -134,11 +135,12 @@ void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
 template <class Results, class Answer>
 [[nodiscard]] std::optional<Results> ResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
 {
-  if (!_answer || !_answer->results || !std::holds_alternative<Results>(*_answer->results))
+  if (!_answer || !_answer->results)
   {
     return std::nullopt;
   }
-  return std::get<Results>(std::move(*_answer->results));
+  Results* const results = std::get_if<Results>(&*_answer->results);
+  return results == nullptr ? std::nullopt : std::optional<Results>(std::move(*results));
 }
 
 /// The results of an answer that says the call was done.
@@ -185,7 +187,8 @@ RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
 
 // ── Calls and answers ──
 
-std::uint64_t RuntimeCore::Ask(Neighbor _to, std::uint64_t _instance, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
+std::uint64_t RuntimeCore::Ask(Neighbor _to, std::uint64_t _instance,
+                               std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
                                std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept
 {
   const std::uint64_t tag = ++m_lastTag;
@@ -196,8 +199,8 @@ std::uint64_t RuntimeCore::Ask(Neighbor _to, std::uint64_t _instance, std::expec
     m_unsendable.push_back(tag);
     return tag;
   }
-  m_outputs.emplace_back(OutgoingCall{
-    .to = _to, .instance = _instance, .tag = tag, .record = std::move(*_record), .deadlineNanoseconds = _deadlineNanoseconds});
+  m_outputs.emplace_back(
+    OutgoingCall{.to = _to, .instance = _instance, .tag = tag, .record = std::move(*_record), .deadlineNanoseconds = _deadlineNanoseconds});
   return tag;
 }
 
@@ -279,9 +282,9 @@ void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _recor
     }
     // Whatever else is kept under the runtime's names is not a record of these, and is left alone.
     const auto record = ReadRuntimeRecord(*read->bytes);
-    if (record && std::holds_alternative<KeptIntentRecord>(*record))
+    if (const auto* kept = record ? std::get_if<KeptIntentRecord>(&*record) : nullptr)
     {
-      TakeKept(std::get<KeptIntentRecord>(*record));
+      TakeKept(*kept);
     }
   }
 }
@@ -414,9 +417,9 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
   case Neighbor::Broker:
   {
     auto request = Encoding::ReadBrokerToRuntime(_record);
-    if (request && std::holds_alternative<Encoding::ServeCall>(*request))
+    if (auto* serve = request ? std::get_if<Encoding::ServeCall>(&*request) : nullptr)
     {
-      OnServeCall(_call, _deadlineNanoseconds, std::move(std::get<Encoding::ServeCall>(*request)));
+      OnServeCall(_call, _deadlineNanoseconds, std::move(*serve));
     }
     else if (request)
     {
@@ -568,8 +571,8 @@ void RuntimeCore::Begin(Serving& _serving) noexcept
   _serving.stage = Stage::Records;
   AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadServedIntent{.intent = *_serving.intent}),
          What::ServedIntent);
-  AskFor(_serving, Neighbor::Store,
-         Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = ActivationRecordName(*_serving.intent)}), What::ActivationRecord);
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = ActivationRecordName(*_serving.intent)}),
+         What::ActivationRecord);
 }
 
 void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
@@ -610,9 +613,13 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
     {
       Finish(_serving, std::move(*stored));
     }
-    else
+    else if (_serving.served)
     {
       AnswerFromStored(_serving, _serving.served->reply, _serving.served->fingerprint);
+    }
+    else
+    {
+      Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
     }
     return;
   case Rules::IntentDecision::RejectDifferent:
@@ -634,8 +641,8 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
   _serving.stage = Stage::Object;
   AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _serving.object}), What::Object);
   AskFor(_serving, Neighbor::Broker,
-         Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{
-           .holder = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object}}),
+         Encoding::WriteRuntimeToBroker(
+           Encoding::FindCapabilities{.holder = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object}}),
          What::Capabilities);
 }
 
@@ -643,8 +650,8 @@ void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
   AskFor(_serving, Neighbor::Store,
-         Encoding::WriteRuntimeToStore(Encoding::ReadItem{
-           .kind = Encoding::StoredItemKind::Component, .name = _serving.creation.binding->component, .object = _serving.object}),
+         Encoding::WriteRuntimeToStore(
+           Encoding::ReadItem{.kind = Encoding::StoredItemKind::Component, .name = _serving.binding.component, .object = _serving.object}),
          What::Component);
   Launch(_serving);
 }
@@ -658,7 +665,7 @@ void RuntimeCore::Launch(Serving& _serving) noexcept
 
 bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
 {
-  const Crypto::Hash256 wanted = _serving.delivered ? m_settings.interfaces.kept : _serving.creation.binding->exportedInterface;
+  const Crypto::Hash256 wanted = _serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface;
   const bool isMerge = std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode);
   const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
   Encoding::InstanceMember member;
@@ -719,8 +726,8 @@ bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, E
       return false;
     }
     _serving.handles.push_back(std::move(binding));
-    member.imports.emplace_back(Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()),
-                                                         .handle = _serving.handles.size()});
+    member.imports.emplace_back(
+      Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()), .handle = _serving.handles.size()});
     _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
   }
   member.component = std::move(_serving.component);
@@ -1082,11 +1089,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       if (kept->bytes)
       {
         auto record = ReadRuntimeRecord(*kept->bytes);
-        isRead = record && std::holds_alternative<ActivationRecord>(*record) &&
-                 std::get<ActivationRecord>(*record).intent == *_serving.intent;
+        ActivationRecord* const activation = record ? std::get_if<ActivationRecord>(&*record) : nullptr;
+        isRead = activation != nullptr && _serving.intent && activation->intent == *_serving.intent;
         if (isRead)
         {
-          _serving.record = std::move(std::get<ActivationRecord>(*record));
+          _serving.record = std::move(*activation);
           _serving.hasRecord = true;
         }
       }
@@ -1116,7 +1123,8 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       return;
     }
     _serving.creation = *created;
-    if (!_serving.hasRecord)
+    _serving.binding = *created->binding;
+    if (!_serving.hasRecord && read)
     {
       _serving.record.startHeads = read->heads;
       _serving.record.startChangeCount = read->changeCount;
@@ -1183,7 +1191,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::Chunk:
     if (_serving.reading && _serving.callOut)
     {
-      BaseReading& reading = *_serving.reading;
+      ContentReading& reading = *_serving.reading;
       bool isRead = false;
       if (_what == What::Changes)
       {
@@ -1192,7 +1200,8 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           isRead = true;
           const std::uint64_t left = _serving.record.startChangeCount - reading.nextChange;
           reading.versions.assign(changes->versions.begin(),
-                                  changes->versions.begin() + static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(left, changes->versions.size())));
+                                  changes->versions.begin() +
+                                    static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(left, changes->versions.size())));
           reading.nextChange += reading.versions.size();
           reading.isLast = changes->isLast || reading.versions.empty() || reading.nextChange >= _serving.record.startChangeCount;
         }
@@ -1269,15 +1278,14 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
         AnswerCallOut(_serving, PCode::Outcome::Unreachable, 0);
         return;
       }
+      CallOutState& callOut = *_serving.callOut;
       for (const Encoding::HostCandidate& host : found->hosts)
       {
-        _serving.callOut->candidates.push_back(host.device);
+        callOut.candidates.push_back(host.device);
       }
-      const auto& remote = std::get<RemoteBinding>(_serving.handles[_serving.callOut->binding]);
       ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0,
-          Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = remote.capability.object, .hosts = found->hosts}),
-          _serving.callOut->deadlineNanoseconds, {.what = What::Rank, .serving = _serving.id, .kept = {}});
+      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = callOut.object, .hosts = found->hosts}),
+          callOut.deadlineNanoseconds, {.what = What::Rank, .serving = _serving.id, .kept = {}});
     }
     return;
   case What::Rank:
@@ -1319,7 +1327,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     {
       AppendU64(content, static_cast<std::uint64_t>(*_serving.stagedAdd));
     }
-    else
+    else if (_serving.stagedValue)
     {
       content = *_serving.stagedValue;
     }
@@ -1376,8 +1384,13 @@ void RuntimeCore::AnswerInstance(std::uint64_t _instance, std::uint64_t _call, P
     .to = Neighbor::Instance, .instance = _instance, .call = _call, .record = OrEmpty(Encoding::WriteInstanceToRuntimeAnswer(answer))});
 }
 
-void RuntimeCore::AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept
+void RuntimeCore::AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail,
+                                std::vector<std::uint8_t> _values) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   const std::uint64_t call = _serving.callOut->call;
   _serving.callOut.reset();
   AnswerInstance(_serving.instance, call, _outcome, _detail, std::move(_values));
@@ -1399,42 +1412,49 @@ void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::u
     AnswerInstance(_instance, _call, PCode::Outcome::Busy, 0, {});
     return;
   }
-  Encoding::CallOut& callOut = std::get<Encoding::CallOut>(*request);
-  if (callOut.handle == 0 || callOut.handle > serving->handles.size())
+  Encoding::CallOut* const callOut = std::get_if<Encoding::CallOut>(&*request);
+  if (callOut == nullptr || callOut->handle == 0 || callOut->handle > serving->handles.size())
   {
     AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NoSuchHandle), {});
     return;
   }
-  if (!callOut.passedHandles.empty())
+  if (!callOut->passedHandles.empty())
   {
     // Nothing the runtime provides takes a handle yet (ADR-061).
     AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue), {});
     return;
   }
+  const auto binding = static_cast<std::size_t>(callOut->handle - 1);
+  const RemoteBinding* const remote = std::get_if<RemoteBinding>(&serving->handles[binding]);
   serving->callOut = CallOutState{.call = _call,
                                   .deadlineNanoseconds = std::min(_deadlineNanoseconds, serving->deadlineNanoseconds),
-                                  .request = std::move(callOut),
-                                  .binding = static_cast<std::size_t>(serving->callOut ? 0 : std::get<Encoding::CallOut>(*request).handle - 1),
+                                  .request = std::move(*callOut),
+                                  .binding = binding,
+                                  .object = remote != nullptr ? remote->capability.object : Crypto::Hash256{},
                                   .fingerprint = {},
                                   .isWrite = false,
                                   .candidates = {},
                                   .nextCandidate = 0,
                                   .isRetrySend = false};
-  serving->callOut->binding = static_cast<std::size_t>(serving->callOut->request.handle - 1);
   ContinueCallOut(*serving);
 }
 
 void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
 {
-  const Binding& binding = _serving.handles[_serving.callOut->binding];
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  const CallOutState& callOut = *_serving.callOut;
+  const Binding& binding = _serving.handles[callOut.binding];
   if (std::holds_alternative<ConsoleBinding>(binding))
   {
-    if (_serving.callOut->request.operation != CONSOLE_WRITE)
+    if (callOut.request.operation != CONSOLE_WRITE)
     {
       AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
       return;
     }
-    WriteConsole(_serving, _serving.callOut->request.values);
+    WriteConsole(_serving, callOut.request.values);
     AnswerCallOut(_serving, PCode::Outcome::Done, 0);
   }
   else if (std::holds_alternative<CounterBinding>(binding))
@@ -1486,6 +1506,10 @@ void RuntimeCore::FlushConsole(Serving& _serving) noexcept
 
 void RuntimeCore::CounterCall(Serving& _serving) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   const Encoding::CallOut& request = _serving.callOut->request;
   if (request.operation == COUNTER_ADD)
   {
@@ -1521,6 +1545,10 @@ void RuntimeCore::CounterCall(Serving& _serving) noexcept
 
 void RuntimeCore::ValueCall(Serving& _serving) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   const Encoding::CallOut& request = _serving.callOut->request;
   if (request.operation == VALUE_WRITE)
   {
@@ -1567,6 +1595,10 @@ void RuntimeCore::ValueCall(Serving& _serving) noexcept
 
 void RuntimeCore::KeeperCall(Serving& _serving) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   const Encoding::CallOut& request = _serving.callOut->request;
   if (!_serving.intent)
   {
@@ -1594,7 +1626,13 @@ void RuntimeCore::KeeperCall(Serving& _serving) noexcept
     return;
   }
   LastWrite& write = *_serving.lastWrite;
-  const auto& remote = std::get<RemoteBinding>(_serving.handles[write.binding]);
+  const RemoteBinding* const bound = std::get_if<RemoteBinding>(&_serving.handles[write.binding]);
+  if (bound == nullptr)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NothingToRetry));
+    return;
+  }
+  const RemoteBinding& remote = *bound;
   KeptIntentRecord kept;
   kept.object = _serving.object;
   // The same request under the same ID, whenever it is sent (Design/ActiveObjects.md, "Calls").
@@ -1616,8 +1654,18 @@ void RuntimeCore::KeeperCall(Serving& _serving) noexcept
 
 void RuntimeCore::RemoteCall(Serving& _serving) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   CallOutState& callOut = *_serving.callOut;
-  const auto& remote = std::get<RemoteBinding>(_serving.handles[callOut.binding]);
+  const RemoteBinding* const bound = std::get_if<RemoteBinding>(&_serving.handles[callOut.binding]);
+  if (bound == nullptr)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NoSuchHandle));
+    return;
+  }
+  const RemoteBinding& remote = *bound;
   const Encoding::CallOut& request = callOut.request;
   if (request.operation >= remote.operations.size())
   {
@@ -1647,10 +1695,9 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
       // Sent on, it would carry other contents under an ID already used (Design/ActiveObjects.md, "Calls"). The
       // instance is stopped, and what an earlier run sent stands.
       m_outputs.emplace_back(ConsoleText{"an activation asked for something else than when it was first served, and was stopped"});
-      Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking,
-                        .detail = DetailNumber(PCode::Detail::RetryDiffers),
-                        .isWorkOwed = false,
-                        .values = {}});
+      Finish(
+        _serving,
+        {.outcome = PCode::Outcome::NeedsChecking, .detail = DetailNumber(PCode::Detail::RetryDiffers), .isWorkOwed = false, .values = {}});
       return;
     }
     if (note == nullptr && _serving.record.sent.size() >= SENT_NOTES_MAX)
@@ -1662,11 +1709,11 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
   if (_serving.intent && !_serving.hasRecord)
   {
     // Where the activation started is stored before its first call out.
-    AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{
-             .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))}},
-             .forget = {}}),
-           What::RecordStart);
+    AskFor(
+      _serving, Neighbor::Store,
+      Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{
+        .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))}}, .forget = {}}),
+      What::RecordStart);
     return;
   }
   if (note != nullptr && !_serving.unsentCalls.contains(request.callNumber))
@@ -1684,8 +1731,18 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
 
 void RuntimeCore::SendRemote(Serving& _serving) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   CallOutState& callOut = *_serving.callOut;
-  const auto& remote = std::get<RemoteBinding>(_serving.handles[callOut.binding]);
+  const RemoteBinding* const bound = std::get_if<RemoteBinding>(&_serving.handles[callOut.binding]);
+  if (bound == nullptr)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NoSuchHandle));
+    return;
+  }
+  const RemoteBinding& remote = *bound;
   const Crypto::Hash256 receiver = callOut.candidates[callOut.nextCandidate];
   Encoding::SendCall send;
   send.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
@@ -1694,9 +1751,10 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   send.interfaceHash = remote.interfaceHash;
   send.operation = callOut.request.operation;
   send.values = callOut.request.values;
-  if (callOut.isWrite)
+  if (callOut.isWrite && _serving.intent)
   {
-    const Crypto::Hash256 derived = Encoding::DeriveIntent(*_serving.intent, callOut.request.callNumber);
+    const Crypto::Hash256 intent = *_serving.intent;
+    const Crypto::Hash256 derived = Encoding::DeriveIntent(intent, callOut.request.callNumber);
     if (callOut.isRetrySend)
     {
       send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
@@ -1712,7 +1770,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
       }
       *found = {.callNumber = callOut.request.callNumber, .fingerprint = callOut.fingerprint, .receiver = receiver};
       send.purpose = Encoding::FirstSend{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
-      send.kept.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
+      send.kept.push_back({.name = ActivationRecordName(intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
     }
   }
   ++_serving.waitingCount;
@@ -1722,6 +1780,10 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
 
 void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
 {
+  if (!_serving.callOut)
+  {
+    return;
+  }
   CallOutState& callOut = *_serving.callOut;
   const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
   // A call that was sent and got no answer may have arrived.
@@ -1780,13 +1842,17 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
 
 void RuntimeCore::ReadBase(Serving& _serving) noexcept
 {
-  _serving.reading = BaseReading{};
+  _serving.reading = ContentReading{};
   ContinueBase(_serving);
 }
 
 void RuntimeCore::ContinueBase(Serving& _serving) noexcept
 {
-  BaseReading& reading = *_serving.reading;
+  if (!_serving.reading)
+  {
+    return;
+  }
+  ContentReading& reading = *_serving.reading;
   if (!reading.versions.empty())
   {
     Encoding::JudgeChanges judge;
@@ -1829,7 +1895,11 @@ void RuntimeCore::TakeKept(const KeptIntentRecord& _record) noexcept
         {.what = What::Ignored, .serving = 0, .kept = {}});
     return;
   }
-  Kept& kept = m_kept.insert_or_assign(name, Kept{.record = _record, .isBusy = false, .retryAtNanoseconds = 0, .candidates = {}, .nextCandidate = 0, .sending = {}}).first->second;
+  Kept& kept =
+    m_kept
+      .insert_or_assign(
+        name, Kept{.record = _record, .isBusy = false, .retryAtNanoseconds = 0, .candidates = {}, .nextCandidate = 0, .sending = {}})
+      .first->second;
   if (_record.state == KeptState::Resolved)
   {
     Deliver(kept);
@@ -1860,6 +1930,12 @@ void RuntimeCore::Pump(Kept& _kept) noexcept
                                                    _kept.record.endsAtNanoseconds / NANOSECONDS_PER_SECOND);
     if (step == Rules::CallerStep::NeedsChecking)
     {
+      ResolveKept(_kept, PCode::Outcome::NeedsChecking, 0);
+      return;
+    }
+    if (!_kept.record.receiver)
+    {
+      // A record that says it was sent names where to. One that does not was not written here.
       ResolveKept(_kept, PCode::Outcome::NeedsChecking, 0);
       return;
     }

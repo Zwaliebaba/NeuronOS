@@ -33,7 +33,7 @@ struct ComponentShape
 };
 
 /// Reads a component's shape, or nothing where the bytes are not a component that verifies.
-using ShapeReader = std::optional<ComponentShape> (*)(std::span<const std::uint8_t> _file) noexcept;
+using ShapeReader = std::optional<ComponentShape> (*)(std::span<const std::uint8_t>) noexcept;
 
 /// The reader the service runs with: Runtime::Component::Verify.
 [[nodiscard]] std::optional<ComponentShape> ReadComponentShape(std::span<const std::uint8_t> _file) noexcept;

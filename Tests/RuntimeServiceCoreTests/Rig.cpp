@@ -13,26 +13,28 @@ namespace Neuron::RuntimeServiceCoreTests
 
 using RuntimeServiceCore::Neighbor;
 
-Rig::Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings) noexcept : m_world(_world), m_settings(std::move(_settings))
+Rig::Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings)
+  : m_world(_world),
+    m_settings(_settings)
 {
   m_settings.interfaces = TestInterfaces();
   m_settings.readShape = ReadTestShape;
   StartCore();
 }
 
-RuntimeServiceCore::Moment Rig::Moment() const noexcept
+RuntimeServiceCore::Moment Rig::Moment() const
 {
   return {.monotonicNanoseconds = m_now, .wallNanoseconds = static_cast<std::int64_t>(WallNanoseconds())};
 }
 
-void Rig::StartCore() noexcept
+void Rig::StartCore()
 {
   m_core = std::make_unique<RuntimeServiceCore::RuntimeCore>(m_settings);
   m_core->Start(Moment());
   Drain();
 }
 
-void Rig::Crash() noexcept
+void Rig::Crash()
 {
   ++crashCount;
   m_queue.clear();
@@ -49,7 +51,7 @@ void Rig::Crash() noexcept
   StartCore();
 }
 
-std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds) noexcept
+std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds)
 {
   const std::uint64_t call = ++m_lastCall;
   m_openCalls.insert(call);
@@ -61,13 +63,13 @@ std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNa
   return call;
 }
 
-const CallerAnswer* Rig::AnswerOf(std::uint64_t _call) const noexcept
+const CallerAnswer* Rig::AnswerOf(std::uint64_t _call) const
 {
   const auto found = m_answers.find(_call);
   return found == m_answers.end() ? nullptr : &found->second;
 }
 
-void Rig::Drain() noexcept
+void Rig::Drain()
 {
   for (RuntimeServiceCore::Output& output : m_core->TakeOutputs())
   {
@@ -126,7 +128,7 @@ void Rig::Drain() noexcept
   }
 }
 
-void Rig::StepApp(std::uint64_t _number) noexcept
+void Rig::StepApp(std::uint64_t _number)
 {
   Instance& instance = m_instances[_number];
   const InstanceMove move = m_world.NextMove(instance.fake);
@@ -140,13 +142,14 @@ void Rig::StepApp(std::uint64_t _number) noexcept
                                     .record = Encoding::WriteInstanceToRuntime(*callOut).value_or(std::vector<std::uint8_t>{})});
     return;
   }
-  m_queue.emplace_back(AnswerToCore{.tag = instance.enterTag,
-                                    .record = Encoding::WriteRuntimeToInstanceAnswer(
-                                                {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::get<Encoding::InstanceEntered>(move)})
-                                                .value_or(std::vector<std::uint8_t>{})});
+  m_queue.emplace_back(
+    AnswerToCore{.tag = instance.enterTag,
+                 .record = Encoding::WriteRuntimeToInstanceAnswer(
+                             {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::get<Encoding::InstanceEntered>(move)})
+                             .value_or(std::vector<std::uint8_t>{})});
 }
 
-void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept
+void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
 {
   const auto request = Encoding::ReadRuntimeToInstance(_call.record);
   if (!request || !m_world.instances.contains(_call.instance))
@@ -157,10 +160,10 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept
   if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
   {
     instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
-    m_queue.emplace_back(AnswerToCore{
-      .tag = _call.tag,
-      .record = Encoding::WriteRuntimeToInstanceAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
-                  .value_or(std::vector<std::uint8_t>{})});
+    m_queue.emplace_back(AnswerToCore{.tag = _call.tag,
+                                      .record = Encoding::WriteRuntimeToInstanceAnswer(
+                                                  {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
+                                                  .value_or(std::vector<std::uint8_t>{})});
     return;
   }
   instance.enterTag = _call.tag;
@@ -171,7 +174,7 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept
   StepApp(_call.instance);
 }
 
-void Rig::Take(Item _item) noexcept
+void Rig::Take(Item _item)
 {
   if (auto* toWorld = std::get_if<ToWorld>(&_item))
   {
@@ -217,7 +220,7 @@ void Rig::Take(Item _item) noexcept
   Drain();
 }
 
-bool Rig::PassTime(std::uint64_t _until) noexcept
+bool Rig::PassTime(std::uint64_t _until)
 {
   std::uint64_t next = m_core->NextDeadlineNanoseconds();
   for (const auto& [tag, deadline] : m_unanswered)
@@ -248,7 +251,7 @@ bool Rig::PassTime(std::uint64_t _until) noexcept
   return true;
 }
 
-void Rig::Run(std::uint64_t _horizonNanoseconds) noexcept
+void Rig::Run(std::uint64_t _horizonNanoseconds)
 {
   const std::uint64_t until = m_now + _horizonNanoseconds;
   // R16: a test that never settles ends here, and its assertions then fail.

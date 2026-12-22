@@ -43,10 +43,12 @@ inline constexpr Ipc::Window INSTANCE_WINDOW{.callCountMax = 2,
                                              .answerBytesMax = 2 * std::uint64_t{Encoding::SERVICE_RECORD_BYTES_MAX}};
 /// The broker hands over calls for the objects here. The core turns away what one object can't hold, so the count is
 /// what bounds the rest.
-inline constexpr Ipc::Window BROKER_WINDOW{
-  .callCountMax = 64, .callBytesMax = 4 * std::uint64_t{Encoding::SERVICE_RECORD_BYTES_MAX}, .answerBytesMax = 4 * std::uint64_t{Encoding::SERVICE_RECORD_BYTES_MAX}};
+inline constexpr Ipc::Window BROKER_WINDOW{.callCountMax = 64,
+                                           .callBytesMax = 4 * std::uint64_t{Encoding::SERVICE_RECORD_BYTES_MAX},
+                                           .answerBytesMax = 4 * std::uint64_t{Encoding::SERVICE_RECORD_BYTES_MAX}};
 /// The store and the launcher only tell the runtime things, in small records with small answers.
-inline constexpr Ipc::Window NOTICE_WINDOW{.callCountMax = 64, .callBytesMax = 64 * 1024, .answerBytesMax = 64 * 1024};
+inline constexpr Ipc::Window NOTICE_WINDOW{
+  .callCountMax = 64, .callBytesMax = std::uint64_t{64} * 1024, .answerBytesMax = std::uint64_t{64} * 1024};
 /// Placement asks nothing.
 inline constexpr Ipc::Window NO_CALLS{};
 

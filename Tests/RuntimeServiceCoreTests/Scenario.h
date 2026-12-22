@@ -132,7 +132,7 @@ inline constexpr std::int64_t RESOLVED_MARK = 1000; // what the tally adds when 
     .capability = {.object = _object, .delegation = std::nullopt}, .rights = Encoding::RIGHT_INVOKE, .expiresAtNanoseconds = std::nullopt};
   call.interfaceHash = _interfaceHash;
   call.operation = _operation;
-  call.purpose = std::move(_purpose);
+  call.purpose = _purpose;
   call.fingerprint = Crypto::HashOf(Crypto::HashKind::Request, _values);
   call.values = std::move(_values);
   return call;
@@ -150,7 +150,7 @@ inline constexpr std::uint32_t ATTEMPTS_MAX = 8;
 /// Sends a write and asks again, marked, for as long as it is left unsure: after a call that got no answer, and after
 /// *timed out*, *busy* and *unreachable*, which say nothing final about a retry.
 [[nodiscard]] inline Settled CallUntilSettled(Rig& _rig, const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash,
-                                              const Crypto::Hash256& _intent, const std::vector<std::uint8_t>& _values) noexcept
+                                              const Crypto::Hash256& _intent, const std::vector<std::uint8_t>& _values)
 {
   Settled settled;
   const std::uint64_t end = _rig.WallNanoseconds() + 3600 * ONE_SECOND;
@@ -161,7 +161,7 @@ inline constexpr std::uint32_t ATTEMPTS_MAX = 8;
     {
       purpose = Encoding::Retry{.intent = _intent, .endsAtNanoseconds = end};
     }
-    const std::uint64_t call = _rig.Serve(CallFor(_object, _interfaceHash, RECORD, std::move(purpose), _values), 10 * ONE_SECOND);
+    const std::uint64_t call = _rig.Serve(CallFor(_object, _interfaceHash, RECORD, purpose, _values), 10 * ONE_SECOND);
     _rig.Run(20 * ONE_SECOND);
     const CallerAnswer* answer = _rig.AnswerOf(call);
     if (answer == nullptr)

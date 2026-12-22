@@ -151,6 +151,7 @@ PROJECTS = {
   "IpcFuzz": "Fuzz/IpcFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
+  "RuntimeRecordsFuzz": "Fuzz/RuntimeRecordsFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -212,6 +213,7 @@ ALLOWED_DEPENDENCIES = {
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeRecordsFuzz": {"RuntimeServiceCore", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
@@ -245,8 +247,8 @@ ALLOWED_DEPENDENCIES = {
   "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCore": {"Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCore": {"Rules", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Rules", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -256,7 +258,7 @@ ALLOWED_DEPENDENCIES = {
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Broker": {"BrokerCore", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeService": {"RuntimeServiceCore", "Rules", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).

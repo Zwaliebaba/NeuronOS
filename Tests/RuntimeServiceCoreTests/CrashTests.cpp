@@ -44,7 +44,7 @@ struct Fault
 };
 
 /// One run of Record(AMOUNT) under these faults, then a long quiet time with the way open, and what held.
-[[nodiscard]] Result RunOnce(const App& _app, std::span<const Fault> _faults, bool _isLinkUpAtFirst) noexcept
+[[nodiscard]] Result RunOnce(const App& _app, std::span<const Fault> _faults, bool _isLinkUpAtFirst)
 {
   World world;
   world.tallyApp = _app;
@@ -77,7 +77,9 @@ struct Fault
   std::wstring text = _result.broken + L" (faults:";
   for (const Fault& fault : _faults)
   {
-    text += fault.kind == FaultKind::Crash ? L" crash before step " : fault.kind == FaultKind::LinkDown ? L" no way for send " : L" lost answer of send ";
+    text += fault.kind == FaultKind::Crash      ? L" crash before step "
+            : fault.kind == FaultKind::LinkDown ? L" no way for send "
+                                                : L" lost answer of send ";
     text += std::to_wstring(fault.place);
   }
   return text + L")";

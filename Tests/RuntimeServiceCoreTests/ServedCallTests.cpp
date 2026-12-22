@@ -16,12 +16,12 @@ namespace Neuron::RuntimeServiceCoreTests
 namespace
 {
 
-[[nodiscard]] Encoding::CallPurpose First(const Rig& _rig, const Crypto::Hash256& _intent = INTENT) noexcept
+[[nodiscard]] Encoding::CallPurpose First(const Rig& _rig, const Crypto::Hash256& _intent = INTENT)
 {
   return Encoding::FirstSend{.intent = _intent, .endsAtNanoseconds = _rig.WallNanoseconds() + 3600 * ONE_SECOND};
 }
 
-[[nodiscard]] CallerAnswer Ask(Rig& _rig, const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds = 10 * ONE_SECOND) noexcept
+[[nodiscard]] CallerAnswer Ask(Rig& _rig, const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds = 10 * ONE_SECOND)
 {
   const std::uint64_t call = _rig.Serve(_call, _waitNanoseconds);
   _rig.Run(20 * ONE_SECOND);
@@ -62,8 +62,8 @@ public:
       {
         // The ledger has answered, so the call was sent: the record of the start and of the send is there.
         const auto found = world.kept.find(RuntimeServiceCore::ActivationRecordName(INTENT));
-        const auto record = found == world.kept.end() ? std::unexpected(Encoding::EncodingFault{})
-                                                      : RuntimeServiceCore::ReadRuntimeRecord(found->second);
+        const auto record =
+          found == world.kept.end() ? std::unexpected(Encoding::EncodingFault{}) : RuntimeServiceCore::ReadRuntimeRecord(found->second);
         const auto* activation = record ? std::get_if<RuntimeServiceCore::ActivationRecord>(&*record) : nullptr;
         wasStored = activation != nullptr && activation->sent.size() == 1 && activation->sent[0].receiver == CENTRAL;
       }
@@ -79,7 +79,8 @@ public:
   {
     World world;
     bool wasStored = false;
-    world.tallyApp = [&world, &wasStored](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>& _replies)
+    world.tallyApp =
+      [&world, &wasStored](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>& _replies)
     {
       if (_replies.empty())
       {
@@ -104,7 +105,7 @@ public:
     const Encoding::ServeCall call = CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5));
     const CallerAnswer first = Ask(rig, call);
     Encoding::ServeCall again = call;
-    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = std::get<Encoding::FirstSend>(call.purpose).endsAtNanoseconds};
+    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
     const CallerAnswer second = Ask(rig, again);
     const CallerAnswer third = Ask(rig, call);
     Assert::IsTrue(second.outcome == PCode::Outcome::Done && second.values == first.values, L"a marked retry gets the first answer");
@@ -145,7 +146,8 @@ public:
     World world;
     world.tallyApp = TallyApp;
     Rig rig(world);
-    const std::uint64_t call = rig.Serve(CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)), Ipc::NO_DEADLINE - rig.NowNanoseconds());
+    const std::uint64_t call =
+      rig.Serve(CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)), Ipc::NO_DEADLINE - rig.NowNanoseconds());
     rig.Run(ONE_SECOND);
     const CallerAnswer* answer = rig.AnswerOf(call);
     Assert::IsTrue(answer != nullptr && answer->outcome == PCode::Outcome::Rejected, L"no deadline, no activation");

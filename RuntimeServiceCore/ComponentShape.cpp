@@ -13,9 +13,8 @@ std::optional<ComponentShape> ReadComponentShape(std::span<const std::uint8_t> _
   {
     return std::nullopt;
   }
-  ComponentShape shape{.interfaces = {},
-                       .memoryBytes = component->Header().memoryBytes,
-                       .frameSlotCount = component->Header().frameSlotCount};
+  ComponentShape shape{
+    .interfaces = {}, .memoryBytes = component->Header().memoryBytes, .frameSlotCount = component->Header().frameSlotCount};
   for (const Runtime::ComponentInterface& entry : component->Interfaces())
   {
     InterfaceShape& added = shape.interfaces.emplace_back();

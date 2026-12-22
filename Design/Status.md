@@ -25,6 +25,7 @@ nothing that joins the runtime to the port.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
+| **The runtime's service** | Serves a call to an active object in a fresh instance, commits its write with the answer in one step, and finishes the intents an object kept. Tested against a model of the broker, the store and the launcher, and on the simulated platform. Not yet run with the real ones. | `RuntimeServiceCore`, `RuntimeService`; [ADR-060](ADR/ADR-060-the-runtime-service.md), [ADR-061](ADR/ADR-061-what-an-instance-is-provided.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 

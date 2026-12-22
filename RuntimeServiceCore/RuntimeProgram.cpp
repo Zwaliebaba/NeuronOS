@@ -20,6 +20,9 @@ namespace
 /// R16: how often one turn looks again for what its own work brought. Each round takes what is there and no more.
 constexpr std::uint32_t ROUNDS_MAX = 64;
 
+/// For a result that changes nothing here whichever way it went.
+template <class Result> void Disregard(const Result& /*result*/) noexcept {}
+
 [[nodiscard]] std::optional<Neighbor> NeighborOf(Encoding::InstallationProcess _process) noexcept
 {
   switch (_process)
@@ -74,7 +77,9 @@ constexpr std::uint32_t ROUNDS_MAX = 64;
 
 } // namespace
 
-RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings) noexcept : m_port(_port), m_core(_settings)
+RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings) noexcept
+  : m_port(_port),
+    m_core(_settings)
 {
 }
 
@@ -312,14 +317,15 @@ void RuntimeProgram::Answer(const OutgoingAnswer& _answer) noexcept
   }
   else if (_answer.to == Neighbor::Instance)
   {
-    small = Encoding::WriteInstanceToRuntimeAnswer({.outcome = PCode::Outcome::Rejected,
-                                                    .detail = static_cast<std::uint32_t>(PCode::Detail::ResultTooLarge),
-                                                    .results = std::nullopt})
-              .value_or(std::vector<std::uint8_t>{});
+    small =
+      Encoding::WriteInstanceToRuntimeAnswer(
+        {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::ResultTooLarge), .results = std::nullopt})
+        .value_or(std::vector<std::uint8_t>{});
   }
   if (small.empty() || !calls.Answer(call.call, std::move(small)))
   {
-    (void)calls.Refuse(call.call);
+    // A caller that is gone takes no refusal either.
+    Disregard(calls.Refuse(call.call));
   }
 }
 
@@ -339,11 +345,11 @@ bool RuntimeProgram::CarryOutputs() noexcept
     else if (const auto* text = std::get_if<ConsoleText>(&output))
     {
       // A console that takes nothing for now loses the line. No call waits for a console (ADR-061).
-      (void)m_port.WriteLine(std::string_view(text->text).substr(0, Platform::CONSOLE_LINE_BYTES_MAX));
+      Disregard(m_port.WriteLine(std::string_view(text->text).substr(0, Platform::CONSOLE_LINE_BYTES_MAX)));
     }
-    else
+    else if (const auto* dropped = std::get_if<InstanceDropped>(&output))
     {
-      DropLink({Neighbor::Instance, std::get<InstanceDropped>(output).instance});
+      DropLink({Neighbor::Instance, dropped->instance});
     }
   }
   return !outputs.empty();

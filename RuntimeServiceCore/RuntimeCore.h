@@ -225,21 +225,21 @@ private:
   using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding>;
 
   /// The object's content as the activation started from it.
-  struct Base
+  struct StartContent
   {
     std::int64_t counter = 0;
     std::vector<std::uint8_t> value;
   };
 
   /// What is being read to work a base out.
-  struct BaseReading
+  struct ContentReading
   {
     std::uint64_t nextChange = 0;
     std::vector<Encoding::StoredVersion> versions; // those read and not yet judged or summed
     std::vector<Crypto::Hash256> chunks;           // of admitted versions, still to read, in order
     std::size_t nextChunk = 0;
     bool isLast = false;
-    Base base;
+    StartContent base;
   };
 
   /// A call an instance made that the runtime has not answered yet.
@@ -249,6 +249,7 @@ private:
     std::uint64_t deadlineNanoseconds = 0;
     Encoding::CallOut request;
     std::size_t binding = 0;
+    Crypto::Hash256 object{}; // the active object it leads to, where it leads to one
     Crypto::Hash256 fingerprint{};
     bool isWrite = false;
     std::vector<Crypto::Hash256> candidates;
@@ -285,6 +286,7 @@ private:
     ActivationRecord record;
     bool hasRecord = false; // the store holds one
     Encoding::CreateObject creation;
+    Encoding::ActiveBinding binding; // the creation's, which an object that is served has
     std::vector<Encoding::GrantedCapability> granted;
     std::vector<std::uint8_t> component;
     std::uint64_t instance = 0;
@@ -302,8 +304,8 @@ private:
     std::set<std::uint64_t> unsentCalls; // writes whose every attempt ended *unreachable*
     std::optional<LastWrite> lastWrite;
     std::optional<CallOutState> callOut;
-    std::optional<Base> base;
-    std::optional<BaseReading> reading;
+    std::optional<StartContent> base;
+    std::optional<ContentReading> reading;
     StoredAnswer answer;
     Encoding::EpochFound epoch;
   };

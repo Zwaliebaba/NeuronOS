@@ -1,10 +1,19 @@
 // RuntimeService/Main.cpp
 //
-// A placeholder for the program. It calls RuntimeServiceCore's placeholder, so that the build proves it links its library.
+// The runtime's service as a process: it opens its port and runs RuntimeServiceCore's program on it (ADR-060).
 #include "pch.h"
-#include "RuntimeServiceCore/RuntimeServiceCoreSmoke.h"
+
+#include "Platform/OpenPort.h"
+#include "Platform/Program.h"
+#include "RuntimeServiceCore/RuntimeProgram.h"
 
 int main()
 {
-  return Neuron::RuntimeServiceCore::RuntimeServiceCoreSmokeValue() == 1 ? 0 : 1;
+  const auto port = Neuron::Platform::OpenPort();
+  if (!port)
+  {
+    return static_cast<int>(Neuron::RuntimeServiceCore::RuntimeExit::BadStart);
+  }
+  Neuron::RuntimeServiceCore::RuntimeProgram program(**port);
+  return static_cast<int>(Neuron::Platform::RunProgram(**port, program));
 }

@@ -31,7 +31,7 @@ inline constexpr std::uint64_t ONE_SECOND = 1'000'000'000;
 class Rig
 {
 public:
-  explicit Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings = {}) noexcept;
+  explicit Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings = {});
 
   /// The steps, counted from 1 over the rig's whole life, before which the installation ends and starts again.
   std::set<std::uint64_t> crashSteps;
@@ -39,15 +39,21 @@ public:
   std::uint64_t crashCount = 0;
 
   /// A call for an active object here, as the broker hands it over. Answers with its number.
-  std::uint64_t Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds) noexcept;
-  [[nodiscard]] const CallerAnswer* AnswerOf(std::uint64_t _call) const noexcept;
+  std::uint64_t Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds);
+  [[nodiscard]] const CallerAnswer* AnswerOf(std::uint64_t _call) const;
 
   /// Takes steps until nothing is queued and nothing is due before the horizon, which is counted from now.
-  void Run(std::uint64_t _horizonNanoseconds = 0) noexcept;
-  void Crash() noexcept;
+  void Run(std::uint64_t _horizonNanoseconds = 0);
+  void Crash();
 
-  [[nodiscard]] std::uint64_t NowNanoseconds() const noexcept { return m_now; }
-  [[nodiscard]] std::uint64_t WallNanoseconds() const noexcept { return WALL_START + m_now; }
+  [[nodiscard]] std::uint64_t NowNanoseconds() const noexcept
+  {
+    return m_now;
+  }
+  [[nodiscard]] std::uint64_t WallNanoseconds() const noexcept
+  {
+    return WALL_START + m_now;
+  }
 
 private:
   static constexpr std::uint64_t WALL_START = std::uint64_t{1'800'000'000} * ONE_SECOND;
@@ -82,13 +88,13 @@ private:
     std::uint64_t lastCall = 0;
   };
 
-  [[nodiscard]] RuntimeServiceCore::Moment Moment() const noexcept;
-  void StartCore() noexcept;
-  void Drain() noexcept;
-  void Take(Item _item) noexcept;
-  void ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept;
-  void StepApp(std::uint64_t _number) noexcept;
-  bool PassTime(std::uint64_t _until) noexcept;
+  [[nodiscard]] RuntimeServiceCore::Moment Moment() const;
+  void StartCore();
+  void Drain();
+  void Take(Item _item);
+  void ToInstance(const RuntimeServiceCore::OutgoingCall& _call);
+  void StepApp(std::uint64_t _number);
+  bool PassTime(std::uint64_t _until);
 
   World& m_world;
   RuntimeServiceCore::RuntimeSettings m_settings;
