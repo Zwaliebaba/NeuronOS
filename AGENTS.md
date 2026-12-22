@@ -232,8 +232,10 @@ Fuzz/
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
-└── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
-                          (ADR-111)
+├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
+│                         (ADR-111)
+└── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
+                          to each other (ADR-062)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project

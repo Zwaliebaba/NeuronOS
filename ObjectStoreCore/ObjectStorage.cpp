@@ -127,8 +127,8 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
   return name;
 }
 
-std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& _commit,
-                                                   std::vector<std::vector<std::uint8_t>> _manifests) noexcept
+std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
+                                                   CommitOrigin _origin) noexcept
 {
   ManifestsByName manifests;
   for (std::vector<std::uint8_t>& manifest : _manifests)
@@ -139,7 +139,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
       manifests.try_emplace(name, std::move(manifest));
     }
   }
-  auto judged = JudgeCommit(m_index, _commit, CommitOrigin::Own, manifests);
+  auto judged = JudgeCommit(m_index, _commit, _origin, manifests);
   if (!judged)
   {
     return std::unexpected(std::move(judged.error()));

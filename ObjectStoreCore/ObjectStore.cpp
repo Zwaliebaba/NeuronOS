@@ -60,7 +60,8 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 
 ObjectStore::ObjectStore(Platform::Port& _port) noexcept
   : m_port(_port),
-    m_storage(_port)
+    m_storage(_port),
+    m_sync(m_storage)
 {
 }
 
@@ -141,6 +142,14 @@ void ObjectStore::TakeServiceCalls() noexcept
       {
         OnServiceCall(*link, *arrived);
       }
+      else if (link == m_broker.get())
+      {
+        m_sync.OnBrokerEvent(*event, m_port.MonotonicNanoseconds());
+      }
+      else
+      {
+        m_sync.OnRuntimeEvent(*event);
+      }
     }
   }
 }
@@ -157,13 +166,14 @@ void ObjectStore::OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived&
   if (&_link == m_broker.get())
   {
     auto request = Encoding::ReadBrokerToStore(_arrived.record);
-    records =
-      RecordsOf(request ? AnswerBroker(m_storage, *request) : Unread<Encoding::BrokerToStoreAnswer>(), Encoding::WriteBrokerToStoreAnswer);
+    records = RecordsOf(request ? AnswerBroker(m_storage, m_sync, *request, m_port.MonotonicNanoseconds())
+                                : Unread<Encoding::BrokerToStoreAnswer>(),
+                        Encoding::WriteBrokerToStoreAnswer);
   }
   else
   {
     auto request = Encoding::ReadRuntimeToStore(_arrived.record);
-    records = RecordsOf(request ? AnswerRuntime(m_storage, *request) : Unread<Encoding::RuntimeToStoreAnswer>(),
+    records = RecordsOf(request ? AnswerRuntime(m_storage, m_sync, *request) : Unread<Encoding::RuntimeToStoreAnswer>(),
                         Encoding::WriteRuntimeToStoreAnswer);
   }
   m_answers.push_back({.link = &_link,
@@ -211,6 +221,10 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
   if (m_storage.IsOpen() && !m_storage.Failure())
   {
     TakeServiceCalls();
+    if (!m_stopCall)
+    {
+      m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());
+    }
     m_storage.WriteWaiting();
   }
   if (const auto& failure = m_storage.Failure())
@@ -231,6 +245,13 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
   for (Ipc::ChannelLink* link : {m_launcher.get(), m_broker.get(), m_runtime.get()})
   {
     link->SendWaiting();
+  }
+  if (m_storage.IsOpen() && !m_stopCall)
+  {
+    // Only sync calls out of here, and only sync does anything without being asked. Every event of the two links has
+    // been taken above, so their deadlines are those of its calls.
+    next.deadlineNanoseconds =
+      std::min({m_sync.NextWakeNanoseconds(), m_broker->Calls().NextDeadlineNanoseconds(), m_runtime->Calls().NextDeadlineNanoseconds()});
   }
   return next;
 }

@@ -88,5 +88,5 @@ A store that is full refuses with *not committed* and the detail *no room*, and 
 ## What is left open
 
 - Records of a key epoch and wraps handed out later: P20, as new kinds of entry.
-- Sync: P15. Until then *serve sync* is answered *unsupported version*, and
-  *read the sync state* says that every other device lacks every change.
+- Sync is in [ADR-062](ADR-062-what-object-stores-say-to-each-other.md) and
+  [ADR-063](ADR-063-how-a-sync-round-runs.md).

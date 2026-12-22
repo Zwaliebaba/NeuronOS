@@ -282,6 +282,16 @@ bool StoreIndex::HoldsLink(const Crypto::Hash256& _link) const noexcept
   return m_links.contains(_link);
 }
 
+const std::pair<Crypto::Hash256, std::uint64_t>* StoreIndex::FindLink(const Crypto::Hash256& _link) const noexcept
+{
+  return Find(m_links, _link);
+}
+
+const std::map<Crypto::Hash256, HeldChain>& StoreIndex::Chains() const noexcept
+{
+  return m_chains;
+}
+
 const std::map<Crypto::Hash256, HeldObject>& StoreIndex::Objects() const noexcept
 {
   return m_objects;

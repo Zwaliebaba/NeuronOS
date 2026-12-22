@@ -64,9 +64,11 @@ public:
   /// Stores an item under the name its own bytes give it.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> KeepItem(Encoding::ItemKind _kind, std::vector<std::uint8_t> _item) noexcept;
 
-  /// Stores the manifests and then the commit, or nothing.
-  [[nodiscard]] std::expected<void, Refusal> Commit(const Encoding::StoreCommit& _commit,
-                                                    std::vector<std::vector<std::uint8_t>> _manifests) noexcept;
+  /// Stores the manifests and then the commit, or nothing. What this device makes now is Own. What another device made
+  /// and sync brought is Settled: it may stand anywhere on its signer's chain, and whatever of it is here already is
+  /// passed over.
+  [[nodiscard]] std::expected<void, Refusal> Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
+                                                    CommitOrigin _origin) noexcept;
 
   // ── Answering ──
 

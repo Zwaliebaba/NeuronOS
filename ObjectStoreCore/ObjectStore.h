@@ -11,6 +11,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Ipc/ChannelLink.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "ObjectStoreCore/StoreSync.h"
 #include "Platform/Event.h"
 #include "Platform/Port.h"
 #include "Platform/Program.h"
@@ -71,6 +72,7 @@ private:
 
   Platform::Port& m_port;
   ObjectStorage m_storage;
+  StoreSync m_sync;
   std::unique_ptr<Ipc::ChannelLink> m_launcher;
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::unique_ptr<Ipc::ChannelLink> m_runtime;

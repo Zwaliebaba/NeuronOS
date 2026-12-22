@@ -150,11 +150,11 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SyncSmoke.cpp" />
+    <ClCompile Include="SyncMessage.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="SyncSmoke.h" />
+    <ClInclude Include="SyncMessage.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Encoding\Encoding.vcxproj">

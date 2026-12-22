@@ -168,6 +168,11 @@ public:
   [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept;
   /// Whether a link is on a chain that is here, its item here or not.
   [[nodiscard]] bool HoldsLink(const Crypto::Hash256& _link) const noexcept;
+  /// Where a link that is here stands: its device's name and its number.
+  [[nodiscard]] const std::pair<Crypto::Hash256, std::uint64_t>* FindLink(const Crypto::Hash256& _link) const noexcept;
+
+  /// What is here of every device's signing chain, by the devices' names.
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldChain>& Chains() const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
 
