@@ -57,8 +57,8 @@ struct Scene
     }
     const auto call = Encoding::ReadCallRecord(std::get<Encoding::PeerCall>(*request).call);
     return *Encoding::WritePeerAnswer(Encoding::PeerCallAnswer{
-      .answer = *Encoding::WriteAnswerRecord(
-        {.outcome = Outcome::Done, .detail = 0, .isWorkOwed = false, .handles = {}, .values = call->values}),
+      .answer =
+        *Encoding::WriteAnswerRecord({.outcome = Outcome::Done, .detail = 0, .isWorkOwed = false, .handles = {}, .values = call->values}),
       .credentials = *Encoding::WriteCredentials({})});
   }
 
@@ -226,6 +226,35 @@ public:
     Assert::IsTrue(scene.machine.Ask(0, Encoding::FindHosts{scene.house.counter}).outcome == Outcome::Done);
   }
 
+  TEST_METHOD(AChannelThatIsNotTheGatesIsClosed)
+  {
+    Scene scene;
+    scene.Start();
+    for (const std::uint64_t label : {std::uint64_t{1}, Encoding::LabelOf(Encoding::InstallationProcess::ObjectStore),
+                                      Encoding::LabelOf(Encoding::InstallationProcess::Launcher)})
+    {
+      scene.machine.At(0).strayLabel = label;
+      Assert::IsTrue(scene.machine.RunUntil([&scene] { return std::exchange(scene.machine.At(0).isStrayClosed, false); }));
+    }
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+  }
+
+  TEST_METHOD(ASessionOutlivesTheGate)
+  {
+    Scene scene;
+    scene.Start();
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+    for (const auto change : {Installation::GateChange::OldFirst, Installation::GateChange::NewFirst, Installation::GateChange::NewFirst})
+    {
+      scene.machine.At(0).gateChange = change;
+      Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+    }
+    // It is still the one connection that was made at first.
+    Assert::AreEqual(std::size_t{4}, scene.Left().size());
+    Assert::IsTrue(std::ranges::all_of(scene.Left(), [&scene](const Session::RequestArrived& _one)
+                                       { return _one.exchange.connection == scene.Left().front().exchange.connection; }));
+  }
+
   TEST_METHOD(TheTimeFloorIsKept)
   {
     Scene scene;
@@ -261,7 +290,8 @@ public:
       Assert::IsTrue(answer.outcome == Outcome::Done);
       return std::get<Encoding::HostsFound>(*answer.results).hosts;
     };
-    Assert::IsTrue(scene.machine.RunUntil([&] { return std::ranges::all_of(find(scene.house.counter), &Encoding::HostCandidate::isReachable); }));
+    Assert::IsTrue(
+      scene.machine.RunUntil([&] { return std::ranges::all_of(find(scene.house.counter), &Encoding::HostCandidate::isReachable); }));
     const auto hosts = find(scene.house.counter);
     Assert::AreEqual(std::size_t{2}, hosts.size());
     Assert::IsTrue(hosts[0].device < hosts[1].device);
@@ -399,7 +429,8 @@ public:
     {
       asked.push_back({.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
     }
-    Assert::IsTrue(scene.machine.RunUntil([&asked] { return std::ranges::all_of(asked, [](const RuntimeAsked& _one) { return _one.end.index() != 0; }); }));
+    Assert::IsTrue(scene.machine.RunUntil(
+      [&asked] { return std::ranges::all_of(asked, [](const RuntimeAsked& _one) { return _one.end.index() != 0; }); }));
     Assert::AreEqual(before + 20, scene.Store().Number());
     Assert::IsFalse(scene.Store().isBroken);
   }
@@ -482,8 +513,7 @@ public:
       Scene scene(CENTER);
       scene.Start();
       scene.Store().refusal = answer;
-      scene.machine.At(0).runtimeAsked.push_back(
-        {.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
+      scene.machine.At(0).runtimeAsked.push_back({.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
       Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }));
       Assert::AreEqual(BrokerCore::EXIT_LOST, *scene.machine.At(0).exitStatus);
     }
@@ -580,8 +610,8 @@ public:
     scene.machine.around.stranger->answer = [&handed, &handle](const Session::RequestArrived&)
     {
       return std::optional(*Encoding::WritePeerAnswer(Encoding::PeerCallAnswer{
-        .answer = *Encoding::WriteAnswerRecord(
-          {.outcome = Outcome::Done, .detail = 0, .isWorkOwed = false, .handles = {handle}, .values = {}}),
+        .answer =
+          *Encoding::WriteAnswerRecord({.outcome = Outcome::Done, .detail = 0, .isWorkOwed = false, .handles = {handle}, .values = {}}),
         .credentials = *Encoding::WriteCredentials(Household::Together({handed}))}));
     };
     scene.Start();
@@ -616,10 +646,9 @@ public:
   {
     Scene scene;
     scene.Start();
-    const Encoding::SignedRecord removal =
-      scene.house.RootSigned({.seen = scene.house.position,
-                              .body = Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}}},
-                             scene.house.rootKeys[0]);
+    const Encoding::SignedRecord removal = scene.house.RootSigned(
+      {.seen = scene.house.position, .body = Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}}},
+      scene.house.rootKeys[0]);
     static_cast<void>(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{removal}}));
     Encoding::SendCall send = scene.FirstSend();
     send.receiver = scene.house.devices[LAPTOP].name;
@@ -740,9 +769,8 @@ public:
     const Hash256 laptop = scene.house.devices[LAPTOP].name;
     const auto take = [&scene](const Hash256& _device, const Bytes& _signatures)
     {
-      return scene.machine.AskAsStore(0, Encoding::TakeChain{.device = _device,
-                                                             .stretch = {.start = {}, .items = {Filled(1)}},
-                                                             .signatures = Only(_signatures)});
+      return scene.machine.AskAsStore(
+        0, Encoding::TakeChain{.device = _device, .stretch = {.start = {}, .items = {Filled(1)}}, .signatures = Only(_signatures)});
     };
     Assert::AreEqual(before, std::get<Encoding::ChainTaken>(*take(laptop, scene.house.chains[CENTER].signatures).results).signedUpTo);
     Assert::AreEqual(before + 1, std::get<Encoding::ChainTaken>(*take(laptop, scene.house.chains[LAPTOP].signatures).results).signedUpTo);

@@ -173,8 +173,9 @@ private:
     {
       items.push_back(credentials[next]);
     }
-    return Done(Encoding::StoredCredentialsRead{
-      .credentials = *Encoding::WriteCredentials(Household::Together(std::move(items))), .next = next, .isLast = next >= credentials.size()});
+    return Done(Encoding::StoredCredentialsRead{.credentials = *Encoding::WriteCredentials(Household::Together(std::move(items))),
+                                                .next = next,
+                                                .isLast = next >= credentials.size()});
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadChain& _asked) const

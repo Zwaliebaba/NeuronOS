@@ -52,7 +52,7 @@ public:
 private:
   struct Chain
   {
-    std::vector<Crypto::Hash256> links; // of the numbers from 1 on
+    std::vector<Crypto::Hash256> links;                  // of the numbers from 1 on
     std::map<Crypto::Hash256, std::uint64_t> signedUpTo; // by certificate
   };
 

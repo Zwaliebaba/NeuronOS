@@ -64,14 +64,14 @@ public:
   /// Asks as the runtime and waits for the end.
   Encoding::RuntimeToBrokerAnswer Ask(std::size_t _place, Encoding::RuntimeToBroker _request, std::uint64_t _timeLeft = 20 * SECOND)
   {
-    RuntimeAsked& asked = around.installations[_place]->runtimeAsked.emplace_back(RuntimeAsked{.request = std::move(_request),
-                                                                                       .timeLeftNanoseconds = _timeLeft});
+    RuntimeAsked& asked = around.installations[_place]->runtimeAsked.emplace_back(
+      RuntimeAsked{.request = std::move(_request), .timeLeftNanoseconds = _timeLeft});
     return Await(asked.end);
   }
   Encoding::StoreToBrokerAnswer AskAsStore(std::size_t _place, Encoding::StoreToBroker _request, std::uint64_t _timeLeft = 20 * SECOND)
   {
-    StoreAsked& asked = around.installations[_place]->storeAsked.emplace_back(StoreAsked{.request = std::move(_request),
-                                                                                  .timeLeftNanoseconds = _timeLeft});
+    StoreAsked& asked =
+      around.installations[_place]->storeAsked.emplace_back(StoreAsked{.request = std::move(_request), .timeLeftNanoseconds = _timeLeft});
     return Await(asked.end);
   }
   /// Asks a broker as the machine that the test plays, and waits for the end.

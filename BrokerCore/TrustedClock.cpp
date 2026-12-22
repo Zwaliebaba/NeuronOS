@@ -34,7 +34,8 @@ bool TrustedClock::HasPassed(std::uint64_t _expiryNanoseconds) const noexcept
 bool TrustedClock::IsTooFarAhead(std::uint64_t _signedNanoseconds) const noexcept
 {
   const std::uint64_t ownSeconds = OwnClockNanoseconds() / NANOSECONDS_PER_SECOND;
-  return !Rules::FloorAfterSignedTime(0, _signedNanoseconds / NANOSECONDS_PER_SECOND, ownSeconds, FRESHNESS_NANOSECONDS / NANOSECONDS_PER_SECOND)
+  return !Rules::FloorAfterSignedTime(0, _signedNanoseconds / NANOSECONDS_PER_SECOND, ownSeconds,
+                                      FRESHNESS_NANOSECONDS / NANOSECONDS_PER_SECOND)
             .isAccepted;
 }
 
@@ -67,8 +68,8 @@ void TrustedClock::TakeLowering(const Rules::JudgedLog& _log) noexcept
 std::optional<Encoding::TimeFloor> TrustedClock::FloorToKeep() const noexcept
 {
   const Encoding::TimeFloor floor{.timeNanoseconds = NowNanoseconds(), .loweredToNanoseconds = m_floor.loweredToNanoseconds};
-  const bool hasMoved = floor.timeNanoseconds >= m_kept.timeNanoseconds + FLOOR_STEP_NANOSECONDS ||
-                        floor.loweredToNanoseconds != m_kept.loweredToNanoseconds;
+  const bool hasMoved =
+    floor.timeNanoseconds >= m_kept.timeNanoseconds + FLOOR_STEP_NANOSECONDS || floor.loweredToNanoseconds != m_kept.loweredToNanoseconds;
   return hasMoved && floor.timeNanoseconds != 0 ? std::optional(floor) : std::nullopt;
 }
 

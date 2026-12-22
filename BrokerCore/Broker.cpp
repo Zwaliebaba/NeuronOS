@@ -137,20 +137,37 @@ Platform::NextTurn Broker::Start() noexcept
   {
     m_peerAddress = Encoding::PeerAddress{.ipv6 = start->peerAddress->ipv6, .portNumber = start->peerAddress->portNumber};
   }
-  m_reader = std::make_unique<IdentityReader>(
-    m_port, *m_store,
-    [this](std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) { OnIdentityRead(std::move(_identity), _reason); });
+  m_reader = std::make_unique<IdentityReader>(m_port, *m_store, [this](std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason)
+                                              { OnIdentityRead(std::move(_identity), _reason); });
   m_reader->Start();
   return EndTurn();
 }
 
 Platform::NextTurn Broker::OnEvent(const Platform::Event& _event) noexcept
 {
+  if (const auto* handed = std::get_if<Platform::ChannelHandedIn>(&_event))
+  {
+    TakeChannel(*handed);
+  }
   for (Neighbor* neighbor : {m_launcher.get(), m_gate.get(), m_store.get(), m_runtime.get()})
   {
     neighbor->Handle(_event);
   }
   return EndTurn();
+}
+
+void Broker::TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept
+{
+  // The gate is the one neighbor that is replaced while the broker runs (ADR-057). Only the launcher can hand a channel
+  // over, and any other than that would be a mistake of its own.
+  if (_handed.label != Encoding::LabelOf(InstallationProcess::Gate))
+  {
+    m_port.CloseChannel(_handed.channel);
+    return;
+  }
+  // The sessions with other devices stay. They end here and not in the gate, which passes on the datagrams of a
+  // connection it doesn't know (ADR-051). A handshake under way is begun again by the session itself.
+  m_gate->Replace(_handed.channel);
 }
 
 void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept
@@ -265,8 +282,7 @@ void Broker::TakeGateCall(const Ipc::CallArrived& _call) noexcept
   {
     m_service->sessions.Receive(std::get<Encoding::MessageArrived>(*message));
   }
-  auto answer =
-    Encoding::WriteGateToBrokerAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::MessageTaken{}});
+  auto answer = Encoding::WriteGateToBrokerAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::MessageTaken{}});
   if (!answer || !m_gate->Answer(_call.call, std::move(*answer)))
   {
     m_gate->Refuse(_call.call);
@@ -278,9 +294,9 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   auto request = Encoding::ReadRuntimeToBroker(_call.record);
   if (!request)
   {
-    Answer(*m_runtime, _call.call,
-           Encoding::RuntimeToBrokerAnswer{
-             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
+    Answer(
+      *m_runtime, _call.call,
+      Encoding::RuntimeToBrokerAnswer{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
     return;
   }
   Service& service = *m_service;
@@ -324,8 +340,7 @@ void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
   if (!request)
   {
     Answer(*m_store, _call.call,
-           Encoding::StoreToBrokerAnswer{
-             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
+           Encoding::StoreToBrokerAnswer{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
     return;
   }
   StoreQuestions& questions = m_service->storeQuestions;
@@ -386,10 +401,9 @@ void Broker::KeepFloor() noexcept
     [floor](const Encoding::ChainPlace&)
     {
       CommitPlan plan;
-      plan.entries.emplace_back(
-        Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
-                                  .value = {.name = Encoding::KEPT_TIME_FLOOR,
-                                            .bytes = Encoding::WriteTimeFloor(*floor).value_or(std::vector<std::uint8_t>{})}});
+      plan.entries.emplace_back(Encoding::CommitKeptValue{
+        .owner = Encoding::KeptValueOwner::Broker,
+        .value = {.name = Encoding::KEPT_TIME_FLOOR, .bytes = Encoding::WriteTimeFloor(*floor).value_or(std::vector<std::uint8_t>{})}});
       return std::optional(std::move(plan));
     },
     [this, floor](CommitEnd&& _end)

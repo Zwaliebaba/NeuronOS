@@ -103,10 +103,10 @@ private:
 
   Crypto::Hash256 m_identity;
   std::map<Crypto::Hash256, HeldEvent> m_events;
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_rootKeys;      // that were ever named, by name
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_deviceKeys;    // the devices' signing keys, by name
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_rootKeys;   // that were ever named, by name
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_deviceKeys; // the devices' signing keys, by name
   std::map<Crypto::Hash256, Encoding::WorkingKeyCertificate> m_certificates;
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;   // by the name of the group
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;  // by the name of the group
   std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
   Rules::JudgedLog m_judged;
   Encoding::LogPosition m_position;

@@ -15,6 +15,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -30,6 +31,10 @@ class Neighbor
 {
 public:
   Neighbor(Platform::Port& _port, Platform::ChannelId _channel, const Ipc::Window& _window) noexcept;
+
+  /// The other end was replaced by a new process, which this channel leads to. Every call to the old one ends, and
+  /// nothing of it is carried over: the new one was asked nothing.
+  void Replace(Platform::ChannelId _channel) noexcept;
 
   /// Makes a call when there is room for it. The deadline is on the monotonic clock, or Ipc::NO_DEADLINE.
   void Call(std::vector<std::uint8_t>&& _record, std::uint32_t _answerBytesMax, std::uint64_t _deadlineNanoseconds,
@@ -63,11 +68,13 @@ private:
 
   void Settle(Ipc::OutgoingCallId _call, CallResult&& _result) noexcept;
 
-  Ipc::ChannelLink m_link;
+  Platform::Port& m_port;
+  Ipc::Window m_window;
+  std::unique_ptr<Ipc::ChannelLink> m_link;
   std::deque<WaitingCall> m_waiting;
   std::map<Ipc::OutgoingCallId, OnResult> m_made;
   bool m_hasAnswered = false; // since Send was last called
-  bool m_isFull = false; // until the other end says that there is room again
+  bool m_isFull = false;      // until the other end says that there is room again
   bool m_isClosed = false;
 };
 

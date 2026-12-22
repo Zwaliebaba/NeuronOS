@@ -69,11 +69,22 @@ struct Installation
   /// What its runtime answers a call with. Unless a test says otherwise the values go back as they came.
   std::function<Encoding::BrokerToRuntimeAnswer(const Encoding::ServeCall&)> serve = [](const Encoding::ServeCall& _call)
   {
-    return Encoding::BrokerToRuntimeAnswer{
-      .outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::CallServed{.isWorkOwed = false, .handles = {}, .values = _call.values}};
+    return Encoding::BrokerToRuntimeAnswer{.outcome = PCode::Outcome::Done,
+                                           .detail = 0,
+                                           .results = Encoding::CallServed{.isWorkOwed = false, .handles = {}, .values = _call.values}};
   };
   std::optional<std::uint32_t> exitStatus;
   bool isStopAsked = false;
+  /// The gate is to be replaced, with its new channel handed over before the old one closes or after it.
+  enum class GateChange : std::uint8_t
+  {
+    None,
+    NewFirst,
+    OldFirst
+  };
+  GateChange gateChange = GateChange::None;
+  std::optional<std::uint64_t> strayLabel; // a channel is to be handed over under this label
+  bool isStrayClosed = false;
   bool isUnplugged = false; // its gate passes nothing on, either way
 };
 
@@ -152,6 +163,11 @@ public:
       {
         m_state.installations[place]->exitStatus = ended->exitStatus;
       }
+      const auto* closed = std::get_if<Platform::ChannelClosed>(&_event);
+      if (closed != nullptr && closed->channel == m_ends[place].stray)
+      {
+        m_state.installations[place]->isStrayClosed = true;
+      }
       for (const auto& link : m_ends[place].links)
       {
         link->Handle(_event);
@@ -166,8 +182,7 @@ private:
   static constexpr std::size_t STORE = 2;
   static constexpr std::size_t RUNTIME = 3;
   static constexpr std::size_t NEIGHBOR_COUNT = 4;
-  static constexpr Ipc::Window WINDOW{
-    .callCountMax = 256, .callBytesMax = Ipc::WINDOW_BYTES_MAX, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
+  static constexpr Ipc::Window WINDOW{.callCountMax = 256, .callBytesMax = Ipc::WINDOW_BYTES_MAX, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
   static constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{4} << 20u;
   static constexpr std::uint64_t POLL_NANOSECONDS = 200'000; // how soon it sees what the test asks
 
@@ -177,6 +192,7 @@ private:
     Platform::ProcessId process{};
     std::array<std::unique_ptr<Ipc::ChannelLink>, NEIGHBOR_COUNT> links;
     std::array<std::map<Ipc::OutgoingCallId, OnAnswer>, NEIGHBOR_COUNT> made;
+    std::optional<Platform::ChannelId> stray;
     bool isStopMade = false;
   };
   struct Travelling
@@ -217,13 +233,15 @@ private:
       start.peerAddress = Encoding::NetworkAddress{.ipv6 = other.ipv6, .portNumber = other.portNumber};
     }
     const Bytes bytes = *Encoding::WriteServiceStart(start);
-    ends.process = *m_port.StartProcess({.program = "Broker", .channels = given, .startupBytes = bytes, .grants = {}});
+    ends.process =
+      *m_port.StartProcess({.program = "Broker", .channels = given, .startupBytes = bytes, .grants = {.receivesChannels = true}});
   }
 
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept
   {
     for (std::size_t place = 0; place < m_ends.size(); ++place)
     {
+      ReplaceGate(place);
       TakeEvents(place);
       MakeCalls(place);
     }
@@ -245,6 +263,31 @@ private:
   }
 
   // ── The launcher, the store and the runtime ──
+
+  void ReplaceGate(std::size_t _place) noexcept
+  {
+    Installation& installation = *m_state.installations[_place];
+    Ends& ends = m_ends[_place];
+    if (installation.strayLabel)
+    {
+      const auto pair = m_port.CreateChannelPair();
+      static_cast<void>(m_port.HandChannel(pair->second, ends.process, *std::exchange(installation.strayLabel, std::nullopt)));
+      ends.stray = pair->first;
+    }
+    const auto change = std::exchange(installation.gateChange, Installation::GateChange::None);
+    if (change == Installation::GateChange::None)
+    {
+      return;
+    }
+    if (change == Installation::GateChange::OldFirst)
+    {
+      ends.links[GATE]->Close();
+    }
+    const auto pair = m_port.CreateChannelPair();
+    static_cast<void>(m_port.HandChannel(pair->second, ends.process, Encoding::LabelOf(Encoding::InstallationProcess::Gate)));
+    ends.links[GATE] = std::make_unique<Ipc::ChannelLink>(m_port, pair->first, WINDOW);
+    ends.made[GATE].clear();
+  }
 
   void TakeEvents(std::size_t _place) noexcept
   {
@@ -339,17 +382,17 @@ private:
       return;
     }
     _asked.isMade = CallBroker(_place, _neighbor, *_write(_asked.request), _asked.timeLeftNanoseconds,
-               [this, &_asked, _read](const Ipc::CallEvent& _end)
-               {
-                 if (const auto* ended = std::get_if<Ipc::CallEnded>(&_end))
-                 {
-                   _asked.end = ended->end;
-                   return;
-                 }
-                 auto answer = _read(std::get<Ipc::AnswerArrived>(_end).record);
-                 m_state.isBroken = m_state.isBroken || !answer || !Encoding::AnswersRequest(*answer, _asked.request);
-                 _asked.end = std::move(answer).value_or(Answer{});
-               });
+                               [this, &_asked, _read](const Ipc::CallEvent& _end)
+                               {
+                                 if (const auto* ended = std::get_if<Ipc::CallEnded>(&_end))
+                                 {
+                                   _asked.end = ended->end;
+                                   return;
+                                 }
+                                 auto answer = _read(std::get<Ipc::AnswerArrived>(_end).record);
+                                 m_state.isBroken = m_state.isBroken || !answer || !Encoding::AnswersRequest(*answer, _asked.request);
+                                 _asked.end = std::move(answer).value_or(Answer{});
+                               });
   }
 
   /// False when the broker has no room for it yet, or has not said how much it has.
@@ -405,8 +448,7 @@ private:
     m_endpoint->Advance(now);
     for (Session::OutgoingDatagram& datagram : m_endpoint->TakeDatagrams())
     {
-      m_onTheWay.push_back(
-        {.from = m_ends.size(), .to = std::size_t{datagram.address.ipv6[15]} - 1, .bytes = std::move(datagram.bytes)});
+      m_onTheWay.push_back({.from = m_ends.size(), .to = std::size_t{datagram.address.ipv6[15]} - 1, .bytes = std::move(datagram.bytes)});
     }
   }
 
@@ -414,8 +456,7 @@ private:
   /// handshake message on when all its pieces are there.
   void Deliver(const Travelling& _datagram) noexcept
   {
-    const auto isUnplugged = [this](std::size_t _place)
-    { return _place < m_ends.size() && m_state.installations[_place]->isUnplugged; };
+    const auto isUnplugged = [this](std::size_t _place) { return _place < m_ends.size() && m_state.installations[_place]->isUnplugged; };
     const auto read = Encoding::ReadDatagram(_datagram.bytes);
     if (!read || isUnplugged(_datagram.from) || isUnplugged(_datagram.to))
     {

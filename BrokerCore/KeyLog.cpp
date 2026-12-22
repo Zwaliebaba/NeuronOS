@@ -223,8 +223,8 @@ RecordVerdict KeyLog::TakeInception(const Crypto::Hash256& _name, const Encoding
   // Its bytes are the ones this device was told to trust, whatever the signature says. That a root key signed them is
   // asked all the same, so that nobody can found an identity on keys that are not theirs to use.
   auto event = Encoding::ReadKeyEvent(_event.record);
-  if (!event || !std::holds_alternative<Encoding::Inception>(event->body) || !HasTwoRootKeys(event->body) ||
-      _signatures.subject != _name || _signatures.groups.size() != 1)
+  if (!event || !std::holds_alternative<Encoding::Inception>(event->body) || !HasTwoRootKeys(event->body) || _signatures.subject != _name ||
+      _signatures.groups.size() != 1)
   {
     return RecordVerdict::Refused;
   }
@@ -455,9 +455,10 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   const Crypto::Hash256 workingGroup = NameOfRead(certificate->workingKeys);
   const auto known = m_workingKeys.find(workingGroup);
   // A working key belongs to one device: where a signature names the group alone, it must not name two.
-  const bool isAnothers = known != m_workingKeys.end() &&
-                          std::ranges::any_of(m_certificates, [&](const auto& _held)
-                                              { return _held.second.device != certificate->device && _held.second.workingKeys == known->second; });
+  const bool isAnothers =
+    known != m_workingKeys.end() &&
+    std::ranges::any_of(m_certificates, [&](const auto& _held)
+                        { return _held.second.device != certificate->device && _held.second.workingKeys == known->second; });
   if (device->signingKeys != deviceKeys->second || isAnothers)
   {
     return RecordVerdict::Refused;
@@ -554,9 +555,8 @@ std::vector<Crypto::Hash256> KeyLog::CertificatesOf(const Crypto::Hash256& _devi
 
 bool KeyLog::IsAlgorithmAccepted(std::uint32_t _algorithm) const noexcept
 {
-  return !m_acceptedAlgorithms.empty() &&
-         std::ranges::all_of(m_acceptedAlgorithms,
-                             [_algorithm](const std::vector<std::uint32_t>& _list) { return std::ranges::contains(_list, _algorithm); });
+  return !m_acceptedAlgorithms.empty() && std::ranges::all_of(m_acceptedAlgorithms, [_algorithm](const std::vector<std::uint32_t>& _list)
+                                                              { return std::ranges::contains(_list, _algorithm); });
 }
 
 bool KeyLog::AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept

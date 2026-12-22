@@ -207,14 +207,13 @@ public:
     Household house;
     Books books(house);
     const Hash256 hosting = books.Hold(house.Hosting(CENTER, house.starter, EDGE, house.task));
-    const Hash256 token =
-      books.Hold(house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE));
-    const auto collected =
-      books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{token, hosting}});
+    const Hash256 token = books.Hold(house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE));
+    const auto collected = books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{token, hosting}});
     Assert::IsTrue(collected.has_value());
     Assert::AreEqual(std::size_t{4}, collected->items.size()); // the token, the decision, and the certificates of both signers
     Assert::IsTrue(Encoding::WriteCredentials(*collected).has_value());
-    Assert::IsFalse(books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{Filled(1), {}}}).has_value());
+    Assert::IsFalse(
+      books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{Filled(1), {}}}).has_value());
   }
 
   // ── Chains ──

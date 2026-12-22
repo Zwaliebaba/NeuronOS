@@ -173,7 +173,8 @@ public:
   TEST_METHOD(ATokenOfADeviceThatWasSuspended)
   {
     Scene scene;
-    const Hash256 token = scene.books.Hold(scene.house.Token(LAPTOP, ObjectPrincipal(scene.house.starter), scene.house.counter, RIGHT_INVOKE));
+    const Hash256 token =
+      scene.books.Hold(scene.house.Token(LAPTOP, ObjectPrincipal(scene.house.starter), scene.house.counter, RIGHT_INVOKE));
     Assert::IsTrue(scene.GrantBy(token).has_value());
     scene.books.TakeEvent(scene.house.Suspension(CENTER, LAPTOP, {}));
     Refused(scene.GrantBy(token), Refusal::Revoked);
@@ -192,8 +193,10 @@ public:
   TEST_METHOD(ATokenHandedOnGrantsNoMoreThanItsParent)
   {
     Scene scene;
-    const Hash256 parent = scene.books.Hold(scene.house.Token(CENTER, DevicePrincipal(scene.Name(LAPTOP)), scene.house.counter, RIGHT_INVOKE));
-    const auto handOn = [&scene, parent](std::uint32_t _rights, const Hash256& _object, std::uint64_t _expires, std::size_t _signer = LAPTOP)
+    const Hash256 parent =
+      scene.books.Hold(scene.house.Token(CENTER, DevicePrincipal(scene.Name(LAPTOP)), scene.house.counter, RIGHT_INVOKE));
+    const auto handOn =
+      [&scene, parent](std::uint32_t _rights, const Hash256& _object, std::uint64_t _expires, std::size_t _signer = LAPTOP)
     {
       return scene.house.Token(_signer, ObjectPrincipal(scene.house.starter), _object, _rights,
                                {.expiresAtNanoseconds = _expires, .authority = Encoding::Delegation{parent, {}}});
@@ -458,8 +461,7 @@ public:
     const auto judge = [&house, &hosting](const Credential& _token, ChangeVerdict _expected, bool _isHeld = true)
     {
       Household tried = house;
-      const Bytes change =
-        Write(tried, EDGE, house.counter, Encoding::Delegation{Encoding::NameOf(_token), Encoding::NameOf(hosting)});
+      const Bytes change = Write(tried, EDGE, house.counter, Encoding::Delegation{Encoding::NameOf(_token), Encoding::NameOf(hosting)});
       Books books(tried);
       books.Hold(hosting);
       if (_isHeld)

@@ -50,8 +50,8 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
 
   const Encoding::ItemLink held = EndOf(_device);
   const std::uint64_t startNumber = _stretch.start.number;
-  const bool isStartHeld = startNumber == 0 ? _stretch.start.hash == Crypto::Hash256{}
-                                            : LinkAt(_device, startNumber) == std::optional(_stretch.start.hash);
+  const bool isStartHeld =
+    startNumber == 0 ? _stretch.start.hash == Crypto::Hash256{} : LinkAt(_device, startNumber) == std::optional(_stretch.start.hash);
   if (m_log.FindDevice(_device) == nullptr || !isStartHeld)
   {
     return signedNumber();

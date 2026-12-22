@@ -54,7 +54,8 @@ public:
   void TakeChain(std::size_t _device)
   {
     const Household::Chain& chain = m_household.chains[_device];
-    static_cast<void>(identity->chains.Take(m_household.devices[_device].name, {.start = {}, .items = chain.items}, Only(chain.signatures)));
+    static_cast<void>(
+      identity->chains.Take(m_household.devices[_device].name, {.start = {}, .items = chain.items}, Only(chain.signatures)));
   }
 
   /// Takes a credential and returns its name.

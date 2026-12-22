@@ -80,8 +80,8 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
 
 void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& _version, std::uint64_t _deadlineNanoseconds) noexcept
 {
-  auto version =
-    std::make_shared<Version>(Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}});
+  auto version = std::make_shared<Version>(
+    Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}});
   m_parts.checks.Run(
     [this, version](bool _isLast)
     {

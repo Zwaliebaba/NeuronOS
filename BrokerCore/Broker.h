@@ -71,6 +71,7 @@ private:
     StoreQuestions storeQuestions;
   };
 
+  void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
   void OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   void TakeCalls() noexcept;
@@ -90,7 +91,7 @@ private:
   std::unique_ptr<Neighbor> m_store;
   std::unique_ptr<Neighbor> m_runtime;
   std::unique_ptr<IdentityReader> m_reader;
-  std::unique_ptr<Service> m_service; // there once the identity has been read
+  std::unique_ptr<Service> m_service;                        // there once the identity has been read
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before that
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

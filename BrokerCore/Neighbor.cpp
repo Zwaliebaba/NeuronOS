@@ -9,8 +9,28 @@ namespace Neuron::BrokerCore
 {
 
 Neighbor::Neighbor(Platform::Port& _port, Platform::ChannelId _channel, const Ipc::Window& _window) noexcept
-  : m_link(_port, _channel, _window)
+  : m_port(_port),
+    m_window(_window),
+    m_link(std::make_unique<Ipc::ChannelLink>(_port, _channel, _window))
 {
+}
+
+void Neighbor::Replace(Platform::ChannelId _channel) noexcept
+{
+  // The old link closes its channel as it goes. The new process may be here before the old one's end is heard of.
+  m_link = std::make_unique<Ipc::ChannelLink>(m_port, _channel, m_window);
+  m_isFull = false;
+  m_isClosed = false;
+  m_hasAnswered = false;
+  // A continuation may make further calls. Those are for the new process.
+  for (WaitingCall& call : std::exchange(m_waiting, {}))
+  {
+    call.onResult(Ipc::CallEnd::NotSent);
+  }
+  for (auto& [number, onResult] : std::exchange(m_made, {}))
+  {
+    onResult(Ipc::CallEnd::Lost);
+  }
 }
 
 void Neighbor::Call(std::vector<std::uint8_t>&& _record, std::uint32_t _answerBytesMax, std::uint64_t _deadlineNanoseconds,
@@ -27,7 +47,7 @@ std::size_t Neighbor::WaitingCount() const noexcept
 bool Neighbor::Answer(Ipc::IncomingCallId _call, std::vector<std::uint8_t>&& _record) noexcept
 {
   m_hasAnswered = true;
-  const auto answered = m_link.Calls().Answer(_call, std::move(_record));
+  const auto answered = m_link->Calls().Answer(_call, std::move(_record));
   // A call that is gone, or a channel that is, has nobody left to answer.
   return answered || answered.error() != Ipc::CallFault::TooLarge;
 }
@@ -35,12 +55,12 @@ bool Neighbor::Answer(Ipc::IncomingCallId _call, std::vector<std::uint8_t>&& _re
 void Neighbor::Refuse(Ipc::IncomingCallId _call) noexcept
 {
   m_hasAnswered = true;
-  static_cast<void>(m_link.Calls().Refuse(_call));
+  static_cast<void>(m_link->Calls().Refuse(_call));
 }
 
 void Neighbor::Handle(const Platform::Event& _event) noexcept
 {
-  m_link.Handle(_event);
+  m_link->Handle(_event);
 }
 
 void Neighbor::Settle(Ipc::OutgoingCallId _call, CallResult&& _result) noexcept
@@ -54,7 +74,7 @@ void Neighbor::Settle(Ipc::OutgoingCallId _call, CallResult&& _result) noexcept
 
 std::optional<Ipc::CallArrived> Neighbor::NextCall() noexcept
 {
-  while (auto event = m_link.Calls().NextEvent())
+  while (auto event = m_link->Calls().NextEvent())
   {
     if (auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
     {
@@ -101,7 +121,7 @@ void Neighbor::Send(std::uint64_t _nowNanoseconds) noexcept
   while (!m_waiting.empty() && !m_isFull)
   {
     WaitingCall& next = m_waiting.front();
-    const auto made = m_link.Calls().Call(next.record, next.answerBytesMax, next.deadlineNanoseconds);
+    const auto made = m_link->Calls().Call(next.record, next.answerBytesMax, next.deadlineNanoseconds);
     if (!made && made.error() == Ipc::CallFault::Full)
     {
       m_isFull = true;
@@ -121,7 +141,7 @@ void Neighbor::Send(std::uint64_t _nowNanoseconds) noexcept
   {
     call.onResult(Ipc::CallEnd::NotSent);
   }
-  m_link.SendWaiting();
+  m_link->SendWaiting();
 }
 
 bool Neighbor::IsDue() const noexcept
@@ -137,7 +157,7 @@ bool Neighbor::IsClosed() const noexcept
 std::uint64_t Neighbor::NextDeadlineNanoseconds() noexcept
 {
   // The connection was closed and never opened again here, so nothing of it is due.
-  std::uint64_t next = m_isClosed ? Ipc::NO_DEADLINE : m_link.Calls().NextDeadlineNanoseconds();
+  std::uint64_t next = m_isClosed ? Ipc::NO_DEADLINE : m_link->Calls().NextDeadlineNanoseconds();
   for (const WaitingCall& call : m_waiting)
   {
     next = std::min(next, call.deadlineNanoseconds);

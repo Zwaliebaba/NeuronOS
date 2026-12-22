@@ -52,20 +52,20 @@ struct TwoBrokers
     auto& asked = machine.At(SENDER).runtimeAsked;
     for (std::uint8_t intent = _first; intent < _first + 2; ++intent)
     {
-      asked.push_back({.request = Encoding::SendCall{.caller = ObjectPrincipal(house.starter),
-                                                     .receiver = house.devices[CENTER].name,
-                                                     .capability = {.object = house.counter,
-                                                                    .delegation = Encoding::Delegation{Encoding::NameOf(invoke),
-                                                                                                       Encoding::NameOf(starterHosting)}},
-                                                     .interfaceHash = Filled(0x52),
-                                                     .operation = 3,
-                                                     .purpose = Encoding::FirstSend{.intent = Filled(intent),
-                                                                                    .endsAtNanoseconds = WALL_START + DAY},
-                                                     .evidence = Encoding::EvidencePolicy::Yours,
-                                                     .passedHandles = {},
-                                                     .values = {intent},
-                                                     .kept = {{.name = Filled(intent), .bytes = {intent}}}},
-                       .timeLeftNanoseconds = 20 * SECOND});
+      asked.push_back(
+        {.request = Encoding::SendCall{.caller = ObjectPrincipal(house.starter),
+                                       .receiver = house.devices[CENTER].name,
+                                       .capability = {.object = house.counter,
+                                                      .delegation =
+                                                        Encoding::Delegation{Encoding::NameOf(invoke), Encoding::NameOf(starterHosting)}},
+                                       .interfaceHash = Filled(0x52),
+                                       .operation = 3,
+                                       .purpose = Encoding::FirstSend{.intent = Filled(intent), .endsAtNanoseconds = WALL_START + DAY},
+                                       .evidence = Encoding::EvidencePolicy::Yours,
+                                       .passedHandles = {},
+                                       .values = {intent},
+                                       .kept = {{.name = Filled(intent), .bytes = {intent}}}},
+         .timeLeftNanoseconds = 20 * SECOND});
       asked.push_back({.request = Encoding::CommitVersion{.object = house.starter,
                                                           .follows = {house.starter},
                                                           .delegation = {},
@@ -82,8 +82,7 @@ struct TwoBrokers
   [[nodiscard]] bool HaveAllEnded() const
   {
     const auto& asked = machine.At(SENDER).runtimeAsked;
-    return std::ranges::all_of(asked,
-                       [](const RuntimeAsked& _one) { return _one.end.index() != 0; });
+    return std::ranges::all_of(asked, [](const RuntimeAsked& _one) { return _one.end.index() != 0; });
   }
 
   void CheckDone() const
@@ -123,9 +122,8 @@ struct TwoBrokers
     CheckStores();
     // Every one that the runtime was told is done, is kept.
     auto& asked = machine.At(SENDER).runtimeAsked;
-    const auto doneCount = static_cast<std::uint64_t>(std::ranges::count_if(asked,
-                                                                            [](const RuntimeAsked& _one)
-                                                                            { return std::holds_alternative<Encoding::RuntimeToBrokerAnswer>(_one.end); }));
+    const auto doneCount = static_cast<std::uint64_t>(std::ranges::count_if(
+      asked, [](const RuntimeAsked& _one) { return std::holds_alternative<Encoding::RuntimeToBrokerAnswer>(_one.end); }));
     Assert::IsTrue(numberAtCrash >= firstNumber + doneCount && numberAtCrash >= firstNumber + servedCount.size());
 
     asked.clear(); // the runtime went with the power, and with it what it had asked and what it still would
@@ -175,6 +173,30 @@ public:
       brokers.CheckDone();
       Assert::AreEqual(std::size_t{2}, brokers.servedCount.size());
       Assert::AreEqual(brokers.firstNumber + 4, brokers.machine.At(SENDER).store.Number());
+    }
+  }
+
+  TEST_METHOD(TheGateIsReplacedWhileTheyTalk)
+  {
+    // Whatever moment it comes at, everything ends as if it had not, and nothing is served twice.
+    for (std::size_t step = 20; step <= 400; step += 20)
+    {
+      TwoBrokers brokers(step);
+      brokers.machine.Start();
+      brokers.AskAll(5);
+      for (std::size_t count = 0; count < step; ++count)
+      {
+        static_cast<void>(brokers.machine.Simulation().Step());
+      }
+      for (const std::size_t place : {SENDER, RECEIVER})
+      {
+        brokers.machine.At(place).gateChange = step % 40 == 0 ? Installation::GateChange::NewFirst : Installation::GateChange::OldFirst;
+      }
+      Assert::IsTrue(brokers.machine.RunUntil([&brokers] { return brokers.HaveAllEnded(); }));
+      brokers.CheckDone();
+      Assert::IsTrue(brokers.servedCount.size() == 2 &&
+                     std::ranges::all_of(brokers.servedCount, [](const auto& _one) { return _one.second == 1; }));
+      Assert::IsFalse(brokers.machine.At(SENDER).exitStatus || brokers.machine.At(RECEIVER).exitStatus);
     }
   }
 

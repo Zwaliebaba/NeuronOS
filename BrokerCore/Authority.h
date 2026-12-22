@@ -53,8 +53,9 @@ public:
             const TrustedClock& _clock) noexcept;
 
   /// Whether a holder that acts on `_device` has a capability now, and with which rights.
-  [[nodiscard]] std::expected<Encoding::GrantedCapability, Refusal>
-  FindGrant(const Encoding::Principal& _holder, const Crypto::Hash256& _device, const Encoding::RemoteCapability& _capability) const noexcept;
+  [[nodiscard]] std::expected<Encoding::GrantedCapability, Refusal> FindGrant(const Encoding::Principal& _holder,
+                                                                              const Crypto::Hash256& _device,
+                                                                              const Encoding::RemoteCapability& _capability) const noexcept;
 
   /// A capability that is handed to an active object, or back to a caller, on `_device`. It names a token whose holder is
   /// already the one it is handed to. The hosting decision is that device's own, and is filled in. An object of another task than

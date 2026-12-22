@@ -187,8 +187,7 @@ std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token
     {
       return Refuse(Refusal::Invalid);
     }
-    if (const auto issued =
-          CheckIssued(token->signer, token->position, token->issuedAtNanoseconds, token->expiresAtNanoseconds, _basis);
+    if (const auto issued = CheckIssued(token->signer, token->position, token->issuedAtNanoseconds, token->expiresAtNanoseconds, _basis);
         !issued)
     {
       return issued;
@@ -288,8 +287,8 @@ std::expected<void, Refusal> Authority::CheckIssued(const Encoding::SigningDevic
 
 std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
 {
-  if (const auto issued = CheckIssued(_decision.signer, _decision.position, _decision.issuedAtNanoseconds,
-                                      _decision.expiresAtNanoseconds, _basis);
+  if (const auto issued =
+        CheckIssued(_decision.signer, _decision.position, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds, _basis);
       !issued)
   {
     return issued;
@@ -325,7 +324,8 @@ std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDeci
   return {};
 }
 
-std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Hash256& _object, const Crypto::Hash256& _device) const noexcept
+std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Hash256& _object,
+                                                               const Crypto::Hash256& _device) const noexcept
 {
   Refusal refusal = Refusal::NotAHost;
   std::optional<Crypto::Hash256> longest;

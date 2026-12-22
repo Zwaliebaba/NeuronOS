@@ -251,8 +251,8 @@ void CallReceiving::Finish(const std::shared_ptr<Received>& _received, Encoding:
   }
   auto served = std::make_shared<Encoding::BrokerToRuntimeAnswer>(std::move(_answer));
   // What can't be handed back can't be undone either, unless the call only read.
-  const PCode::Outcome withheld = std::holds_alternative<Encoding::ReadPurpose>(_received->call.purpose) ? PCode::Outcome::Rejected
-                                                                                                          : PCode::Outcome::NeedsChecking;
+  const PCode::Outcome withheld =
+    std::holds_alternative<Encoding::ReadPurpose>(_received->call.purpose) ? PCode::Outcome::Rejected : PCode::Outcome::NeedsChecking;
   m_parts.checks.Run(
     [this, _received, served, withheld](bool _isLast)
     {
@@ -283,9 +283,9 @@ void CallReceiving::Finish(const std::shared_ptr<Received>& _received, Encoding:
       if (!delegations.empty())
       {
         const auto collected = identity.credentials.Collect(identity.signer->Name().certificate, delegations);
-        auto written = collected ? Encoding::WriteCredentials(*collected)
-                                 : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(
-                                     std::unexpected(Encoding::EncodingFault::TooLarge));
+        auto written =
+          collected ? Encoding::WriteCredentials(*collected)
+                    : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::TooLarge));
         if (!written)
         {
           Refuse(_received->onAnswer, {.outcome = withheld, .detail = DetailOf(PCode::Detail::ResultTooLarge)});

@@ -295,11 +295,11 @@ public:
       Assert::IsTrue(scene.Send(scene.Sign(scene.Call())).outcome == Outcome::Done);
       scene.machine.At(0).served.clear();
       const Encoding::SignedRecord event =
-        isSuspended ? scene.house.Suspension(LAPTOP, EDGE, {})
-                    : scene.house.RootSigned(
-                        {.seen = scene.house.position,
-                         .body = Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}}},
-                        scene.house.rootKeys[1]);
+        isSuspended
+          ? scene.house.Suspension(LAPTOP, EDGE, {})
+          : scene.house.RootSigned({.seen = scene.house.position,
+                                    .body = Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}}},
+                                   scene.house.rootKeys[1]);
       const auto taken = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{event}});
       Assert::IsTrue(std::get<Encoding::KeyEventsTaken>(*taken.results).verdicts == std::vector{Encoding::RecordVerdict::Taken});
       // The session itself takes nothing from it any more, so the call ends without an answer.
@@ -435,9 +435,8 @@ public:
     {
       scene.machine.At(0).serve = [_handle](const Encoding::ServeCall&)
       {
-        return Encoding::BrokerToRuntimeAnswer{.outcome = Outcome::Done,
-                                               .detail = 0,
-                                               .results = Encoding::CallServed{.isWorkOwed = false, .handles = {_handle}, .values = {}}};
+        return Encoding::BrokerToRuntimeAnswer{
+          .outcome = Outcome::Done, .detail = 0, .results = Encoding::CallServed{.isWorkOwed = false, .handles = {_handle}, .values = {}}};
       };
       return scene.Send(scene.Sign(scene.Call()));
     };
@@ -470,8 +469,8 @@ public:
     Assert::IsTrue(withheld.outcome == Outcome::Rejected && withheld.message.empty());
     Assert::AreEqual(DetailOf(ServiceDetail::EgressRefused), withheld.detail);
 
-    const auto taken = scene.machine.AskAsStore(
-      0, Encoding::TakeCredentials{*Encoding::WriteCredentials(Household::Together({scene.starterHosting}))});
+    const auto taken =
+      scene.machine.AskAsStore(0, Encoding::TakeCredentials{*Encoding::WriteCredentials(Household::Together({scene.starterHosting}))});
     Assert::IsTrue(taken.outcome == Outcome::Done);
     const auto answer = ask();
     Assert::IsTrue(answer.outcome == Outcome::Done && answer.message == Bytes{7});

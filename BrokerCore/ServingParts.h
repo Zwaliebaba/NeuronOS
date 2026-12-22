@@ -63,6 +63,7 @@ void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreTo
 
 /// Takes credentials into the book, and has the store keep those that are new. Nobody waits for that: what is lost in a
 /// crash is offered again by whoever has a use for it.
-[[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const Encoding::Credentials& _credentials) noexcept;
+[[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts,
+                                                                   const Encoding::Credentials& _credentials) noexcept;
 
 } // namespace Neuron::BrokerCore

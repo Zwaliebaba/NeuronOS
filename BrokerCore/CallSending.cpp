@@ -199,9 +199,9 @@ bool CallSending::Sign(Sending& _sending, const std::optional<Encoding::ChainPla
     }
   }
   const auto collected = identity.credentials.Collect(identity.signer->Name().certificate, delegations);
-  auto credentials = collected ? Encoding::WriteCredentials(*collected)
-                               : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(
-                                   std::unexpected(Encoding::EncodingFault::TooLarge));
+  auto credentials =
+    collected ? Encoding::WriteCredentials(*collected)
+              : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::TooLarge));
   if (!credentials)
   {
     End(_sending, PCode::Outcome::Rejected, DetailOf(PCode::Detail::TooLarge));
@@ -226,9 +226,8 @@ void CallSending::CommitAndSend(const std::shared_ptr<Sending>& _sending) noexce
       }
       const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, _sending->signedCall.call);
       CommitPlan plan{.entries = {}, .item = name};
-      plan.entries.emplace_back(
-        Encoding::CommitLink{.device = m_parts.identity.Self(),
-                             .entry = {.number = _place.number, .item = name, .previous = _place.previous}});
+      plan.entries.emplace_back(Encoding::CommitLink{.device = m_parts.identity.Self(),
+                                                     .entry = {.number = _place.number, .item = name, .previous = _place.previous}});
       plan.entries.emplace_back(Encoding::CommitSignatures{_sending->signedCall.signatures});
       for (Encoding::KeptValue& value : _sending->asked.kept)
       {
@@ -309,8 +308,7 @@ void CallSending::Finish(const std::shared_ptr<Sending>& _sending, const Encodin
       Encoding::CallAnswered answered{.isWorkOwed = answer.isWorkOwed, .handles = {}, .values = answer.values};
       for (const Encoding::RemoteCapability& handle : answer.handles)
       {
-        auto handed =
-          m_parts.identity.authority.FindPassedGrant(asked.caller, m_parts.identity.Self(), handle, asked.capability.object);
+        auto handed = m_parts.identity.authority.FindPassedGrant(asked.caller, m_parts.identity.Self(), handle, asked.capability.object);
         if (!handed)
         {
           if (handed.error() == Refusal::CreationMissing && !_isLast)

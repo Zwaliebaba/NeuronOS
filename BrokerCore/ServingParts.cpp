@@ -12,9 +12,9 @@ namespace
 {
 
 template <class Results>
-void AnswerWith(Neighbor& _neighbor, Ipc::IncomingCallId _call, const Encoding::ServiceAnswer<Results>& _answer,
-                std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> (*_write)(
-                  const Encoding::ServiceAnswer<Results>&) noexcept) noexcept
+void AnswerWith(
+  Neighbor& _neighbor, Ipc::IncomingCallId _call, const Encoding::ServiceAnswer<Results>& _answer,
+  std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> (*_write)(const Encoding::ServiceAnswer<Results>&) noexcept) noexcept
 {
   auto record = _write(_answer);
   if (record && _neighbor.Answer(_call, std::move(*record)))

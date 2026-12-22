@@ -142,8 +142,7 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
     auto* sync = answer ? std::get_if<Encoding::PeerSyncAnswer>(&*answer) : nullptr;
     if (sync == nullptr)
     {
-      Say(_call,
-          {.outcome = PCode::Outcome::NeedsChecking, .detail = DetailOf(PCode::Detail::Faulted), .results = {}});
+      Say(_call, {.outcome = PCode::Outcome::NeedsChecking, .detail = DetailOf(PCode::Detail::Faulted), .results = {}});
       return;
     }
     Encoding::StoreToBrokerAnswer carried{.outcome = sync->outcome, .detail = sync->detail, .results = {}};
@@ -177,8 +176,8 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
     return;
   }
   const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
-  const std::uint64_t deadline = _arrived.timeLeftNanoseconds < Ipc::NO_DEADLINE - now ? now + _arrived.timeLeftNanoseconds
-                                                                                       : Ipc::NO_DEADLINE - 1;
+  const std::uint64_t deadline =
+    _arrived.timeLeftNanoseconds < Ipc::NO_DEADLINE - now ? now + _arrived.timeLeftNanoseconds : Ipc::NO_DEADLINE - 1;
   m_parts.store.Call(
     std::move(*request), SERVED_ANSWER_BYTES_MAX, deadline,
     [this, _from, onAnswer = std::move(_onAnswer)](CallResult&& _result)
@@ -214,8 +213,7 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
           }
           else
           {
-            onAnswer(
-              {.outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::EgressRefused), .message = {}});
+            onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::EgressRefused), .message = {}});
           }
           return CheckStep::Done;
         });

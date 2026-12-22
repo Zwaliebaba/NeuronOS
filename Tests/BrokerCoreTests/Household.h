@@ -163,10 +163,10 @@ public:
   {
     const Chain& chain = chains[_signer];
     const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
-    Bytes record = *Encoding::WriteKeyEvent(
-      {.seen = position,
-       .body = Encoding::SuspendDevice{
-         .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
+    Bytes record =
+      *Encoding::WriteKeyEvent({.seen = position,
+                                .body = Encoding::SuspendDevice{
+                                  .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record);
     Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, name));
     return {.record = std::move(record), .signatures = std::move(signatures)};
@@ -235,8 +235,8 @@ public:
 
   [[nodiscard]] static Encoding::Credentials Together(std::vector<Credential> _items)
   {
-    std::ranges::sort(_items, [](const Credential& _one, const Credential& _other)
-                      { return Encoding::NameOf(_one) < Encoding::NameOf(_other); });
+    std::ranges::sort(_items,
+                      [](const Credential& _one, const Credential& _other) { return Encoding::NameOf(_one) < Encoding::NameOf(_other); });
     return {.items = std::move(_items)};
   }
 

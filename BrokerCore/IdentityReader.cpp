@@ -43,17 +43,15 @@ template <class Result, class Request, class Fn> void IdentityReader::Ask(const 
                [this, goOn = std::forward<Fn>(_goOn)](CallResult&& _result)
                {
                  auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-                 auto answer = bytes != nullptr
-                                 ? Encoding::ReadBrokerToStoreAnswer(*bytes)
-                                 : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
-                                     std::unexpected(Encoding::EncodingFault::Truncated));
+                 auto answer = bytes != nullptr ? Encoding::ReadBrokerToStoreAnswer(*bytes)
+                                                : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
+                                                    std::unexpected(Encoding::EncodingFault::Truncated));
                  if (bytes != nullptr)
                  {
                    Crypto::SecureWipe(bytes->data(), bytes->size()); // one of them holds the keys (AGENTS.md R15)
                  }
-                 Result* result = answer && answer->outcome == PCode::Outcome::Done && answer->results
-                                    ? std::get_if<Result>(&*answer->results)
-                                    : nullptr;
+                 Result* result =
+                   answer && answer->outcome == PCode::Outcome::Done && answer->results ? std::get_if<Result>(&*answer->results) : nullptr;
                  if (result == nullptr)
                  {
                    Fail("the object store did not answer");
@@ -148,34 +146,34 @@ void IdentityReader::ReadEvents(std::uint64_t _start) noexcept
 
 void IdentityReader::ReadCredentials(std::uint64_t _start) noexcept
 {
-  Ask<Encoding::StoredCredentialsRead>(
-    Encoding::ReadStoredCredentials{_start},
-    [this, _start](Encoding::StoredCredentialsRead&& _read)
-    {
-      auto page = Encoding::ReadCredentials(_read.credentials);
-      if (!page || (!_read.isLast && _read.next <= _start))
-      {
-        Fail("the credentials can't be read");
-        return;
-      }
-      const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
-      for (std::size_t index = 0; index < page->items.size(); ++index)
-      {
-        // What cites a certificate of a later page is tried again at the end.
-        if (taken.verdicts[index] == RecordVerdict::NotYet && m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
-        {
-          m_waitingCredentials.items.push_back(std::move(page->items[index]));
-        }
-      }
-      if (_read.isLast)
-      {
-        SettleLog();
-      }
-      else
-      {
-        ReadCredentials(_read.next);
-      }
-    });
+  Ask<Encoding::StoredCredentialsRead>(Encoding::ReadStoredCredentials{_start},
+                                       [this, _start](Encoding::StoredCredentialsRead&& _read)
+                                       {
+                                         auto page = Encoding::ReadCredentials(_read.credentials);
+                                         if (!page || (!_read.isLast && _read.next <= _start))
+                                         {
+                                           Fail("the credentials can't be read");
+                                           return;
+                                         }
+                                         const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
+                                         for (std::size_t index = 0; index < page->items.size(); ++index)
+                                         {
+                                           // What cites a certificate of a later page is tried again at the end.
+                                           if (taken.verdicts[index] == RecordVerdict::NotYet &&
+                                               m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
+                                           {
+                                             m_waitingCredentials.items.push_back(std::move(page->items[index]));
+                                           }
+                                         }
+                                         if (_read.isLast)
+                                         {
+                                           SettleLog();
+                                         }
+                                         else
+                                         {
+                                           ReadCredentials(_read.next);
+                                         }
+                                       });
 }
 
 void IdentityReader::SettleLog() noexcept
@@ -186,8 +184,8 @@ void IdentityReader::SettleLog() noexcept
   do
   {
     waitingCount = m_waitingEvents.size() + m_waitingCredentials.items.size();
-    std::erase_if(m_waitingEvents, [this](const Encoding::SignedRecord& _event)
-                  { return m_identity->log.TakeEvent(_event) == RecordVerdict::Taken; });
+    std::erase_if(m_waitingEvents,
+                  [this](const Encoding::SignedRecord& _event) { return m_identity->log.TakeEvent(_event) == RecordVerdict::Taken; });
     const CredentialBook::Taken taken = m_identity->credentials.Take(m_waitingCredentials);
     std::size_t index = 0;
     std::erase_if(m_waitingCredentials.items,
