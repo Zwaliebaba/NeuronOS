@@ -144,16 +144,17 @@ std::string ReadFile(const std::filesystem::path& _path)
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-/// Whether the probe is built beside this suite: it is in every configuration but Asan.
-bool ProbeIsBuilt()
-{
+/// A test that needs the probe, which Asan does not build. There it is marked as ignored, so that vstest counts it as skipped and not
+/// as passed (ADR-070).
 #if defined(__SANITIZE_ADDRESS__)
-  Logger::WriteMessage("PortProbe is not built in Asan: skipped\n");
-  return false;
+#   define PROBE_TEST_METHOD(_name)     \
+     BEGIN_TEST_METHOD_ATTRIBUTE(_name) \
+     TEST_IGNORE()                      \
+     END_TEST_METHOD_ATTRIBUTE()        \
+     TEST_METHOD(_name)
 #else
-  return true;
+#   define PROBE_TEST_METHOD(_name) TEST_METHOD(_name)
 #endif
-}
 
 /// What the probe writes as its records (Tests/PortProbe/Main.cpp).
 std::string ProbeRecord(std::uint64_t _number)
@@ -546,10 +547,8 @@ public:
     Assert::IsTrue(IsFault(port->OpenStore("more"), Platform::PortFault::Exhausted));
   }
 
-  TEST_METHOD(AStoppedProcessLosesNoDurableRecord)
+  PROBE_TEST_METHOD(AStoppedProcessLosesNoDurableRecord)
   {
-    if (!ProbeIsBuilt())
-      return;
     // The probe writes a store, confined, and is stopped in the middle of a write, three times over. Each time every
     // record it was told was durable is there, and what is there is its records in order.
     const auto installation = EmptyInstallation(L"Stopped");
@@ -578,10 +577,8 @@ public:
     }
   }
 
-  TEST_METHOD(OnlyAProcessGrantedStorageReachesTheStores)
+  PROBE_TEST_METHOD(OnlyAProcessGrantedStorageReachesTheStores)
   {
-    if (!ProbeIsBuilt())
-      return;
     const auto installation = EmptyInstallation(L"Granted");
     auto port = OpenIn(installation);
     port->CloseStore(OpenWhole(*port, "chunks").id);

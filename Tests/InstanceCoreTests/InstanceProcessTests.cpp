@@ -25,11 +25,13 @@ namespace Neuron::InstanceCoreTests
 TEST_CLASS(InstanceProcessTests)
 {
 public:
+#if defined(__SANITIZE_ADDRESS__) // vstest counts it as skipped then, and not as passed (ADR-070)
+  BEGIN_TEST_METHOD_ATTRIBUTE(AConfinedProcessRunsAComponentThatPrints)
+  TEST_IGNORE()
+  END_TEST_METHOD_ATTRIBUTE()
+#endif
   TEST_METHOD(AConfinedProcessRunsAComponentThatPrints)
   {
-#if defined(__SANITIZE_ADDRESS__)
-    Logger::WriteMessage("Instance is not built in Asan: skipped\n");
-#else
     const auto folder = std::filesystem::temp_directory_path() / L"NeuronCoreInstanceTests";
     std::filesystem::create_directories(folder);
     const std::u8string installation = folder.u8string();
@@ -49,7 +51,6 @@ public:
     Assert::AreEqual(std::size_t{2}, script.answers.size());
     Assert::IsTrue(script.instanceExit.has_value());
     Assert::AreEqual(static_cast<std::uint32_t>(InstanceCore::InstanceExit::Closed), script.instanceExit.value_or(UINT32_MAX));
-#endif
   }
 };
 
