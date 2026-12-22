@@ -48,9 +48,9 @@ Crypto::Hash256 HashFromHex(std::string_view _hex)
 }
 
 constexpr std::initializer_list<HashKind> EVERY_KIND = {
-  HashKind::Blob,        HashKind::Chunk,           HashKind::Change,    HashKind::Manifest, HashKind::KeyEvent,
-  HashKind::EpochRecord, HashKind::Component,       HashKind::Interface, HashKind::KeyGroup, HashKind::WorkingKeyCertificate,
-  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,      HashKind::Intent,   HashKind::Request,
+  HashKind::Blob,        HashKind::Chunk,           HashKind::Change,     HashKind::Manifest, HashKind::KeyEvent,
+  HashKind::EpochRecord, HashKind::Component,       HashKind::Interface,  HashKind::KeyGroup, HashKind::WorkingKeyCertificate,
+  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,       HashKind::Intent,   HashKind::Request,
   HashKind::ChainLink,   HashKind::KeyGrant,        HashKind::WrapContext};
 
 } // namespace

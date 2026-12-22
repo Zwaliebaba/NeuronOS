@@ -11,8 +11,8 @@ there, and nothing has run on ARM64 ([ADR-016](ADR/ADR-016-arm64-is-built-not-ru
 ## In short
 
 The tools that make a component, and the machine that verifies and runs one, are built. The
-distributed system the design is about is not started: there is no service, no launcher, and
-nothing that joins the runtime to the port.
+distributed system the design is about has barely begun: of its services only the network gate is
+built, there is no launcher, and nothing joins the runtime to the port.
 
 ## What is built
 
@@ -24,7 +24,8 @@ nothing that joins the runtime to the port.
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
-| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. Nothing uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. No service uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **The network gate** | The first stage's: cookies, the pieces of a message, limits on what one sender and all of them may cost, and sending for the broker. It has run on simulated machines only, against a stand-in for the broker. | `GateCore`, `Gate`; [ADR-051](ADR/ADR-051-the-network-gate.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
@@ -48,7 +49,7 @@ nothing that joins the runtime to the port.
 | Active objects and hosting | [ActiveObjects.md](ActiveObjects.md) |
 | Placement, egress and checking results | [Execution.md](Execution.md) |
 | Intents, retries and the evidence for an outcome | [Failure.md](Failure.md) |
-| The services, the launcher, the network gate, and the IPC messages between them | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
+| The other services, the launcher, and the IPC messages between them | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
 | The workspace and agents, which are not in the first stage | [Workspace.md](Workspace.md) |
 
 ## What the first prototype still needs
@@ -63,7 +64,7 @@ Still to be built:
 - A signature scheme for the software device keys, which needs an ADR first
   ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.
-- The launcher, the identity broker, the network gate, the object store, the runtime's service and
+- The launcher, the identity broker, the object store, the runtime's service and
   its instance program.
 - The fixture tool that makes the key-event log, and the counter, the one merge type of this stage.
 
