@@ -150,6 +150,7 @@ PROJECTS = {
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
+  "MergeFuzz": "Fuzz/MergeFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
   "Ledger": "Apps/Ledger",
@@ -222,6 +223,7 @@ ALLOWED_DEPENDENCIES = {
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The fuzz target of every reader in Encoding (ADR-043).
   "EncodingFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "MergeFuzz": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # A call's record is bytes to Ipc, so it meets no Encoding; PCode is for the outcome of a call without an answer (ADR-044).
   "Ipc": {"Platform", "PCode", "CoreLibrary"},
   "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},

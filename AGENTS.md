@@ -227,7 +227,8 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
-└── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+└── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project

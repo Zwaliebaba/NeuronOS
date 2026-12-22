@@ -467,6 +467,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
   what gives way when it is full.
 - **How concurrent register values are shown to you.** The algorithm behind each type is decided
-  ([ADR-048](ADR/ADR-048-the-merge-types.md)); how an operation is stored is not yet.
+  ([ADR-048](ADR/ADR-048-the-merge-types.md)), and so are the bytes of a change's operations
+  ([ADR-053](ADR/ADR-053-the-content-of-a-change.md)).
 - **App-supplied merge functions**, if the fixed set proves too small.
 - **Moving a deciding device, and quorum consensus**, together with the fencing rule both need.
