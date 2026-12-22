@@ -31,6 +31,9 @@ public:
   /// What this device's runtime seals its own records under. It never leaves the device, and a device that has the
   /// unwrapping key has this one.
   [[nodiscard]] const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& KeepingKey() const noexcept;
+  /// What the broker mixes into every key and every wrap it makes, beside what the platform's generator gives. It stays
+  /// in the broker.
+  [[nodiscard]] const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& HedgingKey() const noexcept;
 
   /// Only Open makes one.
   explicit Unwrapper(std::span<const std::uint8_t, Crypto::XWING_SEED_BYTES> _seed) noexcept;
@@ -39,6 +42,7 @@ private:
   Crypto::XWingPrivateKey m_key;
   Crypto::Hash256 m_group{};
   Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES> m_keepingKey;
+  Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES> m_hedgingKey;
 };
 
 } // namespace Neuron::BrokerCore

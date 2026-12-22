@@ -18,6 +18,7 @@ namespace
 
 // What the keeping key is bound to beside the device (RFC 5869, the info). Another use of the seed takes another label.
 constexpr std::string_view KEEPING_KEY_LABEL = "NeuronCore keeping key 1";
+constexpr std::string_view HEDGING_KEY_LABEL = "NeuronCore hedging key 1";
 
 } // namespace
 
@@ -59,6 +60,10 @@ std::unique_ptr<Unwrapper> Unwrapper::Open(const Encoding::DeviceKeys& _keys, co
   std::array<std::uint8_t, KEEPING_KEY_LABEL.size() + Crypto::HASH256_BYTES> info{};
   std::ranges::copy(_keys.device, std::ranges::copy(KEEPING_KEY_LABEL, info.begin()).out);
   static_cast<void>(Crypto::HkdfExpand(seed, info, unwrapper->m_keepingKey.Fill())); // one block, which HKDF always gives
+  // The broker's own key is another one, so that what the runtime is handed says nothing of what the broker mixes in.
+  std::array<std::uint8_t, HEDGING_KEY_LABEL.size() + Crypto::HASH256_BYTES> hedgingInfo{};
+  std::ranges::copy(_keys.device, std::ranges::copy(HEDGING_KEY_LABEL, hedgingInfo.begin()).out);
+  static_cast<void>(Crypto::HkdfExpand(seed, hedgingInfo, unwrapper->m_hedgingKey.Fill()));
   return unwrapper;
 }
 
@@ -75,6 +80,11 @@ const Crypto::XWingPrivateKey& Unwrapper::Key() const noexcept
 const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& Unwrapper::KeepingKey() const noexcept
 {
   return m_keepingKey;
+}
+
+const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& Unwrapper::HedgingKey() const noexcept
+{
+  return m_hedgingKey;
 }
 
 } // namespace Neuron::BrokerCore

@@ -155,6 +155,7 @@
     <ClCompile Include="AppPublication.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
+    <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />

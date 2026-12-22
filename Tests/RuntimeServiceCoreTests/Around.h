@@ -216,7 +216,9 @@ private:
         const Desk::Request& request = m_desk.toServe.front();
         const auto called = broker->second->Calls().Call(Encoding::WriteBrokerToRuntime(request.call).value_or(std::vector<std::uint8_t>{}),
                                                          ANSWER_ROOM, m_port.MonotonicNanoseconds() + request.waitNanoseconds);
-        if (!called && called.error() == Ipc::CallFault::Full)
+        // A channel that closed is the old runtime's, whose end this program is told of in a moment: the call waits for
+        // the new one, as a caller's next attempt would, and does not use up an attempt for every turn until then.
+        if (!called && (called.error() == Ipc::CallFault::Full || called.error() == Ipc::CallFault::Closed))
         {
           break;
         }

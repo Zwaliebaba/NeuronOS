@@ -9,6 +9,7 @@
 #include "Encoding/Token.h"
 #include "Ipc/Frame.h"
 #include "RuntimeServiceCore/AppLinks.h"
+#include "Crypto/SecureWipe.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "Rules/Intent.h"
 
@@ -289,19 +290,50 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
     }
     return;
   }
-  if (const auto kept = m_kept.find(waiting.kept); kept != m_kept.end())
+  // What the start reads is the start's, also where the record's intent was taken meanwhile.
+  if (const auto kept = m_kept.find(waiting.kept); kept != m_kept.end() && waiting.what != What::ReadKept)
   {
     HandleKept(kept->second, waiting.what, _record, _end);
     return;
   }
   if (!_end)
   {
-    HandleStartup(waiting.what, _record);
+    HandleStartup(waiting.what, waiting.kept, _record);
+  }
+  else if (waiting.what == What::KeepingKey)
+  {
+    m_keyAskAtNanoseconds = m_now.monotonicNanoseconds + m_settings.attemptGapNanoseconds;
   }
 }
 
-void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept
+void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::span<const std::uint8_t> _record) noexcept
 {
+  if (_what == What::KeepingKey)
+  {
+    auto brokerAnswer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+    auto* const found = brokerAnswer && brokerAnswer->outcome == PCode::Outcome::Done && brokerAnswer->results
+                          ? std::get_if<Encoding::KeepingKeyFound>(&*brokerAnswer->results)
+                          : nullptr;
+    if (found == nullptr)
+    {
+      m_keyAskAtNanoseconds = m_now.monotonicNanoseconds + m_settings.attemptGapNanoseconds;
+      return;
+    }
+    m_keeping.emplace(found->key);
+    Crypto::SecureWipeObject(found->key);
+    Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
+        {.what = What::ListKept, .serving = 0, .kept = {}});
+    Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = Encoding::STARTED_PROGRAMS_NAME}),
+        Ipc::NO_DEADLINE, {.what = What::ReadPrograms, .serving = 0, .kept = {}});
+    for (const std::uint64_t early : std::exchange(m_early, {}))
+    {
+      if (Serving* const serving = ServingOf(early))
+      {
+        Admit(*serving);
+      }
+    }
+    return;
+  }
   const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
   if (_what == What::ListKept)
   {
@@ -313,7 +345,7 @@ void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _recor
     for (const Crypto::Hash256& name : listed->names)
     {
       Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = name}), Ipc::NO_DEADLINE,
-          {.what = What::ReadKept, .serving = 0, .kept = {}});
+          {.what = What::ReadKept, .serving = 0, .kept = name});
     }
     if (!listed->isLast && !listed->names.empty())
     {
@@ -350,7 +382,7 @@ void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _recor
       return;
     }
     // Whatever else is kept under the runtime's names is not a record of these, and is left alone.
-    const auto record = ReadRuntimeRecord(*read->bytes);
+    const auto record = OpenedRecord(_name, *read->bytes);
     if (const auto* kept = record ? std::get_if<KeptIntentRecord>(&*record) : nullptr)
     {
       TakeKept(*kept);
@@ -361,11 +393,40 @@ void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _recor
 void RuntimeCore::Start(const Moment& _now) noexcept
 {
   m_now = _now;
-  Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
-      {.what = What::ListKept, .serving = 0, .kept = {}});
-  Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = Encoding::STARTED_PROGRAMS_NAME}), Ipc::NO_DEADLINE,
-      {.what = What::ReadPrograms, .serving = 0, .kept = {}});
+  AskKeepingKey();
   Settle();
+}
+
+void RuntimeCore::AskKeepingKey() noexcept
+{
+  // Nothing the runtime keeps can be read or written without it, so nothing else begins before it is here.
+  m_keyAskAtNanoseconds = Ipc::NO_DEADLINE;
+  Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindKeepingKey{}), Ipc::NO_DEADLINE,
+      {.what = What::KeepingKey, .serving = 0, .kept = {}});
+}
+
+std::vector<std::uint8_t> RuntimeCore::SealedRecord(const Crypto::Hash256& _name, const RuntimeRecord& _record) const noexcept
+{
+  auto written = WriteRuntimeRecord(_record);
+  // Without the two there is nothing the store may hold, and a record of no bytes is one that nobody reads.
+  return written && m_keeping ? m_keeping->SealRecord(_name, *written) : std::vector<std::uint8_t>{};
+}
+
+std::optional<RuntimeRecord> RuntimeCore::OpenedRecord(const Crypto::Hash256& _name, std::span<const std::uint8_t> _sealed) const noexcept
+{
+  const auto opened = m_keeping ? m_keeping->OpenRecord(_name, _sealed) : std::nullopt;
+  if (!opened)
+  {
+    return std::nullopt;
+  }
+  auto record = ReadRuntimeRecord(*opened);
+  return record ? std::optional<RuntimeRecord>{std::move(*record)} : std::nullopt;
+}
+
+std::vector<std::uint8_t> RuntimeCore::SealedReply(const Crypto::Hash256& _intent, const StoredAnswer& _answer) const noexcept
+{
+  auto written = WriteStoredAnswer(_answer);
+  return written && m_keeping ? m_keeping->SealReply(_intent, *written) : std::vector<std::uint8_t>{};
 }
 
 void RuntimeCore::OnAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -416,7 +477,7 @@ RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) no
 
 std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = Ipc::NO_DEADLINE;
+  std::uint64_t next = m_keyAskAtNanoseconds;
   for (const auto& [id, serving] : m_servings)
   {
     if (serving.stage != Stage::Committing)
@@ -441,6 +502,10 @@ std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 void RuntimeCore::OnTime(const Moment& _now) noexcept
 {
   m_now = _now;
+  if (m_keyAskAtNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    AskKeepingKey();
+  }
   std::vector<std::uint64_t> late;
   for (const auto& [id, serving] : m_servings)
   {
@@ -655,6 +720,25 @@ void RuntimeCore::Enqueue(Serving _serving) noexcept
     FinishNone(serving, PCode::Outcome::Busy);
     return;
   }
+  if (!m_keeping)
+  {
+    // The runtime has just started and does not have its keeping key yet, so it can read nothing it kept. The call
+    // waits for the key as it would wait for the object, and its deadline counts meanwhile.
+    if (m_early.size() >= EARLY_CALLS_MAX)
+    {
+      FinishNone(serving, PCode::Outcome::Busy);
+      return;
+    }
+    m_early.push_back(id);
+    return;
+  }
+  Admit(serving);
+}
+
+void RuntimeCore::Admit(Serving& _serving) noexcept
+{
+  Serving& serving = _serving;
+  const std::uint64_t id = serving.id;
   ObjectQueue& queue = m_objects[serving.object];
   if (!queue.active)
   {
@@ -771,7 +855,8 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces));
+  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces),
+                       m_epochKeys);
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1153,8 +1238,7 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
   FlushConsole(_serving);
   if (_serving.stagedAdd || _serving.stagedValue)
   {
-    _serving.stage = Stage::Sealing;
-    AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindEpoch{.object = _serving.object}), What::Epoch);
+    Seal(_serving);
     return;
   }
   if (!_serving.intent || (!_serving.hasRecord && _serving.stagedKept.empty() && !_serving.delivered && !_serving.program))
@@ -1167,10 +1251,10 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
   _serving.stage = Stage::Committing;
   Encoding::CommitKeptValues commit;
   _serving.record.answer = _serving.answer;
-  commit.set.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
+  commit.set.push_back({.name = ActivationRecordName(*_serving.intent), .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)});
   for (const KeptIntentRecord& kept : _serving.stagedKept)
   {
-    commit.set.push_back({.name = KeptIntentName(kept.intent), .bytes = OrEmpty(WriteRuntimeRecord(kept))});
+    commit.set.push_back({.name = KeptIntentName(kept.intent), .bytes = SealedRecord(KeptIntentName(kept.intent), kept)});
   }
   std::ranges::sort(commit.set, {}, &Encoding::KeptValue::name);
   if (_serving.delivered)
@@ -1178,6 +1262,14 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
     commit.forget.push_back(*_serving.delivered);
   }
   AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(commit), What::CommitKept);
+}
+
+void RuntimeCore::Seal(Serving& _serving) noexcept
+{
+  // The broker says which epoch the object is written under now, and starts one where the last one ended (ADR-072).
+  _serving.stage = Stage::Sealing;
+  AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindEpoch{.object = _serving.object, .epoch = std::nullopt}),
+         What::Epoch);
 }
 
 void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept
@@ -1196,11 +1288,11 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
                                            .caller = _serving.call.caller,
                                            .fingerprint = _serving.call.fingerprint,
                                            .endsAtNanoseconds = _serving.endsAtNanoseconds,
-                                           .reply = OrEmpty(WriteStoredAnswer(_serving.answer))};
+                                           .reply = SealedReply(*_serving.intent, _serving.answer)};
   }
   for (const KeptIntentRecord& kept : _serving.stagedKept)
   {
-    commit.kept.push_back({.name = KeptIntentName(kept.intent), .bytes = OrEmpty(WriteRuntimeRecord(kept))});
+    commit.kept.push_back({.name = KeptIntentName(kept.intent), .bytes = SealedRecord(KeptIntentName(kept.intent), kept)});
   }
   if (_serving.delivered)
   {
@@ -1208,7 +1300,7 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
     {
       KeptIntentRecord delivered = found->second.record;
       delivered.state = KeptState::Delivered;
-      commit.kept.push_back({.name = *_serving.delivered, .bytes = OrEmpty(WriteRuntimeRecord(delivered))});
+      commit.kept.push_back({.name = *_serving.delivered, .bytes = SealedRecord(*_serving.delivered, delivered)});
     }
   }
   std::ranges::sort(commit.kept, {}, &Encoding::KeptValue::name);
@@ -1242,6 +1334,15 @@ void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _
     {
       // The same intent was committed meanwhile: its answer is the answer.
       AnswerFromStored(_serving, committed->refusal.knownIntent->reply, committed->refusal.knownIntent->fingerprint);
+      return;
+    }
+    if (answer && answer->outcome == PCode::Outcome::Rejected &&
+        answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::EpochEnded) && !_serving.hasSealedAgain)
+    {
+      // The epoch ended between the sealing and the commit: a reader was removed, or the broker began again. Nothing
+      // was committed, and the same content is sealed once more under the epoch that counts now.
+      _serving.hasSealedAgain = true;
+      Seal(_serving);
       return;
     }
     isDone = answer && answer->outcome == PCode::Outcome::Done && committed != std::nullopt && committed->change.has_value();
@@ -1286,8 +1387,10 @@ void RuntimeCore::AnswerFromStored(Serving& _serving, std::span<const std::uint8
     FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
     return;
   }
-  auto stored = ReadStoredAnswer(_reply);
-  if (!stored)
+  // Another device's runtime sealed its answers under a key this one does not have (ADR-073).
+  const auto opened = m_keeping && _serving.intent ? m_keeping->OpenReply(*_serving.intent, _reply) : std::nullopt;
+  auto stored = ReadStoredAnswer(opened ? std::span<const std::uint8_t>{*opened} : std::span<const std::uint8_t>{});
+  if (!opened || !stored)
   {
     // The intent was carried out, and what was answered can't be read back.
     Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
@@ -1421,7 +1524,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       isRead = true;
       if (kept->bytes)
       {
-        auto record = ReadRuntimeRecord(*kept->bytes);
+        auto record = _serving.intent ? OpenedRecord(ActivationRecordName(*_serving.intent), *kept->bytes) : std::nullopt;
         ActivationRecord* const activation = record ? std::get_if<ActivationRecord>(&*record) : nullptr;
         isRead = activation != nullptr && _serving.intent && activation->intent == *_serving.intent;
         if (isRead)
@@ -1542,6 +1645,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::Changes:
   case What::Judge:
   case What::Chunk:
+  case What::ReadEpoch:
     if (_serving.reading && _serving.callOut)
     {
       ContentReading& reading = *_serving.reading;
@@ -1580,14 +1684,41 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
               reading.chunks.clear();
               reading.nextChunk = 0;
             }
-            reading.chunks.push_back(manifest->chunks.front().address);
+            reading.chunks.push_back(manifest->chunks.front());
           }
           reading.versions.clear();
         }
       }
-      else if (const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+      else if (_what == What::ReadEpoch)
       {
-        const auto content = OpenContent(item->bytes);
+        // The broker opens this device's wrap of the key, or asks a home device for one (ADR-072).
+        auto brokerAnswer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+        auto* const epoch = brokerAnswer && brokerAnswer->outcome == PCode::Outcome::Done && brokerAnswer->results
+                              ? std::get_if<Encoding::EpochFound>(&*brokerAnswer->results)
+                              : nullptr;
+        isRead = epoch != nullptr && reading.nextChunk < reading.chunks.size() && epoch->epoch == reading.chunks[reading.nextChunk].epoch;
+        if (isRead)
+        {
+          m_epochKeys.Keep(epoch->epoch, epoch->key);
+        }
+        if (epoch != nullptr)
+        {
+          Crypto::SecureWipeObject(epoch->key);
+        }
+      }
+      else if (const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
+               item != std::nullopt && reading.nextChunk < reading.chunks.size())
+      {
+        const Encoding::ManifestChunk named = reading.chunks[reading.nextChunk];
+        const EpochKey* const key = m_epochKeys.Find(named.epoch);
+        if (key == nullptr)
+        {
+          ContinueBase(_serving); // the key was dropped meanwhile, and is asked for again
+          return;
+        }
+        const auto content = Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) == named.address
+                               ? OpenContent(*key, named.epoch, named.writer, item->bytes)
+                               : std::nullopt;
         isRead = content.has_value();
         if (isRead && std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode))
         {
@@ -1665,16 +1796,22 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     return;
   case What::Epoch:
   {
-    const auto epoch = DoneResultsOf<Encoding::EpochFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
-    if (epoch == std::nullopt)
+    const StoredAnswer failed{.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
+                              .detail = 0,
+                              .isWorkOwed = false,
+                              .values = {}};
+    auto brokerAnswer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+    auto* const epoch = brokerAnswer && brokerAnswer->outcome == PCode::Outcome::Done && brokerAnswer->results
+                          ? std::get_if<Encoding::EpochFound>(&*brokerAnswer->results)
+                          : nullptr;
+    if (epoch == nullptr)
     {
-      Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
-                        .detail = 0,
-                        .isWorkOwed = false,
-                        .values = {}});
+      Finish(_serving, failed);
       return;
     }
-    _serving.epoch = *epoch;
+    m_epochKeys.Keep(epoch->epoch, epoch->key);
+    Crypto::SecureWipeObject(epoch->key);
+    _serving.epoch = *epoch; // which epoch and which writer; the key is not kept with the call
     std::vector<std::uint8_t> content;
     if (_serving.stagedAdd)
     {
@@ -1684,8 +1821,15 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     {
       content = *_serving.stagedValue;
     }
-    AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = SealContent(content)}), What::KeepChunk);
+    const EpochKey* const key = m_epochKeys.Find(_serving.epoch.epoch);
+    auto chunk = key != nullptr ? SealContent(*key, _serving.epoch.epoch, _serving.epoch.writer, content) : std::nullopt;
+    if (!chunk)
+    {
+      Finish(_serving, failed);
+      return;
+    }
+    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = std::move(*chunk)}),
+           What::KeepChunk);
     return;
   }
   case What::KeepChunk:
@@ -1707,6 +1851,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     OnCommitted(_serving, _record, _end);
     return;
   case What::Ignored:
+  case What::KeepingKey:
   case What::ListKept:
   case What::ReadKept:
   case What::KeptHosts:
@@ -2162,7 +2307,7 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
     AskFor(
       _serving, Neighbor::Store,
       Encoding::WriteRuntimeToStore(Encoding::CommitKeptValues{
-        .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))}}, .forget = {}}),
+        .set = {{.name = ActivationRecordName(*_serving.intent), .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)}}, .forget = {}}),
       What::RecordStart);
     return;
   }
@@ -2221,7 +2366,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
       }
       *found = {.callNumber = callOut.request.callNumber, .fingerprint = callOut.fingerprint, .receiver = receiver};
       send.purpose = Encoding::FirstSend{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
-      send.kept.push_back({.name = ActivationRecordName(intent), .bytes = OrEmpty(WriteRuntimeRecord(_serving.record))});
+      send.kept.push_back({.name = ActivationRecordName(intent), .bytes = SealedRecord(ActivationRecordName(intent), _serving.record)});
     }
   }
   ++_serving.waitingCount;
@@ -2432,9 +2577,16 @@ void RuntimeCore::ContinueBase(Serving& _serving) noexcept
   // Where one device decides, the value is the last admitted version's, so only that one is read, at the end.
   if (reading.nextChunk < reading.chunks.size() && (!isDecided || reading.isLast))
   {
+    const Encoding::ManifestChunk named = reading.chunks[reading.nextChunk];
+    if (m_epochKeys.Find(named.epoch) == nullptr)
+    {
+      AskFor(_serving, Neighbor::Broker,
+             Encoding::WriteRuntimeToBroker(Encoding::FindEpoch{.object = _serving.object, .epoch = named.epoch}), What::ReadEpoch);
+      return;
+    }
     AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(Encoding::ReadItem{
-             .kind = Encoding::StoredItemKind::Chunk, .name = reading.chunks[reading.nextChunk], .object = _serving.object}),
+           Encoding::WriteRuntimeToStore(
+             Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = named.address, .object = _serving.object}),
            What::Chunk);
     return;
   }
@@ -2536,7 +2688,7 @@ void RuntimeCore::SendKept(Kept& _kept) noexcept
     _kept.sending.wasSent = true;
     _kept.sending.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
     send.purpose = Encoding::FirstSend{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.sending.endsAtNanoseconds};
-    send.kept.push_back({.name = name, .bytes = OrEmpty(WriteRuntimeRecord(_kept.sending))});
+    send.kept.push_back({.name = name, .bytes = SealedRecord(name, _kept.sending)});
   }
   // Nobody waits for a kept intent, so each attempt takes the deadline the object stated (AGENTS.md R22).
   Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(send), After(m_now.monotonicNanoseconds, _kept.record.attemptNanoseconds),
@@ -2553,7 +2705,7 @@ void RuntimeCore::ResolveKept(Kept& _kept, PCode::Outcome _outcome, std::uint32_
   const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
   Ask(Neighbor::Store, 0,
       Encoding::WriteRuntimeToStore(
-        Encoding::CommitKeptValues{.set = {{.name = name, .bytes = OrEmpty(WriteRuntimeRecord(_kept.sending))}}, .forget = {}}),
+        Encoding::CommitKeptValues{.set = {{.name = name, .bytes = SealedRecord(name, _kept.sending)}}, .forget = {}}),
       After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptResolve, .serving = 0, .kept = name});
 }
 

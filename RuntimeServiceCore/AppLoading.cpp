@@ -5,6 +5,7 @@
 #include "Encoding/Change.h"
 #include "PCode/ComponentFile.h"
 #include "RuntimeServiceCore/AppLinks.h"
+#include "Crypto/SecureWipe.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 
 #include <algorithm>
@@ -30,11 +31,12 @@ template <class Results, class Answer>
 } // namespace
 
 AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape,
-                       std::vector<Crypto::Hash256> _provided) noexcept
+                       std::vector<Crypto::Hash256> _provided, EpochKeys& _keys) noexcept
   : m_app(_app),
     m_component(_component),
     m_readShape(_readShape),
-    m_provided(std::move(_provided))
+    m_provided(std::move(_provided)),
+    m_keys(&_keys)
 {
 }
 
@@ -63,8 +65,14 @@ std::optional<AppAsk> AppLoading::Next() noexcept
   m_isWaiting = true;
   const auto readChunk = [this](std::size_t _index)
   {
-    m_asked = m_versions[m_line.back()].chunks[_index].address;
-    return AppAsk{Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = m_asked, .object = m_app}}};
+    m_asked = m_versions[m_line.back()].chunks[_index];
+    m_isKeyAsked = m_keys->Find(m_asked.epoch) == nullptr;
+    if (m_isKeyAsked)
+    {
+      return AppAsk{Encoding::RuntimeToBroker{Encoding::FindEpoch{.object = m_app, .epoch = m_asked.epoch}}};
+    }
+    return AppAsk{
+      Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = m_asked.address, .object = m_app}}};
   };
   switch (m_step)
   {
@@ -107,13 +115,36 @@ void AppLoading::Take(std::span<const std::uint8_t> _record) noexcept
   case Step::Publication:
   case Step::Builds:
   {
+    if (m_isKeyAsked)
+    {
+      auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+      auto* const epoch = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                            ? std::get_if<Encoding::EpochFound>(&*answer->results)
+                            : nullptr;
+      if (epoch != nullptr && epoch->epoch == m_asked.epoch)
+      {
+        m_keys->Keep(epoch->epoch, epoch->key);
+      }
+      else
+      {
+        // This device was not given the key, or nobody who has it can be reached now.
+        Refuse(PCode::Outcome::NotAvailableOffline);
+      }
+      if (epoch != nullptr)
+      {
+        Crypto::SecureWipeObject(epoch->key);
+      }
+      return;
+    }
     const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
-    if (item != std::nullopt && Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) != m_asked)
+    if (item != std::nullopt && Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) != m_asked.address)
     {
       Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
       return;
     }
-    const auto content = item != std::nullopt ? OpenContent(item->bytes) : std::nullopt;
+    const EpochKey* const key = m_keys->Find(m_asked.epoch);
+    const auto content =
+      item != std::nullopt && key != nullptr ? OpenContent(*key, m_asked.epoch, m_asked.writer, item->bytes) : std::nullopt;
     if (!content)
     {
       // The version is known here and its content is not, or not readable yet.

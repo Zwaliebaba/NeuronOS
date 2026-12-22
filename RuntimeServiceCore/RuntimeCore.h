@@ -20,8 +20,10 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/StartedPrograms.h"
 #include "Ipc/CallEvent.h"
+#include "Ipc/Frame.h"
 #include "RuntimeServiceCore/AppLoading.h"
 #include "RuntimeServiceCore/ComponentShape.h"
+#include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 
 #include <cstddef>
@@ -177,6 +179,7 @@ private:
     Changes,
     Judge,
     Chunk,
+    ReadEpoch,
     RecordStart,
     Hosts,
     Rank,
@@ -186,6 +189,7 @@ private:
     Commit,
     CommitKept,
     Ignored,
+    KeepingKey,
     ListKept,
     ReadKept,
     KeptHosts,
@@ -259,7 +263,7 @@ private:
   {
     std::uint64_t nextChange = 0;
     std::vector<Encoding::StoredVersion> versions; // those read and not yet judged or summed
-    std::vector<Crypto::Hash256> chunks;           // of admitted versions, still to read, in order
+    std::vector<Encoding::ManifestChunk> chunks;   // of admitted versions, still to read, in order
     std::size_t nextChunk = 0;
     bool isLast = false;
     StartContent base;
@@ -338,7 +342,8 @@ private:
     std::optional<StartContent> base;
     std::optional<ContentReading> reading;
     StoredAnswer answer;
-    Encoding::EpochFound epoch;
+    Encoding::EpochFound epoch;  // the epoch and the writer the content was sealed under; never the key
+    bool hasSealedAgain = false; // the epoch ended once between the sealing and the commit
   };
 
   /// An intent an object has kept, as the runtime sends it.
@@ -367,12 +372,19 @@ private:
   void Handle(std::uint64_t _tag, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void HandleServing(Serving& _serving, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void HandleKept(Kept& _kept, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
-  void HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept;
+  void HandleStartup(What _what, const Crypto::Hash256& _name, std::span<const std::uint8_t> _record) noexcept;
+
+  // ── What the store holds of the runtime's own (ADR-073) ──
+  void AskKeepingKey() noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> SealedRecord(const Crypto::Hash256& _name, const RuntimeRecord& _record) const noexcept;
+  [[nodiscard]] std::optional<RuntimeRecord> OpenedRecord(const Crypto::Hash256& _name, std::span<const std::uint8_t> _sealed) const noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> SealedReply(const Crypto::Hash256& _intent, const StoredAnswer& _answer) const noexcept;
 
   // ── Serving a call ──
   void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
   void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
   void Enqueue(Serving _serving) noexcept;
+  void Admit(Serving& _serving) noexcept;
   void Begin(Serving& _serving) noexcept;
   void JudgeRecords(Serving& _serving) noexcept;
   void ReadObject(Serving& _serving) noexcept;
@@ -395,6 +407,7 @@ private:
   void OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void Stopped(Serving& _serving, bool _isFault) noexcept;
   void Commit(Serving& _serving) noexcept;
+  void Seal(Serving& _serving) noexcept;
   void CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept;
   void OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void AnswerFromStored(Serving& _serving, std::span<const std::uint8_t> _reply, const Crypto::Hash256& _fingerprint) noexcept;
@@ -451,6 +464,11 @@ private:
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
   std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
   bool m_isStopping = false;
+  std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
+  std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
+  EpochKeys m_epochKeys;
+  std::vector<std::uint64_t> m_early; // calls that came before the keeping key did
+  static constexpr std::size_t EARLY_CALLS_MAX = 64;
 };
 
 } // namespace Neuron::RuntimeServiceCore

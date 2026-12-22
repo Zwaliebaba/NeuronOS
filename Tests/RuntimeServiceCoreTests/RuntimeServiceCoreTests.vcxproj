@@ -142,6 +142,7 @@
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />
     <ClCompile Include="Rig.cpp" />
+    <ClCompile Include="SealedStoreTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
     <ClCompile Include="World.cpp" />

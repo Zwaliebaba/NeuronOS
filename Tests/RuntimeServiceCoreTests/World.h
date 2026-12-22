@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <map>
 #include <optional>
@@ -54,6 +55,16 @@ inline const Crypto::Hash256 VAULT_INTERFACE = NameOf(3, 3);
 inline const Crypto::Hash256 FRONT_INTERFACE = NameOf(3, 4);
 inline const Crypto::Hash256 HELPER_INTERFACE = NameOf(3, 5);
 inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
+/// The keys the broker of these tests hands out: one for the one epoch, and the device's keeping key.
+inline const Encoding::SecretKeyBytes EPOCH_KEY = NameOf(4, 2);
+inline const Encoding::SecretKeyBytes KEEPING_KEY = NameOf(4, 3);
+
+/// Content as the device of these tests seals it in the one epoch, and back.
+[[nodiscard]] std::vector<std::uint8_t> SealedContent(std::span<const std::uint8_t> _content) noexcept;
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> OpenedContent(std::span<const std::uint8_t> _chunk) noexcept;
+/// A record of the runtime's as the store holds it under `_name`, opened with the keeping key.
+[[nodiscard]] std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault> OpenedRecord(
+  const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept;
 
 [[nodiscard]] inline RuntimeServiceCore::ProvidedInterfaces TestInterfaces() noexcept
 {
@@ -351,11 +362,15 @@ public:
   std::set<std::uint64_t> lateSends;   // which of them are answered only after the instance's own call has timed out
   std::set<std::uint64_t> conflicts;   // which commits of a version find that the heads moved
   std::uint64_t commitCount = 0;
+  std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
+  bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
+  std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;
   App callerApp;
   App frontApp;
   std::map<Crypto::Hash256, Encoding::ChangeVerdict> verdicts; // of changes the broker does not admit
+  bool isKeyGivenAtStart = true; // the runtime has its keeping key before the first call comes
   std::vector<Encoding::GrantedCapability> grantedFirst;       // to the objects here, before what they always hold
 
   // What lasts through a crash of the runtime.

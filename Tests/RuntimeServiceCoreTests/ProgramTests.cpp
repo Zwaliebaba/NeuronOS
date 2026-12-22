@@ -159,10 +159,8 @@ void OpenTheWay(Started& _started, Rig& _rig)
   {
     return L"the record of the programs to start was changed";
   }
-  const auto found =
-    _world.kept.find(RuntimeServiceCore::ActivationRecordName(RuntimeServiceCore::ProgramIntent(programs->programs[0], 1)));
   const auto record =
-    found != _world.kept.end() ? RuntimeServiceCore::ReadRuntimeRecord(found->second) : std::unexpected(Encoding::EncodingFault::Truncated);
+    OpenedRecord(_world.kept, RuntimeServiceCore::ActivationRecordName(RuntimeServiceCore::ProgramIntent(programs->programs[0], 1)));
   const auto* activation = record ? std::get_if<RuntimeServiceCore::ActivationRecord>(&*record) : nullptr;
   if (activation == nullptr || !activation->answer || activation->answer->outcome != PCode::Outcome::Done ||
       activation->answer->values != std::vector<std::uint8_t>{0, 0, 0, 0})

@@ -17,6 +17,7 @@
 #include "RuntimeServiceCore/AppPublication.h"
 #include "RuntimeServiceCore/AppVersions.h"
 #include "RuntimeServiceCore/ComponentShape.h"
+#include "RuntimeServiceCore/ContentSeal.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -55,9 +56,10 @@ struct LoadedApp
 class AppLoading
 {
 public:
-  /// `_component` is any build of the component to run, and `_provided` the interfaces NeuronCore stands behind.
+  /// `_component` is any build of the component to run, and `_provided` the interfaces NeuronCore stands behind. The keys
+  /// it is given by the broker are kept in `_keys`, which outlives it.
   AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape,
-             std::vector<Crypto::Hash256> _provided) noexcept;
+             std::vector<Crypto::Hash256> _provided, EpochKeys& _keys) noexcept;
 
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;
@@ -115,7 +117,9 @@ private:
   std::vector<std::size_t> m_line; // the versions that may be chosen, the newest last
   CheckedPublication m_publication;
   std::vector<BuildPlace> m_wanted; // the builds to read, one for each component
-  Crypto::Hash256 m_asked{};        // the chunk that is asked for
+  Encoding::ManifestChunk m_asked;  // the chunk that is asked for
+  bool m_isKeyAsked = false;        // what is asked for is the key of its epoch, of the broker (ADR-072)
+  EpochKeys* m_keys;                // the runtime's, which the keys of this app's epochs join
   std::size_t m_nextPiece = 0;      // of the build being read
   LoadedApp m_loaded;
   std::optional<AppRefusal> m_refusal;

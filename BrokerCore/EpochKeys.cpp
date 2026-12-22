@@ -597,7 +597,7 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
       return refuse(PCode::Outcome::Rejected, DetailOf(PCode::Detail::Faulted));
     }
     Crypto::SecretBytes<Crypto::HMAC_BYTES> gathered;
-    Crypto::HkdfExtract(fresh, identity.unwrapper->KeepingKey().View(), gathered);
+    Crypto::HkdfExtract(fresh, identity.unwrapper->HedgingKey().View(), gathered);
     Crypto::SecureWipeObject(fresh);
     std::array<std::uint8_t, EPOCH_KEY_LABEL.size() + 3 * Crypto::HASH256_BYTES + 8> info{};
     auto next = std::ranges::copy(EPOCH_KEY_LABEL, info.begin()).out;

@@ -101,6 +101,29 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   return call;
 }
 
+std::vector<std::uint8_t> SealedContent(std::span<const std::uint8_t> _content) noexcept
+{
+  RuntimeServiceCore::EpochKey key;
+  std::ranges::copy(EPOCH_KEY, key.Fill().begin());
+  return RuntimeServiceCore::SealContent(key, EPOCH, EDGE, _content).value_or(std::vector<std::uint8_t>{});
+}
+
+std::optional<std::vector<std::uint8_t>> OpenedContent(std::span<const std::uint8_t> _chunk) noexcept
+{
+  RuntimeServiceCore::EpochKey key;
+  std::ranges::copy(EPOCH_KEY, key.Fill().begin());
+  return RuntimeServiceCore::OpenContent(key, EPOCH, EDGE, _chunk);
+}
+
+std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault> OpenedRecord(
+  const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept
+{
+  const auto found = _kept.find(_name);
+  const auto opened =
+    found != _kept.end() ? RuntimeServiceCore::KeepingSeal{KEEPING_KEY}.OpenRecord(_name, found->second) : std::nullopt;
+  return opened ? RuntimeServiceCore::ReadRuntimeRecord(*opened) : std::unexpected(Encoding::EncodingFault::Truncated);
+}
+
 void World::AddObject(const Creation& _creation, std::uint8_t _component) noexcept
 {
   StoredObject stored;
@@ -136,7 +159,7 @@ Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_
   commit.contentVersion = _contentVersion;
   for (const std::vector<std::uint8_t>& content : _contents)
   {
-    const std::vector<std::uint8_t> chunk = RuntimeServiceCore::SealContent(content);
+    const std::vector<std::uint8_t> chunk = SealedContent(content);
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Chunk, chunk);
     chunks[name] = chunk;
     commit.chunks.push_back({.address = name, .epoch = EPOCH, .writer = EDGE});
@@ -226,9 +249,10 @@ std::int64_t World::CounterValue(const Crypto::Hash256& _object) const noexcept
       continue;
     }
     const auto chunk = chunks.find(manifest->chunks[0].address);
-    if (chunk != chunks.end() && chunk->second.size() == 10)
+    const auto content = chunk != chunks.end() ? OpenedContent(chunk->second) : std::nullopt;
+    if (content && content->size() == 8)
     {
-      sum += static_cast<std::int64_t>(Number64(chunk->second, 2));
+      sum += static_cast<std::int64_t>(Number64(*content, 0));
     }
   }
   return sum;
@@ -465,9 +489,21 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     }
     done(Encoding::DeviceReached{});
   }
-  else if (std::holds_alternative<Encoding::FindEpoch>(_request))
+  else if (const auto* find = std::get_if<Encoding::FindEpoch>(&_request))
   {
-    done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE});
+    readKeyAskCount += find->epoch ? 1 : 0;
+    if (find->epoch && (isReadKeyRefused || *find->epoch != EPOCH))
+    {
+      answer = Refused<Encoding::RuntimeToBrokerAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NoWrap);
+    }
+    else
+    {
+      done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+    }
+  }
+  else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))
+  {
+    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY});
   }
   return Encoding::WriteRuntimeToBrokerAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }
@@ -476,6 +512,11 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
 {
   using Answer = Encoding::RuntimeToBrokerAnswer;
   ++commitCount;
+  if (epochEndedCount != 0)
+  {
+    --epochEndedCount;
+    return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::EpochEnded);
+  }
   const auto found = objects.find(_commit.object);
   if (found == objects.end() || _commit.chunks.empty() || !chunks.contains(_commit.chunks[0].address))
   {
