@@ -225,6 +225,7 @@ Fuzz/
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+├── GateFuzz            ← references GateCore and what it references: on what the network gate does with a datagram (ADR-051)
 └── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC

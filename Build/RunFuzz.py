@@ -14,6 +14,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
                   that finds no description fails the run rather than start a target from nothing.
   EncodingFuzz    the seeds are Build/EncodingSamples.py's: every record of the canonical encodings, as that script's
                   own writer has it, behind the byte that says which record it is (ADR-043).
+  GateFuzz        the seeds are scripts of what reaches the network gate and what the broker sends, in the target's
+                  own steps (Fuzz/GateFuzz/GateFuzz.cpp), made by gate_scripts below.
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
 
@@ -251,11 +253,45 @@ def ipc_scripts(_arguments, seeds):
   return True
 
 
+def gate_scripts(_arguments, seeds):
+  """Scripts for GateFuzz, in the steps of Fuzz/GateFuzz/GateFuzz.cpp."""
+  knock, cookie, hello, reply, finish, sealed = range(6)
+
+  def made(step, address, kind, number, other=0, index=0, count=1):
+    return bytes([step, address, kind, number, other, index, count])
+
+  def arrives(*arguments):
+    return made(1, *arguments)
+
+  def sent(*arguments):
+    return made(2, *arguments)
+
+  hello_whole = arrives(2, knock, 1) + arrives(2, hello, 1, 0, 1, 2) + arrives(2, hello, 1, 0, 0, 2)
+  datagram = b"\x01\x00\x06" + (1).to_bytes(8, "little") + bytes(9 + 20)
+  scripts = {
+    "Hello": hello_whole + sent(2, reply, 1, 5) + arrives(2, finish, 5) + arrives(2, sealed, 5),
+    "HelloTwice": hello_whole + hello_whole,
+    "StaleHello": arrives(2, knock, 1) + bytes([3, 90]) + arrives(2, hello, 1, 0, 0, 2) + arrives(2, hello, 1, 0, 0, 2),
+    "StolenCookie": arrives(2, knock, 1) + arrives(3, hello, 1),
+    "Starting": sent(3, knock, 1) + arrives(3, cookie, 1) + sent(3, hello, 1, 0, 0, 2) + arrives(3, reply, 1, 9),
+    "LongReply": sent(3, knock, 1) + b"".join(arrives(3, reply, 1, 9, index, 32) for index in reversed(range(32))),
+    "LongFinish": sent(2, reply, 1, 5) + b"".join(arrives(2, finish, 5, 0, index, 32) for index in range(32)),
+    "Forgotten": arrives(2, knock, 1) + arrives(2, hello, 1, 0, 0, 2) + bytes([3, 6]) + arrives(2, hello, 1, 0, 1, 2),
+    "NotAsked": arrives(3, cookie, 1) + arrives(3, reply, 1, 9) + arrives(3, finish, 1),
+    "ManyBegun": sent(3, knock, 1) + b"".join(arrives(3, reply, 1, other, 0, 32) for other in range(1, 32)),
+    "Bytes": bytes([0, 2]) + u16(len(datagram)) + datagram,
+  }
+  for name, script in scripts.items():
+    (seeds / f"{name}.script").write_bytes(script)
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
   "EncodingFuzz": write_encoding_samples,
+  "GateFuzz": gate_scripts,
   "IpcFuzz": ipc_scripts,
 }
 

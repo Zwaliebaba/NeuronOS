@@ -150,11 +150,24 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="GateCoreSmoke.cpp" />
+    <ClCompile Include="CookieMaker.cpp" />
+    <ClCompile Include="DatagramFilter.cpp" />
+    <ClCompile Include="DatagramSender.cpp" />
+    <ClCompile Include="Gate.cpp" />
+    <ClCompile Include="HandshakePieces.cpp" />
+    <ClCompile Include="MessageRoom.cpp" />
+    <ClCompile Include="OwnConnections.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="GateCoreSmoke.h" />
+    <ClInclude Include="CookieMaker.h" />
+    <ClInclude Include="DatagramFilter.h" />
+    <ClInclude Include="DatagramSender.h" />
+    <ClInclude Include="Gate.h" />
+    <ClInclude Include="HandshakePieces.h" />
+    <ClInclude Include="MessageRoom.h" />
+    <ClInclude Include="OwnConnections.h" />
+    <ClInclude Include="Sender.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Ipc\Ipc.vcxproj">

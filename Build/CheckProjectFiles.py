@@ -143,6 +143,7 @@ PROJECTS = {
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
+  "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "Hello": "Apps/Hello",
 }
@@ -202,6 +203,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).
+  "GateFuzz": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   # The libraries the services are built from, and their suites (ADR-042).

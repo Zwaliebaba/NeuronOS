@@ -31,9 +31,7 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk",
-           "Datagram",
-           "AnswerRecord", "Credentials", "SignatureRecord", "ServiceStart", "LauncherCall", "LauncherAnswer",
-           "ServiceCall"]
+           "Datagram", "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall"]
 
 
 def u8(value):
