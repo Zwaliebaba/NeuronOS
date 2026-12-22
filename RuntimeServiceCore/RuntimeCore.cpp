@@ -873,7 +873,8 @@ bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, E
     }
     else if (entry.linkKind == PCode::LinkKind::Splittable && entry.hash != m_settings.interfaces.watch)
     {
-      // A watch is only for a program the installation starts (ADR-061). The next thing the object was delegated that it may call, in the order the broker holds them (ADR-061).
+      // A watch is only for a program the installation starts. Any other import of this kind takes the next thing the
+      // object was delegated that it may call, in the order the broker holds them (ADR-061).
       while (nextGranted < _serving.granted.size() && ((_serving.granted[nextGranted].rights & Encoding::RIGHT_INVOKE) == 0 ||
                                                        _serving.granted[nextGranted].capability.object == _serving.object))
       {
