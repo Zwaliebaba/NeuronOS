@@ -94,10 +94,9 @@ a change. `Build/SyncSamples.py` is a second writer of every message, and `Fuzz/
 - *Take chain* is asked with a stretch that starts at any link the store holds, and again for a stretch it was asked
   before. *Take key events* and *take credentials* may show a record a second time.
 - *Carry sync* to this device itself, or to one the broker does not know, is refused and not sent round.
-- **A suspension may be shown without signatures.** It is signed over its link, and the store keeps the signatures of
-  a chain's last signed link only, so a suspension deep in a chain has none of its own left. The broker then takes it
-  only if the store holds its link, which was taken under a later signature of the same device, and answers *not yet*
-  until it does.
+- **A device commits a suspension as the last link of its commit**, so it is signed over its own link. The store
+  keeps that signature for as long as it holds the event, also when later links are signed, and passes it on with
+  the event. A suspension is therefore always shown to the broker with its signature.
 
 ## Not decided here
 

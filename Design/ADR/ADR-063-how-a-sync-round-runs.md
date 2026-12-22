@@ -77,10 +77,8 @@ to leave that alone, and still bring an event back when it counts again.
 - **A chain goes on over a key event.** A suspension is a link of its signer's chain. The store keeps that link with
   the stretch, whether it holds the event or not, so a spent or dropped suspension never holds up the changes behind
   it. The store that answers calls a dropped event *neither*.
-- **A suspension whose link is held is kept without a signature of its own.** The link is the hash of that event at
-  that place, and it was taken under a signature of the device that covers it. Any other event is as unsigned as
-  before. This is what lets a suspension travel once later links are signed, and it had been missing: before this
-  change a suspension anywhere but at the end of a chain could not be taken by another store at all.
+- **A suspension comes with its own signature**, over its link, which its holder keeps for as long as it holds the
+  event. So the link may be here first, under the signature of a later link, and the event follows with its own.
 
 ### When a round begins
 

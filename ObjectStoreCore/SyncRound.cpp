@@ -498,11 +498,7 @@ void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
   {
     commit.entries.emplace_back(Encoding::CredentialEntry{.kind = CredentialKindOf(_record.kind), .credential = _record.record});
   }
-  if (!_record.signatures.empty())
-  {
-    // A suspension deep in a chain has none of its own any more. The store keeps it only where it holds its link.
-    commit.entries.emplace_back(Encoding::SignatureEntry{_record.signatures});
-  }
+  commit.entries.emplace_back(Encoding::SignatureEntry{_record.signatures});
   if (m_storage.Commit(commit, {}, CommitOrigin::Settled))
   {
     NoteKept();

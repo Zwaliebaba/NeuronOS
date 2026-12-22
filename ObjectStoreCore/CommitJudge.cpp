@@ -122,17 +122,14 @@ public:
       return Refuse(StoreFault::KeyEventMissing);
     }
     NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = event->seen, .bytes = _entry.event}, .link = {}};
-    bool isLinkHeld = false;
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
       part.link = {.device = suspension->signer.device,
                    .link = {.number = suspension->place.number, .item = name, .previous = suspension->place.previous}};
       part.event.subject = LinkOf(part.link->device, part.link->link);
-      // Its link may be here before it: the chain went on over it while it was spent, dropped or yet to come. That
-      // link is the hash of this event at this place, and it was taken under a signature of the device that covers
-      // it, so the event needs no place and no signature of its own. Later links have often replaced the one it had.
-      isLinkHeld = IsEntryHeld(*part.link);
-      if (!isLinkHeld)
+      // Its link may be here before it: the chain went on over it while it was spent, dropped or yet to come. Then it goes to
+      // the place it has. It still needs its own signature, since the broker checks every event again at its next start.
+      if (!IsEntryHeld(*part.link))
       {
         const Verdict place = JudgePlace(suspension->signer.device, suspension->place);
         if (!place)
@@ -141,10 +138,7 @@ public:
         }
       }
     }
-    if (!isLinkHeld)
-    {
-      m_toBeSigned.push_back(part.event.subject);
-    }
+    m_toBeSigned.push_back(part.event.subject);
     m_judged.parts.emplace_back(std::move(part));
     return {};
   }

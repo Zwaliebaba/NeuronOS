@@ -559,20 +559,6 @@ public:
     return index;
   }
 
-  /// Whether a machine's durable store has a link of a chain, for the stand-in broker, which may not fail a test.
-  [[nodiscard]] bool HoldsLinkDurably(std::size_t _node, const Hash256& _link) const noexcept
-  {
-    const auto index = std::make_unique<ObjectStoreCore::StoreIndex>();
-    for (const Bytes& record : m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME))
-    {
-      if (!index->TakeRecord(record))
-      {
-        return false;
-      }
-    }
-    return index->HoldsLink(_link);
-  }
-
   /// Everything a store holds that every store of the owner is to hold, in one order.
   [[nodiscard]] static std::vector<std::string> Holdings(const ObjectStoreCore::StoreIndex& _index)
   {
@@ -1155,25 +1141,18 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
     const auto event = Encoding::ReadKeyEvent(shown.record);
     ++node.shownCount[name];
     const auto spent = node.spentUntil.find(name);
-    // A suspension is signed over its link. Once later links are signed it has no signature of its own left, and
-    // then it is as good as its link, which this machine's store must hold.
+    // A suspension is signed over its link, and every other key event over its name.
     Hash256 subject = name;
-    bool isCoveredByChain = false;
     if (event)
     {
       if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
       {
         subject = Encoding::LinkOf(suspension->signer.device, suspension->place, name);
-        isCoveredByChain = shown.signatures.empty();
       }
     }
-    if (!event || node.refusedRecords.contains(name) || (!isCoveredByChain && !HoldsSignatures(shown.signatures, subject)))
+    if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, subject))
     {
       taken.verdicts.push_back(Encoding::RecordVerdict::Refused);
-    }
-    else if (isCoveredByChain && !m_world.HoldsLinkDurably(m_nodeNumber, subject))
-    {
-      taken.verdicts.push_back(Encoding::RecordVerdict::NotYet);
     }
     else if (!std::ranges::all_of(event->seen, [&node](const Hash256& _seen) { return node.knownKeyEvents.contains(_seen); }))
     {
