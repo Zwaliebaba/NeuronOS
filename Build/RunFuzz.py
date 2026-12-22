@@ -27,6 +27,9 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
                   behind the byte that says which reader it is for (ADR-111).
 
+  MergeFuzz       the seeds are the contents of changes to merge objects, written here as ADR-053 says: one of each
+                  kind of operation, on the object itself and on a nested one, naming this change and another.
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
 splittable links and protocols over several states.
@@ -339,6 +342,51 @@ def write_encoding_samples(_, seeds):
   return True
 
 
+def write_merge_contents(_arguments, seeds):
+  """The contents of changes as Merge/Content.h writes them (ADR-053)."""
+  def number(value):
+    return value.to_bytes(4, "little")
+
+  def value(data):
+    return number(len(data)) + data
+
+  def own(index):
+    return b"\1" + number(index)
+
+  def other(fill, index):
+    return b"\2" + bytes([fill]) * 32 + number(index)
+
+  def names(*listed):
+    return number(len(listed)) + b"".join(listed)
+
+  def content(*operations):
+    return (1).to_bytes(2, "little") + number(len(operations)) + b"".join(operations)
+
+  itself = b"\1"
+  contents = {
+    "CounterAdd": content(itself + b"\1" + (5).to_bytes(8, "little", signed=True)),
+    "CounterTake": content(itself + b"\1" + (-7).to_bytes(8, "little", signed=True)),
+    "RegisterWrite": content(itself + b"\2" + value(b"first") + names(),
+                             itself + b"\2" + value(b"second") + names(own(0), other(0x11, 3))),
+    "Set": content(itself + b"\3" + value(b"element"), itself + b"\4" + names(own(0), other(0x22, 0))),
+    "MapValues": content(itself + b"\5" + value(b"key") + b"\2" + value(b"is") + names(),
+                         itself + b"\5" + value(b"key") + b"\1" + names(own(0))),
+    "MapObjects": content(*(itself + b"\5" + value(bytes([kind])) + b"\3" + bytes([kind]) + names() for kind in range(1, 6))),
+    "Nested": content(itself + b"\5" + value(b"list") + b"\3\5" + names(),
+                      b"\2" + own(0) + b"\6\1" + value(b"a"),
+                      b"\2" + own(0) + b"\6\2" + own(1) + value(b"b"),
+                      b"\2" + own(0) + b"\7" + names(own(1))),
+    "NestedElsewhere": content(b"\2" + other(0x33, 2) + b"\1" + (1).to_bytes(8, "little", signed=True),
+                               b"\2" + other(0x33, 4) + b"\6\2" + other(0x44, 9) + value(b"")),
+    "Sequence": content(itself + b"\6\1" + value(b"h"), itself + b"\6\2" + own(0) + value(b"i"),
+                        itself + b"\7" + names(other(0x55, 1), own(0))),
+  }
+  for name, data in contents.items():
+    (seeds / f"{name}.content").write_bytes(data)
+  print(f"RunFuzz: {len(contents)} contents of changes written")
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
@@ -348,6 +396,7 @@ SEED_MAKERS = {
   "IpcFuzz": ipc_scripts,
   "EncodingFuzz": write_encoding_samples,
   "ServiceCallsFuzz": write_service_call_samples,
+  "MergeFuzz": write_merge_contents,
 }
 
 
