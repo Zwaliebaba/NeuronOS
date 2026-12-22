@@ -1,0 +1,177 @@
+# ADR-043 — The canonical encodings
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+Every number and layout here becomes permanent with the first record that leaves a test, so the points under
+[What is worth a second look](#what-is-worth-a-second-look) are best read before then.
+
+## Context
+
+[Identity.md](../Identity.md#deferred) and [Objects.md](../Objects.md#deferred) say what a key event, a certificate, a
+token, a hosting decision, a change, a manifest and a call have to hold, and leave their formats open. Everything the
+services sign, store and send rests on them. AGENTS.md asks for one canonical encoding per type (R21), a ceiling
+before every allocation (R16), and a kind in every hash and an algorithm in every key and signature (R28).
+
+## Decision
+
+### How a record is written
+
+- **A record begins with its version**, two bytes, and each kind of record has versions of its own. All are 1. A
+  reader refuses another version before it looks at anything else, and that is the outcome *unsupported version*.
+- **Numbers are little-endian and nothing is padded.** A list is a count of four bytes and its elements. Keys,
+  signatures and values are a length of four bytes and the bytes. A flag is one byte, 0 or 1. What may be absent has
+  a flag in front. A choice is one byte, numbered from 1.
+- **A value has one spelling.** A list that is a set is in ascending order with nothing twice. A field that another
+  one already decides has no flag of its own: a node's place is there because the role is *node*. What could be said
+  in two ways is refused in one of them: a lift that accepts up to nothing has to say that it accepts nothing.
+- **A name of 32 zero bytes is refused** wherever something has to be named. It is what a field holds that nobody
+  filled in.
+- **A version's lists are closed.** A kind, a mode, a right or a caveat that version 1 does not list is refused, and
+  adding one takes a new version. A record is then written in the lowest version that can say it, so that it keeps one
+  spelling. **Algorithms are the exception**: their list is open, any number but zero is read, and whoever uses the
+  key says *unsupported version*. The numbers are given where the algorithms are, in `Crypto`: those that sign below 256
+  and those that wrap from 256 on, so that no key can be taken for the other sort.
+- **The layout and the rules are stated once.** One function template per record is run by a writer and by a reader
+  (`Encoding/Layout.h`), so the writer refuses what the reader would refuse.
+- **The reader says that a record is well-formed, and nothing more.** Whether an event counts, whether a token is
+  narrower than its parent, and whether anything has expired are judged elsewhere, from the log and the clock.
+
+### Names and signatures
+
+- **A thing is named by the hash of its bytes with its kind, and its signatures lie beside it**, in a
+  `SignatureRecord`. A name then depends on no signature. ECDSA, which key hardware uses, gives a different signature
+  each time, and one signature on a chain covers every item behind it.
+- **A device is named by the hash of the event that added it.** An object is named by the hash of the change that
+  created it.
+- **Keys that are used together are a key group**: one to four keys of different algorithms, in ascending order. Where
+  any one of several is enough, as with the root keys, each is a group. That says both things Identity.md asks for
+  without a field for it. A group is named by its hash, which is also what the inception event commits to for the
+  fallback key. A wrapping scheme that is itself made of two, as X-Wing is, is one key of one algorithm. A group has no version, because the commitment has to be checkable for as long as the identity exists.
+- **Seven kinds of hash are added**, taking the next numbers: key group 9, working-key certificate 10, token 11,
+  hosting decision 12, call 13, intent 14 and request 15.
+
+### Ceilings
+
+A public key has at most 4,096 bytes and a signature 65,536. Whole records have these:
+
+| Record | Ceiling | Record | Ceiling |
+|---|---|---|---|
+| Key event | 256 KiB | Manifest | 8 MiB, 65,536 chunks |
+| Working-key certificate | 32 KiB | Call and answer | 16 MiB |
+| Token | 16 KiB | Credentials | 4 MiB, 64 items |
+| Hosting decision | 16 KiB | Signature record | 2 MiB |
+| Change | 32 KiB | Log position, in any of them | 256 events |
+
+## The records
+
+*Name* is a 32-byte hash that is not zero. *Position* is a list of the names of the newest key events the signer knew.
+*Group* is a key group. *Link* is a number of eight bytes and a hash, both zero for the place before the first item.
+*Signer* is the names of a device and of its working key's certificate. *Place* is an item's number on its signer's
+chain and the hash of the item before it, which is zero for number 1. *Delegation* is the name of a token and,
+optionally, of a hosting decision. A *time* is eight bytes of nanoseconds since 1970, from 1 to 2^63 - 1. Every record
+has its version in front, and the fields follow in this order.
+
+**Key event**: the kind, one byte; what its signer had seen, as a position, which is empty for the inception alone; and
+
+| Kind | Holds |
+|---|---|
+| 1 Inception | root keys, a list of 1 to 8 groups in the order of their names; fallback commitment, name; recovery key, group; accepted algorithms |
+| 2 Add device | role: 1 home, 2 cache, 3 node; for a node its place: 1 on premises, 2 rented; interactive, flag, never of a node; signing group; unwrapping group |
+| 3 Suspend device | signer; place; device, name; cut, link |
+| 4 Lift suspension | device, name; accepts: 1 nothing, 2 everything, 3 up to a link |
+| 5 Remove device | device, name; cut, link; optionally the heir: device, name, and start, link |
+| 6 Name an heir | removed device, name; heir, as above |
+| 7 Replace root key | removed key, name of its group; added group |
+| 8 Switch | fallback group; root keys, as in 1; next commitment, name |
+| 9 Lower the time floor | time |
+| 10 Accept held work | device, name; the last item accepted, link |
+| 11 Set algorithms | accepted algorithms |
+| 12 Rotate recovery key | group |
+
+*Accepted algorithms* are two lists of four-byte numbers, for signing and for wrapping.
+
+**Working-key certificate**: device, name; position; group; issued, time; expires, time.
+
+**Token**: issuer: 1 device, 2 agent, 3 active object, and name; signer; position; optionally the delegation the issuer
+held; holder, as the issuer; target: 1 object, 2 component, and name; rights, four bytes: read 1, write 2, invoke 4;
+caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a budget of eight bytes in microcents, and
+3 *nothing sensitive*.
+
+**Hosting decision**: object, host and task, names; signer; position; issued, time; expires, time.
+
+**Change**: signer; place; position; optionally a delegation; optionally an intent, name; and 1 a creation or 2 a write.
+
+- A creation: 1 merge, 2 decided by a device, name, or 3 written by a device, name; object type, four bytes; optionally
+  the owning task, name; optionally the component and the interface that make it an active object, names.
+- A write: object, name; the changes it follows, 1 to 256 names in ascending order; manifest, name.
+
+**Manifest**: object, name; the device and the chain number of the change that made the version; object type, four
+bytes; content version, four bytes; and the chunks in order, each as three names: its address, its epoch and its writer.
+
+**Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
+and its end, time; evidence: 1 yours, 2 attested, 3 signed; the route; the values.
+
+- 1, on a channel: the handle, eight bytes, and a list of the handles that are passed.
+- 2, to a machine: signer; for a first send, its place; position; receiver, name; signed, time; time left, eight bytes of
+  nanoseconds; the longest answer, four bytes; the capability, which is an object's name and optionally a delegation; and
+  a list of the capabilities that are passed.
+
+**Answer**: outcome, one byte, as [Failure.md](../Failure.md#outcomes) numbers them; effect: 1 none, 2 done, 3 unknown;
+detail, four bytes; whether work is owed, flag; what is passed back, 1 on a channel or 2 from a machine; the values.
+
+**Credentials**: a list, in the order of the items' names, of: 1 a certificate, 2 a token or 3 a hosting decision; the
+record, as bytes; its signature record, as bytes.
+
+**Signature record**: subject, the hash that is signed; a list, in the order of the groups' names, of: the group, name;
+and its signatures, each an algorithm and bytes.
+
+Two hashes are not of a whole record. **A derived intent** is the hash, as an intent, of the parent intent and the
+call's index, eight bytes. **A request's fingerprint** is the hash, as a request, of a version, the interface, the
+operation, the evidence, the capability's object, the list of the passed objects, and the values.
+
+## What is worth a second look
+
+These went beyond what the design says, or chose where it left a choice:
+
+- **An object is created by a change without content.** The creation can't hold content: that is encrypted under an
+  epoch, the epoch's record names the object, and the object's name is the creation's hash.
+- **A manifest names its version by device and chain number**, because the change names the manifest and the two can't
+  hold each other's hash.
+- **A change carries no time**, since nothing about its admission may depend on one (R25). A history that shows dates
+  needs them from somewhere else.
+- **A token is named in a call by its hash and travels beside it**, in a credentials record, only when the receiver may
+  not have it. This settles the question Identity.md left to the call's encoding. A receiver without it answers
+  *rejected*, with nothing done, and the call is sent again with it.
+- **The time left is in the call between machines only.** On a channel it is in the IPC's framing, which fills it in
+  when it sends.
+- **An answer carries no evidence yet**, because the first stage runs nothing on untrusted compute. Evidence comes with
+  version 2 of the answer.
+- **A retry may cite a renewed token**, so a request's fingerprint covers the objects and not the tokens.
+- **Setting the accepted algorithms, accepting held work and rotating the recovery key are key events.** The text of
+  Identity.md and Objects.md needs them, and the table of events there did not list them.
+
+## How it was tested
+
+- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 37 samples, at
+  least one of every record and every kind of key event, and the names of those that have one from Python's `hashlib`.
+  `EncodingTests` builds the same values in C++ and gets the same bytes and names, both ways.
+- **The rules are broken one at a time**, by values the writer has to refuse. On most samples, every shorter length, a byte too many, another version, and
+  three changes of every byte are tried: whatever is still accepted is written back as the same bytes.
+- **`Fuzz/EncodingFuzz` runs all ten readers**, chosen by an input's first byte, from the same samples.
+- **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, under g++ and
+  clang 23.1.7 at `-O2`, and the target under clang's libFuzzer: 4.1 million inputs
+  in 46 seconds from the 37 samples, clean.
+- **Four faults were planted, one at a time, for up to 25 seconds each**: a flag of any value read as absent, a
+  record that may run on, an answer whose effect is not held against its outcome, and names in any order. The first
+  three were found. The fourth was not, and can't be: the writer shares the rule, so it gives back what the reader let
+  through. Rules like that one are held by `EncodingTests`, which breaks them one at a time.
+- The first run of the suite found a fault in the writer: an outcome numbered 257 was cut down to one byte and written
+  as *done*.
+
+MSVC builds it in CI only, and nothing here has run on ARM64.
+
+## What this forecloses
+
+- **The layouts and the seven kinds.** From the first record that is kept, a change is a new version.
+- **More than 65,536 chunks in one version**, until manifests have a second version or a second level.
+- **Two keys of one algorithm in one group.** Where either is enough they are two groups.
+- **Naming a machine that is not in the key-event log** as a call's receiver. How such a machine is named is open.
