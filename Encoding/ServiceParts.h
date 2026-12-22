@@ -1,6 +1,9 @@
 // Encoding/ServiceParts.h
 //
 // What more than one of the pairs in Encoding/ServiceAnswer.h speaks of.
+//
+// ServedIntent and ChainEntry are part of the object store's own record on disk too (Encoding/StoreRecord.h). A change
+// to either is a new version of that record.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -44,14 +47,25 @@ struct SignedRecord
   bool operator==(const SignedRecord&) const = default;
 };
 
-/// What is kept of an item on a device's signing chain by whoever does not hold the item: a number and two hashes.
+/// One item of a device's signing chain, as its link is made (Encoding/SigningChain.h, LinkOf): what a commit says of an
+/// item the store does not hold.
 struct ChainEntry
 {
   std::uint64_t number = 0;
-  Crypto::Hash256 item{};
-  Crypto::Hash256 previous{}; // zeros for number 1, and for no other
+  Crypto::Hash256 item{};     // its name
+  Crypto::Hash256 previous{}; // the link before it; zeros for number 1, and for no other
 
   bool operator==(const ChainEntry&) const = default;
+};
+
+/// Items of one device's chain that follow each other, which FollowChain works the links out of. Whoever passes them on
+/// proves nothing by it: they are the device's only if a link they lead to is one that the device signed.
+struct ChainStretch
+{
+  ItemLink start;                     // the link the first of them follows
+  std::vector<Crypto::Hash256> items; // their names, in order
+
+  bool operator==(const ChainStretch&) const = default;
 };
 
 /// Bytes the object store keeps under a name for the service that gave them, and shows to no other. It can't read

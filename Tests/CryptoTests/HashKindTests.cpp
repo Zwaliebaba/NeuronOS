@@ -51,7 +51,7 @@ constexpr std::initializer_list<HashKind> EVERY_KIND = {
   HashKind::Blob,        HashKind::Chunk,           HashKind::Change,    HashKind::Manifest, HashKind::KeyEvent,
   HashKind::EpochRecord, HashKind::Component,       HashKind::Interface, HashKind::KeyGroup, HashKind::WorkingKeyCertificate,
   HashKind::Token,       HashKind::HostingDecision, HashKind::Call,      HashKind::Intent,   HashKind::Request,
-  HashKind::KeyGrant,    HashKind::WrapContext};
+  HashKind::ChainLink,   HashKind::KeyGrant,        HashKind::WrapContext};
 
 } // namespace
 
@@ -77,6 +77,7 @@ public:
     Assert::AreEqual(std::uint32_t{13}, static_cast<std::uint32_t>(HashKind::Call));
     Assert::AreEqual(std::uint32_t{14}, static_cast<std::uint32_t>(HashKind::Intent));
     Assert::AreEqual(std::uint32_t{15}, static_cast<std::uint32_t>(HashKind::Request));
+    Assert::AreEqual(std::uint32_t{16}, static_cast<std::uint32_t>(HashKind::ChainLink));
     Assert::AreEqual(std::uint32_t{20}, static_cast<std::uint32_t>(HashKind::KeyGrant));
     Assert::AreEqual(std::uint32_t{21}, static_cast<std::uint32_t>(HashKind::WrapContext));
   }

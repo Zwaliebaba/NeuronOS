@@ -1,0 +1,236 @@
+# ADR-111 — The calls between the services
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+Nothing here is stored or leaves the machine, so any of it can change with the next build, apart from the two parts named
+under [What this forecloses](#what-this-forecloses).
+
+## Context
+
+[ADR-044](ADR-044-the-ipc-between-the-processes.md) settled how one process calls another, and
+[ADR-043](ADR-043-the-canonical-encodings.md) what is signed and stored. Neither says which calls there are.
+[Platform.md](../Platform.md) and [Execution.md](../Execution.md) say what each service is for, and six packages of the
+build plan need the same list before any of them can be written.
+
+## Decision
+
+### Who calls whom
+
+**Six pairs share a channel, and no others.** The launcher's own channels are apart, and its records are its own.
+
+| Pair | Header in `Encoding` | Asked by the first | Asked by the second |
+|---|---|---|---|
+| Runtime, instance | `RuntimeInstanceCalls.h` | start, enter an operation | call out |
+| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device | serve a call, the view changed |
+| Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values; keep a chunk; commit kept values | an object changed |
+| Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
+| Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync |
+| Identity broker, network gate | `BrokerGateCalls.h` | send datagrams | a message arrived |
+
+Placement asks nothing. The gate reaches the broker alone, and so does everything that leaves the machine. An instance
+reaches the runtime alone.
+
+### How a call is written
+
+- **Each direction is one choice of requests, and one choice of results in the same order.** `AnswersRequest` says
+  whether an answer's results are of the call that was made.
+- **An answer is an outcome, a detail and optionally the results.** The results have to be there when the effect is done.
+  With any other outcome they are there only to say why, as the present heads do with *conflict*.
+- **The outcome is about what was asked for.** Entering an instance is *done* whenever the operation was entered, and what
+  the app returned, its own outcome included, is in the results.
+- **Details between services are 192 and up**, apart from the ones an app may see (`PCode::Detail`).
+- **Neither the deadline nor the room for the answer is here.** The IPC's frame carries both.
+- **A signed or stored record travels as its bytes**, and is read by its own reader.
+
+### Who does what in a write
+
+- **The broker makes the change and the manifest, and commits them.** Both hold the number that only the broker gives.
+  It numbers, signs, and has the store commit in one durable step, before it answers or sends anything. A number and the item
+  that has it become durable together, and a refused commit has used no number.
+- **What must be durable in the same step goes with the request**: the intent that was served and its reply
+  (AGENTS.md R22), and values of the runtime's own.
+- **Chunks go from the runtime to the store before that**, so a commit names chunks that are there or is refused.
+- **A first send goes the same way.** Its link on the chain and the runtime's note of it are durable before the first datagram.
+
+### Calls to active objects
+
+**They all pass the broker, also when the host is this device.** The broker checks caller, capability and hosting
+decision in one place, and the call comes back to the runtime as *serve a call*. The gate has no part in that.
+
+### What reaches other devices
+
+- **The store speaks to other stores through the broker**, in messages the broker can't read, with the objects they
+  concern named beside them. The broker's egress check goes by those names.
+- **Key events, credentials and chains that arrive are judged by the broker before the store keeps them.** An answer
+  tells for each one whether it is taken, refused, or cites something that is not here yet.
+- **The gate hands over what arrived and nothing more.** That is one datagram, or the pieces of one handshake message, which
+  can be put together without a key. The address is a claim until the session has shown who is there.
+
+### An instance is taken for taken over
+
+It names a handle by number alone, and the runtime looks up what the number leads to. A call out has no intent, only the
+two numbers the runtime derives it from.
+
+### No record is shared with the wire
+
+ADR-043's first form had one call record for a channel and for a datagram. An instance can't fill it, because it knows no
+intent, and between services it says too little. So a channel has the calls listed here, and `CallRecord` and
+`AnswerRecord` are only what passes between machines. Their choice between the two, a byte each, is gone.
+
+### Ceilings
+
+A record has at most 16 MiB, which is the IPC's own. A list has at most 1,024 elements unless the table says otherwise,
+and a longer one is asked for in parts.
+
+| What | Ceiling |
+|---|---|
+| Values of a call to another machine, and of its answer | 896 KiB; larger data is an object |
+| A kept value, and the reply kept with an intent | 1 MiB; 16 values in one commit of the runtime's |
+| Entries in one commit | 64, and 4 MiB together without their manifests |
+| A sync message | 8 MiB |
+| A stored item in one answer | 16 MiB less 1 KiB |
+| Members of an instance | 16 |
+| Hosts found | 256 |
+| Handles passed one way | as in ADR-043 |
+| Datagrams in one call | 64, of at most 65,507 bytes |
+
+## The records
+
+The words are ADR-043's: *name*, *link*, *delegation*, *time*. Beside them: a *principal* is a kind, one byte, and a name. A
+*capability* is an object's name and optionally a delegation. *Bytes* are a length of four bytes and the bytes. An address
+is 16 bytes of IPv6 and a port that is not zero, and an IPv4 address is held IPv4-mapped.
+
+A **request** is the version, two bytes; the call's number, one byte; and its fields. An **answer** is the version; the
+outcome, one byte; the detail, four bytes; and optionally the call's number and the results.
+
+**Shared parts**
+
+- *Granted*: capability; rights, four bytes; optionally when it expires, time.
+- *Entry of a chain*: number, eight bytes; the item, name; the link before it, a hash that is zero for number 1 alone.
+- *Stretch of a chain*: the link it starts after; a list of the items' names, in order. The links in between are worked
+  out from these and not stated, so that nobody believes one that was only stated.
+- *Kept value*: name; bytes. *Set* values are in the order of their names.
+- *Served intent*: intent, name; caller, principal; fingerprint, name; its end, time; the reply, bytes.
+- *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag.
+- *Refusal*: heads, a list of names; optionally the served intent that was known; optionally the chain's end, link.
+- *Handle in*: the provision's index, four bytes; the handle, eight bytes, never zero; the protocol's state, one byte.
+
+**Runtime to instance**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Start | members, a list of: component, bytes, and imports, a list of 1 a member's index and an interface's, or 2 a provision's index and a handle; provisions, a list of: interface, name, and largest message, eight bytes; memory and frame slots, eight bytes each; received handles, four bytes | none |
+| 2 Enter | member, interface and operation, four bytes each; a list of handles in; values | 1 returned: outcome, detail, handles, values; 2 ended: a number, eight bytes; or 3 faulted: kind, member, function, instruction and stop number, four bytes each |
+
+**Instance to runtime**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Call out | handle; operation, four bytes; retry, flag; entry and call number, eight bytes each; passed handles; values | a list of handles in; values |
+
+**Runtime to broker**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Find hosts | object, name | hosts |
+| 2 Find capabilities | holder, principal | view, eight bytes; a list of granted |
+| 3 Check a capability | holder, principal; capability | view; granted |
+| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only | work owed, flag; a list of granted; values |
+| 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
+| 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
+| 7 Await a device | device, name | none |
+
+**Broker to runtime**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; a list of granted; values | work owed, flag; passed capabilities; values |
+| 2 The view changed | view, eight bytes | none |
+
+**Runtime to store**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Read an object | object, name | its creation, bytes; heads, names; how many changes, eight bytes |
+| 2 Read changes | object, name; how many to pass over, eight bytes | a list of: change and manifest, bytes; last, flag |
+| 3 Read an item | 1 chunk, 2 manifest or 3 component; its name; the object it is for, name | bytes |
+| 4 Keep a chunk | object, name; bytes | the chunk's name |
+| 5 Commit kept values | values to set; names to forget | none |
+| 6 Read a served intent | intent, name | optionally the served intent |
+| 7 Read a kept value | name | optionally bytes |
+| 8 List kept values | the name to start after, or zeros | names; last, flag |
+
+**Store to runtime**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 An object changed | object, name; how many changes | none |
+
+**Runtime to placement**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Rank hosts | object, name; hosts, at least one | a list of: device, name, and why: 1 this device, 2 reachable, 3 not reachable |
+
+**Broker to store**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget | refusal |
+| 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
+| 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
+| 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
+| 5, 6 Kept values | as the runtime's 7 and 8 | the same |
+| 7 Serve sync | device, name; message, bytes | the objects it concerns, names; message, bytes |
+| 8 Read a creation | object, name | the change that created it, bytes |
+
+**Store to broker**
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Take key events | a list of: event and signatures, bytes | for each: 1 taken, 2 refused, 3 not yet |
+| 2 Take credentials | credentials, bytes | the same for each item |
+| 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
+| 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |
+
+**Broker to gate**, 1 send datagrams, and **gate to broker**, 1 a message arrived: address; a list of datagrams, bytes.
+Neither has results.
+
+## What is worth a second look
+
+- **The broker is on the path of every write and every call to an active object.** That puts every number and every check in
+  one place, and it costs two more passages between processes than a direct road would. Nothing has been measured.
+- **The runtime tells the broker the caller's name, and the broker believes it.** The runtime holds the handles, so nobody
+  else knows. A runtime that was taken over can act as any principal of this device, and as no other device.
+- **The broker can't check the object names beside a sync message**, because it can't read the message. A store that was
+  taken over can name one object and send another. It holds ciphertext alone, so what a node could get that way is
+  ciphertext that is not hosted on it.
+- **Awaiting a device is a call that stays open.** It holds one of the channel's calls for as long as it waits, and the IPC
+  allows a limited number of them. A runtime that waits for many devices has to share the calls out.
+- **A list that was found goes stale when the view changes.** The runtime asks again about each handle it holds. Between the
+  change and its answer a handle that was revoked can still be used on this machine.
+
+## How it was tested
+
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 86 samples, at least
+  one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
+- **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
+  changes of every byte. The rules a call has beyond that are broken one at a time.
+- **`Fuzz/ServiceCallsFuzz` runs all 22 readers**, chosen by an input's first byte, from the same samples.
+- **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, and the target under
+  clang 18's libFuzzer with both: 7.6 million inputs in 46 seconds, clean. Three rules were taken out one at a time, and a
+  test failed for each.
+
+## What this forecloses
+
+- **A served intent and an entry of a chain are part of the object store's record on disk.** From the first store that is kept,
+  a change to either is a new version of that record.
+- **A second caller of the gate.** Whether a session's keys get a process of their own stays open
+  ([Platform.md](../Platform.md#deferred)), and would take a new pair.
+
+## What is left open
+
+- **Epoch keys, and any other call that carries a secret.** The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
+  secret. That is settled with the calls themselves.
+- **Creating an object from an app, and minting a token** for a handle that is passed to another machine.
+- **Suspending an instance.**
+- **What stores say to each other**: opaque here, and sync's own.

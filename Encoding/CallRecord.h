@@ -1,10 +1,10 @@
 // Encoding/CallRecord.h
 //
-// A call, on a channel between two processes and in a datagram between two machines (Design/Components.md, "What a
-// call carries"). The two differ in how they name a capability, and a call that leaves the machine also says who
-// signs it, for which machine, when, and how long is left. On a channel the time left is in the channel's own framing.
+// A call to another machine (Design/Components.md, "What a call carries"). Between two processes of one machine a call
+// has a record of the pair it is between (Encoding/ServiceAnswer.h), which names a capability by a handle's number.
 //
-// A call to another machine is signed, one by one, over HashOf(HashKind::Call, its bytes). Tokens are named by hash
+// A call is signed, one by one: the first send of an intent over its link (Encoding/SigningChain.h),
+// and any other over HashOf(HashKind::Call, its bytes). Tokens are named by hash
 // and travel beside the call in a Credentials record, when the receiver does not have them yet.
 #pragma once
 
@@ -62,15 +62,6 @@ enum class EvidencePolicy : std::uint8_t
   Signed = 3
 };
 
-/// On a channel a capability is a number in the runtime's table for the instance, and never zero.
-struct ChannelRoute
-{
-  std::uint64_t handle = 0;
-  std::vector<std::uint64_t> passedHandles; // beside the values, in the order the interface lists them
-
-  bool operator==(const ChannelRoute&) const = default;
-};
-
 /// Between machines a capability is the object it is for and what was delegated. A device that exercises authority of
 /// its own names no delegation.
 struct RemoteCapability
@@ -81,6 +72,7 @@ struct RemoteCapability
   bool operator==(const RemoteCapability&) const = default;
 };
 
+/// Who signs a call, for which machine and when, and by what authority.
 struct MachineRoute
 {
   SigningDevice signer;
@@ -91,7 +83,7 @@ struct MachineRoute
   std::uint64_t timeLeftNanoseconds = 0; // of the caller's deadline; never zero
   std::uint32_t answerBytesMax = 0;
   RemoteCapability capability;
-  std::vector<RemoteCapability> passedHandles;
+  std::vector<RemoteCapability> passedHandles; // beside the values, in the order the interface lists them
 
   bool operator==(const MachineRoute&) const = default;
 };
@@ -102,7 +94,7 @@ struct CallRecord
   std::uint32_t operation = 0; // its place in the interface, from zero
   CallPurpose purpose;
   EvidencePolicy evidence = EvidencePolicy::Yours;
-  std::variant<ChannelRoute, MachineRoute> route;
+  MachineRoute route;
   std::vector<std::uint8_t> values; // in the interface's own encoding, which the runtime reads
 
   bool operator==(const CallRecord&) const = default;
@@ -114,7 +106,7 @@ struct CallRecord
 /// What a receiver keeps beside an intent to tell a retry from another request under the same intent: a hash over what
 /// is asked, namely the interface, the operation, the evidence, the objects named and the values. It leaves out what
 /// a retry may change: the time left, when and under which certificate it was signed, and which tokens it cites,
-/// since a token is renewed. Only a call to another machine has one; any other is refused as a Contradiction.
+/// since a token is renewed. A call that could not be written has none.
 [[nodiscard]] std::expected<Crypto::Hash256, EncodingFault> FingerprintOf(const CallRecord& _call) noexcept;
 
 /// The intent of a call made while another is served: the parent's intent and which of its calls this is, counted from

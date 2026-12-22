@@ -1,0 +1,112 @@
+// Tests/EncodingTests/RuntimeStoreCallsTests.cpp: the calls between the runtime and the object store.
+#include "pch.h"
+#include "Encoding/RuntimeStoreCalls.h"
+#include "Tests/EncodingTests/ServiceSamples.h"
+#include "Tests/EncodingTests/ServiceSampleValues.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::EncodingTests
+{
+namespace
+{
+
+using Encoding::EncodingFault;
+using PCode::Outcome;
+
+using Answer = Encoding::RuntimeToStoreAnswer;
+
+void RequireRequest(std::string_view _hex, const Encoding::RuntimeToStore& _request)
+{
+  RequireSample(_hex, _request, Encoding::WriteRuntimeToStore, Encoding::ReadRuntimeToStore);
+}
+void RequireAnswer(std::string_view _hex, const Answer& _answer)
+{
+  RequireSample(_hex, _answer, Encoding::WriteRuntimeToStoreAnswer, Encoding::ReadRuntimeToStoreAnswer);
+}
+
+[[nodiscard]] Encoding::CommitKeptValues SampleCommit()
+{
+  return {.set = TwoKeptValues(), .forget = {Name(0x03), Name(0x04)}};
+}
+
+} // namespace
+
+TEST_CLASS(RuntimeStoreCallsTests)
+{
+public:
+  TEST_METHOD(TheRequestsAreTheKnownBytes)
+  {
+    RequireRequest(SAMPLE_READ_OBJECT, Encoding::ReadObject{.object = Name(0x68)});
+    RequireRequest(SAMPLE_READ_CHANGES, Encoding::ReadChanges{.object = Name(0x68), .start = 3});
+    RequireRequest(SAMPLE_READ_ITEM,
+                   Encoding::ReadItem{.kind = Encoding::StoredItemKind::Manifest, .name = Name(0x69), .object = Name(0x68)});
+    RequireRequest(SAMPLE_KEEP_CHUNK, Encoding::KeepChunk{.object = Name(0x68), .chunk = {0x41, 0x42}});
+    RequireRequest(SAMPLE_COMMIT_KEPT_VALUES, SampleCommit());
+    RequireRequest(SAMPLE_READ_SERVED_INTENT, Encoding::ReadServedIntent{.intent = Name(0x72)});
+    RequireRequest(SAMPLE_RUNTIME_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x01)});
+    RequireRequest(SAMPLE_RUNTIME_LISTS_KEPT_VALUES, Encoding::ListKeptValues{.after = Name(0x01)});
+  }
+
+  TEST_METHOD(TheAnswersAreTheKnownBytes)
+  {
+    RequireAnswer(SAMPLE_OBJECT_READ,
+                  Done<Answer>(Encoding::ObjectRead{.creation = {0x31}, .heads = {Name(0x61), Name(0x62)}, .changeCount = 4}));
+    RequireAnswer(SAMPLE_CHANGES_READ,
+                  Done<Answer>(Encoding::ChangesRead{.versions = {{.change = {0x32}, .manifest = {0x33}}}, .isLast = true}));
+    RequireAnswer(SAMPLE_ITEM_READ, Done<Answer>(Encoding::ItemRead{.bytes = {0x41, 0x42}}));
+    RequireAnswer(SAMPLE_CHUNK_KEPT, Done<Answer>(Encoding::ChunkKept{.name = Name(0xA1)}));
+    RequireAnswer(SAMPLE_KEPT_VALUES_COMMITTED, Done<Answer>(Encoding::KeptValuesCommitted{}));
+    RequireAnswer(SAMPLE_SERVED_INTENT_READ, Done<Answer>(Encoding::ServedIntentRead{.served = Served()}));
+    RequireAnswer(SAMPLE_NO_SERVED_INTENT_READ, Done<Answer>(Encoding::ServedIntentRead{}));
+    RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{.bytes = std::vector<std::uint8_t>{0x0a}}));
+    RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUES_LISTED,
+                  Done<Answer>(Encoding::KeptValuesListed{.names = {Name(0x01), Name(0x02)}, .isLast = true}));
+  }
+
+  TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
+  {
+    RequireSample(SAMPLE_OBJECT_CHANGED, Encoding::StoreToRuntime{Encoding::ObjectChanged{.object = Name(0x68), .changeCount = 5}},
+                  Encoding::WriteStoreToRuntime, Encoding::ReadStoreToRuntime);
+    RequireSample(SAMPLE_OBJECT_CHANGE_TAKEN, Done<Encoding::StoreToRuntimeAnswer>(Encoding::ObjectChangeTaken{}),
+                  Encoding::WriteStoreToRuntimeAnswer, Encoding::ReadStoreToRuntimeAnswer);
+  }
+
+  TEST_METHOD(NoValueIsSetAndForgottenAtOnce)
+  {
+    Encoding::CommitKeptValues commit = SampleCommit();
+    commit.forget = {Name(0x02), Name(0x04)};
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToStore(commit));
+  }
+
+  TEST_METHOD(AChunkHasBytesAndFitsInAnAnswer)
+  {
+    Encoding::KeepChunk keep{.object = Name(0x68), .chunk = {}};
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToStore(keep));
+    Encoding::ItemRead read;
+    read.bytes.assign(Encoding::STORED_ITEM_BYTES_MAX, 0);
+    Assert::IsTrue(Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(read)).has_value());
+    read.bytes.push_back(0);
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(read)));
+  }
+
+  TEST_METHOD(AnObjectHasAHead)
+  {
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteRuntimeToStoreAnswer(
+                                                   Done<Answer>(Encoding::ObjectRead{.creation = {0x31}, .heads = {}, .changeCount = 0})));
+  }
+
+  TEST_METHOD(AnAnswerThatDoesNotFitInARecordIsRefused)
+  {
+    const Encoding::StoredVersion large{.change = {0x32}, .manifest = std::vector<std::uint8_t>(std::size_t{6} * 1024 * 1024, 0)};
+    RequireFault(EncodingFault::TooLarge, Encoding::WriteRuntimeToStoreAnswer(
+                                            Done<Answer>(Encoding::ChangesRead{.versions = {large, large, large}, .isLast = true})));
+  }
+};
+
+} // namespace Neuron::EncodingTests

@@ -18,7 +18,7 @@
 // says.
 //
 // Both ends are always of one build, and none of these records is stored or leaves the machine. So a layout here may
-// change with any build, unlike the records of ADR-043. A record of ADR-043 that travels in one is carried as its own
+// change with any build, unlike the records of ADR-043, except for the parts that Encoding/ServiceParts.h names. A record of ADR-043 that travels in one is carried as its own
 // bytes and read by its own reader.
 #pragma once
 
@@ -56,7 +56,8 @@ enum class ServiceDetail : std::uint32_t
   NotAHost = 199,        // this device holds no hosting decision for the object that is in force
   DeviceUnknown = 200,   // no such device in the key-event log, or no address for it
   EgressRefused = 201,   // the egress check refused what was to be sent
-  TooFarBehind = 202     // the key-event log here lacks an event that the item cites
+  TooFarBehind = 202,    // the key-event log here lacks an event that the item cites
+  NoRoom = 203           // the store holds as much as it may. The outcome is NotCommitted
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

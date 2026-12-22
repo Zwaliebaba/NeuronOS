@@ -188,7 +188,8 @@ CoreLibrary             ← routines that know no layer
 Platform                ← the platform contract: headers that name no platform (ADR-025), and what a process runs (ADR-045)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
-Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043)
+Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
+│                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
@@ -226,7 +227,9 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── GateFuzz            ← references GateCore and what it references: on what the network gate does with a datagram (ADR-051)
-└── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
+├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
+└── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
+                          (ADR-111)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project
@@ -265,7 +268,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 **Build output is never committed.** Everything a build writes lands in `<Platform>\<Configuration>\` at the repository root — `x64\Debug\`, `ARM64\Release\` — with intermediates in each project's own `<Platform>\` folder. `.vs/`, `*.user`, editor state and run logs are not committed either.
 
-**`Design/`** holds `Vision.md`, the design documents that follow it, and `ADR/`.
+**`Design/`** holds `Vision.md`, the design documents that follow it, `Status.md`, which says how much of them is built, and `ADR/`.
 
 ---
 

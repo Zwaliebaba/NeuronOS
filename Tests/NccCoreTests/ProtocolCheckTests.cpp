@@ -20,8 +20,10 @@ namespace Neuron::NccCoreTests
 namespace
 {
 
-/// Three interfaces. A Vault is shut, opened, read and closed for good: a close, done or not, leaves it closed. A Door is
-/// the same, but a close that is not done leaves it open. A Lamp has one state. An Oddity has a state no call reaches.
+/// Five interfaces. A Vault is shut, opened, read and closed for good: a close, done or not, leaves it closed. A Door is
+/// the same, but a close that is not done leaves it open. A Lamp has one state. An Oddity has a state no call reaches. A
+/// Safe is a Vault across a splittable link, so its writes can be
+/// retried, with a state no call reaches.
 constexpr std::string_view HEAD = R"C(#include "Nc/Nc.h"
 typedef enum VaultState : uint32_t { VaultStateShut, VaultStateOpen } VaultState;
 struct NC_INTERFACE(NC_FUSED) NC_STATES(VaultState) Vault;
@@ -43,6 +45,15 @@ struct NC_INTERFACE(NC_FUSED) NC_STATES(OddityState) Oddity;
 typedef struct Oddity Oddity;
 NcResult OddityGo(Oddity* _oddity) NC_WRITE NC_PROTOCOL(OddityStateA, OddityStateB, OddityStateA) NC_PROTOCOL(OddityStateB, OddityStateA, OddityStateA);
 NcResult OddityHidden(Oddity* _oddity) NC_WRITE NC_PROTOCOL(OddityStateHidden, OddityStateHidden, OddityStateHidden);
+typedef enum SafeState : uint32_t { SafeStateShut, SafeStateOpen, SafeStateBroken } SafeState;
+struct NC_INTERFACE(NC_SPLITTABLE) NC_STATES(SafeState) Safe;
+typedef struct Safe Safe;
+NcResult SafeOpen(Safe* _safe, uint64_t _waitNanoseconds) NC_WRITE NC_PROTOCOL(SafeStateShut, SafeStateOpen, SafeStateShut);
+NcResult SafeRead(Safe* _safe, uint64_t _waitNanoseconds) NC_READ NC_PROTOCOL(SafeStateOpen, SafeStateOpen, SafeStateOpen);
+NcResult SafeClose(Safe* _safe, uint64_t _waitNanoseconds) NC_WRITE NC_PROTOCOL(SafeStateOpen, NC_STATE_CLOSED, NC_STATE_CLOSED);
+NcResult SafeSeal(Safe* _safe, uint64_t _waitNanoseconds) NC_WRITE NC_PROTOCOL(SafeStateShut, NC_STATE_CLOSED, NC_STATE_CLOSED) NC_PROTOCOL(SafeStateOpen, NC_STATE_CLOSED, NC_STATE_CLOSED);
+NcResult SafeBreak(Safe* _safe, uint64_t _waitNanoseconds) NC_WRITE NC_PROTOCOL(SafeStateBroken, SafeStateBroken, SafeStateBroken);
+#define S (NC_IMPORT(Safe))
 #define V (NC_IMPORT(Vault))
 #define D (NC_IMPORT(Door))
 #define L (NC_IMPORT(Lamp))
@@ -622,6 +633,85 @@ static int Late(void)
 {
   (void)VaultClose(V);
   (void)VaultClose(V); /*X*/
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(ACloseOnASplittableLinkIsFollowedAsAnyOther)
+  {
+    AssertRefused(R"C(int main(void)
+{
+  (void)SafeClose(S, 1);
+  (void)SafeRead(S, 1); /*X*/
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(ARetryRightAfterItsWriteIsAccepted)
+  {
+    // The write is allowed in none of the states it leads to, and the retry still repeats it.
+    AssertAccepted(R"C(int main(void)
+{
+  NcResult result = SafeClose(S, 1);
+  while (result.outcome == NcOutcomeTimedOut)
+  {
+    result = NC_RETRY(SafeClose(S, 1));
+  }
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(AReadAfterARetriedCloseIsRefused)
+  {
+    AssertRefused(R"C(int main(void)
+{
+  (void)SafeClose(S, 1);
+  (void)NC_RETRY(SafeClose(S, 1));
+  (void)SafeRead(S, 1); /*X*/
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(ARetryAfterACallRefusedAsUnresolvedMayStillResolveTheWrite)
+  {
+    // The open times out, the seal is refused because the open is not resolved, and the retry finds the safe open. A
+    // check that took the seal at its word would call the retry, or the read, out of order.
+    AssertAccepted(R"C(int main(void)
+{
+  (void)SafeOpen(S, 1);
+  (void)SafeSeal(S, 1);
+  (void)NC_RETRY(SafeOpen(S, 1));
+  (void)SafeRead(S, 1);
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(ARetryInAHelperLeavesTheHandleInAnyState)
+  {
+    AssertAccepted(R"C(static void Resolve(void)
+{
+  (void)NC_RETRY(SafeOpen(S, 1));
+}
+int main(void)
+{
+  (void)SafeClose(S, 1);
+  Resolve();
+  (void)SafeRead(S, 1);
+  return 0;
+}
+)C");
+  }
+
+  TEST_METHOD(ARetryOfAWriteNoReachableStateAllowsIsRefused)
+  {
+    AssertRefused(R"C(int main(void)
+{
+  (void)NC_RETRY(SafeBreak(S, 1)); /*X*/
   return 0;
 }
 )C");

@@ -1,10 +1,10 @@
 # Objects, sync and consistency
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+**Status:** first design, agreed with the owner; last changed 2026-12-22, when
+the owner accepted the one section that was still a draft. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
-[Identity.md](Identity.md) for principals, keys and capabilities. One section is a draft that the
-owner has not yet reviewed, and says so at its head.
+[Identity.md](Identity.md) for principals, keys and capabilities.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -18,7 +18,7 @@ There are no paths and no files. All state is objects, of two kinds:
 - **Heads** are the mutable things you work with: a document, a notebook, the workspace, a
   key-event log. A head is a **history of signed changes**, each naming by hash the changes it
   follows. Each change is also a link on its signer's chain — it carries the signer's running
-  number and the hash of the item the signer numbered one below
+  number and the hash of the signer's link numbered one below
   ([Identity.md](Identity.md#device-lifecycle)) — and cites the position in your key-event log
   that its signer knew. Those two are what let every device judge it the same way
   ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
@@ -66,11 +66,12 @@ another, whatever its bytes are (AGENTS.md R28).
 | Call | 13 |
 | Intent | 14 |
 | Request | 15 |
+| Chain link | 16 |
 | Key grant | 20 |
 | Wrap context | 21 |
 
-Kinds 9 to 15 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
-and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 16 to 19 are
+Kinds 9 to 16 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
+and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 17 to 19 are
 kept for the signatures.
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
@@ -151,7 +152,7 @@ is untrusted storage, and it needed no new encryption ([Off-site backup](#off-si
 
 ### What the algorithms must give
 
-**This section is a draft for the owner's review.** It comes from a review of the designs
+This section was accepted by the owner on 2026-12-22. It comes from a review of the designs
 (2026-12-19) and chooses no algorithm. It says what the ADRs that choose them
 ([Deferred](#deferred)) have to meet. Each point follows from something already decided in this
 document, and none can be put right once data has left your devices.

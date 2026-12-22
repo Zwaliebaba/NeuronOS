@@ -91,7 +91,9 @@ The identity broker, the object store, the runtime and the placement scheduler a
   Its messages are the same on every platform, and what a call carries is the same on a channel as
   in a datagram ([Components.md](Components.md#what-a-call-carries)). Everything on it is a call
   that is answered, each end states how much it takes on at once, and a cancel is a request that
-  the answer still follows ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)).
+  the answer still follows ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)). Which process
+  asks which, and for what, is one list
+  ([ADR-111](ADR/ADR-111-the-calls-between-the-services.md)).
 - **A device is one installation** *(follows)*: NeuronCore installed under one account on one
   machine, with its own device key ([Identity.md](Identity.md#principals)). Two accounts on one
   machine are two devices. Copying an installation's files to another machine does not copy the
