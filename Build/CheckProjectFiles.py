@@ -142,6 +142,7 @@ PROJECTS = {
   "FixtureCoreTests": "Tests/FixtureCoreTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "StoreFuzz": "Fuzz/StoreFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -200,6 +201,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
+  "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},

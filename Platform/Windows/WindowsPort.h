@@ -1,11 +1,12 @@
 // Platform/Windows/WindowsPort.h
 //
 // The platform contract on Windows (ADR-025). Only the port includes this header: everything else reaches the port
-// through Platform/Port.h, and gets it from OpenPort. The rows land one change at a time. A row not yet here answers
-// Failed, gives no number, and has no event.
+// through Platform/Port.h, and gets it from OpenPort.
 #pragma once
 
 #include "Platform/Windows/WindowsSdk.h"
+
+#include "Platform/Windows/UdpSocket.h"
 
 #include "Platform/Event.h"
 #include "Platform/Identifiers.h"
@@ -13,6 +14,7 @@
 #include "Platform/PortFault.h"
 #include "Platform/ProcessStart.h"
 #include "Platform/UdpAddress.h"
+#include "Platform/Windows/WindowsStore.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -150,6 +152,10 @@ private:
 
   [[nodiscard]] std::expected<void, PortFault> ReadStartup() noexcept;
   [[nodiscard]] ChannelEnd* AddEnd(HANDLE _pipe, EndRole _role) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> StartSockets() noexcept;
+  [[nodiscard]] std::optional<Event> OnSocketCompleted(OVERLAPPED& _overlapped, DWORD _transferredBytes, DWORD _error) noexcept;
+  [[nodiscard]] UdpSocket* SocketOfOperation(const OVERLAPPED& _overlapped) noexcept;
+  void ResumeSockets() noexcept;
   [[nodiscard]] bool Associate(ChannelEnd& _end) noexcept;
   [[nodiscard]] std::expected<void, PortFault> Queue(ChannelEnd& _end, std::span<const std::uint8_t> _bytes) noexcept;
   void CloseEnd(std::uint32_t _channel) noexcept;
@@ -159,6 +165,10 @@ private:
   static void CALLBACK ProcessEndedCallback(void* _record, BOOLEAN _timedOut) noexcept;
   void EndProcesses() noexcept;
 
+  [[nodiscard]] std::expected<void, PortFault> FindStoreDirectory() noexcept;
+  [[nodiscard]] std::optional<Event> OnStore(std::uint32_t _store) noexcept;
+  void EndStores() noexcept;
+
   [[nodiscard]] std::optional<Event> OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnWriteCompleted(ChannelEnd& _end, DWORD _error) noexcept;
@@ -167,7 +177,7 @@ private:
   void ResumeDelivered() noexcept;
   void LoseWrites(ChannelEnd& _end) noexcept;
   void FinishIfDone(ChannelEnd& _end) noexcept;
-  void DrainChannels() noexcept;
+  void Drain() noexcept;
 
   static DWORD WINAPI ConsoleWriterMain(void* _self) noexcept;
   void RunConsoleWriter() noexcept;
@@ -187,15 +197,34 @@ private:
   // Ends made or handed in since the last Wait, whose first read the next Wait posts.
   std::vector<std::uint32_t> m_freshChannels;
 
+  // Sockets by number, and those closed whose operations have not all completed. The platform's socket library is
+  // started when the first socket is opened.
+  std::map<std::uint32_t, std::unique_ptr<UdpSocket>> m_sockets;
+  std::vector<std::unique_ptr<UdpSocket>> m_closingSockets;
+  std::uint32_t m_lastSocket = 0;
+  bool m_socketsStarted = false;
+
   // What this process was started with (ADR-025).
   std::vector<std::uint8_t> m_startupBytes;
   std::vector<ChannelId> m_startupChannels;
 
   // The installation, once named, and the processes started in it.
   bool m_installationOpen = false;
+  std::wstring m_installationPath;
   std::uint64_t m_installationTag = 0;
   std::map<std::uint32_t, std::unique_ptr<ProcessRecord>> m_processes;
   std::uint32_t m_lastProcess = 0;
+
+  // The byte stores (ADR-035). A process a port started learns where they are from its start-up record, if it was
+  // granted storage; any other finds them in the installation it opened. A closed store stays until its thread has let
+  // go of its file.
+  bool m_startedByPort = false;
+  std::wstring m_storeDirectory;
+  std::map<std::uint32_t, std::unique_ptr<WindowsStore>> m_stores;
+  std::vector<std::unique_ptr<WindowsStore>> m_closingStores;
+  std::uint32_t m_lastStore = 0;
+  // The store whose record the last Wait returned, whose bytes stay as they were until the next.
+  std::uint32_t m_deliveredStore = 0;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.
