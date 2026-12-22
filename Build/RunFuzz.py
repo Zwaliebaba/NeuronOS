@@ -20,6 +20,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
 
+  NamesFuzz       the seeds are the objects of names and source lines that ncc writes beside those components.
+
   StoreFuzz       the seeds are byte stores, framed here as ADR-025 says: whole, torn, damaged and barely begun. It
                   needs neither ncc nor Pasm.
 
@@ -515,6 +517,18 @@ def copy_components(arguments, seeds):
   return True
 
 
+def copy_names(arguments, seeds):
+  """The objects of names and source lines that ncc wrote beside the seed components."""
+  components = compiled_components(arguments)
+  if components is None:
+    return False
+  written = [path for path in (component.with_suffix(".names") for component in components) if path.is_file()]
+  for names in written:
+    shutil.copy(names, seeds / names.name)
+  print(f"RunFuzz: {len(written)} objects of names and source lines written by ncc")
+  return bool(written)
+
+
 def descriptions_in(component):
   """The descriptions in a component's interface section, by its framing alone: a count and a zero, then for each
   interface its role, the size of its description and the description, filled up with zeros to 8 bytes."""
@@ -822,6 +836,7 @@ SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
+  "NamesFuzz": copy_names,
   "StoreFuzz": write_stores,
   "GateFuzz": gate_scripts,
   "IpcFuzz": ipc_scripts,

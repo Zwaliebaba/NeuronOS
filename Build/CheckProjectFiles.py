@@ -149,6 +149,7 @@ PROJECTS = {
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "InstanceFuzz": "Fuzz/InstanceFuzz",
+  "NamesFuzz": "Fuzz/NamesFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
@@ -222,6 +223,8 @@ ALLOWED_DEPENDENCIES = {
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The fuzz target of a running instance: Runtime::Instance on made-up code, calls and answers (ADR-022).
   "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
+  # The names object's: PCode::ReadNameObject, and what it reads written back by the writer (ADR-098).
+  "NamesFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).

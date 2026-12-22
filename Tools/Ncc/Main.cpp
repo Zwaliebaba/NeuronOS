@@ -5,6 +5,9 @@
 //
 //   Ncc <component> <source.c>... [-I <directory>]... [--embed-dir <directory>]...
 //
+// Beside the component it writes the object of its names and source lines (ADR-098), under the component's name with
+// `.component` replaced by `.names`, or with `.names` added when the name does not end so.
+//
 // Each source named is a translation unit. Every `.h` file under an include directory is offered to `#include`,
 // and the directories are searched in the order given. Every file under an embed directory, whatever it is called, is
 // offered to `#embed` as bytes and never to `#include`; a file already offered as a header stays one. A file is named by
@@ -403,6 +406,17 @@ void SayAll(const SourceSet& _set, std::span<const Neuron::NccCore::CompileError
   }
 }
 
+// The name of the object of names and source lines that stands beside `_componentPath`.
+[[nodiscard]] std::string NamesPathOf(std::string_view _componentPath)
+{
+  constexpr std::string_view ENDING = ".component";
+  if (_componentPath.ends_with(ENDING))
+  {
+    _componentPath.remove_suffix(ENDING.size());
+  }
+  return std::string(_componentPath) + ".names";
+}
+
 void SayUsage()
 {
   std::fputs("usage: ncc <component> <source.c>... [-I <directory>]... [--embed-dir <directory>]...\n", stderr);
@@ -499,7 +513,9 @@ void SayUsage()
   {
     std::fprintf(stderr, "ncc: stopped reporting warnings after %zu\n", output->warnings.size());
   }
-  return WriteFile(componentPath, output->component) ? EXIT_DONE : EXIT_NOT_RUN;
+  // The names first: a build looks for the component, so one that stands there has its names beside it.
+  const std::string namesPath = NamesPathOf(componentPath);
+  return WriteFile(namesPath.c_str(), output->nameObject) && WriteFile(componentPath, output->component) ? EXIT_DONE : EXIT_NOT_RUN;
 }
 
 } // namespace

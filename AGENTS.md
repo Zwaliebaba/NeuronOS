@@ -235,6 +235,8 @@ Fuzz/
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── GateFuzz            ← references GateCore and what it references: on what the network gate does with a datagram (ADR-051)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
+├── NamesFuzz           ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the reader of names and source
+│                         lines, and back (ADR-098)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── RuntimeRecordsFuzz  ← references RuntimeServiceCore, Encoding, PCode, Crypto, CoreLibrary: on the readers of what the
 │                         runtime's service has the store keep (ADR-060)
