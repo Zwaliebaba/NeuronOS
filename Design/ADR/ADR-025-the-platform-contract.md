@@ -24,7 +24,10 @@ grants answer `Failed` until their rows. What the platform made exact is written
 "Processes on Windows" below.
 
 Storage landed on 2026-12-22. [ADR-035](ADR-035-byte-stores-on-windows.md) says in which order a
-store is written, cut and flushed, and corrects the storage row below where it differs.
+store is written, cut and flushed, and corrects the storage row below where it differs. So does
+[ADR-112](ADR-112-a-damaged-store-is-refused.md): a store with a damaged record is refused, on the
+owner's decision, and the file has a new version. [ADR-113](ADR-113-reading-back-and-removing.md) adds
+reading a record back and removing a store.
 
 UDP landed on 2026-12-22, with the network grant. What it found and decided is
 [ADR-037](ADR-037-udp-on-windows.md).
@@ -276,7 +279,7 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `NetworkIsolationSetAppContainerConfig`, which Microsoft documents for debugging. That setup is
   for a developer's machine. The second stage runs on two machines and needs none. Microsoft's
   per-app loopback rules were considered and do not serve, because they cover TCP and not UDP.
-- **Storage.** (Corrected by ADR-035.) The store directory is inside the installation, and its access-control list grants
+- **Storage.** (Corrected by ADR-035 and, for the file and for damage, by ADR-112.) The store directory is inside the installation, and its access-control list grants
   the object store's SID. A store is one file, opened for appending only, overlapped and shared
   with no one. `FlushFileBuffers` runs on a thread of the port's, and `StoreDurable` follows it.
   **The port frames each record**, so that a torn end is found and cut, the same way on every
@@ -364,10 +367,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   channel, at start, from the launcher.
 - **A launcher that exits once the services run**, as Platform.md's process table said it would.
   It stays, because it is the one process allowed to start another.
-- **Telling damage in the middle of a store from a torn end.** Both end the store where they
-  start, and `cutBytes` says how much went. A store's owner that knows how many records it had made
-  durable can compare. A port that can tell the two apart may say so later, in a new version of the
-  framing.
+- **Telling damage in the middle of a store from a torn end.** This no longer holds. ADR-112 tells the
+  two apart, in version 2 of the file, and refuses the damaged store.
 - **A second encoding of a store's records on another port.** The framing above is the same on
   every port, so the code that reads it is platform-neutral, in `Platform/`. It is a parser of
   bytes from storage, so it gets a fuzz target (AGENTS.md §3), and CRC-32C gets known-answer tests,

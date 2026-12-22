@@ -12,9 +12,14 @@ namespace Neuron::Platform
 namespace
 {
 
-// A read around the cache starts and ends on a sector and goes into memory aligned as one. Whole blocks of this size,
-// in memory straight from the platform, are aligned for any sector up to 64 KiB, and no disk's is near that.
+// A read around the cache starts and ends on a sector and goes into memory aligned as one. Whole steps, in memory
+// straight from the platform, are aligned for any sector up to 64 KiB, and no disk's is near that. A read that goes on
+// where the last ended is a store being read through, and takes a whole block. Any other is of one record, and takes a
+// step.
 constexpr std::size_t READ_BLOCK_BYTES = std::size_t{1} << 20u;
+constexpr std::size_t READ_STEP_BYTES = std::size_t{64} << 10u;
+// What a damaged sector is looked for by. It is the largest sector of a disk in common use.
+constexpr std::size_t READ_SECTOR_BYTES = 4096;
 
 PortFault FaultOfFile(DWORD _error) noexcept
 {
@@ -31,6 +36,12 @@ PortFault FaultOfFile(DWORD _error) noexcept
   case ERROR_NO_SYSTEM_RESOURCES:
   case ERROR_TOO_MANY_OPEN_FILES:
     return PortFault::Exhausted;
+  // The disk or the file system says that what it holds is not what was put there.
+  case ERROR_CRC:
+  case ERROR_SECTOR_NOT_FOUND:
+  case ERROR_FILE_CORRUPT:
+  case ERROR_DISK_CORRUPT:
+    return PortFault::Damaged;
   default:
     return PortFault::Failed;
   }
@@ -54,8 +65,21 @@ OVERLAPPED At(std::uint64_t _offset) noexcept
 
 std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> WindowsStoreFile::Open(const std::wstring& _path) noexcept
 {
+  return OpenAs(_path, OPEN_ALWAYS);
+}
+
+std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> WindowsStoreFile::OpenPresent(const std::wstring& _path) noexcept
+{
+  auto file = OpenAs(_path, OPEN_EXISTING);
+  if (!file && GetLastError() == ERROR_FILE_NOT_FOUND)
+    return nullptr;
+  return file;
+}
+
+std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> WindowsStoreFile::OpenAs(const std::wstring& _path, DWORD _disposition) noexcept
+{
   // Others may read, which is what lets this file's own second handle in. A second store on it would ask to write.
-  const HANDLE file = CreateFileW(_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+  const HANDLE file = CreateFileW(_path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, _disposition,
                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
   if (file == INVALID_HANDLE_VALUE)
     return LastFault();
@@ -70,7 +94,10 @@ WindowsStoreFile::WindowsStoreFile(std::wstring _path, HANDLE _file) noexcept
 
 WindowsStoreFile::~WindowsStoreFile()
 {
-  StopReading();
+  if (m_reading != INVALID_HANDLE_VALUE)
+    CloseHandle(m_reading);
+  if (m_block != nullptr)
+    VirtualFree(m_block, 0, MEM_RELEASE);
   CloseHandle(m_file);
 }
 
@@ -86,15 +113,14 @@ std::expected<void, PortFault> WindowsStoreFile::Read(std::uint64_t _offset, std
 {
   while (!_bytes.empty())
   {
-    const std::uint64_t blockOffset = _offset - (_offset % READ_BLOCK_BYTES);
-    if (m_blockBytes == 0 || m_blockOffset != blockOffset)
+    if (_offset < m_blockOffset || _offset >= m_blockOffset + m_blockBytes)
     {
-      if (const auto read = ReadBlock(blockOffset); !read)
+      if (const auto read = ReadBlock(_offset); !read)
         return read;
+      if (_offset >= m_blockOffset + m_blockBytes)
+        return std::unexpected(PortFault::Failed); // the file is shorter than it said it was
     }
-    const auto start = static_cast<std::size_t>(_offset - blockOffset);
-    if (start >= m_blockBytes)
-      return std::unexpected(PortFault::Failed); // the file is shorter than it said it was
+    const auto start = static_cast<std::size_t>(_offset - m_blockOffset);
     const std::size_t count = std::min(_bytes.size(), m_blockBytes - start);
     std::copy_n(m_block + start, count, _bytes.begin());
     _bytes = _bytes.subspan(count);
@@ -103,7 +129,7 @@ std::expected<void, PortFault> WindowsStoreFile::Read(std::uint64_t _offset, std
   return {};
 }
 
-std::expected<void, PortFault> WindowsStoreFile::ReadBlock(std::uint64_t _blockOffset) noexcept
+std::expected<void, PortFault> WindowsStoreFile::ReadBlock(std::uint64_t _offset) noexcept
 {
   if (m_reading == INVALID_HANDLE_VALUE)
   {
@@ -118,19 +144,32 @@ std::expected<void, PortFault> WindowsStoreFile::ReadBlock(std::uint64_t _blockO
     if (m_block == nullptr)
       return std::unexpected(PortFault::Exhausted);
   }
+  std::uint64_t start = _offset - (_offset % READ_STEP_BYTES);
+  const bool isNext = m_blockBytes != 0 && start == m_blockOffset + m_blockBytes;
+  std::size_t wantedBytes = isNext ? READ_BLOCK_BYTES : READ_STEP_BYTES;
   m_blockBytes = 0;
-  OVERLAPPED at = At(_blockOffset);
-  DWORD readBytes = 0;
-  if (ReadFile(m_reading, m_block, static_cast<DWORD>(READ_BLOCK_BYTES), &readBytes, &at) == FALSE)
-    return LastFault();
-  m_blockOffset = _blockOffset;
-  m_blockBytes = readBytes;
-  return {};
+  for (;;)
+  {
+    OVERLAPPED at = At(start);
+    DWORD readBytes = 0;
+    if (ReadFile(m_reading, m_block, static_cast<DWORD>(wantedBytes), &readBytes, &at) != FALSE)
+    {
+      m_blockOffset = start;
+      m_blockBytes = readBytes;
+      return {};
+    }
+    const PortFault fault = FaultOfFile(GetLastError());
+    if (fault != PortFault::Damaged || wantedBytes == READ_SECTOR_BYTES)
+      return std::unexpected(fault);
+    // Some sector here is damaged. It is only this read's business if it is the one asked for.
+    wantedBytes = READ_SECTOR_BYTES;
+    start = _offset - (_offset % READ_SECTOR_BYTES);
+  }
 }
 
 std::expected<void, PortFault> WindowsStoreFile::Write(std::uint64_t _offset, std::span<const std::uint8_t> _bytes) noexcept
 {
-  StopReading();
+  m_blockBytes = 0;
   OVERLAPPED at = At(_offset);
   DWORD written = 0;
   if (WriteFile(m_file, _bytes.data(), static_cast<DWORD>(_bytes.size()), &written, &at) == FALSE)
@@ -142,7 +181,7 @@ std::expected<void, PortFault> WindowsStoreFile::Write(std::uint64_t _offset, st
 
 std::expected<void, PortFault> WindowsStoreFile::Cut(std::uint64_t _sizeBytes) noexcept
 {
-  StopReading();
+  m_blockBytes = 0;
   FILE_END_OF_FILE_INFO end{};
   end.EndOfFile.QuadPart = static_cast<LONGLONG>(_sizeBytes);
   if (SetFileInformationByHandle(m_file, FileEndOfFileInfo, &end, sizeof(end)) == FALSE)
@@ -152,22 +191,9 @@ std::expected<void, PortFault> WindowsStoreFile::Cut(std::uint64_t _sizeBytes) n
 
 std::expected<void, PortFault> WindowsStoreFile::Flush() noexcept
 {
-  StopReading();
   if (FlushFileBuffers(m_file) == FALSE)
     return LastFault();
   return {};
-}
-
-void WindowsStoreFile::StopReading() noexcept
-{
-  // What was read is no longer what is there, and a store is read only once: the block and its handle go.
-  if (m_reading != INVALID_HANDLE_VALUE)
-    CloseHandle(m_reading);
-  m_reading = INVALID_HANDLE_VALUE;
-  if (m_block != nullptr)
-    VirtualFree(m_block, 0, MEM_RELEASE);
-  m_block = nullptr;
-  m_blockBytes = 0;
 }
 
 } // namespace Neuron::Platform

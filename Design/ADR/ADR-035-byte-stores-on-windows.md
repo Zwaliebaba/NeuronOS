@@ -3,7 +3,9 @@
 **Status:** taken by the session that wrote the storage row, 2026-12-22, under the owner's request to
 build the whole design without pausing. It is for the owner to confirm. It fills in what
 [ADR-025](ADR-025-the-platform-contract.md) left open about storage, and corrects it in the places
-listed under "What this corrects".
+listed under "What this corrects". [ADR-112](ADR-112-a-damaged-store-is-refused.md) corrects it in
+turn, about damage and about a file this build can't read, and
+[ADR-113](ADR-113-reading-back-and-removing.md) adds reading back and removing.
 
 ## Context
 
@@ -43,7 +45,8 @@ test's disk keeps what it was given:
 - **A new file's header is durable before its store takes a record**, by the same flush. So a file
   no longer than its header, each byte of which is the header's or still zero, is one a crash
   interrupted, and is made again. Any other file that does not begin with the header is not a store
-  this build can read: `StoreFailed` with `Failed`, and nothing in it is changed.
+  this build can read: `StoreFailed` with `Failed`, and nothing in it is changed. (ADR-112: with
+  `Damaged`, and the same holds for all 16 KiB of an empty store.)
 
 ### On Windows
 
@@ -109,9 +112,8 @@ those five. The split exists so that the order can be tested on a disk that misb
 
 ## What it forecloses
 
-- **Removing a store.** The contract has no call for it, and a cache device that copies what it
-  keeps into a new store ([Platform.md](../Platform.md#the-platform-contract)) will need one.
-- **Surviving damage in the middle.** As ADR-025 decided, the first bad record ends the store. One
+- **Removing a store**, until ADR-113 added it.
+- **Surviving damage in the middle.** (No longer so: ADR-112 refuses such a store.) As ADR-025 decided, the first bad record ends the store. One
   damaged byte early in a large store therefore cuts off every record after it, durable ones
   included, and the cut is made before the store's owner hears of it. `cutBytes` says how much
   went. A torn end is never longer than what can be waiting, so a cut far larger than that is

@@ -641,24 +641,33 @@ def crc32c(data):
 
 
 def write_stores(_arguments, seeds):
-  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one."""
+  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one. The first byte of each
+  says what its first pages are (Fuzz/StoreFuzz/StoreFuzz.cpp)."""
   def framed(record):
     length = len(record).to_bytes(4, "little")
     return length + crc32c(length + record).to_bytes(4, "little") + record
 
-  header = b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4)
-  records = [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))]
-  whole = header + b"".join(framed(record) for record in records)
+  def mark(end, count):
+    said = end.to_bytes(8, "little") + count.to_bytes(8, "little")
+    return said + crc32c(said).to_bytes(4, "little")
+
+  as_it_is, with_pages, with_mark, with_true_mark, with_removal = (bytes([asked]) for asked in (0, 1, 3, 5, 9))
+  records = b"".join(framed(record) for record in [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))])
+  start = 4 * 4096
   stores = {
-    "Empty": header,
-    "One": header + framed(b"one"),
-    "Whole": whole,
-    "Torn": whole[:-3],
-    "TornHeader": whole + framed(b"next")[:5],
-    "Zeros": whole + bytes(32),
-    "Damaged": whole[:40] + bytes([whole[40] ^ 1]) + whole[41:],
-    "BarelyBegun": header[:7],
-    "LaterVersion": header[:8] + b"\2" + whole[9:],
+    "Empty": with_pages,
+    "One": with_pages + framed(b"one"),
+    "OneDurable": with_true_mark + framed(b"one"),
+    "OneDurableDamaged": with_true_mark + framed(b"one")[:-1] + b"x",
+    "Whole": with_pages + records,
+    "WholeDurable": with_mark + mark(start + len(records), 5) + records,
+    "DurableTooFar": with_mark + mark(start + len(records) + 1, 5) + records,
+    "Torn": with_pages + records[:-3],
+    "TornHeader": with_pages + records + framed(b"next")[:5],
+    "Zeros": with_pages + records + bytes(32),
+    "Removed": with_removal + records,
+    "BarelyBegun": as_it_is + b"NCSTORE",
+    "OtherVersion": as_it_is + b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4) + records,
   }
   for name, store in stores.items():
     (seeds / f"{name}.store").write_bytes(store)

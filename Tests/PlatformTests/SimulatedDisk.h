@@ -3,11 +3,16 @@
 // A store's file on a disk that loses what was never flushed (ADR-035). It keeps what is durable apart from what was
 // written since the last flush, and a crash keeps any part of the second, in any order: each few bytes of a write are
 // there or not whatever came before them, the file is as long as it was at any moment since the flush, and what it is
-// long enough for and was not written is zero, or is anything at all. That is more than a real disk does wrong.
+// long enough for and was not written is zero, or, past the file's first pages, anything at all. That is more than a real
+// disk does wrong. A file that is still being made is only ever zero there, because a store counts on that of a file
+// system (ADR-035).
+//
+// Damage is separate, and is the test's to do: through Bytes, and as pages the disk can no longer read.
 #pragma once
 
 #include "Platform/PortFault.h"
 #include "Platform/StoreFile.h"
+#include "Platform/StoreLog.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -15,6 +20,7 @@
 #include <expected>
 #include <limits>
 #include <random>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -42,13 +48,19 @@ public:
     m_readsFail = _fail;
   }
 
+  /// The page this byte is in can no longer be read, until it is written again.
+  void LosePage(std::uint64_t _offset)
+  {
+    m_lostPages.insert(_offset / Platform::STORE_PAGE_BYTES);
+  }
+
   /// The machine stops: what was flushed is there, and any part of the rest. It is what a failed call leaves too.
   void Crash()
   {
     const std::size_t sizeBytes = m_sizes[Below(m_sizes.size())];
     std::vector<std::uint8_t> survived = m_durable;
     survived.resize(std::max(sizeBytes, survived.size()));
-    const bool isGarbage = Below(2) == 0;
+    const bool isGarbage = Below(2) == 0 && m_durable.size() >= Platform::STORE_RECORDS_OFFSET;
     for (std::size_t index = m_durable.size(); index < survived.size(); ++index)
       survived[index] = isGarbage ? static_cast<std::uint8_t>(Below(256)) : std::uint8_t{0};
     // Some crashes keep nearly everything and some nearly nothing, so that both are seen often.
@@ -92,6 +104,12 @@ public:
   {
     if (m_readsFail || _offset + _bytes.size() > m_current.size())
       return std::unexpected(Platform::PortFault::Failed);
+    if (!_bytes.empty())
+    {
+      const auto page = m_lostPages.lower_bound(_offset / Platform::STORE_PAGE_BYTES);
+      if (page != m_lostPages.end() && *page <= (_offset + _bytes.size() - 1) / Platform::STORE_PAGE_BYTES)
+        return std::unexpected(Platform::PortFault::Damaged);
+    }
     std::copy_n(m_current.begin() + static_cast<std::ptrdiff_t>(_offset), _bytes.size(), _bytes.begin());
     return {};
   }
@@ -102,6 +120,9 @@ public:
     const auto offset = static_cast<std::size_t>(_offset);
     m_current.resize(std::max(m_current.size(), offset + _bytes.size()));
     std::ranges::copy(_bytes, m_current.begin() + static_cast<std::ptrdiff_t>(offset));
+    std::erase_if(
+      m_lostPages, [&](std::uint64_t _page)
+      { return _page >= _offset / Platform::STORE_PAGE_BYTES && _page * Platform::STORE_PAGE_BYTES < _offset + _bytes.size(); });
     for (std::size_t start = 0; start < _bytes.size();)
     {
       const std::size_t length = std::min(1 + Below(PIECE_BYTES_MAX), _bytes.size() - start);
@@ -166,6 +187,7 @@ private:
   std::vector<std::size_t> m_sizes = {0}; // how long the file has been since the last flush
   std::uint32_t m_callsLeft = std::numeric_limits<std::uint32_t>::max();
   std::uint32_t m_flushCount = 0;
+  std::set<std::uint64_t> m_lostPages; // by number
   bool m_readsFail = false;
 };
 

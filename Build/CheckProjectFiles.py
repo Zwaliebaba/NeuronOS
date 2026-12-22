@@ -238,7 +238,8 @@ ALLOWED_DEPENDENCIES = {
   "Rules": {"Crypto", "CoreLibrary"},
   "RulesTests": {"Rules", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
-  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  # Tests/PlatformTests/StoreContract.h holds what both ports are held to (ADR-113).
+  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary", "PlatformTests"},
   # The services, their programs and the rest of ADR-042.
   "Session": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SessionTests": {"Session", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},

@@ -13,12 +13,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
+#include <limits>
 #include <numeric>
-#include <optional>
 #include <random>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -44,10 +46,21 @@ Record Framed(std::span<const std::uint8_t> _bytes)
   return framed;
 }
 
-/// A store's file: the header, then each record.
-std::vector<std::uint8_t> FileOf(const std::vector<Record>& _records)
+/// Where a record of a store of these begins, or where the last ends.
+std::size_t OffsetOf(const std::vector<Record>& _records, std::size_t _index)
 {
-  std::vector<std::uint8_t> file(Platform::STORE_HEADER.begin(), Platform::STORE_HEADER.end());
+  std::size_t offset = Platform::STORE_RECORDS_OFFSET;
+  for (std::size_t index = 0; index < _index; ++index)
+    offset += Platform::STORE_RECORD_HEADER_BYTES + _records[index].size();
+  return offset;
+}
+
+/// A store's file: its first pages, with a mark that so many of its records are durable, then each record.
+std::vector<std::uint8_t> FileOf(const std::vector<Record>& _records, std::size_t _durableCount = 0)
+{
+  std::vector<std::uint8_t> file = Platform::EmptyStoreFile();
+  const auto mark = Platform::DurableMark(OffsetOf(_records, _durableCount), _durableCount);
+  std::ranges::copy(mark, file.begin() + static_cast<std::ptrdiff_t>(Platform::STORE_DURABLE_MARK_OFFSETS[1]));
   for (const Record& record : _records)
   {
     const Record framed = Framed(record);
@@ -62,18 +75,18 @@ struct Opened
   std::uint64_t cutBytes = 0;
 };
 
-/// Opens a store as the port does, or nothing if a call failed.
-std::optional<Opened> OpenLog(Platform::StoreLog& _log)
+/// Opens a store as the port does, or says what went wrong.
+std::expected<Opened, Platform::PortFault> ReadAll(Platform::StoreLog& _log)
 {
-  if (!_log.Begin())
-    return std::nullopt;
+  if (const auto begun = _log.Begin(); !begun)
+    return std::unexpected(begun.error());
   Opened opened;
   for (;;)
   {
     Record record;
     const auto read = _log.ReadRecord(record);
     if (!read)
-      return std::nullopt;
+      return std::unexpected(read.error());
     if (!read->has_value())
       break;
     Assert::AreEqual(record.size(), **read);
@@ -81,7 +94,7 @@ std::optional<Opened> OpenLog(Platform::StoreLog& _log)
   }
   const auto cut = _log.FinishReading();
   if (!cut)
-    return std::nullopt;
+    return std::unexpected(cut.error());
   opened.cutBytes = *cut;
   return opened;
 }
@@ -89,7 +102,7 @@ std::optional<Opened> OpenLog(Platform::StoreLog& _log)
 /// Opens a store that must open.
 Opened OpenWhole(Platform::StoreLog& _log)
 {
-  auto opened = OpenLog(_log);
+  auto opened = ReadAll(_log);
   Assert::IsTrue(opened.has_value());
   return std::move(opened).value_or(Opened{});
 }
@@ -97,6 +110,17 @@ Opened OpenWhole(Platform::StoreLog& _log)
 bool IsFault(const auto& _result, Platform::PortFault _fault)
 {
   return !_result.has_value() && _result.error() == _fault;
+}
+
+/// A file that is refused as damaged, and left as it is.
+void ExpectRefused(const std::vector<std::uint8_t>& _file)
+{
+  SimulatedDisk disk(1);
+  disk.Bytes() = _file;
+  disk.MakeDurable();
+  Platform::StoreLog log(disk);
+  Assert::IsTrue(IsFault(ReadAll(log), Platform::PortFault::Damaged));
+  Assert::IsTrue(_file == disk.Bytes());
 }
 
 } // namespace
@@ -155,12 +179,11 @@ public:
   {
     const std::vector<Record> records{{1, 2, 3}, {}, Record(40, 7), {9}};
     const std::vector<std::uint8_t> file = FileOf(records);
-    for (std::size_t sizeBytes = 0; sizeBytes <= file.size(); ++sizeBytes)
+    for (std::size_t sizeBytes = OffsetOf(records, 0); sizeBytes <= file.size(); ++sizeBytes)
     {
       std::size_t whole = 0;
-      std::size_t endBytes = Platform::STORE_HEADER_BYTES;
-      while (whole < records.size() && endBytes + Platform::STORE_RECORD_HEADER_BYTES + records[whole].size() <= sizeBytes)
-        endBytes += Platform::STORE_RECORD_HEADER_BYTES + records[whole++].size();
+      while (whole < records.size() && OffsetOf(records, whole + 1) <= sizeBytes)
+        ++whole;
 
       SimulatedDisk disk(1);
       disk.Bytes().assign(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(sizeBytes));
@@ -168,18 +191,52 @@ public:
       Platform::StoreLog log(disk);
       const Opened opened = OpenWhole(log);
       Assert::IsTrue(std::ranges::equal(opened.records, std::span(records).first(whole)));
-      Assert::AreEqual<std::uint64_t>(sizeBytes <= Platform::STORE_HEADER_BYTES ? 0 : sizeBytes - endBytes, opened.cutBytes);
-      Assert::AreEqual(endBytes, disk.Bytes().size());
+      Assert::AreEqual<std::uint64_t>(sizeBytes - OffsetOf(records, whole), opened.cutBytes);
+      Assert::AreEqual(OffsetOf(records, whole), disk.Bytes().size());
     }
   }
 
-  TEST_METHOD(ADamagedByteEndsTheStoreAtItsRecord)
+  TEST_METHOD(AStoreWhoseMakingWasCutShortIsMadeAgain)
+  {
+    const std::vector<std::uint8_t> empty = Platform::EmptyStoreFile();
+    for (std::size_t sizeBytes = 0; sizeBytes <= empty.size(); sizeBytes += 7)
+    {
+      SimulatedDisk disk(1);
+      disk.Bytes().assign(empty.begin(), empty.begin() + static_cast<std::ptrdiff_t>(sizeBytes));
+      for (std::size_t index = 0; index < sizeBytes; index += 3)
+        disk.Bytes()[index] = 0;
+      disk.MakeDurable();
+      Platform::StoreLog log(disk);
+      Assert::IsTrue(OpenWhole(log).records.empty());
+      Assert::IsTrue(empty == disk.Bytes());
+    }
+  }
+
+  TEST_METHOD(DamageToADurableRecordIsRefusedAndChangesNothing)
+  {
+    // Every byte of the records that a mark calls durable, one at a time, and every length that leaves out part of them.
+    const std::vector<Record> records{{1, 2, 3}, {}, {4, 5, 6, 7}, {8}};
+    constexpr std::size_t DURABLE_COUNT = 3;
+    const std::vector<std::uint8_t> file = FileOf(records, DURABLE_COUNT);
+    for (std::size_t index = OffsetOf(records, 0); index < OffsetOf(records, DURABLE_COUNT); ++index)
+    {
+      std::vector<std::uint8_t> damaged = file;
+      damaged[index] ^= 0x10u;
+      ExpectRefused(damaged);
+      ExpectRefused({file.begin(), file.begin() + static_cast<std::ptrdiff_t>(index)});
+      SimulatedDisk disk(1);
+      disk.Bytes() = file;
+      disk.LosePage(index);
+      Platform::StoreLog log(disk);
+      Assert::IsTrue(IsFault(ReadAll(log), Platform::PortFault::Damaged));
+    }
+  }
+
+  TEST_METHOD(ADamagedByteThatWasNotMarkedDurableEndsTheStoreAtItsRecord)
   {
     const std::vector<Record> records{{1, 2, 3}, {4, 5, 6, 7}, {8}};
-    const std::vector<std::uint8_t> file = FileOf(records);
-    const std::size_t secondStarts = FileOf({records[0]}).size();
-    const std::size_t thirdStarts = FileOf({records[0], records[1]}).size();
-    for (std::size_t index = secondStarts; index < thirdStarts; ++index)
+    const std::vector<std::uint8_t> file = FileOf(records, 1);
+    for (std::size_t index = OffsetOf(records, 1); index < OffsetOf(records, 2); ++index)
     {
       SimulatedDisk disk(1);
       disk.Bytes() = file;
@@ -188,7 +245,66 @@ public:
       Platform::StoreLog log(disk);
       const Opened opened = OpenWhole(log);
       Assert::AreEqual<std::size_t>(1u, opened.records.size());
-      Assert::AreEqual<std::uint64_t>(file.size() - secondStarts, opened.cutBytes);
+      Assert::AreEqual<std::uint64_t>(file.size() - OffsetOf(records, 1), opened.cutBytes);
+    }
+  }
+
+  TEST_METHOD(APageTheDiskLostIsACrashsAfterTheMarkAndDamageBeforeIt)
+  {
+    // A write that lost its power can leave a sector that no longer reads. That must not keep a store shut.
+    const std::vector<Record> records{Record(Platform::STORE_PAGE_BYTES, 1), Record(Platform::STORE_PAGE_BYTES, 2), {3}};
+    for (std::size_t durableCount = 0; durableCount <= 2; ++durableCount)
+    {
+      SimulatedDisk disk(1);
+      disk.Bytes() = FileOf(records, durableCount);
+      disk.MakeDurable();
+      disk.LosePage(OffsetOf(records, 2) - 1);
+      Platform::StoreLog log(disk);
+      const auto opened = ReadAll(log);
+      Assert::AreEqual(durableCount < 2, opened.has_value());
+      if (opened)
+        Assert::IsTrue(opened->records == std::vector<Record>{records[0]});
+      else
+        Assert::IsTrue(opened.error() == Platform::PortFault::Damaged);
+    }
+    for (const std::size_t mark : Platform::STORE_DURABLE_MARK_OFFSETS)
+    {
+      SimulatedDisk disk(1);
+      disk.Bytes() = FileOf(records, 2);
+      disk.MakeDurable();
+      disk.LosePage(mark);
+      Platform::StoreLog log(disk);
+      Assert::AreEqual<std::size_t>(3u, OpenWhole(log).records.size());
+    }
+  }
+
+  TEST_METHOD(OneHarmedMarkIsACrashsAndTwoAreDamage)
+  {
+    const std::vector<Record> records{{1, 2, 3}, {4}};
+    std::vector<std::uint8_t> file = FileOf(records, 2);
+    file[Platform::STORE_DURABLE_MARK_OFFSETS[1] + 3] ^= 1u;
+    SimulatedDisk disk(1);
+    disk.Bytes() = file;
+    disk.MakeDurable();
+    Platform::StoreLog log(disk);
+    Assert::IsTrue(records == OpenWhole(log).records);
+    file[Platform::STORE_DURABLE_MARK_OFFSETS[0] + 16] ^= 1u;
+    ExpectRefused(file);
+  }
+
+  TEST_METHOD(AMarkThatNamesNoEndOfARecordIsDamage)
+  {
+    const std::vector<Record> records{{1, 2, 3}, {4, 5}, {6}};
+    for (std::size_t endBytes = OffsetOf(records, 0) + 1; endBytes <= OffsetOf(records, 3) + 1; ++endBytes)
+    {
+      for (std::uint64_t count = 0; count <= 4; ++count)
+      {
+        std::vector<std::uint8_t> file = FileOf(records);
+        std::ranges::copy(Platform::DurableMark(endBytes, count),
+                          file.begin() + static_cast<std::ptrdiff_t>(Platform::STORE_DURABLE_MARK_OFFSETS[0]));
+        if (count < 1 || count > 3 || OffsetOf(records, static_cast<std::size_t>(count)) != endBytes)
+          ExpectRefused(file);
+      }
     }
   }
 
@@ -196,7 +312,7 @@ public:
   {
     // What a file is long enough for and was never written reads as zeros.
     SimulatedDisk disk(1);
-    disk.Bytes() = FileOf({{1}});
+    disk.Bytes() = FileOf({{1}}, 1);
     disk.Bytes().resize(disk.Bytes().size() + 4096);
     disk.MakeDurable();
     Platform::StoreLog log(disk);
@@ -207,20 +323,129 @@ public:
 
   TEST_METHOD(AFileOfAnotherKindOrVersionIsLeftAsItIs)
   {
-    std::vector<std::uint8_t> laterVersion = FileOf({{1, 2, 3}});
-    laterVersion[8] = 2;
-    const std::vector<std::uint8_t> laterVersionEmpty(laterVersion.begin(), laterVersion.begin() + Platform::STORE_HEADER_BYTES);
+    std::vector<std::uint8_t> otherVersion = FileOf({{1, 2, 3}});
+    otherVersion[8] = 1;
+    const std::vector<std::uint8_t> otherVersionEmpty(otherVersion.begin(), otherVersion.begin() + Platform::STORE_HEADER_BYTES);
     const auto text = Bytes("a file somebody else put here");
-    const std::vector<std::uint8_t> zeros(Platform::STORE_HEADER_BYTES + 1);
     for (const std::vector<std::uint8_t>& file :
-         {laterVersion, laterVersionEmpty, std::vector<std::uint8_t>(text.begin(), text.end()), std::vector<std::uint8_t>{'N', 'O'}, zeros})
+         {otherVersion, otherVersionEmpty, std::vector<std::uint8_t>(text.begin(), text.end()), std::vector<std::uint8_t>{'N', 'O'},
+          std::vector<std::uint8_t>(Platform::STORE_RECORDS_OFFSET + 1)})
     {
+      ExpectRefused(file);
+      SimulatedDisk disk(1);
+      disk.Bytes() = file;
+      Assert::IsTrue(IsFault(Platform::RemoveStoreFile(disk), Platform::PortFault::Damaged));
+      Assert::IsTrue(file == disk.Bytes());
+    }
+  }
+
+  TEST_METHOD(AFlushIsMarkedOnce)
+  {
+    SimulatedDisk disk(1);
+    Platform::StoreLog log(disk);
+    OpenWhole(log);
+    const std::vector<std::uint8_t> empty = disk.Bytes();
+    Assert::IsTrue(log.MarkDurable().has_value());
+    Assert::IsTrue(empty == disk.Bytes());
+    Assert::IsTrue(log.Append(Framed(Bytes("one")), 1).has_value() && log.MarkDurable().has_value());
+    Assert::IsTrue(std::ranges::equal(empty, std::span(disk.Bytes()).first(empty.size()))); // not durable: not marked
+    Assert::IsTrue(log.Flush().has_value() && log.MarkDurable().has_value());
+    const std::vector<std::uint8_t> marked = disk.Bytes();
+    Assert::IsTrue(FileOf({{'o', 'n', 'e'}}, 1) == marked);
+    Assert::IsTrue(log.MarkDurable().has_value());
+    Assert::IsTrue(marked == disk.Bytes());
+  }
+
+  TEST_METHOD(ARecordIsReadBackByWhereItBegins)
+  {
+    const std::vector<Record> records{{1, 2, 3}, {}, Record(100, 7)};
+    SimulatedDisk disk(1);
+    Platform::StoreLog log(disk);
+    std::vector<std::uint8_t> bytes{42};
+    Assert::IsTrue(IsFault(log.ReadBack(Platform::STORE_RECORDS_OFFSET, bytes), Platform::PortFault::Closed));
+    OpenWhole(log);
+    for (std::size_t index = 0; index < records.size(); ++index)
+    {
+      Assert::AreEqual<std::uint64_t>(OffsetOf(records, index), log.EndBytes());
+      Assert::IsTrue(log.Append(Framed(records[index]), 1).has_value());
+    }
+    for (std::size_t index = records.size(); index-- > 0;)
+    {
+      bytes = {42};
+      Assert::IsTrue(log.ReadBack(OffsetOf(records, index), bytes).has_value());
+      Assert::IsTrue(bytes.front() == 42 && std::ranges::equal(std::span(bytes).subspan(1), records[index]));
+    }
+    bytes.clear();
+    for (const std::uint64_t offset : {std::uint64_t{0}, std::uint64_t{Platform::STORE_RECORDS_OFFSET - 1}, log.EndBytes(), UINT64_MAX})
+      Assert::IsTrue(IsFault(log.ReadBack(offset, bytes), Platform::PortFault::Invalid));
+    Assert::IsTrue(IsFault(log.ReadBack(OffsetOf(records, 2) + 1, bytes), Platform::PortFault::Damaged));
+
+    // Damage is refused, by the record that has it alone, and the store goes on.
+    for (std::size_t index = OffsetOf(records, 2); index < OffsetOf(records, 3); ++index)
+    {
+      disk.Bytes()[index] ^= 0x04u;
+      Assert::IsTrue(IsFault(log.ReadBack(OffsetOf(records, 2), bytes), Platform::PortFault::Damaged));
+      disk.Bytes()[index] ^= 0x04u;
+    }
+    Assert::IsTrue(bytes.empty());
+    Assert::IsTrue(log.ReadBack(OffsetOf(records, 0), bytes).has_value() && bytes == records[0]);
+    Assert::IsTrue(log.Append(Framed(Bytes("more")), 1).has_value() && log.Flush().has_value());
+  }
+
+  TEST_METHOD(ACrashWhileAStoreIsRemovedLeavesItWholeOrGone)
+  {
+    const std::vector<Record> records{{1, 2, 3}, Record(6000, 7), {9}};
+    bool wasWhole = false;
+    bool wasGone = false;
+    for (std::uint32_t seed = 0; seed < 600; ++seed)
+    {
+      SimulatedDisk disk(seed);
+      disk.Bytes() = FileOf(records, records.size());
+      disk.MakeDurable();
+      // Four calls remove it. Then it is made again, which can be stopped too, and removed once more.
+      disk.FailAfter(seed % 6);
+      const bool isRemoved = Platform::RemoveStoreFile(disk).has_value();
+      Assert::AreEqual(seed % 6 >= 4, isRemoved);
+      disk.Crash();
+      disk.FailAfter(seed / 6 % 6);
+      Platform::StoreLog first(disk);
+      const bool isOpen = ReadAll(first).has_value();
+      disk.Crash();
+      Platform::StoreLog log(disk);
+      const Opened opened = OpenWhole(log);
+      const bool isWhole = opened.records == records;
+      Assert::IsTrue(isWhole || opened.records.empty());
+      Assert::IsFalse(isWhole && isRemoved);
+      wasWhole = wasWhole || isWhole;
+      wasGone = wasGone || (!isWhole && !isRemoved);
+      // Whatever is there takes records again, and keeps them.
+      static_cast<void>(isOpen);
+      Assert::IsTrue(log.Append(Framed(Bytes("new")), 1).has_value() && log.Flush().has_value() && log.MarkDurable().has_value());
+      disk.Crash();
+      Platform::StoreLog again(disk);
+      Assert::AreEqual(opened.records.size() + 1, OpenWhole(again).records.size());
+    }
+    Assert::IsTrue(wasWhole && wasGone);
+  }
+
+  TEST_METHOD(AStoreThatWasNeverMadeOrIsDamagedCanBeRemoved)
+  {
+    SimulatedDisk nothing(1);
+    Assert::IsTrue(Platform::RemoveStoreFile(nothing).has_value());
+    std::vector<std::uint8_t> damaged = FileOf({{1, 2, 3}, {4}}, 2);
+    damaged[Platform::STORE_RECORDS_OFFSET] ^= 1u;
+    const std::vector<std::uint8_t> shorter(damaged.begin(),
+                                            damaged.begin() + static_cast<std::ptrdiff_t>(Platform::STORE_REMOVAL_MARK_OFFSET - 1));
+    for (const std::vector<std::uint8_t>& file : {damaged, shorter})
+    {
+      ExpectRefused(file);
       SimulatedDisk disk(1);
       disk.Bytes() = file;
       disk.MakeDurable();
+      Assert::IsTrue(Platform::RemoveStoreFile(disk).has_value());
       Platform::StoreLog log(disk);
-      Assert::IsTrue(IsFault(log.Begin(), Platform::PortFault::Failed));
-      Assert::IsTrue(file == disk.Bytes());
+      Assert::IsTrue(OpenWhole(log).records.empty());
+      Assert::IsTrue(Platform::EmptyStoreFile() == disk.Bytes());
     }
   }
 
@@ -257,7 +482,7 @@ public:
   {
     SimulatedDisk disk(1);
     Platform::StoreLog log(disk);
-    Assert::IsTrue(OpenLog(log).has_value());
+    Assert::IsTrue(ReadAll(log).has_value());
     Assert::IsTrue(log.Append(Framed(Bytes("one")), 1).has_value());
     disk.FailAfter(0);
     Assert::IsTrue(IsFault(log.Flush(), Platform::PortFault::Failed));
@@ -277,7 +502,7 @@ public:
       SimulatedDisk disk(seed);
       {
         Platform::StoreLog log(disk);
-        Assert::IsTrue(OpenLog(log).has_value());
+        Assert::IsTrue(ReadAll(log).has_value());
         Assert::IsTrue(log.Append(Framed(Bytes("never flushed")), 1).has_value());
       }
       Platform::StoreLog again(disk);
@@ -292,8 +517,9 @@ public:
   TEST_METHOD(ACrashAtAnyCallKeepsEveryDurableRecordAndNoneOutOfOrder)
   {
     // One store lives through many crashes, each at a call chosen beforehand: while it is made, while it is recovered,
-    // while records are written, while they are flushed. Whatever the disk kept, what is read back is the records in the
-    // order they were appended, up to somewhere at or past the last one reported durable.
+    // while records are written, while they are flushed and marked. Some stop only the process, and the disk loses nothing
+    // then. Whatever the disk kept, what is read back is the records in the order they were appended, up to somewhere at
+    // or past the last one reported durable, and no crash is ever taken for damage.
     constexpr std::uint32_t SEED_COUNT = 400;
     constexpr int CRASH_COUNT = 25;
     std::uint64_t lostCount = 0;
@@ -310,7 +536,10 @@ public:
       {
         disk.FailAfter(below(12));
         Platform::StoreLog log(disk);
-        if (const auto opened = OpenLog(log))
+        const auto opened = ReadAll(log);
+        Assert::IsTrue(opened.has_value() || opened.error() == Platform::PortFault::Failed,
+                       std::format(L"seed {}: a crash was taken for damage", seed).c_str());
+        if (opened)
         {
           Assert::IsTrue(opened->records.size() >= durable, std::format(L"seed {}: a durable record is gone", seed).c_str());
           Assert::IsTrue(opened->records.size() <= appended.size() &&
@@ -343,11 +572,17 @@ public:
               working = log.Flush().has_value();
               if (working)
                 durable = appended.size();
+              // Whoever waited for the flush is told before the mark is written, so a crash can come between them.
+              if (working && below(4) != 0)
+                working = log.MarkDurable().has_value();
             }
             Assert::AreEqual<std::uint64_t>(durable, log.DurableCount());
           }
         }
-        disk.Crash();
+        if (below(4) == 0)
+          disk.FailAfter(std::numeric_limits<std::uint32_t>::max());
+        else
+          disk.Crash();
       }
     }
     // The crashes did what they are for: records were lost, and torn ends were cut.

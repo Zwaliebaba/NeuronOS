@@ -36,6 +36,8 @@ constexpr Ipc::Window NO_CALLS{};
     return "it is not allowed";
   case Platform::PortFault::Exhausted:
     return "the machine has no more room for it";
+  case Platform::PortFault::Damaged:
+    return "what was stored is damaged";
   case Platform::PortFault::Failed:
     break;
   }
