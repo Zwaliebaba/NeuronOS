@@ -65,6 +65,102 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Project Path="Session/Session.vcxproj" Id="4dcf62af-0232-4cc4-a56a-3f0e1508c184">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Sync/Sync.vcxproj" Id="f02342f0-12d3-4299-9ec8-16829d0d9bad">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="LauncherCore/LauncherCore.vcxproj" Id="b5aaccc6-168f-46e4-bfb3-eb75f9de660a">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="GateCore/GateCore.vcxproj" Id="9dac6a5c-b1c9-494a-8336-32f2ab0fb04d">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="PlacementCore/PlacementCore.vcxproj" Id="7003c48d-1d65-4a54-8900-e63611f342ac">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="BrokerCore/BrokerCore.vcxproj" Id="b675db1f-ea08-4cdd-98ef-20f62ec61b45">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="ObjectStoreCore/ObjectStoreCore.vcxproj" Id="8f226b3a-2ed6-401e-9ef6-e450eda66aa4">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="RuntimeServiceCore/RuntimeServiceCore.vcxproj" Id="40b0a0b5-0cae-41c4-b64a-6c3d9cc2efcf">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="InstanceCore/InstanceCore.vcxproj" Id="37a63af8-013a-42db-91cd-5882a2efba2b">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Launcher/Launcher.vcxproj" Id="c24ef7ea-13f9-4130-a512-f0e4a6a0dc25">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="Gate/Gate.vcxproj" Id="7895f9e1-ae68-4d2c-85d4-7d22b836d237">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="Placement/Placement.vcxproj" Id="e8a643b4-8663-4a0f-8ec9-825a5ce53474">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="Broker/Broker.vcxproj" Id="a4501934-30c6-44d4-81fe-67189b297829">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="ObjectStore/ObjectStore.vcxproj" Id="5917ddfe-977f-4f37-ad82-060da097fc9d">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="RuntimeService/RuntimeService.vcxproj" Id="3abf7513-31e7-4714-9293-d3f57add334e">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="Instance/Instance.vcxproj" Id="3a52f53a-432c-448d-928f-620dffcbd696">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
   <Folder Name="/Apps/">
     <Project Path="Apps/Hello/Hello.vcxproj" Id="1868f668-fdca-4132-81fa-54c03842b3e8">
       <Platform Solution="*|ARM64" Project="x64" />
@@ -112,6 +208,18 @@
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|ARM64" Project="Debug" />
       <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Tools/FixtureCore/FixtureCore.vcxproj" Id="40b16579-dea0-42e5-a8dc-398a951b53ad">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Tools/Fixture/Fixture.vcxproj" Id="4571e495-36e9-45c2-997d-8b9c7e39d236">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
     </Project>
   </Folder>
   <Folder Name="/Tests/">
@@ -194,6 +302,66 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/SimulatedPlatformTests/SimulatedPlatformTests.vcxproj" Id="86583338-b657-47ba-b670-b9704b3108ca">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/SessionTests/SessionTests.vcxproj" Id="8db5d6b8-a7b7-4eef-acb5-7dd5ee31ca55">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/SyncTests/SyncTests.vcxproj" Id="d210dc08-5dec-4313-8cde-81d0ef31b87f">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/LauncherCoreTests/LauncherCoreTests.vcxproj" Id="bb4f290f-15da-4322-8f30-b442db8b22a5">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/GateCoreTests/GateCoreTests.vcxproj" Id="4ccca947-5265-4943-b8e8-1487cd312e25">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/PlacementCoreTests/PlacementCoreTests.vcxproj" Id="57f93c7b-23ea-4362-ad06-cdeeebc76272">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/BrokerCoreTests/BrokerCoreTests.vcxproj" Id="18bda2f7-e990-4e00-aede-be07cda7b625">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/ObjectStoreCoreTests/ObjectStoreCoreTests.vcxproj" Id="d6c10c47-9838-4ef9-a211-2e9ee53750c2">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/RuntimeServiceCoreTests/RuntimeServiceCoreTests.vcxproj" Id="2181d3dc-2a36-4277-8666-5a79f31c6850">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/InstanceCoreTests/InstanceCoreTests.vcxproj" Id="ca322adc-607d-4d40-a390-7d962ea6ec57">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/FixtureCoreTests/FixtureCoreTests.vcxproj" Id="924b0b57-cd25-4e9e-b65b-e9d4f8b1ede5">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />
