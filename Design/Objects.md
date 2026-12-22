@@ -218,20 +218,24 @@ whole or absent ([Platform.md](Platform.md#the-platform-contract)). A device mak
 durable in a fixed order:
 
 1. The **chunks** it needs, each a record of its own.
-2. **One record** that holds the **change**, which refers to the chunks through the new version's
-   manifest; the record of the **intent** the write belongs to, where it belongs to one
-   ([Failure.md](Failure.md#intents-and-safe-retries)); and the **head**, which moves to the new
-   change.
+2. The new version's **manifest**, which names those chunks, a record too.
+3. **One record** that holds the **change**, which refers to the manifest; and the record of the
+   **intent** the write belongs to, where it belongs to one
+   ([Failure.md](Failure.md#intents-and-safe-retries)).
 
-That second record is the one durable step. Only then does the write count as accepted locally,
-and only then is it shown as *not yet synced*. A crash at any point leaves the previous head
-intact, no change ever refers to a chunk that isn't stored, and an effect and its intent record
-are both there or both absent. Chunks stay records of their own so that an interrupted transfer
-resumes where it stopped. Sync follows the same rule: a device sends a change only together with
-whatever its manifest needs.
+That last record is the one durable step. Only then does the write count as accepted locally,
+and only then is it shown as *not yet synced*. **The head has no record of its own**: an object's
+heads are the changes that no other change follows, so a head moves with the change that moves it
+([ADR-054](ADR/ADR-054-what-the-object-store-keeps.md)). A crash at any point leaves the previous
+head intact, no change ever refers to a chunk that isn't stored, and an effect and its intent
+record are both there or both absent. Chunks stay records of their own so that an interrupted
+transfer resumes where it stopped. Sync follows the same rule: a device sends a change only
+together with whatever its manifest needs.
 
-**A durable write that fails is a crash of that store.** The object store stops using the store
-and opens it again, as it would after a restart. It never repeats the flush and carries on.
+**A durable write that fails is a crash of that store.** The object store never repeats the flush
+and carries on. Its process ends without answering, and the one that is started in its place opens
+the store as it would after any crash
+([ADR-055](ADR/ADR-055-when-the-object-store-answers.md)).
 
 ## Where data lives
 
