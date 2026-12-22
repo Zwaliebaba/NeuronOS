@@ -74,7 +74,6 @@ struct Installation
   };
   std::optional<std::uint32_t> exitStatus;
   bool isStopAsked = false;
-  bool isStopAnswered = false;
   bool isUnplugged = false; // its gate passes nothing on, either way
 };
 
@@ -326,13 +325,9 @@ private:
     }
     if (installation.isStopAsked && !m_ends[_place].isStopMade)
     {
-      m_ends[_place].isStopMade = true;
-      CallBroker(_place, LAUNCHER, *Encoding::WriteServiceCall(Encoding::StopService{}), 0,
-                 [&installation](const Ipc::CallEvent& _end)
-                 {
-                   const auto* answered = std::get_if<Ipc::AnswerArrived>(&_end);
-                   installation.isStopAnswered = answered != nullptr && answered->record.empty();
-                 });
+      // Its answer may be lost with the process that gave it, so what counts is how the broker ends.
+      m_ends[_place].isStopMade =
+        CallBroker(_place, LAUNCHER, *Encoding::WriteServiceCall(Encoding::StopService{}), 0, [](const Ipc::CallEvent&) {});
     }
   }
 
@@ -343,8 +338,7 @@ private:
     {
       return;
     }
-    _asked.isMade = true;
-    CallBroker(_place, _neighbor, *_write(_asked.request), _asked.timeLeftNanoseconds,
+    _asked.isMade = CallBroker(_place, _neighbor, *_write(_asked.request), _asked.timeLeftNanoseconds,
                [this, &_asked, _read](const Ipc::CallEvent& _end)
                {
                  if (const auto* ended = std::get_if<Ipc::CallEnded>(&_end))
@@ -358,15 +352,17 @@ private:
                });
   }
 
-  void CallBroker(std::size_t _place, std::size_t _neighbor, const Bytes& _record, std::uint64_t _timeLeft, OnAnswer _onAnswer) noexcept
+  /// False when the broker has no room for it yet, or has not said how much it has.
+  bool CallBroker(std::size_t _place, std::size_t _neighbor, const Bytes& _record, std::uint64_t _timeLeft, OnAnswer _onAnswer) noexcept
   {
     const std::uint64_t deadline = _timeLeft == 0 ? Ipc::NO_DEADLINE : m_port.MonotonicNanoseconds() + _timeLeft;
-    const auto call = m_ends[_place].links[_neighbor]->Calls().Call(_record, _neighbor == GATE ? 256 : ANSWER_BYTES_MAX, deadline);
-    m_state.isBroken = m_state.isBroken || !call;
+    const bool isService = _neighbor == STORE || _neighbor == RUNTIME;
+    const auto call = m_ends[_place].links[_neighbor]->Calls().Call(_record, isService ? ANSWER_BYTES_MAX : 256, deadline);
     if (call)
     {
       m_ends[_place].made[_neighbor][*call] = std::move(_onAnswer);
     }
+    return call.has_value();
   }
 
   // ── The network gates and the network ──
@@ -480,7 +476,7 @@ private:
       return;
     }
     const Encoding::MessageArrived arrived{.address = AddressOf(_datagram.from), .datagrams = std::move(_message)};
-    CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {});
+    static_cast<void>(CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {}));
   }
 
   Platform::Port& m_port;
