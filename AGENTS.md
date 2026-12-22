@@ -228,6 +228,8 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
+├── NamesFuzz           ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the reader of names and source
+│                         lines, and back (ADR-098)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 └── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
                           (ADR-111)

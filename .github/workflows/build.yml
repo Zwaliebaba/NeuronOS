@@ -179,6 +179,8 @@ jobs:
           foreach ($app in $apps) {
             $component = "x64\$env:CONFIGURATION\$($app.Name).component"
             if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
+            $names = "x64\$env:CONFIGURATION\$($app.Name).names"
+            if (-not (Test-Path $names)) { throw "$($app.Name) built no names beside its component, at $names." }
             Write-Output "app: $component, $((Get-Item $component).Length) bytes"
           }
 

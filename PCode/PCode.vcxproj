@@ -154,6 +154,7 @@
     <ClCompile Include="Instruction.cpp" />
     <ClCompile Include="InterfaceDescription.cpp" />
     <ClCompile Include="InterfaceSection.cpp" />
+    <ClCompile Include="NameObject.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -163,6 +164,7 @@
     <ClInclude Include="InterfaceDescription.h" />
     <ClInclude Include="InterfaceEncoding.h" />
     <ClInclude Include="InterfaceSection.h" />
+    <ClInclude Include="NameObject.h" />
     <ClInclude Include="Opcode.h" />
     <ClInclude Include="Outcome.h" />
   </ItemGroup>
