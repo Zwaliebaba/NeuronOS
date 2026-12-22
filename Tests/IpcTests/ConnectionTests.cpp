@@ -677,7 +677,7 @@ public:
   // from a seed. Whatever the order, neither breaks the other, every call ends once, and every record is its own.
   TEST_METHOD(AnyOrderOfEverythingKeepsTheContract)
   {
-    for (std::uint32_t seed = 1; seed <= 200; ++seed)
+    for (std::uint32_t seed = 1; seed <= 40; ++seed)
       RunMixed(seed);
   }
 

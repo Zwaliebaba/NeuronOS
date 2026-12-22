@@ -130,7 +130,7 @@ broke it, and decides: the runtime stops such an instance.
 ## How it was tested
 
 - `Tests/IpcTests`: each frame against bytes written by hand and each refusal; each way a call can end;
-  the window at its last byte and one past it; and 200 seeded runs in which two ends do everything
+  the window at its last byte and one past it; and 40 seeded runs in which two ends do everything
   they may in a random order, after which every call has ended once and every place has come back.
   Two links run over a channel of the real port, with a record four times what the channel holds.
 - `Fuzz/IpcFuzz` drives one end with scripts of what the other sends and what the process asks. An

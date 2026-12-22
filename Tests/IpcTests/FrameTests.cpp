@@ -38,6 +38,9 @@ template <typename T> T ReadAs(const Bytes& _bytes)
   return *read;
 }
 
+/// Not of bytes that are gone when it returns.
+template <typename T> T ReadAs(Bytes&& _bytes) = delete;
+
 bool IsRefused(const Bytes& _bytes)
 {
   return !Ipc::ReadFrame(_bytes).has_value();
@@ -108,22 +111,29 @@ public:
 
   TEST_METHOD(EachFrameIsReadFromItsBytes)
   {
-    Assert::IsTrue(ReadAs<Ipc::OpenFrame>(OpenBytes()).window ==
+    const Bytes openBytes = OpenBytes();
+    const Bytes callBytes = CallBytes();
+    const Bytes answerBytes = AnswerBytes();
+    const Bytes callMoreBytes = CallMoreBytes();
+    const Bytes answerMoreBytes = AnswerMoreBytes();
+    const Bytes notStartedBytes = NotStartedBytes();
+    const Bytes cancelBytes = CancelBytes();
+    Assert::IsTrue(ReadAs<Ipc::OpenFrame>(openBytes).window ==
                    Ipc::Window{.callCountMax = 2, .callBytesMax = 256, .answerBytesMax = 65536});
-    const auto call = ReadAs<Ipc::CallFirstFrame>(CallBytes());
+    const auto call = ReadAs<Ipc::CallFirstFrame>(callBytes);
     Assert::AreEqual<std::uint64_t>(7, call.callNumber);
     Assert::AreEqual<std::uint64_t>(1000, call.remainingNanoseconds);
     Assert::AreEqual<std::uint32_t>(3, call.recordBytes);
     Assert::AreEqual<std::uint32_t>(64, call.answerBytesMax);
     Assert::IsTrue(std::ranges::equal(call.piece, Bytes{10, 11, 12}));
-    const auto answer = ReadAs<Ipc::AnswerFirstFrame>(AnswerBytes());
+    const auto answer = ReadAs<Ipc::AnswerFirstFrame>(answerBytes);
     Assert::AreEqual<std::uint64_t>(7, answer.callNumber);
     Assert::AreEqual<std::uint32_t>(2, answer.recordBytes);
     Assert::IsTrue(std::ranges::equal(answer.piece, Bytes{20, 21}));
-    Assert::IsTrue(std::ranges::equal(ReadAs<Ipc::CallMoreFrame>(CallMoreBytes()).piece, Bytes{13}));
-    Assert::IsTrue(std::ranges::equal(ReadAs<Ipc::AnswerMoreFrame>(AnswerMoreBytes()).piece, Bytes{22}));
-    Assert::AreEqual<std::uint64_t>(7, ReadAs<Ipc::NotStartedFrame>(NotStartedBytes()).callNumber);
-    Assert::AreEqual<std::uint64_t>(7, ReadAs<Ipc::CancelFrame>(CancelBytes()).callNumber);
+    Assert::IsTrue(std::ranges::equal(ReadAs<Ipc::CallMoreFrame>(callMoreBytes).piece, Bytes{13}));
+    Assert::IsTrue(std::ranges::equal(ReadAs<Ipc::AnswerMoreFrame>(answerMoreBytes).piece, Bytes{22}));
+    Assert::AreEqual<std::uint64_t>(7, ReadAs<Ipc::NotStartedFrame>(notStartedBytes).callNumber);
+    Assert::AreEqual<std::uint64_t>(7, ReadAs<Ipc::CancelFrame>(cancelBytes).callNumber);
   }
 
   TEST_METHOD(AFrameCutShortOrRunningOnIsRefused)
