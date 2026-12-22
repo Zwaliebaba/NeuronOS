@@ -150,6 +150,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Content.cpp" />
     <ClCompile Include="Counter.cpp" />
     <ClCompile Include="HeldChanges.cpp" />
     <ClCompile Include="Map.cpp" />
@@ -160,6 +161,7 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApplyResult.h" />
+    <ClInclude Include="Content.h" />
     <ClInclude Include="Counter.h" />
     <ClInclude Include="HeldChanges.h" />
     <ClInclude Include="Map.h" />
