@@ -48,7 +48,7 @@ inline constexpr std::size_t ITEM_BYTES_MAX = SERVICE_RECORD_BYTES_MAX - 1024;
 /// What one piece carries. Every piece of an item but the last carries exactly this, so an item has one spelling.
 inline constexpr std::size_t ITEM_PIECE_BYTES_MAX = STORE_RECORD_SIZE_MAX - 64;
 
-inline constexpr std::size_t STORE_ENTRIES_MAX = 64;
+inline constexpr std::size_t STORE_ENTRIES_MAX = 1024;
 
 /// What an item is, which is also the kind its name is taken with.
 enum class ItemKind : std::uint8_t

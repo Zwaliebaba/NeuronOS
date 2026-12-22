@@ -1,0 +1,101 @@
+// ObjectStoreCore/ObjectStorage.h
+//
+// The object store's one byte store and the index over it (ADR-054, ADR-055). Whatever is taken is in the index at
+// once, so that the next writer is judged against it, and durable only later. Nobody may be told anything, not even
+// what a read found, before all that was taken by then is durable: hence the receipts.
+//
+// There is one way back from a failure, and it is the one from a crash. Once this has failed the process ends, and the
+// next one reads what is durable.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/StoreRecord.h"
+#include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/StoreIndex.h"
+#include "Platform/Event.h"
+#include "Platform/Identifiers.h"
+#include "Platform/Port.h"
+#include "Platform/PortFault.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::ObjectStoreCore
+{
+
+/// How much may be taken and not yet handed to the port (AGENTS.md R16). It has room for the largest item several
+/// times over; what comes on top of it is told Busy.
+inline constexpr std::uint64_t WAITING_BYTES_MAX = std::uint64_t{64} << 20u;
+
+/// Why this can't go on: the port, or what a record that was read says.
+using StorageFailure = std::variant<Platform::PortFault, StoreFault>;
+
+class ObjectStorage
+{
+public:
+  /// The port outlives this.
+  explicit ObjectStorage(Platform::Port& _port) noexcept;
+
+  // ── The port's side ──
+
+  /// Asks for the byte store. Its records follow as events.
+  void Open() noexcept;
+
+  /// Takes an event of the port, whatever it is about.
+  void Handle(const Platform::Event& _event) noexcept;
+
+  /// Hands the port what waits, as far as it takes it, and asks for it to be made durable. One request is out at a
+  /// time, so whatever is taken meanwhile shares the next.
+  void WriteWaiting() noexcept;
+
+  /// Whether every record has been read. Before that the index is not whole, and nothing may be asked of it.
+  [[nodiscard]] bool IsOpen() const noexcept;
+
+  [[nodiscard]] const std::optional<StorageFailure>& Failure() const noexcept;
+
+  // ── Taking ──
+
+  /// Stores an item under the name its own bytes give it.
+  [[nodiscard]] std::expected<Crypto::Hash256, Refusal> KeepItem(Encoding::ItemKind _kind, std::vector<std::uint8_t> _item) noexcept;
+
+  /// Stores the manifests and then the commit, or nothing.
+  [[nodiscard]] std::expected<void, Refusal> Commit(const Encoding::StoreCommit& _commit,
+                                                    std::vector<std::vector<std::uint8_t>> _manifests) noexcept;
+
+  // ── Answering ──
+
+  [[nodiscard]] const StoreIndex& Index() const noexcept;
+
+  /// Everything taken so far. An answer that is made now may be given once IsDurable says so of this.
+  [[nodiscard]] std::uint64_t Receipt() const noexcept;
+  [[nodiscard]] bool IsDurable(std::uint64_t _receipt) const noexcept;
+
+private:
+  using Records = std::vector<std::vector<std::uint8_t>>;
+
+  void Fail(const StorageFailure& _failure) noexcept;
+  [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records) const noexcept;
+  void Queue(Records _records) noexcept;
+
+  Platform::Port& m_port;
+  std::optional<Platform::StoreId> m_store;
+  std::optional<StorageFailure> m_failure;
+  StoreIndex m_index;
+  bool m_isOpen = false;
+  bool m_isFull = false;
+  bool m_isFlushing = false;
+  std::deque<std::vector<std::uint8_t>> m_waiting;
+  std::uint64_t m_waitingBytes = 0;
+  // Counts of records from the store's first on: taken here, handed to the port, and durable.
+  std::uint64_t m_takenCount = 0;
+  std::uint64_t m_writtenCount = 0;
+  std::uint64_t m_durableCount = 0;
+};
+
+} // namespace Neuron::ObjectStoreCore

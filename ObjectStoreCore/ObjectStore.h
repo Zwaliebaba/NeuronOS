@@ -1,0 +1,78 @@
+// ObjectStoreCore/ObjectStore.h
+//
+// The object store as a process (Design/Platform.md, "What NeuronCore is on a machine"; ADR-055). It has a channel to
+// the launcher, to the identity broker and to the runtime, and the installation's storage, and nothing else.
+//
+// It answers a call only once everything the answer rests on is durable. If its byte store fails, or holds what it
+// can't read, it ends without answering: the launcher then starts the installation's services again, and what is
+// durable is what there is.
+#pragma once
+
+#include "Encoding/LauncherRecords.h"
+#include "Ipc/ChannelLink.h"
+#include "ObjectStoreCore/ObjectStorage.h"
+#include "Platform/Event.h"
+#include "Platform/Port.h"
+#include "Platform/Program.h"
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace Neuron::ObjectStoreCore
+{
+
+/// How the object store ends.
+inline constexpr std::uint32_t EXIT_STOPPED = 0;       // when it was asked, with everything durable
+inline constexpr std::uint32_t EXIT_NOT_STARTED = 1;   // it was not started as a service is
+inline constexpr std::uint32_t EXIT_STORE_FAILED = 2;  // the platform's byte store did
+inline constexpr std::uint32_t EXIT_STORE_UNREAD = 3;  // a record of it is not one this build wrote. Nothing was changed
+
+class ObjectStore final : public Platform::Program
+{
+public:
+  /// The port outlives this.
+  explicit ObjectStore(Platform::Port& _port) noexcept;
+  ~ObjectStore() override;
+
+  ObjectStore(const ObjectStore&) = delete;
+  ObjectStore& operator=(const ObjectStore&) = delete;
+  ObjectStore(ObjectStore&&) = delete;
+  ObjectStore& operator=(ObjectStore&&) = delete;
+
+  [[nodiscard]] Platform::NextTurn Start() noexcept override;
+  [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
+
+private:
+  /// An answer that is made, and waits for what it rests on to be durable.
+  struct HeldAnswer
+  {
+    Ipc::ChannelLink* link = nullptr;
+    Ipc::IncomingCallId call{};
+    std::uint64_t receipt = 0;
+    std::vector<std::uint8_t> record;
+    /// For a caller that left no room for the record: how it went, and no more.
+    std::vector<std::uint8_t> shortRecord;
+  };
+
+  void TakeLauncherCalls() noexcept;
+  void TakeServiceCalls() noexcept;
+  void OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived& _arrived) noexcept;
+  void GiveAnswers() noexcept;
+  [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
+  [[nodiscard]] Platform::NextTurn EndForFailure(const StorageFailure& _failure) noexcept;
+  void Say(std::string_view _line) noexcept;
+
+  Platform::Port& m_port;
+  ObjectStorage m_storage;
+  std::unique_ptr<Ipc::ChannelLink> m_launcher;
+  std::unique_ptr<Ipc::ChannelLink> m_broker;
+  std::unique_ptr<Ipc::ChannelLink> m_runtime;
+  std::deque<HeldAnswer> m_answers; // their receipts never go down
+  std::optional<Ipc::IncomingCallId> m_stopCall;
+};
+
+} // namespace Neuron::ObjectStoreCore

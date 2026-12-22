@@ -1,0 +1,438 @@
+// ObjectStoreCore/StoreAnswers.cpp
+#include "pch.h"
+#include "ObjectStoreCore/StoreAnswers.h"
+
+#include "Encoding/Credentials.h"
+#include "PCode/Outcome.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::ObjectStoreCore
+{
+namespace
+{
+
+using Encoding::BrokerToStoreAnswer;
+using Encoding::RuntimeToStoreAnswer;
+using Encoding::ServiceDetail;
+
+struct OutcomeAndDetail
+{
+  PCode::Outcome outcome;
+  std::uint32_t detail;
+};
+
+template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outcome _outcome, Detail _detail) noexcept
+{
+  return {.outcome = _outcome, .detail = static_cast<std::uint32_t>(_detail)};
+}
+
+[[nodiscard]] OutcomeAndDetail OutcomeOf(StoreFault _fault) noexcept
+{
+  using PCode::Outcome;
+  switch (_fault)
+  {
+  case StoreFault::UnsupportedVersion:
+    return Say(Outcome::UnsupportedVersion, ServiceDetail::None);
+  case StoreFault::TooLarge:
+    return Say(Outcome::Rejected, PCode::Detail::TooLarge);
+  case StoreFault::TooMuchWaiting:
+    return Say(Outcome::Busy, ServiceDetail::None);
+  case StoreFault::NoRoom:
+    return Say(Outcome::NotCommitted, ServiceDetail::NoRoom);
+  case StoreFault::ObjectMissing:
+  case StoreFault::FollowedMissing:
+  case StoreFault::SubjectMissing:
+    return Say(Outcome::Rejected, ServiceDetail::NotHere);
+  case StoreFault::ManifestMissing:
+    return Say(Outcome::Rejected, ServiceDetail::ManifestMissing);
+  case StoreFault::ChunkMissing:
+    return Say(Outcome::Rejected, ServiceDetail::ChunkMissing);
+  case StoreFault::KeyEventMissing:
+    return Say(Outcome::Rejected, ServiceDetail::TooFarBehind);
+  case StoreFault::ChainMoved:
+    return Say(Outcome::Rejected, ServiceDetail::ChainMoved);
+  case StoreFault::HeadsMoved:
+    return Say(Outcome::Conflict, ServiceDetail::HeadsMoved);
+  case StoreFault::NotDecidedHere:
+    return Say(Outcome::Rejected, ServiceDetail::NotDecidedHere);
+  case StoreFault::IntentKnown:
+    return Say(Outcome::Rejected, ServiceDetail::IntentKnown);
+  case StoreFault::Unreadable:
+  case StoreFault::PieceOutOfPlace:
+  case StoreFault::ManifestDiffers:
+  case StoreFault::Unsigned:
+    break;
+  }
+  return Say(Outcome::Rejected, PCode::Detail::BadValue);
+}
+
+template <class Answer> [[nodiscard]] Answer NotDone(const OutcomeAndDetail& _why) noexcept
+{
+  return {.outcome = _why.outcome, .detail = _why.detail, .results = std::nullopt};
+}
+
+template <class Answer, class Result> [[nodiscard]] Answer Done(Result _result) noexcept
+{
+  return {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_result)};
+}
+
+[[nodiscard]] std::vector<std::uint8_t> CopyOrEmpty(const std::vector<std::uint8_t>* _bytes) noexcept
+{
+  return _bytes == nullptr ? std::vector<std::uint8_t>{} : *_bytes;
+}
+
+/// Counts what goes in one answer of a list.
+class Part
+{
+public:
+  /// Whether this much more goes in, and counts it if so. The first always does.
+  [[nodiscard]] bool Takes(std::size_t _bytes, std::size_t _countMax = Encoding::SERVICE_LIST_MAX) noexcept
+  {
+    if (m_count != 0 && (m_count == _countMax || _bytes > ANSWER_PART_BYTES_MAX || m_bytes > ANSWER_PART_BYTES_MAX - _bytes))
+    {
+      return false;
+    }
+    ++m_count;
+    m_bytes += _bytes;
+    return true;
+  }
+
+private:
+  std::size_t m_count = 0;
+  std::size_t m_bytes = 0;
+};
+
+// ── What both ask ──
+
+template <class Answer>
+[[nodiscard]] Answer Read(const StoreIndex& _index, Encoding::KeepingService _service, const Encoding::ReadKeptValue& _read) noexcept
+{
+  const std::vector<std::uint8_t>* value = _index.FindKeptValue(_service, _read.name);
+  Encoding::KeptValueRead result;
+  if (value != nullptr)
+  {
+    result.bytes = *value;
+  }
+  return Done<Answer>(std::move(result));
+}
+
+template <class Answer>
+[[nodiscard]] Answer List(const StoreIndex& _index, Encoding::KeepingService _service, const Encoding::ListKeptValues& _list) noexcept
+{
+  const auto& values = _index.KeptValues(_service);
+  Encoding::KeptValuesListed result;
+  auto next = values.upper_bound(_list.after);
+  for (; next != values.end() && result.names.size() != Encoding::SERVICE_LIST_MAX; ++next)
+  {
+    result.names.push_back(next->first);
+  }
+  result.isLast = next == values.end();
+  return Done<Answer>(std::move(result));
+}
+
+// ── The broker ──
+
+/// A commit as the broker's call says it, put as the store writes it down.
+class CommitTranslation
+{
+public:
+  void Take(Encoding::CommitChange& _entry) noexcept
+  {
+    Add(Encoding::ChangeEntry{std::move(_entry.change)});
+    if (!_entry.manifest.empty())
+    {
+      manifests.push_back(std::move(_entry.manifest));
+    }
+  }
+  void Take(Encoding::CommitKeyEvent& _entry) noexcept
+  {
+    Add(Encoding::KeyEventEntry{std::move(_entry.event)});
+  }
+  void Take(Encoding::CommitCredentials& _entry) noexcept
+  {
+    auto credentials = Encoding::ReadCredentials(_entry.credentials);
+    if (!credentials)
+    {
+      isReadable = false;
+      return;
+    }
+    for (Encoding::Credential& credential : credentials->items)
+    {
+      Add(Encoding::CredentialEntry{.kind = credential.kind, .credential = std::move(credential.item)});
+      Add(Encoding::SignatureEntry{std::move(credential.signatures)});
+    }
+  }
+  void Take(Encoding::CommitSignatures& _entry) noexcept
+  {
+    Add(Encoding::SignatureEntry{std::move(_entry.signatures)});
+  }
+  void Take(Encoding::CommitLink& _entry) noexcept
+  {
+    Add(Encoding::ChainLinkEntry{.device = _entry.device, .link = _entry.entry});
+  }
+  void Take(Encoding::CommitServedIntent& _entry) noexcept
+  {
+    Add(Encoding::ServedIntentEntry{std::move(_entry.served)});
+  }
+  void Take(Encoding::CommitKeptValue& _entry) noexcept
+  {
+    const bool isBrokers = _entry.owner == Encoding::KeptValueOwner::Broker;
+    Add(Encoding::KeptValueEntry{.service = isBrokers ? Encoding::KeepingService::Broker : Encoding::KeepingService::Runtime,
+                                 .name = _entry.value.name,
+                                 .value = std::move(_entry.value.bytes)});
+  }
+  void Take(Encoding::ForgetKeptValue& _entry) noexcept
+  {
+    Add(Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = _entry.name, .value = std::nullopt});
+  }
+
+  Encoding::StoreCommit commit;
+  std::vector<std::vector<std::uint8_t>> manifests;
+  bool isReadable = true;
+
+private:
+  template <class Entry> void Add(Entry _entry) noexcept
+  {
+    commit.entries.emplace_back(std::move(_entry));
+  }
+};
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, Encoding::CommitEntries& _request) noexcept
+{
+  CommitTranslation translation;
+  for (Encoding::CommitEntry& entry : _request.entries)
+  {
+    std::visit([&translation](auto& _entry) { translation.Take(_entry); }, entry);
+  }
+  if (!translation.isReadable)
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::Unreadable));
+  }
+  auto committed = _storage.Commit(translation.commit, std::move(translation.manifests));
+  if (!committed)
+  {
+    auto answer = NotDone<BrokerToStoreAnswer>(OutcomeOf(committed.error().fault));
+    if (committed.error().present != Encoding::CommitRefusal{})
+    {
+      answer.results = Encoding::EntriesCommitted{std::move(committed.error().present)};
+    }
+    return answer;
+  }
+  return Done<BrokerToStoreAnswer>(Encoding::EntriesCommitted{});
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadKeyEvents& _request) noexcept
+{
+  const std::vector<HeldKeyEvent>& events = _storage.Index().KeyEvents();
+  Encoding::KeyEventsRead result;
+  Part part;
+  std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, events.size()));
+  for (; next != events.size(); ++next)
+  {
+    Encoding::SignedRecord event{.record = events[next].bytes, .signatures = CopyOrEmpty(_storage.Index().FindSignatures(events[next].name))};
+    if (!part.Takes(event.record.size() + event.signatures.size()))
+    {
+      break;
+    }
+    result.events.push_back(std::move(event));
+  }
+  result.isLast = next == events.size();
+  return Done<BrokerToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadStoredCredentials& _request) noexcept
+{
+  const std::vector<HeldCredential>& held = _storage.Index().CredentialsHeld();
+  Encoding::Credentials credentials;
+  Part part;
+  std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, held.size()));
+  for (; next != held.size(); ++next)
+  {
+    Encoding::Credential credential{.kind = held[next].kind,
+                                    .item = held[next].bytes,
+                                    .signatures = CopyOrEmpty(_storage.Index().FindSignatures(held[next].name))};
+    if (!part.Takes(credential.item.size() + credential.signatures.size(), Encoding::CREDENTIALS_MAX))
+    {
+      break;
+    }
+    credentials.items.push_back(std::move(credential));
+  }
+  std::ranges::sort(credentials.items, {}, [](const Encoding::Credential& _credential) { return Encoding::NameOf(_credential); });
+  auto bytes = Encoding::WriteCredentials(credentials);
+  if (!bytes)
+  {
+    return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, PCode::Detail::ResultTooLarge));
+  }
+  return Done<BrokerToStoreAnswer>(
+    Encoding::StoredCredentialsRead{.credentials = std::move(*bytes), .next = next, .isLast = next == held.size()});
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadChain& _request) noexcept
+{
+  Encoding::ChainRead result;
+  result.isLast = true;
+  if (const HeldChain* chain = _storage.Index().FindChain(_request.device))
+  {
+    const std::uint64_t held = chain->line.size();
+    const std::uint64_t start = std::min(_request.after, held);
+    const std::uint64_t end = std::min(held, start + Encoding::SERVICE_LIST_MAX);
+    const auto from = chain->line.begin() + static_cast<std::ptrdiff_t>(start);
+    result.entries.assign(from, chain->line.begin() + static_cast<std::ptrdiff_t>(end));
+    result.isLast = end == held;
+    for (const auto& [keyGroup, latest] : chain->latestSigned)
+    {
+      const auto& [number, item] = latest;
+      const std::vector<std::uint8_t>* signatures = _storage.Index().FindSignatures(item);
+      // Once each, with the part that has the entry they are over, or with the first if that is asked for no more.
+      const bool isDue = number <= end && (number > start || _request.after >= held);
+      if (isDue && signatures != nullptr && !std::ranges::contains(result.signatures, *signatures))
+      {
+        result.signatures.push_back(*signatures);
+      }
+    }
+  }
+  return Done<BrokerToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadKeptValue& _request) noexcept
+{
+  return Read<BrokerToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Broker, _request);
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListKeptValues& _request) noexcept
+{
+  return List<BrokerToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Broker, _request);
+}
+
+/// This build does not sync yet, and says so to the other device as a version that does not know the message would.
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& /*_storage*/, const Encoding::ServeSync& /*_request*/) noexcept
+{
+  return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::UnsupportedVersion, ServiceDetail::None));
+}
+
+// ── The runtime ──
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadObject& _request) noexcept
+{
+  const HeldObject* object = _storage.Index().FindObject(_request.object);
+  const HeldChange* creation = _storage.Index().FindChange(_request.object);
+  if (object == nullptr || creation == nullptr)
+  {
+    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
+  }
+  return Done<RuntimeToStoreAnswer>(Encoding::ObjectRead{
+    .creation = creation->bytes, .heads = {object->heads.begin(), object->heads.end()}, .changeCount = object->writes.size()});
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadChanges& _request) noexcept
+{
+  const StoreIndex& index = _storage.Index();
+  const HeldObject* object = index.FindObject(_request.object);
+  if (object == nullptr)
+  {
+    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
+  }
+  Encoding::ChangesRead result;
+  Part part;
+  std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, object->writes.size()));
+  for (; next != object->writes.size(); ++next)
+  {
+    // A write is only here with its manifest (ObjectStoreCore/CommitJudge.h).
+    const HeldChange* change = index.FindChange(object->writes[next]);
+    const std::vector<std::uint8_t>* manifest =
+      change == nullptr || !change->manifest ? nullptr : index.FindItem(Encoding::ItemKind::Manifest, *change->manifest);
+    if (manifest == nullptr || !part.Takes(change->bytes.size() + manifest->size()))
+    {
+      break;
+    }
+    result.versions.push_back({.change = change->bytes, .manifest = *manifest});
+  }
+  result.isLast = next == object->writes.size();
+  return Done<RuntimeToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadItem& _request) noexcept
+{
+  Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
+  switch (_request.kind)
+  {
+  case Encoding::StoredItemKind::Chunk:
+    break;
+  case Encoding::StoredItemKind::Manifest:
+    kind = Encoding::ItemKind::Manifest;
+    break;
+  case Encoding::StoredItemKind::Component:
+    kind = Encoding::ItemKind::Component;
+    break;
+  }
+  const std::vector<std::uint8_t>* item = _storage.Index().FindItem(kind, _request.name);
+  if (item == nullptr)
+  {
+    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
+  }
+  return Done<RuntimeToStoreAnswer>(Encoding::ItemRead{*item});
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, Encoding::KeepChunk& _request) noexcept
+{
+  const auto name = _storage.KeepItem(Encoding::ItemKind::Chunk, std::move(_request.chunk));
+  return name ? Done<RuntimeToStoreAnswer>(Encoding::ChunkKept{*name}) : NotDone<RuntimeToStoreAnswer>(OutcomeOf(name.error().fault));
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, Encoding::CommitKeptValues& _request) noexcept
+{
+  Encoding::StoreCommit commit;
+  for (Encoding::KeptValue& value : _request.set)
+  {
+    commit.entries.emplace_back(Encoding::KeptValueEntry{
+      .service = Encoding::KeepingService::Runtime, .name = value.name, .value = std::move(value.bytes)});
+  }
+  for (const Crypto::Hash256& name : _request.forget)
+  {
+    commit.entries.emplace_back(
+      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = name, .value = std::nullopt});
+  }
+  const auto committed = _storage.Commit(commit, {});
+  return committed ? Done<RuntimeToStoreAnswer>(Encoding::KeptValuesCommitted{})
+                   : NotDone<RuntimeToStoreAnswer>(OutcomeOf(committed.error().fault));
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadServedIntent& _request) noexcept
+{
+  Encoding::ServedIntentRead result;
+  if (const Encoding::ServedIntent* served = _storage.Index().FindIntent(_request.intent))
+  {
+    result.served = *served;
+  }
+  return Done<RuntimeToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadKeptValue& _request) noexcept
+{
+  return Read<RuntimeToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Runtime, _request);
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ListKeptValues& _request) noexcept
+{
+  return List<RuntimeToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Runtime, _request);
+}
+
+} // namespace
+
+BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore _request) noexcept
+{
+  return std::visit([&_storage](auto& _one) { return ForBroker(_storage, _one); }, _request);
+}
+
+RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore _request) noexcept
+{
+  return std::visit([&_storage](auto& _one) { return ForRuntime(_storage, _one); }, _request);
+}
+
+} // namespace Neuron::ObjectStoreCore

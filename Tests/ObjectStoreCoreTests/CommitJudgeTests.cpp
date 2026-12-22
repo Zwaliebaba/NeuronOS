@@ -1,0 +1,334 @@
+// Tests/ObjectStoreCoreTests/CommitJudgeTests.cpp
+#include "pch.h"
+#include "ObjectStoreCore/CommitJudge.h"
+#include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
+
+#include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <utility>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::ObjectStoreCoreTests
+{
+namespace
+{
+
+using Encoding::StoreCommit;
+using ObjectStoreCore::CommitOrigin;
+using ObjectStoreCore::ManifestsByName;
+using ObjectStoreCore::Refusal;
+using ObjectStoreCore::StoreFault;
+using ObjectStoreCore::StoreIndex;
+
+/// An index, and commits put to it as the storage puts them.
+struct Bench
+{
+  [[nodiscard]] std::expected<std::size_t, Refusal> Put(const StoreCommit& _commit, const ManifestsByName& _manifests = {},
+                                                        CommitOrigin _origin = CommitOrigin::Own)
+  {
+    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests);
+    if (!judged)
+    {
+      return std::unexpected(std::move(judged.error()));
+    }
+    for (const auto& [name, manifest] : _manifests)
+    {
+      index.TakeItem(Encoding::ItemKind::Manifest, name, manifest);
+    }
+    const std::size_t partCount = judged->parts.size();
+    index.TakeCommit(std::move(*judged));
+    return partCount;
+  }
+
+  [[nodiscard]] std::expected<std::size_t, Refusal> Put(std::initializer_list<MadeChange> _changes, CommitOrigin _origin = CommitOrigin::Own)
+  {
+    StoreCommit commit;
+    ManifestsByName manifests;
+    for (const MadeChange& made : _changes)
+    {
+      commit.entries.emplace_back(Encoding::ChangeEntry{made.entry.change});
+      if (!made.entry.manifest.empty())
+      {
+        manifests.try_emplace(Encoding::NameOfItem(Encoding::ItemKind::Manifest, made.entry.manifest), made.entry.manifest);
+      }
+    }
+    return Put(commit, manifests, _origin);
+  }
+
+  [[nodiscard]] Hash256 KeepChunk(std::string_view _text)
+  {
+    const Bytes chunk = TextBytes(_text);
+    const Hash256 name = ChunkName(chunk);
+    index.TakeItem(Encoding::ItemKind::Chunk, name, chunk);
+    return name;
+  }
+
+  StoreIndex index;
+};
+
+void RequireTaken(const std::expected<std::size_t, Refusal>& _put)
+{
+  Assert::IsTrue(_put.has_value(), std::format(L"refused with {}", _put ? 0u : static_cast<std::uint32_t>(_put.error().fault)).c_str());
+}
+
+Refusal RequireRefused(StoreFault _fault, std::expected<std::size_t, Refusal> _put)
+{
+  Assert::IsFalse(_put.has_value(), L"it was taken");
+  Assert::AreEqual(static_cast<std::uint32_t>(_fault), static_cast<std::uint32_t>(_put.error().fault));
+  return std::move(_put.error());
+}
+
+} // namespace
+
+TEST_CLASS(CommitJudgeTests)
+{
+public:
+  TEST_METHOD(AWriteMovesTheHead)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    RequireTaken(bench.Put({creation}));
+    const MadeChange write = device.Write(creation.name, {creation.name}, {bench.KeepChunk("one")});
+    RequireTaken(bench.Put({write}));
+
+    const auto* object = bench.index.FindObject(creation.name);
+    Assert::IsNotNull(object);
+    Assert::IsTrue(object->heads == std::set{write.name});
+    Assert::IsTrue(object->writes == std::vector{write.name});
+  }
+
+  TEST_METHOD(ACreationAndItsFirstWritesInOneCommit)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = device.Create(Encoding::SingleWriter{device.Device()});
+    const MadeChange first = device.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange second = device.Write(creation.name, {first.name}, {chunk});
+    RequireTaken(bench.Put({creation, first, second}));
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{second.name});
+  }
+
+  TEST_METHOD(OneEntryThatDoesNotFitRefusesThemAll)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    const MadeChange write = device.Write(creation.name, {creation.name}, {Name(0x99)});
+    RequireRefused(StoreFault::ChunkMissing, bench.Put({creation, write}));
+    Assert::IsNull(bench.index.FindObject(creation.name));
+    Assert::IsNull(bench.index.FindChain(device.Device()));
+  }
+
+  TEST_METHOD(ADecidedObjectIsWrittenInOneOrder)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    RequireTaken(bench.Put({creation}));
+    const auto before = device.Last();
+    const MadeChange first = device.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({first}));
+
+    const auto refusal = RequireRefused(StoreFault::HeadsMoved, bench.Put({device.Write(creation.name, {creation.name}, {chunk})}));
+    Assert::IsTrue(refusal.present.heads == std::vector{first.name});
+
+    // The same place on the chain a second time.
+    device.GoBackTo(before);
+    const auto moved = RequireRefused(StoreFault::ChainMoved, bench.Put({device.Write(creation.name, {creation.name}, {chunk})}));
+    Assert::IsTrue(moved.present.chainEnd ==
+                   Encoding::ItemLink{.number = 2,
+                                      .hash = ObjectStoreCore::LinkHash({.number = 2, .item = first.name, .previous = before.hash})});
+  }
+
+  TEST_METHOD(AnObjectDecidedElsewhereIsNotWrittenHere)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{Name(0x22)});
+    RequireTaken(bench.Put({creation}));
+    RequireRefused(StoreFault::NotDecidedHere, bench.Put({device.Write(creation.name, {creation.name}, {bench.KeepChunk("one")})}));
+  }
+
+  TEST_METHOD(AMergedObjectHasSeveralHeads)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    const MadeChange one = device.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange other = device.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({creation, one, other}));
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{one.name, other.name});
+    const MadeChange merge = device.Write(creation.name, {one.name, other.name}, {chunk});
+    RequireTaken(bench.Put({merge}));
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{merge.name});
+  }
+
+  TEST_METHOD(WhatAWriteNamesIsHere)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const auto start = device.Last();
+    RequireRefused(StoreFault::ObjectMissing, bench.Put({device.Write(Name(0x77), {Name(0x77)}, {chunk})}));
+
+    device.GoBackTo(start);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    const MadeChange other = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    RequireTaken(bench.Put({creation, other}));
+    const auto after = device.Last();
+    RequireRefused(StoreFault::FollowedMissing, bench.Put({device.Write(creation.name, {other.name}, {chunk})}));
+
+    device.GoBackTo(after);
+    MadeChange bare = device.Write(creation.name, {creation.name}, {chunk});
+    bare.entry.manifest.clear();
+    RequireRefused(StoreFault::ManifestMissing, bench.Put({bare}));
+  }
+
+  TEST_METHOD(AManifestIsOfTheVersionThatNamesIt)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    RequireTaken(bench.Put({creation}));
+    const Bytes manifest = Written(Encoding::WriteManifest({.object = creation.name,
+                                                            .device = device.Device(),
+                                                            .number = 3, // and the write is number 2
+                                                            .objectType = OBJECT_TYPE,
+                                                            .contentVersion = 1,
+                                                            .chunks = {}}));
+    const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::Manifest, manifest);
+    const Bytes change = Written(Encoding::WriteChange(
+      {.signer = {.device = device.Device(), .certificate = Name(0x12)},
+       .place = {.number = 2, .previous = device.Last().hash},
+       .position = {Name(0x61)},
+       .delegation = {},
+       .intent = {},
+       .body = Encoding::WriteObject{.object = creation.name, .follows = {creation.name}, .manifest = name}}));
+    RequireRefused(StoreFault::ManifestDiffers, bench.Put({.entries = {Encoding::ChangeEntry{change}}}, {{name, manifest}}));
+  }
+
+  TEST_METHOD(AKeyEventComesSignedAndAfterThoseItHadSeen)
+  {
+    Bench bench;
+    const Bytes inception = Written(Encoding::WriteKeyEvent({.seen = {},
+                                                             .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
+                                                                                         .fallbackCommitment = Name(0x32),
+                                                                                         .recoveryKey = SomeKeys(0x33),
+                                                                                         .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+    const Hash256 first = KeyEventName(inception);
+    const Bytes next = KeyEventAfter({first}, 1'000);
+    const Encoding::SignatureEntry signedNext{SignaturesOver(KeyEventName(next))};
+    RequireRefused(StoreFault::KeyEventMissing, bench.Put({.entries = {Encoding::KeyEventEntry{next}, signedNext}}));
+    RequireRefused(StoreFault::Unsigned, bench.Put({.entries = {Encoding::KeyEventEntry{inception}}}));
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{inception}, Encoding::SignatureEntry{SignaturesOver(first)},
+                                        Encoding::KeyEventEntry{next}, signedNext}}));
+    Assert::AreEqual(std::size_t{2}, bench.index.KeyEvents().size());
+
+    // Again, it adds nothing but the signatures that came with it.
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{next}, signedNext}}));
+    Assert::AreEqual(std::size_t{2}, bench.index.KeyEvents().size());
+  }
+
+  TEST_METHOD(ASuspensionIsALinkOfItsSignersChain)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    RequireTaken(bench.Put({device.Create(Encoding::MergeMode{})}));
+    const Bytes root = Written(Encoding::WriteKeyEvent({.seen = {},
+                                                        .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
+                                                                                    .fallbackCommitment = Name(0x32),
+                                                                                    .recoveryKey = SomeKeys(0x33),
+                                                                                    .algorithms = {.signing = {1}, .wrapping = {257}}}}));
+    const Hash256 rootName = KeyEventName(root);
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{root}, Encoding::SignatureEntry{SignaturesOver(rootName)}}}));
+
+    const auto suspend = [&device, &rootName](std::uint64_t _number)
+    {
+      return Written(Encoding::WriteKeyEvent(
+        {.seen = {rootName},
+         .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                                         .place = {.number = _number, .previous = device.Last().hash},
+                                         .device = Name(0x22),
+                                         .cut = {}}}));
+    };
+    const Bytes tooFar = suspend(3);
+    RequireRefused(StoreFault::ChainMoved, bench.Put({.entries = {Encoding::KeyEventEntry{tooFar},
+                                                                  Encoding::SignatureEntry{SignaturesOver(KeyEventName(tooFar))}}}));
+    const Bytes event = suspend(2);
+    RequireTaken(bench.Put(
+      {.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
+    const auto* chain = bench.index.FindChain(device.Device());
+    Assert::AreEqual(std::size_t{2}, chain->line.size());
+    Assert::IsTrue(chain->line.back().item == KeyEventName(event));
+    Assert::IsTrue(chain->latestSigned.at(Name(0x31)) == std::pair{std::uint64_t{2}, KeyEventName(event)});
+  }
+
+  TEST_METHOD(SignaturesAreOverWhatIsHere)
+  {
+    Bench bench;
+    RequireRefused(StoreFault::SubjectMissing, bench.Put({.entries = {Encoding::SignatureEntry{SignaturesOver(Name(0x42))}}}));
+    DeviceChain device(0x11);
+    const auto link = device.Link(0x42);
+    RequireTaken(bench.Put({.entries = {Encoding::ChainLinkEntry{.device = link.device, .link = link.entry},
+                                        Encoding::SignatureEntry{SignaturesOver(Name(0x42))}}}));
+    Assert::IsNotNull(bench.index.FindSignatures(Name(0x42)));
+  }
+
+  TEST_METHOD(AnIntentIsServedOnce)
+  {
+    Bench bench;
+    RequireTaken(bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x72, "first")}}}));
+    const auto refusal =
+      RequireRefused(StoreFault::IntentKnown, bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x72, "second")}}}));
+    Assert::IsTrue(refusal.present.knownIntent == Served(0x72, "first"));
+    RequireRefused(StoreFault::IntentKnown, bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x73)},
+                                                                   Encoding::ServedIntentEntry{Served(0x73)}}}));
+    Assert::IsNull(bench.index.FindIntent(Name(0x73)));
+  }
+
+  TEST_METHOD(ARecordThatDoesNotReadIsRefused)
+  {
+    Bench bench;
+    RequireRefused(StoreFault::Unreadable, bench.Put({.entries = {Encoding::ChangeEntry{TextBytes("no change")}}}));
+    DeviceChain device(0x11);
+    MadeChange creation = device.Create(Encoding::MergeMode{});
+    creation.entry.change[0] = 0xFF; // its version
+    RequireRefused(StoreFault::UnsupportedVersion, bench.Put({creation}));
+  }
+
+  TEST_METHOD(ChangesOfAnotherDeviceComeWithGaps)
+  {
+    // What sync brings is settled: it has its place already, and two changes with one number are a fork to be kept.
+    Bench bench;
+    DeviceChain device(0x22);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    const Hash256 chunk = bench.KeepChunk("one");
+    const auto afterCreation = device.Last();
+    const MadeChange second = device.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange third = device.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({creation}, CommitOrigin::Settled));
+    RequireTaken(bench.Put({third}, CommitOrigin::Settled));
+    Assert::AreEqual(std::size_t{1}, bench.index.FindChain(device.Device())->line.size());
+    RequireTaken(bench.Put({second}, CommitOrigin::Settled));
+    Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
+
+    device.GoBackTo(afterCreation);
+    const MadeChange fork = device.Write(creation.name, {second.name}, {chunk});
+    RequireTaken(bench.Put({fork}, CommitOrigin::Settled));
+    const auto* chain = bench.index.FindChain(device.Device());
+    Assert::AreEqual(std::size_t{2}, chain->entries.at(2).size());
+    Assert::IsTrue(chain->line[1].item == second.name);
+
+    const auto again = bench.Put({fork}, CommitOrigin::Settled);
+    Assert::IsTrue(again == std::size_t{0}, L"what is held already was taken again");
+  }
+};
+
+} // namespace Neuron::ObjectStoreCoreTests

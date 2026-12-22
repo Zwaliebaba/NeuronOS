@@ -205,9 +205,8 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
 
   for (;;)
   {
-    const std::uint64_t number = chain.end ? chain.end->number + 1 : 1;
-    const Crypto::Hash256 previous = chain.end ? LinkHash(*chain.end) : Crypto::Hash256{};
-    const auto* next = Find(chain.entries, number);
+    const Crypto::Hash256 previous = chain.line.empty() ? Crypto::Hash256{} : LinkHash(chain.line.back());
+    const auto* next = Find(chain.entries, chain.line.size() + 1);
     if (next == nullptr)
     {
       return;
@@ -217,22 +216,8 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
     {
       return;
     }
-    chain.end = *follower;
+    chain.line.push_back(*follower);
   }
-}
-
-void StoreIndex::ForgetIntentsEndedBefore(std::uint64_t _nanoseconds) noexcept
-{
-  std::erase_if(m_intents,
-                [this, _nanoseconds](const auto& _held)
-                {
-                  const bool isOver = _held.second.endsAtNanoseconds < _nanoseconds;
-                  if (isOver)
-                  {
-                    LetGo(_held.second.reply.size());
-                  }
-                  return isOver;
-                });
 }
 
 const std::vector<std::uint8_t>* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept

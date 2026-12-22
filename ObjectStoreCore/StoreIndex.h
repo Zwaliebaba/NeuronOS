@@ -39,6 +39,7 @@ enum class StoreFault : std::uint32_t
   PieceOutOfPlace,     // a later piece of an item whose earlier ones are not before it
   TooLarge,            // an item or a commit above what a record or an item may have
   NoRoom,              // the index holds as much as it may
+  TooMuchWaiting,      // more is taken than the port has room for yet: later it will be taken
   ObjectMissing,       // a write to an object whose creation is not here
   FollowedMissing,     // a write that follows a change that is not here, or is another object's
   ManifestMissing,     // a write whose manifest neither is here nor comes with it
@@ -91,9 +92,9 @@ struct HeldChain
 {
   /// By number. Two with one number are a fork, and the one held first stands first.
   std::map<std::uint64_t, std::vector<Encoding::ChainEntry>> entries;
-  /// The last entry that is held without a gap from the first on, along the entries held first; none where the first is
-  /// not here.
-  std::optional<Encoding::ChainEntry> end;
+  /// The entries from number 1 on without a gap, each following the one before it, along those held first. The last is
+  /// the end that a new item of this device's follows.
+  std::vector<Encoding::ChainEntry> line;
   /// For each key group that signed, the entry with the highest number that has its signature.
   std::map<Crypto::Hash256, std::pair<std::uint64_t, Crypto::Hash256>> latestSigned;
 };
@@ -141,11 +142,6 @@ public:
   void TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept;
 
   void TakeCommit(JudgedCommit _commit) noexcept;
-
-  /// Forgets the intents that ended before this time, which is the receiver's, never behind its time floor and with
-  /// the skew it allows for already taken off (Design/Failure.md). They stay in the byte store, and are forgotten
-  /// again after a restart.
-  void ForgetIntentsEndedBefore(std::uint64_t _nanoseconds) noexcept;
 
   // ── What is here ──
 
@@ -195,7 +191,7 @@ private:
   void TakePart(Encoding::ServedIntent& _part) noexcept;
   void TakePart(Encoding::KeptValueEntry& _part) noexcept;
 
-  /// Puts an entry on its device's chain, and moves the chain's end as far as it now goes.
+  /// Puts an entry on its device's chain, and makes the chain's line as long as it now goes.
   void TakeLink(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
 
   void Hold(std::uint64_t _bytes) noexcept;

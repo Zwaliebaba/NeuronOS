@@ -370,9 +370,9 @@ private:
   [[nodiscard]] std::optional<Encoding::ChainEntry> ChainEndOf(const Crypto::Hash256& _device) const noexcept
   {
     std::optional<Encoding::ChainEntry> end;
-    if (const HeldChain* held = m_index.FindChain(_device))
+    if (const HeldChain* held = m_index.FindChain(_device); held != nullptr && !held->line.empty())
     {
-      end = held->end;
+      end = held->line.back();
     }
     for (const CommitPart& part : m_judged.parts)
     {

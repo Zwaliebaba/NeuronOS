@@ -2,10 +2,18 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="ObjectStoreCoreSmoke.cpp" />
+    <ClCompile Include="CommitJudge.cpp" />
+    <ClCompile Include="ObjectStorage.cpp" />
+    <ClCompile Include="ObjectStore.cpp" />
+    <ClCompile Include="StoreAnswers.cpp" />
+    <ClCompile Include="StoreIndex.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="ObjectStoreCoreSmoke.h" />
+    <ClInclude Include="CommitJudge.h" />
+    <ClInclude Include="ObjectStorage.h" />
+    <ClInclude Include="ObjectStore.h" />
+    <ClInclude Include="StoreAnswers.h" />
+    <ClInclude Include="StoreIndex.h" />
   </ItemGroup>
 </Project>
