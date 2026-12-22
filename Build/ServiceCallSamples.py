@@ -27,7 +27,7 @@ DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "Brok
 
 # PCode/Outcome.h and Encoding/ServiceAnswer.h.
 DONE, CONFLICT, REJECTED = 1, 7, 10
-CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 195, 196, 197
+NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
 CAPABILITY_REVOKED = 13
 
 NO = u8(0)
@@ -180,6 +180,7 @@ def broker_and_store():
       "BrokerReadsKeptValue": request(5, name(0x05)),
       "BrokerListsKeptValues": request(6, bytes(32)),
       "ServeSync": request(7, name(0x14) + sized(b"\x51")),
+      "ReadCreation": request(8, name(0x68)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -191,6 +192,8 @@ def broker_and_store():
       "NoKeptValueRead": done(5, NO),
       "BrokerKeptValuesListed": done(6, listed([]) + YES),
       "SyncServed": done(7, sync),
+      "CreationRead": done(8, sized(b"\x31")),
+      "NoCreationRead": refused(REJECTED, NOT_HERE),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

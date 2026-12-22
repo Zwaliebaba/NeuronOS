@@ -138,8 +138,17 @@ struct ServeSync
   bool operator==(const ServeSync&) const = default;
 };
 
+/// The change that created an object. The broker reads from it whose task the object is of and which device decides it,
+/// before it gives a change to that object a number. *Rejected* with NotHere where the store does not hold it.
+struct ReadCreation
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const ReadCreation&) const = default;
+};
+
 using BrokerToStore =
-  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync>;
+  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation>;
 
 struct EntriesCommitted
 {
@@ -183,8 +192,15 @@ struct SyncServed
   bool operator==(const SyncServed&) const = default;
 };
 
-using BrokerToStoreAnswer = ServiceAnswer<
-  std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed>>;
+struct CreationRead
+{
+  std::vector<std::uint8_t> change; // a Change record, whose hash is the object's name
+
+  bool operator==(const CreationRead&) const = default;
+};
+
+using BrokerToStoreAnswer = ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead,
+                                                       KeptValuesListed, SyncServed, CreationRead>>;
 
 // ── The store asks the broker ──
 

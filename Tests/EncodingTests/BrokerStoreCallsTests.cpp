@@ -72,6 +72,7 @@ public:
     RequireRequest(SAMPLE_BROKER_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x05)});
     RequireRequest(SAMPLE_BROKER_LISTS_KEPT_VALUES, Encoding::ListKeptValues{});
     RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}});
+    RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -90,6 +91,8 @@ public:
     RequireAnswer(SAMPLE_NO_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{}));
     RequireAnswer(SAMPLE_BROKER_KEPT_VALUES_LISTED, Done<Answer>(Encoding::KeptValuesListed{.names = {}, .isLast = true}));
     RequireAnswer(SAMPLE_SYNC_SERVED, Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .message = {0x51}}));
+    RequireAnswer(SAMPLE_CREATION_READ, Done<Answer>(Encoding::CreationRead{.change = {0x31}}));
+    RequireAnswer(SAMPLE_NO_CREATION_READ, NotDone<Answer>(Outcome::Rejected, DetailNumber(ServiceDetail::NotHere)));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
