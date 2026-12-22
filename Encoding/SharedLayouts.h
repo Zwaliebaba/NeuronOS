@@ -1,13 +1,15 @@
 // Encoding/SharedLayouts.h
 //
-// The layouts of what several records are made of: names, times, links and keys. Like Encoding/Layout.h, this header
+// The layouts of what several records are made of: names, times, links, principals and keys. Like Encoding/Layout.h, this header
 // is for the .cpp files of Encoding.
 #pragma once
 
 #include "Crypto/HashKind.h"
+#include "Encoding/Credentials.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +18,16 @@
 
 namespace Neuron::Encoding
 {
+
+template <> struct LastNumber<CredentialKind>
+{
+  static constexpr CredentialKind VALUE = CredentialKind::HostingDecision;
+};
+
+template <> struct LastNumber<PrincipalKind>
+{
+  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
+};
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
 inline constexpr std::uint64_t TIME_NANOSECONDS_MAX = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
@@ -101,6 +113,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _delegation.token);
   _archive.Optional(_delegation.hostingDecision, [&_archive](auto& _decision) { DescribeName(_archive, _decision); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
+{
+  _archive.Enumerated(_principal.kind);
+  DescribeName(_archive, _principal.name);
 }
 
 /// Algorithm numbers in ascending order, each once. `_previous` starts at zero, which is never an algorithm.

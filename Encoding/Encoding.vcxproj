@@ -159,6 +159,7 @@
     <ClCompile Include="Keys.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="StoreRecord.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
@@ -177,6 +178,7 @@
     <ClInclude Include="Manifest.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="StoreRecord.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="WorkingKeyCertificate.h" />
   </ItemGroup>
