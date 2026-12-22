@@ -156,4 +156,15 @@ using ServiceCall = std::variant<StopService, InstanceProcessEnded>;
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteServiceCall(const ServiceCall& _call) noexcept;
 [[nodiscard]] std::expected<ServiceCall, EncodingFault> ReadServiceCall(std::span<const std::uint8_t> _bytes) noexcept;
 
+// ── What the object store tells the launcher by how it ends ──
+//
+// With one of these starting again is no use, because the same store is refused the same way: the launcher stops the
+// installation and says why (ADR-057). From any other service they mean nothing. They are well away from the small
+// numbers, because the C runtime's abort ends a process with 3.
+
+/// What a byte store holds is not there as it was stored (ADR-112).
+inline constexpr std::uint32_t STATUS_STORE_DAMAGED = 100;
+/// A whole record of a byte store is not one this build wrote. Nothing was changed.
+inline constexpr std::uint32_t STATUS_STORE_UNREAD = 101;
+
 } // namespace Neuron::Encoding

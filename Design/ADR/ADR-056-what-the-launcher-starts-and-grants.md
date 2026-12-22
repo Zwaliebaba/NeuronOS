@@ -74,7 +74,8 @@ anyway: a power cut gives no seconds at all.
 The instances are not asked. They end with their runtime, which is the one to have told them.
 
 The launcher's exit status says which it was: 0 stopped, 1 could not start the installation, 2 did not understand its
-command line, 3 stopped, with a service that did not end in time or not with status 0.
+command line, 3 stopped, with a service that did not end in time or not with status 0, 4 stopped because the object store
+can't use what is stored ([ADR-057](ADR-057-what-is-started-again.md)).
 
 ### The command line
 

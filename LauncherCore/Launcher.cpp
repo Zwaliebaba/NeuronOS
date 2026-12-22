@@ -375,6 +375,13 @@ void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noe
     return;
   }
 
+  if (plan.service == InstallationProcess::ObjectStore &&
+      (_exitStatus == Encoding::STATUS_STORE_DAMAGED || _exitStatus == Encoding::STATUS_STORE_UNREAD))
+  {
+    StopForStore(_exitStatus);
+    return;
+  }
+
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   if (plan.isReplacedAlone)
   {
@@ -585,6 +592,15 @@ void Launcher::ReportEndedInstances() noexcept
 
 // ── Stopping ──
 
+void Launcher::StopForStore(std::uint32_t _exitStatus) noexcept
+{
+  Say({_exitStatus == Encoding::STATUS_STORE_DAMAGED ? "what the object store keeps is damaged"
+                                                     : "what the object store keeps was not written by this version",
+       ", and nothing of it was changed. Starting again will not help: put back a copy of the store, or remove it."});
+  m_isStoreRefused = true;
+  BeginStop();
+}
+
 void Launcher::BeginStop() noexcept
 {
   if (m_phase == Phase::Stopping)
@@ -616,7 +632,7 @@ void Launcher::GoOnStopping() noexcept
   if (m_stillToStop == 0)
   {
     Say({"the installation has stopped."});
-    m_exitStatus = m_isStopRough ? EXIT_STOPPED_ROUGHLY : EXIT_STOPPED;
+    m_exitStatus = m_isStoreRefused ? EXIT_STORE_REFUSED : (m_isStopRough ? EXIT_STOPPED_ROUGHLY : EXIT_STOPPED);
     return;
   }
   const std::size_t index = m_stillToStop - 1;
@@ -624,7 +640,7 @@ void Launcher::GoOnStopping() noexcept
   {
     // What still runs ends with the launcher.
     Say({m_plan.services[index].spokenName, " did not stop in time."});
-    m_exitStatus = EXIT_STOPPED_ROUGHLY;
+    m_exitStatus = m_isStoreRefused ? EXIT_STORE_REFUSED : EXIT_STOPPED_ROUGHLY;
     return;
   }
   if (m_isStopAsked)
