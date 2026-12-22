@@ -1,6 +1,6 @@
 // Tools/SimulatedPlatform/Simulation.h
 //
-// Machines, installations and processes in one process, for tests (Design/Platform.md, "Deferred"; ADR-045). Time here
+// Machines, installations and processes in one process, for tests (Design/Platform.md, "The platform contract"; ADR-045). Time here
 // is simulated and moves from one thing that happens to the next, and what happens is a function of the choices and the
 // test alone, so a run that fails is run again exactly as it was.
 //

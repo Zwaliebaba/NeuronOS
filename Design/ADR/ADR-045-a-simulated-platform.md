@@ -4,7 +4,7 @@
 
 ## Context
 
-[Platform.md](../Platform.md#deferred) left open whether a simulated platform is built: something that stands in for a
+[Platform.md](../Platform.md) left open whether a simulated platform is built: something that stands in for a
 port in tests, cuts links, stops processes, skews clocks and fails writes, and runs whole installations in one
 process. [ADR-025](ADR-025-the-platform-contract.md) shaped the contract so that it stayed possible.
 [ADR-042](ADR-042-the-libraries-under-the-services.md) gave it a project, `Tools/SimulatedPlatform`.
@@ -61,7 +61,7 @@ next write, and stall or remove its console.
 
 ### Where it stops
 
-- **It confines nothing, so it is not a port** ([Platform.md](../Platform.md#deferred)), and does not define
+- **It confines nothing, so it is not a port**, and does not define
   `OpenPort`. A process started without a grant is refused with `Denied`, as on Windows, so a service that uses what
   it was not granted is found. Whether a process could reach something around its port is for `PlatformTests` to prove.
 - **A store is a list of records, not bytes.** `Platform/StoreLog` turns a torn file into a whole number of records
