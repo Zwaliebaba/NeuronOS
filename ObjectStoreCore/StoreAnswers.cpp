@@ -353,9 +353,9 @@ private:
   {
     return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
   }
-  const std::uint64_t changeCount = object->writes.size();
+  const std::uint64_t heldCount = object->writes.size() + 1; // and its creation
   return Done<RuntimeToStoreAnswer>(
-    Encoding::SyncStateRead{.changeCount = changeCount, .missingCounts = std::vector<std::uint64_t>(_request.devices.size(), changeCount)});
+    Encoding::SyncStateRead{.heldCount = heldCount, .missingCounts = std::vector<std::uint64_t>(_request.devices.size(), heldCount)});
 }
 
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadChanges& _request) noexcept

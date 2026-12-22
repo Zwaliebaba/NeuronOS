@@ -131,7 +131,7 @@ public:
     const Conversation talk({Keep(chunk), Commit({creation.entry, first.entry, second.entry}),
                              RuntimeToStore{Encoding::ReadSyncState{.object = creation.name, .devices = {Name(0x21), Name(0x22)}}},
                              RuntimeToStore{Encoding::ReadSyncState{.object = Name(0x77), .devices = {Name(0x21)}}}});
-    Assert::IsTrue(talk.Runtime<Encoding::SyncStateRead>(1) == Encoding::SyncStateRead{.changeCount = 2, .missingCounts = {2, 2}});
+    Assert::IsTrue(talk.Runtime<Encoding::SyncStateRead>(1) == Encoding::SyncStateRead{.heldCount = 3, .missingCounts = {3, 3}});
     RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, talk.machine.Told().runtimeAnswers.at(2));
   }
 
