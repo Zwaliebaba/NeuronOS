@@ -255,7 +255,8 @@ rules, the broker, the store with sync, the fixture tool, the runtime service an
 with two whole installations on the simulated platform, the crash runs among them. Among the broker's tests: 80
 suspensions by one device, of which 64 are kept and all go with the device's removal; a full layer of events by one
 root key, which leaves room for that key's replacement and is empty after it; and a replaced root key that goes on
-signing, of which nothing is kept in the layer below its replacement and fewer replacements than their layer holds.
+signing, of which nothing is kept in the layer below its replacement, while its own replacements of the other key
+are kept and contest the identity, up to what their layer holds.
 
 ### Limits found and left
 

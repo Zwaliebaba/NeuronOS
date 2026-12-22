@@ -279,17 +279,18 @@ public:
     Assert::AreEqual(ceiling - DEVICE_COUNT, log->TakeSpentEvents(1024).names.size());
   }
 
-  TEST_METHOD(ARemovedRootKeyAddsNoMoreThanItsLayersHold)
+  TEST_METHOD(ARemovedRootKeyContestsTheIdentityAndAddsNothingElse)
   {
     // Whoever kept a root key that was replaced signs with it as if it had not been. What it signs in the layer of what
-    // a root key signs is void by the replacement and is never kept. Its own replacements of the other key contest the
-    // identity, which is the cost of two equal keys (Identity.md, rule 6), and no more of them are kept than their layer
-    // holds. Each event that is kept has every device ask again for what it dropped, so this bounds that too.
+    // a root key signs is void by the replacement and is never kept. Its own replacements of the other key are kept and
+    // contest the identity, which is the cost of two equal keys (Identity.md, rule 6); their layer bounds them, as the
+    // test of a full layer shows. Each event that is kept has every device ask again for what it dropped, so that is
+    // bounded with them.
     Household house;
-    const std::size_t ceiling = Rules::KEY_EVENT_LAYER_CEILINGS[Rules::LayerOf(Rules::KeyEventKind::ReplaceRootKey)];
+    constexpr std::uint64_t FLOOD = 24;
     std::vector<Encoding::SignedRecord> lowered;
     std::vector<Encoding::SignedRecord> rivals;
-    for (std::uint64_t number = 0; number != ceiling + 8; ++number)
+    for (std::uint64_t number = 0; number != FLOOD; ++number)
     {
       lowered.push_back(house.RootEvent(Encoding::LowerTimeFloor{WALL_START + number * SECOND}, 1));
       Bytes key(32, 0x77);
@@ -305,21 +306,17 @@ public:
     const Books books(house);
     KeyLog* const log = &books.identity->log;
 
-    std::uint64_t revision = log->Revision();
+    const std::uint64_t revision = log->Revision();
     const std::vector<RecordVerdict> spent = log->TakeEvents(lowered);
     Assert::IsTrue(std::ranges::all_of(spent, [](RecordVerdict _verdict) { return _verdict == RecordVerdict::Spent; }));
     Assert::AreEqual(revision, log->Revision(), L"an event that was never kept changed the log");
     Assert::IsFalse(log->HasSpentEvents());
 
-    std::size_t keptCount = 0;
-    for (const Encoding::SignedRecord& rival : rivals)
-    {
-      revision = log->Revision();
-      const RecordVerdict verdict = log->TakeEvents({&rival, 1}).front();
-      keptCount += verdict == RecordVerdict::Taken ? 1u : 0u;
-      Assert::IsTrue(verdict == RecordVerdict::Taken || log->Revision() == revision, L"an event that was not kept changed the log");
-    }
-    Assert::IsTrue(keptCount < ceiling, L"more replacements were kept than their layer holds");
+    // In one call: each call judges the log, and under the sanitizer a call for each would take minutes.
+    const std::vector<RecordVerdict> kept = log->TakeEvents(rivals);
+    const auto keptCount = static_cast<std::size_t>(std::ranges::count(kept, RecordVerdict::Taken));
+    Assert::AreEqual(static_cast<std::size_t>(FLOOD), keptCount);
+    Assert::IsFalse(log->HasSpentEvents());
     Assert::IsTrue(log->Judged().isContested);
   }
 
