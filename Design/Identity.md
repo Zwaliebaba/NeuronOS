@@ -1,10 +1,10 @@
 # Identity, capabilities and trust
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
-in [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across
-their own devices. Anything that only matters once other people are involved is listed under
-*Deferred* rather than designed here. Two sections are drafts that the owner has not yet reviewed,
-and each says so at its head.
+**Status:** first design, agreed with the owner; last changed 2026-12-22, when the owner accepted
+the two sections that were still drafts. It covers the scope set in
+[Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
+own devices. Anything that only matters once other people are involved is listed under *Deferred*
+rather than designed here.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -122,13 +122,19 @@ on. Everything else takes a root key.
   a merged description that any device, including a node cleared for almost nothing, could rewrite.
 - **Every device chains what it signs.** Each item that leaves a lasting trace — a key event, a
   change, the first send of an intent — carries a number, counting upwards by one, and the hash of
-  the item numbered one below it. The identity broker makes the number durable before the item
-  leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
+  the **link** numbered one below it. A link is a hash over the device, the number, the link before
+  it and the item's own hash ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)). The identity
+  broker makes the number durable before the item leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
   without a gap: a number and two hashes per item, synced with your key-event log to every device,
   including one that does not hold the objects. Calls are not chained: a device that knows of a
   suspension refuses the suspended device's calls outright.
+- **A chain can be checked without its items** *(follows)*. A device that passes a chain on may be
+  the thief's. From the items' hashes alone a receiver works out each link, up to the one that was
+  signed or that a cut names. Were the signature over the item's own hash, only a holder of the
+  item could tell which one it follows, and a stolen device could show later work as standing below
+  a cut.
 - **A removal or a suspension states a cut, and a cut names a link.** The event that suspends or
-  removes a device says "accept this device's work up to number *n*, the item with hash *h*": the
+  removes a device says "accept this device's work up to number *n*, the link with hash *h*": the
   end of that device's chain as the event's signer holds it without a gap. An item is at or below
   the cut only if the chain leads back to it from that link. A number alone would be written by the
   very device the cut is aimed at; with the link, a stolen device can sign nothing new below a
@@ -304,7 +310,7 @@ its own rules, and **every device that holds the same events derives the same re
    that has been removed can't cause it afterwards: by rule 3, whatever it signs that its removal
    had not seen is void. Two removals of one device are not contradictory
    ([Device lifecycle](#device-lifecycle)).
-7. **A switch voids what it had not seen** *(draft, with [The fallback key](#the-fallback-key))*.
+7. **A switch voids what it had not seen** *(with [The fallback key](#the-fallback-key))*.
    Every event that rests on root authority and is not in the past the switch names is void, as in
    rule 3, and void spreads as in rule 4. Two switches that had not seen each other are
    contradictory, as in rule 6.
@@ -317,11 +323,10 @@ bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
 
 ## The fallback key
 
-**The inception event commits to a fallback key** *(owner's decision, 2026-12-19)*. **The rest of
-this section is a draft for the owner's review**: that the commitment exists was decided, and how
-the key is used was not put to the owner as a question. It has to be settled before the rules are
-written as code, because it adds a rule to them ([Concurrent identity
-events](#concurrent-identity-events), rule 7).
+**The inception event commits to a fallback key** *(owner's decision, 2026-12-19)*. How the key is
+used, which is the rest of this section, was accepted by the owner on 2026-12-22. It adds a rule to
+the ones that are written as code ([Concurrent identity events](#concurrent-identity-events), rule
+7).
 
 **Why.** A root key lives in a security key, which signs with elliptic curves and with nothing
 else ([Deferred](#deferred)). Its public key is in your key-event log, and the log is shown to any
@@ -400,12 +405,11 @@ format has to allow, so that an algorithm can be replaced without replacing your
 
 ### What a signature covers
 
-**This section is a draft for the owner's review.** The choice in it was put to the owner as an
-open one, and what is written here is what the review recommended. It shapes the format of every
-change, and the rules that admit one, so it is settled before those are written as code.
+This section was accepted by the owner on 2026-12-22. It shapes the format of every
+change, and the rules that admit one, so it was settled before those are written as code.
 
 - **A signature is made over one link of a signing chain, and covers every item behind that link
-  that was made under the same working key.** Each item names the hash of the item before it
+  that was made under the same working key.** Each item names the hash of the link before it
   ([Device lifecycle](#device-lifecycle)) and the working-key certificate it was made under, so
   one signature on a later link vouches for all of them. A device signs the last item of what it
   sends together, and does not have to sign each.
@@ -515,11 +519,10 @@ The first design defends against:
   ciphertext, signed metadata and the locked recovery key. It can lose your backup, withhold it or
   serve an old copy, but it cannot read it, change it without that showing, or pass off an old copy
   as current while the checkpoint is reachable ([Objects.md](Objects.md#off-site-backup)).
-- **A quantum computer, later on, for what is stored and for the identity itself.** Both are
-  drafts: every wrap of an object's key is to hold against one
-  ([Objects.md](Objects.md#what-the-algorithms-must-give)), and the fallback key gives the identity
-  back after root signatures have been forged ([The fallback key](#the-fallback-key)). What it reads
-  or forges before you switch is not defended against.
+- **A quantum computer, later on, for what is stored and for the identity itself.** Every wrap of an
+  object's key is to hold against one ([Objects.md](Objects.md#what-the-algorithms-must-give)), and
+  the fallback key gives the identity back after root signatures have been forged ([The fallback
+  key](#the-fallback-key)). What it reads or forges before you switch is not defended against.
 - **Untrusted compute** (machines that are not yours):
   - *Integrity:* every result carries evidence of how it was produced, and is a proposal until a
     device of yours checks and commits it ([Failure.md](Failure.md#evidence-for-results)).
@@ -557,8 +560,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
   each sign only with the schemes, and over the formats, that they were built for. What every
   choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
-  Still open there: the scheme of the fallback key, the scheme of a working key, and the list of
-  algorithms the first key-event log accepts.
+  A working key signs with Ed25519, and so does a software key that stands in for a device's
+  hardware key ([ADR-030](ADR/ADR-030-ed25519.md)). Still open there: the scheme of the fallback
+  key, the schemes of the hardware keys, and the list of algorithms the first key-event log
+  accepts.
 - **Working keys.** How long one lives, and what a device does with the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
   exactly which pairs of events count as contradictory; two removals of one device do not. Until

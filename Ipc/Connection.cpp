@@ -101,7 +101,7 @@ void Connection::Cancel(OutgoingCallId _call) noexcept
   m_notices.push_back({.kind = FrameKind::Cancel, .callNumber = found->first});
 }
 
-void Connection::Withdraw(OutgoingCalls::iterator _found) noexcept
+void Connection::Withdraw(const OutgoingCalls::iterator& _found) noexcept
 {
   const std::uint64_t callNumber = _found->first;
   OutgoingCall& call = _found->second;
@@ -126,7 +126,7 @@ void Connection::EndCall(std::uint64_t _callNumber, OutgoingCall& _call, CallEnd
   }
 }
 
-void Connection::FreeOutgoing(OutgoingCalls::iterator _found) noexcept
+void Connection::FreeOutgoing(const OutgoingCalls::iterator& _found) noexcept
 {
   const std::uint64_t callNumber = _found->first;
   m_outgoingRecordBytes -= _found->second.recordBytes;
@@ -453,7 +453,7 @@ bool Connection::TakeAnswerMore(const AnswerMoreFrame& _frame) noexcept
   return true;
 }
 
-void Connection::DeliverAnswerIfWhole(OutgoingCalls::iterator _found) noexcept
+void Connection::DeliverAnswerIfWhole(const OutgoingCalls::iterator& _found) noexcept
 {
   OutgoingCall& call = _found->second;
   if (call.answer.receivedBytes != call.answer.recordBytes)

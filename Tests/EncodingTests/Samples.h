@@ -373,6 +373,12 @@ inline constexpr std::string_view SAMPLE_DERIVED_INTENT =
 inline constexpr std::string_view SAMPLE_REQUEST_FINGERPRINT =
   "cdfbaf87b79082a5b7f368f9989205c21adac9c320439de06a406b2afec5b131";
 
+inline constexpr std::string_view SAMPLE_FIRST_LINK =
+  "67952c753dff3a12ab01638dc1542c534a33d9686add57b156fb9e9a021b653d";
+
+inline constexpr std::string_view SAMPLE_THIRD_LINK =
+  "b12c0bfcbf19acacdc2d5dee3195d4780d1204a91a9fd3bf416b73222b3b3476";
+
 // clang-format on
 
 } // namespace Neuron::EncodingTests

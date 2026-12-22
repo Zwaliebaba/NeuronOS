@@ -585,6 +585,10 @@ private:
     case ExprKind::Call:
     {
       const Expr& callee = m_program.expressions[expression.first];
+      if (expression.isRetry && DeclOf(m_layout.definitions[callee.decl]).isDefined)
+      {
+        return Fail(CompileFault::BadRetry, expression.place); // the component's own export: a call of a function, not of an import
+      }
       std::expected<void, CompileError> walked = callee.kind == ExprKind::FunctionAddress
                                                    ? WalkFunctionName(callee.decl, callee.place, true)
                                                    : WalkExpression(expression.first, _depth + 1);

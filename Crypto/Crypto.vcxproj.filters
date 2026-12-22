@@ -5,6 +5,12 @@
     <ClCompile Include="Blake2b.cpp" />
     <ClCompile Include="ConstantTime.cpp" />
     <ClCompile Include="HashKind.cpp" />
+    <ClCompile Include="SecureWipe.cpp" />
+    <ClCompile Include="Sha512.cpp" />
+    <ClCompile Include="FieldElement25519.cpp" />
+    <ClCompile Include="Ed25519.cpp" />
+    <ClCompile Include="Signature.cpp" />
+    <ClCompile Include="SigningKey.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -12,5 +18,12 @@
     <ClInclude Include="ConstantTime.h" />
     <ClInclude Include="Hash256.h" />
     <ClInclude Include="HashKind.h" />
+    <ClInclude Include="SecureWipe.h" />
+    <ClInclude Include="Sha512.h" />
+    <ClInclude Include="FieldElement25519.h" />
+    <ClInclude Include="Ed25519Secret.h" />
+    <ClInclude Include="Ed25519.h" />
+    <ClInclude Include="Signature.h" />
+    <ClInclude Include="SigningKey.h" />
   </ItemGroup>
 </Project>

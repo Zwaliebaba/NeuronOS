@@ -170,13 +170,13 @@ private:
   [[nodiscard]] bool TakeCancel(const CancelFrame& _frame) noexcept;
 
   void DeliverCallIfWhole(std::uint64_t _callNumber, IncomingCall& _call, std::uint64_t _nowNanoseconds) noexcept;
-  void DeliverAnswerIfWhole(OutgoingCalls::iterator _found) noexcept;
+  void DeliverAnswerIfWhole(const OutgoingCalls::iterator& _found) noexcept;
   void QueueNotStarted(std::uint64_t _callNumber, IncomingCall& _call) noexcept;
 
   /// Stops a call that has not been sent whole and ends it as NotStarted. The other end is told if it has begun.
-  void Withdraw(OutgoingCalls::iterator _found) noexcept;
+  void Withdraw(const OutgoingCalls::iterator& _found) noexcept;
   void EndCall(std::uint64_t _callNumber, OutgoingCall& _call, CallEnd _end) noexcept;
-  void FreeOutgoing(OutgoingCalls::iterator _found) noexcept;
+  void FreeOutgoing(const OutgoingCalls::iterator& _found) noexcept;
   void FreeIncoming(std::uint64_t _callNumber) noexcept;
 
   Window m_window;

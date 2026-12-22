@@ -127,6 +127,9 @@
     <ProjectReference Include="..\Sync\Sync.vcxproj">
       <Project>{F02342F0-12D3-4299-9EC8-16829D0D9BAD}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Ipc\Ipc.vcxproj">
       <Project>{5F8C16F2-065C-4EBA-BBBF-E140E77DB358}</Project>
     </ProjectReference>

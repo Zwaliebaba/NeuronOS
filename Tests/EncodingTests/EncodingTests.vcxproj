@@ -143,6 +143,7 @@
     <ClCompile Include="KeyEventTests.cpp" />
     <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
+    <ClCompile Include="SigningChainTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>
   <ItemGroup>

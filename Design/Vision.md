@@ -73,7 +73,7 @@ between NeuronCore and the platform, which is implemented once per platform
   are networks NeuronCore does not work on, which is the accepted limit.
 - **The threat model** is in [Identity.md](Identity.md#trust-and-threats). In scope: lost or stolen
   devices, including several at once and including a node; losing every device; untrusted compute;
-  untrusted storage for the off-site backup only; and, as drafts, a quantum computer later on, for
+  untrusted storage for the off-site backup only; and a quantum computer later on, for
   what is stored and for the identity itself. Not in scope yet: untrusted storage in
   general, the operator of a rented node, and malicious apps or agents. Never in scope: the
   platform itself, whoever administers the machine, and other programs running under your account
@@ -135,10 +135,12 @@ ordering of partitions, crashes and clock skew up to a stated bound, and checks 
 hold. It is a unit test and needs no port. That is a bounded search and not a proof; a model in
 another notation may be added beside it, and is not required.
 
-- **The platform contract, IPC and confinement** — the exact interface a port implements, the IPC
-  between NeuronCore's processes, and how each platform confines a process
-  ([Platform.md](Platform.md#deferred)). For IPC, the framing, canceling and backpressure are
-  settled ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)), and so is what a call carries
+- **What the platform contract leaves open** — confinement on Linux
+  ([Platform.md](Platform.md#deferred)). The interface a port implements for the first stage, how
+  Windows confines a process, and how a channel pushes back on its sender are settled
+  ([ADR-025](ADR/ADR-025-the-platform-contract.md)). So are the framing, canceling and backpressure
+  of the IPC between NeuronCore's processes
+  ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)), and what a call carries
   ([Components.md](Components.md#what-a-call-carries)). A handle is invalidated explicitly when
   the service holding it restarts.
 - **Networking and peer sessions** — the session between your devices. The platform carries IP;

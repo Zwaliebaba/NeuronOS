@@ -77,8 +77,9 @@ The identity broker, the object store, the runtime and the placement scheduler a
   the service, because a fault in the interpreter must not reach them.
 - **A channel is handed to a process when it starts, except in three cases** *(owner's decisions,
   2026-12-20 and 2026-12-22; ADR-025, ADR-057)*. The broker receives a new channel to the gate when
-  the gate was replaced, and the runtime one to the placement scheduler. And
-  the runtime receives each instance's channel from the launcher, after it has started. On Windows, a process that a confined process starts shares its confinement, so the
+  the gate was replaced, and the runtime one to the placement scheduler when that was. And the
+  runtime receives each instance's channel from the launcher, after it has started. On Windows, a
+  process that a confined process starts shares its confinement, so the
   runtime can't start an instance itself without the instance sharing the runtime's. An instance
   gets its one channel when it starts, and never another. A handle is a number in the runtime's
   table for one instance, and the instance's one channel is how it names it. No channel crosses a
@@ -105,7 +106,7 @@ The identity broker, the object store, the runtime and the placement scheduler a
 ## The platform contract
 
 What a port provides. The interface is `Platform/Port.h`, for the first stage's rows, and
-ADR-025 says how the Windows port provides each one.
+ADR-025 says how the Windows port provides each one, with ADR-035 for storage.
 
 | Need | What the port provides |
 |---|---|
@@ -305,7 +306,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   the second is one interface per platform.
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
-  (ADR-025).
+  (ADR-025, ADR-035). Also open: removing a store, and whether damage in the middle of one should
+  stop it from being opened rather than cut off what follows (ADR-035).
 - **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
   background, whether a UDP datagram can be received there, and whether downloaded code may run at
   all. What a phone can do as a narrow client before its platform has a port is an open topic
