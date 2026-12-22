@@ -31,6 +31,8 @@ front.
 - **A wrap is bound to everything the record says before its wraps.** The `info` of the wrap is the hash,
   as a *wrap context* (kind 21), of the kind of the record and its head, version included. A wrap that is
   copied into another record does not open, whether or not anybody checks the signature first.
+- **A record is named by the hash of its bytes, and signed over its link on its signer's chain**
+  (ADR-043, "The signing chain"), as every item with a place is.
 - **The record commits to its key.** The commitment is `HKDF-Expand(epoch key, "NeuronCore epoch key
   commitment 1", 32)`. `OpenEpochKey` refuses a key that does not match it. Without it, a reader who was
   wrapped a wrong key would find that its reads fail, and would *write* chunks that no other reader can
@@ -54,7 +56,7 @@ front.
 - **4 MiB for a chunk** fits four times into the largest call and allows 256 GiB in one version. The chunking
   algorithm ([Objects.md](../Objects.md#deferred)) may cut far smaller, and can't cut larger.
 - **256 readers and 256 hosting decisions.** A grant can add to the first and not to the second.
-- **Kinds 16 to 19 are left free** for the signatures, which are being built at the same time.
+- **Kinds 17 to 19 are left free.** They were kept for work going on at the same time.
 
 ## How it was tested
 

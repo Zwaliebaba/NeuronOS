@@ -1,0 +1,217 @@
+// Encoding/BrokerStoreCalls.cpp
+#include "pch.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/Credentials.h"
+#include "Encoding/ServiceLayouts.h"
+
+namespace Neuron::Encoding
+{
+
+template <> struct LastNumber<KeptValueOwner>
+{
+  static constexpr KeptValueOwner VALUE = KeptValueOwner::Runtime;
+};
+
+template <> struct LastNumber<RecordVerdict>
+{
+  static constexpr RecordVerdict VALUE = RecordVerdict::NotYet;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitChange>& _entry) noexcept
+{
+  DescribeRecordBytes(_archive, _entry.change, CHANGE_BYTES_MAX);
+  _archive.Bytes(_entry.manifest, 0, MANIFEST_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitKeyEvent>& _entry) noexcept
+{
+  DescribeRecordBytes(_archive, _entry.event, KEY_EVENT_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitCredentials>& _entry) noexcept
+{
+  DescribeRecordBytes(_archive, _entry.credentials, CREDENTIALS_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitSignatures>& _entry) noexcept
+{
+  DescribeRecordBytes(_archive, _entry.signatures, SIGNATURE_RECORD_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitLink>& _entry) noexcept
+{
+  DescribeName(_archive, _entry.device);
+  Describe(_archive, _entry.entry);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitServedIntent>& _entry) noexcept
+{
+  Describe(_archive, _entry.served);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitKeptValue>& _entry) noexcept
+{
+  _archive.Enumerated(_entry.owner);
+  Describe(_archive, _entry.value);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ForgetKeptValue>& _entry) noexcept
+{
+  DescribeName(_archive, _entry.name);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitEntries>& _commit) noexcept
+{
+  _archive.List(_commit.entries, 1, COMMIT_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadKeyEvents>& _read) noexcept
+{
+  _archive.U64(_read.start);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadStoredCredentials>& _read) noexcept
+{
+  _archive.U64(_read.start);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadChain>& _read) noexcept
+{
+  DescribeName(_archive, _read.device);
+  _archive.U64(_read.after);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeSync>& _serve) noexcept
+{
+  DescribeName(_archive, _serve.device);
+  _archive.Bytes(_serve.message, 0, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadCreation>& _read) noexcept
+{
+  DescribeName(_archive, _read.object);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EntriesCommitted>& _committed) noexcept
+{
+  Describe(_archive, _committed.refusal);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyEventsRead>& _read) noexcept
+{
+  _archive.List(_read.events, 0, SERVICE_LIST_MAX, [&_archive](auto& _event) { Describe(_archive, _event); });
+  _archive.Flag(_read.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoredCredentialsRead>& _read) noexcept
+{
+  DescribeRecordBytes(_archive, _read.credentials, CREDENTIALS_BYTES_MAX);
+  _archive.U64(_read.next);
+  _archive.Flag(_read.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainRead>& _read) noexcept
+{
+  Describe(_archive, _read.stretch);
+  _archive.List(_read.signatures, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _signatures) { DescribeRecordBytes(_archive, _signatures, SIGNATURE_RECORD_BYTES_MAX); });
+  _archive.Flag(_read.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncServed>& _served) noexcept
+{
+  DescribeNames(_archive, _served.objects, 0, SERVICE_LIST_MAX);
+  _archive.Bytes(_served.message, 0, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CreationRead>& _read) noexcept
+{
+  DescribeRecordBytes(_archive, _read.change, CHANGE_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TakeKeyEvents>& _take) noexcept
+{
+  _archive.List(_take.events, 1, SERVICE_LIST_MAX, [&_archive](auto& _event) { Describe(_archive, _event); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TakeCredentials>& _take) noexcept
+{
+  DescribeRecordBytes(_archive, _take.credentials, CREDENTIALS_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TakeChain>& _take) noexcept
+{
+  DescribeName(_archive, _take.device);
+  Describe(_archive, _take.stretch);
+  _archive.List(_take.signatures, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _signatures) { DescribeRecordBytes(_archive, _signatures, SIGNATURE_RECORD_BYTES_MAX); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CarrySync>& _carry) noexcept
+{
+  DescribeName(_archive, _carry.device);
+  DescribeNames(_archive, _carry.objects, 0, SERVICE_LIST_MAX);
+  _archive.Bytes(_carry.message, 0, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyEventsTaken>& _taken) noexcept
+{
+  _archive.List(_taken.verdicts, 1, SERVICE_LIST_MAX, [&_archive](auto& _verdict) { _archive.Enumerated(_verdict); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CredentialsTaken>& _taken) noexcept
+{
+  _archive.List(_taken.verdicts, 1, SERVICE_LIST_MAX, [&_archive](auto& _verdict) { _archive.Enumerated(_verdict); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainTaken>& _taken) noexcept
+{
+  _archive.U64(_taken.signedUpTo);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncCarried>& _carried) noexcept
+{
+  _archive.Bytes(_carried.message, 0, SYNC_BYTES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStore(const BrokerToStore& _request) noexcept
+{
+  return WriteServiceRequest(_request);
+}
+
+std::expected<BrokerToStore, EncodingFault> ReadBrokerToStore(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadServiceRequest<BrokerToStore>(_bytes);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStoreAnswer(const BrokerToStoreAnswer& _answer) noexcept
+{
+  return WriteServiceAnswer(_answer);
+}
+
+std::expected<BrokerToStoreAnswer, EncodingFault> ReadBrokerToStoreAnswer(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadServiceAnswer<BrokerToStoreAnswer>(_bytes);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStoreToBroker(const StoreToBroker& _request) noexcept
+{
+  return WriteServiceRequest(_request);
+}
+
+std::expected<StoreToBroker, EncodingFault> ReadStoreToBroker(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadServiceRequest<StoreToBroker>(_bytes);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStoreToBrokerAnswer(const StoreToBrokerAnswer& _answer) noexcept
+{
+  return WriteServiceAnswer(_answer);
+}
+
+std::expected<StoreToBrokerAnswer, EncodingFault> ReadStoreToBrokerAnswer(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadServiceAnswer<StoreToBrokerAnswer>(_bytes);
+}
+
+} // namespace Neuron::Encoding

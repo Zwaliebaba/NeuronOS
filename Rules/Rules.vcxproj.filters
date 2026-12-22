@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="Admission.cpp" />
+    <ClCompile Include="DecidedOrder.cpp" />
+    <ClCompile Include="Freshness.cpp" />
+    <ClCompile Include="Intent.cpp" />
+    <ClCompile Include="KeyEpoch.cpp" />
+    <ClCompile Include="KeyEventLog.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="Admission.h" />
+    <ClInclude Include="DecidedOrder.h" />
+    <ClInclude Include="Freshness.h" />
+    <ClInclude Include="Intent.h" />
+    <ClInclude Include="KeyEpoch.h" />
+    <ClInclude Include="KeyEvent.h" />
+    <ClInclude Include="KeyEventLog.h" />
+  </ItemGroup>
+</Project>

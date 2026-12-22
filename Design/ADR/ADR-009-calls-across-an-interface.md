@@ -286,17 +286,20 @@ which no call is refused with any more (1); and a saturating sum at exactly its 
   taken changes neither the state nor the step count, and a pending call always takes an answer
   of no effect and no bytes.
 
-Neither target is in the tree: where a fuzz project goes, and how CI runs one, is still to be
-settled (AGENTS.md §3).
+Neither of those two is in the tree. The decoder has a target of its own there since, written anew:
+`Fuzz/CallValuesFuzz` ([ADR-022](ADR-022-fuzzing-the-component-reader.md)). The instance has none.
 
 ## Open, for the owner
 
 - **An outcome whose effect is unknown**, from a provided interface or from an exported
-  function, waits for `retryi`.
+  function, waits for `retryi`. *Settled for splittable links by
+  [ADR-046](ADR-046-splittable-links-in-the-runtime.md), which also starts an instance whose
+  interfaces are splittable or pass handles.*
 - *(owner)* **On a splittable interface the slot after the handle is the time to wait**, as the
   design says, and the decoder reads the first parameter there. Nothing reaches that today, since
   an instance with a splittable interface is not started. The design stays, and the first
-  splittable link moves the parameters up by one. The independent review found it.
+  splittable link moves the parameters up by one. The independent review found it. *Done in
+  ADR-046.*
 - **A call from outside is not held to a ceiling of its own**: its bytes are already in memory
   when it arrives. The port will need one where they come off a channel.
 - **Points 6 and 7 could be the other way round.** A call with a bad address made to a component

@@ -1,56 +1,50 @@
 # Licences of the published test vectors
 
-The suites hold NeuronCore's cryptography against answers that others published. The owner approved three
-sources on 2026-12-22: NIST, the RFCs of the IETF, and Project Wycheproof. Any other needs an approval of
-its own (AGENTS.md R14). None of this ships: it is in the test suites alone.
+Test vectors that others published are in this suite with the owner's approval (2026-12-22): those of
+the IETF's RFCs, of NIST, and of Project Wycheproof. Anything from another source needs an approval of
+its own (AGENTS.md R14). Each source used has a section here, and each file that holds vectors names
+its source. None of this ships: it is in a test suite only.
 
 ## IETF RFCs
 
-Used from RFC 7693 (BLAKE2b), RFC 7748 (X25519) and RFC 8439 (ChaCha20 and Poly1305), each named beside the
-answer in the suite. What an RFC holds for use in code is under this licence:
+- RFC 8032, section 7.1: tests 1, 2, 3 and SHA(abc), in `Ed25519Tests.cpp`, and the answer for "abc"
+  in `Sha512Tests.cpp`.
+- RFC 7693, appendix A: BLAKE2b of "abc", in `Blake2bTests.cpp`.
+- RFC 7748, sections 5.2 and 6.1: X25519, in `X25519Tests.cpp`.
+- RFC 8439, sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 and appendix A.3: ChaCha20 and Poly1305, in
+  `ChaCha20Poly1305Tests.cpp`.
 
-```
-Copyright (c) <the year of the RFC> IETF Trust and the persons identified as
-authors of the code.  All rights reserved.
+Copyright (c) 2015, 2016, 2017 and 2018 IETF Trust and the persons identified as authors of the code. All
+rights reserved.
 
-Redistribution and use in source and binary forms, with or
-without modification, are permitted provided that the following
-conditions are met:
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
 
-- Redistributions of source code must retain the above
-  copyright notice, this list of conditions and
+- Redistributions of source code must retain the above copyright notice, this list of conditions and
   the following disclaimer.
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions
+  and the following disclaimer in the documentation and/or other materials provided with the
+  distribution.
+- Neither the name of Internet Society, IETF or IETF Trust, nor the names of specific contributors, may
+  be used to endorse or promote products derived from this software without specific prior written
+  permission.
 
-- Redistributions in binary form must reproduce the above
-  copyright notice, this list of conditions and the following
-  disclaimer in the documentation and/or other materials provided
-  with the distribution.
-
-- Neither the name of Internet Society, IETF or IETF Trust, nor
-  the names of specific contributors, may be used to endorse or
-  promote products derived from this software without specific
-  prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
-CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
-CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
-NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
-OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## NIST
 
-Used from `usnistgov/ACVP-Server`: a key generation and an encapsulation of ML-KEM-768, from
-`ML-KEM-keyGen-FIPS203` and `ML-KEM-encapDecap-FIPS203`. The National Institute of Standards and Technology is
-the source. They were changed on 2026-12-22: written as C++. Its notice:
+- `usnistgov/ACVP-Server`, `ML-KEM-keyGen-FIPS203` case 26, in `MlKem768Tests.cpp`, and
+  `ML-KEM-encapDecap-FIPS203` case 26, in `MlKem768Vectors.h`.
+
+The National Institute of Standards and Technology is the source. The cases were changed on 2026-12-22:
+converted from JSON to C++. Its notice:
 
 > NIST-developed software is provided by NIST as a public service. You may use, copy, and distribute copies of the software in any medium, provided that you keep intact this entire notice. You may improve, modify, and create derivative works of the software or any portion of the software, and you may copy and distribute such modifications or works. Modified works should carry a notice stating that you changed the software and should note the date and nature of any such change. Please explicitly acknowledge the National Institute of Standards and Technology as the source of the software. 
 >
@@ -60,8 +54,13 @@ the source. They were changed on 2026-12-22: written as C++. Its notice:
 
 ## Project Wycheproof
 
-Used from `testvectors_v1` of `C2SP/wycheproof`: `WycheproofAead.h`, `WycheproofX25519.h` and `MlKem768Vectors.h` say which files, which commit and
-what was changed. Under this licence:
+- `testvectors_v1/ed25519_test.json` at commit cb2308fa39a7, in `WycheproofEd25519.h`, converted from
+  JSON to C++.
+- `testvectors_v1/chacha20_poly1305_test.json` and `xchacha20_poly1305_test.json` at the same commit, in
+  `WycheproofAead.h`, `x25519_test.json` in `WycheproofX25519.h`, and `mlkem_768_test.json` and
+  `mlkem_768_encaps_test.json` in `MlKem768Vectors.h`, converted in the same way and cut to what is used.
+
+https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 
 ```
                                  Apache License

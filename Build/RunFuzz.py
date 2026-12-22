@@ -6,17 +6,30 @@ A fuzz target is an executable in Fuzz/<Name>Fuzz/, built in the Fuzz configurat
 Seeds are made here, fresh each run, and never committed: a committed seed goes stale when the format it is written in
 changes, and nobody notices that a fuzzer has been starting from files its parser refuses at the first byte.
 
+  CallValuesFuzz  the seeds are calls: each description that DescriptionFuzz starts from, an operation of it, and a run of one byte for the
+                  caller's memory and slots and all else the target takes. The target makes the message itself, with the
+                  encoder, so nothing here knows how a call is laid out.
   ComponentFuzz   the seeds are components: every program in Apps/CompilerTests, compiled with the app's library by
                   ncc, and SEED_TEXT below, assembled by Pasm. They are real components with interfaces, functions,
                   constants and memory images, and they follow the format wherever it goes.
-  DescriptionFuzz the seeds are interface descriptions, cut from those components' interface sections: each different
+  DescriptionFuzz the seeds are interface descriptions, cut from the components' interface sections: each different
                   description once. The cutting reads only the section's framing, which Components.md fixes; a cut
                   that finds no description fails the run rather than start a target from nothing.
+  IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
+                  (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
+
+  StoreFuzz       the seeds are byte stores, framed here as ADR-025 says: whole, torn, damaged and barely begun. It
+                  needs neither ncc nor Pasm.
+
   EncodingFuzz    the seeds are Build/EncodingSamples.py's: every record of the canonical encodings, as that script's
                   own writer has it, behind the byte that says which record it is (ADR-043).
 
+  ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
+                  behind the byte that says which reader it is for (ADR-111).
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
-given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
+given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
+splittable links and protocols over several states.
 Without it no seed of DescriptionFuzz names another interface, and a minute of mutation does not make one.
 
 Each target runs for --seconds from a work directory of its own, and stops at its first finding. libFuzzer writes the
@@ -38,6 +51,7 @@ import subprocess
 import sys
 
 import EncodingSamples
+import ServiceCallSamples
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / "Apps"
@@ -91,11 +105,14 @@ SEED_TEXT = """\
     .protocol never
     .param value handle give Store
     .param value handle lend self
-    .param block 24 { u8*4 @0, f32*2 @8, handle give Journal*1 @16 }
+    .param block 32 { u8*4 @0, f32*2 @8, handle give Journal*2 @16 }
+    .param array 8 { handle lend self*1 @0 }
     .result value handle give Index
+    .result array 16 { i16*2 @0, handle give self*1 @8 }
   .operation Peek read
     .param value f64
     .result value bool
+    .result array 4 { u8*4 @0 }
 .end
 
 .interface Clock fused import
@@ -196,14 +213,118 @@ def descriptions_in(component):
   return found
 
 
+def different_descriptions(arguments):
+  """Every description in the seed components, once and in a fixed order; none when ncc or Pasm failed."""
+  components = compiled_components(arguments) or []
+  return sorted({description for component in components for description in descriptions_in(component)})
+
+
 def cut_descriptions(arguments, seeds):
-  components = compiled_components(arguments)
-  if components is None:
-    return False
-  descriptions = {description for component in components for description in descriptions_in(component)}
+  descriptions = different_descriptions(arguments)
   for description in descriptions:
     (seeds / f"{hashlib.sha256(description).hexdigest()[:16]}.description").write_bytes(description)
-  print(f"RunFuzz: {len(descriptions)} different descriptions cut from {len(components)} components")
+  print(f"RunFuzz: {len(descriptions)} different descriptions cut from the components")
+  return bool(descriptions)
+
+
+def make_calls(arguments, seeds):
+  """For each description and the places of its first operations, as Fuzz/CallValuesFuzz reads an input: the
+  description's size in two bytes, the description, the operation's place, and the bytes of the call. Bytes of 0 are a
+  call with empty arrays and bytes of 1 one with arrays of one element, and both are values a `bool` has."""
+  descriptions = different_descriptions(arguments)
+  count = 0
+  for description in descriptions:
+    for operation in range(CALL_SEED_OPERATIONS):
+      for value in (0, 1):
+        call = bytes([operation]) + bytes([value]) * CALL_SEED_BYTES
+        (seeds / f"{count:04}.call").write_bytes(len(description).to_bytes(2, "little") + description + call)
+        count += 1
+  print(f"RunFuzz: {count} calls made from {len(descriptions)} descriptions")
+  return bool(descriptions)
+
+
+# Seeds of CallValuesFuzz: the operations of a description that get one, and how many bytes the call takes. A place past
+# the last operation is taken as one from the start again, so a short interface gets some of its operations twice.
+CALL_SEED_OPERATIONS = 3
+CALL_SEED_BYTES = 160
+
+
+def write_service_call_samples(_, seeds):
+  if ServiceCallSamples.OUTPUT.read_text(encoding="utf-8") != ServiceCallSamples.header():
+    print("RunFuzz: the services' known answers are out of date; run Build/ServiceCallSamples.py", file=sys.stderr)
+    return False
+  samples = ServiceCallSamples.samples()
+  for sample, direction, is_answer, data in samples:
+    (seeds / f"{sample}.call").write_bytes(ServiceCallSamples.fuzz_seed(direction, is_answer, data))
+  print(f"RunFuzz: {len(samples)} samples of the calls between the services written")
+  return True
+
+
+def u16(value):
+  return value.to_bytes(2, "little")
+
+
+def ipc_scripts(_arguments, seeds):
+  """Scripts for IpcFuzz, in the steps of Fuzz/IpcFuzz/IpcFuzz.cpp. A size is written as a quarter of itself."""
+  def frame(kind, number=0, size=0, rest=b""):
+    return bytes([1, kind, number]) + u16(size // 4) + rest
+  opened = frame(0, rest=bytes([8]) + u16(50000) + u16(50000)) + bytes([6])
+  call = bytes([2]) + u16(10) + u16(25) + bytes([0])
+  large_call = bytes([2]) + u16(40000) + u16(25) + bytes([200])
+  arriving = frame(1, 1, 100, bytes([200]) + u16(50))
+  large_arriving = frame(1, 1, 150000, bytes([200]) + u16(50))
+  more = frame(2, 1)
+  scripts = {
+    "Answered": opened + call + bytes([6]) + frame(3, 1, 40),
+    "LargeAnswered": opened + large_call + bytes([6, 6, 6]) + frame(5, 1),
+    "TimedOut": opened + large_call + bytes([6, 6, 6, 7, 250, 6]) + frame(3, 1, 40),
+    "Canceled": opened + large_call + bytes([6, 3, 1, 6]) + frame(5, 1) + call,
+    "Served": opened + arriving + bytes([4]) + u16(20) + bytes([6]),
+    "LargeServed": opened + large_arriving + more + more + bytes([4]) + u16(30) + bytes([6]),
+    "RefusedAfterCancel": opened + arriving + frame(6, 1) + bytes([5, 6]),
+    "CanceledArriving": opened + large_arriving + frame(6, 1) + bytes([6]),
+    "BothWays": opened + call + arriving + bytes([6, 4]) + u16(10) + bytes([6]) + frame(3, 1, 8),
+    "Bytes": opened + bytes([0]) + u16(12) + bytes([7, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+  }
+  for name, script in scripts.items():
+    (seeds / f"{name}.script").write_bytes(script)
+  return True
+
+
+def crc32c(data):
+  """CRC-32C (Castagnoli), a bit at a time: the seeds are small. Platform/Crc32c.cpp is checked against the published
+  answers, and a seed whose CRC it did not agree with would be a store with no record in it."""
+  remainder = 0xFFFFFFFF
+  for byte in data:
+    remainder ^= byte
+    for _ in range(8):
+      remainder = (remainder >> 1) ^ (0x82F63B78 if remainder & 1 else 0)
+  return remainder ^ 0xFFFFFFFF
+
+
+def write_stores(_arguments, seeds):
+  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one."""
+  def framed(record):
+    length = len(record).to_bytes(4, "little")
+    return length + crc32c(length + record).to_bytes(4, "little") + record
+
+  header = b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4)
+  records = [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))]
+  whole = header + b"".join(framed(record) for record in records)
+  stores = {
+    "Empty": header,
+    "One": header + framed(b"one"),
+    "Whole": whole,
+    "Torn": whole[:-3],
+    "TornHeader": whole + framed(b"next")[:5],
+    "Zeros": whole + bytes(32),
+    "Damaged": whole[:40] + bytes([whole[40] ^ 1]) + whole[41:],
+    "BarelyBegun": header[:7],
+    "LaterVersion": header[:8] + b"\2" + whole[9:],
+  }
+  for name, store in stores.items():
+    (seeds / f"{name}.store").write_bytes(store)
+  print(f"RunFuzz: {len(stores)} stores written")
   return True
 
 
@@ -220,9 +341,13 @@ def write_encoding_samples(_, seeds):
 
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
+  "CallValuesFuzz": make_calls,
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
+  "StoreFuzz": write_stores,
+  "IpcFuzz": ipc_scripts,
   "EncodingFuzz": write_encoding_samples,
+  "ServiceCallsFuzz": write_service_call_samples,
 }
 
 

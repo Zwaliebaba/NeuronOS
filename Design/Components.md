@@ -693,7 +693,9 @@ This is what the compiler writes and what the runtime is given: one file for one
   in the interface's canonical encoding, not C's layout of them in memory, so no padding, pointer
   or word size crosses an interface. Handles travel beside the bytes and never inside them, so no
   byte pattern can be mistaken for one.
-- **A handle is lent for the call or given for good**, and the interface says which.
+- **A handle is lent for the call or given for good**, and the interface says which. One that is
+  given changes hands when the call's effect is *done*. With *none* the giver still has it, and while
+  the effect is unknown nobody can use it ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)).
 - **The caller provides the memory for the result.** Nothing is allocated in one component on
   behalf of another.
 - **A result always fits, because the interface makes it so.** An operation that returns a counted
@@ -701,15 +703,20 @@ This is what the compiler writes and what the runtime is given: one file for one
   it returns more, it has broken the interface, and nothing is delivered. Across a fused link
   that is a fault of the instance, of kind 8 *(owner's decision, 2026-12-19)*: the two components
   are one instance, the work was done, and telling the caller *rejected* would say that nothing
-  happened. Across a splittable link the caller gets *rejected* with a detail *(follows)*.
+  happened. Across a splittable link the caller gets *rejected* with a detail *(follows)*, or
+  *needs checking* with that detail when the call had sent a write of its own
+  ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)).
   Nothing is ever cut short, and no call exists only to ask for a size.
 - **One decoder in the runtime turns a message into arguments, driven by the interface's table.**
   Packing is not left to code the compiler writes into each component: the runtime trusts no
   compiler (AGENTS.md R27), and one decoder is one thing to verify and to fuzz.
-- **The record is the same on an IPC channel and in a datagram.** A call carries the interface,
+- **A call says the same on an IPC channel and in a datagram**, each in a record of its own
+  ([ADR-111](ADR/ADR-111-the-calls-between-the-services.md),
+  [ADR-043](ADR/ADR-043-the-canonical-encodings.md)). It carries the interface,
   named by the hash of its canonical encoding; the operation; the intent it belongs to, or the mark
   that it is a read; what is left of the deadline; the capability — a handle's number on a channel,
-  the token and its chain in a datagram; and the values. Its answer carries the effect, the
+  the token and its chain in a datagram; and the values. An instance knows no intent, so it gives
+  two numbers that the runtime derives one from. Its answer carries the effect, the
   outcome, a detail, and evidence where there is any
   ([Failure.md](Failure.md#outcomes)).
 
@@ -793,7 +800,9 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
   the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
   same intents as they would have.
 - **A handle has at most one write whose outcome is unknown** *(follows)*. Until it is resolved,
-  the handle allows nothing else ([Handles and protocol state](#handles-and-protocol-state)).
+  the handle allows nothing else ([Handles and protocol state](#handles-and-protocol-state)). A
+  read has no intent, so one that is not answered leaves nothing to resolve, and the app calls again
+  ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)).
 - **The time an app asks for is shortened to what is left** of the deadline of the call it is
   serving. The app is never told how much that is. So nothing of the clock enters an instance,
   and running it again is not affected
@@ -874,15 +883,16 @@ Handles are left out of the bytes and listed beside them, in the order they are 
 - **An exported function is called with the same slots**, less the time to wait, which the runtime
   keeps. Those slots are its parameters, it returns a value, and the verifier checks both against
   the operation it is exported for. The addresses it is given lie in the component's **call area**.
-- **Its first slot, the handle, is zero for now** *(owner's decision, 2026-12-19)*. What a
-  component is told about who called it waits for handles as values.
+- **Its first slot, the handle, is zero for now** *(owner's decision, 2026-12-19)*. Handles as values
+  did not change that ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)).
 - **An exported function returns what became of the call** *(owner's decision, 2026-12-19)*: an
   outcome in the low half and a detail in the upper, as `a` receives them. Any outcome whose
   effect is *none* or *done* is passed on, so a component in the middle can hand on a failure
   from below; with *none* no results go back, and the caller's handle moves as its protocol says
   for that. The component is trusted about its own effect. An outcome whose effect is unknown,
-  or a number that is no outcome, stops the instance as a bad answer, until `retryi` gives
-  *unknown* something to resolve it with. The detail reaches the caller if it is zero or one of
+  or a number that is no outcome, stops the instance as a bad answer. Across a splittable link,
+  where `retryi` can resolve it, an unknown one is passed on like the others
+  ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)). The detail reaches the caller if it is zero or one of
   the interface's own, 256 and up; a number NeuronCore keeps for itself, 1 to 255, becomes zero,
   since a component must not speak as the runtime.
 - **A number that arrives in a slot is widened as the load instructions widen what they read**
@@ -1308,6 +1318,10 @@ the calls in between.
   may not have taken effect, so the protocol can't say which state the handle is in. Until the
   intent is resolved, the only calls allowed are the ones that resolve it: retrying under the same
   intent, or looking the outcome up.
+- **The answer to a retry says what became of the write, not of the attempt** *(follows)*. A retry
+  that could not be sent, or was turned away before the receiver looked for the intent, has shown
+  nothing about the first attempt, so the app is told *timed out* and never *unreachable* or *busy*
+  ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)).
 - **Across machines, the receiver's check is the one that counts.** The caller's runtime checks too,
   so that a mistake is caught early, but the two can disagree after a lost reply, and then the
   receiver is right.
@@ -1366,7 +1380,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
 - **Looking an outcome up** when a retry is no longer allowed.
-- **A handle given with a call whose effect is not *done***: who holds it afterwards.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
 - **The object that holds names and source lines**: its format.
@@ -1375,7 +1388,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   whole number.
 - **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
   knows beyond a header.
-- **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.

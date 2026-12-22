@@ -25,7 +25,8 @@ nothing that joins the runtime to the port.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. Nothing uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
-| **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
+| **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
+| **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port
@@ -34,9 +35,9 @@ nothing that joins the runtime to the port.
 |---|---|
 | Waiting, clocks, randomness, memory, console, start-up | Built |
 | Channels | Built |
-| Processes and confinement | Built, except the network and storage grants: a start that asks for either answers `Failed` |
-| UDP | Declared in the contract; answers `Failed` |
-| Storage | Declared in the contract; answers `Failed` |
+| Processes and confinement | Built |
+| UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
+| Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md)) |
 | Hardware keys, display and input | Not in the contract, and not in the first stage |
 
 ## What is design only
@@ -60,7 +61,6 @@ Still to be built:
 - **The rules that decide authority and commitment, as code, with the harness that runs them
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
-- The UDP and storage rows of the Windows port.
 - A signature scheme for the software device keys, which needs an ADR first
   ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.
