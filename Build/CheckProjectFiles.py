@@ -114,6 +114,7 @@ PROJECTS = {
   "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "EncodingFuzz": "Fuzz/EncodingFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -175,6 +176,8 @@ ALLOWED_DEPENDENCIES = {
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of every reader in Encoding (ADR-043).
+  "EncodingFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "Ipc": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "IpcTests": {"Ipc", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Merge": {"Encoding", "PCode", "Crypto", "CoreLibrary"},

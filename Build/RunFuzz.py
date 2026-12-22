@@ -12,6 +12,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   DescriptionFuzz the seeds are interface descriptions, cut from those components' interface sections: each different
                   description once. The cutting reads only the section's framing, which Components.md fixes; a cut
                   that finds no description fails the run rather than start a target from nothing.
+  EncodingFuzz    the seeds are Build/EncodingSamples.py's: every record of the canonical encodings, as that script's
+                  own writer has it, behind the byte that says which record it is (ADR-043).
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
@@ -34,6 +36,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+import EncodingSamples
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / "Apps"
@@ -203,10 +207,22 @@ def cut_descriptions(arguments, seeds):
   return True
 
 
+def write_encoding_samples(_, seeds):
+  if EncodingSamples.OUTPUT.read_text(encoding="utf-8") != EncodingSamples.header():
+    print("RunFuzz: EncodingTests' known answers are out of date; run Build/EncodingSamples.py", file=sys.stderr)
+    return False
+  samples = EncodingSamples.samples()
+  for sample, record, _, data in samples:
+    (seeds / f"{sample}.record").write_bytes(bytes([EncodingSamples.RECORDS.index(record)]) + data)
+  print(f"RunFuzz: {len(samples)} samples of the canonical encodings written")
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
+  "EncodingFuzz": write_encoding_samples,
 }
 
 

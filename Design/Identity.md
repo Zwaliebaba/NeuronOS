@@ -489,6 +489,10 @@ rights, caveats and expiry as the broker checked them, tied to the broker's curr
 identity. It dies when the token expires, when the holder is suspended or removed, and when the
 broker or the runtime restarts.
 
+**A call names its token by hash, and the token travels beside it only when the receiver may not have
+it.** The formats of key events, certificates, tokens and calls are
+[ADR-043](ADR/ADR-043-the-canonical-encodings.md).
+
 Tokens are short-lived, and each is renewed automatically by the device that issued it. **Revoking
 a token means it stops being renewed**, and the revoker is the kill switch for when waiting for
 expiry is too slow.
@@ -555,16 +559,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
   Still open there: the scheme of the fallback key, the scheme of a working key, and the list of
   algorithms the first key-event log accepts.
-- **A token with every call, or once.** A call carries its token and the chain it was delegated
-  through ([Components.md](Components.md#what-a-call-carries)). With larger signatures that is
-  several datagrams for every call. Whether a machine is sent a token once and it is named by its
-  hash afterwards is decided with the call record's encoding.
-- **Working keys.** How long one lives, how its certificate is written, and what a device does with
-  the old one.
+- **Working keys.** How long one lives, and what a device does with the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
   exactly which pairs of events count as contradictory; two removals of one device do not. Until
   this is designed, a contested identity stays contested.
-- **Encodings.** The exact format of key events and capability tokens.
 - **Security-key profile.** Which authenticators are supported, how a root key signs an event
   (WebAuthn assertion or a raw CTAP signature), and how the recovery secret is derived (the CTAP
   `hmac-secret` extension or WebAuthn PRF). These depend on the hardware and are checked on each

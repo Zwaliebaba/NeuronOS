@@ -1,0 +1,155 @@
+// Tests/EncodingTests/EveryRecordTests.cpp
+//
+// What holds of every record, tried on every sample: a record that is cut short, runs on, or has another version is
+// refused, and whatever is accepted is written back as the bytes it was read from.
+#include "pch.h"
+#include "Encoding/AnswerRecord.h"
+#include "Encoding/CallRecord.h"
+#include "Encoding/Change.h"
+#include "Encoding/Credentials.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/Token.h"
+#include "Encoding/WorkingKeyCertificate.h"
+#include "Tests/EncodingTests/SampleValues.h"
+#include "Tests/EncodingTests/Samples.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::EncodingTests
+{
+namespace
+{
+
+using Encoding::EncodingFault;
+using Bytes = std::vector<std::uint8_t>;
+
+/// A record read and written back, or why it was refused.
+using RoundTrip = std::expected<Bytes, EncodingFault> (*)(std::span<const std::uint8_t>);
+
+template <auto Read, auto Write> [[nodiscard]] std::expected<Bytes, EncodingFault> ReadAndWrite(std::span<const std::uint8_t> _bytes)
+{
+  const auto record = Read(_bytes);
+  if (!record)
+  {
+    return std::unexpected(record.error());
+  }
+  return Write(*record);
+}
+
+struct Sample
+{
+  std::string_view hex;
+  RoundTrip roundTrip;
+};
+
+constexpr RoundTrip KEY_EVENT = ReadAndWrite<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>;
+constexpr RoundTrip CALL = ReadAndWrite<Encoding::ReadCallRecord, Encoding::WriteCallRecord>;
+constexpr RoundTrip ANSWER = ReadAndWrite<Encoding::ReadAnswerRecord, Encoding::WriteAnswerRecord>;
+constexpr RoundTrip CHANGE = ReadAndWrite<Encoding::ReadChange, Encoding::WriteChange>;
+constexpr RoundTrip TOKEN = ReadAndWrite<Encoding::ReadToken, Encoding::WriteToken>;
+
+constexpr std::array EVERY_SAMPLE{
+  Sample{SAMPLE_INCEPTION, KEY_EVENT},
+  Sample{SAMPLE_ADD_HOME_DEVICE, KEY_EVENT},
+  Sample{SAMPLE_ADD_RENTED_NODE, KEY_EVENT},
+  Sample{SAMPLE_SUSPEND, KEY_EVENT},
+  Sample{SAMPLE_LIFT_ACCEPTING_UP_TO, KEY_EVENT},
+  Sample{SAMPLE_REMOVE_WITH_HEIR, KEY_EVENT},
+  Sample{SAMPLE_NAME_HEIR, KEY_EVENT},
+  Sample{SAMPLE_REPLACE_ROOT_KEY, KEY_EVENT},
+  Sample{SAMPLE_SWITCH_ROOT_KEYS, KEY_EVENT},
+  Sample{SAMPLE_LOWER_TIME_FLOOR, KEY_EVENT},
+  Sample{SAMPLE_ACCEPT_HELD_WORK, KEY_EVENT},
+  Sample{SAMPLE_SET_ALGORITHMS, KEY_EVENT},
+  Sample{SAMPLE_ROTATE_RECOVERY_KEY, KEY_EVENT},
+  Sample{SAMPLE_CERTIFICATE, ReadAndWrite<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>},
+  Sample{SAMPLE_HOSTING, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
+  Sample{SAMPLE_TOKEN_FROM_DEVICE, TOKEN},
+  Sample{SAMPLE_TOKEN_FROM_ACTIVE_OBJECT, TOKEN},
+  Sample{SAMPLE_CREATE_COUNTER, CHANGE},
+  Sample{SAMPLE_CREATE_ACTIVE_OBJECT, CHANGE},
+  Sample{SAMPLE_WRITE, CHANGE},
+  Sample{SAMPLE_MANIFEST_OF_TWO_CHUNKS, ReadAndWrite<Encoding::ReadManifest, Encoding::WriteManifest>},
+  Sample{SAMPLE_CHANNEL_WRITE, CALL},
+  Sample{SAMPLE_MACHINE_FIRST_SEND, CALL},
+  Sample{SAMPLE_MACHINE_RETRY, CALL},
+  Sample{SAMPLE_ANSWER_DONE, ANSWER},
+  Sample{SAMPLE_ANSWER_OWED, ANSWER},
+  Sample{SAMPLE_CREDENTIALS_OF_EACH_KIND, ReadAndWrite<Encoding::ReadCredentials, Encoding::WriteCredentials>},
+  Sample{SAMPLE_SIGNATURES, ReadAndWrite<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>},
+};
+
+} // namespace
+
+TEST_CLASS(EveryRecordTests)
+{
+public:
+  TEST_METHOD(ARecordCutShortIsRefusedAtEveryPlace)
+  {
+    for (const Sample& sample : EVERY_SAMPLE)
+    {
+      const Bytes bytes = BytesOf(sample.hex);
+      for (std::size_t length = 0; length < bytes.size(); ++length)
+      {
+        // A copy, so that AddressSanitizer sees a read past the end.
+        const Bytes cut(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length));
+        RequireFault(EncodingFault::Truncated, sample.roundTrip(cut));
+      }
+    }
+  }
+
+  TEST_METHOD(ARecordThatRunsOnIsRefused)
+  {
+    for (const Sample& sample : EVERY_SAMPLE)
+    {
+      Bytes bytes = BytesOf(sample.hex);
+      bytes.push_back(0);
+      RequireFault(EncodingFault::TrailingBytes, sample.roundTrip(bytes));
+    }
+  }
+
+  TEST_METHOD(AnotherVersionIsUnsupportedWhateverFollows)
+  {
+    for (const Sample& sample : EVERY_SAMPLE)
+    {
+      for (const std::uint8_t version : {std::uint8_t{0}, std::uint8_t{2}})
+      {
+        Bytes bytes = BytesOf(sample.hex);
+        bytes[0] = version;
+        RequireFault(EncodingFault::UnsupportedVersion, sample.roundTrip(bytes));
+        RequireFault(EncodingFault::UnsupportedVersion, sample.roundTrip(Bytes{version, 0}));
+      }
+    }
+  }
+
+  TEST_METHOD(WhatIsAcceptedHasOneSpelling)
+  {
+    for (const Sample& sample : EVERY_SAMPLE)
+    {
+      const Bytes original = BytesOf(sample.hex);
+      for (std::size_t index = 0; index < original.size(); ++index)
+      {
+        for (const std::uint8_t flipped : {std::uint8_t{0x01}, std::uint8_t{0x80}, std::uint8_t{0xFF}})
+        {
+          Bytes changed = original;
+          changed[index] = static_cast<std::uint8_t>(changed[index] ^ flipped);
+          const auto written = sample.roundTrip(changed);
+          Assert::IsTrue(!written || *written == changed, L"a changed record was accepted and written back differently");
+        }
+      }
+    }
+  }
+};
+
+} // namespace Neuron::EncodingTests
