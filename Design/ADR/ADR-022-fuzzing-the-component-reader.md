@@ -165,6 +165,40 @@ first, so a minute in CI would find them too. ComponentFuzz, given the seed text
 1,333 a second. The job took 3 min 46 s, of which the two targets took 2 min 19 s with the seeds made,
 and it still ends before the Debug and `Asan` jobs.
 
+## The third target: a call's values
+
+`Fuzz/CallValuesFuzz` is for the routines of `Runtime/CallValues.h`, which turn a call's operands and
+results into bytes and back ([ADR-009](ADR-009-calls-across-an-interface.md),
+[ADR-046](ADR-046-splittable-links-in-the-runtime.md)). Those bytes will come from another machine
+once a session carries calls, and must not before this target exists (AGENTS.md §3).
+
+- **An input is a description and what a call takes.** The description is read by `PCode`'s reader
+  and one it refuses ends the input, since in the runtime it comes from a component that was
+  verified. A caller's memory and slots follow, and bytes to use as a message and as an answer.
+- **Three messages are decoded for each input**: the one the encoder makes from the caller's slots,
+  that one damaged in one byte or cut short, and one made up. Bytes made up from nothing seldom have
+  the length their counts ask for, so the damaged one is what reaches past the first check. Answers
+  go the same ways, and one more: an answer with one more element than the caller has room for.
+- **It holds what the header promises.** What is refused has changed no memory. What is taken lies in
+  the call area and encodes back to the same bytes and the same handles. One number of handles fits a
+  message and any other is refused. What the encoder makes, the decoder takes, unless the call area
+  is too small; and no answer to a call that was made is refused for an address.
+- **Its seeds are the descriptions DescriptionFuzz starts from**, each with a call of zeros and a call
+  of ones for its first three operations. `RunFuzz.py` knows nothing of how a call is laid out.
+
+Run with clang 18.1.3 at `-O1 -fsanitize=fuzzer,address,undefined` on Linux, 2026-12-22: 2.6 million
+inputs in a minute, 43,000 a second, from 36 seeds, with no finding. Twelve defects were planted one
+at a time in a scratch copy of `CallValues.cpp`, among them a missing check of a `bool`, of a count, of
+the bytes or handles left over, of the room for an answer and of memory that can't be written, a sign
+not extended and a handle written in the wrong place. The first version of the target and the seeds
+found nine in 25 seconds each. The other three needed what no seed had: a run of two handles, an array
+of nothing but handles, and an array that is a result. The seed text has them now, the
+answer past its room is made on purpose, and all twelve are found, the slowest in 6 seconds. That is
+some 250,000 inputs, so a defect of that depth may take MSVC the whole of its minute or longer.
+
+What it does not check: that the encoding is the one `Design/Components.md` lays down, since a reader
+and a writer that are wrong together agree. `CallValuesTests` holds that, against bytes written by hand.
+
 ## What this forecloses
 
 - **No coverage figure.** MSVC's libFuzzer reports features (`ft:`) and no `cov:`, so

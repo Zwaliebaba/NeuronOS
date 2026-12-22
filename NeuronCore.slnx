@@ -189,6 +189,16 @@
     </Project>
   </Folder>
   <Folder Name="/Fuzz/">
+    <Project Path="Fuzz/CallValuesFuzz/CallValuesFuzz.vcxproj" Id="236198f7-523b-40b8-a092-d365337eade8">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
     <Project Path="Fuzz/ComponentFuzz/ComponentFuzz.vcxproj" Id="1c74020f-eeca-4b93-92aa-1c684d57b4bf">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Debug|*" Project="Fuzz" />
