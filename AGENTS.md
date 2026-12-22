@@ -221,7 +221,8 @@ Tests/
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
 │                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the one header of
-│                         PlatformTests that both ports are held to
+│                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
+│                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 └── LauncherProbe       ← references Ipc and what it needs: a stand-in for every service, which LauncherCoreTests runs in
                           a simulation and starts as an installation of real processes (ADR-056)

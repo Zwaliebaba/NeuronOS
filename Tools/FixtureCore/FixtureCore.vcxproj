@@ -150,11 +150,20 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="FixtureCoreSmoke.cpp" />
+    <ClCompile Include="ComponentInterface.cpp" />
+    <ClCompile Include="FixtureKeys.cpp" />
+    <ClCompile Include="FixtureOptions.cpp" />
+    <ClCompile Include="FixtureState.cpp" />
+    <ClCompile Include="InstallationWriter.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="FixtureCoreSmoke.h" />
+    <ClInclude Include="ComponentInterface.h" />
+    <ClInclude Include="FixtureFault.h" />
+    <ClInclude Include="FixtureKeys.h" />
+    <ClInclude Include="FixtureOptions.h" />
+    <ClInclude Include="FixtureState.h" />
+    <ClInclude Include="InstallationWriter.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">

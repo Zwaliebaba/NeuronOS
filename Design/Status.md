@@ -30,6 +30,7 @@ and nothing joins the runtime to the port yet.
 | **A simulated platform**, for tests | Built. It confines nothing. The launcher and the identity broker are tested on it. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
 | **Identity broker** | Built: it judges the log with the rules, checks tokens and hosting decisions, signs and numbers its chain, makes the egress check, and talks to another broker. Its keys lie open in the store, the session under it encrypts nothing, and key epochs are a stub. It has run only in a simulation, with stand-ins for the other services. | `BrokerCore`, `Broker`; [ADR-050](ADR/ADR-050-what-the-broker-checks-and-signs.md), [ADR-110](ADR/ADR-110-what-two-brokers-say.md) |
 | **The runtime's service** | Serves a call to an active object in a fresh instance, commits its write with the answer in one step, finishes the intents an object kept, and starts the programs an installation's record names. Tested against a model of the broker, the store and the launcher, and on the simulated platform. Not yet run with the real ones. | `RuntimeServiceCore`, `RuntimeService`; [ADR-060](ADR/ADR-060-the-runtime-service.md), [ADR-061](ADR/ADR-061-what-an-instance-is-provided.md) |
+| **The fixture tool** | Writes the starting state of the first stage's two installations. Its keys are public | `Tools/FixtureCore`, `Tools/Fixture`; [ADR-066](ADR/ADR-066-the-fixture.md) |
 | **The merge types** | Counter, register, set, map and sequence, and the bytes of a change's operations, as a library that nothing calls yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md), [ADR-053](ADR/ADR-053-the-content-of-a-change.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service provides the interfaces they import, and has not run them yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
@@ -72,7 +73,6 @@ Still to be built:
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
 - The canonical encodings of key events, tokens, changes and calls.
-- The fixture tool that makes the key-event log.
 
 ## Waiting for the owner
 

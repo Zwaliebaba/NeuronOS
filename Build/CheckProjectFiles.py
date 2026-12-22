@@ -272,7 +272,9 @@ ALLOWED_DEPENDENCIES = {
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "FixtureCoreTests": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The suite holds what the tool writes against what reads it: the rules, the object store's index and judge, and the
+  # simulated platform; it makes its components with the assembler (ADR-066).
+  "FixtureCoreTests": {"FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
