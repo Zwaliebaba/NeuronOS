@@ -37,15 +37,12 @@ using Bytes = std::vector<std::uint8_t>;
   Assert::IsTrue(signatures != nullptr);
   return {.entries = {Encoding::ChangeEntry{write}, Encoding::KeyEventEntry{BytesOf(SAMPLE_INCEPTION)},
                       Encoding::CredentialEntry{Encoding::CredentialKind::Token, BytesOf(SAMPLE_TOKEN_FROM_DEVICE)}, *signatures,
-                      Encoding::ChainLinkEntry{.signer = Signer(),
-                                               .place = {.number = 9, .previous = Name(0x41)},
-                                               .item = Name(0x42),
-                                               .itemKind = static_cast<std::uint32_t>(Crypto::HashKind::Call)},
-                      Encoding::IntentEntry{.intent = Name(0x72),
-                                            .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
-                                            .fingerprint = Name(0x75),
-                                            .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
-                                            .reply = {1, 2, 3}},
+                      Encoding::ChainLinkEntry{.device = Name(0x11), .link = {.number = 9, .item = Name(0x42), .previous = Name(0x41)}},
+                      Encoding::ServedIntentEntry{{.intent = Name(0x72),
+                                                   .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
+                                                   .fingerprint = Name(0x75),
+                                                   .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+                                                   .reply = {1, 2, 3}}},
                       Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = Bytes{4}},
                       Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(0x77), .value = {}}}};
 }
@@ -81,7 +78,7 @@ public:
     piece.offsetBytes = 5;
     RequireRefused(EncodingFault::Contradiction, piece);
     piece = SamplePiece();
-    piece.itemBytes = static_cast<std::uint32_t>(Encoding::STORED_ITEM_BYTES_MAX) + 1;
+    piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX) + 1;
     RequireRefused(EncodingFault::SizeOutOfRange, piece);
     piece = SamplePiece();
     piece.kind = static_cast<Encoding::ItemKind>(4);
@@ -92,9 +89,9 @@ public:
   {
     using Encoding::ITEM_PIECE_BYTES_MAX;
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteItem(Encoding::ItemKind::Chunk, {}));
-    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteItem(Encoding::ItemKind::Chunk, Bytes(Encoding::STORED_ITEM_BYTES_MAX + 1)));
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteItem(Encoding::ItemKind::Chunk, Bytes(Encoding::ITEM_BYTES_MAX + 1)));
 
-    for (const std::size_t size : {std::size_t{1}, ITEM_PIECE_BYTES_MAX, ITEM_PIECE_BYTES_MAX + 1, Encoding::STORED_ITEM_BYTES_MAX})
+    for (const std::size_t size : {std::size_t{1}, ITEM_PIECE_BYTES_MAX, ITEM_PIECE_BYTES_MAX + 1, Encoding::ITEM_BYTES_MAX})
     {
       Bytes item(size);
       for (std::size_t index = 0; index < size; ++index)
@@ -122,7 +119,7 @@ public:
   {
     RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{});
     const Encoding::KeptValueEntry kept{.service = Encoding::KeepingService::Broker, .name = Name(1), .value = Bytes{}};
-    Encoding::StoreCommit commit{.entries = std::vector<Encoding::CommitEntry>(Encoding::COMMIT_ENTRIES_MAX, kept)};
+    Encoding::StoreCommit commit{.entries = std::vector<Encoding::StoreEntry>(Encoding::STORE_ENTRIES_MAX, kept)};
     Assert::IsTrue(Encoding::WriteStoreRecord(commit).has_value());
     commit.entries.emplace_back(kept);
     RequireRefused(EncodingFault::CountOutOfRange, commit);
@@ -132,7 +129,7 @@ public:
   {
     // Four values at their largest, each allowed by itself.
     const Encoding::KeptValueEntry kept{
-      .service = Encoding::KeepingService::Runtime, .name = Name(1), .value = Bytes(Encoding::KEPT_VALUE_BYTES_MAX)};
+      .service = Encoding::KeepingService::Runtime, .name = Name(1), .value = Bytes(Encoding::KEPT_BYTES_MAX)};
     Assert::IsTrue(Encoding::WriteStoreRecord(Encoding::StoreCommit{{kept, kept, kept}}).has_value());
     RequireRefused(EncodingFault::TooLarge, Encoding::StoreCommit{{kept, kept, kept, kept}});
   }
@@ -143,16 +140,16 @@ public:
     RequireRefused(EncodingFault::SizeOutOfRange, Encoding::StoreCommit{{Encoding::SignatureEntry{}}});
     RequireRefused(EncodingFault::NameMissing, Encoding::StoreCommit{{Encoding::KeptValueEntry{}}});
     Encoding::StoreCommit commit = SampleCommit();
-    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).itemKind = 0;
-    RequireRefused(EncodingFault::UnknownNumber, commit);
+    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).device = {};
+    RequireRefused(EncodingFault::NameMissing, commit);
     commit = SampleCommit();
-    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).place.number = 1;
+    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).link.number = 1;
     RequireRefused(EncodingFault::BadLink, commit);
     commit = SampleCommit();
-    std::get<Encoding::IntentEntry>(commit.entries[5]).endsAtNanoseconds = 0;
+    std::get<Encoding::ServedIntentEntry>(commit.entries[5]).served.endsAtNanoseconds = 0;
     RequireRefused(EncodingFault::TimeOutOfRange, commit);
     commit = SampleCommit();
-    std::get<Encoding::IntentEntry>(commit.entries[5]).reply.resize(Encoding::INTENT_REPLY_BYTES_MAX + 1);
+    std::get<Encoding::ServedIntentEntry>(commit.entries[5]).served.reply.resize(Encoding::KEPT_BYTES_MAX + 1);
     RequireRefused(EncodingFault::SizeOutOfRange, commit);
   }
 };

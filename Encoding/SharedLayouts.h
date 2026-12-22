@@ -1,13 +1,15 @@
 // Encoding/SharedLayouts.h
 //
-// The layouts of what several records are made of: names, times, links, principals and keys. Like Encoding/Layout.h, this header
-// is for the .cpp files of Encoding.
+// The layouts of what several records are made of: names, times, links, keys, principals and chunks.
+// Like Encoding/Layout.h, this header is for the .cpp files of Encoding.
 #pragma once
 
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
 
@@ -22,11 +24,6 @@ namespace Neuron::Encoding
 template <> struct LastNumber<CredentialKind>
 {
   static constexpr CredentialKind VALUE = CredentialKind::HostingDecision;
-};
-
-template <> struct LastNumber<PrincipalKind>
-{
-  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
 };
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
@@ -115,12 +112,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Optional(_delegation.hostingDecision, [&_archive](auto& _decision) { DescribeName(_archive, _decision); });
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
-{
-  _archive.Enumerated(_principal.kind);
-  DescribeName(_archive, _principal.name);
-}
-
 /// Algorithm numbers in ascending order, each once. `_previous` starts at zero, which is never an algorithm.
 template <class Archive>
 void DescribeAlgorithm(Archive& _archive, typename Archive::template Field<std::uint32_t>& _algorithm, std::uint32_t& _previous) noexcept
@@ -140,6 +131,34 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   DescribeAlgorithm(_archive, _key.algorithm, previous);
                   _archive.Bytes(_key.bytes, 1, PUBLIC_KEY_BYTES_MAX);
                 });
+}
+
+template <> struct LastNumber<DeviceRole>
+{
+  static constexpr DeviceRole VALUE = DeviceRole::Node;
+};
+
+template <> struct LastNumber<NodePlace>
+{
+  static constexpr NodePlace VALUE = NodePlace::Rented;
+};
+
+template <> struct LastNumber<PrincipalKind>
+{
+  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
+{
+  _archive.Enumerated(_principal.kind);
+  DescribeName(_archive, _principal.name);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ManifestChunk>& _chunk) noexcept
+{
+  DescribeName(_archive, _chunk.address);
+  DescribeName(_archive, _chunk.epoch);
+  DescribeName(_archive, _chunk.writer);
 }
 
 } // namespace Neuron::Encoding

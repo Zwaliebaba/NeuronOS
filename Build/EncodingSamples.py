@@ -203,7 +203,7 @@ def store_records():
     u8(2) + sized(key_events()["Inception"]),
     u8(3) + u8(2) + sized(tokens()["TokenFromDevice"]),
     u8(4) + sized(signatures),
-    u8(5) + SIGNER + u64(9) + name(0x41) + name(0x42) + u32(KIND_CALL),
+    u8(5) + name(0x11) + u64(9) + name(0x42) + name(0x41),
     u8(6) + name(0x72) + caller + name(0x75) + u64(START + HOUR) + sized(b"\x01\x02\x03"),
     u8(7) + u8(1) + name(0x76) + optional(sized(b"\x04")),
     u8(7) + u8(2) + name(0x77) + optional(None),

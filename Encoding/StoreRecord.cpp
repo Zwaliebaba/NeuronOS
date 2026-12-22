@@ -5,7 +5,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
-#include "Encoding/SharedLayouts.h"
+#include "Encoding/ServiceLayouts.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
@@ -36,7 +36,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.Enumerated(_piece.kind);
   _archive.U32(_piece.itemBytes);
-  _archive.Require(_piece.itemBytes != 0 && _piece.itemBytes <= STORED_ITEM_BYTES_MAX, EncodingFault::SizeOutOfRange);
+  _archive.Require(_piece.itemBytes != 0 && _piece.itemBytes <= ITEM_BYTES_MAX, EncodingFault::SizeOutOfRange);
   _archive.U32(_piece.offsetBytes);
   _archive.Require(_piece.offsetBytes < _piece.itemBytes && _piece.offsetBytes % ITEM_PIECE_BYTES_MAX == 0, EncodingFault::Contradiction);
   _archive.Bytes(_piece.bytes, 1, ITEM_PIECE_BYTES_MAX);
@@ -68,32 +68,25 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainLinkEntry>& _entry) noexcept
 {
-  Describe(_archive, _entry.signer);
-  Describe(_archive, _entry.place);
-  DescribeName(_archive, _entry.item);
-  _archive.U32(_entry.itemKind);
-  _archive.Require(_entry.itemKind != 0, EncodingFault::UnknownNumber);
+  DescribeName(_archive, _entry.device);
+  Describe(_archive, _entry.link);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntentEntry>& _entry) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedIntentEntry>& _entry) noexcept
 {
-  DescribeName(_archive, _entry.intent);
-  Describe(_archive, _entry.caller);
-  DescribeName(_archive, _entry.fingerprint);
-  DescribeTime(_archive, _entry.endsAtNanoseconds);
-  _archive.Bytes(_entry.reply, 0, INTENT_REPLY_BYTES_MAX);
+  Describe(_archive, _entry.served);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeptValueEntry>& _entry) noexcept
 {
   _archive.Enumerated(_entry.service);
   DescribeName(_archive, _entry.name);
-  _archive.Optional(_entry.value, [&_archive](auto& _value) { _archive.Bytes(_value, 0, KEPT_VALUE_BYTES_MAX); });
+  _archive.Optional(_entry.value, [&_archive](auto& _value) { _archive.Bytes(_value, 0, KEPT_BYTES_MAX); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
-  _archive.List(_commit.entries, 1, COMMIT_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
+  _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept
@@ -132,7 +125,7 @@ std::expected<StoreRecord, EncodingFault> ReadStoreRecord(std::span<const std::u
 
 std::expected<std::vector<std::vector<std::uint8_t>>, EncodingFault> WriteItem(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept
 {
-  if (_item.empty() || _item.size() > STORED_ITEM_BYTES_MAX)
+  if (_item.empty() || _item.size() > ITEM_BYTES_MAX)
   {
     return std::unexpected(EncodingFault::SizeOutOfRange);
   }

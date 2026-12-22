@@ -9,6 +9,9 @@
 // absent: a change with the signature over it and the intent it carries out, or anything else a service has to know
 // again after a restart.
 //
+// These records are kept, unlike those of the calls between services, some of whose parts they are made of. A change to
+// such a part's layout is a new version here.
+//
 // The fixture tool writes these records and the object store reads them, so they are here and not in either.
 #pragma once
 
@@ -16,8 +19,8 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/EncodingFault.h"
-#include "Encoding/SigningChain.h"
-#include "Encoding/Token.h"
+#include "Encoding/ServiceAnswer.h"
+#include "Encoding/ServiceParts.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -39,15 +42,13 @@ inline constexpr std::uint16_t STORE_RECORD_VERSION = 1;
 /// The most a port's byte store takes in one record. Whoever appends one holds the port's own number to this.
 inline constexpr std::size_t STORE_RECORD_SIZE_MAX = std::size_t{4} * 1024 * 1024;
 
-/// The largest item: a manifest of the most chunks, or a component.
-inline constexpr std::size_t STORED_ITEM_BYTES_MAX = std::size_t{8} * 1024 * 1024;
+/// The largest item, which is what one answer of the object store has room for (Encoding/RuntimeStoreCalls.h).
+inline constexpr std::size_t ITEM_BYTES_MAX = SERVICE_RECORD_BYTES_MAX - 1024;
 
 /// What one piece carries. Every piece of an item but the last carries exactly this, so an item has one spelling.
 inline constexpr std::size_t ITEM_PIECE_BYTES_MAX = STORE_RECORD_SIZE_MAX - 64;
 
-inline constexpr std::size_t COMMIT_ENTRIES_MAX = 64;
-inline constexpr std::size_t INTENT_REPLY_BYTES_MAX = std::size_t{1} * 1024 * 1024;
-inline constexpr std::size_t KEPT_VALUE_BYTES_MAX = std::size_t{1} * 1024 * 1024;
+inline constexpr std::size_t STORE_ENTRIES_MAX = 64;
 
 /// What an item is, which is also the kind its name is taken with.
 enum class ItemKind : std::uint8_t
@@ -110,24 +111,18 @@ struct SignatureEntry
 /// this device does not hold.
 struct ChainLinkEntry
 {
-  SigningDevice signer;
-  ChainPlace place;
-  Crypto::Hash256 item{};
-  std::uint32_t itemKind = 0; // the kind `item` was taken with (Crypto/HashKind.h); any but zero
+  Crypto::Hash256 device{};
+  ChainEntry link;
 
   bool operator==(const ChainLinkEntry&) const = default;
 };
 
-/// An intent this device has carried out, and what it answered (Design/Failure.md, "Intents and safe retries").
-struct IntentEntry
+/// An intent this device has carried out, and what it answered.
+struct ServedIntentEntry
 {
-  Crypto::Hash256 intent{};
-  Principal caller;
-  Crypto::Hash256 fingerprint{}; // FingerprintOf the request
-  std::uint64_t endsAtNanoseconds = 0;
-  std::vector<std::uint8_t> reply; // as the runtime gave it, which encrypts what is content: nothing here reads it
+  ServedIntent served;
 
-  bool operator==(const IntentEntry&) const = default;
+  bool operator==(const ServedIntentEntry&) const = default;
 };
 
 /// Whose values these are. One service never sees another's.
@@ -149,12 +144,13 @@ struct KeptValueEntry
 };
 
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
-using CommitEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, IntentEntry, KeptValueEntry>;
+using StoreEntry =
+  std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry, KeptValueEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit
 {
-  std::vector<CommitEntry> entries;
+  std::vector<StoreEntry> entries;
 
   bool operator==(const StoreCommit&) const = default;
 };
