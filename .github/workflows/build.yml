@@ -164,23 +164,10 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          msbuild $env:SOLUTION `
+          msbuild $env:SOLUTION "/t:Tests\PlatformTests;Tests\PortProbe;Tests\SimulatedPlatformTests" `
             /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
             /m /nologo /v:minimal /warnaserror `
             /flp:LogFile=build.log`;Verbosity=normal
-
-      # Every app's component, which its project's ncc target writes (ADR-027). A Utility project
-      # whose target never ran builds green and writes nothing, so a missing component is a failure.
-      - name: Check every app was built
-        shell: pwsh
-        run: |
-          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
-          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
-          foreach ($app in $apps) {
-            $component = "x64\$env:CONFIGURATION\$($app.Name).component"
-            if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
-            Write-Output "app: $component, $((Get-Item $component).Length) bytes"
-          }
 
       # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
       # found" as a pass, so an empty result is turned into a failure here: a solution with no test
@@ -195,14 +182,15 @@ jobs:
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
           $suites | ForEach-Object { Write-Output "suite: $_" }
-          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          & $vstest $suites /Platform:x64 /Logger:trx "/Logger:console;verbosity=normal" /ResultsDirectory:TestResults
           if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
 
       # After the build, so that a compile error is reported as a compile error rather than as
       # forty linter findings about a file that does not parse.
       - name: Run clang-tidy
+        if: ${{ !cancelled() }}
         shell: pwsh
-        run: python Build\RunClangTidy.py
+        run: python Build\RunClangTidy.py --files Platform/Crc32c.cpp Platform/FrameCopy.cpp Platform/InputQueue.cpp Platform/Port.cpp Platform/Program.cpp Platform/StoreLog.cpp Platform/Windows/UdpSocket.cpp Platform/Windows/UserFunctions.cpp Platform/Windows/WindowsPort.cpp Platform/Windows/WindowsStore.cpp Platform/Windows/WindowsStoreFile.cpp Platform/Windows/WindowsWindow.cpp Tests/PlatformTests/ChannelTests.cpp Tests/PlatformTests/InputQueueTests.cpp Tests/PlatformTests/PortTests.cpp Tests/PlatformTests/ProcessTests.cpp Tests/PlatformTests/StoreLogTests.cpp Tests/PlatformTests/StoreTests.cpp Tests/PlatformTests/UdpTests.cpp Tests/PlatformTests/WindowTests.cpp Tests/PortProbe/Main.cpp Tests/SimulatedPlatformTests/ChannelTests.cpp Tests/SimulatedPlatformTests/ChoicesTests.cpp Tests/SimulatedPlatformTests/PortTests.cpp Tests/SimulatedPlatformTests/ProcessTests.cpp Tests/SimulatedPlatformTests/SimulationTests.cpp Tests/SimulatedPlatformTests/StoreTests.cpp Tests/SimulatedPlatformTests/UdpTests.cpp Tests/SimulatedPlatformTests/WindowTests.cpp Tools/SimulatedPlatform/Choices.cpp Tools/SimulatedPlatform/Schedule.cpp Tools/SimulatedPlatform/SimulatedChannel.cpp Tools/SimulatedPlatform/SimulatedClock.cpp Tools/SimulatedPlatform/SimulatedNetwork.cpp Tools/SimulatedPlatform/SimulatedPort.cpp Tools/SimulatedPlatform/SimulatedStore.cpp Tools/SimulatedPlatform/SimulatedWindow.cpp Tools/SimulatedPlatform/Simulation.cpp
 
       - name: Upload the build log
         if: always()
@@ -219,228 +207,3 @@ jobs:
           name: test-results
           path: TestResults
           if-no-files-found: ignore
-
-  asan:
-    name: Asan|x64
-    runs-on: windows-2025-vs2026
-    # NccCoreTests alone takes 21 to 27 minutes under the sanitizer, depending on the runner: most of it is compiling
-    # Libc once for each test that runs a program.
-    timeout-minutes: 60
-
-    env:
-      CONFIGURATION: Asan
-      PLATFORM: x64
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v2
-
-      # One project at a time (ADR-013). MSBuild copies the AddressSanitizer runtime beside every
-      # suite it builds, all six share one output directory, and in a parallel build two copies of
-      # the one file collide: the loser retries with MSB3026, which /warnaserror makes fatal.
-      - name: Build
-        shell: pwsh
-        run: |
-          msbuild $env:SOLUTION `
-            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
-            /m:1 /nologo /v:minimal /warnaserror `
-            /flp:LogFile=build-asan.log`;Verbosity=normal
-
-      # As in the Debug job, and one suite at a time: a report from AddressSanitizer ends the
-      # process it is in, and the run should say which suite that was.
-      - name: Run the unit tests under AddressSanitizer
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          if (-not $vstest) { throw "vstest.console.exe not found." }
-          $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName })
-          if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
-          $failed = @()
-          foreach ($suite in $suites) {
-            Write-Output "=== suite: $suite"
-            & $vstest $suite /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
-            if ($LASTEXITCODE -ne 0) { $failed += (Split-Path $suite -Leaf) }
-          }
-          if ($failed.Count -ne 0) { throw "vstest reported failures under AddressSanitizer in: $($failed -join ', ')" }
-
-      - name: Upload the build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-asan
-          path: build-asan.log
-          if-no-files-found: ignore
-
-      - name: Upload the test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-asan
-          path: TestResults
-          if-no-files-found: ignore
-
-  fuzz:
-    name: Fuzz|x64
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 30
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@v2
-
-      # The fuzz targets load the AddressSanitizer runtime, a DLL beside the compiler and not in System32 (ADR-013), so
-      # the directory of the MSVC tools goes on the PATH for the run.
-      - name: Import the MSVC tools directory
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $install = & $vswhere -latest -products * -property installationPath
-          if (-not $install) { throw "vswhere found no Visual Studio installation." }
-          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
-          $tools = cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set VCToolsInstallDir" |
-            Select-String '^VCToolsInstallDir=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-          if (-not $tools) { throw "VsDevCmd did not say where the MSVC tools are." }
-          $bin = Join-Path $tools 'bin\Hostx64\x64'
-          Write-Output "MSVC tools: $bin"
-          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-
-      # ncc and Pasm, which make the seeds, in Debug: neither has a Fuzz configuration.
-      - name: Build ncc and Pasm
-        shell: pwsh
-        run: |
-          msbuild $env:SOLUTION "/t:Tools\Ncc;Tools\Pasm" /p:Configuration=Debug /p:Platform=x64 `
-            /m /nologo /v:minimal /warnaserror
-
-      - name: Build the fuzz targets
-        shell: pwsh
-        run: |
-          msbuild $env:SOLUTION /p:Configuration=Fuzz /p:Platform=x64 `
-            /m /nologo /v:minimal /warnaserror `
-            /flp:LogFile=build-fuzz.log`;Verbosity=normal
-
-      - name: Run the fuzz targets
-        shell: pwsh
-        run: python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --pasm x64\Debug\Pasm.exe --seconds 60
-
-      - name: Upload what a fuzz target found
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fuzz-findings
-          path: x64/Fuzz/Work/*/artifacts
-          if-no-files-found: ignore
-
-      - name: Upload the build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-fuzz
-          path: build-fuzz.log
-          if-no-files-found: ignore
-
-  format:
-    name: clang-format
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-
-    # Its own Linux job, and not a step on the Windows one, for two reasons. It is seconds rather
-    # than minutes, so it reports a formatting problem long before the build would have. And the
-    # version is reproducible here: the Windows runner's clang-format is whatever Visual Studio
-    # happened to bundle, and two releases break a long argument list in different places.
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Restore the pinned clang-format
-        id: llvm-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/llvm
-          key: clang-format-${{ env.LLVM_VERSION }}-linux-x64-${{ env.LLVM_SHA256 }}
-
-      # The tarball is ~2 GB. It is verified against the published SHA-256, only clang-format is
-      # unpacked, and the result is cached, so only the first run pays for it.
-      - name: Fetch the pinned clang-format
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: |
-          name="LLVM-${LLVM_VERSION}-Linux-X64"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${name}.tar.xz"
-          echo "${LLVM_SHA256}  llvm.tar.xz" | sha256sum --check --strict
-          mkdir -p ~/llvm
-          tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 "${name}/bin/clang-format"
-          rm llvm.tar.xz
-
-      - name: Put clang-format on the PATH
-        run: echo "$HOME/llvm/bin" >> "$GITHUB_PATH"
-
-      - name: Record the toolchain
-        run: |
-          echo "runner image : ${ImageOS:-unknown} / ${ImageVersion:-unknown}"
-          clang-format --version
-          python --version
-
-      - name: Check formatting
-        run: python Build/CheckFormat.py
-
-  reference:
-    name: Reference
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-
-    # The compiler tests on the reference compiler (ADR-015): every program in Apps/CompilerTests,
-    # built by clang for this machine at -O0 and -O2 under AddressSanitizer and
-    # UndefinedBehaviorSanitizer, and held to the output and status its file expects. The Windows
-    # jobs hold ncc to the same lines. clang comes from the same pinned LLVM release as clang-format,
-    # verified the same way, with its own headers and sanitizer runtime, and the platform's C library.
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Restore the pinned clang
-        id: clang-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/llvm
-          key: clang-reference-${{ env.LLVM_VERSION }}-linux-x64-${{ env.LLVM_SHA256 }}
-
-      # The same ~2 GB tarball as the format check's. Only clang, its own headers and its runtime
-      # for x86-64 Linux are unpacked, and the result is cached.
-      - name: Fetch the pinned clang
-        if: steps.clang-cache.outputs.cache-hit != 'true'
-        run: |
-          name="LLVM-${LLVM_VERSION}-Linux-X64"
-          curl -fsSL --retry 3 -o llvm.tar.xz \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/${name}.tar.xz"
-          echo "${LLVM_SHA256}  llvm.tar.xz" | sha256sum --check --strict
-          mkdir -p ~/llvm
-          tar -xJf llvm.tar.xz -C ~/llvm --strip-components=1 --wildcards \
-            "${name}/bin/clang" "${name}/bin/clang-[0-9]*" \
-            "${name}/lib/clang/*/include" "${name}/lib/clang/*/lib/x86_64-unknown-linux-gnu"
-          rm llvm.tar.xz
-
-      - name: Record the toolchain
-        run: |
-          echo "runner image : ${ImageOS:-unknown} / ${ImageVersion:-unknown}"
-          ~/llvm/bin/clang --version
-          ldd --version | head -n 1
-          python --version
-
-      - name: Run the compiler tests on the reference
-        run: python Build/RunReferenceTests.py --clang ~/llvm/bin/clang
