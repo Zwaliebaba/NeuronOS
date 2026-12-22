@@ -4,7 +4,8 @@
 // call carries"). The two differ in how they name a capability, and a call that leaves the machine also says who
 // signs it, for which machine, when, and how long is left. On a channel the time left is in the channel's own framing.
 //
-// A call to another machine is signed, one by one, over HashOf(HashKind::Call, its bytes). Tokens are named by hash
+// A call to another machine is signed, one by one: the first send of an intent over its link (Encoding/SigningChain.h),
+// and any other over HashOf(HashKind::Call, its bytes). Tokens are named by hash
 // and travel beside the call in a Credentials record, when the receiver does not have them yet.
 #pragma once
 
