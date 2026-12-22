@@ -2,10 +2,24 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SimulatedPlatformSmoke.cpp" />
+    <ClCompile Include="Choices.cpp" />
+    <ClCompile Include="Schedule.cpp" />
+    <ClCompile Include="SimulatedChannel.cpp" />
+    <ClCompile Include="SimulatedClock.cpp" />
+    <ClCompile Include="SimulatedNetwork.cpp" />
+    <ClCompile Include="SimulatedPort.cpp" />
+    <ClCompile Include="SimulatedStore.cpp" />
+    <ClCompile Include="Simulation.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="SimulatedPlatformSmoke.h" />
+    <ClInclude Include="Choices.h" />
+    <ClInclude Include="Schedule.h" />
+    <ClInclude Include="SimulatedChannel.h" />
+    <ClInclude Include="SimulatedClock.h" />
+    <ClInclude Include="SimulatedNetwork.h" />
+    <ClInclude Include="SimulatedPort.h" />
+    <ClInclude Include="SimulatedStore.h" />
+    <ClInclude Include="Simulation.h" />
   </ItemGroup>
 </Project>
