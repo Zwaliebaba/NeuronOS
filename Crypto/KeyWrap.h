@@ -18,6 +18,10 @@
 namespace Neuron::Crypto
 {
 
+/// The number of this wrap, suite and all, where a record names the algorithm of a key or of a wrap (AGENTS.md R28). Those
+/// that wrap are numbered from 256 on and those that sign below it, so that no key can be taken for the other sort.
+inline constexpr std::uint32_t WRAP_ALGORITHM_XWING = 257;
+
 /// What wrapping adds to the size of what is wrapped: the encapsulation, which goes in front, and the tag, behind.
 inline constexpr std::size_t WRAP_OVERHEAD_BYTES = XWING_CIPHERTEXT_BYTES + AEAD_TAG_BYTES;
 /// The most `_info` may have: its size goes into the derivation as two bytes.

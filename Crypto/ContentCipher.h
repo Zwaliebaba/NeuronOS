@@ -26,6 +26,10 @@ inline constexpr std::size_t CONTENT_TAG_BYTES = 32;
 /// one from outside has a ceiling of their own (AGENTS.md R16).
 inline constexpr std::uint64_t CONTENT_MAX_BYTES = std::uint64_t{1} << 38u;
 
+/// What an epoch's record says about the key it wraps, so that a reader knows the key it got out is the one every other
+/// reader has. It gives nothing of the key away, which is 32 bytes from the platform's generator.
+[[nodiscard]] Hash256 CommitToEpochKey(const SecretBytes<CONTENT_KEY_BYTES>& _epochKey) noexcept;
+
 /// What one writer encrypts under, in one epoch of one object. Two writers never have the same one.
 class WriterKey
 {

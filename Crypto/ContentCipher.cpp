@@ -24,6 +24,8 @@ namespace
 // another label.
 constexpr std::string_view WRITER_KEY_LABEL = "NeuronCore writer key 1";
 
+constexpr std::string_view COMMITMENT_LABEL = "NeuronCore epoch key commitment 1";
+
 // The tag. The size of the associated data goes first, so that no byte can move between it and the content.
 void ComputeTag(std::span<const std::uint8_t> _macKey, std::span<const std::uint8_t> _associated, std::span<const std::uint8_t> _content,
                 std::array<std::uint8_t, CONTENT_TAG_BYTES>& _outTag) noexcept
@@ -38,6 +40,15 @@ void ComputeTag(std::span<const std::uint8_t> _macKey, std::span<const std::uint
 }
 
 } // namespace
+
+Hash256 CommitToEpochKey(const SecretBytes<CONTENT_KEY_BYTES>& _epochKey) noexcept
+{
+  std::array<std::uint8_t, COMMITMENT_LABEL.size()> info{};
+  std::ranges::copy(COMMITMENT_LABEL, info.begin());
+  Hash256 commitment{};
+  static_cast<void>(HkdfExpand(_epochKey.View(), info, commitment)); // one block, which HKDF always gives
+  return commitment;
+}
 
 WriterKey::WriterKey(const SecretBytes<CONTENT_KEY_BYTES>& _epochKey, const Hash256& _epoch, const Hash256& _writer) noexcept
 {

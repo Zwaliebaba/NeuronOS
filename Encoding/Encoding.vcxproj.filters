@@ -5,7 +5,10 @@
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="CallRecord.cpp" />
     <ClCompile Include="Change.cpp" />
+    <ClCompile Include="Chunk.cpp" />
     <ClCompile Include="Credentials.cpp" />
+    <ClCompile Include="EpochKey.cpp" />
+    <ClCompile Include="EpochRecord.cpp" />
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
@@ -20,8 +23,11 @@
     <ClInclude Include="CallLayouts.h" />
     <ClInclude Include="CallRecord.h" />
     <ClInclude Include="Change.h" />
+    <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
     <ClInclude Include="EncodingFault.h" />
+    <ClInclude Include="EpochKey.h" />
+    <ClInclude Include="EpochRecord.h" />
     <ClInclude Include="HostingDecision.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />

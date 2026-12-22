@@ -66,6 +66,14 @@ void ExpectSealed(std::span<const std::uint8_t> _associated, std::span<const std
 TEST_CLASS(ContentCipherTests)
 {
 public:
+  TEST_METHOD(CommitmentToAnEpochKey)
+  {
+    // HMAC by Python's hmac and hashlib: one block of HKDF's expansion, cut to 32 bytes.
+    Crypto::SecretBytes<32> epochKey;
+    std::ranges::copy(CountingBytes<32>(0), epochKey.Fill().begin());
+    Assert::IsTrue(Crypto::CommitToEpochKey(epochKey) == HexBytes<32>("1d52cef5d1268cdcaa6591f5282e4724f5cf2572436fe432ad6499683ddc97d1"));
+  }
+
   TEST_METHOD(KnownAnswers)
   {
     ExpectSealed({}, {}, "565810ac832b4d362de75e3f184772c481e4080d6232727dcec3ef27086a82ec");

@@ -66,8 +66,12 @@ another, whatever its bytes are (AGENTS.md R28).
 | Call | 13 |
 | Intent | 14 |
 | Request | 15 |
+| Key grant | 20 |
+| Wrap context | 21 |
 
-Kinds 9 to 15 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
+Kinds 9 to 15 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
+and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 16 to 19 are
+kept for the signatures.
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -439,16 +443,14 @@ wall-clock time and one canonical encoding.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Algorithms.** The chunking algorithm and its parameters, the encryption construction
-  with its per-writer subkeys, and the key-wrapping scheme (ADRs, written in-house to AGENTS.md
-  R15). They are bound by [What the algorithms must give](#what-the-algorithms-must-give). For
-  chunking: whether the cut depends on a key of the object, and whether sizes are padded
-  ([What encryption doesn't hide](#what-encryption-doesnt-hide)). For encryption: whether a
-  ciphertext must also commit to its key, so that it can't be made to open as two different
-  contents under two keys. That matters once somebody other than you can write
-  ([Identity.md](Identity.md#deferred)).
-- **Encodings and formats.** The exact format of heads, chunks and backup manifests. Changes and
-  manifests have theirs ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
+- **Algorithms.** The chunking algorithm and its parameters: whether the cut depends on a key of the
+  object, and whether sizes are padded
+  ([What encryption doesn't hide](#what-encryption-doesnt-hide)). The encryption, which also commits
+  to its key, is [ADR-038](ADR/ADR-038-encrypting-what-is-stored.md), and the key wrapping
+  [ADR-039](ADR/ADR-039-wrapping-a-key.md).
+- **Encodings and formats.** The exact format of heads and backup manifests. Changes and
+  manifests have theirs ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and so have epochs and
+  chunks ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)).
 - **The sync protocol** on the wire, and how devices find each other (*Networking* in
   [Vision.md](Vision.md#open-topics)).
 - **History.** How long old versions are kept, when history can be pruned while keeping the
@@ -457,8 +459,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The backup in detail.** Who runs the two storage nodes, how often each is written, whether a
   storage node signs a receipt for what it accepts, and who may read, write and delete on one —
   including a new device that asks for the backup before it is in your key-event log.
-- **Key epochs in detail.** The format of an epoch's record, and how long the records of old
-  epochs are kept.
+- **Key epochs in detail.** How long the records of old epochs are kept.
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
   what gives way when it is full.
 - **Exact CRDT semantics.** The algorithm behind each type, and how concurrent register values are

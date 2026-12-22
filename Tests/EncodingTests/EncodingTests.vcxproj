@@ -139,6 +139,8 @@
     </ClCompile>
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
+    <ClCompile Include="ChunkTests.cpp" />
+    <ClCompile Include="EpochRecordTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
