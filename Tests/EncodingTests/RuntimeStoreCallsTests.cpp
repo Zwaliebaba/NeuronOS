@@ -4,6 +4,7 @@
 #include "Tests/EncodingTests/ServiceSamples.h"
 #include "Tests/EncodingTests/ServiceSampleValues.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -102,7 +103,7 @@ public:
 
   TEST_METHOD(AnAnswerThatDoesNotFitInARecordIsRefused)
   {
-    const Encoding::StoredVersion large{.change = {0x32}, .manifest = std::vector<std::uint8_t>(6u * 1024 * 1024, 0)};
+    const Encoding::StoredVersion large{.change = {0x32}, .manifest = std::vector<std::uint8_t>(std::size_t{6} * 1024 * 1024, 0)};
     RequireFault(EncodingFault::TooLarge, Encoding::WriteRuntimeToStoreAnswer(
                                             Done<Answer>(Encoding::ChangesRead{.versions = {large, large, large}, .isLast = true})));
   }
