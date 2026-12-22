@@ -235,6 +235,8 @@ Fuzz/
 ├── GateFuzz            ← references GateCore and what it references: on what the network gate does with a datagram (ADR-051)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+├── RuntimeRecordsFuzz  ← references RuntimeServiceCore, Encoding, PCode, Crypto, CoreLibrary: on the readers of what the
+│                         runtime's service has the store keep (ADR-060)
 ├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
 │                         (ADR-111)
 ├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)

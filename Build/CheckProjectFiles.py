@@ -155,6 +155,7 @@ PROJECTS = {
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "MergeFuzz": "Fuzz/MergeFuzz",
+  "RuntimeRecordsFuzz": "Fuzz/RuntimeRecordsFuzz",
   "SyncFuzz": "Fuzz/SyncFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
@@ -228,6 +229,7 @@ ALLOWED_DEPENDENCIES = {
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeRecordsFuzz": {"RuntimeServiceCore", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).

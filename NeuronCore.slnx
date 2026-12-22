@@ -512,5 +512,15 @@
       <Build Solution="Asan|*" Project="false" />
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
+    <Project Path="Fuzz/RuntimeRecordsFuzz/RuntimeRecordsFuzz.vcxproj" Id="7c2e9a41-3b6d-4f58-a1c7-5e0d8b93f2a6">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
   </Folder>
 </Solution>

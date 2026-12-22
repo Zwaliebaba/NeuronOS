@@ -1,0 +1,291 @@
+// Tests/RuntimeServiceCoreTests/World.h
+//
+// Everything around the runtime's service, as a model: an object store, an identity broker with one other machine
+// behind it, a placement scheduler, a launcher and its instances. What a real installation keeps through a crash is
+// kept here, and nothing else is. It answers the records of ADR-111, so the same model stands behind a RuntimeCore
+// that a test drives by hand and behind a RuntimeProgram on the simulated platform.
+//
+// The app an instance runs is a function of the test's, not P-code: the interpreter is InstanceCore's to test.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Crypto/HashKind.h"
+#include "Encoding/Change.h"
+#include "Encoding/LauncherRecords.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Encoding/RuntimeInstanceCalls.h"
+#include "Encoding/RuntimePlacementCalls.h"
+#include "Encoding/RuntimeStoreCalls.h"
+#include "Encoding/Token.h"
+#include "RuntimeServiceCore/ComponentShape.h"
+#include "RuntimeServiceCore/RuntimeCore.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace Neuron::RuntimeServiceCoreTests
+{
+
+/// A name that is made of two numbers, and of nothing else.
+[[nodiscard]] inline Crypto::Hash256 NameOf(std::uint8_t _kind, std::uint8_t _number) noexcept
+{
+  Crypto::Hash256 name{};
+  name[0] = _kind;
+  name[1] = _number;
+  name[31] = 1;
+  return name;
+}
+
+inline const Crypto::Hash256 EDGE = NameOf(1, 1);    // this device
+inline const Crypto::Hash256 CENTRAL = NameOf(1, 2); // the other machine
+inline const Crypto::Hash256 TALLY = NameOf(2, 1);   // a merge active object hosted here
+inline const Crypto::Hash256 LEDGER = NameOf(2, 2);  // an object the other machine decides
+inline const Crypto::Hash256 VAULT = NameOf(2, 3);   // an active object this device decides
+inline const Crypto::Hash256 TALLY_INTERFACE = NameOf(3, 1);
+inline const Crypto::Hash256 LEDGER_INTERFACE = NameOf(3, 2);
+inline const Crypto::Hash256 VAULT_INTERFACE = NameOf(3, 3);
+inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
+
+[[nodiscard]] inline RuntimeServiceCore::ProvidedInterfaces TestInterfaces() noexcept
+{
+  return {.console = NameOf(5, 1),
+          .counter = NameOf(5, 2),
+          .value = NameOf(5, 3),
+          .keeper = NameOf(5, 4),
+          .kept = NameOf(5, 5),
+          .watch = NameOf(5, 6),
+          .program = NameOf(5, 7)};
+}
+
+/// The places of the handles the test components are handed, in the order they import them.
+inline constexpr std::uint64_t LEDGER_HANDLE = 1;
+inline constexpr std::uint64_t COUNTER_HANDLE = 2;
+inline constexpr std::uint64_t KEEPER_HANDLE = 3;
+inline constexpr std::uint64_t CONSOLE_HANDLE = 4;
+inline constexpr std::uint64_t VALUE_HANDLE = 1; // of the vault's component
+inline constexpr std::uint64_t WATCH_HANDLE = 1; // of the caller's component, as Apps/Caller imports them
+inline constexpr std::uint64_t CALLER_TALLY_HANDLE = 2;
+inline constexpr std::uint64_t CALLER_CONSOLE_HANDLE = 3;
+
+/// A component's file in these tests is one byte that says which it is.
+inline constexpr std::uint8_t TALLY_COMPONENT = 'T';
+inline constexpr std::uint32_t RECORD = 0;       // of the tally's own interface, and of the vault's
+inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
+inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
+inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installation starts
+
+/// Stands in for Runtime::Component::Verify.
+[[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
+{
+  using RuntimeServiceCore::InterfaceShape;
+  const RuntimeServiceCore::ProvidedInterfaces provided = TestInterfaces();
+  const std::vector<PCode::OperationKind> writeThenRead{PCode::OperationKind::Write, PCode::OperationKind::Read};
+  const std::vector<PCode::OperationKind> oneWrite{PCode::OperationKind::Write};
+  RuntimeServiceCore::ComponentShape shape{.interfaces = {}, .memoryBytes = 4096, .frameSlotCount = 64};
+  if (_file.size() == 1 && _file[0] == TALLY_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Imported, LEDGER_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.counter, PCode::LinkKind::Fused, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.keeper, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Exported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Exported, provided.kept, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == CALLER_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.watch, PCode::LinkKind::Splittable, {PCode::OperationKind::Read}},
+      InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == VAULT_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{
+        PCode::InterfaceRole::Imported, provided.value, PCode::LinkKind::Fused, {PCode::OperationKind::Read, PCode::OperationKind::Write}},
+      InterfaceShape{PCode::InterfaceRole::Exported, VAULT_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+    };
+    return shape;
+  }
+  return std::nullopt;
+}
+
+/// For a result that changes nothing in a test whichever way it went.
+template <class Result> void Disregard(const Result& /*result*/) noexcept {}
+
+[[nodiscard]] inline std::vector<std::uint8_t> Bytes64(std::uint64_t _value) noexcept
+{
+  std::vector<std::uint8_t> bytes;
+  for (std::uint32_t shift = 0; shift < 64; shift += 8)
+  {
+    bytes.push_back(static_cast<std::uint8_t>(_value >> shift));
+  }
+  return bytes;
+}
+
+[[nodiscard]] inline std::uint64_t Number64(std::span<const std::uint8_t> _bytes, std::size_t _offset = 0) noexcept
+{
+  std::uint64_t value = 0;
+  for (std::size_t index = 0; index < 8 && _offset + index < _bytes.size(); ++index)
+  {
+    value |= static_cast<std::uint64_t>(_bytes[_offset + index]) << (8 * index);
+  }
+  return value;
+}
+
+// ── What an instance runs ──
+
+/// The answer to a call an app made.
+struct AppReply
+{
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  std::uint32_t detail = 0;
+  std::vector<std::uint8_t> values;
+};
+
+struct AppCall
+{
+  std::uint64_t handle = 0;
+  std::uint32_t operation = 0;
+  std::vector<std::uint8_t> values;
+  bool isSplittable = false;
+  bool isRetry = false; // the call before it, asked for again as the same write
+};
+
+struct AppReturn
+{
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  std::vector<std::uint8_t> values;
+};
+
+struct AppFault
+{
+};
+
+using AppStep = std::variant<AppCall, AppReturn, AppFault>;
+
+/// An app: what it does next in an operation, given the answers it has had so far. It is asked again from the start
+/// whenever the operation is entered again, and so has to be deterministic between calls, as a component has.
+/// Its arguments: the place of the export that is entered in the component's list, the operation, its values, and the
+/// answers so far.
+using App = std::function<AppStep(std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>&)>;
+
+/// An instance's process, as far as the runtime can tell one from the real program (InstanceCore).
+struct FakeInstance
+{
+  std::uint8_t component = 0;
+  bool isEntered = false;
+  Encoding::EnterInstance entered;
+  std::vector<AppReply> replies;
+  std::uint64_t splittableCount = 0;
+};
+
+/// What an instance does next in the operation it is in: a call out, or the end of the operation.
+using InstanceMove = std::variant<Encoding::CallOut, Encoding::InstanceEntered>;
+
+// ── What lasts ──
+
+struct StoredObject
+{
+  std::vector<std::uint8_t> creation;
+  Encoding::CreateObject created;
+  std::vector<Encoding::StoredVersion> versions;
+  std::vector<std::optional<Crypto::Hash256>> versionIntents;
+  std::vector<Crypto::Hash256> heads;
+  std::uint8_t component = 0;
+};
+
+/// The other machine's object: it posts an amount once for each intent, and remembers what it answered.
+struct Ledger
+{
+  std::int64_t total = 0;
+  std::map<Crypto::Hash256, std::int64_t> posts;   // by intent: what was asked
+  std::map<Crypto::Hash256, std::int64_t> answers; // and the total that was answered
+  std::set<Crypto::Hash256> firstSends;            // intents that arrived unmarked
+  bool sawOtherContents = false;                   // one intent with two amounts
+  bool sawRetryOfUnknown = false;                  // a marked retry of an intent never seen
+  bool sawWrongReceiver = false;                   // a call for an object it does not host
+  bool sawPostDenied = false;                      // a component was told that a post the ledger has did not happen
+};
+
+class World
+{
+public:
+  World() noexcept;
+
+  // What a test turns.
+  bool isLinkUp = true;
+  std::uint64_t sendCount = 0;         // of the calls the broker was asked to send, over all runs
+  std::set<std::uint64_t> lostReplies; // which of them arrive and are served, while their answer never comes back
+  std::set<std::uint64_t> downSends;   // which of them find no way to the other machine
+  std::set<std::uint64_t> lateSends;   // which of them are answered only after the instance's own call has timed out
+  std::set<std::uint64_t> conflicts;   // which commits of a version find that the heads moved
+  std::uint64_t commitCount = 0;
+  App tallyApp;
+  App vaultApp;
+  App callerApp;
+
+  // What lasts through a crash of the runtime.
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> kept;
+  std::map<Crypto::Hash256, Encoding::ServedIntent> served;
+  std::map<Crypto::Hash256, StoredObject> objects;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> chunks;
+  Ledger ledger;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> components;
+  std::uint64_t chainNumber = 0;
+  Crypto::Hash256 chainEnd{};
+
+  // What does not.
+  std::set<std::uint64_t> instances;
+  std::vector<std::string> console;
+
+  /// Every process of the installation ended and started again.
+  void Restart() noexcept;
+
+  /// Writes the record that has the installation start the caller, as the fixture tool does.
+  void StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept;
+  void StartCaller() noexcept;
+
+  /// A call the broker was asked to send that is for an object on this machine: what goes with it is made durable, and
+  /// the call comes back as one to serve. Nothing where it is for another machine.
+  [[nodiscard]] std::optional<Encoding::ServeCall> TakeLocalCall(const Encoding::SendCall& _send) noexcept;
+
+  /// Answers a call of the runtime's to a service, or nothing where no answer comes before the call's deadline.
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Serve(RuntimeServiceCore::Neighbor _to,
+                                                               std::span<const std::uint8_t> _record) noexcept;
+
+  /// Runs the instance's app as far as its next call out or its end.
+  [[nodiscard]] InstanceMove NextMove(FakeInstance& _instance) noexcept;
+
+  /// How many versions an object has beyond its creation, and how many of them belong to this intent.
+  [[nodiscard]] std::size_t VersionCount(const Crypto::Hash256& _object) const noexcept;
+  [[nodiscard]] std::size_t VersionCount(const Crypto::Hash256& _object, const Crypto::Hash256& _intent) const noexcept;
+  /// The sum a merge counter's versions hold.
+  [[nodiscard]] std::int64_t CounterValue(const Crypto::Hash256& _object) const noexcept;
+
+private:
+  void AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
+                 std::uint8_t _component) noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> ServeStore(const Encoding::RuntimeToStore& _request) noexcept;
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> ServeBroker(const Encoding::RuntimeToBroker& _request) noexcept;
+  [[nodiscard]] Encoding::RuntimeToBrokerAnswer Commit(const Encoding::CommitVersion& _commit) noexcept;
+  [[nodiscard]] std::optional<Encoding::RuntimeToBrokerAnswer> Send(const Encoding::SendCall& _send) noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> ServeLauncher(const Encoding::LauncherCall& _call) noexcept;
+};
+
+} // namespace Neuron::RuntimeServiceCoreTests

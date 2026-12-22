@@ -26,6 +26,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   EncodingFuzz    the seeds are Build/EncodingSamples.py's: every record of the canonical encodings, as that script's
                   own writer has it, behind the byte that says which record it is (ADR-043).
 
+  RuntimeRecordsFuzz the seeds are the runtime service's stored records, held here as bytes that
+                  Tests/RuntimeServiceCoreTests/RecordTests.cpp pins to the writer (ADR-060). It needs neither ncc nor Pasm.
   ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
                   behind the byte that says which reader it is for (ADR-111).
   SyncFuzz        the seeds are Build/SyncSamples.py's: every question and every answer between object stores, behind
@@ -614,6 +616,41 @@ def write_sync_samples(_, seeds):
   return True
 
 
+def write_runtime_records(_arguments, seeds):
+  """The runtime service's stored records, as RuntimeServiceCore/RuntimeRecords.cpp writes them.
+
+  Tests/RuntimeServiceCoreTests/RecordTests.cpp holds the same bytes and fails when the writer makes others, so these
+  can't fall behind the layout unseen. The first byte says which reader a seed is for.
+  """
+  records = {
+    "Activation": b"\0" + bytes.fromhex(
+    "0100010a010000000000000000000000000000000000000000000000000000000000010b0100000000000000000000000000"
+    "00000000000000000000000000000000010300000000000000020000000c0100000000000000000000000000000000000000"
+    "00000000000000000000010c0200000000000000000000000000000000000000000000000000000000000102000000000000"
+    "00000000000d0100000000000000000000000000000000000000000000000000000000000101020000000000000000000000"
+    "0000000000000000000000000000000000000102000000000000000d02000000000000000000000000000000000000000000"
+    "0000000000000000010101000000000000000000000000000000000000000000000000000000000001010100000000010300"
+    "0000010203"
+    ),
+    "KeptIntent": b"\0" + bytes.fromhex(
+    "01000202010000000000000000000000000000000000000000000000000000000000010a0200000000000000000000000000"
+    "0000000000000000000000000000000001070000000000000000943577000000000202000000000000000000000000000000"
+    "0000000000000000000000000000010109010000000000000000000000000000000000000000000000000000000000010109"
+    "0200000000000000000000000000000000000000000000000000000000000103020000000000000000000000000000000000"
+    "0000000000000000000000000101000000080000000500000000000000010102000000000000000000000000000000000000"
+    "000000000000000000000001010000b49376e2fa18020e0e000000"
+    ),
+    "Answer": b"\1" + bytes.fromhex(
+    "010001000000000103000000010203"
+    ),
+  }
+  for name, record in records.items():
+    (seeds / f"{name}.record").write_bytes(record)
+    (seeds / f"{name}Cut.record").write_bytes(record[: len(record) // 2])
+  print(f"RunFuzz: {2 * len(records)} runtime records written")
+  return True
+
+
 def u16(value):
   return value.to_bytes(2, "little")
 
@@ -793,6 +830,7 @@ SEED_MAKERS = {
   "SyncFuzz": write_sync_samples,
   "MergeFuzz": write_merge_contents,
   "InstanceFuzz": make_programs,
+  "RuntimeRecordsFuzz": write_runtime_records,
 }
 
 
