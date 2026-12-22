@@ -793,7 +793,8 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
   parent to derive from. The runtime stores that intent before it delivers the call, and if the
   machine restarts before the call has finished, the same event is delivered again under the same
   intent. Its writes are then recognized and not repeated.
-- **After *timed out*, the app asks for the same call again with `retryi`**, and the runtime uses
+- **After *timed out*, the app asks for the same call again with `retryi`**, in C
+  `NC_RETRY(call)` ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)), and the runtime uses
   the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
   same intents as they would have.
 - **A handle has at most one write whose outcome is unknown** *(follows)*. Until it is resolved,
