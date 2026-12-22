@@ -56,8 +56,10 @@ The fifteen rules, in the order they run:
   PlatformHeaders Outside a port's platform directory, a test suite and a program a suite starts, no Windows SDK
                   header (R12); outside those and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers
                   that reach the platform (R13).
-  OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
-                  Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
+  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h" and "Crypto/Ed25519.h",
+                  is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
+                  "Crypto/HashKind.h", which wants the kind of the thing, and signs and checks such a hash through
+                  "Crypto/SigningKey.h" and "Crypto/Signature.h".
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
                   directory, and matches a header directly inside every such project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
@@ -309,13 +311,17 @@ PLATFORM_STANDARD_HEADERS = {
   "threads.h", "chrono", "ctime", "time.h", "random", "locale", "clocale", "locale.h",
 }
 
-# R28: nothing is hashed as bare bytes. The primitive's header is for the project that holds it and for the suite
-# that runs its known answers; everything else reaches a hash through the function that takes the kind. A header of
-# Crypto never includes it either, or it would arrive in every project behind that header's back.
-BARE_HASH_HEADER = "Crypto/Blake2b.h"
-BARE_HASH_PROJECT = "Crypto"
-BARE_HASH_SUITE = "CryptoTests"
-KINDED_HASH_HEADER = "Crypto/HashKind.h"
+# R28: nothing is hashed or signed as bare bytes. A primitive's header is for the project that holds it and for the
+# suite that runs its known answers; everything else goes through the header beside it here, which wants the kind, or
+# the hash that has it. A header of Crypto never includes one either, or it would arrive in every project behind that
+# header's back.
+BARE_BYTES_HEADERS = {
+  "Crypto/Blake2b.h": "Crypto/HashKind.h",
+  "Crypto/Sha512.h": "Crypto/HashKind.h",
+  "Crypto/Ed25519.h": "Crypto/SigningKey.h or Crypto/Signature.h",
+}
+BARE_BYTES_PROJECT = "Crypto"
+BARE_BYTES_SUITE = "CryptoTests"
 
 QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
 ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
@@ -986,16 +992,16 @@ def check_includes_and_edges(projects, findings):
           findings.add("Edges", location,
                        f'includes "{include}" from {owner}; {project.name} may include only from {sorted(allowed)} '
                        "(§2)", line)
-        if include == BARE_HASH_HEADER and not bare_hash_allowed(project, path):
+        if include in BARE_BYTES_HEADERS and not bare_bytes_allowed(project, path):
           findings.add("OneHash", location,
-                       f'includes "{BARE_HASH_HEADER}", the hash of bare bytes; take a hash through '
-                       f'"{KINDED_HASH_HEADER}", which wants its kind (R28)', line)
+                       f'includes "{include}", which hashes or signs bare bytes; go through '
+                       f"{BARE_BYTES_HEADERS[include]}, which wants a kind or the hash that has one (R28)", line)
 
 
-def bare_hash_allowed(project, path):
-  if project.name == BARE_HASH_SUITE:
+def bare_bytes_allowed(project, path):
+  if project.name == BARE_BYTES_SUITE:
     return True
-  return project.name == BARE_HASH_PROJECT and path.suffix == ".cpp"
+  return project.name == BARE_BYTES_PROJECT and path.suffix == ".cpp"
 
 
 def check_angle_include(project, path, include, location, line, findings):
