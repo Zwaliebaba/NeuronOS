@@ -6,10 +6,13 @@ A fuzz target is an executable in Fuzz/<Name>Fuzz/, built in the Fuzz configurat
 Seeds are made here, fresh each run, and never committed: a committed seed goes stale when the format it is written in
 changes, and nobody notices that a fuzzer has been starting from files its parser refuses at the first byte.
 
+  CallValuesFuzz  the seeds are calls: each description that DescriptionFuzz starts from, an operation of it, and a run of one byte for the
+                  caller's memory and slots and all else the target takes. The target makes the message itself, with the
+                  encoder, so nothing here knows how a call is laid out.
   ComponentFuzz   the seeds are components: every program in Apps/CompilerTests, compiled with the app's library by
                   ncc, and SEED_TEXT below, assembled by Pasm. They are real components with interfaces, functions,
                   constants and memory images, and they follow the format wherever it goes.
-  DescriptionFuzz the seeds are interface descriptions, cut from those components' interface sections: each different
+  DescriptionFuzz the seeds are interface descriptions, cut from the components' interface sections: each different
                   description once. The cutting reads only the section's framing, which Components.md fixes; a cut
                   that finds no description fails the run rather than start a target from nothing.
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
@@ -22,7 +25,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
                   own writer has it, behind the byte that says which record it is (ADR-043).
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
-given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
+given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
+splittable links and protocols over several states.
 Without it no seed of DescriptionFuzz names another interface, and a minute of mutation does not make one.
 
 Each target runs for --seconds from a work directory of its own, and stops at its first finding. libFuzzer writes the
@@ -97,11 +101,14 @@ SEED_TEXT = """\
     .protocol never
     .param value handle give Store
     .param value handle lend self
-    .param block 24 { u8*4 @0, f32*2 @8, handle give Journal*1 @16 }
+    .param block 32 { u8*4 @0, f32*2 @8, handle give Journal*2 @16 }
+    .param array 8 { handle lend self*1 @0 }
     .result value handle give Index
+    .result array 16 { i16*2 @0, handle give self*1 @8 }
   .operation Peek read
     .param value f64
     .result value bool
+    .result array 4 { u8*4 @0 }
 .end
 
 .interface Clock fused import
@@ -202,15 +209,40 @@ def descriptions_in(component):
   return found
 
 
+def different_descriptions(arguments):
+  """Every description in the seed components, once and in a fixed order; none when ncc or Pasm failed."""
+  components = compiled_components(arguments) or []
+  return sorted({description for component in components for description in descriptions_in(component)})
+
+
 def cut_descriptions(arguments, seeds):
-  components = compiled_components(arguments)
-  if components is None:
-    return False
-  descriptions = {description for component in components for description in descriptions_in(component)}
+  descriptions = different_descriptions(arguments)
   for description in descriptions:
     (seeds / f"{hashlib.sha256(description).hexdigest()[:16]}.description").write_bytes(description)
-  print(f"RunFuzz: {len(descriptions)} different descriptions cut from {len(components)} components")
-  return True
+  print(f"RunFuzz: {len(descriptions)} different descriptions cut from the components")
+  return bool(descriptions)
+
+
+def make_calls(arguments, seeds):
+  """For each description and the places of its first operations, as Fuzz/CallValuesFuzz reads an input: the
+  description's size in two bytes, the description, the operation's place, and the bytes of the call. Bytes of 0 are a
+  call with empty arrays and bytes of 1 one with arrays of one element, and both are values a `bool` has."""
+  descriptions = different_descriptions(arguments)
+  count = 0
+  for description in descriptions:
+    for operation in range(CALL_SEED_OPERATIONS):
+      for value in (0, 1):
+        call = bytes([operation]) + bytes([value]) * CALL_SEED_BYTES
+        (seeds / f"{count:04}.call").write_bytes(len(description).to_bytes(2, "little") + description + call)
+        count += 1
+  print(f"RunFuzz: {count} calls made from {len(descriptions)} descriptions")
+  return bool(descriptions)
+
+
+# Seeds of CallValuesFuzz: the operations of a description that get one, and how many bytes the call takes. A place past
+# the last operation is taken as one from the start again, so a short interface gets some of its operations twice.
+CALL_SEED_OPERATIONS = 3
+CALL_SEED_BYTES = 160
 
 
 def u16(value):
@@ -294,6 +326,7 @@ def write_encoding_samples(_, seeds):
 
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
+  "CallValuesFuzz": make_calls,
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
   "StoreFuzz": write_stores,
