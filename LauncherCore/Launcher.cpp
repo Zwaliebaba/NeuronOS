@@ -359,9 +359,8 @@ void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noe
   }
   if (m_phase == Phase::Stopping)
   {
-    // Out of its turn, or in it and with something wrong.
-    const bool wasAsked = m_isStopAsked && _index + 1 == m_stillToStop;
-    if (!wasAsked || _exitStatus != 0)
+    // One that ends well before it was asked had nothing left to do: placement, once the runtime is gone.
+    if (_exitStatus != 0)
     {
       m_isStopRough = true;
       Say(std::format("Launcher: {} ended with status {} while stopping.", plan.spokenName, _exitStatus));
