@@ -212,8 +212,12 @@ void AppLoading::TakeVerdicts(std::span<const std::uint8_t> _record) noexcept
   const std::size_t first = m_versions.size() - m_toJudge.size();
   for (std::size_t index = 0; index < judged->verdicts.size(); ++index)
   {
-    m_versions[first + index].place.isAdmitted =
-      judged->verdicts[index] == Encoding::ChangeVerdict::Admitted && m_versions[first + index].isOfThisApp;
+    Version& version = m_versions[first + index];
+    if (!version.isOfThisApp)
+    {
+      continue;
+    }
+    version.place.isAdmitted = judged->verdicts[index] == Encoding::ChangeVerdict::Admitted;
     m_isUndecided = m_isUndecided || judged->verdicts[index] == Encoding::ChangeVerdict::NotYet;
   }
   m_toJudge.clear();

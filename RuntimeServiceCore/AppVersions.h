@@ -29,7 +29,8 @@ struct AppVersion
 /// What the next version of the app follows, by name and in ascending order: every admitted version that no other
 /// admitted one follows, or the app's creation where there is none. Whoever publishes takes these and never the heads
 /// the store has. A device that forges changes can make so many heads that the version before would not be among those a
-/// change may name, and then the old version and the new one would stand in no line.
+/// change may name, and then the old version and the new one would stand in no line. It gives all of them, also more
+/// than one change may follow (Encoding/Change.h), which takes that many versions of yours published apart.
 [[nodiscard]] std::vector<Crypto::Hash256> WhatToFollow(const Crypto::Hash256& _app, std::span<const AppVersion> _versions) noexcept;
 
 } // namespace Neuron::RuntimeServiceCore
