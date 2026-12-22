@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)). There is no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the libraries the services will be built from, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)). There is no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -188,6 +188,11 @@ CoreLibrary             ← routines that know no layer
 Platform                ← the platform contract: headers that name no platform (ADR-025)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
+Encoding                ← references Crypto, CoreLibrary: the canonical encodings (ADR-042)
+├── Ipc                 ← references Encoding, Platform, Crypto, CoreLibrary: the IPC between the processes
+└── Merge               ← references Encoding, Crypto, CoreLibrary: the merge types
+SimulatedPlatform       ← references Platform, CoreLibrary: the platform contract simulated in one process, for tests
+
 Tools/                  ← what writes a component: development tools, which never ship
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
@@ -197,8 +202,10 @@ Tools/                  ← what writes a component: development tools, which ne
 
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
-│   NccCoreTests        ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-│                         NccCoreTests Runtime, which runs what it compiles, and PlatformTests the real port
+│   NccCoreTests, EncodingTests, IpcTests, SimulatedPlatformTests,
+│   MergeTests          ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and IpcTests
+│                         SimulatedPlatform
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/

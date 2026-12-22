@@ -90,6 +90,10 @@ PROJECTS = {
   "PCode": "PCode",
   "Runtime": "Runtime",
   "Platform": "Platform",
+  "Encoding": "Encoding",
+  "Ipc": "Ipc",
+  "SimulatedPlatform": "SimulatedPlatform",
+  "Merge": "Merge",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
   "Pasm": "Tools/Pasm",
@@ -104,6 +108,10 @@ PROJECTS = {
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
+  "EncodingTests": "Tests/EncodingTests",
+  "IpcTests": "Tests/IpcTests",
+  "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
+  "MergeTests": "Tests/MergeTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "Hello": "Apps/Hello",
@@ -164,6 +172,15 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The libraries the services are built from, and their suites (ADR-042).
+  "Encoding": {"Crypto", "CoreLibrary"},
+  "EncodingTests": {"Encoding", "Crypto", "CoreLibrary"},
+  "Ipc": {"Encoding", "Platform", "Crypto", "CoreLibrary"},
+  "IpcTests": {"Ipc", "SimulatedPlatform", "Encoding", "Platform", "Crypto", "CoreLibrary"},
+  "SimulatedPlatform": {"Platform", "CoreLibrary"},
+  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  "Merge": {"Encoding", "Crypto", "CoreLibrary"},
+  "MergeTests": {"Merge", "Encoding", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
 }

@@ -41,6 +41,30 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Project Path="Encoding/Encoding.vcxproj" Id="1f98fa97-4a82-4dbf-9cb8-241ca46eff78">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Ipc/Ipc.vcxproj" Id="4fea3da8-2be9-4355-abe9-bba71685bccc">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="SimulatedPlatform/SimulatedPlatform.vcxproj" Id="b56a1202-3441-4897-a560-691f19be9cc4">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Merge/Merge.vcxproj" Id="fbe97d7b-1f4d-40bc-a532-7663cfddd4bb">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
   <Folder Name="/Apps/">
     <Project Path="Apps/Hello/Hello.vcxproj" Id="1868f668-fdca-4132-81fa-54c03842b3e8">
       <Platform Solution="*|ARM64" Project="x64" />
@@ -134,6 +158,30 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/NccCoreTests/NccCoreTests.vcxproj" Id="aaabc94e-f53b-4267-9493-dfbda5e9b1cc">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/EncodingTests/EncodingTests.vcxproj" Id="6decb9b5-cf50-4357-9e0d-29c9c6724984">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/IpcTests/IpcTests.vcxproj" Id="36c891ea-e63b-475e-b6ee-07475955e1a8">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/SimulatedPlatformTests/SimulatedPlatformTests.vcxproj" Id="2fee0a9f-e999-4e52-aa5c-b992899178a5">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/MergeTests/MergeTests.vcxproj" Id="09ed77d9-1a4b-4549-8af3-a011f9cd0400">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />
