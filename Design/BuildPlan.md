@@ -84,8 +84,8 @@ Number 041 was set aside for this plan and stays unused: a plan is not an engine
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
 | **P01** | Empty projects and registries | The new directories above; `NeuronCore.slnx`, `.clang-tidy`, `CheckProjectFiles.py`, AGENTS.md §2 | — | Sonnet 5.6 | Every project above builds empty on both processors, each suite has its `SuiteSmoke`, and the checker holds the graph. A project still empty at M3 is removed |
-| **P02** | Canonical encodings: key events, working-key certificates, tokens, hosting decisions, changes, chain links, manifests, intents, call records and their answers, sync messages, the datagram's header | `Encoding`, `Crypto/HashKind.h` | P01 | Opus 5.6 | Each record has one spelling, a round-trip test, known bytes written out by hand, a refusal for each rule, and a fuzz target. Every hash kind the design will need is numbered here at once. Keys and signatures carry an algorithm and a length (AGENTS.md R28) |
-| **P03** | IPC: which message goes on which channel, matching a reply to its request, cancelling, backpressure, splitting above the channel's ceiling, a peer that restarts | `Ipc` | P01, P02 for the call record | Opus 5.6 | Every pair of processes in [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) has its messages listed. Launcher requests have a fixed shape. No queue is without a bound |
+| **P02** | Canonical encodings: key events, working-key certificates, tokens, hosting decisions, changes, chain links, manifests, call records and their answers | `Encoding`, `Crypto/HashKind.h` | P01 | Opus 5.6 | Each record has one spelling, a round-trip test, known bytes written out by hand, a refusal for each rule, and a fuzz target. Every hash kind the design will need is numbered here at once. Keys and signatures carry an algorithm and a length (AGENTS.md R28) |
+| **P03** | IPC: matching a reply to its request, cancelling, backpressure, splitting above the channel's ceiling, a peer that restarts | `Ipc` | P01, P02 for the call record | Opus 5.6 | Every call ends in exactly one way, whatever the other end does. No queue is without a bound |
 | **P04** | The simulated port: many installations in one process, from one seed, with links that cut, processes that stop, clocks that skew and writes that fail | `Tools/SimulatedPlatform` | P01 | Opus 5.6 | It passes the parts of `PlatformTests` that are not about confinement. One seed always gives one run. A crash keeps exactly what `StoreDurable` counted, and may keep more |
 | **P05** | Splittable links in the runtime: deadlines, outcomes whose effect is unknown, `retryi`, handles as values | `Runtime` | — | Opus 5.6 | `SplittableNotBuilt`, `HandleValuesNotBuilt` and `UnknownNotBuilt` are gone, each with tests in `.pasm`, and `ComponentFuzz` still runs clean |
 | **P06** | What an app's C sees: how it asks for a retry, and the interfaces for a counter, for an object one device decides, and for keeping an intent | `Tools/NccCore`, `Apps/Nc`, `Apps/Libc` | — ; P05 to run it | Opus 5.6 | The headers compile under ncc and the reference compiler, and a compiled program makes and retries a splittable call against a provided interface |
@@ -93,18 +93,20 @@ Number 041 was set aside for this plan and stays unused: a plan is not an engine
 
 ### Wave 2: the services
 
-They run side by side once P02 and P03 are merged, because each has its own directory.
+They run side by side, because each has its own directory. P39 comes first: P02 and P03 left open which calls
+two processes make of each other, and the services can't be written apart until that is fixed.
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
-| **P08** | The identity broker: loads fixture keys, judges the log with the rules, checks tokens and hosting decisions, signs and numbers the chain, makes the egress check | `BrokerCore`, `Broker` | P02, P03, rules, signatures | Opus 5.6 | Each refusal has a test. A chain number is durable before the item leaves, through a crash at any point. Nothing of varying shape is parsed before it is authenticated |
-| **P09** | The network gate: every socket, the cookie, the bound on pieces, no key | `GateCore`, `Gate` | P02, P03, UDP | Opus 5.6 | An address that has not answered never gets more than three times what it sent, and never costs memory. The datagram reader is fuzzed |
-| **P10** | The first stage's session: round trip before a request, resending within the deadline, splitting, the null cipher under the final header | `Session` | P02 | Opus 5.6 | *Unreachable* is returned only when nothing was sent, on every simulated loss pattern up to a stated bound |
-| **P11** | The object store: records, heads, manifests, the durability order, the order of writes this device decides, intents committed with their effect | `ObjectStoreCore`, `ObjectStore` | P02, P03, rules, storage | Opus 5.6 | A simulated crash after every append leaves the effect and its intent both there or both absent, and no change without its chunks |
+| **P39** | The messages between the services: for each pair of processes that share a channel, the calls and answers and their layouts, but not the launcher's | New files in `Encoding` | P02, P03 | Opus 5.6 | Every service of this wave finds the calls it serves and makes in one place, each with a known-bytes test and a fuzz target |
+| **P08** | The identity broker: loads fixture keys, judges the log with the rules, checks tokens and hosting decisions, signs and numbers the chain, makes the egress check | `BrokerCore`, `Broker` | P39, P11 for its records, rules, signatures | Opus 5.6 | Each refusal has a test. A chain number is durable before the item leaves, through a crash at any point. Nothing of varying shape is parsed before it is authenticated |
+| **P09** | The network gate: every socket, the cookie, the bound on pieces, no key | `GateCore`, `Gate` | P10 for the header, P39, UDP | Opus 5.6 | An address that has not answered never gets more than three times what it sent, and never costs memory. The datagram reader is fuzzed |
+| **P10** | The first stage's session: round trip before a request, resending within the deadline, splitting, the null cipher under the final header | `Session`, and the datagram's header in `Encoding` | P02 | Opus 5.6 | *Unreachable* is returned only when nothing was sent, on every simulated loss pattern up to a stated bound |
+| **P11** | The object store: records, heads, manifests, the durability order, the order of writes this device decides, intents committed with their effect | `ObjectStoreCore`, `ObjectStore` | P39, rules, storage | Opus 5.6 | A simulated crash after every append leaves the effect and its intent both there or both absent, and no change without its chunks |
 | **P12** | The launcher: starts the services confined, hands out channels, starts instances for the runtime, restarts what ended | `LauncherCore`, `Launcher` | P03 | Opus 5.6 | An installation starts and stops on a real machine, each process holds only its row, and a service that ends is replaced with its handles invalidated |
-| **P13** | The instance's program: one memory, one channel, the interpreter's loop | `InstanceCore`, `Instance` | P03, P05 | Sonnet 5.6 | A component runs confined and prints through the runtime's console, and a fault is reported with its place |
-| **P16** | Placement, as the first stage's stub: this machine if it is a host, otherwise the first reachable one | `PlacementCore`, `Placement` | P03 | Sonnet 5.6 | It ranks only machines in the hosting set, and says why it chose |
-| **P17** | The fixture tool: keys, the log, the task, hosting decisions, both objects | `Tools/FixtureCore`, `Tools/Fixture` | P02, signatures, storage | Sonnet 5.6 | It writes two installations whose log passes the real rules, and one seed gives the same bytes |
+| **P13** | The instance's program: one memory, one channel, the interpreter's loop | `InstanceCore`, `Instance` | P39, P05 | Sonnet 5.6 | A component runs confined and prints through the runtime's console, and a fault is reported with its place |
+| **P16** | Placement, as the first stage's stub: this machine if it is a host, otherwise the first reachable one | `PlacementCore`, `Placement` | P39 | Sonnet 5.6 | It ranks only machines in the hosting set, and says why it chose |
+| **P17** | The fixture tool: keys, the log, the task, hosting decisions, both objects | `Tools/FixtureCore`, `Tools/Fixture` | P11 for what a store holds, P08 for how keys are kept, signatures, storage | Sonnet 5.6 | It writes two installations whose log passes the real rules, and one seed gives the same bytes |
 
 ### Wave 3: where the parts meet
 
@@ -168,7 +170,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111 |
 
 **Merging, for every thread**
 
