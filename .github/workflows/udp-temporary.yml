@@ -15,16 +15,14 @@ jobs:
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 "/Logger:console;verbosity=detailed"
-          $failed = $LASTEXITCODE
-          $key = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings'
-          $name = Get-ChildItem $key | ForEach-Object { (Get-ItemProperty $_.PSPath).Moniker } | Where-Object { $_ -like 'NeuronCore.*.PortProbe' } | Select-Object -First 1
-          Write-Output "=== EXEMPTED (-a) $name"
-          CheckNetIsolation.exe LoopbackExempt -a "-n=$name"
-          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 /Tests:LoopbackExperimentTemporary "/Logger:console;verbosity=detailed"
-          Write-Output "=== EXEMPTED (-a and -is)"
-          $server = Start-Process CheckNetIsolation.exe -ArgumentList 'LoopbackExempt','-is',"-n=$name" -PassThru
-          Start-Sleep 3
-          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 /Tests:LoopbackExperimentTemporary "/Logger:console;verbosity=detailed"
-          Stop-Process -Id $server.Id
-          exit $failed
+          $source = 'Platform\Windows\WindowsPort.cpp'
+          $original = Get-Content $source -Raw
+          foreach ($dropped in 'registryRead') {
+            $changed = $original.Replace('return static_cast<DWORD>(m_capabilities.size());', 'return 2;')
+            if ($changed -eq $original) { throw 'nothing replaced' }
+            Set-Content $source $changed
+            msbuild NeuronCore.slnx "/t:Tests\PlatformTests;Tests\PortProbe" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal
+            Write-Output "=== without $dropped"
+            & $vstest x64\Debug\PlatformTests.dll /Platform:x64 /Tests:AProcessGrantedTheNetworkOpensASocketAndSends "/Logger:console;verbosity=detailed"
+          }
+          exit 0

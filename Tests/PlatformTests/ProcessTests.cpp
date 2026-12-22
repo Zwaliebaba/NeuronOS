@@ -318,39 +318,6 @@ public:
     Assert::IsTrue(reports[1] == "send done" || reports[1] == "send 6", std::wstring(reports[1].begin(), reports[1].end()).c_str());
   }
 
-  TEST_METHOD(LoopbackExperimentTemporary)
-  {
-    if (!ProbeIsBuilt())
-      return;
-    auto port = OpenLauncher();
-    const auto mine = port->OpenUdp(Platform::Ipv4Address({127, 0, 0, 1}, 47001));
-    Assert::IsTrue(mine.has_value());
-    const auto pair = CreatePair(*port);
-    const std::array handed{pair.second};
-    const auto process = StartProbe(*port, "loopback\n47001\n47002", handed, false, true);
-    bool sentToProbe = false;
-    bool done = false;
-    const std::uint64_t deadline = port->MonotonicNanoseconds() + PROCESS_WAIT_NANOSECONDS;
-    while (!done)
-    {
-      const Platform::Event event = port->Wait(deadline);
-      if (std::holds_alternative<Platform::TimedOut>(event) || std::holds_alternative<Platform::ProcessEnded>(event))
-        break;
-      if (std::holds_alternative<Platform::DatagramArrived>(event))
-        Logger::WriteMessage("EXPERIMENT launcher received from probe\n");
-      if (const auto* message = std::get_if<Platform::MessageArrived>(&event))
-      {
-        const std::string text(reinterpret_cast<const char*>(message->bytes.data()), message->bytes.size());
-        Logger::WriteMessage(("EXPERIMENT probe: " + text + "\n").c_str());
-        if (text == "ready")
-          sentToProbe = port->SendDatagram(*mine, Platform::Ipv4Address({127, 0, 0, 1}, 47002), Bytes("hi")).has_value();
-        done = text == "done";
-      }
-    }
-    Logger::WriteMessage(sentToProbe ? "EXPERIMENT launcher sent\n" : "EXPERIMENT launcher did not send\n");
-    port->StopProcess(process);
-  }
-
   TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)
   {
     if (!ProbeIsBuilt())
