@@ -26,10 +26,12 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
 # The kinds of a hash (Design/Objects.md, "What an object is").
 KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
 KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST = range(9, 16)
+KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
-           "AnswerRecord", "Credentials", "SignatureRecord"]
+           "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk",
+           "Datagram"]
 
 
 def u8(value):
@@ -186,11 +188,38 @@ def answers():
   }
 
 
+def wrapped(fill, algorithm, byte, count):
+  return name(fill) + u32(algorithm) + sized(bytes([byte]) * count)
+
+
+def epoch_head():
+  hosting = listed([name(0xB1), name(0xB2)])
+  return VERSION + name(0x68) + SIGNER + link_place(8, 0x61) + POSITION + hosting + name(0xB3)
+
+
+def grant_head():
+  return VERSION + name(0xA2) + SIGNER + link_place(9, 0x61) + POSITION + optional(name(0xB1))
+
+
 def signature_record(subject):
   sign = lambda key_group, *signatures: group_name(key_group) + listed(
     [u32(algorithm) + sized(bytes([fill]) * count) for algorithm, fill, count in signatures])
   groups = sorted([sign(ROOT_ONE, (1, 0x81, 64)), sign(PAIR, (1, 0x82, 64), (7, 0x83, 100))])
   return VERSION + subject + listed(groups)
+
+
+def datagrams():
+  """What two machines send, from the tables in ADR-052. A datagram has at most 1,200 bytes."""
+  starter, answerer, cookie = u64(0x0102030405060708), u64(0x1112131415161718), b"\xB1" * 32
+  return {
+    "Knock": VERSION + u8(1) + starter + bytes(1189),
+    "Cookie": VERSION + u8(2) + starter + cookie,
+    "HelloFirstPiece": VERSION + u8(3) + starter + cookie + u8(0) + u8(2) + b"\xB2" * 1155,
+    "HelloLastPiece": VERSION + u8(3) + starter + cookie + u8(1) + u8(2) + b"\xB3" * 61,
+    "ReplyPiece": VERSION + u8(4) + starter + answerer + u8(0) + u8(1) + b"\xB4" * 5,
+    "FinishPiece": VERSION + u8(5) + answerer + u8(1) + u8(3) + b"\xB5" * 1187,
+    "Sealed": VERSION + u8(6) + answerer + u8(9) + u64(0x2122232425262728) + b"\xB6" * 17,
+  }
 
 
 def samples():
@@ -205,9 +234,15 @@ def samples():
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
   found.append(("ManifestOfTwoChunks", "Manifest", KIND_MANIFEST, head + chunks))
+  epoch = epoch_head() + wrapped(0xC1, 257, 0xD1, 40) + listed([wrapped(0xC0, 257, 0xD2, 40), wrapped(0xC2, 300, 0xD3, 7)])
+  found.append(("Epoch", "EpochRecord", KIND_EPOCH, epoch))
+  found.append(("Grant", "KeyGrant", KIND_KEY_GRANT, grant_head() + wrapped(0xC3, 257, 0xD4, 40)))
+  found.append(("Chunk", "Chunk", KIND_CHUNK, VERSION + sized(b"\xE1" * 35)))
   found.append(("ManifestOfNothing", "Manifest", KIND_MANIFEST, head + listed([])))
   found += [(sample, "CallRecord", KIND_CALL, data) for sample, data in calls().items()]
   found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
+
+  found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
@@ -218,12 +253,15 @@ def samples():
 
 
 def named_values():
-  """Names that are not the hash of a whole record: a key group's, a derived intent's and a request's fingerprint."""
+  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, and what a
+  wrap is bound to."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
     "DerivedIntent": hash_of(KIND_INTENT, name(0x72) + u64(3)),
     "RequestFingerprint": hash_of(KIND_REQUEST, request),
+    "EpochContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_EPOCH) + epoch_head()),
+    "GrantContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_KEY_GRANT) + grant_head()),
   }
 
 

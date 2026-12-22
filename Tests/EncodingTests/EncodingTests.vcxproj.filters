@@ -4,8 +4,12 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
+    <ClCompile Include="ChunkTests.cpp" />
+    <ClCompile Include="DatagramTests.cpp" />
+    <ClCompile Include="EpochRecordTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
+    <ClCompile Include="PieceAssemblyTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>

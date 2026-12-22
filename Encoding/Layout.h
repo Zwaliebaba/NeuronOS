@@ -116,6 +116,16 @@ public:
     }
   }
 
+  /// The last bytes of a record, which have no length of their own.
+  void Rest(std::span<const std::uint8_t> _bytes, std::size_t _minBytes, std::size_t _maxBytes) noexcept
+  {
+    Require(_bytes.size() >= _minBytes && _bytes.size() <= _maxBytes, EncodingFault::SizeOutOfRange);
+    if (m_fault == EncodingFault::None)
+    {
+      m_writer.WriteBytes(_bytes);
+    }
+  }
+
   /// A count of four bytes, and each element as `_describe` lays it out.
   template <class Element, class Fn>
   void List(const std::vector<Element>& _list, std::size_t _minCount, std::size_t _maxCount, const Fn& _describe) noexcept
@@ -278,6 +288,14 @@ public:
     // Taken from the input before anything is allocated for it (R16).
     const std::span<const std::uint8_t> bytes = Take(byteCount);
     _outBytes.assign(bytes.begin(), bytes.end());
+  }
+
+  /// A view of all that is left of the input.
+  void Rest(std::span<const std::uint8_t>& _outBytes, std::size_t _minBytes, std::size_t _maxBytes) noexcept
+  {
+    const std::size_t byteCount = m_reader.RemainingBytes();
+    Require(byteCount >= _minBytes && byteCount <= _maxBytes, EncodingFault::SizeOutOfRange);
+    _outBytes = Take(byteCount);
   }
 
   /// The list grows as its elements are read and stops at the first fault, so it never holds more than the input
