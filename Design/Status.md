@@ -27,6 +27,7 @@ nothing that joins the runtime to the port.
 | **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
+| **Drawing** | A list of what to draw becomes pixels, with its text laid out, a point traced back and the whole told in words. Nothing calls it, there is no font, and the port has no display yet. | `Drawing`; [ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md), [ADR-121](ADR/ADR-121-from-a-list-to-pixels.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port

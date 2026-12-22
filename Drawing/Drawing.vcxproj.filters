@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="Coverage.cpp" />
+    <ClCompile Include="DrawList.cpp" />
+    <ClCompile Include="EdgeList.cpp" />
+    <ClCompile Include="FontSet.cpp" />
+    <ClCompile Include="Outline.cpp" />
+    <ClCompile Include="Painter.cpp" />
+    <ClCompile Include="Scene.cpp" />
+    <ClCompile Include="Surface.cpp" />
+    <ClCompile Include="TextLayout.cpp" />
+    <ClCompile Include="TextPixels.cpp" />
+    <ClCompile Include="Utf8.cpp" />
+    <ClCompile Include="WorkMeter.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="Color.h" />
+    <ClInclude Include="Coverage.h" />
+    <ClInclude Include="DrawList.h" />
+    <ClInclude Include="EdgeList.h" />
+    <ClInclude Include="FontSet.h" />
+    <ClInclude Include="Geometry.h" />
+    <ClInclude Include="IntegerMath.h" />
+    <ClInclude Include="Outline.h" />
+    <ClInclude Include="Painter.h" />
+    <ClInclude Include="PixelScale.h" />
+    <ClInclude Include="Scene.h" />
+    <ClInclude Include="Surface.h" />
+    <ClInclude Include="TextLayout.h" />
+    <ClInclude Include="TextPixels.h" />
+    <ClInclude Include="Utf8.h" />
+    <ClInclude Include="WorkMeter.h" />
+  </ItemGroup>
+</Project>

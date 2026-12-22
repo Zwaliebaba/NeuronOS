@@ -27,6 +27,9 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
                   behind the byte that says which reader it is for (ADR-111).
 
+  DrawingFuzz     the seeds are Build/DrawingSamples.py's: lists of what to draw, behind the bytes that say where they go
+                  (ADR-120).
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
 splittable links and protocols over several states.
@@ -50,6 +53,7 @@ import shutil
 import subprocess
 import sys
 
+import DrawingSamples
 import EncodingSamples
 import ServiceCallSamples
 
@@ -339,6 +343,17 @@ def write_encoding_samples(_, seeds):
   return True
 
 
+def write_drawing_samples(_, seeds):
+  if DrawingSamples.OUTPUT.read_text(encoding="utf-8") != DrawingSamples.header():
+    print("RunFuzz: DrawingTests' known answers are out of date; run Build/DrawingSamples.py", file=sys.stderr)
+    return False
+  lists = DrawingSamples.fuzz_seeds()
+  for sample, data in lists:
+    (seeds / f"{sample}.list").write_bytes(data)
+  print(f"RunFuzz: {len(lists)} lists of what to draw written")
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
@@ -348,6 +363,7 @@ SEED_MAKERS = {
   "IpcFuzz": ipc_scripts,
   "EncodingFuzz": write_encoding_samples,
   "ServiceCallsFuzz": write_service_call_samples,
+  "DrawingFuzz": write_drawing_samples,
 }
 
 

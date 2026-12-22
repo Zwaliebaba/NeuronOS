@@ -197,10 +197,14 @@ a mock on a machine labelled untrusted, and the rules are exercised against the 
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Drawing and input.** How a view draws: the graphics and window system, input, fonts and
-  accessibility, on a surface the port provides or with each platform's own controls
-  ([Platform.md](Platform.md#deferred)). A view can't reach the platform's files, clipboard or
-  devices in the first design ([Platform.md](Platform.md#sealed-from-the-platform)).
+- **Input, fonts and the screen reader's side.** NeuronCore draws everything itself, on a surface the port
+  provides, and uses none of a platform's controls (owner decision, 2026-12-22). A view hands over a list
+  of what to draw, in which each thing says what it is
+  ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)). Still open: the surface, the keys and the
+  pointer in the platform contract, how an app's view reaches the screen, which font, and telling a
+  platform's screen reader what is there ([Platform.md](Platform.md#deferred)). A view can't reach the
+  platform's files, clipboard or devices in the first design
+  ([Platform.md](Platform.md#sealed-from-the-platform)).
 - **The view–work split in code.** One component exporting both parts, or two components.
 - **Task lifecycle.** Creating, finishing and archiving a task, and searching old tasks.
 - **Notifications.** How a task asks for your attention, including agent approval requests.
