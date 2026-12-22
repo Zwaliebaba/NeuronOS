@@ -27,9 +27,14 @@ each header is the definition.
 
 - **None of them names the object or says where it is.** The handle does (AGENTS.md R19).
 - **`NcKeeperKeep` names no call.** It keeps the last write across a splittable link that the
-  activation made and that ended *unreachable* or *timed out*. A provided interface takes handles of
+  activation made and that ended *unreachable*, *timed out*, *busy* or *not committed*. Any other
+  outcome is the receiver's word on the intent. A provided interface takes handles of
   one stated interface only, so it can't be handed the handle of whichever interface the app called.
   An app keeps a write straight after it failed, before it makes another.
+- **The app gives each kept write a number of its own**, which `NcKeptResolved` is handed back. An
+  object that owes two writes can then tell which one ended.
+- **A kept write lives or dies with the call that kept it.** A call that then answers anything but
+  *done* drops it with its other changes.
 - **A write that timed out may be kept too.** It has its intent already, and the runtime sends it
   under that one, so it still happens at most once. The design speaks of an intent that was never
   sent; this adds the one whose outcome is unknown.
@@ -51,6 +56,10 @@ each header is the definition.
 
 - **How the runtime learns which object an `NcWatch` handle and a splittable import lead to** is the
   runtime service's and the fixture's.
+- **`isNotYetSynced` has no source yet.** No call between the services says whether the other hosts
+  have an object's changes ([ADR-111](ADR-111-the-calls-between-the-services.md)), so the runtime
+  answers 0 until the object store has one. Until then the demonstrator's third step shows the owed
+  write and not *not yet synced*.
 - **The other merge types** have no interface here. The first stage has the counter.
 - **A kept write's results** are not handed to `NcKeptResolved`: a shared interface can't carry each
   interface's own.

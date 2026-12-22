@@ -11,4 +11,5 @@
 struct NC_INTERFACE(NC_FUSED) NcKept;
 typedef struct NcKept NcKept;
 
-NcResult NcKeptResolved(NcKept* _kept, NcOutcome _outcome, uint32_t _detail) NC_WRITE;
+/// `_token` is what the app gave NcKeeperKeep for this write.
+NcResult NcKeptResolved(NcKept* _kept, uint64_t _token, NcOutcome _outcome, uint32_t _detail) NC_WRITE;

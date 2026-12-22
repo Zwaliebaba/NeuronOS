@@ -27,9 +27,11 @@ NcResult TallyRecord(Tally* _tally, uint64_t _waitNanoseconds, int64_t _amount, 
   int64_t total = 0;
   uint32_t isOwed = 0;
   result = LedgerPost(NC_IMPORT(Ledger), TALLY_POST_WAIT_NANOSECONDS, _amount, &total);
-  if (result.outcome == NcOutcomeUnreachable || result.outcome == NcOutcomeTimedOut)
+  if (result.outcome == NcOutcomeUnreachable || result.outcome == NcOutcomeTimedOut || result.outcome == NcOutcomeBusy ||
+      result.outcome == NcOutcomeNotCommitted)
   {
-    result = NcKeeperKeep(NC_IMPORT(NcKeeper), TALLY_POST_WAIT_NANOSECONDS);
+    // The amount is the token, so the line that says how the post ended says which one it was.
+    result = NcKeeperKeep(NC_IMPORT(NcKeeper), TALLY_POST_WAIT_NANOSECONDS, (uint64_t)_amount);
     isOwed = 1;
   }
   if (result.outcome != NcOutcomeDone)
@@ -49,10 +51,10 @@ NcResult TallyRead(Tally* _tally, uint64_t _waitNanoseconds, int64_t* _outValue)
   return NcCounterRead(NC_IMPORT(NcCounter), _outValue);
 }
 
-NcResult NcKeptResolved(NcKept* _kept, NcOutcome _outcome, uint32_t _detail)
+NcResult NcKeptResolved(NcKept* _kept, uint64_t _token, NcOutcome _outcome, uint32_t _detail)
 {
   (void)_kept;
-  printf("tally: the kept post ended with outcome %u, detail %u\n", (unsigned)_outcome, (unsigned)_detail);
+  printf("tally: the kept post of %lld ended with outcome %u, detail %u\n", (long long)_token, (unsigned)_outcome, (unsigned)_detail);
   fflush(stdout);
   return (NcResult){NcOutcomeDone, NcDetailNone};
 }

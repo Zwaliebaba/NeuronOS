@@ -283,7 +283,8 @@ public:
 
   TEST_METHOD(APostThatCantBeSentIsKeptAndTheRecordIsDone)
   {
-    for (const PCode::Outcome outcome : {PCode::Outcome::Unreachable, PCode::Outcome::TimedOut})
+    for (const PCode::Outcome outcome :
+         {PCode::Outcome::Unreachable, PCode::Outcome::TimedOut, PCode::Outcome::Busy, PCode::Outcome::NotCommitted})
     {
       const Demonstrated run = RunApp("Tally", "Tally", 0, Number(5),
                                       [outcome](const Asked& _asked) -> Reply
@@ -316,10 +317,11 @@ public:
 
   TEST_METHOD(TheMergeObjectSaysHowAKeptPostEnded)
   {
-    std::vector<std::uint8_t> message = Number(1, 4);
+    std::vector<std::uint8_t> message = Number(5);
+    Append(message, 1, 4);
     Append(message, 0, 4);
     const Demonstrated run = RunApp("Tally", "NcKept", 0, message, [](const Asked&) -> Reply { return {}; });
-    Assert::AreEqual(std::string("tally: the kept post ended with outcome 1, detail 0\n"), run.console);
+    Assert::AreEqual(std::string("tally: the kept post of 5 ended with outcome 1, detail 0\n"), run.console);
   }
 
   TEST_METHOD(APostAddsToTheLedgersValueAndSaysSo)
