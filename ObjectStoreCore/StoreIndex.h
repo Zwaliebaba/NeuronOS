@@ -1,0 +1,220 @@
+// ObjectStoreCore/StoreIndex.h
+//
+// What the object store holds, in memory, as the records of its byte store add up to it (ADR-054). It touches no port:
+// it is handed records in the order they were appended and gives the same answers from the same records, whether they
+// are new or are read again after a restart.
+//
+// A commit is judged whole (ObjectStoreCore/CommitJudge.h) before anything of it is taken, so one that is refused
+// leaves nothing behind.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/Change.h"
+#include "Encoding/ServiceParts.h"
+#include "Encoding/SigningChain.h"
+#include "Encoding/StoreRecord.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::ObjectStoreCore
+{
+
+/// How much the index holds before it takes nothing more (AGENTS.md R16). The port gives a store's records only when it
+/// is opened, so all that is stored is in memory. ADR-054 says what has to change before large blobs.
+inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
+
+enum class StoreFault : std::uint32_t
+{
+  Unreadable = 1,     // a record, or one inside it, that its reader refuses
+  UnsupportedVersion, // the same, for a version this build does not know
+  PieceOutOfPlace,    // a later piece of an item whose earlier ones are not before it
+  TooLarge,           // an item or a commit above what a record or an item may have
+  NoRoom,             // the index holds as much as it may
+  TooMuchWaiting,     // more is taken than the port has room for yet: later it will be taken
+  ObjectMissing,      // a write to an object whose creation is not here
+  FollowedMissing,    // a write that follows a change that is not here, or is another object's
+  ManifestMissing,    // a write whose manifest neither is here nor comes with it
+  ManifestDiffers,    // a manifest that is of another object, version or type than its change
+  ChunkMissing,       // a manifest that names a chunk that is not here
+  KeyEventMissing,    // a key event that had seen one that is not here
+  SubjectMissing,     // signatures over something that is not here
+  Unsigned,           // a key event or a credential with no signatures beside it
+  ChainMoved,         // an item of this device's that does not follow the end of its chain
+  HeadsMoved,         // a write by the deciding device that does not follow the object's one head
+  NotDecidedHere,     // a write of this device's to an object another device decides or writes
+  IntentKnown         // an intent that has a record already
+};
+
+/// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
+[[nodiscard]] Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
+
+struct HeldChange
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 device{};
+  std::uint64_t number = 0;
+  std::optional<Crypto::Hash256> intent;
+  std::optional<Crypto::Hash256> manifest; // of a write
+  std::vector<std::uint8_t> bytes;
+};
+
+struct HeldObject
+{
+  Encoding::CreateObject creation;
+  std::vector<Crypto::Hash256> writes; // in the order they came, each after those it follows
+  std::set<Crypto::Hash256> heads;     // the changes that nothing here follows
+};
+
+struct HeldCredential
+{
+  Encoding::CredentialKind kind = Encoding::CredentialKind::WorkingKeyCertificate;
+  Crypto::Hash256 name{};
+  std::vector<std::uint8_t> bytes;
+};
+
+struct HeldKeyEvent
+{
+  Crypto::Hash256 name{};
+  Crypto::Hash256 subject{}; // of its signatures: its link if it has a place on a chain, and otherwise its name
+  std::vector<std::uint8_t> bytes;
+};
+
+/// What is here of one device's signing chain.
+struct HeldChain
+{
+  /// By number. Two with one number are a fork, and the one held first stands first.
+  std::map<std::uint64_t, std::vector<Encoding::ChainEntry>> entries;
+  /// The entries from number 1 on without a gap, each following the one before it, along those held first.
+  std::vector<Encoding::ChainEntry> line;
+  /// The link that the last of the line makes, which a new item of the device's follows.
+  Encoding::ItemLink end;
+  /// For each key group that signed, the link with the highest number that has its signature.
+  std::map<Crypto::Hash256, Encoding::ItemLink> latestSigned;
+};
+
+// What a judged commit adds, each as its reader read it.
+
+struct NewChange
+{
+  Crypto::Hash256 name{};
+  Encoding::Change change;
+  std::vector<std::uint8_t> bytes;
+};
+struct NewKeyEvent
+{
+  HeldKeyEvent event;
+  std::optional<Encoding::ChainLinkEntry> link; // of an event that a device signed
+};
+struct NewSignatures
+{
+  Crypto::Hash256 subject{};
+  std::vector<Crypto::Hash256> keyGroups;
+  std::vector<std::uint8_t> bytes;
+};
+
+using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
+                                Encoding::KeptValueEntry>;
+
+/// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
+/// fail, as long as nothing else was taken in between.
+struct JudgedCommit
+{
+  std::vector<CommitPart> parts;
+};
+
+class StoreIndex
+{
+public:
+  // ── Taking records ──
+
+  /// Takes a record of the byte store, as it is read again. A fault means that the store is not one this build wrote,
+  /// or not whole, and nothing may be written to it.
+  [[nodiscard]] std::expected<void, StoreFault> TakeRecord(std::span<const std::uint8_t> _record) noexcept;
+
+  /// Holds an item, which is named by its own bytes. One that is held already changes nothing.
+  void TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept;
+
+  void TakeCommit(JudgedCommit _commit) noexcept;
+
+  // ── What is here ──
+
+  [[nodiscard]] const std::vector<std::uint8_t>* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
+  [[nodiscard]] const HeldObject* FindObject(const Crypto::Hash256& _object) const noexcept;
+  [[nodiscard]] const HeldChange* FindChange(const Crypto::Hash256& _change) const noexcept;
+  [[nodiscard]] const HeldChain* FindChain(const Crypto::Hash256& _device) const noexcept;
+  /// The signature record held over something.
+  [[nodiscard]] const std::vector<std::uint8_t>* FindSignatures(const Crypto::Hash256& _subject) const noexcept;
+  [[nodiscard]] const Encoding::ServedIntent* FindIntent(const Crypto::Hash256& _intent) const noexcept;
+  [[nodiscard]] const std::vector<std::uint8_t>* FindKeptValue(Encoding::KeepingService _service,
+                                                               const Crypto::Hash256& _name) const noexcept;
+
+  /// In the order they came, which never changes.
+  [[nodiscard]] const std::vector<HeldKeyEvent>& KeyEvents() const noexcept;
+  [[nodiscard]] const std::vector<HeldCredential>& CredentialsHeld() const noexcept;
+
+  /// A service's kept values by name, in ascending order.
+  [[nodiscard]] const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& KeptValues(Encoding::KeepingService _service) const noexcept;
+
+  /// Whether a key event or a credential is here.
+  [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept;
+  /// Whether a link is on a chain that is here, its item here or not.
+  [[nodiscard]] bool HoldsLink(const Crypto::Hash256& _link) const noexcept;
+
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
+
+  /// Whether this much more may be held.
+  [[nodiscard]] bool HasRoomFor(std::uint64_t _bytes) const noexcept;
+
+private:
+  /// An item's pieces so far, while its last has not come.
+  struct UnfinishedItem
+  {
+    Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
+    std::uint32_t itemBytes = 0;
+    std::vector<std::uint8_t> bytes;
+  };
+
+  [[nodiscard]] std::expected<void, StoreFault> TakePiece(const Encoding::ItemPiece& _piece) noexcept;
+
+  void TakePart(NewChange& _part) noexcept;
+  void TakePart(NewKeyEvent& _part) noexcept;
+  void TakePart(HeldCredential& _part) noexcept;
+  void TakePart(NewSignatures& _part) noexcept;
+  void TakePart(Encoding::ChainLinkEntry& _part) noexcept;
+  void TakePart(Encoding::ServedIntent& _part) noexcept;
+  void TakePart(Encoding::KeptValueEntry& _part) noexcept;
+
+  /// Puts an entry on its device's chain, and makes the chain's line as long as it now goes.
+  void TakeLink(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
+
+  void Hold(std::uint64_t _bytes) noexcept;
+  void LetGo(std::uint64_t _bytes) noexcept;
+
+  std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, std::vector<std::uint8_t>> m_items;
+  std::optional<UnfinishedItem> m_unfinished;
+  std::map<Crypto::Hash256, HeldObject> m_objects;
+  std::map<Crypto::Hash256, HeldChange> m_changes;
+  std::map<Crypto::Hash256, HeldChain> m_chains;
+  /// Where a link stands: its device's name and its number.
+  std::map<Crypto::Hash256, std::pair<Crypto::Hash256, std::uint64_t>> m_links;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_signatures;
+  std::vector<HeldKeyEvent> m_keyEvents;
+  std::vector<HeldCredential> m_credentials;
+  /// The key events and the credentials, for asking whether one is here.
+  std::set<Crypto::Hash256> m_names;
+  std::map<Crypto::Hash256, Encoding::ServedIntent> m_intents;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_brokerValues;
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_runtimeValues;
+  std::uint64_t m_heldBytes = 0;
+};
+
+} // namespace Neuron::ObjectStoreCore

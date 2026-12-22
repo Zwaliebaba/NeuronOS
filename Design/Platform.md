@@ -62,7 +62,9 @@ of them, and the other documents point here.
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
-**services**.
+**services**. Which of them share a channel, what each is started with and how an installation stops are in
+[ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), and what is started again when one ends in
+[ADR-057](ADR/ADR-057-what-is-started-again.md).
 
 - **The identity broker is two programs** *(owner's decision, 2026-12-19)*: the service in the
   table, which holds the keys, and the **network gate**, which holds the sockets
@@ -73,9 +75,11 @@ The identity broker, the object store, the runtime and the placement scheduler a
 - **The runtime is two programs** *(follows)*: the service in the table, and the interpreter that
   runs in each instance's process. The handle table, the protocol states and the label are kept by
   the service, because a fault in the interpreter must not reach them.
-- **A channel is handed to a process when it starts, with one exception** *(owner's decision,
-  2026-12-20; ADR-025)*. The runtime receives each instance's channel from the launcher, after it
-  has started. On Windows, a process that a confined process starts shares its confinement, so the
+- **A channel is handed to a process when it starts, except in three cases** *(owner's decisions,
+  2026-12-20 and 2026-12-22; ADR-025, ADR-057)*. The broker receives a new channel to the gate when
+  the gate was replaced, and the runtime one to the placement scheduler when that was. And the
+  runtime receives each instance's channel from the launcher, after it has started. On Windows, a
+  process that a confined process starts shares its confinement, so the
   runtime can't start an instance itself without the instance sharing the runtime's. An instance
   gets its one channel when it starts, and never another. A handle is a number in the runtime's
   table for one instance, and the instance's one channel is how it names it. No channel crosses a

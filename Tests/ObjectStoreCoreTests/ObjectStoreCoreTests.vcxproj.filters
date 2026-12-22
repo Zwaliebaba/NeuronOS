@@ -2,9 +2,15 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="CommitJudgeTests.cpp" />
+    <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ObjectStoreTests.cpp" />
+    <ClCompile Include="StoreIndexTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="StoreClient.h" />
+    <ClInclude Include="StoreFixtures.h" />
+    <ClInclude Include="StoreMachine.h" />
   </ItemGroup>
 </Project>
