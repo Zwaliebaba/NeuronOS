@@ -101,6 +101,9 @@ private:
   std::map<std::uint64_t, Arrived> m_arrived;
   std::uint64_t m_lastArrived = 0;
   bool m_isLauncherGone = false;
+  /// The broker or the store is gone, so the launcher ends every service (ADR-057). Until it does, the runtime hears
+  /// only the launcher: a call that ended because its channel closed is no answer, and nothing rests on it.
+  bool m_isEnding = false;
 };
 
 } // namespace Neuron::RuntimeServiceCore

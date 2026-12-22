@@ -389,6 +389,7 @@ private:
   void AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values = {}) noexcept;
   void AnswerInstance(std::uint64_t _instance, std::uint64_t _call, PCode::Outcome _outcome, std::uint32_t _detail,
                       std::vector<std::uint8_t> _values) noexcept;
+  void AbandonCallOut(Serving& _serving) noexcept;
   void ContinueCallOut(Serving& _serving) noexcept;
   void WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept;
   void FlushConsole(Serving& _serving) noexcept;

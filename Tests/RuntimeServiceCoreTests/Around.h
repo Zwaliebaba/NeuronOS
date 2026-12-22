@@ -31,6 +31,9 @@ struct Desk
   std::deque<Request> toServe;
   std::map<std::uint64_t, CallerAnswer> answers;
   std::uint64_t startCount = 0; // of the runtime
+  bool isBrokerToEnd = false;   // a test sets it, and the broker's channel is closed at the next turn
+  bool isBrokerEnded = false;
+  std::uint64_t heardAfterBrokerEnded = 0; // calls and answers of the runtime's that arrived after that
 };
 
 inline constexpr std::uint64_t DESK_TICK_NANOSECONDS = 5'000'000;
@@ -146,6 +149,7 @@ private:
   void OnCall(const LinkKey& _key, Ipc::Connection& _calls, const Ipc::CallArrived& _arrived,
               std::vector<std::uint64_t>& _outLaunched) noexcept
   {
+    m_desk.heardAfterBrokerEnded += m_desk.isBrokerEnded ? 1 : 0;
     if (_key.first == Neighbor::Instance)
     {
       const auto request = Encoding::ReadRuntimeToInstance(_arrived.record);
@@ -199,6 +203,12 @@ private:
 
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept
   {
+    if (const auto broker = m_links.find({Neighbor::Broker, 0}); broker != m_links.end() && m_desk.isBrokerToEnd)
+    {
+      broker->second->Close();
+      m_links.erase(broker);
+      m_desk.isBrokerEnded = true;
+    }
     if (const auto broker = m_links.find({Neighbor::Broker, 0}); broker != m_links.end())
     {
       while (!m_desk.toServe.empty())
@@ -241,6 +251,8 @@ private:
         }
         else if (key.first == Neighbor::Instance)
         {
+          // An answer, and not the instance's own deadline ending its call.
+          m_desk.heardAfterBrokerEnded += m_desk.isBrokerEnded && std::holds_alternative<Ipc::AnswerArrived>(*event) ? 1 : 0;
           TakeReply(key.second, *event);
         }
       }

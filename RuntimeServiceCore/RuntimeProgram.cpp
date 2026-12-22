@@ -103,11 +103,11 @@ void RuntimeProgram::DropLink(const LinkKey& _key) noexcept
   }
   Link link = std::move(found->second);
   m_links.erase(found);
-  // Closing it ends every call that is out, and the core hears of each.
+  // Closing it ends every call that is out, and the core hears of each, unless everything is about to be ended.
   link.link->Close();
   while (const auto event = link.link->Calls().NextEvent())
   {
-    if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event))
+    if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event); ended != nullptr && !m_isEnding)
     {
       if (const auto tag = link.tags.find(static_cast<std::uint64_t>(ended->call)); tag != link.tags.end())
       {
@@ -117,7 +117,10 @@ void RuntimeProgram::DropLink(const LinkKey& _key) noexcept
   }
   for (const OutgoingCall& call : link.waiting)
   {
-    m_core.OnCallEnded(call.tag, Ipc::CallEnd::NotSent, Now());
+    if (!m_isEnding)
+    {
+      m_core.OnCallEnded(call.tag, Ipc::CallEnd::NotSent, Now());
+    }
   }
   for (const auto& [own, number] : link.arrived)
   {
@@ -166,7 +169,7 @@ Platform::NextTurn RuntimeProgram::OnEvent(const Platform::Event& _event) noexce
     {
       AddLink({Neighbor::Placement, 0}, handed->channel);
     }
-    else if (handed->label != 0 && handed->label <= Encoding::INSTANCE_NUMBER_MAX && m_core.HasInstance(handed->label))
+    else if (handed->label != 0 && handed->label <= Encoding::INSTANCE_NUMBER_MAX && !m_isEnding && m_core.HasInstance(handed->label))
     {
       AddLink({Neighbor::Instance, handed->label}, handed->channel);
       m_core.OnInstanceChannel(handed->label, Now());
@@ -188,12 +191,26 @@ bool RuntimeProgram::TakeEvents() noexcept
 {
   bool wasAny = false;
   std::vector<LinkKey> closed;
+  // First, because the calls a closed connection ends come before the word that it closed.
+  for (const Neighbor neighbor : {Neighbor::Broker, Neighbor::Store})
+  {
+    const auto found = m_links.find({neighbor, 0});
+    m_isEnding = m_isEnding || (found != m_links.end() && found->second.link->Calls().IsClosed());
+  }
   for (auto& [key, link] : m_links)
   {
     Ipc::Connection& calls = link.link->Calls();
     while (auto event = calls.NextEvent())
     {
       wasAny = true;
+      if (m_isEnding && key.first != Neighbor::Launcher)
+      {
+        if (std::holds_alternative<Ipc::ConnectionClosed>(*event))
+        {
+          closed.push_back(key);
+        }
+        continue;
+      }
       if (auto* answered = std::get_if<Ipc::AnswerArrived>(&*event))
       {
         if (const auto tag = link.tags.find(static_cast<std::uint64_t>(answered->call)); tag != link.tags.end())
@@ -233,7 +250,7 @@ bool RuntimeProgram::TakeEvents() noexcept
   for (const LinkKey& key : closed)
   {
     DropLink(key);
-    if (key.first == Neighbor::Instance)
+    if (key.first == Neighbor::Instance && !m_isEnding)
     {
       m_core.OnInstanceGone(key.second, Now());
     }
@@ -334,13 +351,17 @@ bool RuntimeProgram::CarryOutputs() noexcept
   std::vector<Output> outputs = m_core.TakeOutputs();
   for (Output& output : outputs)
   {
-    if (auto* call = std::get_if<OutgoingCall>(&output))
-    {
-      Call(std::move(*call));
-    }
-    else if (const auto* answer = std::get_if<OutgoingAnswer>(&output))
+    if (const auto* answer = std::get_if<OutgoingAnswer>(&output); answer != nullptr && (!m_isEnding || answer->to == Neighbor::Launcher))
     {
       Answer(*answer);
+    }
+    else if (m_isEnding)
+    {
+      continue; // only the launcher is answered now
+    }
+    else if (auto* call = std::get_if<OutgoingCall>(&output))
+    {
+      Call(std::move(*call));
     }
     else if (const auto* text = std::get_if<ConsoleText>(&output))
     {
@@ -360,7 +381,7 @@ Platform::NextTurn RuntimeProgram::EndTurn() noexcept
   for (std::uint32_t round = 0; round < ROUNDS_MAX; ++round)
   {
     const bool hadEvents = TakeEvents();
-    if (m_core.NextDeadlineNanoseconds() <= m_port.MonotonicNanoseconds())
+    if (!m_isEnding && m_core.NextDeadlineNanoseconds() <= m_port.MonotonicNanoseconds())
     {
       m_core.OnTime(Now());
     }
@@ -371,7 +392,7 @@ Platform::NextTurn RuntimeProgram::EndTurn() noexcept
     }
   }
   Platform::NextTurn next;
-  next.deadlineNanoseconds = m_core.NextDeadlineNanoseconds();
+  next.deadlineNanoseconds = m_isEnding ? Ipc::NO_DEADLINE : m_core.NextDeadlineNanoseconds();
   for (auto& [key, link] : m_links)
   {
     link.link->SendWaiting();

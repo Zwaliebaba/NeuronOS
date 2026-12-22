@@ -144,10 +144,19 @@ meet. This ADR does. What an instance is handed is in
 - **It answers `StopService` with an empty record and ends with status 0**, and goes on when any
   channel but the launcher's closes (ADR-056). A new channel for placement replaces the old one.
 - **A channel for an instance nobody waits for is closed.**
+- **Once the broker's or the store's channel has closed, the runtime hears only the launcher.** The
+  launcher then ends every service (ADR-057). A call that ended because its channel closed is no
+  answer: taken for one, a component would be told *timed out*, go on, and have its end stored
+  before the restart, and a started program would then never run again. So nothing is handed to the
+  core, no instance is answered and nothing is stored, until the launcher asks the runtime to stop.
+- **A call out from an instance while its last one is still open ends that one as *timed out*.** A
+  call ends for its caller at its deadline (ADR-044), so the instance has gone on. What was asked
+  for the old call is dropped, so that a late answer is not taken for the new call's. A write that
+  had been handed to the broker counts as sent to the receiver its note names, and can be kept.
 
 ## How it was tested
 
-`Tests/RuntimeServiceCoreTests`, 38 tests. The store, the broker with one other machine behind it,
+`Tests/RuntimeServiceCoreTests`, 40 tests. The store, the broker with one other machine behind it,
 placement, the launcher and the instances are a model that keeps exactly what a real installation
 keeps through a crash.
 
@@ -170,6 +179,9 @@ keeps through a crash.
   installation started once more after the end. Checked: the write took effect once here and there,
   the end with status 0 is on record, the console was told at most once, and a later start says
   nothing, sends nothing and starts no instance.
+- **Three faults found by the first run with the real services** (P19) each have a test that fails
+  without the change: a watch that asked the store about this device too, a post whose answer came
+  after the instance's deadline, and the broker's channel closing under a call.
 - Five mistakes were put into the core on purpose to see the tests fail; four did. The fifth showed
   that storing the start before the first call out is only visible when that call is a read, and a
   test for that was added.

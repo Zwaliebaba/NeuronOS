@@ -175,6 +175,31 @@ public:
     TryEveryCrash(3, FaultAfterPost, true, PCode::Outcome::NeedsChecking);
   }
 
+  TEST_METHOD(TheProgramDoesNothingMoreOnceTheBrokerIsGone)
+  {
+    // The broker's end has the launcher end every service (ADR-057). Until it does, the runtime must not take the
+    // ended calls for answers: the component would be told *timed out*, go on, and have its end stored.
+    SimulatedRun run(5, TallyApp, true);
+    run.world.lostReplies.insert(1); // the post stays out
+    run.desk.toServe.push_back(
+      {.number = 1,
+       .call = CallFor(
+         TALLY, TALLY_INTERFACE, RECORD,
+         Encoding::FirstSend{.intent = INTENT,
+                             .endsAtNanoseconds = static_cast<std::uint64_t>(SimulatedPlatform::SimulationSettings{}.wallClockNanoseconds) +
+                                                  3600 * ONE_SECOND},
+         Bytes64(static_cast<std::uint64_t>(AMOUNT))),
+       .waitNanoseconds = 60 * ONE_SECOND});
+    Assert::IsTrue(run.RunUntil([&run] { return run.world.sendCount == 1; }, 10 * ONE_SECOND), L"the post is on its way");
+    const std::size_t keptCount = run.world.kept.size();
+    run.desk.isBrokerToEnd = true;
+    Disregard(run.RunUntil([] { return false; }, 5 * ONE_SECOND));
+    Assert::IsTrue(run.desk.isBrokerEnded, L"the broker's channel was closed");
+    Assert::AreEqual(std::uint64_t{0}, run.desk.heardAfterBrokerEnded, L"the runtime asked or answered something after that");
+    Assert::AreEqual(keptCount, run.world.kept.size(), L"or stored something");
+    Assert::AreEqual(std::uint64_t{1}, run.desk.startCount, L"and it waits to be ended");
+  }
+
   TEST_METHOD(TheProgramStopsWhenTheLauncherAsks)
   {
     SimulatedPlatform::SeededChoices choices(4);

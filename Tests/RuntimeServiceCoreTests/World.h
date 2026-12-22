@@ -233,6 +233,7 @@ public:
   std::uint64_t sendCount = 0;         // of the calls the broker was asked to send, over all runs
   std::set<std::uint64_t> lostReplies; // which of them arrive and are served, while their answer never comes back
   std::set<std::uint64_t> downSends;   // which of them find no way to the other machine
+  std::set<std::uint64_t> lateSends;   // which of them are answered only after the instance's own call has timed out
   std::set<std::uint64_t> conflicts;   // which commits of a version find that the heads moved
   std::uint64_t commitCount = 0;
   App tallyApp;

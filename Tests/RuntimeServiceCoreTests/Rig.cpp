@@ -223,7 +223,26 @@ void Rig::Take(Item _item)
         return;
       }
     }
+    bool isLate = false;
+    if (call.to == Neighbor::Broker)
+    {
+      const auto request = Encoding::ReadRuntimeToBroker(call.record);
+      isLate = request && std::holds_alternative<Encoding::SendCall>(*request) && m_world.lateSends.contains(m_world.sendCount + 1);
+    }
     auto answer = m_world.Serve(call.to, call.record);
+    if (isLate)
+    {
+      // The instance's call ends at its own side first (ADR-044), and it goes on before the broker's answer is here.
+      for (auto& [number, instance] : m_instances)
+      {
+        if (instance.fake.isEntered && instance.fake.component == TALLY_COMPONENT)
+        {
+          instance.fake.replies.push_back({.outcome = PCode::Outcome::TimedOut, .detail = 0, .values = {}});
+          StepApp(number);
+          break;
+        }
+      }
+    }
     if (!answer)
     {
       m_unanswered[call.tag] = call.deadlineNanoseconds;

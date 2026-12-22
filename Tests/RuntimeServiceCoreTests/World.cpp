@@ -330,9 +330,14 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
     if (const auto found = objects.find(sync->object); found != objects.end())
     {
       // The other machine lacks what was written here while there was no way to it.
+      // And this device counts as lacking everything, as the real store has it: it never tells itself what it holds.
       const std::uint64_t held = found->second.versions.size() + 1;
-      done(Encoding::SyncStateRead{.heldCount = held,
-                                   .missingCounts = std::vector<std::uint64_t>(sync->devices.size(), isLinkUp ? 0 : held - 1)});
+      Encoding::SyncStateRead read{.heldCount = held, .missingCounts = {}};
+      for (const Crypto::Hash256& device : sync->devices)
+      {
+        read.missingCounts.push_back(device == EDGE ? held : (isLinkUp ? 0 : held - 1));
+      }
+      done(std::move(read));
     }
   }
   return Encoding::WriteRuntimeToStoreAnswer(answer).value_or(std::vector<std::uint8_t>{});
@@ -347,11 +352,18 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   if (const auto* hosts = std::get_if<Encoding::FindHosts>(&_request))
   {
     const bool isLedger = hosts->object == LEDGER;
-    done(Encoding::HostsFound{.hosts = {{.device = isLedger ? CENTRAL : EDGE,
-                                         .role = Encoding::DeviceRole::Home,
-                                         .nodePlace = std::nullopt,
-                                         .isThisDevice = !isLedger,
-                                         .isReachable = !isLedger || isLinkUp}}});
+    Encoding::HostsFound found{.hosts = {{.device = isLedger ? CENTRAL : EDGE,
+                                          .role = Encoding::DeviceRole::Home,
+                                          .nodePlace = std::nullopt,
+                                          .isThisDevice = !isLedger,
+                                          .isReachable = !isLedger || isLinkUp}}};
+    if (hosts->object == TALLY)
+    {
+      // The merge object is hosted on both machines (Design/ActiveObjects.md, "The demonstrator").
+      found.hosts.push_back(
+        {.device = CENTRAL, .role = Encoding::DeviceRole::Home, .nodePlace = std::nullopt, .isThisDevice = false, .isReachable = isLinkUp});
+    }
+    done(std::move(found));
   }
   else if (const auto* capabilities = std::get_if<Encoding::FindCapabilities>(&_request))
   {

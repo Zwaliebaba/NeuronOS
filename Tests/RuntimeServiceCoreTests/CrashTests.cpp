@@ -138,6 +138,24 @@ public:
                  { Check(_result, _result.answer && _result.answer->outcome == PCode::Outcome::Done, L"the caller was not told done"); });
   }
 
+  TEST_METHOD(AWriteWhoseAnswerComesAfterTheInstancesDeadlineCanBeKept)
+  {
+    // The post's call ends for the instance at its deadline. The component keeps the post and returns, and only then
+    // is the broker's answer here. The keep is taken, and the post, which did go out, takes effect once.
+    World world;
+    world.tallyApp = TallyApp;
+    world.lateSends.insert(1);
+    Rig rig(world);
+    const Settled settled = CallUntilSettled(rig, TALLY, TALLY_INTERFACE, INTENT, Bytes64(static_cast<std::uint64_t>(AMOUNT)));
+    rig.Run(3600 * ONE_SECOND);
+    const Result result = CheckPromises(world, settled, rig.stepCount);
+    Assert::IsTrue(result.broken.empty(), result.broken.c_str());
+    Assert::AreEqual(std::size_t{1}, settled.seen.size(), L"the first answer is one to stop at");
+    Assert::IsTrue(settled.answer && settled.answer->outcome == PCode::Outcome::Done && settled.answer->isWorkOwed,
+                   L"done, with work owed");
+    Assert::AreEqual(AMOUNT, world.ledger.total);
+  }
+
   TEST_METHOD(AnIntentTakesEffectOnceWhenTheComponentKeepsNothing)
   {
     // Whatever the faults, the component is never handed an answer that denies a post the ledger has.

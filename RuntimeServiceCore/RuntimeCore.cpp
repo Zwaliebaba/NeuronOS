@@ -871,13 +871,9 @@ bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, E
     {
       binding = KeeperBinding{};
     }
-    else if (entry.hash == m_settings.interfaces.watch)
+    else if (entry.linkKind == PCode::LinkKind::Splittable && entry.hash != m_settings.interfaces.watch)
     {
-      return false; // only a program the installation starts is given one (ADR-061)
-    }
-    else if (entry.linkKind == PCode::LinkKind::Splittable)
-    {
-      // The next thing the object was delegated that it may call, in the order the broker holds them (ADR-061).
+      // A watch is only for a program the installation starts (ADR-061). The next thing the object was delegated that it may call, in the order the broker holds them (ADR-061).
       while (nextGranted < _serving.granted.size() && ((_serving.granted[nextGranted].rights & Encoding::RIGHT_INVOKE) == 0 ||
                                                        _serving.granted[nextGranted].capability.object == _serving.object))
       {
@@ -1578,15 +1574,20 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       _serving.isWatchReading = false;
       return;
     }
-    if (found->hosts.empty())
-    {
-      OnWatchRead(_serving, false);
-      return;
-    }
+    // The store counts a device as lacking a change until that device's own store said it holds it, this one included
+    // (ADR-111). What is asked is whether the others have what is here.
     Encoding::ReadSyncState read{.object = watch->object, .devices = {}};
     for (const Encoding::HostCandidate& host : found->hosts)
     {
-      read.devices.push_back(host.device);
+      if (!host.isThisDevice)
+      {
+        read.devices.push_back(host.device);
+      }
+    }
+    if (read.devices.empty())
+    {
+      OnWatchRead(_serving, false);
+      return;
     }
     AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(read), What::WatchSync);
     return;
@@ -1647,15 +1648,15 @@ void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::u
     AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue), {});
     return;
   }
-  if (serving->stage == Stage::Entered && serving->callOut &&
-      std::holds_alternative<WatchBinding>(serving->handles[serving->callOut->binding]))
+  if (serving->stage == Stage::Entered && serving->callOut)
   {
-    // An instance makes one call at a time, so its wait for a change has ended at its side.
-    serving->callOut.reset();
+    // An instance makes one call at a time, and a call ends for its caller at its deadline (ADR-044). So the call
+    // before this one has ended at the instance's side, as *timed out*, while its answer was still on the way here.
+    AbandonCallOut(*serving);
   }
   if (serving->stage != Stage::Entered || serving->callOut)
   {
-    // An instance makes one call at a time, and none when it is not in one.
+    // An instance makes no call when it is not in one.
     AnswerInstance(_instance, _call, PCode::Outcome::Busy, 0, {});
     return;
   }
@@ -1684,6 +1685,40 @@ void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::u
                                   .nextCandidate = 0,
                                   .isRetrySend = false};
   ContinueCallOut(*serving);
+}
+
+void RuntimeCore::AbandonCallOut(Serving& _serving) noexcept
+{
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  const CallOutState& callOut = *_serving.callOut;
+  if (callOut.isWrite && std::holds_alternative<RemoteBinding>(_serving.handles[callOut.binding]))
+  {
+    // The instance saw *timed out*. If the write has a note it was handed to the broker, and may still go out after
+    // this: it stays with the receiver the note names, and whoever keeps it sends it there, marked.
+    const std::uint64_t callNumber = callOut.request.callNumber;
+    const auto note = std::ranges::find(_serving.record.sent, callNumber, &SentNote::callNumber);
+    const bool wasSent = note != _serving.record.sent.end() && !_serving.unsentCalls.contains(callNumber);
+    _serving.hasSentWrite = _serving.hasSentWrite || wasSent;
+    _serving.lastWrite = LastWrite{.callNumber = callNumber,
+                                   .outcome = PCode::Outcome::TimedOut,
+                                   .binding = callOut.binding,
+                                   .operation = callOut.request.operation,
+                                   .values = callOut.request.values,
+                                   .receiver = wasSent ? std::optional(note->receiver) : std::nullopt,
+                                   .isKept = false};
+  }
+  // Whatever was asked for that call is answered to nobody: a late answer must not be taken for the next call's.
+  const std::uint64_t id = _serving.id;
+  const auto erased =
+    std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id && _entry.second.what != What::Enter; });
+  _serving.waitingCount -= static_cast<std::uint32_t>(std::min<std::size_t>(erased, _serving.waitingCount));
+  _serving.reading.reset();
+  _serving.isWatchReading = false;
+  _serving.isWatchStale = false;
+  _serving.callOut.reset();
 }
 
 void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
