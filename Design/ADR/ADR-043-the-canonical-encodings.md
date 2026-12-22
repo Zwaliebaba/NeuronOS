@@ -1,6 +1,7 @@
 # ADR-043 — The canonical encodings
 
-**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+**Status:** two of its choices were accepted by the owner on 2026-12-22: that a change carries no time, and that a call
+names its token by hash. The rest is not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
 Every number and layout here becomes permanent with the first record that leaves a test, so the points under
 [What is worth a second look](#what-is-worth-a-second-look) are best read before then.
 
@@ -172,9 +173,9 @@ These went beyond what the design says, or chose where it left a choice:
   epoch, the epoch's record names the object, and the object's name is the creation's hash.
 - **A manifest names its version by device and chain number**, because the change names the manifest and the two can't
   hold each other's hash.
-- **A change carries no time**, since nothing about its admission may depend on one (R25). A history that shows dates
-  needs them from somewhere else.
-- **A token is named in a call by its hash and travels beside it**, in a credentials record, only when the receiver may
+- **A change carries no time** *(accepted by the owner, 2026-12-22)*, since nothing about its admission may depend on one
+  (R25). The system can't show when a change was made: an app that needs a time stores one itself.
+- **A token is named in a call by its hash and travels beside it** *(accepted by the owner, 2026-12-22)*, in a credentials record, only when the receiver may
   not have it. This settles the question Identity.md left to the call's encoding. A receiver without it answers
   *rejected*, with nothing done, and the call is sent again with it.
 - **The time left is in the call between machines.** Between two processes it is in the IPC's framing, which fills it in
