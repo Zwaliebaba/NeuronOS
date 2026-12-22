@@ -123,8 +123,8 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
 ## Known limits
 
 - **A thief with an unlocked device can fill the log.** Any interactive device can suspend another, each suspension is
-  an event, and the rules judge at most 512. Then nothing more is taken, a removal included. It needs a bound for each
-  signer, which is a change to the rules.
+  an event, and the rules judge at most 512. Then nothing more is taken, a removal included. ADR-032
+  has it as an open limit, with the change to the rules that would close it.
 - **Secrets pass through the IPC's buffers, which are not wiped** (R15). It is the device's own keys, once at each
   start.
 - **The answer to a call is not signed.** Until the session has its cipher, whoever is on the network can forge one.
