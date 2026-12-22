@@ -18,6 +18,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -27,7 +28,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <span>
-#include <variant>
 
 namespace Neuron::EncodingFuzz
 {
@@ -58,14 +58,14 @@ template <auto Read, auto Write> void CheckRecord(std::span<const std::uint8_t> 
 void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 {
   CheckRecord<Encoding::ReadCallRecord, Encoding::WriteCallRecord>(_bytes);
-  // Every call to another machine that is read has a fingerprint, and no other call does.
+  // Every call that is read has a fingerprint.
   const auto call = Encoding::ReadCallRecord(_bytes);
-  Require(!call || Encoding::FingerprintOf(*call).has_value() == std::holds_alternative<Encoding::MachineRoute>(call->route));
+  Require(!call || Encoding::FingerprintOf(*call).has_value());
 }
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 15> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -75,6 +75,7 @@ constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadAnswerRecord, Encoding::WriteAnswerRecord>,
                                        CheckRecord<Encoding::ReadCredentials, Encoding::WriteCredentials>,
                                        CheckRecord<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>,
+                                       CheckRecord<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>,
                                        CheckRecord<Encoding::ReadServiceStart, Encoding::WriteServiceStart>,
                                        CheckRecord<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>,
                                        CheckRecord<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>,

@@ -137,10 +137,17 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ChannelTests.cpp" />
+    <ClCompile Include="ChoicesTests.cpp" />
+    <ClCompile Include="PortTests.cpp" />
+    <ClCompile Include="ProcessTests.cpp" />
+    <ClCompile Include="SimulationTests.cpp" />
+    <ClCompile Include="StoreTests.cpp" />
+    <ClCompile Include="UdpTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="HandDriven.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">

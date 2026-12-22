@@ -42,6 +42,19 @@ namespace Neuron::Encoding
 /// template is left undefined, so that a number without a stated end does not compile.
 template <class Number> struct LastNumber;
 
+/// An element of a list before it is read. A number that has a stated list starts as one of that list, never as zero.
+template <class Element> [[nodiscard]] Element Unread() noexcept
+{
+  if constexpr (std::is_enum_v<Element>)
+  {
+    return LastNumber<Element>::VALUE;
+  }
+  else
+  {
+    return Element{};
+  }
+}
+
 /// A record or a part of one that is described by a Describe of its own. A part with no field has no bytes.
 template <class Archive, class Part> void DescribePart(Archive& _archive, Part& _part) noexcept
 {
@@ -291,8 +304,9 @@ public:
     _outList.clear();
     for (std::uint32_t index = 0; index < count && m_fault == EncodingFault::None; ++index)
     {
-      _outList.emplace_back();
-      _describe(_outList.back());
+      Element element = Unread<Element>();
+      _describe(element);
+      _outList.push_back(std::move(element));
     }
   }
 

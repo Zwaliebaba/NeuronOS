@@ -150,7 +150,11 @@ PROJECTS = {
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
+  "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "Hello": "Apps/Hello",
+  "Caller": "Apps/Caller",
+  "Ledger": "Apps/Ledger",
+  "Tally": "Apps/Tally",
 }
 APPS_DIRECTORY = "Apps"
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
@@ -212,6 +216,7 @@ ALLOWED_DEPENDENCIES = {
   "StoreFuzz": {"Platform"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
+  "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
@@ -259,6 +264,9 @@ ALLOWED_DEPENDENCIES = {
   "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
+  "Caller": {APP_COMPILER},
+  "Ledger": {APP_COMPILER},
+  "Tally": {APP_COMPILER},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

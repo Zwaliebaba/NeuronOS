@@ -12,6 +12,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tests/EncodingTests/SampleValues.h"
@@ -86,13 +87,14 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_CREATE_ACTIVE_OBJECT, CHANGE},
   Sample{SAMPLE_WRITE, CHANGE},
   Sample{SAMPLE_MANIFEST_OF_TWO_CHUNKS, ReadAndWrite<Encoding::ReadManifest, Encoding::WriteManifest>},
-  Sample{SAMPLE_CHANNEL_WRITE, CALL},
+  Sample{SAMPLE_MACHINE_READ, CALL},
   Sample{SAMPLE_MACHINE_FIRST_SEND, CALL},
   Sample{SAMPLE_MACHINE_RETRY, CALL},
   Sample{SAMPLE_ANSWER_DONE, ANSWER},
   Sample{SAMPLE_ANSWER_OWED, ANSWER},
   Sample{SAMPLE_CREDENTIALS_OF_EACH_KIND, ReadAndWrite<Encoding::ReadCredentials, Encoding::WriteCredentials>},
   Sample{SAMPLE_SIGNATURES, ReadAndWrite<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>},
+  Sample{SAMPLE_STARTED_PROGRAM, ReadAndWrite<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>},
   Sample{SAMPLE_START_GATE, SERVICE_START},
   Sample{SAMPLE_START_BROKER_WITH_PEER, SERVICE_START},
   Sample{SAMPLE_START_PLACEMENT, SERVICE_START},

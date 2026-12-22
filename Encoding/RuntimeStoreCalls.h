@@ -1,0 +1,216 @@
+// Encoding/RuntimeStoreCalls.h
+//
+// The calls between the runtime and the object store (ADR-111). The store holds ciphertext and signed records, and
+// says nothing about whether a change counts: the runtime asks the identity broker that.
+//
+// Every answer, to a read as well, is given only once what it rests on is durable, so no call asks about that. A write
+// to an object is not here. It takes a number on this device's chain, so it goes through the broker.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/EncodingFault.h"
+#include "Encoding/KeptCalls.h"
+#include "Encoding/ServiceAnswer.h"
+#include "Encoding/ServiceParts.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+/// A chunk, a manifest or a component. The largest component a store hands out in one answer is what fits.
+inline constexpr std::size_t STORED_ITEM_BYTES_MAX = SERVICE_RECORD_BYTES_MAX - 1024;
+
+// ── The runtime asks the store ──
+
+struct ReadObject
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const ReadObject&) const = default;
+};
+
+/// The object's writes, in an order in which each comes after those it follows. The order is this store's own and
+/// never changes, so a reader that comes back asks from where it stopped.
+struct ReadChanges
+{
+  Crypto::Hash256 object{};
+  std::uint64_t start = 0; // how many to pass over
+
+  bool operator==(const ReadChanges&) const = default;
+};
+
+enum class StoredItemKind : std::uint8_t
+{
+  Chunk = 1,
+  Manifest = 2,
+  Component = 3
+};
+
+/// *Not available offline* where neither this store nor a device it reaches within the deadline holds it.
+struct ReadItem
+{
+  StoredItemKind kind = StoredItemKind::Chunk;
+  Crypto::Hash256 name{};
+  Crypto::Hash256 object{}; // that it is wanted for, which decides what other devices may be asked
+
+  bool operator==(const ReadItem&) const = default;
+};
+
+/// Stores a chunk that a version will name.
+struct KeepChunk
+{
+  Crypto::Hash256 object{};
+  std::vector<std::uint8_t> chunk; // as it is stored, encrypted
+
+  bool operator==(const KeepChunk&) const = default;
+};
+
+/// Sets and forgets values of the runtime's in one durable step, which holds 4 MiB as a commit of the broker's does
+/// (Encoding/BrokerStoreCalls.h).
+struct CommitKeptValues
+{
+  std::vector<KeptValue> set;          // in ascending order of their names
+  std::vector<Crypto::Hash256> forget; // in ascending order, and none that is set
+
+  bool operator==(const CommitKeptValues&) const = default;
+};
+
+/// Whether an intent has been carried out here, and with which reply.
+struct ReadServedIntent
+{
+  Crypto::Hash256 intent{};
+
+  bool operator==(const ReadServedIntent&) const = default;
+};
+
+/// How much of an object each of these devices still lacks, as far as this store knows: what an app is shown as *not yet
+/// synced*. The store does not know who hosts an object, so the runtime names the devices it cares about.
+struct ReadSyncState
+{
+  Crypto::Hash256 object{};
+  std::vector<Crypto::Hash256> devices; // at least one
+
+  bool operator==(const ReadSyncState&) const = default;
+};
+
+using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
+                                    ListKeptValues, ReadSyncState>;
+
+struct ObjectRead
+{
+  std::vector<std::uint8_t> creation; // the Change that created it
+  std::vector<Crypto::Hash256> heads; // the changes nothing follows yet, in ascending order; the creation at first
+  std::uint64_t changeCount = 0;      // of its writes
+
+  bool operator==(const ObjectRead&) const = default;
+};
+
+struct StoredVersion
+{
+  std::vector<std::uint8_t> change;
+  std::vector<std::uint8_t> manifest;
+
+  bool operator==(const StoredVersion&) const = default;
+};
+
+struct ChangesRead
+{
+  std::vector<StoredVersion> versions;
+  bool isLast = false; // there were no more when this was answered
+
+  bool operator==(const ChangesRead&) const = default;
+};
+
+struct ItemRead
+{
+  std::vector<std::uint8_t> bytes;
+
+  bool operator==(const ItemRead&) const = default;
+};
+
+struct ChunkKept
+{
+  Crypto::Hash256 name{};
+
+  bool operator==(const ChunkKept&) const = default;
+};
+
+struct KeptValuesCommitted
+{
+  bool operator==(const KeptValuesCommitted&) const = default;
+};
+
+struct ServedIntentRead
+{
+  std::optional<ServedIntent> served;
+
+  bool operator==(const ServedIntentRead&) const = default;
+};
+
+/// A device lacks a change until its own store has said that it holds it. So a count may be too high while a device is
+/// away, and is never too low. Zero is *synced*.
+struct SyncStateRead
+{
+  std::uint64_t heldCount = 0;              // of the object's changes here, its creation among them; never zero
+  std::vector<std::uint64_t> missingCounts; // of those, for each device in the order they were asked for
+
+  bool operator==(const SyncStateRead&) const = default;
+};
+
+using RuntimeToStoreAnswer = ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead,
+                                                        KeptValueRead, KeptValuesListed, SyncStateRead>>;
+
+// ── The store asks the runtime ──
+
+/// Another device's changes to this object have arrived. Told of every object, whether the runtime has it open or not.
+struct ObjectChanged
+{
+  Crypto::Hash256 object{};
+  std::uint64_t changeCount = 0;
+
+  bool operator==(const ObjectChanged&) const = default;
+};
+
+/// A device has said that it holds changes to this object that it was not known to hold. Whoever shows the object's sync
+/// state reads it again. A write made here is not told of: its commit was the runtime's own.
+struct SyncStateChanged
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const SyncStateChanged&) const = default;
+};
+
+using StoreToRuntime = std::variant<ObjectChanged, SyncStateChanged>;
+
+struct ObjectChangeTaken
+{
+  bool operator==(const ObjectChangeTaken&) const = default;
+};
+
+struct SyncStateChangeTaken
+{
+  bool operator==(const SyncStateChangeTaken&) const = default;
+};
+
+using StoreToRuntimeAnswer = ServiceAnswer<std::variant<ObjectChangeTaken, SyncStateChangeTaken>>;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToStore(const RuntimeToStore& _request) noexcept;
+[[nodiscard]] std::expected<RuntimeToStore, EncodingFault> ReadRuntimeToStore(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteRuntimeToStoreAnswer(const RuntimeToStoreAnswer& _answer) noexcept;
+[[nodiscard]] std::expected<RuntimeToStoreAnswer, EncodingFault> ReadRuntimeToStoreAnswer(std::span<const std::uint8_t> _bytes) noexcept;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStoreToRuntime(const StoreToRuntime& _request) noexcept;
+[[nodiscard]] std::expected<StoreToRuntime, EncodingFault> ReadStoreToRuntime(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteStoreToRuntimeAnswer(const StoreToRuntimeAnswer& _answer) noexcept;
+[[nodiscard]] std::expected<StoreToRuntimeAnswer, EncodingFault> ReadStoreToRuntimeAnswer(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding
