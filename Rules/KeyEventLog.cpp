@@ -76,6 +76,13 @@ struct RootState
   std::vector<Crypto::Hash256> everKeys;
 };
 
+// A removal of a device that takes effect: it counts, or it is kept while the identity is contested.
+[[nodiscard]] bool Removes(const JudgedLog& _log, const std::vector<EventStanding>& _standings, std::size_t _event) noexcept
+{
+  return _log.events[_event].kind == KeyEventKind::Remove &&
+         (_standings[_event] == EventStanding::Counts || _standings[_event] == EventStanding::Kept);
+}
+
 [[nodiscard]] bool CountsAs(const JudgedLog& _log, const std::vector<EventStanding>& _standings, std::size_t _event,
                             KeyEventKind _kind) noexcept
 {
@@ -162,7 +169,7 @@ struct RootState
 {
   for (std::size_t index = 0; index < _log.events.size(); ++index)
   {
-    if (CountsAs(_log, _standings, index, KeyEventKind::Remove) && _log.events[index].subject == _device)
+    if (Removes(_log, _standings, index) && _log.events[index].subject == _device)
     {
       return true;
     }
@@ -179,6 +186,20 @@ struct RootState
   return _event.kind == KeyEventKind::NameHeir || (_event.kind == KeyEventKind::Remove && _event.namesHeir);
 }
 
+// Whether a later naming of an heir for the same device, which had seen this one and counts, has taken its place.
+[[nodiscard]] bool IsHeirRenamed(const JudgedLog& _log, const std::vector<EventStanding>& _standings, std::size_t _naming) noexcept
+{
+  for (std::size_t index = 0; index < _log.events.size(); ++index)
+  {
+    if (CountsAs(_log, _standings, index, KeyEventKind::NameHeir) && _log.events[index].subject == _log.events[_naming].subject &&
+        index != _naming && TestBit(PastOf(_log, index), _naming))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 [[nodiscard]] Heir HeirIn(const JudgedLog& _log, const std::vector<EventStanding>& _standings,
                           const Crypto::Hash256& _removedDevice) noexcept
 {
@@ -191,7 +212,7 @@ struct RootState
     {
       continue;
     }
-    if (DeviceAddedBy(_log, _standings, event.heir) == NO_EVENT)
+    if (DeviceAddedBy(_log, _standings, event.heir) == NO_EVENT || IsHeirRenamed(_log, _standings, index))
     {
       continue;
     }
@@ -213,8 +234,7 @@ struct RootState
   std::uint64_t lowest = UINT64_MAX;
   for (std::size_t index = 0; index < _log.events.size(); ++index)
   {
-    if (CountsAs(_log, _standings, index, KeyEventKind::Remove) && _log.events[index].subject == _device &&
-        _log.events[index].link.number < lowest)
+    if (Removes(_log, _standings, index) && _log.events[index].subject == _device && _log.events[index].link.number < lowest)
     {
       lowest = _log.events[index].link.number;
     }
@@ -225,6 +245,27 @@ struct RootState
 [[nodiscard]] bool IsKnownKey(const RootState& _state, const Crypto::Hash256& _key) noexcept
 {
   return std::find(_state.everKeys.begin(), _state.everKeys.end(), _key) != _state.everKeys.end();
+}
+
+// Whether nobody decides what `_removedDevice` decided: its line of heirs ends at a removed device without an heir, or
+// comes back to a device it has passed.
+[[nodiscard]] bool IsLineFrozen(const JudgedLog& _log, const std::vector<EventStanding>& _standings,
+                                const Crypto::Hash256& _removedDevice) noexcept
+{
+  std::vector<Crypto::Hash256> passed{_removedDevice};
+  for (;;)
+  {
+    const Heir heir = HeirIn(_log, _standings, passed.back());
+    if (!heir.isNamed || std::find(passed.begin(), passed.end(), heir.device) != passed.end())
+    {
+      return true;
+    }
+    if (!IsRemovedIn(_log, _standings, heir.device))
+    {
+      return false;
+    }
+    passed.push_back(heir.device);
+  }
 }
 
 // A device may be named as an heir when it is yours, is not removed and is not the device it takes over from.
@@ -269,8 +310,9 @@ struct RootState
     return DeviceAddedBy(_log, _standings, event.subject) != NO_EVENT;
   }
 
-  // Everything else rests on root authority, and none of that proceeds while the identity is contested (rule 6).
-  if (_isPastContested)
+  // Everything else rests on root authority, and none of that proceeds while the identity is contested (rule 6),
+  // except the switch that ends the contest.
+  if (_isPastContested && event.kind != KeyEventKind::Switch)
   {
     return false;
   }
@@ -299,8 +341,9 @@ struct RootState
     // The heir's start is never above the cut.
     return !event.namesHeir || (MayBeHeir(_log, _standings, event) && event.heirStart.number <= event.link.number);
   case KeyEventKind::NameHeir:
-    // For a device that was removed without an heir, or whose heir no longer stands.
-    return IsRemovedIn(_log, _standings, event.subject) && !HeirIn(_log, _standings, event.subject).isNamed &&
+    // For a removed device that nobody decides for: it has no heir, or its line of heirs ends at a removed device or
+    // in a circle. An heir whose line still works is not replaced.
+    return IsRemovedIn(_log, _standings, event.subject) && IsLineFrozen(_log, _standings, event.subject) &&
            MayBeHeir(_log, _standings, event) && event.heirStart.number <= LowestRemovalCut(_log, _standings, event.subject);
   case KeyEventKind::ReplaceRootKey:
     // The other root key removes the old key and adds a new one, which was never a root key before.
@@ -419,6 +462,7 @@ enum class Settled : std::uint8_t
   // Rule 7. Two switches that had not seen each other are contradictory, and both are void. A switch that stands
   // voids every event that rests on root authority and that had not seen it and that it had not seen.
   std::vector<std::uint8_t> isForcedVoid(eventCount, 0);
+  std::vector<std::uint8_t> isSwitchVoid(eventCount, 0);
   std::vector<std::size_t> contesting;
   std::vector<std::size_t> standingSwitches;
   for (const std::size_t index : candidates)
@@ -446,6 +490,7 @@ enum class Settled : std::uint8_t
         std::any_of(standingSwitches.begin(), standingSwitches.end(),
                     [&](std::size_t _switch) { return AreConcurrent(_log, index, _switch); }))
     {
+      isSwitchVoid[index] = 1;
       isForcedVoid[index] = 1;
     }
   }
@@ -454,6 +499,18 @@ enum class Settled : std::uint8_t
   // those are the contradictory events of rule 6, and they are void. While the identity is contested, nothing that
   // rests on root authority counts unless every contradictory event had seen it (ADR-032), and that can unsettle what
   // a now-void event had voided, so the whole is settled again until nothing more is forced.
+  // Rule 6: contested until the fallback key is used. A switch that stands and had seen a contesting event ends that
+  // contest for itself and for everything that had seen the switch.
+  const auto isEndedFor = [&](std::size_t _contesting, std::size_t _event)
+  {
+    return std::any_of(standingSwitches.begin(), standingSwitches.end(),
+                       [&](std::size_t _switch)
+                       {
+                         return isForcedVoid[_switch] == 0 && TestBit(PastOf(_log, _switch), _contesting) &&
+                                (_switch == _event || TestBit(PastOf(_log, _event), _switch));
+                       });
+  };
+  std::vector<std::uint8_t> isFrozen(eventCount, 0);
   std::vector<Settled> settled;
   for (;;)
   {
@@ -498,10 +555,11 @@ enum class Settled : std::uint8_t
       {
         continue;
       }
-      const bool isUnseen = std::any_of(contesting.begin(), contesting.end(),
-                                        [&](std::size_t _contesting) { return !TestBit(PastOf(_log, _contesting), index); });
+      const bool isUnseen = std::any_of(contesting.begin(), contesting.end(), [&](std::size_t _contesting)
+                                        { return !TestBit(PastOf(_log, _contesting), index) && !isEndedFor(_contesting, index); });
       if (isUnseen)
       {
+        isFrozen[index] = 1;
         isForcedVoid[index] = 1;
         hasForcedMore = true;
       }
@@ -516,7 +574,34 @@ enum class Settled : std::uint8_t
   {
     standings[index] = settled[index] == Settled::Counts ? EventStanding::Counts : EventStanding::Void;
   }
-  _outIsContested = !contesting.empty();
+
+  _outIsContested =
+    std::any_of(contesting.begin(), contesting.end(),
+                [&](std::size_t _contesting)
+                {
+                  return std::none_of(standingSwitches.begin(), standingSwitches.end(), [&](std::size_t _switch)
+                                      { return settled[_switch] == Settled::Counts && TestBit(PastOf(_log, _switch), _contesting); });
+                });
+
+  // While the identity is contested a removal of a device stays in force (ADR-032): one that its own past authorized
+  // and that is void for no other reason than the contest. Otherwise contesting the identity would bring back every
+  // device removed since the two sides parted. A switch that ends the contest ends this too.
+  for (const std::size_t index : candidates)
+  {
+    if (settled[index] == Settled::Counts || _log.events[index].kind != KeyEventKind::Remove || isSwitchVoid[index] != 0)
+    {
+      continue;
+    }
+    const bool isChallenged = std::any_of(_workings.challengers[index].begin(), _workings.challengers[index].end(),
+                                          [&](std::size_t _challenger) { return settled[_challenger] == Settled::Counts; });
+    const std::size_t source = _workings.source[index];
+    const bool isSourceLostToContest = source != NO_EVENT && (settled[source] == Settled::Counts || isFrozen[source] != 0 ||
+                                                              std::find(contesting.begin(), contesting.end(), source) != contesting.end());
+    if (_outIsContested && !isChallenged && isSourceLostToContest)
+    {
+      standings[index] = EventStanding::Kept;
+    }
+  }
   return standings;
 }
 
@@ -634,6 +719,12 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
     std::size_t source = NO_EVENT;
     workings.isAuthorized[index] = IsAuthorized(judged, workings, index, pastStandings, isPastContested, _identity, source) ? 1 : 0;
     workings.source[index] = source;
+    // A removal that the event's own authority had seen is answered already: a switch that names a key again after
+    // its removal gives it back, and what the key signs from then on is not what the removal voids.
+    if (source != NO_EVENT)
+    {
+      std::erase_if(workings.challengers[index], [&](std::size_t _challenger) { return TestBit(PastOf(judged, source), _challenger); });
+    }
   }
 
   within.assign(judged.wordCount, 0);
@@ -648,6 +739,11 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
   judged.rootKeys = roots.keys;
   judged.fallbackCommitment = roots.fallbackCommitment;
   return judged;
+}
+
+bool IsRemovalInForce(const JudgedLog& _log, std::size_t _event) noexcept
+{
+  return _event < _log.events.size() && Removes(_log, _log.standings, _event);
 }
 
 std::size_t FindEvent(const JudgedLog& _log, const Crypto::Hash256& _id) noexcept

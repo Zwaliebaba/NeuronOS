@@ -1,7 +1,7 @@
 # ADR-032 — The rules for authority and commitment, and what the harness found
 
-**Status:** not yet reviewed by the owner. Taken while carrying out the build the owner asked for, 2026-12-22. The
-findings in the last section are for the owner to settle: each is a place where the design as written does not hold.
+**Status:** the owner settled findings 1, 2 and 3 on 2026-12-22, and their answers are in the text below. Finding 6 is
+with the signature work. The fifteen choices are not yet reviewed by the owner.
 
 ## Context
 
@@ -41,6 +41,10 @@ admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
    seen it.** Rule 6 says that both contradictory events are void and stops there. Read literally, that lets a removed
    root key add devices (finding 1 gives the ordering). So everything signed with root authority after the point the
    two sides share is void until a switch. A suspension rests on one device and still works while contested.
+   **A removal of a device stays in force** (the owner's answer to finding 1): one that its own past authorized and
+   that is void only because of the contest has the standing *kept*. The device stays removed and the cut holds, and
+   the event names no heir. A switch that had seen the contest ends it, for itself and for everything that had seen
+   the switch, and what was only kept is void from then on.
 4. **An event signed with root authority is not authorized when its own past is contested.** A switch is the exception.
 5. **A switch is not voided by rule 3.** A removal of the root key that signed a switch does not void the switch: the
    switch voids the removal, as rule 7 says of everything it had not seen.
@@ -52,8 +56,10 @@ admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
 8. **After a lift, a device's work counts again** from the first item that cites a log position containing the lift
    and is signed under a working key whose certificate cites such a position too.
 9. **An heir** must be a device of yours, not removed, and not the device it takes over from, and its start is never
-   above the cut. `Name an heir` is accepted only for a removed device that has no heir standing: an heir is not
-   replaced by naming another. Of two heirs named while apart, the lower start wins, then the lower event hash.
+   above the cut. `Name an heir` is accepted only for a removed device that nobody decides for: it has no heir, or
+   its line of heirs ends at a removed device without one or comes back on itself (the owner's answer to finding
+   2). An heir whose line still works is not replaced. A naming that had seen an earlier one takes its place. Of two
+   heirs named while apart, the lower start wins, then the lower event hash.
 10. **Only the heir's entries that cite the event naming it are decisions.** What it signed before it could know that
     it is the heir is not put in order.
 11. **A fork in the deciding device's own chain at one place holds both entries** until a cut names one branch.
@@ -72,7 +78,7 @@ position its working key's certificate cites.
 
 ### What the harness checks
 
-The harness is five tests in `LogHarnessTests` and `IntentHarnessTests`, beside 67 known-answer tests.
+The harness is six tests in `LogHarnessTests` and `IntentHarnessTests`, beside 69 known-answer tests.
 
 **Key-event logs.** Every log that is a household (two root keys, a laptop, a phone, a headless node) plus up to *n*
 more events from a menu, where each new event had seen any closed set of the earlier ones and was signed either after
@@ -115,9 +121,20 @@ The services call these functions and do not restate a rule. A rule changes here
 choices above are now what the code does, and several of them (3, 7, 9, 14) are visible to you as behaviour, so they
 need the owner's review before the identity broker is built on them.
 
-## Findings: where the design as written does not hold
+## Findings: where the design as written did not hold
 
-Each has a test that fails if the behaviour changes, named `Finding…`.
+Each has a test that fails if the behaviour changes. Where the finding still stands the test is named `Finding…`.
+
+Two more faults were in the rules themselves and not in the design. As first merged, a switch did not end a contest,
+because an event whose past is contested was never authorized and the switch was not excepted
+(`ASwitchEndsAContest`). And a key that a switch names again after its removal signed nothing that counted, because
+the old removal still voided it (`ASwitchThatNamesARemovedKeyGivesItBack`).
+
+The harness had missed both for one reason: every check it made said what must *not* happen, and rules that let
+nothing count pass all of those. It now also checks what must happen, for every ordering: an event that had seen
+everything and has every right to count does count and has its effect, a switch with the committed fallback key
+counts even while contested and ends the contest, work of a device that no event is aimed at is admitted and in
+order, and for intents the plain outcomes are reachable. The second fault was found by those checks.
 
 **1. A removed root key can still contest the identity.** Identity.md, rule 6: "A root key that has been removed
 can't cause it afterwards: by rule 3, whatever it signs that its removal had not seen is void." The ordering:
@@ -134,21 +151,23 @@ that leaks after its removal lets the thief contest the identity at any time. Un
 gains authority: with event 2 void, a device that key 2 adds from the old past counts. Choice 3 reduces this to
 denial: every device added after the shared past stops being yours until the fallback key is used.
 
-It also undoes removals. With a stolen laptop: (2) key 1 replaces key 2, (2b) key 1 removes the laptop, (3) as above
-but having seen the household. The removal is void with everything else after the shared past, and the stolen laptop
-is a device of yours again, with its work admitted, until a switch or until any interactive device suspends it. That
-holds whichever root key signed the removal.
+It would also undo removals. With a stolen laptop: (2) key 1 replaces key 2, (2b) key 1 removes the laptop, (3) as
+above but having seen the household. The removal is void with everything else after the shared past, and the stolen
+laptop would be a device of yours again.
 
-A fix needs something the log does not have today: for example, a removal of a root key that takes effect only once
-a device-signed item has cited it for some period, or removed root keys that are destroyed rather than trusted to be
-gone. This is for the owner. Until then the fallback switch is the only way out, which makes the fallback key more
-exposed to use than the design assumes.
+*Settled by the owner: removals are kept while contested.* The laptop stays removed. The price is symmetry: the
+thief's old key can also remove devices from the old past, and those removals are kept too, so the thief can hold
+every device of the shared past as removed until the switch. Both sides' kept removals end with the switch, after
+which the owner removes again what is to stay removed. Identity.md rule 6 now says this, and that a removed security
+key is destroyed. Preventing the contest itself needs a third party to break the tie between two equal keys, and is
+not attempted. The fallback switch stays the only way out, which makes the fallback key more exposed to use than
+the design assumed.
 
 **2. Two removals that name each other's device as heir leave nobody to decide.** While apart, key 1 removes the
 laptop with the phone as heir, and key 2 removes the phone with the laptop as heir. Each event is in order by its own
-past. Together, every object either device decided is frozen, and `Name an heir` does not apply because each device
-has an heir. The rules freeze the line. A way out, for the owner: let a later event name an heir for a device whose
-heir is itself removed without one.
+past. Together, every object either device decided is frozen, and `Name an heir` did not apply because each device
+has an heir. *Settled by the owner: a new heir may be named* for a removed device whose line of heirs has stopped
+(choice 9). What the replaced heir decided as heir is held.
 
 **3. Other answers of *done* can be taken back.** Objects.md: "A done from a removed deciding device, above its
 heir's start, is the one done that can be taken back." Two more:
@@ -157,6 +176,9 @@ heir's start, is the one done that can be taken back." Two more:
   item as before and decides one place twice, with *done* both times. Nothing was removed. The rules hold both
   entries until a cut names one branch, so one *done* is taken back.
 - Where two heirs were named while apart, what the losing heir decided as heir is held, and it had answered *done*.
+
+*Settled by the owner: document both.* Objects.md now names the three cases. A device that notices its own chain is
+behind what others hold could stop deciding, and that is left for the identity broker.
 
 **4. Citing every withdrawal does not cover a reader that stopped being yours without one.** A device stops being
 yours with no withdrawal event when the event that added it becomes void. Ordering: key 2 adds a tablet; apart from
