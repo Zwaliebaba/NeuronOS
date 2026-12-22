@@ -1,7 +1,7 @@
 # ADR-111 — The calls between the services
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
-Nothing here is stored or leaves the machine, so any of it can change with the next build, apart from the two parts named
+Nothing here is stored or leaves the machine, so any of it can change with the next build, apart from what is named
 under [What this forecloses](#what-this-forecloses).
 
 ## Context
@@ -76,7 +76,8 @@ two numbers the runtime derives it from.
 it that they hold, and not from what it sent. So a count can be too high, never too low, and an app is not told that work is
 safe elsewhere when it may not be. The creation counts too, or an object that was never written would pass for synced. The store doesn't know who hosts an object. The runtime takes the hosts from the broker
 and names them, so a host that was removed no longer holds an object at *not yet synced*. When a device is heard to hold
-more, the store says that the state changed, and the runtime reads it again.
+more, the store says that the state changed, and the runtime reads it again. A device the store has not heard from lacks
+everything, so the count of one that is never reached stays where it is.
 
 ### No record is shared with the wire
 
@@ -206,6 +207,16 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 **Broker to gate**, 1 send datagrams, and **gate to broker**, 1 a message arrived: address; a list of datagrams, bytes.
 Neither has results.
 
+## The programs a runtime starts
+
+`Encoding/StartedPrograms.h` is a record and not a call: a value the store keeps for the runtime, under the name of 31 zero
+bytes and a 1. The runtime starts each program in it once when it starts. The fixture tool writes it, so it is defined where
+both can read it, and it is stored, so it has a version of its own.
+
+**Started programs**: a list of at most 16, each: component, name; the object it is stored for, name; holder, principal;
+arguments, at most 4,096 bytes; imports, a list of at most 64 in the component's order, each 1 the console; 2 an active
+object: capability, and interface, name; or 3 a watched object, name.
+
 ## What is worth a second look
 
 - **The broker is on the path of every write and every call to an active object.** That puts every number and every check in
@@ -235,6 +246,7 @@ Neither has results.
 
 - **A served intent and an entry of a chain are part of the object store's record on disk.** From the first store that is kept,
   a change to either is a new version of that record.
+- **The record of the programs a runtime starts**, from the first installation that is kept.
 - **A second caller of the gate.** Whether a session's keys get a process of their own stays open
   ([Platform.md](../Platform.md#deferred)), and would take a new pair.
 

@@ -118,7 +118,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   starts: an instance still gets its one channel only at start, and the runtime is the one process
   that receives channels later. It does so only because the launcher granted it
   `receivesChannels`, and only from the launcher. The request the launcher reads from the runtime
-  has a fixed shape.
+  has a fixed shape. *(Widened by the owner, 2026-12-22,
+  [ADR-057](ADR-057-what-is-started-again.md): the broker receives a channel too, to a gate that was replaced.)*
 - **Instances of one installation share one AppContainer**, the instance program's. A profile for
   each instance would mean a write to the registry for each one started. They are kept apart by
   the DACL on their process and thread objects, and by holding nothing to open: an instance has no

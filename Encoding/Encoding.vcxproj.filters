@@ -18,6 +18,7 @@
     <ClCompile Include="RuntimePlacementCalls.cpp" />
     <ClCompile Include="RuntimeStoreCalls.cpp" />
     <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
@@ -49,6 +50,7 @@
     <ClInclude Include="ServiceParts.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="WorkingKeyCertificate.h" />

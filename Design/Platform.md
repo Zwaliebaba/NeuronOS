@@ -75,9 +75,11 @@ The identity broker, the object store, the runtime and the placement scheduler a
 - **The runtime is two programs** *(follows)*: the service in the table, and the interpreter that
   runs in each instance's process. The handle table, the protocol states and the label are kept by
   the service, because a fault in the interpreter must not reach them.
-- **A channel is handed to a process when it starts, with one exception** *(owner's decision,
-  2026-12-20; ADR-025)*. The runtime receives each instance's channel from the launcher, after it
-  has started. On Windows, a process that a confined process starts shares its confinement, so the
+- **A channel is handed to a process when it starts, except in three cases** *(owner's decisions,
+  2026-12-20 and 2026-12-22; ADR-025, ADR-057)*. The broker receives a new channel to the gate when
+  the gate was replaced, and the runtime one to the placement scheduler when that was. And the
+  runtime receives each instance's channel from the launcher, after it has started. On Windows, a
+  process that a confined process starts shares its confinement, so the
   runtime can't start an instance itself without the instance sharing the runtime's. An instance
   gets its one channel when it starts, and never another. A handle is a number in the runtime's
   table for one instance, and the instance's one channel is how it names it. No channel crosses a

@@ -36,18 +36,6 @@ inline constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT> SERVI
 /// Who calls whom once everything runs: each planned channel both ways, and the runtime its instance.
 inline constexpr std::size_t GREETING_COUNT = 2 * LauncherCore::SERVICE_CHANNELS.size() + 1;
 
-/// The plan with the gate replaced alone, which needs a broker that takes a new channel (ADR-057).
-[[nodiscard]] inline LauncherCore::InstallationPlan GateAlonePlan()
-{
-  LauncherCore::InstallationPlan plan = LauncherCore::NEURONCORE_PLAN;
-  for (LauncherCore::ServicePlan& service : plan.services)
-  {
-    service.isReplacedAlone = service.isReplacedAlone || service.service == Encoding::InstallationProcess::Gate;
-    service.grants.receivesChannels = service.grants.receivesChannels || service.service == Encoding::InstallationProcess::Broker;
-  }
-  return plan;
-}
-
 /// A program that ends as soon as it is started.
 class EndingAtOnce final : public Platform::Program
 {

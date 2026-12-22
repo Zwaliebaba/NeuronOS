@@ -6,10 +6,14 @@
     <ClCompile Include="ConstantTimeTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
     <ClCompile Include="SecureWipeTests.cpp" />
+    <ClCompile Include="Sha512Tests.cpp" />
     <ClCompile Include="FieldElement25519Tests.cpp" />
+    <ClCompile Include="Ed25519Tests.cpp" />
+    <ClCompile Include="SignatureTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="HexBytes.h" />
+    <ClInclude Include="WycheproofEd25519.h" />
   </ItemGroup>
 </Project>

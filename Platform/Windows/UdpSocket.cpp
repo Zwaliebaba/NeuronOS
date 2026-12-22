@@ -12,6 +12,7 @@
 #include <mstcpip.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <utility>
 
@@ -126,7 +127,7 @@ std::expected<std::unique_ptr<UdpSocket>, PortFault> UdpSocket::Open(SocketId _i
   auto opened = std::make_unique<UdpSocket>(_id, created, ipv4);
   if (!Configure(created, _bind, ipv4))
     return std::unexpected(SocketFaultOf(WSAGetLastError()));
-  if (CreateIoCompletionPort(reinterpret_cast<HANDLE>(created), _completionPort, _completionKey, 0) == nullptr)
+  if (CreateIoCompletionPort(std::bit_cast<HANDLE>(created), _completionPort, _completionKey, 0) == nullptr)
     return std::unexpected(PortFault::Exhausted);
   opened->PostReceives();
   return opened;
