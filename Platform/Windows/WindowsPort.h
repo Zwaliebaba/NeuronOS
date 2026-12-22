@@ -13,6 +13,7 @@
 #include "Platform/PortFault.h"
 #include "Platform/ProcessStart.h"
 #include "Platform/UdpAddress.h"
+#include "Platform/Windows/WindowsStore.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -159,6 +160,10 @@ private:
   static void CALLBACK ProcessEndedCallback(void* _record, BOOLEAN _timedOut) noexcept;
   void EndProcesses() noexcept;
 
+  [[nodiscard]] std::expected<void, PortFault> FindStoreDirectory() noexcept;
+  [[nodiscard]] std::optional<Event> OnStore(std::uint32_t _store) noexcept;
+  void EndStores() noexcept;
+
   [[nodiscard]] std::optional<Event> OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnWriteCompleted(ChannelEnd& _end, DWORD _error) noexcept;
@@ -193,9 +198,21 @@ private:
 
   // The installation, once named, and the processes started in it.
   bool m_installationOpen = false;
+  std::wstring m_installationPath;
   std::uint64_t m_installationTag = 0;
   std::map<std::uint32_t, std::unique_ptr<ProcessRecord>> m_processes;
   std::uint32_t m_lastProcess = 0;
+
+  // The byte stores (ADR-035). A process a port started learns where they are from its start-up record, if it was
+  // granted storage; any other finds them in the installation it opened. A closed store stays until its thread has let
+  // go of its file.
+  bool m_startedByPort = false;
+  std::wstring m_storeDirectory;
+  std::map<std::uint32_t, std::unique_ptr<WindowsStore>> m_stores;
+  std::vector<std::unique_ptr<WindowsStore>> m_closingStores;
+  std::uint32_t m_lastStore = 0;
+  // The store whose record the last Wait returned, whose bytes stay as they were until the next.
+  std::uint32_t m_deliveredStore = 0;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

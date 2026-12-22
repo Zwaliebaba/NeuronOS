@@ -161,5 +161,15 @@
       <Build Solution="Asan|*" Project="false" />
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
+    <Project Path="Fuzz/StoreFuzz/StoreFuzz.vcxproj" Id="6d0f3c51-92b7-4e1a-8c46-f1a7b3d05e28">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
   </Folder>
 </Solution>

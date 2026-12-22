@@ -23,6 +23,9 @@ to a running process, stopping one, and the probe that proves confinement. The n
 grants answer `Failed` until their rows. What the platform made exact is written under
 "Processes on Windows" below.
 
+Storage landed on 2026-12-22. [ADR-035](ADR-035-byte-stores-on-windows.md) says in which order a
+store is written, cut and flushed, and corrects the storage row below where it differs.
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
@@ -164,9 +167,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `SystemRoot`, and `LOCALAPPDATA`, `TEMP` and `TMP`, which Windows rewrites to point into the
   AppContainer's profile: without them `CreateProcessW` failed with "environment variable not
   found" on the CI runner.
-  The record is one message, all little-endian: a `u32` version (1), a `u32` of flags (1 for
-  `receivesChannels`), a `u32` channel count, a `u32` length of the start-up bytes, then each
-  channel's handle value as a `u32`, then the bytes. A handle value fits in 32 bits, because
+  The record is one message, all little-endian: a `u32` version (2, since ADR-035), a `u32` of
+  flags (1 for `receivesChannels`), a `u32` channel count, a `u32` length of the start-up bytes, a
+  `u32` length of the store directory's path, then each channel's handle value as a `u32`, then the
+  bytes, then the path as UTF-8, which is empty without the storage grant. A handle value fits in 32 bits, because
   Windows shares handles with 32-bit processes. The child reads it synchronously and gives up
   after 10 seconds, and a record that is short, long, of another version or over a ceiling makes
   `OpenPort` fail `Invalid`. A process whose environment has no such variable was started by a
@@ -266,7 +270,7 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `NetworkIsolationSetAppContainerConfig`, which Microsoft documents for debugging. That setup is
   for a developer's machine. The second stage runs on two machines and needs none. Microsoft's
   per-app loopback rules were considered and do not serve, because they cover TCP and not UDP.
-- **Storage.** The store directory is inside the installation, and its access-control list grants
+- **Storage.** (Corrected by ADR-035.) The store directory is inside the installation, and its access-control list grants
   the object store's SID. A store is one file, opened for appending only, overlapped and shared
   with no one. `FlushFileBuffers` runs on a thread of the port's, and `StoreDurable` follows it.
   **The port frames each record**, so that a torn end is found and cut, the same way on every
