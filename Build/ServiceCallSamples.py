@@ -28,6 +28,7 @@ DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "Brok
 # PCode/Outcome.h and Encoding/ServiceAnswer.h.
 DONE, CONFLICT, REJECTED = 1, 7, 10
 NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
+NO_WRAP = 206
 CAPABILITY_REVOKED = 13
 
 NO = u8(0)
@@ -107,7 +108,9 @@ def runtime_and_broker():
       "CommitPlainVersion": request(5, version + NO + NO + u32(1) + u32(2) + listed([]) + NO + listed([])),
       "JudgeChanges": request(6, listed([sized(b"\x31"), sized(b"\x32\x33")])),
       "AwaitDevice": request(7, name(0x14)),
-      "FindEpoch": request(8, name(0x68)),
+      "FindEpoch": request(8, name(0x68) + NO),
+      "FindEpochByName": request(8, name(0x68) + optional(name(0xA2))),
+      "FindKeepingKey": request(9),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -119,7 +122,9 @@ def runtime_and_broker():
       "VersionConflicted": refused(CONFLICT, HEADS_MOVED, u8(5) + NO + listed([name(0x61), name(0x63)]) + NO + NO),
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
-      "EpochFound": done(8, name(0xA2) + name(0x11)),
+      "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
+      "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + listed([GRANTED]) + VALUES),
@@ -191,6 +196,11 @@ def broker_and_store():
       "ServeSync": request(7, name(0x14) + sized(b"\x51") + scope),
       "ServeSyncOfEverything": request(7, name(0x14) + sized(b"\x51") + everything),
       "ReadCreation": request(8, name(0x68)),
+      "CommitKeyRecord": request(1, listed([u8(10) + u8(1) + sized(b"\x34"), u8(4) + sized(b"\x23")])),
+      "CommitKeyGrant": request(1, listed([u8(10) + u8(2) + sized(b"\x35"), u8(4) + sized(b"\x23")])),
+      "KeepKeyGrant": request(9, sized(b"\x35")),
+      "ListEpochs": request(10, name(0x68) + u64(3)),
+      "ReadEpoch": request(11, name(0xA2) + name(0xC0)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -204,6 +214,10 @@ def broker_and_store():
       "SyncServed": done(7, sync),
       "CreationRead": done(8, sized(b"\x31")),
       "NoCreationRead": refused(REJECTED, NOT_HERE),
+      "KeyGrantKept": done(9),
+      "EpochsListed": done(10, listed([name(0xA2), name(0xA4)]) + YES),
+      "EpochRead": done(11, sized(b"\x34") + sized(b"")),
+      "EpochReadWithItsGrant": done(11, sized(b"\x34") + sized(b"\x35")),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

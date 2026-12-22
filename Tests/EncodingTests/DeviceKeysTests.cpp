@@ -25,7 +25,8 @@ using Bytes = std::vector<std::uint8_t>;
           .device = Name(0x11),
           .certificate = Name(0x12),
           .deviceKeys = {{1, Bytes(32, 0xC2)}},
-          .workingKeys = {{1, Bytes(32, 0xC3)}, {2, Bytes(128, 0xC4)}}};
+          .workingKeys = {{1, Bytes(32, 0xC3)}, {2, Bytes(128, 0xC4)}},
+          .unwrappingKeys = {{257, Bytes(32, 0xC5)}}};
 }
 
 } // namespace

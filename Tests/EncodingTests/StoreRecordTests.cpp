@@ -83,7 +83,7 @@ public:
     piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX) + 1;
     RequireRefused(EncodingFault::SizeOutOfRange, piece);
     piece = SamplePiece();
-    piece.kind = static_cast<Encoding::ItemKind>(4);
+    piece.kind = static_cast<Encoding::ItemKind>(6);
     RequireRefused(EncodingFault::UnknownNumber, piece);
   }
 

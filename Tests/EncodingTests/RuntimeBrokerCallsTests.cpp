@@ -88,7 +88,9 @@ public:
     RequireRequest(SAMPLE_COMMIT_VERSION, version);
     RequireRequest(SAMPLE_JUDGE_CHANGES, Encoding::JudgeChanges{.changes = {{0x31}, {0x32, 0x33}}});
     RequireRequest(SAMPLE_AWAIT_DEVICE, Encoding::AwaitDevice{.device = Name(0x14)});
-    RequireRequest(SAMPLE_FIND_EPOCH, Encoding::FindEpoch{.object = Name(0x68)});
+    RequireRequest(SAMPLE_FIND_EPOCH, Encoding::FindEpoch{.object = Name(0x68), .epoch = std::nullopt});
+    RequireRequest(SAMPLE_FIND_EPOCH_BY_NAME, Encoding::FindEpoch{.object = Name(0x68), .epoch = Name(0xA2)});
+    RequireRequest(SAMPLE_FIND_KEEPING_KEY, Encoding::FindKeepingKey{});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -111,7 +113,9 @@ public:
                   Done<Answer>(Encoding::ChangesJudged{
                     .view = 6, .verdicts = {ChangeVerdict::Admitted, ChangeVerdict::Held, ChangeVerdict::Refused, ChangeVerdict::NotYet}}));
     RequireAnswer(SAMPLE_DEVICE_REACHED, Done<Answer>(Encoding::DeviceReached{}));
-    RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11)}));
+    RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
+    RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
+    RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }
 
   TEST_METHOD(WhatTheBrokerAsksIsTheKnownBytes)

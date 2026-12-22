@@ -122,7 +122,8 @@ public:
       SAMPLE_FETCH_ITEMS,
       Sync::FetchItems{.wanted = {{.change = Name(0x61), .kind = Sync::NeededKind::Manifest, .name = Name(0x71), .offsetBytes = 0},
                                   {.change = Name(0x61), .kind = Sync::NeededKind::Chunk, .name = Name(0x81), .offsetBytes = 4096},
-                                  {.change = Name(0x63), .kind = Sync::NeededKind::Component, .name = Name(0x91), .offsetBytes = 0}}});
+                                  {.change = Name(0x63), .kind = Sync::NeededKind::Component, .name = Name(0x91), .offsetBytes = 0},
+                                  {.change = Name(0x61), .kind = Sync::NeededKind::Epoch, .name = Name(0xA2), .offsetBytes = 0}}});
     Assert::AreEqual(std::size_t{7}, REQUEST_SAMPLES.size(), L"a sample of a question has no test");
   }
 

@@ -253,17 +253,20 @@ def launcher_records():
 def broker_records():
   """What the identity broker keeps (ADR-050), and what two brokers say to each other (ADR-110)."""
   secret = lambda algorithm, fill, count: u32(algorithm) + sized(bytes([fill]) * count)
-  keys = VERSION + u8(1) + name(0xC1) + name(0x11) + name(0x12) + listed([secret(1, 0xC2, 32)])
+  keys = u16(2) + u8(1) + name(0xC1) + name(0x11) + name(0x12) + listed([secret(1, 0xC2, 32)])
   chain = u8(1) + link_place(8, 0x61)
   return [
-    ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)])),
+    ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
+    ("PeerKeyAsk", "PeerRequest", VERSION + u8(3) + name(0x68) + name(0xA2)),
     ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),
     ("PeerStoreAnswered", "PeerAnswer", VERSION + u8(2) + u8(1) + u32(0) + sized(b"\x09")),
     ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
+    ("PeerKeyGranted", "PeerAnswer", VERSION + u8(3) + u8(1) + u32(0) + sized(b"\x0a\x0b")),
+    ("PeerKeyRefused", "PeerAnswer", VERSION + u8(3) + u8(10) + u32(206) + sized(b"")),
   ]
 
 

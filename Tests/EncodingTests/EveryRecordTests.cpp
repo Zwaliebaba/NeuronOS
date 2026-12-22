@@ -167,7 +167,9 @@ public:
   {
     for (const Sample& sample : EVERY_SAMPLE)
     {
-      for (const std::uint8_t version : {std::uint8_t{0}, std::uint8_t{2}})
+      // The version before the record's own and the one after it. Most records are at their first.
+      const std::uint8_t own = BytesOf(sample.hex)[0];
+      for (const std::uint8_t version : {static_cast<std::uint8_t>(own - 1), static_cast<std::uint8_t>(own + 1)})
       {
         Bytes bytes = BytesOf(sample.hex);
         bytes[0] = version;
