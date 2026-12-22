@@ -741,13 +741,14 @@ public:
     Encoding::NamedObjects named;
     if (m_nodes[_viewer].isNode && m_nodes[_other].isNode)
     {
+      // What both hosted at some time: as content where the other one hosts it now, and withheld where it does not.
       const auto& theirs = PlacedOn(_viewer, _other);
       for (const auto& [object, reach] : PlacedOn(_viewer, _viewer))
       {
         const auto both = theirs.find(object);
-        if (reach == Encoding::ScopeReach::Content && both != theirs.end() && both->second == Encoding::ScopeReach::Content)
+        if (reach != Encoding::ScopeReach::Described && both != theirs.end() && both->second != Encoding::ScopeReach::Described)
         {
-          named.objects.push_back({.object = object, .reach = reach});
+          named.objects.push_back({.object = object, .reach = both->second});
         }
       }
       return named;
@@ -761,20 +762,23 @@ public:
     return named;
   }
 
-  /// The egress check of the stand-in broker of `_from`, on the objects named beside a sync message for `_to`. A
-  /// question carries hashes alone, and may name what the node once hosted. An answer carries content.
+  /// The egress check of the stand-in broker of `_from`, on the objects named beside a sync message for `_to`. It
+  /// goes by what the two share. A question carries hashes alone, and may name what is withheld. An answer carries
+  /// content.
   [[nodiscard]] bool MayLeave(std::size_t _from, std::size_t _to, std::span<const Hash256> _objects, std::span<const Hash256> _described,
                               bool _isQuestion)
   {
-    if (!m_nodes[_to].isNode)
+    // To a home device nothing is limited.
+    const Encoding::SyncScope scope = ScopeBetween(_from, _to);
+    const auto* named = std::get_if<Encoding::NamedObjects>(&scope);
+    if (named == nullptr || !m_nodes[_to].isNode)
     {
       return true;
     }
-    const auto& placed = PlacedOn(_from, _to);
-    const auto reachOf = [&placed](const Hash256& _object) -> std::optional<Encoding::ScopeReach>
+    const auto reachOf = [named](const Hash256& _object) -> std::optional<Encoding::ScopeReach>
     {
-      const auto found = placed.find(_object);
-      return found == placed.end() ? std::nullopt : std::optional(found->second);
+      const auto found = std::ranges::find(named->objects, _object, &Encoding::ScopedObject::object);
+      return found == named->objects.end() ? std::nullopt : std::optional(found->reach);
     };
     const bool areObjectsAllowed =
       std::ranges::all_of(_objects,

@@ -334,6 +334,31 @@ public:
     RequireKeptTheRules(world);
   }
 
+  TEST_METHOD(ANewNodeWhoseOwnBrokerKnowsOfNothingYetStillGetsStarted)
+  {
+    // A node's broker leaves an object out of what is shared until it holds the creations it checks the hosting
+    // decision by. So a new node counts nothing as shared, while the home device already offers it the object.
+    HomeAndNode pair(49);
+    SyncWorld& world = pair.world;
+    const Hash256 object = world.MustCreate(HOME);
+    Assert::IsTrue(world.Write(HOME, object));
+    pair.Place(object);
+    world.NodeAt(HomeAndNode::NODE).believed[HomeAndNode::NODE] = {};
+    pair.Meet();
+    Assert::IsTrue(RunUntil(
+                     world, [&world, &object] { return HoldSameOf(world, HOME, HomeAndNode::NODE, object); }, 5 * MINUTE),
+                   L"a node whose own broker shares nothing yet took nothing");
+    world.RunFor(2 * MINUTE);
+    // The node states nothing of the object, so the home device does not count it as held there yet.
+    Assert::IsTrue(world.MissingAt(HOME, object, HomeAndNode::NODE) == std::uint64_t{2});
+    // With the creations there, its broker counts the object too, and then each takes the other to hold it.
+    world.NodeAt(HomeAndNode::NODE).believed.clear();
+    world.RunFor(3 * MINUTE);
+    Assert::IsTrue(world.MissingAt(HOME, object, HomeAndNode::NODE) == std::uint64_t{0});
+    Assert::IsTrue(world.MissingAt(HomeAndNode::NODE, object, HOME) == std::uint64_t{0});
+    RequireKeptTheRules(world);
+  }
+
   TEST_METHOD(AStoreThatIsToldOfNothingSharedGivesNothing)
   {
     // A scope that the broker did not fill in must never come out as everything.

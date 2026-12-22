@@ -81,8 +81,12 @@ gives what its own broker allows, and the asking store keeps what it is given.
 - **The lists of credentials name no objects**, so a node is still sent every token and hosting decision of the
   installation: names and holders, no content and no key. Limiting that needs the broker to say which credentials a
   device needs.
-- **Two nodes** share what both host, as content. What one of them wrote to an object the other never hosted reaches
-  the home devices and not the other node.
+- **Two nodes** share what both hosted at some time: as content where the receiving one hosts it now, and withheld
+  where it does not. So a node whose hosting ended can still pass its last changes to another node. This is the
+  broker's rule and has no test here.
+- **A new node's own broker shares nothing until it holds the creations** it checks a hosting decision by, while the
+  home device already offers the node its objects. The node keeps what it is given, and the two count the same once
+  its broker has caught up.
 - **Ciphertext of objects a node does not host** may go to it once content is encrypted
   ([ActiveObjects.md](../ActiveObjects.md#nodes)). That is a fourth reach, with P20.
 - A scope of more than 4096 objects needs to be read in parts.

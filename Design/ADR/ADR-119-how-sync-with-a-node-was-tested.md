@@ -38,6 +38,8 @@ fails if the check ever had to refuse one: a store that keeps the rules offers a
 - Of an object that is only described, the creation arrives and no write.
 - While the two brokers disagree, in either direction, nothing counts as held that was not sent, and the egress check
   refuses nothing.
+- A new node whose own broker shares nothing yet still takes the object the home device offers it, and counts as
+  holding it once its broker has caught up.
 - A scope that nobody filled in gives no change, and every item of a stretch as a link.
 - Two home devices and a node through loss, repeats, cuts and power cuts, over eight seeds: they settle, and the node
   never holds an object that was not placed on it.
