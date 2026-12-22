@@ -45,6 +45,7 @@ void Rig::Crash()
     m_answers[call].isLost = true;
   }
   m_openCalls.clear();
+  m_localCalls.clear();
   m_world.Restart();
   // The launcher takes a moment, and no clock runs backwards over it.
   m_now += ONE_SECOND / 10;
@@ -61,6 +62,15 @@ std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNa
                                   .deadlineNanoseconds = m_now + _waitNanoseconds,
                                   .record = Encoding::WriteBrokerToRuntime(_call).value_or(std::vector<std::uint8_t>{})});
   return call;
+}
+
+void Rig::TellFromStore(const Encoding::StoreToRuntime& _told)
+{
+  m_queue.emplace_back(CallToCore{.from = Neighbor::Store,
+                                  .instance = 0,
+                                  .call = ++m_lastCall,
+                                  .deadlineNanoseconds = m_now + ONE_SECOND,
+                                  .record = Encoding::WriteStoreToRuntime(_told).value_or(std::vector<std::uint8_t>{})});
 }
 
 const CallerAnswer* Rig::AnswerOf(std::uint64_t _call) const
@@ -98,6 +108,18 @@ void Rig::Drain()
         else
         {
           taken.isLost = true;
+        }
+        if (const auto local = m_localCalls.find(answer->call); local != m_localCalls.end())
+        {
+          // The broker hands the answer back to whoever asked it to send the call.
+          Encoding::RuntimeToBrokerAnswer sent{.outcome = taken.outcome, .detail = taken.detail, .results = std::nullopt};
+          if (PCode::EffectOf(taken.outcome) == PCode::Effect::Done)
+          {
+            sent.results = Encoding::CallAnswered{.isWorkOwed = taken.isWorkOwed, .handles = {}, .values = taken.values};
+          }
+          m_queue.emplace_back(
+            AnswerToCore{.tag = local->second, .record = Encoding::WriteRuntimeToBrokerAnswer(sent).value_or(std::vector<std::uint8_t>{})});
+          m_localCalls.erase(local);
         }
         m_answers[answer->call] = std::move(taken);
       }
@@ -183,6 +205,23 @@ void Rig::Take(Item _item)
     {
       ToInstance(call);
       return;
+    }
+    if (call.to == Neighbor::Broker)
+    {
+      const auto request = Encoding::ReadRuntimeToBroker(call.record);
+      const auto* send = request ? std::get_if<Encoding::SendCall>(&*request) : nullptr;
+      if (const auto local = send != nullptr ? m_world.TakeLocalCall(*send) : std::nullopt)
+      {
+        const std::uint64_t number = ++m_lastCall;
+        m_openCalls.insert(number);
+        m_localCalls[number] = call.tag;
+        m_queue.emplace_back(CallToCore{.from = Neighbor::Broker,
+                                        .instance = 0,
+                                        .call = number,
+                                        .deadlineNanoseconds = call.deadlineNanoseconds,
+                                        .record = Encoding::WriteBrokerToRuntime(*local).value_or(std::vector<std::uint8_t>{})});
+        return;
+      }
     }
     auto answer = m_world.Serve(call.to, call.record);
     if (!answer)

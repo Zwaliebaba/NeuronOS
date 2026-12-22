@@ -57,7 +57,13 @@ inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
 
 [[nodiscard]] inline RuntimeServiceCore::ProvidedInterfaces TestInterfaces() noexcept
 {
-  return {.console = NameOf(5, 1), .counter = NameOf(5, 2), .value = NameOf(5, 3), .keeper = NameOf(5, 4), .kept = NameOf(5, 5)};
+  return {.console = NameOf(5, 1),
+          .counter = NameOf(5, 2),
+          .value = NameOf(5, 3),
+          .keeper = NameOf(5, 4),
+          .kept = NameOf(5, 5),
+          .watch = NameOf(5, 6),
+          .program = NameOf(5, 7)};
 }
 
 /// The places of the handles the test components are handed, in the order they import them.
@@ -66,12 +72,16 @@ inline constexpr std::uint64_t COUNTER_HANDLE = 2;
 inline constexpr std::uint64_t KEEPER_HANDLE = 3;
 inline constexpr std::uint64_t CONSOLE_HANDLE = 4;
 inline constexpr std::uint64_t VALUE_HANDLE = 1; // of the vault's component
+inline constexpr std::uint64_t WATCH_HANDLE = 1; // of the caller's component, as Apps/Caller imports them
+inline constexpr std::uint64_t CALLER_TALLY_HANDLE = 2;
+inline constexpr std::uint64_t CALLER_CONSOLE_HANDLE = 3;
 
 /// A component's file in these tests is one byte that says which it is.
 inline constexpr std::uint8_t TALLY_COMPONENT = 'T';
-inline constexpr std::uint32_t RECORD = 0; // of the tally's own interface, and of the vault's
+inline constexpr std::uint32_t RECORD = 0;       // of the tally's own interface, and of the vault's
 inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
+inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installation starts
 
 /// Stands in for Runtime::Component::Verify.
 [[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
@@ -90,6 +100,16 @@ inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
       InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
       InterfaceShape{PCode::InterfaceRole::Exported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
       InterfaceShape{PCode::InterfaceRole::Exported, provided.kept, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == CALLER_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.watch, PCode::LinkKind::Splittable, {PCode::OperationKind::Read}},
+      InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
     };
     return shape;
   }
@@ -144,6 +164,7 @@ struct AppCall
   std::uint32_t operation = 0;
   std::vector<std::uint8_t> values;
   bool isSplittable = false;
+  bool isRetry = false; // the call before it, asked for again as the same write
 };
 
 struct AppReturn
@@ -216,6 +237,7 @@ public:
   std::uint64_t commitCount = 0;
   App tallyApp;
   App vaultApp;
+  App callerApp;
 
   // What lasts through a crash of the runtime.
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> kept;
@@ -233,6 +255,14 @@ public:
 
   /// Every process of the installation ended and started again.
   void Restart() noexcept;
+
+  /// Writes the record that has the installation start the caller, as the fixture tool does.
+  void StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept;
+  void StartCaller() noexcept;
+
+  /// A call the broker was asked to send that is for an object on this machine: what goes with it is made durable, and
+  /// the call comes back as one to serve. Nothing where it is for another machine.
+  [[nodiscard]] std::optional<Encoding::ServeCall> TakeLocalCall(const Encoding::SendCall& _send) noexcept;
 
   /// Answers a call of the runtime's to a service, or nothing where no answer comes before the call's deadline.
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> Serve(RuntimeServiceCore::Neighbor _to,

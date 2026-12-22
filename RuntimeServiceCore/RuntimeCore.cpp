@@ -27,6 +27,8 @@ constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 
 /// The places of the operations in the interfaces of Apps/Nc, which are part of each one's hash.
 constexpr std::uint32_t CONSOLE_WRITE = 0;
+constexpr std::uint32_t WATCH_NEXT = 0;
+constexpr std::uint32_t PROGRAM_RUN = 0;
 constexpr std::uint32_t COUNTER_ADD = 0;
 constexpr std::uint32_t COUNTER_READ = 1;
 constexpr std::uint32_t VALUE_READ = 0;
@@ -195,7 +197,9 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .counter = HashFromHex("ca69f6d4ebf14076e912cfbedabb9bc088ff7534e36a2a3a3c5cf8f14984fa2a"),
           .value = HashFromHex("5a284d4757edf12f03fd2202a55fe14801f6013bf6b69d22d2de3c80b5a74456"),
           .keeper = HashFromHex("3e94e570750638e32b886a33b4eebb45c53d5724aad6126d8b7484dc2e753bf5"),
-          .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6")};
+          .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6"),
+          .watch = HashFromHex("e0af5de01c36f1bfb8a373ad9732e454f22508c7562f06239aba7314be4fcd12"),
+          .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -232,6 +236,13 @@ void RuntimeCore::AskFor(Serving& _serving, Neighbor _to, std::expected<std::vec
 
 void RuntimeCore::Settle() noexcept
 {
+  while (!m_unsendable.empty())
+  {
+    const std::uint64_t tag = m_unsendable.front();
+    m_unsendable.pop_front();
+    Handle(tag, {}, Ipc::CallEnd::NotSent);
+  }
+  WakeWatchersOfKept();
   while (!m_unsendable.empty())
   {
     const std::uint64_t tag = m_unsendable.front();
@@ -291,6 +302,26 @@ void RuntimeCore::HandleStartup(What _what, std::span<const std::uint8_t> _recor
     }
     return;
   }
+  if (_what == What::ReadPrograms)
+  {
+    const auto read = DoneResultsOf<Encoding::KeptValueRead>(answer);
+    if (read == std::nullopt || !read->bytes)
+    {
+      return; // an installation need not start any
+    }
+    auto programs = Encoding::ReadStartedPrograms(*read->bytes);
+    if (!programs)
+    {
+      m_outputs.emplace_back(ConsoleText{"the record of the programs to start can't be read, and none is started"});
+      return;
+    }
+    std::uint64_t number = 0;
+    for (Encoding::StartedProgram& program : programs->programs)
+    {
+      StartProgram(++number, std::move(program));
+    }
+    return;
+  }
   if (_what == What::ReadKept)
   {
     const auto read = DoneResultsOf<Encoding::KeptValueRead>(answer);
@@ -312,6 +343,8 @@ void RuntimeCore::Start(const Moment& _now) noexcept
   m_now = _now;
   Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
       {.what = What::ListKept, .serving = 0, .kept = {}});
+  Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = Encoding::STARTED_PROGRAMS_NAME}), Ipc::NO_DEADLINE,
+      {.what = What::ReadPrograms, .serving = 0, .kept = {}});
   Settle();
 }
 
@@ -370,6 +403,10 @@ std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
     {
       next = std::min(next, serving.deadlineNanoseconds);
     }
+    if (serving.callOut && std::holds_alternative<WatchBinding>(serving.handles[serving.callOut->binding]))
+    {
+      next = std::min(next, serving.callOut->deadlineNanoseconds);
+    }
   }
   for (const auto& [name, kept] : m_kept)
   {
@@ -399,6 +436,15 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
     {
       // One that never started did nothing. One that did may have sent a write, and nothing of its own is committed.
       FinishNone(*serving, serving->stage == Stage::Queued ? PCode::Outcome::Busy : PCode::Outcome::TimedOut);
+    }
+  }
+  for (auto& [id, serving] : m_servings)
+  {
+    // A wait for a change that did not come: nothing changed, and nothing is left to resolve (ADR-061).
+    if (serving.callOut && std::holds_alternative<WatchBinding>(serving.handles[serving.callOut->binding]) &&
+        serving.callOut->deadlineNanoseconds <= m_now.monotonicNanoseconds)
+    {
+      AnswerCallOut(serving, PCode::Outcome::TimedOut, 0);
     }
   }
   std::vector<Crypto::Hash256> due;
@@ -452,13 +498,15 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
   case Neighbor::Store:
   {
     const auto request = Encoding::ReadStoreToRuntime(_record);
-    if (request && std::holds_alternative<Encoding::SyncStateChanged>(*request))
+    if (const auto* synced = request ? std::get_if<Encoding::SyncStateChanged>(&*request) : nullptr)
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::SyncStateChangeTaken{}}));
+      WakeWatchers(synced->object);
     }
-    else if (request)
+    else if (const auto* changed = request ? std::get_if<Encoding::ObjectChanged>(&*request) : nullptr)
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
+      WakeWatchers(changed->object);
     }
     else
     {
@@ -521,6 +569,30 @@ void RuntimeCore::OnInstanceGone(std::uint64_t _instance, const Moment& _now) no
 }
 
 // ── Serving a call ──
+
+void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept
+{
+  // A program runs as an activation does, without an object of its own: under one intent, with where it got to stored
+  // before its first call out, so that started again it writes under the IDs it wrote under before (ADR-060).
+  Serving serving;
+  serving.id = ++m_lastServing;
+  serving.programNumber = _number;
+  serving.deadlineNanoseconds = Ipc::NO_DEADLINE; // each of its calls out states its own
+  serving.object = _program.storedFor;
+  serving.binding.component = _program.component;
+  serving.intent = ProgramIntent(_program, _number);
+  serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.programEndNanoseconds);
+  serving.call.caller = _program.holder;
+  serving.call.fingerprint = *serving.intent;
+  serving.call.operation = PROGRAM_RUN;
+  AppendU32(serving.call.values, static_cast<std::uint32_t>(_program.arguments.size()));
+  serving.call.values.insert(serving.call.values.end(), _program.arguments.begin(), _program.arguments.end());
+  serving.record.intent = *serving.intent;
+  serving.record.fingerprint = serving.call.fingerprint;
+  serving.program = std::move(_program);
+  const std::uint64_t id = serving.id;
+  Begin(m_servings.emplace(id, std::move(serving)).first->second);
+}
 
 void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept
 {
@@ -595,6 +667,18 @@ void RuntimeCore::Begin(Serving& _serving) noexcept
 
 void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
 {
+  if (_serving.program)
+  {
+    if (_serving.hasRecord && _serving.record.answer)
+    {
+      // It ran to its end before, and is started once (Encoding/StartedPrograms.h).
+      _serving.program.reset();
+      Finish(_serving, {});
+      return;
+    }
+    Prepare(_serving);
+    return;
+  }
   const Rules::IntentRequest request{.fingerprint = _serving.call.fingerprint,
                                      .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND,
                                      .isMarkedRetry = std::holds_alternative<Encoding::Retry>(_serving.call.purpose)};
@@ -681,8 +765,71 @@ void RuntimeCore::Launch(Serving& _serving) noexcept
   AskFor(_serving, Neighbor::Launcher, Encoding::WriteLauncherCall(Encoding::LaunchInstance{.instance = _serving.instance}), What::Launch);
 }
 
+bool RuntimeCore::BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
+{
+  if (!_serving.program)
+  {
+    return false;
+  }
+  const std::vector<Encoding::ProgramImport>& imports = _serving.program->imports;
+  Encoding::InstanceMember member;
+  bool hasExport = false;
+  std::size_t nextImport = 0;
+  for (std::size_t index = 0; index < _shape.interfaces.size(); ++index)
+  {
+    const InterfaceShape& entry = _shape.interfaces[index];
+    if (entry.role == PCode::InterfaceRole::Exported && entry.hash == m_settings.interfaces.program && !hasExport)
+    {
+      _serving.exportIndex = static_cast<std::uint32_t>(index);
+      hasExport = true;
+    }
+    if (entry.role != PCode::InterfaceRole::Imported)
+    {
+      continue;
+    }
+    // The record says what each import is, in the component's order. Whether it fits is checked here.
+    if (nextImport == imports.size())
+    {
+      return false;
+    }
+    const Encoding::ProgramImport& import = imports[nextImport++];
+    Binding binding;
+    if (std::holds_alternative<Encoding::ConsoleImport>(import) && entry.hash == m_settings.interfaces.console)
+    {
+      binding = ConsoleBinding{};
+    }
+    else if (const auto* watch = std::get_if<Encoding::WatchImport>(&import);
+             watch != nullptr && entry.hash == m_settings.interfaces.watch && entry.linkKind == PCode::LinkKind::Splittable)
+    {
+      binding = WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
+    }
+    else if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import);
+             object != nullptr && entry.hash == object->interfaceHash && entry.linkKind == PCode::LinkKind::Splittable)
+    {
+      binding = RemoteBinding{.capability = object->capability, .interfaceHash = entry.hash, .operations = entry.operations};
+    }
+    else
+    {
+      return false;
+    }
+    _serving.handles.push_back(std::move(binding));
+    member.imports.emplace_back(
+      Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()), .handle = _serving.handles.size()});
+    _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
+  }
+  member.component = std::move(_serving.component);
+  _outStart.members.push_back(std::move(member));
+  _outStart.memoryBytesMax = _shape.memoryBytes;
+  _outStart.frameSlotCountMax = _shape.frameSlotCount;
+  return hasExport && nextImport == imports.size();
+}
+
 bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
 {
+  if (_serving.program)
+  {
+    return BindProgram(_serving, _shape, _outStart);
+  }
   const Crypto::Hash256 wanted = _serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface;
   const bool isMerge = std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode);
   const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
@@ -723,6 +870,10 @@ bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, E
     else if (entry.hash == m_settings.interfaces.keeper)
     {
       binding = KeeperBinding{};
+    }
+    else if (entry.hash == m_settings.interfaces.watch)
+    {
+      return false; // only a program the installation starts is given one (ADR-061)
     }
     else if (entry.linkKind == PCode::LinkKind::Splittable)
     {
@@ -866,7 +1017,7 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
     AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindEpoch{.object = _serving.object}), What::Epoch);
     return;
   }
-  if (!_serving.intent || (!_serving.hasRecord && _serving.stagedKept.empty() && !_serving.delivered))
+  if (!_serving.intent || (!_serving.hasRecord && _serving.stagedKept.empty() && !_serving.delivered && !_serving.program))
   {
     // Nothing of the runtime's rests on this call: served again, it does the same again and changes nothing.
     Finish(_serving, std::move(_serving.answer));
@@ -1039,8 +1190,32 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
     }
   }
   const std::optional<Crypto::Hash256> delivered = _serving.delivered;
+  const bool isProgram = _serving.program.has_value();
+  if (isProgram)
+  {
+    // Nobody called it, so the console is told how it ended (Design/ActiveObjects.md, "What the first stage is made of").
+    const std::string name = "program " + std::to_string(_serving.programNumber);
+    if (isDone && _answer.values.size() >= 4)
+    {
+      m_outputs.emplace_back(
+        ConsoleText{name + " ended with status " + std::to_string(static_cast<std::int32_t>(U32At(_answer.values, 0)))});
+    }
+    else
+    {
+      m_outputs.emplace_back(ConsoleText{name + " did not run to its end: outcome " +
+                                         std::to_string(static_cast<std::uint32_t>(_answer.outcome)) + ", detail " +
+                                         std::to_string(_answer.detail)});
+    }
+  }
+  const bool isPlain = !isProgram && _serving.programNumber == 0;
   std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id; });
   m_servings.erase(id);
+  if (!isPlain)
+  {
+    return; // a program waits in no object's queue
+  }
+  // A program that watches this object reads its state again: a write made here is not told of by the store.
+  WakeWatchers(object);
 
   if (delivered)
   {
@@ -1379,7 +1554,55 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::KeptSend:
   case What::KeptAwait:
   case What::KeptResolve:
+  case What::ReadPrograms:
     return;
+  case What::WatchObject:
+  {
+    const auto read = DoneResultsOf<Encoding::ObjectRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
+    const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
+    if (read == std::nullopt || watch == nullptr)
+    {
+      _serving.isWatchReading = false; // nothing is known to have changed, and the wait goes on
+      return;
+    }
+    _serving.watchChangeCount = read->changeCount;
+    AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = watch->object}), What::WatchHosts);
+    return;
+  }
+  case What::WatchHosts:
+  {
+    const auto found = DoneResultsOf<Encoding::HostsFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
+    const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
+    if (found == std::nullopt || watch == nullptr)
+    {
+      _serving.isWatchReading = false;
+      return;
+    }
+    if (found->hosts.empty())
+    {
+      OnWatchRead(_serving, false);
+      return;
+    }
+    Encoding::ReadSyncState read{.object = watch->object, .devices = {}};
+    for (const Encoding::HostCandidate& host : found->hosts)
+    {
+      read.devices.push_back(host.device);
+    }
+    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(read), What::WatchSync);
+    return;
+  }
+  case What::WatchSync:
+  {
+    const auto read = DoneResultsOf<Encoding::SyncStateRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
+    if (read == std::nullopt)
+    {
+      _serving.isWatchReading = false;
+      return;
+    }
+    // A device lacks a change until its own store said that it holds it, so this is never *synced* too early.
+    OnWatchRead(_serving, std::ranges::any_of(read->missingCounts, [](std::uint64_t _count) { return _count != 0; }));
+    return;
+  }
   }
   // The object and what it may reach are both known.
   if (_serving.stage == Stage::Object && _serving.waitingCount == 0)
@@ -1423,6 +1646,12 @@ void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::u
   {
     AnswerInstance(_instance, _call, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue), {});
     return;
+  }
+  if (serving->stage == Stage::Entered && serving->callOut &&
+      std::holds_alternative<WatchBinding>(serving->handles[serving->callOut->binding]))
+  {
+    // An instance makes one call at a time, so its wait for a change has ended at its side.
+    serving->callOut.reset();
   }
   if (serving->stage != Stage::Entered || serving->callOut)
   {
@@ -1486,6 +1715,10 @@ void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
   else if (std::holds_alternative<KeeperBinding>(binding))
   {
     KeeperCall(_serving);
+  }
+  else if (std::holds_alternative<WatchBinding>(binding))
+  {
+    WatchCall(_serving);
   }
   else
   {
@@ -1763,7 +1996,8 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   const RemoteBinding& remote = *bound;
   const Crypto::Hash256 receiver = callOut.candidates[callOut.nextCandidate];
   Encoding::SendCall send;
-  send.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
+  send.caller = _serving.program ? _serving.program->holder
+                                 : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
   send.receiver = receiver;
   send.capability = remote.capability;
   send.interfaceHash = remote.interfaceHash;
@@ -1864,6 +2098,112 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
                                    .isKept = false};
   }
   AnswerCallOut(_serving, outcome, detail, std::move(values));
+}
+
+void RuntimeCore::WatchCall(Serving& _serving) noexcept
+{
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (request.operation != WATCH_NEXT || request.values.size() != 8)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  // The wait has an end, or it would never be answered where nothing changes (AGENTS.md R20).
+  if (_serving.callOut->deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  RefreshWatch(_serving);
+}
+
+void RuntimeCore::RefreshWatch(Serving& _serving) noexcept
+{
+  const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
+  if (watch == nullptr)
+  {
+    return;
+  }
+  if (_serving.isWatchReading)
+  {
+    _serving.isWatchStale = true;
+    return;
+  }
+  _serving.isWatchReading = true;
+  _serving.isWatchStale = false;
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = watch->object}), What::WatchObject);
+}
+
+void RuntimeCore::OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept
+{
+  _serving.isWatchReading = false;
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  WatchBinding* const watch = std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]);
+  if (watch == nullptr)
+  {
+    return;
+  }
+  const std::uint32_t pendingCount = KeptCountOf(watch->object);
+  if (watch->version == 0 || watch->changeCount != _serving.watchChangeCount || watch->isNotYetSynced != _isNotYetSynced ||
+      watch->pendingCount != pendingCount)
+  {
+    // The version counts what the program could be told, and not the object's writes: it has no meaning elsewhere.
+    ++watch->version;
+    watch->changeCount = _serving.watchChangeCount;
+    watch->isNotYetSynced = _isNotYetSynced;
+    watch->pendingCount = pendingCount;
+  }
+  if (watch->version > U64At(_serving.callOut->request.values, 0))
+  {
+    std::vector<std::uint8_t> values;
+    AppendU64(values, watch->version);
+    AppendU32(values, watch->isNotYetSynced ? 1 : 0);
+    AppendU32(values, watch->pendingCount);
+    AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
+    return;
+  }
+  if (_serving.isWatchStale)
+  {
+    RefreshWatch(_serving);
+  }
+}
+
+std::uint32_t RuntimeCore::KeptCountOf(const Crypto::Hash256& _object) const noexcept
+{
+  // An intent is owed until its object has been told what became of it.
+  return static_cast<std::uint32_t>(
+    std::ranges::count_if(m_kept, [&_object](const auto& _entry) { return _entry.second.record.object == _object; }));
+}
+
+void RuntimeCore::WakeWatchers(const Crypto::Hash256& _object) noexcept
+{
+  for (auto& [id, serving] : m_servings)
+  {
+    const WatchBinding* const watch = serving.callOut ? std::get_if<WatchBinding>(&serving.handles[serving.callOut->binding]) : nullptr;
+    if (watch != nullptr && watch->object == _object)
+    {
+      RefreshWatch(serving);
+    }
+  }
+}
+
+void RuntimeCore::WakeWatchersOfKept() noexcept
+{
+  for (auto& [id, serving] : m_servings)
+  {
+    const WatchBinding* const watch = serving.callOut ? std::get_if<WatchBinding>(&serving.handles[serving.callOut->binding]) : nullptr;
+    if (watch != nullptr && watch->version != 0 && !serving.isWatchReading && watch->pendingCount != KeptCountOf(watch->object))
+    {
+      RefreshWatch(serving);
+    }
+  }
 }
 
 void RuntimeCore::ReadBase(Serving& _serving) noexcept

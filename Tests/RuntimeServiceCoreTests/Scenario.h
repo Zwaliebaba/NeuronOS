@@ -83,8 +83,8 @@ inline constexpr std::int64_t RESOLVED_MARK = 1000; // what the tally adds when 
 }
 
 /// As TallyApp, but it keeps nothing: where the ledger did not say done, that is what it answers.
-[[nodiscard]] inline AppStep TallyWithoutKeeping(std::uint32_t _exportIndex, std::uint32_t _operation, std::span<const std::uint8_t> _values,
-                                                 const std::vector<AppReply>& _replies) noexcept
+[[nodiscard]] inline AppStep TallyWithoutKeeping(std::uint32_t _exportIndex, std::uint32_t _operation,
+                                                 std::span<const std::uint8_t> _values, const std::vector<AppReply>& _replies) noexcept
 {
   if (_exportIndex == TALLY_EXPORT && _operation == RECORD && _replies.size() == 1 && _replies[0].outcome != PCode::Outcome::Done)
   {

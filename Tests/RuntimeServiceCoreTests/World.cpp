@@ -32,6 +32,7 @@ World::World() noexcept
 {
   components[ComponentName(TALLY_COMPONENT)] = {TALLY_COMPONENT};
   components[ComponentName(VAULT_COMPONENT)] = {VAULT_COMPONENT};
+  components[ComponentName(CALLER_COMPONENT)] = {CALLER_COMPONENT};
   AddObject(TALLY, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT);
   AddObject(VAULT, Encoding::DecidedByOneDevice{.device = EDGE}, VAULT_INTERFACE, VAULT_COMPONENT);
 }
@@ -39,6 +40,49 @@ World::World() noexcept
 void World::Restart() noexcept
 {
   instances.clear();
+}
+
+void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
+{
+  Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
+                                   .storedFor = TALLY,
+                                   .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
+                                   .arguments = {'c', 0},
+                                   .imports = std::move(_imports)};
+  kept[Encoding::STARTED_PROGRAMS_NAME] =
+    Encoding::WriteStartedPrograms({.programs = {std::move(program)}}).value_or(std::vector<std::uint8_t>{});
+}
+
+void World::StartCaller() noexcept
+{
+  StartCaller(
+    {Encoding::WatchImport{.object = TALLY},
+     Encoding::ActiveObjectImport{
+       .capability = {.object = TALLY, .delegation = Encoding::Delegation{.token = NameOf(9, 2), .hostingDecision = std::nullopt}},
+       .interfaceHash = TALLY_INTERFACE},
+     Encoding::ConsoleImport{}});
+}
+
+std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall& _send) noexcept
+{
+  if (_send.capability.object != TALLY || _send.receiver != EDGE)
+  {
+    return std::nullopt;
+  }
+  for (const Encoding::KeptValue& value : _send.kept)
+  {
+    kept[value.name] = value.bytes;
+  }
+  Encoding::ServeCall call;
+  call.callerDevice = EDGE;
+  call.caller = _send.caller;
+  call.capability = {.capability = _send.capability, .rights = Encoding::RIGHT_INVOKE, .expiresAtNanoseconds = std::nullopt};
+  call.interfaceHash = _send.interfaceHash;
+  call.operation = _send.operation;
+  call.purpose = _send.purpose;
+  call.fingerprint = Crypto::HashOf(Crypto::HashKind::Request, _send.values);
+  call.values = _send.values;
+  return call;
 }
 
 void World::AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
@@ -68,25 +112,27 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
 {
   // The first answer the merge object's write gets is the one to its post. Told that nothing happened while the ledger
   // has the post, a component would be right to do the work some other way (ADR-046).
-  const bool isRecord = _instance.component == TALLY_COMPONENT && _instance.entered.interfaceIndex == TALLY_EXPORT &&
-                        _instance.entered.operation == RECORD;
+  const bool isRecord =
+    _instance.component == TALLY_COMPONENT && _instance.entered.interfaceIndex == TALLY_EXPORT && _instance.entered.operation == RECORD;
   if (isRecord && !_instance.replies.empty() && ledger.total != 0 && PCode::EffectOf(_instance.replies[0].outcome) == PCode::Effect::None)
   {
     ledger.sawPostDenied = true;
   }
-  const App& app = _instance.component == TALLY_COMPONENT ? tallyApp : vaultApp;
+  const App& app = _instance.component == TALLY_COMPONENT ? tallyApp : (_instance.component == CALLER_COMPONENT ? callerApp : vaultApp);
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
   {
     Encoding::CallOut callOut{.handle = call->handle,
                               .operation = call->operation,
-                              .isRetry = false,
+                              .isRetry = call->isRetry,
                               .entryNumber = call->isSplittable ? 1u : 0u,
-                              .callNumber = _instance.splittableCount,
+                              .callNumber =
+                                call->isRetry && _instance.splittableCount != 0 ? _instance.splittableCount - 1 : _instance.splittableCount,
                               .passedHandles = {},
                               .values = call->values};
-    _instance.splittableCount += call->isSplittable ? 1 : 0;
+    // A retry carries the numbers of the call it repeats and takes none of its own (ADR-046).
+    _instance.splittableCount += call->isSplittable && !call->isRetry ? 1 : 0;
     return callOut;
   }
   _instance.isEntered = false;
@@ -283,8 +329,10 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     if (const auto found = objects.find(sync->object); found != objects.end())
     {
-      done(Encoding::SyncStateRead{.heldCount = found->second.versions.size() + 1,
-                                   .missingCounts = std::vector<std::uint64_t>(sync->devices.size(), 0)});
+      // The other machine lacks what was written here while there was no way to it.
+      const std::uint64_t held = found->second.versions.size() + 1;
+      done(Encoding::SyncStateRead{.heldCount = held,
+                                   .missingCounts = std::vector<std::uint64_t>(sync->devices.size(), isLinkUp ? 0 : held - 1)});
     }
   }
   return Encoding::WriteRuntimeToStoreAnswer(answer).value_or(std::vector<std::uint8_t>{});

@@ -141,9 +141,13 @@ public:
   TEST_METHOD(AnIntentTakesEffectOnceWhenTheComponentKeepsNothing)
   {
     // Whatever the faults, the component is never handed an answer that denies a post the ledger has.
-    TryEveryPair(TallyWithoutKeeping, true, [](Result& _result)
-                 { Check(_result, !_result.answer || PCode::EffectOf(_result.answer->outcome) != PCode::Effect::None || _result.ledgerTotal == 0,
-                         L"the caller was told that nothing happened although the post was made"); });
+    TryEveryPair(TallyWithoutKeeping, true,
+                 [](Result& _result)
+                 {
+                   Check(_result,
+                         !_result.answer || PCode::EffectOf(_result.answer->outcome) != PCode::Effect::None || _result.ledgerTotal == 0,
+                         L"the caller was told that nothing happened although the post was made");
+                 });
   }
 
   TEST_METHOD(AFaultedActivationIsAnsweredByWhatItSentUnderAnyTwoFaults)

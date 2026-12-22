@@ -18,6 +18,7 @@
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/ServiceParts.h"
+#include "Encoding/StartedPrograms.h"
 #include "Ipc/CallEvent.h"
 #include "RuntimeServiceCore/ComponentShape.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -62,7 +63,9 @@ struct ProvidedInterfaces
   Crypto::Hash256 counter{};
   Crypto::Hash256 value{};
   Crypto::Hash256 keeper{};
-  Crypto::Hash256 kept{}; // exported by a component, and called by the runtime
+  Crypto::Hash256 kept{};    // exported by a component, and called by the runtime
+  Crypto::Hash256 watch{};   // for a program the installation starts
+  Crypto::Hash256 program{}; // exported by such a program, and entered by the runtime
 };
 
 /// The hashes of Apps/Nc's headers as ncc writes them.
@@ -83,6 +86,8 @@ struct RuntimeSettings
   std::uint64_t attemptGapNanoseconds = 1'000'000'000;
   /// The deadline of the call that tells an object what became of an intent it kept.
   std::uint64_t deliveryNanoseconds = std::uint64_t{30} * 1'000'000'000;
+  /// The end of the intents under which a program the installation starts writes, counted from its start.
+  std::uint64_t programEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
 };
 
 /// A call the runtime makes. Its answer or its end comes back with the tag.
@@ -182,7 +187,11 @@ private:
     KeptRank,
     KeptSend,
     KeptAwait,
-    KeptResolve
+    KeptResolve,
+    ReadPrograms,
+    WatchObject,
+    WatchHosts,
+    WatchSync
   };
 
   struct Waiting
@@ -222,7 +231,16 @@ private:
     Crypto::Hash256 interfaceHash{};
     std::vector<PCode::OperationKind> operations;
   };
-  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding>;
+  /// An object's state as a program was last told it (ADR-061).
+  struct WatchBinding
+  {
+    Crypto::Hash256 object{};
+    std::uint64_t version = 0; // zero until it was read once
+    std::uint64_t changeCount = 0;
+    bool isNotYetSynced = false;
+    std::uint32_t pendingCount = 0;
+  };
+  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding, WatchBinding>;
 
   /// The object's content as the activation started from it.
   struct StartContent
@@ -272,8 +290,10 @@ private:
   struct Serving
   {
     std::uint64_t id = 0;
-    std::optional<std::uint64_t> brokerCall;  // none for a call the runtime makes itself
-    std::optional<Crypto::Hash256> delivered; // the kept intent's record this tells the object of
+    std::optional<std::uint64_t> brokerCall;         // none for a call the runtime makes itself
+    std::optional<Crypto::Hash256> delivered;        // the kept intent's record this tells the object of
+    std::optional<Encoding::StartedProgram> program; // where it is no call but a program the installation starts
+    std::uint64_t programNumber = 0;                 // its place in the record, from 1
     std::uint64_t deadlineNanoseconds = 0;
     Encoding::ServeCall call;
     Crypto::Hash256 object{};
@@ -304,6 +324,9 @@ private:
     std::set<std::uint64_t> unsentCalls; // writes whose every attempt ended *unreachable*
     std::optional<LastWrite> lastWrite;
     std::optional<CallOutState> callOut;
+    bool isWatchReading = false; // the state a watch waits for is being read
+    bool isWatchStale = false;   // and something changed meanwhile
+    std::uint64_t watchChangeCount = 0;
     std::optional<StartContent> base;
     std::optional<ContentReading> reading;
     StoredAnswer answer;
@@ -339,6 +362,8 @@ private:
   void HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept;
 
   // ── Serving a call ──
+  void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
+  [[nodiscard]] bool BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
   void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
   void Enqueue(Serving _serving) noexcept;
   void Begin(Serving& _serving) noexcept;
@@ -373,6 +398,12 @@ private:
   void RemoteCall(Serving& _serving) noexcept;
   void SendRemote(Serving& _serving) noexcept;
   void OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void WatchCall(Serving& _serving) noexcept;
+  void RefreshWatch(Serving& _serving) noexcept;
+  void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
+  void WakeWatchers(const Crypto::Hash256& _object) noexcept;
+  void WakeWatchersOfKept() noexcept;
+  [[nodiscard]] std::uint32_t KeptCountOf(const Crypto::Hash256& _object) const noexcept;
   void ReadBase(Serving& _serving) noexcept;
   void ContinueBase(Serving& _serving) noexcept;
 

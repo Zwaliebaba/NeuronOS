@@ -61,6 +61,11 @@ meet. This ADR does. What an instance is handed is in
   for other contents under a number that has a note, it is stopped and the call is answered *needs
   checking* with *retry differs*: what was sent stands, and the runtime will not send something else
   under its ID.
+- **The answer to such a retry is the receiver's word on the write, or it is *timed out*.** Where
+  the attempt found no way, or was turned away before the receiver looked for the intent, the
+  component is not told *unreachable* or *busy*: the first attempt may have run, and the component
+  does not know that its call is a retry. The outcomes are those ADR-046 names for a retry the app
+  asks for.
 - **The effect and the answer are one durable step.** Where the activation wrote its own object, the
   broker commits the version together with the served intent's record, which holds the answer, and
   with every kept intent's record (`CommitVersion`). Where it did not, and it made a call out or
@@ -109,6 +114,27 @@ meet. This ADR does. What an instance is handed is in
 - **A runtime that starts lists its kept values** and takes up every kept intent where its record
   says it stands.
 
+**A program the installation starts**
+
+- **A runtime that starts reads the kept value `STARTED_PROGRAMS_NAME`** and starts each entry of
+  it (`Encoding/StartedPrograms.h`). In the first stage the fixture tool writes it, for the
+  demonstrator's caller. No record, and nothing is started. A record that can't be read, and the
+  console says so.
+- **A program runs as an activation does, without an object.** It gets a fresh instance of its
+  component, and the runtime enters `NcProgram.Run` with the arguments. It waits in no object's
+  queue and has no deadline of its own: each call it makes states one.
+- **Its intent is the hash of its entry and its place in the record**, so it is the same in every
+  run of the installation, and no two holders share one. Its record is the activation's record:
+  stored before the first call out, with a note for each write that is sent. A program that is
+  started again after the installation ended therefore asks for the same writes under the same IDs,
+  marked as retries, and its receivers answer from their records.
+- **Its calls are sent as its holder's**, with the capability the record names for the import.
+- **Its end is stored in that record, and then the console is told** `program n ended with status
+  s`. A runtime that finds the end on record does not start the program again. One that faults, or
+  whose imports do not fit its component, is reported with its outcome and started again with the
+  next start of the installation.
+- **The intents of its writes end 24 hours after its start.**
+
 **The process**
 
 - **Windows** (Ipc/Frame.h): from an instance the runtime takes 2 calls of 16 MiB each with 16 MiB
@@ -121,7 +147,7 @@ meet. This ADR does. What an instance is handed is in
 
 ## How it was tested
 
-`Tests/RuntimeServiceCoreTests`, 30 tests. The store, the broker with one other machine behind it,
+`Tests/RuntimeServiceCoreTests`, 38 tests. The store, the broker with one other machine behind it,
 placement, the launcher and the instances are a model that keeps exactly what a real installation
 keeps through a crash.
 
@@ -136,6 +162,14 @@ keeps through a crash.
   once and the object told once, and no instance is left. This is the bound: two faults.
 - **The same on the simulated platform** (ADR-045), with the program, real channels and frames: the
   runtime's process is ended after each step of the simulation in turn, for three scenarios.
+- **A component that keeps nothing** runs through the same pairs of faults, and the model of the
+  other machine notes whenever a component is told that a post it holds did not happen. Three of
+  these tests fail without the rule on the answer to a retry.
+- **A started program** runs the caller's steps against the model: started with a way to the other
+  machine and without one, with the installation ended before each step in turn, and the
+  installation started once more after the end. Checked: the write took effect once here and there,
+  the end with status 0 is on record, the console was told at most once, and a later start says
+  nothing, sends nothing and starts no instance.
 - Five mistakes were put into the core on purpose to see the tests fail; four did. The fifth showed
   that storing the start before the first call out is only visible when that call is a read, and a
   test for that was added.
@@ -152,10 +186,15 @@ keeps through a crash.
   have: it reads the port's wall clock.
 - **A kept intent is known to the host that kept it only.** ActiveObjects.md has the record in the
   object, so that every host shows it as pending. Here it is the runtime's own value, because a
-  version of an object can't yet carry anything but the app's content. `NcWatch`, which would show
-  it, is not built.
-- **The program of the demonstrator's caller is not started yet.** Its record
-  (`Encoding/StartedPrograms.h`) is agreed with the fixture tool and the apps.
+  version of an object can't yet carry anything but the app's content. `NcWatch` counts only what
+  this host kept.
+- **A program's line on the console can be lost**, where the installation ends between the stored
+  end and the line. The record is what counts.
+- **A started program has not run with the real component, broker or store.** The tests use a
+  stand-in for `Apps/Caller` that makes its calls, and a broker that hands a call for an object on
+  this machine straight back. P19 runs the real ones.
+- **A program whose intents have ended is not given new ones.** A program that is still unfinished
+  24 hours after its first start has its writes turned away by their receivers.
 - **What the broker and the store must do for this to hold**, and the model does: refuse a commit
   that carries a served intent the store already has, with the record (`IntentKnown`); make
   `SendCall::kept` durable before the call leaves; answer *unreachable* only if nothing was sent.

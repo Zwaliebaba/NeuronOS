@@ -46,6 +46,9 @@ public:
   void Run(std::uint64_t _horizonNanoseconds = 0);
   void Crash();
 
+  /// The store tells the runtime something, as it does when another device's word arrives.
+  void TellFromStore(const Encoding::StoreToRuntime& _told);
+
   [[nodiscard]] std::uint64_t NowNanoseconds() const noexcept
   {
     return m_now;
@@ -104,6 +107,7 @@ private:
   std::map<std::uint64_t, Instance> m_instances;
   std::map<std::uint64_t, CallerAnswer> m_answers;
   std::set<std::uint64_t> m_openCalls;
+  std::map<std::uint64_t, std::uint64_t> m_localCalls; // calls the broker handed back to this machine, and the core's tag for each
   std::uint64_t m_lastCall = 0;
   std::uint64_t m_now = ONE_SECOND;
 };

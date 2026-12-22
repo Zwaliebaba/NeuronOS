@@ -10,6 +10,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/StartedPrograms.h"
 #include "PCode/Outcome.h"
 
 #include <cstddef>
@@ -57,7 +58,7 @@ struct ActivationRecord
   Crypto::Hash256 intent{};      // the one being served
   Crypto::Hash256 fingerprint{}; // of the call that is served
   std::uint64_t startChangeCount = 0;
-  std::vector<Crypto::Hash256> startHeads; // in ascending order
+  std::vector<Crypto::Hash256> startHeads; // in ascending order; none for a program the installation starts
   std::vector<SentNote> sent;              // in ascending order of their numbers
   std::optional<StoredAnswer> answer;      // what was answered, where no version of the object holds it
 
@@ -102,6 +103,11 @@ using RuntimeRecord = std::variant<ActivationRecord, KeptIntentRecord>;
 
 /// The intent under which an object is told that an intent it kept was resolved.
 [[nodiscard]] Crypto::Hash256 DeliveryIntent(const Crypto::Hash256& _keptIntent) noexcept;
+
+/// The intent a program the installation starts runs under: the same for the same entry of the same record, so that a
+/// program that is started again after the installation ended writes under the IDs it wrote under before (ADR-060).
+/// The entry names its holder, so two installations do not share one. `_number` is its place in the record, from 1.
+[[nodiscard]] Crypto::Hash256 ProgramIntent(const Encoding::StartedProgram& _program, std::uint64_t _number) noexcept;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> WriteRuntimeRecord(const RuntimeRecord& _record) noexcept;
 [[nodiscard]] std::expected<RuntimeRecord, Encoding::EncodingFault> ReadRuntimeRecord(std::span<const std::uint8_t> _bytes) noexcept;

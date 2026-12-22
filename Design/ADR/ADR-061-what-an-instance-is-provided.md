@@ -15,7 +15,7 @@ as ncc reads them. The runtime knows each by the hash of its description.
 
 ## Decision
 
-- **The runtime stands behind five interfaces**, and knows them by hash
+- **The runtime stands behind seven interfaces**, and knows them by hash
   (`RuntimeServiceCore::StandardInterfaces`):
 
   | Interface | Operations | Hash |
@@ -25,6 +25,8 @@ as ncc reads them. The runtime knows each by the hash of its description.
   | `NcValue` | `Read(out bytes)` read, `Write(bytes)` write | `5a284d47…4456` |
   | `NcKeeper` | `Keep(waitNanoseconds, token)` write | `3e94e570…3bf5` |
   | `NcKept` | `Resolved(token, outcome, detail)` write, exported by the component | `e95cbfb3…18b6` |
+  | `NcWatch` | `Next(waitNanoseconds, afterVersion, out state)` read, for a started program | `e0af5de0…cd12` |
+  | `NcProgram` | `Run(arguments, out status)` write, exported by a started program | `1af73968…ccea` |
 
 - **An import is bound by what it is.** One of the four the runtime provides leads to the runtime.
   Any other import across a splittable link leads to an active object: the first takes the first
@@ -55,6 +57,24 @@ as ncc reads them. The runtime knows each by the hash of its description.
   one. The epoch and the writer named beside a chunk are the broker's (`FindEpoch`).
 - **A call out that passes a handle is *rejected*.** Nothing the runtime provides takes one yet.
 - **A message of an instance is at most 1 MiB**, which is what a kept intent can hold.
+- **A program the installation starts is bound by its record, and not by what it holds**
+  (`Encoding/StartedPrograms.h`, ADR-060). The record names one thing for each import, in the
+  component's order: the console, an active object with the capability to call it by, or an object
+  to watch. The runtime checks each against the component: the hash for the console and the watch,
+  the interface the record names for an object, and a splittable link for the last two. One that
+  does not fit, or a count that differs, and the program is not run.
+- **`NcWatch.Next`** answers with the object's state on this machine once its version is above the
+  one given, and at once if it already is. Otherwise it waits, and is answered *timed out* at its
+  deadline: nothing changed, and nothing is left to resolve. A wait without a deadline is
+  *rejected*.
+- **The state is read from three places**: the count of the object's changes from the store, *not
+  yet synced* from `ReadSyncState` over the hosts the broker names, which is true while any of them
+  lacks a change, and the count of intents the object kept here and has not been told of.
+- **The version counts what this program could be told**, from 1, and rises whenever one of the
+  three differs from what it was last read as. It means nothing to another program or after a
+  restart.
+- **The state is read again** when the store says that the object or its sync state changed, when a
+  call to the object here has ended, and when the count of kept intents moved.
 
 ## How it was tested
 
@@ -64,10 +84,18 @@ and `NcKept`, and one that imports `NcValue`. They cover a read that sums three 
 read back after two writes, a write tried in a read, a kept intent from keeping to `Resolved`, and
 an object whose own capability comes first among those it holds.
 
+A third shape is the caller's: it imports `NcWatch`, the merge object and `NcConsole`, in the order
+`Apps/Caller` does, and exports `NcProgram`. Its tests cover a watch that answers at once, one that
+is told of each change while a write is owed and the other machine is away, one that times out 24
+times, and a record whose imports do not fit. The two new hashes are what ncc gives for
+`Apps/Caller` on this branch.
+
 ## Open
 
-- **`NcWatch` is not provided** (`Next(afterVersion)` giving the version, *not yet synced* and the
-  count of pending intents). `ReadSyncState` and `SyncStateChanged` are there for it (ADR-111).
+- **`NcWatch` is only for a started program.** An active object's component that imports it is
+  *rejected* as *wrong interface*.
+- **A watch learns of a write made here only through the runtime**, since the store tells of other
+  devices' changes alone. A write that reaches the store some other way is seen at the next call.
 - **Nothing is cached.** A counter is summed from every version on each first read of an
   activation.
 - **The real component reader is not run by these tests**, only by its own (`Runtime::Component`).

@@ -1,6 +1,7 @@
 // RuntimeServiceCore/RuntimeRecords.cpp
 #include "pch.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "Crypto/HashKind.h"
 #include "Encoding/CallLayouts.h"
 #include "Encoding/Layout.h"
 #include "Encoding/ServiceLayouts.h"
@@ -53,7 +54,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Encoding::DescribeName(_archive, _record.intent);
   _archive.Hash(_record.fingerprint);
   _archive.U64(_record.startChangeCount);
-  Encoding::DescribeNames(_archive, _record.startHeads, 1, Encoding::FOLLOWED_CHANGES_MAX);
+  // None for a program the installation starts, which has no object of its own.
+  Encoding::DescribeNames(_archive, _record.startHeads, 0, Encoding::FOLLOWED_CHANGES_MAX);
   std::uint64_t numberAfter = 0;
   _archive.List(_record.sent, 0, SENT_NOTES_MAX,
                 [&_archive, &numberAfter](auto& _note)
@@ -104,6 +106,15 @@ Crypto::Hash256 KeptIntentName(const Crypto::Hash256& _intent) noexcept
 Crypto::Hash256 DeliveryIntent(const Crypto::Hash256& _keptIntent) noexcept
 {
   return Encoding::DeriveIntent(_keptIntent, DELIVERY_INDEX);
+}
+
+Crypto::Hash256 ProgramIntent(const Encoding::StartedProgram& _program, std::uint64_t _number) noexcept
+{
+  // The entry as a record of its own is longer than what DeriveIntent hashes, so it can't be taken for a derived one.
+  const auto bytes = Encoding::WriteStartedPrograms({.programs = {_program}});
+  const Crypto::Hash256 entry =
+    Crypto::HashOf(Crypto::HashKind::Intent, bytes ? std::span<const std::uint8_t>(*bytes) : std::span<const std::uint8_t>());
+  return Encoding::DeriveIntent(entry, _number);
 }
 
 std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> WriteRuntimeRecord(const RuntimeRecord& _record) noexcept
