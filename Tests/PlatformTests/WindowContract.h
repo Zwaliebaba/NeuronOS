@@ -301,7 +301,10 @@ template <typename World> void KeysAndTextAreSaidApart(World& _world)
 inline void ExpectPointer(Platform::Port& _port, Platform::PointerAction _action, Platform::PointerButton _button, std::int32_t _x,
                           std::int32_t _y)
 {
-  const auto said = Expect<Platform::PointerChanged>(_port);
+  // The real pointer is not where the test says it is, and a platform may notice that at any time.
+  auto said = Expect<Platform::PointerChanged>(_port);
+  while (said.action == Platform::PointerAction::Left && _action != Platform::PointerAction::Left)
+    said = Expect<Platform::PointerChanged>(_port);
   Assert::AreEqual(static_cast<int>(_action), static_cast<int>(said.action));
   Assert::IsTrue(said.button == _button && said.x == _x && said.y == _y, std::format(L"at {}, {}", said.x, said.y).c_str());
 }
