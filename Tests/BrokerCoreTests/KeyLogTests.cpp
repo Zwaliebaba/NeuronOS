@@ -121,7 +121,7 @@ public:
     const auto log = LogOf(house, 1);
     // It names a key this log does not know for such an event, so it may have come too early for all that is known.
     AreEqual(RecordVerdict::NotYet, log->TakeEvent({.record = house.events.back().record, .signatures = house.events[1].signatures}));
-    AreEqual(RecordVerdict::Refused, log->TakeEvent({.record = house.events.back().record, .signatures = {}}));
+    AreEqual(RecordVerdict::NotYet, log->TakeEvent({.record = house.events.back().record, .signatures = {}}));
     AreEqual(RecordVerdict::Refused, log->TakeEvent({.record = house.events.back().record, .signatures = Bytes(100, 0xFF)}));
   }
 
@@ -149,6 +149,19 @@ public:
     log->Judge();
     Assert::IsFalse(log->IsAccepted(house.devices[LAPTOP].name));
     Assert::IsTrue(log->IsAccepted(house.devices[CENTER].name));
+  }
+
+  TEST_METHOD(AnEventShownWithoutItsSignatureWaits)
+  {
+    const Household house;
+    const auto log = LogOf(house);
+    AreEqual(RecordVerdict::Taken,
+             log->TakeCertificate(house.devices[CENTER].certificate.item, house.devices[CENTER].certificate.signatures));
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, {});
+    AreEqual(RecordVerdict::NotYet, log->TakeEvent({.record = suspension.record, .signatures = {}}));
+    log->Judge();
+    Assert::IsTrue(log->IsAccepted(house.devices[LAPTOP].name));
+    AreEqual(RecordVerdict::Taken, log->TakeEvent(suspension));
   }
 
   TEST_METHOD(ASuspensionUnderAnothersNameIsRefused)

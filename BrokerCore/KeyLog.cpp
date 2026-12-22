@@ -213,6 +213,11 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
   {
     return RecordVerdict::Taken;
   }
+  if (_event.signatures.empty())
+  {
+    // That says nothing against the event, and a refusal is for good. Another holder may still have its signature.
+    return RecordVerdict::NotYet;
+  }
   const auto signatures = Encoding::ReadSignatureRecord(_event.signatures);
   if (!signatures)
   {

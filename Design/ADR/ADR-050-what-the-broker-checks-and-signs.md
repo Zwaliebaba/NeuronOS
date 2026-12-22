@@ -103,6 +103,10 @@ An event is refused, and not stored, when its own past gives its signer no autho
 such an event is refused with it. **A void event is kept**, because a later one can change that, and a device that had
 thrown it away would judge the log differently from the others.
 
+**An event shown without its signature waits.** A suspension is signed over its link on the signer's chain, so the store
+keeps that signature for as long as it holds the event, also when later links are signed. The broker doesn't take a
+suspension for its link alone, because it would have to read the event before it knows who made it.
+
 ### What the first stage refuses
 
 Each of these is refused and never ignored, so that a later version can give it a meaning:
