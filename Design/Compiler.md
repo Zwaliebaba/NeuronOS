@@ -1,9 +1,10 @@
 # The compiler
 
 **Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
-the same day, after the tools moved to `Tools/`. Stage 1 is built the same day, and
-[ADR-012](ADR/ADR-012-ncc-stage-one.md) records what was built, what it took from this draft, and
-what it chose where this draft was silent; nothing in it has been measured. The owner's
+the same day, after the tools moved to `Tools/`. All of [the stages](#the-stages), 1 to 3c, are
+built, as of 2026-12-20. [ADR-012](ADR/ADR-012-ncc-stage-one.md) records stage 1: what was built,
+what it took from this draft, and what it chose where this draft was silent. The later stages have
+ADRs of their own, linked where each stage is described. The owner's
 decisions are marked *(owner)*: five of that day, and later the reference compiler, the split of
 stage 2 and the shape of the allocator. Everything else is
 proposed here, and the points that needed the owner are gathered in

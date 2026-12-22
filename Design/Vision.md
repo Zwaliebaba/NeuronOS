@@ -135,10 +135,11 @@ ordering of partitions, crashes and clock skew up to a stated bound, and checks 
 hold. It is a unit test and needs no port. That is a bounded search and not a proof; a model in
 another notation may be added beside it, and is not required.
 
-- **The platform contract, IPC and confinement** — the exact interface a port implements, the IPC
-  between NeuronCore's processes, and how each platform confines a process
-  ([Platform.md](Platform.md#deferred)). For IPC: its framing, how a call is cancelled, and how
-  backpressure works; what a call carries is settled
+- **IPC, and what the platform contract leaves open** — the messages between NeuronCore's
+  processes, how a call is cancelled, and confinement on Linux
+  ([Platform.md](Platform.md#deferred)). The interface a port implements for the first stage, how
+  Windows confines a process, and how a channel pushes back on its sender are settled
+  ([ADR-025](ADR/ADR-025-the-platform-contract.md)), and so is what a call carries
   ([Components.md](Components.md#what-a-call-carries)). A handle is invalidated explicitly when
   the service holding it restarts.
 - **Networking and peer sessions** — the session between your devices. The platform carries IP;
