@@ -186,7 +186,7 @@ CoreLibrary             ← routines that know no layer
 ├── PCode               ← references CoreLibrary: what P-code is, as data
 │   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
 
-Platform                ← the platform contract: headers that name no platform (ADR-025)
+Platform                ← the platform contract: headers that name no platform (ADR-025), and what a process runs (ADR-045)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
@@ -205,7 +205,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
-├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
+├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references Encoding, Platform, PCode, Crypto, CoreLibrary: test fixtures' core
 │   └── Fixture         ← its front, an executable
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out

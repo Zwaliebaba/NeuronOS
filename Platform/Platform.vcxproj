@@ -153,6 +153,7 @@
     <ClCompile Include="Crc32c.cpp" />
     <ClCompile Include="Port.cpp" />
     <ClCompile Include="StoreLog.cpp" />
+    <ClCompile Include="Program.cpp" />
     <ClCompile Include="Windows\WindowsPort.cpp" />
     <ClCompile Include="Windows\WindowsStore.cpp" />
     <ClCompile Include="Windows\WindowsStoreFile.cpp" />
@@ -168,6 +169,7 @@
     <ClInclude Include="ProcessStart.h" />
     <ClInclude Include="StoreFile.h" />
     <ClInclude Include="StoreLog.h" />
+    <ClInclude Include="Program.h" />
     <ClInclude Include="UdpAddress.h" />
     <ClInclude Include="Windows\ExclusiveLock.h" />
     <ClInclude Include="Windows\WindowsPort.h" />
