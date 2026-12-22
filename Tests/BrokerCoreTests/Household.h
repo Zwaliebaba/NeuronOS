@@ -130,9 +130,9 @@ struct Terms
 {
   std::uint64_t issuedAtNanoseconds = WALL_START - HOUR;
   std::uint64_t expiresAtNanoseconds = WALL_START + 30 * DAY;
-  std::vector<Encoding::Caveat> caveats;
-  std::optional<Encoding::Delegation> authority;
-  std::optional<Principal> issuer; // where that is not the signing device
+  std::vector<Encoding::Caveat> caveats = {};
+  std::optional<Encoding::Delegation> authority = {};
+  std::optional<Principal> issuer = {}; // where that is not the signing device
 };
 
 class Household

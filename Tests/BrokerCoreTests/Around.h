@@ -45,7 +45,7 @@ template <class Request, class Answer> struct Asked
 {
   Request request;
   std::uint64_t timeLeftNanoseconds = 0; // zero for no deadline
-  Ended<Answer> end;
+  Ended<Answer> end = {};
   bool isMade = false;
 };
 using RuntimeAsked = Asked<Encoding::RuntimeToBroker, Encoding::RuntimeToBrokerAnswer>;
@@ -98,7 +98,7 @@ struct Stranger
     std::size_t to;
     Bytes bytes;
     bool isMade = false;
-    std::optional<Session::RequestEnded> end;
+    std::optional<Session::RequestEnded> end = {};
   };
   std::deque<Request> requests;
   /// What was asked of it. It answers with this.

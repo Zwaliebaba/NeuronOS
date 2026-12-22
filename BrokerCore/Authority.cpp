@@ -159,9 +159,9 @@ std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const 
     {
       return Refuse(Refusal::Invalid);
     }
-    if (const auto hosting = CheckHosting(*decision, _basis); !hosting)
+    if (const auto checked = CheckHosting(*decision, _basis); !checked)
     {
-      return Refuse(hosting.error());
+      return Refuse(checked.error());
     }
     break;
   }
@@ -230,9 +230,9 @@ std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token
       {
         return Refuse(Refusal::Invalid);
       }
-      if (const auto hosting = CheckHosting(*decision, _basis); !hosting)
+      if (const auto checked = CheckHosting(*decision, _basis); !checked)
       {
-        return hosting;
+        return checked;
       }
     }
     token = parent;
