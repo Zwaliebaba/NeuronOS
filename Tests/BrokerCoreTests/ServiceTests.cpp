@@ -760,6 +760,23 @@ public:
     Assert::AreEqual(std::size_t{1}, scene.Left().size());
   }
 
+  TEST_METHOD(TheScopeOfSyncWithADevice)
+  {
+    Scene scene(CENTER);
+    scene.Start();
+    const auto read = [&scene](const Hash256& _device) { return scene.machine.AskAsStore(0, Encoding::ReadSyncScope{_device}); };
+    const auto home = read(scene.house.devices[LAPTOP].name);
+    Assert::IsTrue(std::holds_alternative<Encoding::EveryObject>(ResultOf<Encoding::SyncScopeRead>(home).scope));
+    // The creations are fetched from the store before the answer.
+    const auto node = read(scene.house.devices[EDGE].name);
+    const auto& named = std::get<Encoding::NamedObjects>(ResultOf<Encoding::SyncScopeRead>(node).scope);
+    const auto starter = std::ranges::find(named.objects, scene.house.starter, &Encoding::ScopedObject::object);
+    Assert::IsTrue(starter != named.objects.end() && starter->reach == Encoding::ScopeReach::Content);
+
+    Refused(read(scene.house.devices[CENTER].name), DetailOf(ServiceDetail::DeviceUnknown));
+    Refused(read(Filled(9)), DetailOf(ServiceDetail::DeviceUnknown));
+  }
+
   TEST_METHOD(ChainsFromAnotherDevice)
   {
     Scene scene(CENTER);

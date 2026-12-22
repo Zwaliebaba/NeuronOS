@@ -22,6 +22,7 @@
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
+    <ClCompile Include="SyncScopeFinder.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
@@ -48,6 +49,7 @@
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoreQuestions.h" />
+    <ClInclude Include="SyncScopeFinder.h" />
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="VersionCommits.h" />
   </ItemGroup>

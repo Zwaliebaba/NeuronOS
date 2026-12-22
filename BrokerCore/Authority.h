@@ -69,6 +69,12 @@ public:
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindHosting(const Crypto::Hash256& _object,
                                                                     const Crypto::Hash256& _device) const noexcept;
 
+  /// How far a hosting decision lets the object be shared with its host: with its content while the decision is in force,
+  /// and withheld once it no longer is. Refused when it never was one.
+  [[nodiscard]] std::expected<Encoding::ScopeReach, Refusal> ReachOf(const Encoding::HostingDecision& _decision) const noexcept;
+  /// Whether a token was ever given with authority, whatever became of it.
+  [[nodiscard]] std::expected<void, Refusal> WasGiven(const Encoding::Token& _token) const noexcept;
+
   /// Whether what a device signs now under a certificate is taken: it is yours, not removed and not suspended, and the
   /// certificate is its own, is in force and is of accepted algorithms.
   [[nodiscard]] std::expected<void, Refusal> CheckSigner(const Encoding::SigningDevice& _signer) const noexcept;

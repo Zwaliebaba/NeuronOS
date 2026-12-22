@@ -477,6 +477,15 @@ public:
     Assert::IsTrue(scene.machine.At(0).store.syncsServed.back().device == scene.house.devices[EDGE].name);
     Assert::IsTrue(scene.machine.At(0).store.syncsServed.back().message == Bytes{5, 6});
 
+    const auto& scope = scene.machine.At(0).store.syncsServed.back().scope;
+    Assert::IsTrue(std::ranges::find(std::get<Encoding::NamedObjects>(scope).objects, scene.house.starter,
+                                     &Encoding::ScopedObject::object) != std::get<Encoding::NamedObjects>(scope).objects.end());
+
+    scene.machine.At(0).store.syncAnswer.described = {scene.house.task};
+    Assert::IsTrue(ask().outcome == Outcome::Done);
+    scene.machine.At(0).store.syncAnswer.described = {scene.house.stranger};
+    Assert::AreEqual(DetailOf(ServiceDetail::EgressRefused), ask().detail);
+    scene.machine.At(0).store.syncAnswer.described = {};
     scene.machine.At(0).store.syncAnswer.objects = {scene.house.counter};
     Assert::AreEqual(DetailOf(ServiceDetail::EgressRefused), ask().detail);
   }

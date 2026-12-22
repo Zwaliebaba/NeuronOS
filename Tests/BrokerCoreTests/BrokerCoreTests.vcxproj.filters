@@ -7,6 +7,7 @@
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
+    <ClCompile Include="SyncScopeTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Around.h" />

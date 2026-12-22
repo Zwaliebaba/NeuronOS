@@ -20,7 +20,8 @@ constexpr std::uint32_t SERVED_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Enc
 } // namespace
 
 StoreQuestions::StoreQuestions(ServingParts& _parts) noexcept
-  : m_parts(_parts)
+  : m_parts(_parts),
+    m_scopes(_parts.identity)
 {
 }
 
@@ -100,17 +101,45 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _que
   m_parts.checks.Run(
     [this, _call, question = std::make_shared<Encoding::CarrySync>(std::move(_question)), _deadlineNanoseconds](bool _isLast)
     {
-      const auto mayLeave = CheckEgress(m_parts.identity, question->device, question->objects);
-      if (mayLeave)
-      {
-        Carry(_call, *question, _deadlineNanoseconds);
-        return CheckStep::Done;
-      }
-      if (mayLeave.error() == Refusal::CreationMissing && !_isLast)
+      const auto mayLeave =
+        m_scopes.MayLeave(question->device, {.objects = question->objects, .described = {}, .isQuestion = true}, _isLast);
+      if (!mayLeave && mayLeave.error() == ScopeFault::CreationMissing)
       {
         return CheckStep::NeedsCreations;
       }
-      Reject(_call, DetailOf(Encoding::ServiceDetail::EgressRefused));
+      if (mayLeave.value_or(false))
+      {
+        Carry(_call, *question, _deadlineNanoseconds);
+      }
+      else
+      {
+        Reject(_call, DetailOf(Encoding::ServiceDetail::EgressRefused));
+      }
+      return CheckStep::Done;
+    });
+}
+
+void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncScope& _question) noexcept
+{
+  if (_question.device == m_parts.identity.Self() || !m_parts.identity.log.IsAccepted(_question.device))
+  {
+    Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
+    return;
+  }
+  m_parts.checks.Run(
+    [this, _call, device = _question.device](bool _isLast)
+    {
+      auto scope = m_scopes.Find(device, _isLast);
+      if (scope)
+      {
+        Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::SyncScopeRead{std::move(*scope)}});
+        return CheckStep::Done;
+      }
+      if (scope.error() == ScopeFault::CreationMissing)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      Reject(_call, DetailOf(PCode::Detail::TooLarge));
       return CheckStep::Done;
     });
 }
@@ -164,18 +193,38 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
     _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(Refusal::Revoked), .message = {}});
     return;
   }
-  auto request = Encoding::WriteBrokerToStore(Encoding::ServeSync{.device = _from, .message = std::move(_arrived.message)});
-  if (!request)
-  {
-    _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::TooLarge), .message = {}});
-    return;
-  }
   const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
   const std::uint64_t deadline =
     _arrived.timeLeftNanoseconds < Ipc::NO_DEADLINE - now ? now + _arrived.timeLeftNanoseconds : Ipc::NO_DEADLINE - 1;
+  m_parts.checks.Run(
+    [this, _from, deadline, message = std::make_shared<std::vector<std::uint8_t>>(std::move(_arrived.message)),
+     onAnswer = std::move(_onAnswer)](bool _isLast)
+    {
+      auto scope = m_scopes.Find(_from, _isLast);
+      if (!scope && scope.error() == ScopeFault::CreationMissing)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      auto request =
+        scope
+          ? Encoding::WriteBrokerToStore(Encoding::ServeSync{.device = _from, .message = std::move(*message), .scope = std::move(*scope)})
+          : std::unexpected(Encoding::EncodingFault::TooLarge);
+      if (!request)
+      {
+        onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::TooLarge), .message = {}});
+        return CheckStep::Done;
+      }
+      HandToStore(_from, std::move(*request), deadline, onAnswer);
+      return CheckStep::Done;
+    });
+}
+
+void StoreQuestions::HandToStore(const Crypto::Hash256& _from, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                                 const OnAnswer& _onAnswer) noexcept
+{
   m_parts.store.Call(
-    std::move(*request), SERVED_ANSWER_BYTES_MAX, deadline,
-    [this, _from, onAnswer = std::move(_onAnswer)](CallResult&& _result)
+    std::move(_request), SERVED_ANSWER_BYTES_MAX, _deadlineNanoseconds,
+    [this, _from, onAnswer = _onAnswer](CallResult&& _result)
     {
       if (const auto* end = std::get_if<Ipc::CallEnd>(&_result))
       {
@@ -197,12 +246,12 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
       m_parts.checks.Run(
         [this, _from, onAnswer, served = std::make_shared<Encoding::SyncServed>(std::move(*read))](bool _isLast)
         {
-          const auto mayLeave = CheckEgress(m_parts.identity, _from, served->objects);
-          if (!mayLeave && mayLeave.error() == Refusal::CreationMissing && !_isLast)
+          const auto mayLeave = m_scopes.MayLeave(_from, {.objects = served->objects, .described = served->described}, _isLast);
+          if (!mayLeave && mayLeave.error() == ScopeFault::CreationMissing)
           {
             return CheckStep::NeedsCreations;
           }
-          if (mayLeave)
+          if (mayLeave.value_or(false))
           {
             onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .message = std::move(served->message)});
           }

@@ -361,6 +361,10 @@ void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
   {
     questions.Serve(_call.call, std::move(*sync), _call.deadlineNanoseconds);
   }
+  else if (const auto* scope = std::get_if<Encoding::ReadSyncScope>(&*request))
+  {
+    questions.Serve(_call.call, *scope);
+  }
 }
 
 void Broker::Maintain() noexcept

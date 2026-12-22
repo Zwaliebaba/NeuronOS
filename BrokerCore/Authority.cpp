@@ -350,6 +350,24 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Has
   return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
 }
 
+std::expected<Encoding::ScopeReach, Refusal> Authority::ReachOf(const Encoding::HostingDecision& _decision) const noexcept
+{
+  if (CheckHosting(_decision, Basis::Now))
+  {
+    return Encoding::ScopeReach::Content;
+  }
+  if (const auto given = CheckHosting(_decision, Basis::LogAlone); !given)
+  {
+    return Refuse(given.error());
+  }
+  return Encoding::ScopeReach::Withheld;
+}
+
+std::expected<void, Refusal> Authority::WasGiven(const Encoding::Token& _token) const noexcept
+{
+  return CheckToken(_token, Basis::LogAlone);
+}
+
 std::expected<void, Refusal> Authority::CheckSigner(const Encoding::SigningDevice& _signer) const noexcept
 {
   if (!Rules::IsCallerAccepted(m_log.Judged(), _signer.device, Rules::CallKind::Ordinary, false))

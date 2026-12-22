@@ -80,6 +80,23 @@ it hosts by a decision in force: a call to it, and a sync message whose objects 
 passed only within one task. The same check is made for a call to an object on this device, which takes the same path
 without the network gate.
 
+### What is synced with a node
+
+The broker tells the store, for each round and each message, what the two devices may both have (ADR-111, ADR-118). The
+egress check on sync goes by the same answer, so the store's choice and the broker's check can't drift apart.
+
+- **Between two home devices** that is everything.
+- **A node** gets the content of what it hosts now. What it hosted by a decision that has ended is withheld: it is no
+  longer sent, and what the node made of it is still asked for. The node itself withholds nothing from a home device.
+- **Two nodes** share what both hosted, and one sends the other the content of what that one hosts now.
+- **Of a few objects more a node gets the creation alone**: the tasks that own what is shared, and what a shared object
+  holds a token for. Without them a node could check neither a hosting decision nor a token.
+- **A token or a decision counts for this only if it was once given with authority.** A node signs with a real key and
+  could otherwise name any object to learn of it.
+- **What can't be checked is left out**, after the store was asked for the creations that are missing. So a new node's
+  own scope starts small and grows as creations arrive.
+- **More than 4096 objects is refused as too large**, on both the question and the message, and never cut short.
+
 ### What gets into the log
 
 An event is refused, and not stored, when its own past gives its signer no authority. That can never change. What cites

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
+#include "BrokerCore/SyncScopeFinder.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/PeerMessages.h"
@@ -29,6 +30,7 @@ public:
   void Serve(Ipc::IncomingCallId _call, const Encoding::TakeCredentials& _question) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::TakeChain& _question) noexcept;
   void Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _question, std::uint64_t _deadlineNanoseconds) noexcept;
+  void Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncScope& _question) noexcept;
 
   /// Hands another device's message to the store, and its answer to the continuation.
   void Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept;
@@ -38,7 +40,11 @@ private:
   void Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept;
   void Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _question, std::uint64_t _deadlineNanoseconds) noexcept;
 
+  void HandToStore(const Crypto::Hash256& _from, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                   const OnAnswer& _onAnswer) noexcept;
+
   ServingParts& m_parts;
+  SyncScopeFinder m_scopes;
 };
 
 } // namespace Neuron::BrokerCore
