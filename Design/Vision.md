@@ -210,15 +210,15 @@ another notation may be added beside it, and is not required.
   - **Timing, measured on the build that ships.** Nothing in MSVC shows that code runs in constant
     time, and an optimizer can turn source without a branch into code with one. Whether a secret
     decides how long an operation takes has to be measured, on the optimized build.
-  - **CI builds Debug only** (AGENTS.md §6). Constant time, and a wipe that the optimizer does not
-    remove, are properties of the optimized build, which CI never makes. Building and testing
-    Release for `Crypto` and `CryptoTests` alone would cost little. It narrows the owner's decision
-    of 2026-12-19 and is the owner's to take.
+  - **CI builds Debug only** (AGENTS.md §6), until Release is added for `Crypto` and `CryptoTests`
+    alone *(owner's decision, 2026-12-22)*. Constant time, and a wipe that the optimizer does not
+    remove, are properties of the optimized build, which CI never makes. The new
+    decision narrows the one of 2026-12-19.
   - **How much is written here.** A signature scheme, a key agreement, an encryption construction
     and a session come next, and after them the schemes that hold against a quantum computer.
     ML-KEM and ML-DSA are where practiced implementers have shipped faults in timing: KyberSlash
-    was a division whose time depended on a secret. R14 is the owner's rule and stands. Whether it
-    holds for every primitive is a question to answer before real secrets, not after.
+    was a division whose time depended on a secret. R14 holds for them too, and nothing
+    that ships uses the platform's own *(owner's decision, 2026-12-22)*.
   - **Published test vectors are content**, and need the owner's approval with their licence
     (R14).
 - **Installing and updating** — how NeuronCore gets onto a machine and stays current: a
@@ -244,8 +244,8 @@ another notation may be added beside it, and is not required.
   compiler is the largest single piece of work in the project.
 - **Machines that are not in your key-event log** — how untrusted compute, a storage node and a mock
   are told who you are, and how each checks a capability of yours.
-- **Display and input** — how a view draws and takes input: whether NeuronCore draws everything
-  itself on a surface the port provides, or uses each platform's own controls; fonts and
+- **Display and input** — how a view draws and takes input, now that NeuronCore draws everything
+  itself on a surface the port provides *(owner's decision, 2026-12-22)*; fonts and
   accessibility ([Workspace.md](Workspace.md#deferred), [Platform.md](Platform.md#deferred)).
 - **More than one person** — sharing with other people, trust between owners, isolation between
   them, and federation ([Identity.md](Identity.md#deferred)).

@@ -299,9 +299,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   tied to a secret from sign-in that the TPM itself guards against guessing.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
-- **Display and input**: whether NeuronCore draws everything itself on a surface, or uses each
-  platform's own controls. The first is one code base and is weak on accessibility and text input;
-  the second is one interface per platform.
+- **Display and input**: the surface, the keys and the pointer as the contract states them. NeuronCore
+  draws everything itself on that surface, and uses no controls of the platform *(owner's decision,
+  2026-12-22)*. That is one code base for every platform, and is weak on accessibility and text input
+  at first.
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
   (ADR-025, ADR-035). Also open: removing a store, and whether damage in the middle of one should

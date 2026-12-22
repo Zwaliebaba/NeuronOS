@@ -5,8 +5,8 @@ one project each and CI runs each for 60 seconds; that the seeds are compiled fr
 `Apps/CompilerTests` and nothing binary is committed; and that the fuzz configuration is `Asan`
 with libFuzzer added, unoptimized. And for the second target, the description reader: that its
 seeds are cut from the seed components, and that a P-code text in `Build/RunFuzz.py`, assembled by
-Pasm, adds what ncc does not write yet. The rest follows from the trials below and is for the owner
-to confirm.
+Pasm, adds what ncc does not write yet. The rest follows from the trials below and was
+confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 

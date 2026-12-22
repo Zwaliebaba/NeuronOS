@@ -6,7 +6,7 @@
 - a component that reaches the allocator has a heap of 1 MiB unless its build states another size;
 - a pointer that `free` or `realloc` can't have given out stops the instance.
 
-The rest was chosen while building, and is for the owner to confirm.
+The rest was chosen while building, and was confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 
@@ -57,7 +57,7 @@ the layout put an empty heap between the data and the call area
   - `realloc` keeps the block when it is already large enough, and otherwise moves it;
   - `calloc` gives a null pointer when the product would overflow.
 
-## For the owner to confirm
+## Confirmed by the owner
 
 1. The spellings `__nc_heap_begin` and `__nc_heap_end`.
 2. The heap given only to a component that reaches one of them, and a stated `heapBytes` given whether or not.

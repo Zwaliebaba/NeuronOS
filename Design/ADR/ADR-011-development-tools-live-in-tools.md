@@ -3,7 +3,7 @@
 **Status:** accepted by the owner, 2026-12-19: that `ComponentWriter`, `Assembler` and the
 compiler move to `Tools/`, and that `Pasm` moves with them (it was `PasmTool` then, and was renamed
 `Pasm` by the owner's decision of the same day). The rest follows from that and
-from the rules already in AGENTS.md §2, and is for the owner to confirm.
+from the rules already in AGENTS.md §2, and was confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 

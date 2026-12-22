@@ -153,7 +153,9 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
 | **P35** | Verifying ECDSA P-256, for signatures made by a TPM or a security key | Signatures | Opus 5.6 | Published vectors pass, malformed keys and signatures are refused, and it is reached only through the algorithm's number |
 | **P36** | Hardware keys in the port: the device's two keys, a security key with its PIN, what a machine without them does | P22, P35 | Opus 5.6 | It works on the owner's hardware. CI covers only the machine without key hardware |
-| **P37** | A screen: the port's display and input row, how a view draws, and the workspace's view with every state [Failure.md](Failure.md#showing-it-to-you) lists | P27, the owner's choice below | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object |
+| **P37** | The workspace's view, with every state [Failure.md](Failure.md#showing-it-to-you) lists, and how an app's view reaches the screen | P27, P44, P45 | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object. An app can't draw what passes for NeuronCore's own request for approval |
+| **P44** | Drawing, in a portable library of its own, `Drawing`: a view hands over a list of what to draw and never pixels, because an app's code is interpreted. The list becomes pixels, text is laid out, a point is traced back to what was drawn there, and each thing on it says what it is and what it is called, for accessibility later | P01 | Opus 5.6 | One list gives the same bytes in Debug, under Asan and in every run. A list that is malformed or too large is refused, and its reader is fuzzed |
+| **P45** | The display and input row of the platform contract: a surface that takes pixels, keys, text and pointer, on Windows and in the simulated platform, and which confined process holds the window | P40, which changes the same files | Opus 5.6 | Both ports pass the same tests, a program without the row can't open a window or read a key, and no app's process holds one |
 | **P38** | Installing and updating, with a floor below which nothing rolls back; reaching a device across NAT, with relays | P21; the owner's release key | Opus 5.6 | An update that is cut off leaves a working installation, an older release is refused, and a relay carries traffic it can't read. **M3** |
 
 ## Who runs beside whom
@@ -175,7 +177,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123 |
 
 **Merging, for every thread**
 
@@ -197,9 +199,9 @@ the owner can overturn.
 | # | Question | Why it is the owner's | Until it is answered |
 |---|---|---|---|
 | **D1** | May published test vectors be added, with their licence texts? | [Vision.md](Vision.md#open-topics) and AGENTS.md R14 say so | **Answered 2026-12-22:** yes, for those of NIST, of the IETF's RFCs and of Google's Wycheproof. Any other source is asked for |
-| **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | P34 measures timing by hand only. Recommended: yes |
-| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | P37 waits. Everything else goes on. Recommended: draw it, because one code base fits a second port, at the price of weak accessibility and text input at first |
-| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | Nothing waits: fixture keys only |
+| **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | **Answered 2026-12-22:** yes, for `Crypto` and `CryptoTests` alone |
+| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | **Answered 2026-12-22:** NeuronCore draws everything itself, on a surface the port provides. Accessibility and text input are weak at first |
+| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | **Answered 2026-12-22:** yes. The product uses none of Windows's own cryptography, and R14 stands without an exception. Working assumption, not put to the owner with this question: the review that R15 and H4 ask for still comes before any real secret |
 
 ## What only the owner can provide
 
