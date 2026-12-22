@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "ObjectStoreCore/ChainShape.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Sync/SyncMessage.h"
 
@@ -38,15 +39,18 @@ private:
   Sync::RecordDigest m_credentialDigest;
 };
 
-/// An answer, and the objects whose content it carries: the identity broker's egress check goes by those
+/// An answer, and the objects it carries something of: the identity broker's egress check goes by those
 /// (Encoding/BrokerStoreCalls.h).
 struct SyncServed
 {
-  std::vector<Crypto::Hash256> objects; // in ascending order
+  std::vector<Crypto::Hash256> objects;   // changes or items, in ascending order
+  std::vector<Crypto::Hash256> described; // the creation and nothing else, in ascending order
   Sync::SyncAnswer answer;
 };
 
-/// `_places` has caught up with the index.
-[[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request) noexcept;
+/// `_places` has caught up with the index. `_shared` is what this device and the asking one share: a change of
+/// anything else is given as a link, and nothing it leads to is given at all (ADR-118).
+[[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
+                                    const SharedObjects& _shared) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

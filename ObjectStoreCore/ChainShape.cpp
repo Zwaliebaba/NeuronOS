@@ -28,9 +28,10 @@ namespace
 }
 
 /// The places a statement names on a path: its end, and then ever further back.
-[[nodiscard]] std::vector<Sync::StatedPlace> PlacesOn(const StoreIndex& _index, const Crypto::Hash256& _device, ChainPath _path) noexcept
+[[nodiscard]] std::vector<Sync::StatedPlace> PlacesOn(const StoreIndex& _index, const Crypto::Hash256& _device, ChainPath _path,
+                                                      const SharedObjects& _shared) noexcept
 {
-  const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, _path);
+  const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, _path, _shared);
   std::vector<Sync::StatedPlace> places;
   for (const std::uint64_t number : Sync::PlacesToState(_path.size()))
   {
@@ -41,6 +42,55 @@ namespace
 }
 
 } // namespace
+
+SharedObjects::SharedObjects(const Encoding::SyncScope& _scope) noexcept
+{
+  if (const auto* named = std::get_if<Encoding::NamedObjects>(&_scope))
+  {
+    for (const Encoding::ScopedObject& object : named->objects)
+    {
+      m_objects.emplace(object.object, object.reach);
+    }
+    return;
+  }
+  m_isEverything = true;
+}
+
+SharedObjects SharedObjects::Everything() noexcept
+{
+  return SharedObjects(Encoding::SyncScope{Encoding::EveryObject{}});
+}
+
+bool SharedObjects::Counts(const Crypto::Hash256& _name, const HeldChange& _change) const noexcept
+{
+  if (m_isEverything)
+  {
+    return true;
+  }
+  const auto found = m_objects.find(_change.object);
+  // An object is named by its creation.
+  return found != m_objects.end() && (found->second != Encoding::ScopeReach::Described || _name == _change.object);
+}
+
+bool SharedObjects::MayBeSent(const Crypto::Hash256& _name, const HeldChange& _change) const noexcept
+{
+  if (m_isEverything)
+  {
+    return true;
+  }
+  const auto found = m_objects.find(_change.object);
+  if (found == m_objects.end() || found->second == Encoding::ScopeReach::Withheld)
+  {
+    return false;
+  }
+  return found->second == Encoding::ScopeReach::Content || _name == _change.object;
+}
+
+bool SharedObjects::IsOnlyDescribed(const Crypto::Hash256& _object) const noexcept
+{
+  const auto found = m_objects.find(_object);
+  return !m_isEverything && found != m_objects.end() && found->second == Encoding::ScopeReach::Described;
+}
 
 bool HoldsItemOf(const StoreIndex& _index, const Encoding::ChainEntry& _entry) noexcept
 {
@@ -54,14 +104,15 @@ Encoding::ItemLink LinkAt(const Crypto::Hash256& _device, ChainPath _path, std::
   return {.number = _path[_place].number, .hash = hash};
 }
 
-std::vector<Sync::RecordDigest> ItemDigests(const StoreIndex& _index, ChainPath _path) noexcept
+std::vector<Sync::RecordDigest> ItemDigests(const StoreIndex& _index, ChainPath _path, const SharedObjects& _shared) noexcept
 {
   std::vector<Sync::RecordDigest> digests;
   digests.reserve(_path.size());
   Sync::RecordDigest digest;
   for (const Encoding::ChainEntry& entry : _path)
   {
-    if (HoldsItemOf(_index, entry))
+    const HeldChange* change = _index.FindChange(entry.item);
+    if (change != nullptr ? _shared.Counts(entry.item, *change) : _index.HoldsRecord(entry.item))
     {
       Sync::AddToDigest(digest, entry.item);
     }
@@ -118,8 +169,8 @@ std::vector<std::vector<Encoding::ChainEntry>> SideBranches(const Crypto::Hash25
   return branches;
 }
 
-std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index,
-                                              const std::map<Crypto::Hash256, Encoding::ItemLink>& _examined) noexcept
+std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index, const std::map<Crypto::Hash256, Encoding::ItemLink>& _examined,
+                                              const SharedObjects& _shared) noexcept
 {
   std::vector<Sync::ChainStatement> statements;
   for (const auto& [device, chain] : _index.Chains())
@@ -135,11 +186,11 @@ std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index,
     const auto examined = _examined.find(device);
     Sync::ChainStatement statement{.device = device,
                                    .from = examined == _examined.end() ? Encoding::ItemLink{} : examined->second,
-                                   .line = PlacesOn(_index, device, chain.line),
+                                   .line = PlacesOn(_index, device, chain.line, _shared),
                                    .tips = {}};
     for (const std::vector<Encoding::ChainEntry>& branch : SideBranches(device, chain, Sync::STATED_TIPS_MAX))
     {
-      const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, branch);
+      const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, branch, _shared);
       statement.tips.push_back({.number = branch.size(), .link = LinkAt(device, branch, branch.size() - 1).hash, .items = digests.back()});
     }
     std::ranges::sort(statement.tips, {}, &Sync::StatedPlace::link);

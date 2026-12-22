@@ -64,7 +64,9 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
              : NotDone<Answer>(PCode::Outcome::Rejected, static_cast<std::uint32_t>(PCode::Detail::BadValue));
   }
   FindPeers();
-  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request);
+  // The broker says with every message what the two devices share. One it did not fill in shares nothing.
+  const SharedObjects shared(_request.scope);
+  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared);
   auto message = Sync::WriteSyncAnswer(served.answer);
   if (!message)
   {
@@ -77,12 +79,13 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
     // of what it states.
     if (const auto found = m_peers.find(_request.device); found != m_peers.end())
     {
-      TakeStatement(found->second, *stated, _nowNanoseconds);
+      TakeStatement(found->second, *stated, shared, _nowNanoseconds);
     }
   }
   return {.outcome = PCode::Outcome::Done,
           .detail = 0,
-          .results = Encoding::SyncServed{.objects = std::move(served.objects), .message = std::move(*message)}};
+          .results = Encoding::SyncServed{
+            .objects = std::move(served.objects), .described = std::move(served.described), .message = std::move(*message)}};
 }
 
 std::uint64_t StoreSync::CoveredNumber(const Peer& _peer, const Crypto::Hash256& _device) const noexcept
@@ -95,7 +98,7 @@ std::uint64_t StoreSync::CoveredNumber(const Peer& _peer, const Crypto::Hash256&
   {
     return 0;
   }
-  return AgreedNumber(_device, chain->line, ItemDigests(m_storage.Index(), chain->line), stated->second);
+  return AgreedNumber(_device, chain->line, ItemDigests(m_storage.Index(), chain->line, _peer.shared), stated->second);
 }
 
 bool StoreSync::IsCovered(const Peer& _peer, const Crypto::Hash256& _change) const noexcept
@@ -103,7 +106,8 @@ bool StoreSync::IsCovered(const Peer& _peer, const Crypto::Hash256& _change) con
   const StoreIndex& index = m_storage.Index();
   const HeldChange* change = index.FindChange(_change);
   const HeldChain* chain = change == nullptr ? nullptr : index.FindChain(change->device);
-  if (chain == nullptr || change->number == 0 || change->number > chain->line.size() ||
+  // What the two do not share was not counted in what the peer stated, so nothing is known of it.
+  if (chain == nullptr || change->number == 0 || change->number > chain->line.size() || !_peer.shared.Counts(_change, *change) ||
       change->number > CoveredNumber(_peer, change->device))
   {
     return false;
@@ -188,7 +192,7 @@ void StoreSync::FindPeers() noexcept
   }
 }
 
-bool StoreSync::MayHoldMore(const Sync::CompareChains& _stated) const noexcept
+bool StoreSync::MayHoldMore(const Sync::CompareChains& _stated, const SharedObjects& _shared) const noexcept
 {
   if (_stated.keyEvents != m_places.KeyEventDigest() || _stated.credentials != m_places.CredentialDigest())
   {
@@ -207,7 +211,7 @@ bool StoreSync::MayHoldMore(const Sync::CompareChains& _stated) const noexcept
     {
       return true;
     }
-    const std::vector<Sync::RecordDigest> digests = ItemDigests(index, held->line);
+    const std::vector<Sync::RecordDigest> digests = ItemDigests(index, held->line, _shared);
     const std::uint64_t agreed =
       std::max(AgreedNumber(chain.device, held->line, digests, chain.line), AgreedNumber(chain.device, held->line, digests, chain.tips));
     if (agreed < chain.line.front().number && agreed < held->line.size())
@@ -225,7 +229,8 @@ bool StoreSync::MayHoldMore(const Sync::CompareChains& _stated) const noexcept
   return false;
 }
 
-void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, std::uint64_t _nowNanoseconds) noexcept
+void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, const SharedObjects& _shared,
+                              std::uint64_t _nowNanoseconds) noexcept
 {
   const StoreIndex& index = m_storage.Index();
   // Its last statement replaces the one before it whole: what it no longer states, it is no longer taken to hold.
@@ -234,6 +239,9 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, s
   {
     before.emplace(device, CoveredNumber(_peer, device));
   }
+  // Where the two share other objects than before, a change below what was covered may count differently as well.
+  const bool isSharedAnew = !(_peer.shared == _shared);
+  _peer.shared = _shared;
   _peer.stated.clear();
   std::size_t keptCount = 0;
   for (const Sync::ChainStatement& chain : _stated.chains)
@@ -255,12 +263,12 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, s
   {
     const HeldChain* held = index.FindChain(device);
     const std::uint64_t now = CoveredNumber(_peer, device);
-    if (held == nullptr || now == number)
+    if (held == nullptr || (now == number && !isSharedAnew))
     {
       continue;
     }
     const std::uint64_t last = std::min<std::uint64_t>(std::max(number, now), held->line.size());
-    for (std::uint64_t place = std::min(number, now) + 1; place <= last; ++place)
+    for (std::uint64_t place = isSharedAnew ? 1 : std::min(number, now) + 1; place <= last; ++place)
     {
       if (const HeldChange* change = index.FindChange(held->line[static_cast<std::size_t>(place - 1)].item))
       {
@@ -273,7 +281,7 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, s
   {
     m_noticeReceipt = m_storage.Receipt();
   }
-  if (MayHoldMore(_stated))
+  if (MayHoldMore(_stated, _shared))
   {
     AskRoundOf(_peer, _nowNanoseconds);
   }
@@ -317,7 +325,7 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
   {
     if (!peer.round && !m_isBrokerGone && roundCount < SYNC_ROUNDS_AT_ONCE_MAX && peer.nextRoundNanoseconds <= _nowNanoseconds)
     {
-      peer.round = std::make_unique<SyncRound>(m_storage, m_places, peer.cursors);
+      peer.round = std::make_unique<SyncRound>(device, m_storage, m_places, peer.cursors);
       ++roundCount;
     }
     if (peer.round)
@@ -411,6 +419,10 @@ bool StoreSync::Ask(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _
   else if (const auto* chain = std::get_if<Encoding::TakeChain>(&*_peer.ask))
   {
     record = Encoding::WriteStoreToBroker(Encoding::StoreToBroker{*chain});
+  }
+  else if (const auto* scope = std::get_if<Encoding::ReadSyncScope>(&*_peer.ask))
+  {
+    record = Encoding::WriteStoreToBroker(Encoding::StoreToBroker{*scope});
   }
   if (!record)
   {

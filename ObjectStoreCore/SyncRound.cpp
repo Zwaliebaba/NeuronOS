@@ -71,8 +71,9 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
 
 } // namespace
 
-SyncRound::SyncRound(ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept
-  : m_storage(_storage),
+SyncRound::SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept
+  : m_peer(_peer),
+    m_storage(_storage),
     m_places(_places),
     m_cursors(_cursors)
 {
@@ -96,6 +97,10 @@ std::optional<RoundAsk> SyncRound::Next() noexcept
     case Phase::JudgeRecords:
       ask = AskVerdicts();
       break;
+    case Phase::ReadScope:
+      // Asked anew in every round and after its credentials: a hosting decision may have come, or ended.
+      m_phase = Phase::AwaitScope;
+      return Encoding::ReadSyncScope{.device = m_peer};
     case Phase::Compare:
       if (m_compareCount == ROUND_COMPARES_MAX)
       {
@@ -125,6 +130,7 @@ std::optional<RoundAsk> SyncRound::Next() noexcept
     case Phase::AwaitList:
     case Phase::AwaitRecords:
     case Phase::AwaitVerdicts:
+    case Phase::AwaitScope:
     case Phase::AwaitCompare:
     case Phase::AwaitChain:
     case Phase::AwaitChanges:
@@ -193,6 +199,18 @@ void SyncRound::TakeBrokerAnswer(const Encoding::StoreToBrokerAnswer& _answer) n
     const auto* taken = isDone ? std::get_if<Encoding::ChainTaken>(&*_answer.results) : nullptr;
     TakeChainVerdict(taken == nullptr ? 0 : taken->signedUpTo);
   }
+  else if (m_phase == Phase::AwaitScope)
+  {
+    // Without the broker's word nothing is shared, and there is nothing to state or to take.
+    const auto* read = isDone ? std::get_if<Encoding::SyncScopeRead>(&*_answer.results) : nullptr;
+    if (read == nullptr)
+    {
+      m_phase = Phase::Over;
+      return;
+    }
+    m_shared = SharedObjects(read->scope);
+    m_phase = Phase::Compare;
+  }
 }
 
 bool SyncRound::IsOver() const noexcept
@@ -207,6 +225,7 @@ bool SyncRound::AwaitsAnswer() const noexcept
   case Phase::AwaitList:
   case Phase::AwaitRecords:
   case Phase::AwaitVerdicts:
+  case Phase::AwaitScope:
   case Phase::AwaitCompare:
   case Phase::AwaitChain:
   case Phase::AwaitChanges:
@@ -473,7 +492,7 @@ void SyncRound::FinishPage() noexcept
   }
   else
   {
-    m_phase = Phase::Compare;
+    m_phase = Phase::ReadScope;
   }
   m_page.clear();
   m_lacking.clear();
@@ -490,7 +509,7 @@ RoundAsk SyncRound::AskCompare() noexcept
   return AskPeer{.objects = {},
                  .request = Sync::CompareChains{.keyEvents = m_places.KeyEventDigest(),
                                                 .credentials = m_places.CredentialDigest(),
-                                                .chains = StateChains(Index(), m_examined)}};
+                                                .chains = StateChains(Index(), m_examined, m_shared)}};
 }
 
 std::optional<RoundAsk> SyncRound::PrepareStretch(const Sync::Stretch& _stretch) noexcept
@@ -734,7 +753,8 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
     if (write == nullptr)
     {
       const auto* creation = std::get_if<Encoding::CreateObject>(&change.change.body);
-      if (creation != nullptr && creation->binding &&
+      // Of an object that is only described, the creation is all that passes.
+      if (creation != nullptr && creation->binding && !m_shared.IsOnlyDescribed(change.object) &&
           index.FindItem(Encoding::ItemKind::Component, creation->binding->component) == nullptr &&
           !m_triedComponents.contains(creation->binding->component) && itemBytes <= ROUND_ITEM_BYTES_MAX)
       {

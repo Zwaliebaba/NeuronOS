@@ -7,6 +7,8 @@
 //     taken it;
 //   - an item of a device's signing chain is kept once the broker has checked a signature over a link that it leads
 //     to, and a change is that item only if it says of itself the place the chain gives it;
+//   - before it states anything of its chains, the round asks the broker what the two devices share (ADR-118), and
+//     counts only that in what it states;
 //   - a manifest, a chunk or a component is the bytes its name is the hash of, and that name comes from a change or a
 //     manifest that passed the same checks.
 //
@@ -75,13 +77,13 @@ struct AskPeer
   Sync::SyncRequest request;
 };
 
-using RoundAsk = std::variant<AskPeer, Encoding::TakeKeyEvents, Encoding::TakeCredentials, Encoding::TakeChain>;
+using RoundAsk = std::variant<AskPeer, Encoding::TakeKeyEvents, Encoding::TakeCredentials, Encoding::TakeChain, Encoding::ReadSyncScope>;
 
 class SyncRound
 {
 public:
-  /// All three outlive the round.
-  SyncRound(ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept;
+  /// The round is with the store of `_peer`. The other three outlive it.
+  SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept;
 
   /// What to ask next. Nothing while an answer is awaited, while the store has no room for what the round holds, and
   /// once the round is over.
@@ -115,6 +117,8 @@ private:
     AwaitRecords,
     JudgeRecords,
     AwaitVerdicts,
+    ReadScope,
+    AwaitScope,
     Compare,
     AwaitCompare,
     NextStretch,
@@ -182,6 +186,7 @@ private:
   void BreakOff() noexcept;
   [[nodiscard]] const StoreIndex& Index() const noexcept;
 
+  Crypto::Hash256 m_peer{};
   ObjectStorage& m_storage;
   RecordPlaces& m_places;
   PeerCursors& m_cursors;
@@ -209,6 +214,8 @@ private:
   std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_shown; // to the broker, in the order of its verdicts
 
   // The chains.
+  /// What the two devices share, as the broker said it after this round's credentials. Nothing until then.
+  SharedObjects m_shared;
   std::uint32_t m_compareCount = 0;
   bool m_hasProgressSinceCompare = false;
   /// For a chain, the link up to which this round has been through what the other store offered.

@@ -110,6 +110,9 @@ private:
     /// whole: never two of them put together. What it covers is worked out when it is asked for, since a place may
     /// be one this store comes to hold only later.
     std::map<Crypto::Hash256, std::vector<Sync::StatedPlace>> stated;
+    /// What this device and the peer shared when it stated that, by the broker's word. The statement counts those
+    /// objects and no others, so it is read by them.
+    SharedObjects shared;
     std::unique_ptr<SyncRound> round;
     bool isRoundAsked = false; // the round was begun because of what the peer stated
     /// A question the round wants asked, which waits for what it states to be durable, or for room in the channel.
@@ -137,8 +140,8 @@ private:
   };
 
   void FindPeers() noexcept;
-  void TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, std::uint64_t _nowNanoseconds) noexcept;
-  [[nodiscard]] bool MayHoldMore(const Sync::CompareChains& _stated) const noexcept;
+  void TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, const SharedObjects& _shared, std::uint64_t _nowNanoseconds) noexcept;
+  [[nodiscard]] bool MayHoldMore(const Sync::CompareChains& _stated, const SharedObjects& _shared) const noexcept;
   [[nodiscard]] std::uint64_t CoveredNumber(const Peer& _peer, const Crypto::Hash256& _device) const noexcept;
   [[nodiscard]] bool IsCovered(const Peer& _peer, const Crypto::Hash256& _change) const noexcept;
   static void AskRoundOf(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;

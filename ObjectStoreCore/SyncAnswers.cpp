@@ -123,11 +123,13 @@ private:
   return fetched;
 }
 
-[[nodiscard]] Sync::LinkedKind KindBehind(const StoreIndex& _index, const Encoding::ChainEntry& _entry) noexcept
+/// What the asker is told an item is. A change that may not be sent to it is a link and no more.
+[[nodiscard]] Sync::LinkedKind KindBehind(const StoreIndex& _index, const Encoding::ChainEntry& _entry,
+                                          const SharedObjects& _shared) noexcept
 {
-  if (_index.FindChange(_entry.item) != nullptr)
+  if (const HeldChange* change = _index.FindChange(_entry.item))
   {
-    return Sync::LinkedKind::Change;
+    return _shared.MayBeSent(_entry.item, *change) ? Sync::LinkedKind::Change : Sync::LinkedKind::Other;
   }
   return _index.HoldsRecord(_entry.item) ? Sync::LinkedKind::KeyEvent : Sync::LinkedKind::Other;
 }
@@ -135,12 +137,12 @@ private:
 /// What of one way through a chain the asker lacks, as far as a stretch goes and ends at a link whose signature is
 /// here. Nothing if the asker has it all, or if no signature is in reach.
 [[nodiscard]] std::optional<Sync::Stretch> StretchAlong(const StoreIndex& _index, const Crypto::Hash256& _device, ChainPath _path,
-                                                        const Sync::ChainStatement* _stated) noexcept
+                                                        const Sync::ChainStatement* _stated, const SharedObjects& _shared) noexcept
 {
   std::uint64_t agreed = 0;
   if (_stated != nullptr)
   {
-    const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, _path);
+    const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, _path, _shared);
     agreed = std::max(AgreedNumber(_device, _path, digests, _stated->line), AgreedNumber(_device, _path, digests, _stated->tips));
     // What the asker has been through in this round is not offered again, whatever of it the two hold differently.
     const std::uint64_t from = _stated->from.number;
@@ -170,12 +172,12 @@ private:
                         .signatures = *signatures};
   for (std::size_t place = first; place != end; ++place)
   {
-    stretch.items.push_back({.name = _path[place].item, .kind = KindBehind(_index, _path[place])});
+    stretch.items.push_back({.name = _path[place].item, .kind = KindBehind(_index, _path[place], _shared)});
   }
   return stretch;
 }
 
-[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::CompareChains& _request) noexcept
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::CompareChains& _request, const SharedObjects& _shared) noexcept
 {
   Sync::ChainsCompared compared{.stretches = {}, .isLast = true};
   Fill fill;
@@ -197,24 +199,31 @@ private:
   {
     const auto stated = std::ranges::lower_bound(_request.chains, device, {}, &Sync::ChainStatement::device);
     const Sync::ChainStatement* statement = stated != _request.chains.end() && stated->device == device ? &*stated : nullptr;
-    add(StretchAlong(_index, device, chain.line, statement));
+    add(StretchAlong(_index, device, chain.line, statement, _shared));
     for (const std::vector<Encoding::ChainEntry>& branch : SideBranches(device, chain, Sync::STATED_TIPS_MAX))
     {
-      add(StretchAlong(_index, device, branch, statement));
+      add(StretchAlong(_index, device, branch, statement, _shared));
     }
   }
   return compared;
 }
 
-[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchChanges& _request,
-                                      std::set<Crypto::Hash256>& _outObjects) noexcept
+/// The objects an answer carries something of, for the identity broker's egress check.
+struct Carried
+{
+  const SharedObjects& shared;
+  std::set<Crypto::Hash256> objects;   // changes or items
+  std::set<Crypto::Hash256> described; // the creation and nothing else
+};
+
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchChanges& _request, Carried& _carried) noexcept
 {
   Sync::ChangesFetched fetched;
   Fill fill;
   for (const Crypto::Hash256& name : _request.names)
   {
     const HeldChange* change = _index.FindChange(name);
-    if (change == nullptr)
+    if (change == nullptr || !_carried.shared.MayBeSent(name, *change))
     {
       continue;
     }
@@ -224,7 +233,7 @@ private:
     }
     fill.Add(change->bytes.size());
     fetched.changes.push_back(change->bytes);
-    _outObjects.insert(change->object);
+    (_carried.shared.IsOnlyDescribed(change->object) ? _carried.described : _carried.objects).insert(change->object);
   }
   return fetched;
 }
@@ -283,8 +292,7 @@ private:
   std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_chunks;
 };
 
-[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request,
-                                      std::set<Crypto::Hash256>& _outObjects) noexcept
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried) noexcept
 {
   Sync::ItemsFetched fetched;
   Fill fill;
@@ -295,8 +303,11 @@ private:
     {
       break;
     }
+    // Of an object that is only described, the creation goes and not the component it names.
     const HeldChange* change = _index.FindChange(wanted.change);
-    const std::vector<std::uint8_t>* item = change == nullptr ? nullptr : needed.Find(wanted, *change);
+    const bool mayBeSent =
+      change != nullptr && _carried.shared.MayBeSent(wanted.change, *change) && !_carried.shared.IsOnlyDescribed(change->object);
+    const std::vector<std::uint8_t>* item = mayBeSent ? needed.Find(wanted, *change) : nullptr;
     if (item == nullptr || wanted.offsetBytes >= item->size())
     {
       continue;
@@ -311,7 +322,7 @@ private:
                               .offsetBytes = wanted.offsetBytes,
                               .bytes = {first, first + static_cast<std::ptrdiff_t>(pieceBytes)}});
     fill.Add(pieceBytes);
-    _outObjects.insert(change->object);
+    _carried.objects.insert(change->object);
   }
   return fetched;
 }
@@ -354,14 +365,15 @@ const Sync::RecordDigest& RecordPlaces::CredentialDigest() const noexcept
   return m_credentialDigest;
 }
 
-SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request) noexcept
+SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
+                      const SharedObjects& _shared) noexcept
 {
-  std::set<Crypto::Hash256> objects;
+  Carried carried{.shared = _shared, .objects = {}, .described = {}};
   struct Handler
   {
     const StoreIndex& index;
     const RecordPlaces& places;
-    std::set<Crypto::Hash256>& objects;
+    Carried& carried;
 
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::ListRecords& _one) const noexcept
     {
@@ -373,19 +385,20 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     }
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::CompareChains& _one) const noexcept
     {
-      return Answer(index, _one);
+      return Answer(index, _one, carried.shared);
     }
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::FetchChanges& _one) const noexcept
     {
-      return Answer(index, _one, objects);
+      return Answer(index, _one, carried);
     }
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::FetchItems& _one) const noexcept
     {
-      return Answer(index, _one, objects);
+      return Answer(index, _one, carried);
     }
   };
-  SyncServed served{.objects = {}, .answer = WithChoice(_request, Handler{_index, _places, objects})};
-  served.objects.assign(objects.begin(), objects.end());
+  SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried})};
+  served.objects.assign(carried.objects.begin(), carried.objects.end());
+  served.described.assign(carried.described.begin(), carried.described.end());
   return served;
 }
 

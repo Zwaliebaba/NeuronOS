@@ -109,6 +109,15 @@ struct Node
   /// and the answer as they were written.
   std::function<Bytes(const Bytes&, Bytes)> rewriteAnswer;
   std::uint64_t carriedCount = 0;
+  // A node is a machine that hosts objects, and is sent what is placed on it and nothing else (ADR-118). These say
+  // what every stand-in broker knows of this machine: how far each object is shared with it.
+  bool isNode = false;
+  std::map<Hash256, Encoding::ScopeReach> placed;
+  /// What this machine's broker believes of another machine, where that is not what is so: its hosting decisions
+  /// arrive at different times on different devices.
+  std::map<std::size_t, std::map<Hash256, Encoding::ScopeReach>> believed;
+  std::uint64_t egressRefusedCount = 0; // messages of this machine's store that its broker's egress check refused
+  std::uint64_t scopesReadCount = 0;
   std::optional<Sync::CompareChains> lastStatement; // of this life
   bool hasStatedTooMuch = false;                    // of itself, to another store: more than was durable
   std::uint64_t servedCount = 0;
@@ -332,7 +341,9 @@ public:
         const bool isThere =
           held != nullptr && number != 0 && number <= held->line.size() &&
           ObjectStoreCore::LinkAt(chain.device, held->line, static_cast<std::size_t>(number - 1)).hash == chain.line.front().link &&
-          ObjectStoreCore::ItemDigests(*left, held->line)[static_cast<std::size_t>(number - 1)].count >= chain.line.front().items.count;
+          ObjectStoreCore::ItemDigests(*left, held->line,
+                                       ObjectStoreCore::SharedObjects::Everything())[static_cast<std::size_t>(number - 1)]
+              .count >= chain.line.front().items.count;
         node.hasStatedTooMuch = node.hasStatedTooMuch || !isThere;
       }
       node.hasStatedTooMuch = node.hasStatedTooMuch || left->KeyEvents().size() < stated->keyEvents.count ||
@@ -712,6 +723,76 @@ public:
   {
     return m_nodes.size();
   }
+  /// What the broker of one machine believes is placed on another.
+  [[nodiscard]] const std::map<Hash256, Encoding::ScopeReach>& PlacedOn(std::size_t _viewer, std::size_t _node)
+  {
+    const auto believed = m_nodes[_viewer].believed.find(_node);
+    return believed == m_nodes[_viewer].believed.end() ? m_nodes[_node].placed : believed->second;
+  }
+
+  /// What two machines share, as the broker of the first sees it: everything between two home devices, and otherwise
+  /// what is or was placed on the one that is a node. A node may send a home device all it was ever given.
+  [[nodiscard]] Encoding::SyncScope ScopeBetween(std::size_t _viewer, std::size_t _other)
+  {
+    if (!m_nodes[_viewer].isNode && !m_nodes[_other].isNode)
+    {
+      return Encoding::EveryObject{};
+    }
+    Encoding::NamedObjects named;
+    if (m_nodes[_viewer].isNode && m_nodes[_other].isNode)
+    {
+      const auto& theirs = PlacedOn(_viewer, _other);
+      for (const auto& [object, reach] : PlacedOn(_viewer, _viewer))
+      {
+        const auto both = theirs.find(object);
+        if (reach == Encoding::ScopeReach::Content && both != theirs.end() && both->second == Encoding::ScopeReach::Content)
+        {
+          named.objects.push_back({.object = object, .reach = reach});
+        }
+      }
+      return named;
+    }
+    const bool isToNode = m_nodes[_other].isNode;
+    for (const auto& [object, reach] : PlacedOn(_viewer, isToNode ? _other : _viewer))
+    {
+      const bool isWithheldFromHome = !isToNode && reach == Encoding::ScopeReach::Withheld;
+      named.objects.push_back({.object = object, .reach = isWithheldFromHome ? Encoding::ScopeReach::Content : reach});
+    }
+    return named;
+  }
+
+  /// The egress check of the stand-in broker of `_from`, on the objects named beside a sync message for `_to`. A
+  /// question carries hashes alone, and may name what the node once hosted. An answer carries content.
+  [[nodiscard]] bool MayLeave(std::size_t _from, std::size_t _to, std::span<const Hash256> _objects, std::span<const Hash256> _described,
+                              bool _isQuestion)
+  {
+    if (!m_nodes[_to].isNode)
+    {
+      return true;
+    }
+    const auto& placed = PlacedOn(_from, _to);
+    const auto reachOf = [&placed](const Hash256& _object) -> std::optional<Encoding::ScopeReach>
+    {
+      const auto found = placed.find(_object);
+      return found == placed.end() ? std::nullopt : std::optional(found->second);
+    };
+    const bool areObjectsAllowed =
+      std::ranges::all_of(_objects,
+                          [&reachOf, _isQuestion](const Hash256& _object)
+                          {
+                            const auto reach = reachOf(_object);
+                            return reach == Encoding::ScopeReach::Content || (_isQuestion && reach == Encoding::ScopeReach::Withheld);
+                          });
+    const bool areDescribedAllowed =
+      std::ranges::all_of(_described,
+                          [&reachOf](const Hash256& _object)
+                          {
+                            const auto reach = reachOf(_object);
+                            return reach == Encoding::ScopeReach::Content || reach == Encoding::ScopeReach::Described;
+                          });
+    return areObjectsAllowed && areDescribedAllowed;
+  }
+
   [[nodiscard]] std::optional<std::size_t> NodeOf(const Hash256& _device) const
   {
     for (std::size_t node = 0; node != m_nodes.size(); ++node)
@@ -966,7 +1047,17 @@ inline void RestOfInstallation::TakeEvents() noexcept
       {
         if (const auto* served = std::get_if<Encoding::SyncServed>(&*answer->results))
         {
-          reply.answer.results = Encoding::SyncCarried{.message = served->message};
+          if (m_world.MayLeave(m_nodeNumber, reply.to, served->objects, served->described, false))
+          {
+            reply.answer.results = Encoding::SyncCarried{.message = served->message};
+          }
+          else
+          {
+            ++node.egressRefusedCount;
+            reply.answer = {.outcome = PCode::Outcome::Rejected,
+                            .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::EgressRefused),
+                            .results = std::nullopt};
+          }
         }
       }
       ++node.servedCount;
@@ -1000,7 +1091,22 @@ inline void RestOfInstallation::OnBrokerCall(const Ipc::CallArrived& _arrived) n
     return;
   }
   Encoding::StoreToBrokerAnswer answer;
-  if (const auto* events = std::get_if<Encoding::TakeKeyEvents>(&*request))
+  if (const auto* scope = std::get_if<Encoding::ReadSyncScope>(&*request))
+  {
+    const auto other = m_world.NodeOf(scope->device);
+    ++Self().scopesReadCount;
+    if (!other || *other == m_nodeNumber)
+    {
+      answer = {.outcome = PCode::Outcome::Rejected,
+                .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceUnknown),
+                .results = std::nullopt};
+    }
+    else
+    {
+      answer.results = Encoding::SyncScopeRead{.scope = m_world.ScopeBetween(m_nodeNumber, *other)};
+    }
+  }
+  else if (const auto* events = std::get_if<Encoding::TakeKeyEvents>(&*request))
   {
     answer.results = Judge(*events);
   }
@@ -1119,6 +1225,14 @@ inline void RestOfInstallation::Carry(Ipc::IncomingCallId _call, Encoding::Carry
                         .results = std::nullopt});
     return;
   }
+  if (!m_world.MayLeave(m_nodeNumber, *to, _carry.objects, {}, true))
+  {
+    ++node.egressRefusedCount;
+    AnswerStore(_call, {.outcome = PCode::Outcome::Rejected,
+                        .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::EgressRefused),
+                        .results = std::nullopt});
+    return;
+  }
   ++node.carriedCount;
   // What a store states of itself has to be durable, since the other one tells apps what is safe here by it. It is
   // held against what a crash leaves, when there is one.
@@ -1168,7 +1282,9 @@ inline void RestOfInstallation::TakeLetters() noexcept
     if (!letter.isAnswer)
     {
       const auto record = Encoding::WriteBrokerToStore(
-        Encoding::BrokerToStore{Encoding::ServeSync{.device = m_world.NodeAt(letter.from).device, .message = letter.question}});
+        Encoding::BrokerToStore{Encoding::ServeSync{.device = m_world.NodeAt(letter.from).device,
+                                                    .message = letter.question,
+                                                    .scope = m_world.ScopeBetween(m_nodeNumber, letter.from)}});
       if (!record)
       {
         continue;

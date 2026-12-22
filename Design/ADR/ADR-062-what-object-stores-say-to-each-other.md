@@ -94,11 +94,8 @@ a change. `Build/SyncSamples.py` is a second writer of every message, and `Fuzz/
 
 ## Not decided here
 
-- **Every store takes everything.** A device that is to hold only some objects, as a cache or a node may, needs the
-  hosting decisions to say which, and this does not read them yet. The identity broker's egress check lets a message to
-  a node leave only if the node hosts every object it names. So a round with a node ends as refused at the first item
-  of an object the node does not host, and is tried again a minute later: nothing leaks, and the node does not get
-  what it hosts either. Sync with a node needs the store to learn from the broker which objects a device may have.
+- What a node is sent is in [ADR-118](ADR-118-what-a-node-is-sent-by-sync.md): every link, and the items of what
+  is placed on it. The digests above count only what the two devices share.
 - An item larger than a store record is P24's. The messages already carry items in pieces.
 - A later version of these messages. A store that is asked in a version it does not know answers *unsupported
   version*, and the asker then waits a minute and asks again.

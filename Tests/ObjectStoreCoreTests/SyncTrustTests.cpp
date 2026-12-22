@@ -339,13 +339,14 @@ public:
   {
     SyncWorld world(21, 2);
     world.StartAll();
-    const auto garbage =
-      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device, .message = Bytes(40, 0xa5)}});
+    const auto garbage = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                                        .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}}});
     Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
     // A later version of sync is told that this one does not know it.
     Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
     later[0] = 2;
-    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device, .message = later}});
+    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                                        .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}}});
     Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
     Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
   }
@@ -426,7 +427,8 @@ public:
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
     world.SwitchOff(1);
     const auto index = world.Index(0);
-    Sync::CompareChains stated{.keyEvents = {}, .credentials = {}, .chains = ObjectStoreCore::StateChains(*index, {})};
+    Sync::CompareChains stated{
+      .keyEvents = {}, .credentials = {}, .chains = ObjectStoreCore::StateChains(*index, {}, ObjectStoreCore::SharedObjects::Everything())};
     for (Sync::RecordDigest* digest : {&stated.keyEvents, &stated.credentials})
     {
       *digest = {};
@@ -434,7 +436,8 @@ public:
     // What it holds of the writer's chain is not in what it states now.
     std::erase_if(stated.chains, [&world](const Sync::ChainStatement& _chain) { return _chain.device == world.NodeAt(0).device; });
     const auto served = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device,
-                                                                                 .message = Written(Sync::WriteSyncRequest(stated))}});
+                                                                                 .message = Written(Sync::WriteSyncRequest(stated)),
+                                                                                 .scope = Encoding::EveryObject{}}});
     Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"what a device no longer states was still counted as held");
   }
