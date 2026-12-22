@@ -24,6 +24,7 @@ nothing that joins the runtime to the port.
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
+| **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
@@ -66,7 +67,7 @@ Still to be built:
 - The canonical encodings of key events, tokens, changes and calls.
 - The launcher, the identity broker, the network gate, the object store, the runtime's service and
   its instance program.
-- The fixture tool that makes the key-event log, and the counter, the one merge type of this stage.
+- The fixture tool that makes the key-event log.
 
 ## Waiting for the owner
 
