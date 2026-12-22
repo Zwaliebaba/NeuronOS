@@ -183,22 +183,17 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
     return std::unexpected(hosting.error());
   }
 
-  std::vector<Encoding::GrantedCapability> passed;
   const Encoding::Principal callee{.kind = Encoding::PrincipalKind::ActiveObject, .name = object};
-  for (const Encoding::RemoteCapability& handle : route.passedHandles)
+  auto passed = identity.authority.FindPassedGrants(callee, identity.Self(), route.passedHandles, object);
+  if (!passed)
   {
-    auto handed = identity.authority.FindPassedGrant(callee, identity.Self(), handle, object);
-    if (!handed)
-    {
-      return std::unexpected(handed.error());
-    }
-    passed.push_back(*handed);
+    return std::unexpected(passed.error());
   }
 
   _received.serve.callerDevice = route.signer.device;
   _received.serve.caller = caller;
   _received.serve.capability = *granted;
-  _received.serve.passedHandles = std::move(passed);
+  _received.serve.passedHandles = std::move(*passed);
   return {};
 }
 
@@ -261,23 +256,23 @@ void CallReceiving::Finish(const std::shared_ptr<Received>& _received, Encoding:
       const LocalIdentity& identity = m_parts.identity;
       const Encoding::MachineRoute& route = _received->call.route;
       Encoding::CallServed& result = std::get<Encoding::CallServed>(*served->results);
-      std::vector<Encoding::Delegation> delegations;
-      for (const Encoding::RemoteCapability& handle : result.handles)
+      const auto handed =
+        identity.authority.FindPassedGrants(_received->serve.caller, route.signer.device, result.handles, route.capability.object);
+      if (!handed)
       {
-        const auto handed =
-          identity.authority.FindPassedGrant(_received->serve.caller, route.signer.device, handle, route.capability.object);
-        if (!handed)
+        if (handed.error() == Refusal::CreationMissing && !_isLast)
         {
-          if (handed.error() == Refusal::CreationMissing && !_isLast)
-          {
-            return CheckStep::NeedsCreations;
-          }
-          Refuse(_received->onAnswer, {.outcome = withheld, .detail = DetailOf(handed.error())});
-          return CheckStep::Done;
+          return CheckStep::NeedsCreations;
         }
-        if (handed->capability.delegation)
+        Refuse(_received->onAnswer, {.outcome = withheld, .detail = DetailOf(handed.error())});
+        return CheckStep::Done;
+      }
+      std::vector<Encoding::Delegation> delegations;
+      for (const Encoding::GrantedCapability& granted : *handed)
+      {
+        if (granted.capability.delegation)
         {
-          delegations.push_back(*handed->capability.delegation);
+          delegations.push_back(*granted.capability.delegation);
         }
       }
 

@@ -61,10 +61,10 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encod
   for (const Encoding::RemoteCapability& handle : _asked.passedHandles)
   {
     leaving.push_back(handle.object);
-    if (const auto handed = identity.authority.FindPassedGrant(callee, _asked.receiver, handle, callee.name); !handed)
-    {
-      return refuseFor(handed.error());
-    }
+  }
+  if (const auto handed = identity.authority.FindPassedGrants(callee, _asked.receiver, _asked.passedHandles, callee.name); !handed)
+  {
+    return refuseFor(handed.error());
   }
   if (const auto mayLeave = CheckEgress(identity, _asked.receiver, leaving); !mayLeave)
   {
@@ -305,22 +305,19 @@ void CallSending::Finish(const std::shared_ptr<Sending>& _sending, const Encodin
     [this, _sending, answer = std::move(*answer)](bool _isLast)
     {
       const Encoding::SendCall& asked = _sending->asked;
-      Encoding::CallAnswered answered{.isWorkOwed = answer.isWorkOwed, .handles = {}, .values = answer.values};
-      for (const Encoding::RemoteCapability& handle : answer.handles)
+      auto handed =
+        m_parts.identity.authority.FindPassedGrants(asked.caller, m_parts.identity.Self(), answer.handles, asked.capability.object);
+      if (!handed)
       {
-        auto handed = m_parts.identity.authority.FindPassedGrant(asked.caller, m_parts.identity.Self(), handle, asked.capability.object);
-        if (!handed)
+        if (handed.error() == Refusal::CreationMissing && !_isLast)
         {
-          if (handed.error() == Refusal::CreationMissing && !_isLast)
-          {
-            return CheckStep::NeedsCreations;
-          }
-          const bool isRead = std::holds_alternative<Encoding::ReadPurpose>(asked.purpose);
-          End(*_sending, isRead ? PCode::Outcome::Rejected : PCode::Outcome::NeedsChecking, DetailOf(handed.error()));
-          return CheckStep::Done;
+          return CheckStep::NeedsCreations;
         }
-        answered.handles.push_back(*handed);
+        const bool isRead = std::holds_alternative<Encoding::ReadPurpose>(asked.purpose);
+        End(*_sending, isRead ? PCode::Outcome::Rejected : PCode::Outcome::NeedsChecking, DetailOf(handed.error()));
+        return CheckStep::Done;
       }
+      Encoding::CallAnswered answered{.isWorkOwed = answer.isWorkOwed, .handles = std::move(*handed), .values = answer.values};
       Say(*_sending, {.outcome = answer.outcome, .detail = answer.detail, .results = std::move(answered)});
       return CheckStep::Done;
     });
