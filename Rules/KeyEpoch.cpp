@@ -10,10 +10,6 @@ namespace Neuron::Rules
 bool CitesEveryWithdrawal(const JudgedLog& _view, const EpochRecord& _epoch, std::span<const Crypto::Hash256> _knownHostingExits) noexcept
 {
   const LogPosition cited = PositionOf(_view, _epoch.cites);
-  if (!cited.isKnown)
-  {
-    return false;
-  }
   for (std::size_t index = 0; index < _view.events.size(); ++index)
   {
     const KeyEventKind kind = _view.events[index].kind;

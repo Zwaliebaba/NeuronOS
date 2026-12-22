@@ -46,7 +46,7 @@ public:
     Assert::IsTrue(Rules::Admit(judged, {}, LaptopItem(2, household, household, 1)) == Admission::Admitted);
   }
 
-  TEST_METHOD(TheSignerWasADeviceOfYoursAtThePositionItCites)
+  TEST_METHOD(TheSignerIsADeviceOfYours)
   {
     World world = Household();
     world.AddAfterAll(MakeAddDevice(Id(20), LAPTOP, Rules::DeviceRole::Home, true));
@@ -54,9 +54,10 @@ public:
     const std::vector<Crypto::Hash256> household = HouseholdFrontier();
     const std::vector<Crypto::Hash256> inception{INCEPTION};
     const std::vector<Crypto::Hash256> unknown{Id(77)};
-    // Before it was added: refused. A position this device does not hold: not decided yet.
-    Assert::IsTrue(Rules::Admit(judged, {}, LaptopItem(1, inception, inception)) == Admission::Refused);
-    Assert::IsTrue(Rules::Admit(judged, {}, LaptopItem(1, unknown, household)) == Admission::Undecided);
+    // An item names its signer by the event that added it, so it need not name that event again (ADR-033), and a
+    // name of something that is not held is not there.
+    Assert::IsTrue(Rules::Admit(judged, {}, LaptopItem(1, inception, inception)) == Admission::Admitted);
+    Assert::IsTrue(Rules::Admit(judged, {}, LaptopItem(1, unknown, household)) == Admission::Admitted);
     Rules::SignedItem item = LaptopItem(1, household, household);
     item.device = Id(20);
     Assert::IsTrue(Rules::Admit(judged, {}, item) == Admission::Refused);
@@ -128,11 +129,11 @@ public:
     Rules::JudgedLog judged = nothing.Judge();
     Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(2, household, household)) == Admission::Admitted);
     Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(3, household, household)) == Admission::Held);
-    // Its work counts again from the first item that cites a position containing the lift and is signed under a
-    // working key certified after it. A working key copied while the device was away signs nothing that counts.
+    // Its work counts again under a working key whose certificate names the lift (ADR-033). A working key copied
+    // while the device was away signs nothing that counts, whatever the item itself names.
     Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(5, afterLift, afterLift)) == Admission::Admitted);
     Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(5, afterLift, household)) == Admission::Held);
-    Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(5, household, afterLift)) == Admission::Held);
+    Assert::IsTrue(Rules::Admit(judged, chain, LaptopItem(5, household, afterLift)) == Admission::Admitted);
 
     // Everything the device signed while it was suspended, for a device that never left your hands.
     World everything = Household();
