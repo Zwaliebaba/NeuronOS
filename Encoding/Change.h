@@ -1,0 +1,98 @@
+// Encoding/Change.h
+//
+// One step in the history of a head (Design/Objects.md, "What an object is"), named by
+// HashOf(HashKind::Change, its bytes).
+//
+// The change that creates an object holds what is declared once and never changes, and no content. Its hash is the
+// object's name from then on, so an object can be named by the epoch its content is encrypted under before there is
+// any content. Every other change is a write: it names the changes it follows and the manifest of the version it
+// makes.
+//
+// A change carries no time: whether it is admitted is judged from the key-event log alone (AGENTS.md R25).
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/EncodingFault.h"
+#include "Encoding/SigningChain.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+inline constexpr std::uint16_t CHANGE_VERSION = 1;
+inline constexpr std::size_t CHANGE_BYTES_MAX = std::size_t{32} * 1024;
+
+/// A writer that knows of more unmerged changes than this follows the lowest, and the rest in its next change.
+inline constexpr std::size_t FOLLOWED_CHANGES_MAX = 256;
+
+struct MergeMode
+{
+  bool operator==(const MergeMode&) const = default;
+};
+struct DecidedByOneDevice
+{
+  Crypto::Hash256 device{};
+
+  bool operator==(const DecidedByOneDevice&) const = default;
+};
+struct SingleWriter
+{
+  Crypto::Hash256 device{};
+
+  bool operator==(const SingleWriter&) const = default;
+};
+
+/// How the object reconciles.
+using ConsistencyMode = std::variant<MergeMode, DecidedByOneDevice, SingleWriter>;
+
+/// What makes an object an active one: the component that runs it, and the interface it is called by.
+struct ActiveBinding
+{
+  Crypto::Hash256 component{};
+  Crypto::Hash256 exportedInterface{};
+
+  bool operator==(const ActiveBinding&) const = default;
+};
+
+struct CreateObject
+{
+  ConsistencyMode mode;
+  std::uint32_t objectType = 0; // what the content is; never zero, and otherwise not judged here
+  std::optional<Crypto::Hash256> owningTask;
+  std::optional<ActiveBinding> binding;
+
+  bool operator==(const CreateObject&) const = default;
+};
+
+struct WriteObject
+{
+  Crypto::Hash256 object{};
+  std::vector<Crypto::Hash256> follows; // in ascending order; the first write follows the change that created the object
+  Crypto::Hash256 manifest{};
+
+  bool operator==(const WriteObject&) const = default;
+};
+
+struct Change
+{
+  SigningDevice signer;
+  ChainPlace place;
+  LogPosition position;
+  std::optional<Delegation> delegation;  // where the device writes for an agent or an active object
+  std::optional<Crypto::Hash256> intent; // where the write belongs to one
+  std::variant<CreateObject, WriteObject> body;
+
+  bool operator==(const Change&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteChange(const Change& _change) noexcept;
+[[nodiscard]] std::expected<Change, EncodingFault> ReadChange(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

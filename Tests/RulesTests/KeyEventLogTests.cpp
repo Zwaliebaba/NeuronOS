@@ -1,0 +1,466 @@
+// Tests/RulesTests/KeyEventLogTests.cpp
+//
+// Known answers for the rules that judge a key-event log, each written from a sentence of Design/Identity.md,
+// "Concurrent identity events" and "Device lifecycle", or from a decision of ADR-032. The tests whose names begin with
+// Finding are checked counterexamples: orderings in which the design does not do what it says (ADR-032).
+#include "pch.h"
+#include "Tests/RulesTests/LogWorld.h"
+#include "Rules/KeyEventLog.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::RulesTests
+{
+
+namespace
+{
+
+using Rules::EventStanding;
+
+void Expect(const Rules::JudgedLog& _log, const Crypto::Hash256& _id, EventStanding _expected)
+{
+  Assert::IsTrue(StandingOfEvent(_log, _id) == _expected);
+}
+
+} // namespace
+
+TEST_CLASS(KeyEventLogTests)
+{
+public:
+  TEST_METHOD(TheHouseholdCounts)
+  {
+    const Rules::JudgedLog judged = Household().Judge();
+    Assert::IsTrue(judged.fault == Rules::LogFault::None);
+    for (const EventStanding standing : judged.standings)
+    {
+      Assert::IsTrue(standing == EventStanding::Counts);
+    }
+    Assert::IsTrue(judged.hasInception);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+    Assert::IsTrue(judged.fallbackCommitment == FALLBACK_KEY);
+    Assert::IsTrue(Rules::MemberCount(judged) == 3);
+    const Rules::DeviceStanding node = Rules::StandingOf(judged, NODE);
+    Assert::IsTrue(node.isYours && !node.isRemoved && !node.isSuspended && !node.isInteractive && node.role == Rules::DeviceRole::Node);
+  }
+
+  TEST_METHOD(AnIdentityIsTheHashOfItsFirstEvent)
+  {
+    // A second inception is not this identity's, and an event that rests on it alone rests on nothing.
+    World world = Household();
+    world.Add(MakeInception(Id(20), THIRD_KEY, FOURTH_KEY, FALLBACK_KEY), {});
+    world.Add(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true), {Id(20)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Assert::IsFalse(Rules::StandingOf(judged, Id(21)).isYours);
+  }
+
+  TEST_METHOD(OnlyARootKeyAddsADevice)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeAddDevice(Id(20), LAPTOP, Rules::DeviceRole::Home, true));
+    world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Assert::IsTrue(Rules::MemberCount(judged) == 3);
+  }
+
+  TEST_METHOD(AnyOneInteractiveDeviceSuspends)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeSuspend(Id(20), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 2)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Counts);
+    Assert::IsTrue(Rules::StandingOf(judged, LAPTOP).isSuspended);
+    Assert::IsFalse(Rules::StandingOf(judged, PHONE).isSuspended);
+  }
+
+  TEST_METHOD(AHeadlessDeviceNeverSuspendsAnother)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeSuspend(Id(20), NODE, LAPTOP, LinkAt(LAPTOP_TAG, 2)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Assert::IsFalse(Rules::StandingOf(judged, LAPTOP).isSuspended);
+  }
+
+  TEST_METHOD(ASuspensionTakesNothingFromTheSuspendedDevicesOwnKeyEvents)
+  {
+    // The laptop is suspended, has seen that, and suspends the phone all the same: the stolen bag.
+    World world = Household();
+    world.AddAfterAll(MakeSuspend(Id(20), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 2)));
+    world.AddAfterAll(MakeSuspend(Id(21), LAPTOP, PHONE, LinkAt(PHONE_TAG, 0)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(21), EventStanding::Counts);
+    Assert::IsTrue(Rules::StandingOf(judged, PHONE).isSuspended);
+  }
+
+  TEST_METHOD(ALiftEndsOnlyTheSuspensionsItHadSeen)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeSuspend(Id(20), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 2)), household);
+    world.Add(MakeLift(Id(21), FIRST_KEY, LAPTOP, Rules::LiftAccepts::Nothing), {Id(20)});
+    Assert::IsFalse(Rules::StandingOf(world.Judge(), LAPTOP).isSuspended);
+    // A suspension signed on another branch, which the root key had not seen when it lifted, still stands.
+    world.Add(MakeSuspend(Id(22), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(21), EventStanding::Counts);
+    Expect(judged, Id(22), EventStanding::Counts);
+    Assert::IsTrue(Rules::StandingOf(judged, LAPTOP).isSuspended);
+  }
+
+  TEST_METHOD(ARemovalVoidsWhatTheDeviceSignedThatItHadNotSeen)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeSuspend(Id(20), LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)), household);
+    world.Add(MakeRemove(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2)), {Id(20)});
+    world.Add(MakeSuspend(Id(22), LAPTOP, NODE, LinkAt(NODE_TAG, 0)), household);
+    world.Add(MakeSuspend(Id(23), LAPTOP, NODE, LinkAt(NODE_TAG, 0)), {Id(21)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Counts);
+    Expect(judged, Id(21), EventStanding::Counts);
+    // Signed from a past without the removal: void. Signed having seen the removal: never authorized.
+    Expect(judged, Id(22), EventStanding::Void);
+    Expect(judged, Id(23), EventStanding::NotAuthorized);
+    Assert::IsTrue(Rules::StandingOf(judged, LAPTOP).isRemoved);
+    Assert::IsTrue(Rules::StandingOf(judged, PHONE).isSuspended);
+    Assert::IsFalse(Rules::StandingOf(judged, NODE).isSuspended);
+    Assert::IsTrue(Rules::MemberCount(judged) == 2);
+  }
+
+  TEST_METHOD(RemovingARootKeyVoidsWhatItSignedUnseenAndVoidSpreads)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    // The second key adds a tablet while apart; the tablet suspends the node. The first key, which has not seen
+    // either, replaces the second key.
+    world.Add(MakeAddDevice(Id(20), SECOND_KEY, Rules::DeviceRole::Cache, true), household);
+    world.Add(MakeSuspend(Id(21), Id(20), NODE, LinkAt(NODE_TAG, 0)), {Id(20)});
+    world.Add(MakeReplaceRootKey(Id(22), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    // An event that merely saw a void event is unaffected.
+    world.AddAfterAll(MakeAddDevice(Id(23), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(22), EventStanding::Counts);
+    Expect(judged, Id(20), EventStanding::Void);
+    Expect(judged, Id(21), EventStanding::Void);
+    Expect(judged, Id(23), EventStanding::Counts);
+    Assert::IsFalse(Rules::StandingOf(judged, Id(20)).isYours);
+    Assert::IsFalse(Rules::StandingOf(judged, NODE).isSuspended);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == THIRD_KEY);
+    Assert::IsFalse(judged.isContested);
+    // The phone, which the second key added before, was seen by the removal and stays.
+    Assert::IsTrue(Rules::StandingOf(judged, PHONE).isYours);
+  }
+
+  TEST_METHOD(TwoRootKeysThatRemoveEachOtherLeaveTheIdentityContested)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.Add(MakeReplaceRootKey(Id(21), SECOND_KEY, FIRST_KEY, FOURTH_KEY), household);
+    // Nothing that needs root authority proceeds while it is contested; a suspension is not such a thing.
+    world.AddAfterAll(MakeAddDevice(Id(22), FIRST_KEY, Rules::DeviceRole::Home, true));
+    world.AddAfterAll(MakeSuspend(Id(23), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Void);
+    Expect(judged, Id(21), EventStanding::Void);
+    Expect(judged, Id(22), EventStanding::NotAuthorized);
+    Expect(judged, Id(23), EventStanding::Counts);
+    Assert::IsTrue(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+    Assert::IsTrue(Rules::MemberCount(judged) == 3);
+  }
+
+  TEST_METHOD(FindingARemovedRootKeyStillContests)
+  {
+    // Identity.md, rule 6: "A root key that has been removed can't cause it afterwards: by rule 3, whatever it signs
+    // that its removal had not seen is void." The log can't tell afterwards from while apart. The second key was
+    // removed long ago, and the removal was seen by everything since. Whoever holds that security key and its PIN signs
+    // a removal of the first key and says it had seen only the inception. Each removal had not seen the other, which
+    // is rule 6's own case, and no function of the log tells the two apart.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    Assert::IsFalse(world.Judge().isContested);
+
+    world.Add(MakeReplaceRootKey(Id(22), SECOND_KEY, FIRST_KEY, FOURTH_KEY), {INCEPTION});
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.isContested);
+    Expect(judged, Id(20), EventStanding::Void);
+    Expect(judged, Id(22), EventStanding::Void);
+    // The removed key is a root key again, and the device its replacement added is no longer yours.
+    Assert::IsTrue(judged.rootKeys[1] == SECOND_KEY);
+    Expect(judged, Id(21), EventStanding::Void);
+  }
+
+  TEST_METHOD(FindingAContestBringsBackADeviceThatWasRemoved)
+  {
+    // ADR-032. What follows from the finding above, with a laptop that was stolen together with the old security
+    // key. The second key was replaced, and the laptop was removed afterwards. The thief back-dates a removal of the
+    // first key to the household as it was. Both replacements are void, and so is the removal of the laptop, because
+    // the back-dated event had not seen it: the stolen laptop is a device of yours again, and its work is admitted,
+    // until the fallback key is used. That is so whichever root key signed the laptop's removal.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeRemove(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    Assert::IsTrue(Rules::StandingOf(world.Judge(), LAPTOP).isRemoved);
+
+    world.Add(MakeReplaceRootKey(Id(22), SECOND_KEY, FIRST_KEY, FOURTH_KEY), HouseholdFrontier());
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.isContested);
+    Expect(judged, Id(21), EventStanding::Void);
+    const Rules::DeviceStanding laptop = Rules::StandingOf(judged, LAPTOP);
+    Assert::IsTrue(laptop.isYours && !laptop.isRemoved && !laptop.isSuspended);
+
+    // A suspension rests on one device and not on the root keys, so it still holds the laptop while contested.
+    world.AddAfterAll(MakeSuspend(Id(23), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    Assert::IsTrue(Rules::StandingOf(world.Judge(), LAPTOP).isSuspended);
+  }
+
+  TEST_METHOD(WhileContestedNothingRestsOnRootAuthorityThatAContestingEventHadNotSeen)
+  {
+    // ADR-032. After the conflict above, whoever holds the removed key signs a device in from an old past. Without
+    // this rule nothing would void it: the removal that would have is void itself.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.Add(MakeReplaceRootKey(Id(21), SECOND_KEY, FIRST_KEY, FOURTH_KEY), {INCEPTION});
+    world.Add(MakeAddDevice(Id(22), SECOND_KEY, Rules::DeviceRole::Home, true), {INCEPTION});
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.isContested);
+    Expect(judged, Id(22), EventStanding::Void);
+    Assert::IsFalse(Rules::StandingOf(judged, Id(22)).isYours);
+    // It costs what the removed key's holder chose not to have seen: the three devices were added after the inception.
+    Assert::IsTrue(Rules::MemberCount(judged) == 0);
+  }
+
+  TEST_METHOD(OfTwoReplacementsOfOneRootKeyTheLowerHashStands)
+  {
+    // ADR-032: replaced on the road and again at home. One key signed both, so nothing is contested.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeReplaceRootKey(Id(21), FIRST_KEY, SECOND_KEY, FOURTH_KEY), household);
+    world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.Add(MakeAddDevice(Id(22), FOURTH_KEY, Rules::DeviceRole::Home, true), {Id(21)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Counts);
+    Expect(judged, Id(21), EventStanding::Void);
+    Expect(judged, Id(22), EventStanding::Void);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == THIRD_KEY);
+  }
+
+  TEST_METHOD(ARootKeyDoesNotReplaceItselfOrBringAKeyBack)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, FIRST_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeReplaceRootKey(Id(21), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeReplaceRootKey(Id(22), FIRST_KEY, THIRD_KEY, SECOND_KEY));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::Counts);
+    Expect(judged, Id(22), EventStanding::NotAuthorized);
+  }
+
+  TEST_METHOD(RemovingADeviceTwiceIsNotAConflict)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeRemoveWithHeir(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 3), PHONE, LinkAt(LAPTOP_TAG, 2)), household);
+    world.Add(MakeRemoveWithHeir(Id(21), SECOND_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), NODE, LinkAt(LAPTOP_TAG, 1)), household);
+    Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Counts);
+    Expect(judged, Id(21), EventStanding::Counts);
+    Assert::IsFalse(judged.isContested);
+    // The heir with the lower start stands.
+    Rules::Heir heir = Rules::HeirOf(judged, LAPTOP);
+    Assert::IsTrue(heir.isNamed && heir.device == NODE && heir.start.number == 1);
+    Assert::IsTrue(Rules::IsLosingHeir(judged, LAPTOP, PHONE));
+    Assert::IsFalse(Rules::IsLosingHeir(judged, LAPTOP, NODE));
+
+    // Of two equal starts, the one whose event has the lower hash.
+    world.Add(MakeRemoveWithHeir(Id(19), SECOND_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), PHONE, LinkAt(LAPTOP_TAG, 1)), household);
+    judged = world.Judge();
+    heir = Rules::HeirOf(judged, LAPTOP);
+    Assert::IsTrue(heir.isNamed && heir.device == PHONE && heir.namedBy == Rules::FindEvent(judged, Id(19)));
+  }
+
+  TEST_METHOD(AnHeirIsADeviceOfYoursAndItsStartIsNeverAboveTheCut)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeRemoveWithHeir(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    world.Add(MakeRemoveWithHeir(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), Id(99), LinkAt(LAPTOP_TAG, 1)), household);
+    world.Add(MakeRemoveWithHeir(Id(22), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), PHONE, LinkAt(LAPTOP_TAG, 3)), household);
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Expect(judged, Id(22), EventStanding::NotAuthorized);
+    Assert::IsFalse(Rules::StandingOf(judged, LAPTOP).isRemoved);
+  }
+
+  TEST_METHOD(AnHeirIsNamedLaterOnlyForADeviceRemovedWithoutOne)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeNameHeir(Id(19), FIRST_KEY, LAPTOP, PHONE, LinkAt(LAPTOP_TAG, 1)));
+    world.AddAfterAll(MakeRemove(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2)));
+    Assert::IsFalse(Rules::HeirOf(world.Judge(), LAPTOP).isNamed);
+    world.AddAfterAll(MakeNameHeir(Id(21), SECOND_KEY, LAPTOP, PHONE, LinkAt(LAPTOP_TAG, 3)));
+    world.AddAfterAll(MakeNameHeir(Id(22), SECOND_KEY, LAPTOP, PHONE, LinkAt(LAPTOP_TAG, 1)));
+    world.AddAfterAll(MakeNameHeir(Id(23), SECOND_KEY, LAPTOP, NODE, LinkAt(LAPTOP_TAG, 0)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(19), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Expect(judged, Id(22), EventStanding::Counts);
+    // Nothing changes hands again by naming: there is no failover.
+    Expect(judged, Id(23), EventStanding::NotAuthorized);
+    const Rules::Heir heir = Rules::HeirOf(judged, LAPTOP);
+    Assert::IsTrue(heir.isNamed && heir.device == PHONE && heir.start.number == 1);
+  }
+
+  TEST_METHOD(ASwitchVoidsWhatItHadNotSeen)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    // Forged: a root signature nobody of yours made adds a device and removes the node. You switch from the last
+    // state you know to be yours.
+    world.Add(MakeAddDevice(Id(20), FIRST_KEY, Rules::DeviceRole::Home, true), household);
+    world.Add(MakeRemove(Id(21), FIRST_KEY, NODE, LinkAt(NODE_TAG, 0)), household);
+    world.Add(MakeSuspend(Id(22), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    world.Add(MakeSwitch(Id(23), SECOND_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), household);
+    world.AddAfterAll(MakeAddDevice(Id(24), THIRD_KEY, Rules::DeviceRole::Home, true));
+    world.AddAfterAll(MakeAddDevice(Id(25), FIRST_KEY, Rules::DeviceRole::Home, true));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(23), EventStanding::Counts);
+    Expect(judged, Id(20), EventStanding::Void);
+    Expect(judged, Id(21), EventStanding::Void);
+    // A suspension does not rest on root authority.
+    Expect(judged, Id(22), EventStanding::Counts);
+    Expect(judged, Id(24), EventStanding::Counts);
+    Expect(judged, Id(25), EventStanding::NotAuthorized);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == THIRD_KEY && judged.rootKeys[1] == FOURTH_KEY);
+    Assert::IsTrue(judged.fallbackCommitment == NEXT_FALLBACK_KEY);
+    Assert::IsFalse(Rules::StandingOf(judged, NODE).isRemoved);
+  }
+
+  TEST_METHOD(ASwitchTakesTheFallbackKeyAndARootKeyTogether)
+  {
+    World world = Household();
+    world.AddAfterAll(MakeSwitch(Id(20), SECOND_KEY, NEXT_FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    world.AddAfterAll(MakeSwitch(Id(21), THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    world.AddAfterAll(MakeSwitch(Id(22), FIRST_KEY, FALLBACK_KEY, FIRST_KEY, SECOND_KEY, NEXT_FALLBACK_KEY));
+    // The fallback key that signed the switch is spent.
+    world.AddAfterAll(MakeSwitch(Id(23), FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, FALLBACK_KEY));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Expect(judged, Id(22), EventStanding::Counts);
+    Expect(judged, Id(23), EventStanding::NotAuthorized);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+  }
+
+  TEST_METHOD(TwoSwitchesThatHadNotSeenEachOtherAreContradictory)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeSwitch(Id(20), FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), household);
+    world.Add(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY), {INCEPTION});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Void);
+    Expect(judged, Id(21), EventStanding::Void);
+    Assert::IsTrue(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+  }
+
+  TEST_METHOD(AcceptedLimitTheFallbackKeyAndARemovedRootKeySwitchFromAnOlderPast)
+  {
+    // Identity.md, "The fallback key", accepted limits: from a past in which that security key still counted.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
+    world.Add(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, SECOND_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), {INCEPTION});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(21), EventStanding::Counts);
+    Expect(judged, Id(20), EventStanding::Void);
+    Assert::IsTrue(judged.rootKeys[0] == SECOND_KEY && judged.rootKeys[1] == FOURTH_KEY);
+    Assert::IsTrue(Rules::MemberCount(judged) == 0);
+  }
+
+  TEST_METHOD(AnEventWhosePastIsNotHeldIsNotJudgedAndHasNoEffect)
+  {
+    World world = Household();
+    world.Add(MakeRemove(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 0)), {Id(20)});
+    world.Add(MakeRemove(Id(22), FIRST_KEY, PHONE, LinkAt(PHONE_TAG, 0)), {Id(21)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(21), EventStanding::Incomplete);
+    Expect(judged, Id(22), EventStanding::Incomplete);
+    Assert::IsTrue(Rules::MemberCount(judged) == 3);
+    const std::vector<Crypto::Hash256> frontier{Id(22)};
+    Assert::IsFalse(Rules::PositionOf(judged, frontier).isKnown);
+  }
+
+  TEST_METHOD(TheOrderTheEventsAreGivenInChangesNothing)
+  {
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.Add(MakeAddDevice(Id(21), SECOND_KEY, Rules::DeviceRole::Cache, true), household);
+    world.Add(MakeSuspend(Id(22), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)), {Id(21)});
+    const Rules::JudgedLog expected = world.Judge();
+    std::vector<Rules::KeyEvent> events = world.Events();
+    std::vector<std::size_t> places(events.size());
+    for (std::size_t index = 0; index < places.size(); ++index)
+    {
+      places[index] = index;
+    }
+    std::size_t orderCount = 0;
+    do
+    {
+      std::vector<Rules::KeyEvent> shuffled;
+      shuffled.reserve(places.size());
+      for (const std::size_t place : places)
+      {
+        shuffled.push_back(events[place]);
+      }
+      const Rules::JudgedLog judged = Rules::JudgeLog(shuffled, INCEPTION);
+      Assert::IsTrue(judged.standings == expected.standings && judged.rootKeys == expected.rootKeys &&
+                     judged.isContested == expected.isContested);
+      ++orderCount;
+    } while (std::next_permutation(places.begin(), places.end()));
+    Assert::IsTrue(orderCount == 5040);
+  }
+
+  TEST_METHOD(ALogHasACeilingAndNoEventTwice)
+  {
+    World world = Household();
+    std::vector<Rules::KeyEvent> events = world.Events();
+    events.push_back(events.back());
+    Assert::IsTrue(Rules::JudgeLog(events, INCEPTION).fault == Rules::LogFault::DuplicateEvent);
+    events.pop_back();
+    for (std::uint32_t number = 0; events.size() <= Rules::KEY_EVENT_CEILING; ++number)
+    {
+      events.push_back(MakeAddDevice(Id(1000 + number), FIRST_KEY, Rules::DeviceRole::Home, true));
+    }
+    const Rules::JudgedLog judged = Rules::JudgeLog(events, INCEPTION);
+    Assert::IsTrue(judged.fault == Rules::LogFault::TooManyEvents && judged.events.empty());
+  }
+
+  TEST_METHOD(ARootKeyLowersTheTimeFloorAndTheLowestStands)
+  {
+    World world = Household();
+    Assert::IsTrue(Rules::LoweredTimeFloor(world.Judge()) == UINT64_MAX);
+    world.AddAfterAll(MakeLowerTimeFloor(Id(20), FIRST_KEY, 700));
+    world.AddAfterAll(MakeLowerTimeFloor(Id(21), SECOND_KEY, 900));
+    world.AddAfterAll(MakeLowerTimeFloor(Id(22), LAPTOP, 5));
+    Assert::IsTrue(Rules::LoweredTimeFloor(world.Judge()) == 700);
+  }
+};
+
+} // namespace Neuron::RulesTests

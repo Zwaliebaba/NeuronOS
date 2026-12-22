@@ -47,9 +47,11 @@ Crypto::Hash256 HashFromHex(std::string_view _hex)
   return hash;
 }
 
-constexpr std::initializer_list<HashKind> EVERY_KIND = {HashKind::Blob,      HashKind::Chunk,    HashKind::Change,
-                                                        HashKind::Manifest,  HashKind::KeyEvent, HashKind::EpochRecord,
-                                                        HashKind::Component, HashKind::Interface};
+constexpr std::initializer_list<HashKind> EVERY_KIND = {
+  HashKind::Blob,        HashKind::Chunk,           HashKind::Change,    HashKind::Manifest, HashKind::KeyEvent,
+  HashKind::EpochRecord, HashKind::Component,       HashKind::Interface, HashKind::KeyGroup, HashKind::WorkingKeyCertificate,
+  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,      HashKind::Intent,   HashKind::Request,
+  HashKind::ChainLink};
 
 } // namespace
 
@@ -68,6 +70,14 @@ public:
     Assert::AreEqual(std::uint32_t{6}, static_cast<std::uint32_t>(HashKind::EpochRecord));
     Assert::AreEqual(std::uint32_t{7}, static_cast<std::uint32_t>(HashKind::Component));
     Assert::AreEqual(std::uint32_t{8}, static_cast<std::uint32_t>(HashKind::Interface));
+    Assert::AreEqual(std::uint32_t{9}, static_cast<std::uint32_t>(HashKind::KeyGroup));
+    Assert::AreEqual(std::uint32_t{10}, static_cast<std::uint32_t>(HashKind::WorkingKeyCertificate));
+    Assert::AreEqual(std::uint32_t{11}, static_cast<std::uint32_t>(HashKind::Token));
+    Assert::AreEqual(std::uint32_t{12}, static_cast<std::uint32_t>(HashKind::HostingDecision));
+    Assert::AreEqual(std::uint32_t{13}, static_cast<std::uint32_t>(HashKind::Call));
+    Assert::AreEqual(std::uint32_t{14}, static_cast<std::uint32_t>(HashKind::Intent));
+    Assert::AreEqual(std::uint32_t{15}, static_cast<std::uint32_t>(HashKind::Request));
+    Assert::AreEqual(std::uint32_t{16}, static_cast<std::uint32_t>(HashKind::ChainLink));
   }
 
   TEST_METHOD(KnownAnswers)

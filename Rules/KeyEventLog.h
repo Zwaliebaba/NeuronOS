@@ -1,0 +1,123 @@
+// Rules/KeyEventLog.h
+//
+// The rules that judge a key-event log (Design/Identity.md, "Concurrent identity events"; ADR-032). JudgeLog is a
+// function of the events it is given and of nothing else: not of their order in the span, not of when they arrived
+// and not of a clock (AGENTS.md R21, R25). Every device that holds the same events gets the same answer.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Rules/KeyEvent.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace Neuron::Rules
+{
+
+/// The most events JudgeLog takes (AGENTS.md R16). Judging is cubic in the number of events at worst.
+inline constexpr std::size_t KEY_EVENT_CEILING = 512;
+
+inline constexpr std::size_t NO_EVENT = static_cast<std::size_t>(-1);
+
+enum class EventStanding : std::uint8_t
+{
+  /// Its signers had the authority to sign it, according to its past, and nothing voids it.
+  Counts,
+  /// Its signers did not have the authority, according to its past, or it asks for what its past does not allow.
+  NotAuthorized,
+  /// It was voided: by a removal that had not seen it, by a switch, by a conflict, or because what it rests on is void.
+  Void,
+  /// An event it had seen is not among those given, so it is not judged yet and has no effect.
+  Incomplete
+};
+
+enum class LogFault : std::uint32_t
+{
+  None,
+  TooManyEvents,
+  DuplicateEvent
+};
+
+/// A key-event log and what the rules make of it. JudgeLog fills it in and nothing else writes it.
+struct JudgedLog
+{
+  LogFault fault = LogFault::None;
+  /// The events, ordered by id. `seen` is empty in these copies: what an event had seen is in `ancestors`.
+  std::vector<KeyEvent> events;
+  /// One per event, in the same order.
+  std::vector<EventStanding> standings;
+  /// Row e, `wordCount` words long: bit a is set when event a is in the past of event e.
+  std::vector<std::uint64_t> ancestors;
+  std::size_t wordCount = 0;
+  /// Two events that rest on root authority conflict. Both are void, and so is everything that rests on root
+  /// authority and that either of them had not seen.
+  bool isContested = false;
+  bool hasInception = false;
+  std::array<Crypto::Hash256, 2> rootKeys{};
+  Crypto::Hash256 fallbackCommitment{};
+};
+
+/// `_identity` is the hash of the inception event, which is what an identity is.
+[[nodiscard]] JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _identity) noexcept;
+
+/// The place of an event in `_log.events`, or NO_EVENT.
+[[nodiscard]] std::size_t FindEvent(const JudgedLog& _log, const Crypto::Hash256& _id) noexcept;
+
+/// Whether `_earlier` is in the past of `_later`.
+[[nodiscard]] bool HasSeen(const JudgedLog& _log, std::size_t _later, std::size_t _earlier) noexcept;
+
+/// A position in the log: a frontier and everything in its past.
+struct LogPosition
+{
+  /// False when the frontier names an event that is not in the log or is not judged yet.
+  bool isKnown = false;
+  /// Bit e is set when event e is at the position.
+  std::vector<std::uint64_t> contains;
+};
+
+[[nodiscard]] LogPosition PositionOf(const JudgedLog& _log, std::span<const Crypto::Hash256> _frontier) noexcept;
+[[nodiscard]] bool Contains(const LogPosition& _position, std::size_t _event) noexcept;
+
+struct DeviceStanding
+{
+  /// The event that would have added it is in the log.
+  bool isKnown = false;
+  /// That event counts: it is a device of yours, or was one until it was removed.
+  bool isYours = false;
+  bool isRemoved = false;
+  /// A suspension of it stands: one that no lift had seen.
+  bool isSuspended = false;
+  DeviceRole role = DeviceRole::Home;
+  bool isInteractive = false;
+  bool isRented = false;
+};
+
+/// A device is named by the hash of the event that added it.
+[[nodiscard]] DeviceStanding StandingOf(const JudgedLog& _log, const Crypto::Hash256& _device) noexcept;
+
+/// How many devices are yours and not removed.
+[[nodiscard]] std::size_t MemberCount(const JudgedLog& _log) noexcept;
+
+struct Heir
+{
+  bool isNamed = false;
+  Crypto::Hash256 device{};
+  ChainLink start{};
+  /// The event that names it: the removal, or a later event that names an heir.
+  std::size_t namedBy = NO_EVENT;
+};
+
+/// The heir of a removed device. Where several events name one, the lowest start stands, and of equal starts the event
+/// with the lower hash.
+[[nodiscard]] Heir HeirOf(const JudgedLog& _log, const Crypto::Hash256& _removedDevice) noexcept;
+
+/// Whether an event that counts names `_device` as the heir of `_removedDevice` and is not the one that stands.
+[[nodiscard]] bool IsLosingHeir(const JudgedLog& _log, const Crypto::Hash256& _removedDevice, const Crypto::Hash256& _device) noexcept;
+
+/// The latest time a root key has lowered the time floor to, by the lowest: UINT64_MAX when none has.
+[[nodiscard]] std::uint64_t LoweredTimeFloor(const JudgedLog& _log) noexcept;
+
+} // namespace Neuron::Rules

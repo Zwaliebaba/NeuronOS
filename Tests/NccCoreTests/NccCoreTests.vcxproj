@@ -137,6 +137,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="DemonstratorTests.cpp" />
     <ClCompile Include="ErrorRecoveryTests.cpp" />
     <ClCompile Include="MathErrorDoubleTests.cpp" />
     <ClCompile Include="MathErrorTests.cpp" />
@@ -150,6 +151,7 @@
     <ClCompile Include="PreprocessorTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="ProtocolCheckTests.cpp" />
+    <ClCompile Include="SplittableCallTests.cpp" />
     <ClCompile Include="TypeTableTests.cpp" />
     <ClCompile Include="WarningTests.cpp" />
   </ItemGroup>
