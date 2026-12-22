@@ -21,6 +21,7 @@
 #   define NC_GIVE [[nc::give]]
 #   define NC_BUILTIN [[nc::builtin]]
 #   define NC_IMPORT(type) __nc_import(type)
+#   define NC_RETRY(call) __nc_retry(call)
 #else
 #   define NC_INTERFACE(kind)
 #   define NC_FUSED
