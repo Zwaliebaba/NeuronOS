@@ -145,6 +145,7 @@ PROJECTS = {
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
   "InstanceCoreTests": "Tests/InstanceCoreTests",
   "FixtureCoreTests": "Tests/FixtureCoreTests",
+  "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
@@ -153,6 +154,9 @@ PROJECTS = {
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "RuntimeRecordsFuzz": "Fuzz/RuntimeRecordsFuzz",
   "Hello": "Apps/Hello",
+  "Caller": "Apps/Caller",
+  "Ledger": "Apps/Ledger",
+  "Tally": "Apps/Tally",
 }
 APPS_DIRECTORY = "Apps"
 TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
@@ -206,6 +210,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentWriterTests": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # NccCoreTests runs what it compiles: each test program is verified and run by the runtime (ADR-012).
   "NccCoreTests": {"NccCore", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of a call's values: Runtime/CallValues on made-up messages and answers (ADR-022).
+  "CallValuesFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The component reader's fuzz target: Runtime::Component::Verify on made-up bytes (ADR-022).
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
@@ -263,6 +269,9 @@ ALLOWED_DEPENDENCIES = {
   "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
+  "Caller": {APP_COMPILER},
+  "Ledger": {APP_COMPILER},
+  "Tally": {APP_COMPILER},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
