@@ -1,14 +1,15 @@
 // Tests/CryptoTests/MlKem768Tests.cpp
 //
 // Known answers for ML-KEM-768 (AGENTS.md R15, ADR-039). They are NIST's own, from its server for validating
-// implementations (usnistgov/ACVP-Server, ML-KEM-keyGen-FIPS203 case 26 and ML-KEM-encapDecap-FIPS203 case 26). A key
-// and a ciphertext have more than a thousand bytes, so what is written here is the SHA3-256 of each. ACCUMULATED is the
-// answer Go's crypto/mlkem holds itself to for its short run.
+// implementations (usnistgov/ACVP-Server, ML-KEM-keyGen-FIPS203 case 26 and ML-KEM-encapDecap-FIPS203 case 26), and those
+// of Project Wycheproof that aim at a known mistake (VectorLicenses.md). The generated key has more than a thousand
+// bytes, so what is written here is its SHA3-256.
 #include "pch.h"
 #include "Crypto/MlKem768.h"
 #include "Crypto/Keccak.h"
 #include "Tests/CryptoTests/HexBytes.h"
 #include "Tests/CryptoTests/TestBytes.h"
+#include "Tests/CryptoTests/MlKem768Vectors.h"
 
 #include <algorithm>
 #include <array>
@@ -44,6 +45,22 @@ PublicKey CopyOfPublicKey(const Crypto::MlKem768PrivateKey& _key)
   return publicKey;
 }
 
+void CheckEncapsulation(const EncapsulationCase& _case)
+{
+  PublicKey publicKey{};
+  std::array<std::uint8_t, Crypto::MLKEM768_RANDOM_BYTES> random{};
+  std::ranges::copy(BytesFromHex(_case.publicKey), publicKey.begin());
+  std::ranges::copy(BytesFromHex(_case.random), random.begin());
+  Ciphertext ciphertext{};
+  Shared shared{};
+  Assert::IsTrue(Crypto::MlKem768Encapsulate(publicKey, random, ciphertext, shared) == _case.isValid);
+  if (_case.isValid)
+  {
+    Assert::IsTrue(ToBytes(ciphertext) == BytesFromHex(_case.ciphertext));
+    Assert::IsTrue(ToBytes(shared) == BytesFromHex(_case.shared));
+  }
+}
+
 } // namespace
 
 TEST_CLASS(MlKem768Tests)
@@ -57,37 +74,42 @@ public:
     Assert::IsTrue(Digest(key.PublicKey()) == HexBytes<32>("fc9cb40f71a8c3d42287012fa224bba234ce4ca619b72a9a5641e610ebb871e5"));
   }
 
-  TEST_METHOD(AccumulatedRun)
+  TEST_METHOD(EncapsulationsOfNistAndWycheproof)
   {
-    // A hundred keys, each with an honest ciphertext and a random one, all from one stream of SHAKE128.
-    constexpr std::array<std::uint8_t, 32> ACCUMULATED = HexBytes<32>("1114b1b6699ed191734fa339376afa7e285c9e6acf6ff0177d346696ce564415");
-    Crypto::Keccak random(Crypto::KeccakFunction::Shake128);
-    Crypto::Keccak accumulated(Crypto::KeccakFunction::Shake128);
-    for (int step = 0; step < 100; ++step)
+    CheckEncapsulation(NIST_ENCAPSULATION[0]);
+    for (const EncapsulationCase& item : WYCHEPROOF_ENCAPSULATION)
+    {
+      CheckEncapsulation(item);
+    }
+  }
+
+  TEST_METHOD(DecapsulationsOfWycheproof)
+  {
+    for (const DecapsulationCase& item : WYCHEPROOF_DECAPSULATION)
     {
       std::array<std::uint8_t, Crypto::MLKEM768_SEED_BYTES> seed{};
-      std::array<std::uint8_t, Crypto::MLKEM768_RANDOM_BYTES> message{};
-      Ciphertext randomCiphertext{};
-      random.Squeeze(seed);
-      random.Squeeze(message);
-      random.Squeeze(randomCiphertext);
+      Ciphertext ciphertext{};
+      std::ranges::copy(BytesFromHex(item.seed), seed.begin());
+      std::ranges::copy(BytesFromHex(item.ciphertext), ciphertext.begin());
+      Shared shared{};
+      Crypto::MlKem768PrivateKey(seed).Decapsulate(ciphertext, shared);
+      Assert::IsTrue(ToBytes(shared) == BytesFromHex(item.shared));
+    }
+  }
 
-      const Crypto::MlKem768PrivateKey key(seed);
+  TEST_METHOD(BothEndsGetTheSameSecret)
+  {
+    for (std::uint8_t first = 0; first < 100; ++first)
+    {
+      const Crypto::MlKem768PrivateKey key(CountingBytes<64>(first));
       Ciphertext ciphertext{};
       Shared shared{};
       Shared opened{};
-      Assert::IsTrue(Crypto::MlKem768Encapsulate(key.PublicKey(), message, ciphertext, shared));
+      Assert::IsTrue(
+        Crypto::MlKem768Encapsulate(key.PublicKey(), CountingBytes<32>(static_cast<std::uint8_t>(first + 7)), ciphertext, shared));
       key.Decapsulate(ciphertext, opened);
       Assert::IsTrue(opened == shared);
-      accumulated.Add(key.PublicKey());
-      accumulated.Add(ciphertext);
-      accumulated.Add(shared);
-      key.Decapsulate(randomCiphertext, opened);
-      accumulated.Add(opened);
     }
-    std::array<std::uint8_t, 32> digest{};
-    accumulated.Squeeze(digest);
-    Assert::IsTrue(digest == ACCUMULATED);
   }
 
   TEST_METHOD(EveryPartOfACiphertextCounts)

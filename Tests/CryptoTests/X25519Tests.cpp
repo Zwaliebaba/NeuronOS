@@ -1,13 +1,17 @@
 // Tests/CryptoTests/X25519Tests.cpp
 //
-// Known answers for X25519 (AGENTS.md R15, ADR-039): RFC 7748's own, from sections 5.2 and 6.1.
+// Known answers for X25519 (AGENTS.md R15, ADR-039): RFC 7748's own, from sections 5.2 and 6.1, and Project
+// Wycheproof's (VectorLicenses.md).
 #include "pch.h"
 #include "Crypto/X25519.h"
 #include "Tests/CryptoTests/HexBytes.h"
 #include "Tests/CryptoTests/TestBytes.h"
+#include "Tests/CryptoTests/WycheproofX25519.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <string>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -72,6 +76,23 @@ public:
     Assert::IsTrue(bobPublic == HexBytes<32>("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"));
     Assert::IsTrue(SharedOf(ALICE_PRIVATE, bobPublic) == SHARED);
     Assert::IsTrue(SharedOf(BOB_PRIVATE, alicePublic) == SHARED);
+  }
+
+  TEST_METHOD(EveryCaseOfWycheproof)
+  {
+    for (const WycheproofX25519Case& item : WYCHEPROOF_X25519)
+    {
+      Key privateKey{};
+      Key publicKey{};
+      Key expected{};
+      std::ranges::copy(BytesFromHex(item.privateKey), privateKey.begin());
+      std::ranges::copy(BytesFromHex(item.publicKey), publicKey.begin());
+      std::ranges::copy(BytesFromHex(item.shared), expected.begin());
+      const std::wstring place = L"case " + std::to_wstring(item.number);
+      Key shared{};
+      Assert::IsTrue(Crypto::X25519(privateKey, publicKey, shared) == (expected != Key{}), place.c_str());
+      Assert::IsTrue(shared == expected, place.c_str());
+    }
   }
 
   TEST_METHOD(APointOfSmallOrderIsReported)

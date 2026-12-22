@@ -85,9 +85,9 @@ never fits in one datagram that gets through everywhere.
   answers for `XXhfs` with ML-KEM-768 and SHA-256, and both published ones for
   `Noise_XX_25519_ChaChaPoly_BLAKE2b` (cacophony and snow), transport messages included. The answers in
   `HandshakeTests` are what it gives for the suite here. **It is not independent**: the same author
-  wrote both, and its ML-KEM is the one in `Crypto`, which has its own outside answers
-  ([ADR-039](ADR-039-wrapping-a-key.md)). X25519, the cipher, HMAC and BLAKE2b are those of Python's
-  `cryptography` and `hashlib`.
+  wrote both. X25519, the cipher, HMAC and BLAKE2b are those of Python's `cryptography` and `hashlib`, and
+  the ML-KEM secret in the answers is what `cryptography` decapsulates too. The published answers were used
+  in the container and are not in the tree.
 - **Negative tests**: a changed byte in every part of the reply and at every place of the finish, a changed
   hello, another prologue, points of small order, an ML-KEM key with a number above the modulus, wrong
   sizes, and steps out of order.

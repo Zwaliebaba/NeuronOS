@@ -24,6 +24,7 @@ nothing that joins the runtime to the port.
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
+| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. Nothing uses it yet, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
@@ -48,7 +49,6 @@ nothing that joins the runtime to the port.
 | Placement, egress and checking results | [Execution.md](Execution.md) |
 | Intents, retries and the evidence for an outcome | [Failure.md](Failure.md) |
 | The services, the launcher, the network gate, and the IPC messages between them | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
-| The session between machines | [Vision.md](Vision.md#open-topics), an open topic |
 | The workspace and agents, which are not in the first stage | [Workspace.md](Workspace.md) |
 
 ## What the first prototype still needs

@@ -137,10 +137,14 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ConnectionPartsTests.cpp" />
+    <ClCompile Include="EndpointTests.cpp" />
+    <ClCompile Include="HostileInputTests.cpp" />
+    <ClCompile Include="LossPatternTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SimulatedLink.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Session\Session.vcxproj">

@@ -64,16 +64,20 @@ useless. Two wraps for one device, one under each half, would be wrong: either w
 
 ## How it was tested
 
-- **Published answers, in the suite.** RFC 7748: sections 5.2, with the thousand iterations, and
-  6.1. NIST's ACVP server: a key generation. draft-ietf-hpke-pq: X-Wing's public key, encapsulation
-  and secret, and the first message of this suite. The accumulated answer of a hundred keys, each
-  with an honest and a random ciphertext, that Go's `crypto/mlkem` holds itself to.
+- **Published answers, in the suite** (`Tests/CryptoTests/VectorLicenses.md`). RFC 7748: sections 5.2,
+  with the thousand iterations, and 6.1. NIST's ACVP server: a key generation and an encapsulation. Project
+  Wycheproof: all 518 cases for X25519, and the 21 for ML-KEM-768 that aim at a known mistake.
+- **The wrap against somebody else's HPKE.** X-Wing and this suite have published answers in
+  Internet-Drafts only, which the owner has not approved for the tree. The suite holds one wrap that this
+  code made and Python's `cryptography` 50, whose HPKE and ML-KEM are other people's, opened. In the
+  container, 200 random messages went each way between the two.
 - **SHA-3 and SHAKE against CPython's `hashlib`** at twelve sizes either side of each rate.
-- **In the container, and not in the tree** (AGENTS.md R14): every ML-KEM-768 case of NIST's server
-  that this interface can express, 25 key generations, 25 encapsulations and 10 checks of a public
-  key; Go's accumulated answer for 10,000 keys; and Project Wycheproof's 518 cases for X25519, 245
-  for encapsulation, 100 for key generation and 161 for decapsulation. Cases for inputs of a wrong
-  length were left out, because the type of the argument refuses them.
+- **In the container, and not in the tree**: draft-ietf-hpke-pq's public key, encapsulation, secret and
+  first message for this suite; every ML-KEM-768 case of NIST's server that this interface can express, 25
+  key generations, 25 encapsulations and 10 checks of a public key; the accumulated answer of 10,000 keys
+  that Go's `crypto/mlkem` holds itself to; and the rest of Wycheproof's ML-KEM-768 cases, 245 for
+  encapsulation, 100 for key generation and 161 for decapsulation in all. Cases for inputs of a wrong length
+  were left out, because the type of the argument refuses them.
 - **The implicit rejection** was wrong at first, and the vectors found it: the mask that picks
   between the two secrets was not all zeros for an honest ciphertext.
 - **Negative tests**: one changed bit in every byte of a wrap, another reader, another info, other
@@ -85,9 +89,11 @@ with MSVC and no timing was measured.** An optimizer can put a branch where the 
 constant time is not established until it is measured on the build that ships
 ([Vision.md](../Vision.md#open-topics)). Nobody but its author has reviewed it (AGENTS.md R15).
 
-The hosts of the RFCs and of FIPS 203 could not be reached from the container. X-Wing and HPKE were
-written from their drafts' own sources. X25519, SHA-3 and ML-KEM were written from knowledge of
-their standards, and it is the answers above that hold them to the text.
+X-Wing and HPKE were written from their drafts' own sources. X25519, SHA-3 and ML-KEM were written from
+knowledge of their standards, before the texts could be reached from the container. It is the answers above
+that hold them to the text, and not a reading of the code against it line by line. What FIPS 203 asks beyond
+its results was then read and is met: the check of a public key (section 7.2), no floating point, and
+intermediate values that are wiped (section 3.3).
 
 ## What this forecloses
 
