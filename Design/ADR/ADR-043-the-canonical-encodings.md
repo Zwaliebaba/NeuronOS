@@ -128,11 +128,20 @@ caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a bu
 **Change**: signer; place; position; optionally a delegation; optionally an intent, name; and 1 a creation or 2 a write.
 
 - A creation: 1 merge, 2 decided by a device, name, or 3 written by a device, name; object type, four bytes; optionally
-  the owning task, name; optionally the component and the interface that make it an active object, names.
+  the owning task, name; optionally the app, the component and the interface that make it an active object, names
+  ([ADR-096](ADR-096-publishing-an-app.md)).
 - A write: object, name; the changes it follows, 1 to 256 names in ascending order; manifest, name.
 
 **Manifest**: object, name; the device and the chain number of the change that made the version; object type, four
 bytes; content version, four bytes; and the chunks in order, each as three names: its address, its epoch and its writer.
+
+**App manifest** (hash kind 23): optionally the publisher, name of a key group; the publisher's number for this version,
+eight bytes, never zero; the components, 1 to 64 in the order of their first builds' names, each 1 to 4 builds in
+ascending order of the version: version of P-code, four bytes, and component, name; and the links, at most 1024 in the
+order of importer and interface: importer, index of four bytes; interface, name; exporter, index; 1 fused or 2 splittable.
+
+**App publication**, the content of an app's first chunk: the manifest, as bytes; optionally the publisher's key group and
+its signature record, as bytes; and the size of each build in the manifest's order, eight bytes each.
 
 **Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
 and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; position; receiver, name; signed, time;

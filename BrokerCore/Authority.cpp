@@ -68,8 +68,7 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
     }
     // Nobody publishes an app for you, so a token on one never gives the right to write it.
     const std::uint32_t rights = IsApp(_capability.object) ? (*token)->rights & ~Encoding::RIGHT_WRITE : (*token)->rights;
-    return Encoding::GrantedCapability{
-      .capability = _capability, .rights = rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
+    return Encoding::GrantedCapability{.capability = _capability, .rights = rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
   }
 
   // A device's own authority is its membership, and nobody but the device has it.

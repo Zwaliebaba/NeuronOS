@@ -69,10 +69,12 @@ another, whatever its bytes are (AGENTS.md R28).
 | Chain link | 16 |
 | Key grant | 20 |
 | Wrap context | 21 |
+| App manifest | 23 |
 
 Kinds 9 to 16 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
-and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 17 to 19 are
-free.
+and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 23
+came with publishing an app ([ADR-096](ADR/ADR-096-publishing-an-app.md)). 22 is kept for a session's
+certificate, and 17 to 19 are free.
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -91,9 +93,10 @@ wire compatibility is claimed.
 to a document. A folder is a petname map, and so is anything else that groups objects. Because it
 is an object, it syncs and merges like everything else.
 
-**An app is an object too, but its identity doesn't depend on storage.** A component
-is stored and synced like any blob. Its identity, though, is the **hash of the component itself**,
-unencrypted, and that hash is what its publisher signs. How the bytes happen to be encrypted for
+**An app is an object too, but its identity doesn't depend on storage.** Each version
+of an app's object holds a manifest and the components it names, and writing one is publishing the
+app ([ADR-096](ADR/ADR-096-publishing-an-app.md)). A component's identity, though, is the **hash of
+the component itself**, unencrypted, and that hash is in the manifest its publisher signs. How the bytes happen to be encrypted for
 storage on a particular device never changes which app it is.
 
 ## Encryption and keys

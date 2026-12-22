@@ -69,12 +69,12 @@ public:
     Change change = ChangeWith(Encoding::CreateObject{.mode = Encoding::MergeMode{}, .objectType = 1, .owningTask = {}, .binding = {}});
     change.place = {.number = 1, .previous = {}};
     RequireChange(SAMPLE_CREATE_COUNTER, SAMPLE_CREATE_COUNTER_HASH, change);
-    RequireChange(
-      SAMPLE_CREATE_ACTIVE_OBJECT, SAMPLE_CREATE_ACTIVE_OBJECT_HASH,
-      ChangeWith(Encoding::CreateObject{.mode = Encoding::DecidedByOneDevice{.device = Name(0x11)},
-                                        .objectType = 2,
-                                        .owningTask = Name(0x62),
-                                        .binding = Encoding::ActiveBinding{.app = Name(0x6C), .component = Name(0x63), .exportedInterface = Name(0x64)}}));
+    RequireChange(SAMPLE_CREATE_ACTIVE_OBJECT, SAMPLE_CREATE_ACTIVE_OBJECT_HASH,
+                  ChangeWith(Encoding::CreateObject{
+                    .mode = Encoding::DecidedByOneDevice{.device = Name(0x11)},
+                    .objectType = 2,
+                    .owningTask = Name(0x62),
+                    .binding = Encoding::ActiveBinding{.app = Name(0x6C), .component = Name(0x63), .exportedInterface = Name(0x64)}}));
     RequireChange(SAMPLE_CREATE_SINGLE_WRITER, SAMPLE_CREATE_SINGLE_WRITER_HASH,
                   ChangeWith(Encoding::CreateObject{
                     .mode = Encoding::SingleWriter{.device = Name(0x11)}, .objectType = 3, .owningTask = Name(0x62), .binding = {}}));

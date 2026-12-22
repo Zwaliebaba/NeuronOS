@@ -4,11 +4,15 @@
 // links matches (Design/BuildPlan.md, P32; ADR-096, ADR-097). The components are compiled by ncc, and every process runs
 // the program that its own main runs.
 #include "pch.h"
+#include "PCode/Outcome.h"
 #include "Tests/SystemTests/SimulatedPair.h"
 
 #include <array>
 #include <cstdint>
+#include <format>
+#include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -93,11 +97,14 @@ NcResult PosterRead(Poster* _poster, int64_t* _outValue)
 }
 
 /// That no component of the app ran on either machine, and that the reason was said.
-void RequireNothingRan(const FixtureCore::FixtureState& _fixture)
+void RequireNothingRan(const FixtureCore::FixtureState& _fixture, PCode::Detail _reason)
 {
   SimulatedPair pair(1, {}, _fixture);
   pair.LaunchBoth();
-  pair.RequireSaid(Side::Edge, "program 1 did not run to its end", CALLER_NANOSECONDS_MAX);
+  pair.RequireSaid(Side::Edge,
+                   std::format("program 1 did not run to its end: outcome {}, detail {}",
+                               static_cast<std::uint32_t>(PCode::Outcome::Rejected), static_cast<std::uint32_t>(_reason)),
+                   CALLER_NANOSECONDS_MAX);
   pair.Simulation().RunFor(10 * SECOND);
   for (const Side side : BOTH_SIDES)
   {
@@ -134,12 +141,12 @@ public:
 
   TEST_METHOD(AnAppThatOnlyTheNodeSignedStartsNowhere)
   {
-    RequireNothingRan(Build(Demonstrator().tally, {}, FixtureCore::AppFlaw::SignedByTheNode));
+    RequireNothingRan(Build(Demonstrator().tally, {}, FixtureCore::AppFlaw::SignedByTheNode), PCode::Detail::NotPublished);
   }
 
   TEST_METHOD(AnAppWithALinkThatDoesNotMatchStartsNowhere)
   {
-    RequireNothingRan(Build(Demonstrator().tally, {}, FixtureCore::AppFlaw::LinkToTheWrongExporter));
+    RequireNothingRan(Build(Demonstrator().tally, {}, FixtureCore::AppFlaw::LinkToTheWrongExporter), PCode::Detail::LinkMismatch);
   }
 };
 

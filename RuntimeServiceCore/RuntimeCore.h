@@ -314,7 +314,7 @@ private:
     Encoding::ActiveBinding binding; // the creation's, which an object that is served has
     std::vector<Encoding::GrantedCapability> granted;
     std::optional<AppLoading> app;
-    std::vector<Crypto::Hash256> targets; // the objects its links may lead to
+    std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
     std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
     std::size_t nextTarget = 0;
     std::uint64_t instance = 0;

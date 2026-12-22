@@ -29,11 +29,9 @@ as ncc reads them. The runtime knows each by the hash of its description.
   | `NcProgram` | `Run(arguments, out status)` write, exported by a started program | `1af73968…ccea` |
 
 - **An import is bound by what it is.** One of the four the runtime provides leads to the runtime.
-  Any other import across a splittable link leads to an active object: the first takes the first
-  capability the object was delegated that it may invoke, the second the next, in the order the
-  broker holds them, and the object's own capability is passed over. This stands in for the app's
-  manifest and goes when P32 arrives. An import that fits neither, or one more than there are
-  capabilities, and the call is *rejected* as *wrong interface* before anything runs.
+  Any other import goes by the app's links ([ADR-097](ADR-097-starting-an-app.md)), which replaced
+  the rule that stood here: an import took the next capability the object held. An import that fits
+  neither, and the call is *rejected* before anything runs.
 - **`NcCounter` is for an object that merges, `NcValue` for one that a single device decides.** The
   other one is not bound for that object.
 - **The call is entered at the component's export of the interface the object is bound to**, and a
@@ -105,4 +103,3 @@ times, and a record whose imports do not fit. The two new hashes are what ncc gi
 ## What this forecloses
 
 - A counter that takes away or resets needs a new content version.
-- An app can't choose which capability an import gets until it has a manifest.

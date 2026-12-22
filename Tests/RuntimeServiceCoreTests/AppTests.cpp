@@ -90,7 +90,8 @@ public:
       m_key(m_seed)
   {
     const auto key = m_key.PublicKey();
-    m_group.keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = {key.bytes.begin(), key.bytes.end()}}};
+    m_group.keys = {
+      {.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = {key.bytes.begin(), key.bytes.end()}}};
   }
 
   [[nodiscard]] Crypto::Hash256 Name() const

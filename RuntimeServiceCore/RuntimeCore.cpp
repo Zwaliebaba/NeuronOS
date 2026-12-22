@@ -851,8 +851,8 @@ void RuntimeCore::ReadNextTarget(Serving& _serving) noexcept
 {
   if (_serving.nextTarget < _serving.targets.size())
   {
-    AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _serving.targets[_serving.nextTarget]}), What::Target);
+    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _serving.targets[_serving.nextTarget]}),
+           What::Target);
     return;
   }
   StartInstanceIfReady(_serving);
@@ -946,8 +946,8 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
 
 PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _entry) noexcept
 {
-  const Crypto::Hash256 wanted =
-    _serving.program ? m_settings.interfaces.program : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
+  const Crypto::Hash256 wanted = _serving.program ? m_settings.interfaces.program
+                                                  : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
   const auto exported = FindInterface(_entry, PCode::InterfaceRole::Exported, wanted);
   if (!exported)
   {

@@ -227,7 +227,7 @@ Neither has results.
 bytes and a 1. The runtime starts each program in it once when it starts. The fixture tool writes it, so it is defined where
 both can read it, and it is stored, so it has a version of its own.
 
-**Started programs**: a list of at most 16, each: component, name; the object it is stored for, name; holder, principal;
+**Started programs**: a list of at most 16, each: component, name; the app it is of, name; holder, principal;
 arguments, at most 4,096 bytes; imports, a list of at most 64 in the component's order, each 1 the console; 2 an active
 object: capability, and interface, name; or 3 a watched object, name.
 

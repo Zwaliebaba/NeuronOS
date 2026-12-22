@@ -327,7 +327,7 @@ public:
   /// Publishes a version of the app that follows the changes named, or the heads the store has where none are. Answers
   /// with the change's name. Nothing is checked here: what the runtime makes of it is what is tested.
   Crypto::Hash256 Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows = {});
-  Crypto::Hash256 PublishContents(std::vector<std::vector<std::uint8_t>> _contents, std::vector<Crypto::Hash256> _follows = {},
+  Crypto::Hash256 PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows = {},
                                   std::uint32_t _contentVersion = Encoding::APP_CONTENT_VERSION);
   /// Takes every publication away, as if none had been made.
   void Unpublish() noexcept;

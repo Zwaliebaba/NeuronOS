@@ -146,10 +146,10 @@ Crypto::Hash256 World::Publish(const AppToPublish& _app, std::vector<Crypto::Has
     contents.push_back(file);
   }
   contents[0] = Encoding::WriteAppPublication(publication).value_or(std::vector<std::uint8_t>{});
-  return PublishContents(std::move(contents), std::move(_follows));
+  return PublishContents(contents, std::move(_follows));
 }
 
-Crypto::Hash256 World::PublishContents(std::vector<std::vector<std::uint8_t>> _contents, std::vector<Crypto::Hash256> _follows,
+Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows,
                                        std::uint32_t _contentVersion)
 {
   Encoding::CommitVersion commit;

@@ -206,7 +206,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
-├── FixtureCore         ← references Encoding, Platform, PCode, Crypto, CoreLibrary: test fixtures' core
+├── FixtureCore         ← references RuntimeServiceCore and what it needs: test fixtures' core, which publishes an app
 │   └── Fixture         ← its front, an executable
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core

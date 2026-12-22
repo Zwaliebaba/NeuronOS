@@ -12,8 +12,8 @@ above them. They are written down so that they can be challenged.
 ## Components
 
 - **An app is one or more components of P-code**, compiled from C by NeuronCore's own compiler
-  ([Components.md](Components.md)). A component is stored and synced like any other object. Its
-  identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
+  ([Components.md](Components.md)). A component is stored and synced with the app
+  it is part of. Its identity is the hash of the component itself ([Objects.md](Objects.md#what-an-object-is)).
 - **An app comes with a manifest** naming its publisher, its version, the hash of each of its
   components — one build for each version of P-code it is published for — and the links between
   them. The publisher signs the manifest. What a component asks
@@ -22,6 +22,8 @@ above them. They are written down so that they can be challenged.
 - **The signature is checked, and the component is verified, before it runs.** Apps are trusted
   for now ([Identity.md](Identity.md#trust-and-threats)), and for now the only accepted publisher is
   you. An app you didn't write runs once you **countersign** it, which is how you say you trust it.
+  Your signature is the one on the version of the app's object that you write
+  ([ADR-096](ADR/ADR-096-publishing-an-app.md)).
   Accepting other publishers' signatures directly is a later extension. Verifying means checking
   that the component is well-formed P-code that uses only what the runtime supports; a malformed
   one is refused, not run. The runtime trusts no compiler
@@ -225,7 +227,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **The interfaces NeuronCore offers** to components, and the list of P-code's instructions
   ([Components.md](Components.md#deferred)).
-- **Formats.** The app manifest's format and its signature.
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.
 - **An instance that holds two tasks' objects**, with the two rules it needs ([Egress](#egress)).

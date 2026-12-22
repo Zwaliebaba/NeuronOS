@@ -570,7 +570,9 @@ This is what the compiler writes and what the runtime is given: one file for one
   placed on another machine, without touching the bytes of the others.
 - **Starting an app checks every link** *(follows)*: that the import and the export it joins are
   the same interface, by the hash of its canonical encoding, and that the kind in the manifest is
-  the kind that interface declares.
+  the kind that interface declares. How the manifest lists them, and which object the far side of a
+  splittable link is, are in [ADR-096](ADR/ADR-096-publishing-an-app.md) and
+  [ADR-097](ADR/ADR-097-starting-an-app.md).
 
 ## The compiler
 
@@ -1385,8 +1387,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
 - **Looking an outcome up** when a retry is no longer allowed.
-- **The app's manifest**: its format, how it lists links, and its signature
-  ([Execution.md](Execution.md#deferred)).
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the routines an app's library provides, such as rounding to a
   whole number.
