@@ -26,6 +26,7 @@ constexpr std::uint32_t WALK_DEPTH_MAX = 8 * NESTING_DEPTH_MAX;
 enum class ActionKind : std::uint8_t
 {
   Followed,     // an operation on the import's own handle: checked, and moves the handle's state
+  Retried,      // the same under NC_RETRY: it repeats a write made in a state the handle had earlier
   Havoc,        // leaves one interface's handle in any state its protocol can reach
   HavocAll,     // the same for every import
   CallFunction, // the same for each interface the function may call
@@ -34,8 +35,8 @@ enum class ActionKind : std::uint8_t
 struct Action
 {
   ActionKind kind = ActionKind::HavocAll;
-  std::uint32_t interfaceIndex = 0; // Followed, Havoc: in the layout's list
-  std::uint32_t operationIndex = 0; // Followed
+  std::uint32_t interfaceIndex = 0; // Followed, Retried, Havoc: in the layout's list
+  std::uint32_t operationIndex = 0; // Followed, Retried
   std::uint32_t function = 0;       // CallFunction: its place in the layout's functions
   std::uint32_t order = 0;          // the place in the order ncc evaluates the function
   ExprId call = NO_NODE;
@@ -207,7 +208,7 @@ private:
     const bool isFollowed = _call.argumentCount > 0 && ImportOf(m_program.arguments[_call.argumentFirst]) == place.interfaceIndex;
     if (isFollowed)
     {
-      Add(ActionKind::Followed, place.interfaceIndex, place.operationIndex, 0, _id);
+      Add(_call.isRetry ? ActionKind::Retried : ActionKind::Followed, place.interfaceIndex, place.operationIndex, 0, _id);
     }
     else
     {
@@ -613,6 +614,7 @@ private:
           switch (action.kind)
           {
           case ActionKind::Followed:
+          case ActionKind::Retried:
           case ActionKind::Havoc:
             m_summaries[function][action.interfaceIndex] = true;
             break;
@@ -686,6 +688,26 @@ private:
       }
       before = after;
       return true;
+    }
+    case ActionKind::Retried:
+    {
+      // The write it repeats was made in some state the protocol can reach, which may be none of those in the set: a call
+      // made since, and refused because the write was not resolved, moved the set and not the handle. So the write may
+      // resolve to where it leads from any of them. If there is nothing to retry, or it stays unresolved, nothing moves.
+      const std::vector<ComponentWriter::ProtocolStepParts>& protocol =
+        m_layout.interfaces[_action.interfaceIndex].shape.operations[_action.operationIndex].parts.protocol;
+      const StateSet& reachable = m_reachable[_action.interfaceIndex];
+      bool isAllowed = false;
+      for (std::size_t state = 0; state < protocol.size(); ++state)
+      {
+        if (reachable.test(state) && protocol[state].isAllowed)
+        {
+          isAllowed = true;
+          _sets[_action.interfaceIndex].set(protocol[state].stateWhenDone);
+          _sets[_action.interfaceIndex].set(protocol[state].stateWhenNone);
+        }
+      }
+      return isAllowed;
     }
     case ActionKind::Havoc:
       _sets[_action.interfaceIndex] = m_reachable[_action.interfaceIndex];
