@@ -151,17 +151,28 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Blake2b.cpp" />
+    <ClCompile Include="ChaCha20.cpp" />
+    <ClCompile Include="ChaCha20Poly1305.cpp" />
     <ClCompile Include="ConstantTime.cpp" />
+    <ClCompile Include="ContentCipher.cpp" />
     <ClCompile Include="HashKind.cpp" />
+    <ClCompile Include="Hkdf.cpp" />
+    <ClCompile Include="Poly1305.cpp" />
     <ClCompile Include="SecureWipe.cpp" />
     <ClCompile Include="FieldElement25519.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Blake2b.h" />
+    <ClInclude Include="ChaCha20.h" />
+    <ClInclude Include="ChaCha20Poly1305.h" />
     <ClInclude Include="ConstantTime.h" />
+    <ClInclude Include="ContentCipher.h" />
     <ClInclude Include="Hash256.h" />
     <ClInclude Include="HashKind.h" />
+    <ClInclude Include="Hkdf.h" />
+    <ClInclude Include="Poly1305.h" />
+    <ClInclude Include="SecretBytes.h" />
     <ClInclude Include="SecureWipe.h" />
     <ClInclude Include="FieldElement25519.h" />
   </ItemGroup>

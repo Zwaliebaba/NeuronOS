@@ -3,13 +3,17 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Blake2bTests.cpp" />
+    <ClCompile Include="ChaCha20Poly1305Tests.cpp" />
     <ClCompile Include="ConstantTimeTests.cpp" />
+    <ClCompile Include="ContentCipherTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
+    <ClCompile Include="HkdfTests.cpp" />
     <ClCompile Include="SecureWipeTests.cpp" />
     <ClCompile Include="FieldElement25519Tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="HexBytes.h" />
+    <ClInclude Include="TestBytes.h" />
   </ItemGroup>
 </Project>
