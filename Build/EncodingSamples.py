@@ -31,7 +31,7 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk",
-           "Datagram"]
+           "Datagram", "SessionContent", "SessionGreeting"]
 
 
 def u8(value):
@@ -222,6 +222,16 @@ def datagrams():
   }
 
 
+def session_contents():
+  """What a sealed datagram holds, from ADR-052. It has no version of its own: the datagram's header has it."""
+  request, answer = u8(0) + u64(7), u8(1) + u64(6)
+  arrived = u8(1) + listed([u64(3) + u64(5), u64(9) + u64(9)])
+  return {
+    "ContentOfEachItem": listed([arrived, u8(2), u8(3) + answer + u32(1) + u32(2) + sized(b"\xB7" * 9), u8(4) + request]),
+    "ContentOfAFullPiece": listed([u8(3) + request + u32(0) + u32(2) + sized(b"\xB8" * 1138)]),
+  }
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -243,6 +253,8 @@ def samples():
   found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
 
   found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
+  found += [(sample, "SessionContent", None, data) for sample, data in session_contents().items()]
+  found.append(("Greeting", "SessionGreeting", None, VERSION + name(0x11)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
   items.sort(key=lambda item: hash_of(item[1], item[2]))

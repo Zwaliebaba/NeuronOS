@@ -15,6 +15,7 @@
     <ClCompile Include="Keys.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
+    <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
@@ -36,7 +37,9 @@
     <ClInclude Include="Keys.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
+    <ClInclude Include="PeerAddress.h" />
     <ClInclude Include="PieceAssembly.h" />
+    <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="Token.h" />
