@@ -22,7 +22,7 @@ The work passes three milestones:
 
 | Milestone | What it shows | Packages |
 |---|---|---|
-| **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, P39 and P43 |
+| **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P26 |
 | **M3** | The rest: tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P27 to P38 |
 
@@ -114,14 +114,14 @@ two processes make of each other, and the services can't be written apart until 
 |---|---|---|---|---|---|
 | **P14** | The runtime service: handle tables, activations, deadlines, derived, stored and kept intents, what is said for an activation that faulted | `RuntimeServiceCore`, `RuntimeService` | P05, P07, P08, P11, P12, P13 | **Fable 5.2** | Under every crash and lost reply up to a stated bound, an intent takes effect at most once, and no outcome says something other than what happened |
 | **P15** | Sync of heads, and fetching by hash | `Sync`, and its use in `ObjectStoreCore` | P02, P10, P11, rules | **Fable 5.2** | Simulated devices that hold the same changes end with the same value, through cuts, repeats, reordering and restarts, and never refer to a chunk they lack |
-| **P43** | Sync with a node, which gets the objects it hosts and no others: the store learns from the broker which objects a device may have, and is told when that changes. The demonstrator's edge is a node ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), so M1 needs it | `Sync`, `ObjectStoreCore`, `BrokerCore`, `Encoding/BrokerStoreCalls.h` | P08, P15 | **Fable 5.2** | A home device and a node that share one object of several end with the same value for it, in both directions, and both show it as synced. No item of another object reaches the node, but the links of the chain do. An object that is hosted later arrives with its earlier changes. The broker's egress check stays as it is |
+| **P43** | Sync with a node, which gets the objects it hosts and no others: the store learns from the broker which objects a device may have, and is told when that changes. The demonstrator's edge is a node ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), and without this it stops taking the center's changes once the owed write has arrived. The four steps pass all the same, because only the edge writes to the merge object | `Sync`, `ObjectStoreCore`, `BrokerCore`, `Encoding/BrokerStoreCalls.h` | P08, P15 | **Fable 5.2** | A home device and a node that share one object of several end with the same value for it, in both directions, and both show it as synced. No item of another object reaches the node, but the links of the chain do. An object that is hosted later arrives with its earlier changes. The broker's egress check stays as it is. The system test of P19 gains the direction from the center to the edge |
 | **P18** | The demonstrator's components: the merge object, the central object and the caller, in C | `Apps/` directories of their own | P06 | Sonnet 5.6 | ncc builds them, and the caller prints each outcome and each change of state |
-| **P19** | System tests: two real installations in CI, a link that is cut by a relay the test runs between them, a hard timeout | A suite and a test program in `Tests/`, `.github/workflows/build.yml` | P08 to P18, P43, UDP | Opus 5.6 | **M1:** the four steps pass in CI, a hang fails, and the kept intent completes once. The loopback exemption covers the two gates and nothing else |
+| **P19** | System tests: two real installations in CI, a link that is cut by a relay the test runs between them, a hard timeout | A suite and a test program in `Tests/`, `.github/workflows/build.yml` | P08 to P18, UDP | Opus 5.6 | **M1:** the four steps pass in CI, a hang fails, and the kept intent completes once. The loopback exemption covers the two gates and nothing else |
 
 ### Wave 4: from a demonstrator to the design
 
-P20, P22, P24 and P41 change `ObjectStoreCore` in the same places, and P20 and P22 `BrokerCore` too. So
-they run one after another, in that order. P40 is in directories of its own and can run beside them, and so can P42 once
+P43, P20, P22, P24 and P41 change `ObjectStoreCore` in the same places, and the first three `BrokerCore`
+too. So they run one after another, in that order. P40 is in directories of its own and can run beside them, and so can P42 once
 P20 is in.
 
 | # | Package | Owns | Needs | Model | Done when |
@@ -158,7 +158,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 
 ## Who runs beside whom
 
-- **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 and P43 come before P19 too. A day lost there is a day
+- **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
 - **CI is the brake, not the number of threads.** Each pull request runs three Windows jobs, and the
   slowest, `Asan`, took 26 minutes on the last run on `main`. Push when a piece is whole.
