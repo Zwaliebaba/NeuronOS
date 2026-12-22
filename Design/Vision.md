@@ -137,8 +137,8 @@ another notation may be added beside it, and is not required.
 
 - **The platform contract, IPC and confinement** — the exact interface a port implements, the IPC
   between NeuronCore's processes, and how each platform confines a process
-  ([Platform.md](Platform.md#deferred)). For IPC: its framing, how a call is cancelled, and how
-  backpressure works; what a call carries is settled
+  ([Platform.md](Platform.md#deferred)). For IPC, the framing, canceling and backpressure are
+  settled ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)), and so is what a call carries
   ([Components.md](Components.md#what-a-call-carries)). A handle is invalidated explicitly when
   the service holding it restarts.
 - **Networking and peer sessions** — the session between your devices. The platform carries IP;

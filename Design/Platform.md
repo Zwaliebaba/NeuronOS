@@ -89,7 +89,9 @@ The identity broker, the object store, the runtime and the placement scheduler a
   draws it is decided with display and input.
 - **The processes talk over an IPC of NeuronCore's own**, carried on a channel the port provides.
   Its messages are the same on every platform, and what a call carries is the same on a channel as
-  in a datagram ([Components.md](Components.md#what-a-call-carries)).
+  in a datagram ([Components.md](Components.md#what-a-call-carries)). Everything on it is a call
+  that is answered, each end states how much it takes on at once, and a cancel is a request that
+  the answer still follows ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)).
 - **A device is one installation** *(follows)*: NeuronCore installed under one account on one
   machine, with its own device key ([Identity.md](Identity.md#principals)). Two accounts on one
   machine are two devices. Copying an installation's files to another machine does not copy the
@@ -282,10 +284,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **The Linux port**, and with it the toolchain that builds NeuronCore there. The code outside the
   port is meant to compile unchanged; which compiler, which standard library and which build are
   decided then.
-- **The IPC** between NeuronCore's processes: its messages, and how a call is cancelled. A channel
-  carries whole messages and pushes back on its sender (ADR-025). What a call carries is settled
-  ([Components.md](Components.md#what-a-call-carries)), and a channel is handed over only when a
-  process starts.
 - **Confinement on Linux**: the exact mechanism, the oldest version that has it, and what it does
   not stop. Windows's is settled (ADR-025).
 - **Hardware keys on each platform**: how the device key is made and used, how a security key is
@@ -319,7 +317,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   is taken up. What a platform offers is part of the question: on Windows, running the services
   under an account of their own, and the platform's own ways of closing a process's memory to
   others.
-- **The network gate in detail**: the messages between the gate and the broker, which are settled
-  with the IPC; how much the gate holds for one sender and for all of them; and whether a
+- **The network gate in detail**: what the calls between the gate and the broker hold (that they are
+  calls is settled, ADR-044); how much the gate holds for one sender and for all of them; and whether a
   session's keys should sit in a third process, so that the process holding the device's keys
   opens no datagram at all.
