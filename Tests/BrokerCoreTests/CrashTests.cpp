@@ -8,6 +8,9 @@
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
+#include <array>
+#include <vector>
+
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace Neuron::BrokerCoreTests
@@ -20,13 +23,23 @@ using PCode::Outcome;
 constexpr std::size_t SENDER = 0; // the places of the two brokers
 constexpr std::size_t RECEIVER = 1;
 
+/// What a task owns, and who may do what with it. Made once, since signing takes most of a run's time.
+struct Setting
+{
+  Household house;
+  Credential starterHosting = house.Hosting(CENTER, house.starter, EDGE, house.task);
+  Credential counterHosting = house.Hosting(CENTER, house.counter, CENTER, house.task);
+  Credential invoke = house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
+};
+
 struct TwoBrokers
 {
-  explicit TwoBrokers(std::uint64_t _seed)
-    : machine(house, {EDGE, CENTER}, false, _seed)
+  TwoBrokers(const Setting& _setting, std::uint64_t _seed)
+    : setting(_setting),
+      machine(house, {EDGE, CENTER}, false, _seed)
   {
-    machine.At(SENDER).store.credentials.insert(machine.At(SENDER).store.credentials.end(), {starterHosting, invoke});
-    machine.At(RECEIVER).store.credentials.push_back(counterHosting);
+    machine.At(SENDER).store.credentials.insert(machine.At(SENDER).store.credentials.end(), {setting.starterHosting, setting.invoke});
+    machine.At(RECEIVER).store.credentials.push_back(setting.counterHosting);
     machine.around.onLeft = [this] { CheckWhatLeft(); };
   }
 
@@ -56,8 +69,8 @@ struct TwoBrokers
         {.request = Encoding::SendCall{.caller = ObjectPrincipal(house.starter),
                                        .receiver = house.devices[CENTER].name,
                                        .capability = {.object = house.counter,
-                                                      .delegation =
-                                                        Encoding::Delegation{Encoding::NameOf(invoke), Encoding::NameOf(starterHosting)}},
+                                                      .delegation = Encoding::Delegation{Encoding::NameOf(setting.invoke),
+                                                                                         Encoding::NameOf(setting.starterHosting)}},
                                        .interfaceHash = Filled(0x52),
                                        .operation = 3,
                                        .purpose = Encoding::FirstSend{.intent = Filled(intent), .endsAtNanoseconds = WALL_START + DAY},
@@ -136,25 +149,38 @@ struct TwoBrokers
     return true;
   }
 
-  Household house;
-  Credential starterHosting = house.Hosting(CENTER, house.starter, EDGE, house.task);
-  Credential counterHosting = house.Hosting(CENTER, house.counter, CENTER, house.task);
-  Credential invoke = house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
+  const Setting& setting;
+  const Household& house = setting.house;
   std::uint64_t firstNumber = house.chains[EDGE].end.number;
   std::map<Hash256, std::size_t> servedCount;
   bool isWrong = false;
   Machine machine;
 };
 
-/// Every step from this one on, by strides, until a run ends before its crash.
-void CrashAtEvery(std::size_t _first, std::size_t _stride)
+/// The steps after which something is there that outlives a power cut and was not there before: a commit in a store, or a
+/// call that was served. A cut after any other step leaves the same behind as one after the last of these.
+[[nodiscard]] std::vector<std::size_t> StepsThatLast(const Setting& _setting)
 {
-  std::size_t count = _first;
-  while (TwoBrokers(1).CrashAfter(count))
+  TwoBrokers brokers(_setting, 1);
+  const auto lasting = [&brokers]
   {
-    count += _stride;
+    return std::array{brokers.machine.At(SENDER).store.commitCount, brokers.machine.At(RECEIVER).store.commitCount,
+                      brokers.machine.At(RECEIVER).served.size()};
+  };
+  brokers.machine.Start();
+  brokers.AskAll(5);
+  std::vector<std::size_t> steps{0};
+  auto before = lasting();
+  for (std::size_t step = 1; !brokers.HaveAllEnded(); ++step)
+  {
+    static_cast<void>(brokers.machine.Simulation().Step());
+    if (const auto now = lasting(); now != before)
+    {
+      steps.push_back(step);
+      before = now;
+    }
   }
-  Assert::IsTrue(count > 100, L"it ended before anything could go wrong");
+  return steps;
 }
 
 } // namespace
@@ -164,9 +190,10 @@ TEST_CLASS(CrashTests)
 public:
   TEST_METHOD(TwoBrokersTalk)
   {
+    const Setting setting;
     for (std::uint64_t seed = 1; seed <= 5; ++seed)
     {
-      TwoBrokers brokers(seed);
+      TwoBrokers brokers(setting, seed);
       brokers.machine.Start();
       brokers.AskAll(5);
       Assert::IsTrue(brokers.machine.RunUntil([&brokers] { return brokers.HaveAllEnded(); }));
@@ -179,9 +206,10 @@ public:
   TEST_METHOD(TheGateIsReplacedWhileTheyTalk)
   {
     // Whatever moment it comes at, everything ends as if it had not, and nothing is served twice.
+    const Setting setting;
     for (std::size_t step = 20; step <= 400; step += 20)
     {
-      TwoBrokers brokers(step);
+      TwoBrokers brokers(setting, step);
       brokers.machine.Start();
       brokers.AskAll(5);
       for (std::size_t count = 0; count < step; ++count)
@@ -200,22 +228,22 @@ public:
     }
   }
 
-  // The steps are shared out, so that no one test takes long.
-  TEST_METHOD(ThePowerFailsAfterEachStepA)
+  TEST_METHOD(ThePowerFailsAfterEachStep)
   {
-    CrashAtEvery(0, 4);
-  }
-  TEST_METHOD(ThePowerFailsAfterEachStepB)
-  {
-    CrashAtEvery(1, 4);
-  }
-  TEST_METHOD(ThePowerFailsAfterEachStepC)
-  {
-    CrashAtEvery(2, 4);
-  }
-  TEST_METHOD(ThePowerFailsAfterEachStepD)
-  {
-    CrashAtEvery(3, 4);
+    // NEURON_CRASH_AT_EVERY_STEP does it after every step there is, which takes minutes.
+    const Setting setting;
+    const std::vector<std::size_t> steps = StepsThatLast(setting);
+    Assert::IsTrue(steps.size() > 6, L"four commits and two served calls were expected");
+#ifdef NEURON_CRASH_AT_EVERY_STEP
+    for (std::size_t step = 0; TwoBrokers(setting, 1).CrashAfter(step); ++step)
+    {
+    }
+#else
+    for (const std::size_t step : steps)
+    {
+      Assert::IsTrue(TwoBrokers(setting, 1).CrashAfter(step) || step == steps.back());
+    }
+#endif
   }
 };
 
