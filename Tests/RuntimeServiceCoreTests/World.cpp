@@ -403,12 +403,12 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
       // The other machine lacks what was written here while there was no way to it.
       // And this device counts as lacking everything, as the real store has it: it never tells itself what it holds.
       const std::uint64_t held = found->second.versions.size() + 1;
-      Encoding::SyncStateRead read{.heldCount = held, .missingCounts = {}};
+      Encoding::SyncStateRead state{.heldCount = held, .missingCounts = {}};
       for (const Crypto::Hash256& device : sync->devices)
       {
-        read.missingCounts.push_back(device == EDGE ? held : (isLinkUp ? 0 : held - 1));
+        state.missingCounts.push_back(device == EDGE ? held : (isLinkUp ? 0 : held - 1));
       }
-      done(std::move(read));
+      done(std::move(state));
     }
   }
   return Encoding::WriteRuntimeToStoreAnswer(answer).value_or(std::vector<std::uint8_t>{});
