@@ -22,7 +22,7 @@ The work passes three milestones:
 
 | Milestone | What it shows | Packages |
 |---|---|---|
-| **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19 |
+| **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P26 |
 | **M3** | The rest: tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P27 to P38 |
 
@@ -114,21 +114,26 @@ two processes make of each other, and the services can't be written apart until 
 |---|---|---|---|---|---|
 | **P14** | The runtime service: handle tables, activations, deadlines, derived, stored and kept intents, what is said for an activation that faulted | `RuntimeServiceCore`, `RuntimeService` | P05, P07, P08, P11, P12, P13 | **Fable 5.2** | Under every crash and lost reply up to a stated bound, an intent takes effect at most once, and no outcome says something other than what happened |
 | **P15** | Sync of heads, and fetching by hash | `Sync`, and its use in `ObjectStoreCore` | P02, P10, P11, rules | **Fable 5.2** | Simulated devices that hold the same changes end with the same value, through cuts, repeats, reordering and restarts, and never refer to a chunk they lack |
+| **P43** | Sync with a node, which gets the objects it hosts and no others: the store learns from the broker which objects a device may have, and is told when that changes. The demonstrator's edge is a node ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), and without this it stops taking the center's changes once the owed write has arrived. The four steps pass all the same, because only the edge writes to the merge object | `Sync`, `ObjectStoreCore`, `BrokerCore`, `Encoding/BrokerStoreCalls.h` | P08, P15 | **Fable 5.2** | A home device and a node that share one object of several end with the same value for it, in both directions, and both show it as synced. No item of another object reaches the node, but the links of the chain do. An object that is hosted later arrives with its earlier changes. The broker's egress check stays as it is. The system test of P19 gains the direction from the center to the edge |
 | **P18** | The demonstrator's components: the merge object, the central object and the caller, in C | `Apps/` directories of their own | P06 | Sonnet 5.6 | ncc builds them, and the caller prints each outcome and each change of state |
 | **P19** | System tests: two real installations in CI, a link that is cut by a relay the test runs between them, a hard timeout | A suite and a test program in `Tests/`, `.github/workflows/build.yml` | P08 to P18, UDP | Opus 5.6 | **M1:** the four steps pass in CI, a hang fails, and the kept intent completes once. The loopback exemption covers the two gates and nothing else |
 
 ### Wave 4: from a demonstrator to the design
 
-P20, P21 and P24 change `ObjectStoreCore` or `BrokerCore` in the same places, so each waits for the one
-before it in the same directory.
+P43, P20, P22, P24 and P41 change `ObjectStoreCore` in the same places, and the first three `BrokerCore`
+too. So they run one after another, in that order. P40 is in directories of its own and can run beside them, and so can P42 once
+P20 is in.
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
 | **P20** | Encrypted objects, using the formats of ADR-049 in the services: starting an epoch, wrapping for devices and the recovery key, handing out a wrap; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
 | **P21** | The real session: the handshake, new keys at intervals, the replay window, a changed address | `Session`, `GateCore` | P19, the encryption thread | Opus 5.6 | A replayed, altered or reordered datagram changes nothing, and both ends are devices the log names |
-| **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested* | `BrokerCore` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included |
+| **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested*. The broker tells the store, with each commit, which device decides and which head to follow, because the store now takes the deciding device from the object's creation and refuses an heir's writes | `BrokerCore`, `ObjectStoreCore`, `Encoding/BrokerStoreCalls.h` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included, and an heir's write is accepted where the device before it is refused |
 | **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
-| **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P20 | Opus 5.6 | A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
+| **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P22, P40 | Opus 5.6 | A store larger than memory opens and reads. A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
+| **P40** | Two rows of the platform contract: reading a stored record back by its place, and removing a store. Today the port hands records over only while a store opens, so the object store keeps everything in memory, 1 GiB at most | `Platform`, `Tools/SimulatedPlatform` | Storage, P04 | Opus 5.6 | Both ports pass the same tests, a damaged record is refused when it is read back, and a crash while a store is removed leaves it whole or gone |
+| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | Opus 5.6 | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store. Records are kept long enough after an intent's end for P42 to find them |
+| **P42** | Looking an outcome up after *needs checking*: how a component asks, what the receiver answers, and the handle freed once the answer is known. Until then such a handle stays unresolved, and every call on it is refused ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)) | `Runtime`, `RuntimeServiceCore`, `Encoding`, `Tools/NccCore`, `Apps/Nc` | P19, P20 | Opus 5.6 | A lookup never starts the work, and needs the same authority as a retry. It answers *it happened*, with the reply; *it did not and never will*, only from the receiver the intent was first sent to, after the intent's end on that receiver's clock and with nothing forgotten that could hold it; or *still unknown*, as from an heir with no record. Tested through every crash and lost reply up to a stated bound |
 | **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24 | Opus 5.6 | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
 | **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
 
@@ -141,19 +146,21 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P27** | The workspace: petname maps, tasks, sensitivity, the task's deciding device, single-writer objects | P20, P07 | Opus 5.6 | An object has one task and one sensitivity, and a sensitive task is refused a rented node |
 | **P28** | Egress in full, export decisions, the effects journal, approvals, budgets | P27 | Opus 5.6 | No path sends without a decision, and two siblings can't cause one effect twice, on every simulated order up to a bound |
 | **P29** | Agents as principals, revokers, and the audit trail | P28 | Opus 5.6 | An agent reaches its task and nothing else, a revoker ends it at once, and the trail shows its gaps |
-| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, and a re-run causes no effect |
+| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, an outcome is looked up in the way the mock's interface declares, and a re-run causes no effect |
 | **P31** | Placement in full: the description of your machines, the constraints, the ranking, the explanation, overrides | P27 | Opus 5.6 | Each constraint of [Execution.md](Execution.md#placement) has a test, and every placement explains itself |
 | **P32** | The app's manifest, publishing, countersigning, fused and splittable links between components | P14 | Opus 5.6 | An app of several components starts only if every link matches, and an unsigned one is refused |
 | **P33** | Names and source lines beside a component, and faults reported with them | P06 | Sonnet 5.6 | A fault prints a function, a file and a line, and the component's bytes are the same with and without |
-| **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
+| **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, in the tests only, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
 | **P35** | Verifying ECDSA P-256, for signatures made by a TPM or a security key | Signatures | Opus 5.6 | Published vectors pass, malformed keys and signatures are refused, and it is reached only through the algorithm's number |
 | **P36** | Hardware keys in the port: the device's two keys, a security key with its PIN, what a machine without them does | P22, P35 | Opus 5.6 | It works on the owner's hardware. CI covers only the machine without key hardware |
-| **P37** | A screen: the port's display and input row, how a view draws, and the workspace's view with every state [Failure.md](Failure.md#showing-it-to-you) lists | P27, the owner's choice below | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object |
+| **P37** | The workspace's view, with every state [Failure.md](Failure.md#showing-it-to-you) lists, and how an app's view reaches the screen | P27, P44, P45 | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object. An app can't draw what passes for NeuronCore's own request for approval |
+| **P44** | Drawing, in a portable library of its own, `Drawing`: a view hands over a list of what to draw and never pixels, because an app's code is interpreted. The list becomes pixels, text is laid out, a point is traced back to what was drawn there, and each thing on it says what it is and what it is called, for accessibility later | P01 | Opus 5.6 | One list gives the same bytes in Debug, under Asan and in every run. A list that is malformed or too large is refused, and its reader is fuzzed |
+| **P45** | The display and input row of the platform contract: a surface that takes pixels, keys, text and pointer, on Windows and in the simulated platform, and which confined process holds the window | P40, which changes the same files | Opus 5.6 | Both ports pass the same tests, a program without the row can't open a window or read a key, and no app's process holds one |
 | **P38** | Installing and updating, with a floor below which nothing rolls back; reaching a device across NAT, with relays | P21; the owner's release key | Opus 5.6 | An update that is cut off leaves a working installation, an older release is refused, and a relay carries traffic it can't read. **M3** |
 
 ## Who runs beside whom
 
-- **What takes longest is one chain:** P02, then P11, then P14, then P19. A day lost there is a day
+- **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
 - **CI is the brake, not the number of threads.** Each pull request runs three Windows jobs, and the
   slowest, `Asan`, took 26 minutes on the last run on `main`. Push when a piece is whole.
@@ -170,7 +177,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123 |
 
 **Merging, for every thread**
 
@@ -192,9 +199,9 @@ the owner can overturn.
 | # | Question | Why it is the owner's | Until it is answered |
 |---|---|---|---|
 | **D1** | May published test vectors be added, with their licence texts? | [Vision.md](Vision.md#open-topics) and AGENTS.md R14 say so | **Answered 2026-12-22:** yes, for those of NIST, of the IETF's RFCs and of Google's Wycheproof. Any other source is asked for |
-| **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | P34 measures timing by hand only. Recommended: yes |
-| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | P37 waits. Everything else goes on. Recommended: draw it, because one code base fits a second port, at the price of weak accessibility and text input at first |
-| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | Nothing waits: fixture keys only |
+| **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | **Answered 2026-12-22:** yes, for `Crypto` and `CryptoTests` alone |
+| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | **Answered 2026-12-22:** NeuronCore draws everything itself, on a surface the port provides. Accessibility and text input are weak at first |
+| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | **Answered 2026-12-22:** yes. The product uses none of Windows's own cryptography, and R14 stands without an exception. Someone independent reviews the cryptography before it protects a real secret, and the owner arranges it (H4). Two uses of Windows are untouched as the answer is read here: its random number generator, which R15 requires, and its key store for keys in a TPM, which R14 lets a port call. The second is to be confirmed with the owner before P36 starts |
 
 ## What only the owner can provide
 
@@ -203,7 +210,7 @@ the owner can overturn.
 | **H1** | Two Windows machines on one network, and an administrator on them | P26, and M2 |
 | **H2** | A machine with a TPM, and two FIDO2 security keys with PINs | P36 |
 | **H3** | A release key, kept by the owner, and a code-signing certificate if Windows is to trust the installer | P38 |
-| **H4** | Someone other than the author to review the cryptography | Any real secret |
+| **H4** | An independent expert to review the cryptography, whom the owner arranges | Any real secret |
 | **H5** | An ARM64 machine | Any claim that NeuronCore runs there |
 
 ## The weak points

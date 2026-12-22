@@ -23,7 +23,8 @@ and nothing joins the runtime to the port yet.
 | **The assembler and the component writer** | Built | `Tools/Assembler`, `Tools/Pasm`, `Tools/ComponentWriter` |
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
-| **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
+| **Cryptography** | BLAKE2b, hashes that say their kind, constant-time comparison, and signatures with Ed25519 and, for the fallback key, SLH-DSA. No key agreement or encryption. Nobody but the author has reviewed it. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md), [ADR-030](ADR/ADR-030-ed25519.md), [ADR-031](ADR/ADR-031-the-fallback-keys-signature.md) |
+| **The merge types** | Counter, register, set, map and sequence, and the bytes of a change's operations, as a library that nothing calls yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md), [ADR-053](ADR/ADR-053-the-content-of-a-change.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
 | **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
 | **Launcher** | Built: it starts the services confined, starts instances for the runtime, starts again what ended, and stops everything. So far it has only started stand-ins, not the services themselves. A service that hangs is not noticed. | `LauncherCore`, `Launcher`; [ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), [ADR-057](ADR/ADR-057-what-is-started-again.md) |
@@ -64,23 +65,15 @@ Still to be built:
 - **The rules that decide authority and commitment, as code, with the harness that runs them
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
-- A signature scheme for the software device keys, which needs an ADR first
-  ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.
-- The identity broker, the network gate, the runtime's service and its instance
-  program.
-- The fixture tool that makes the key-event log, and the counter, the one merge type of this stage.
+- The identity broker, the network gate and the runtime's service.
+- The fixture tool that makes the key-event log.
 
 ## Waiting for the owner
 
-The owner reviewed ADR-004, 005, 006, 007, 009 and 018 and the sections that were still drafts on
-2026-12-22, and accepted them as written. These points are still marked for the owner to confirm:
+On 2026-12-22 the owner reviewed every point that ADR-001 to ADR-029 had left to confirm, the
+sections that were still drafts, and the default sizes of a component's stack, call area and frame
+slots in `Tools/NccCore/Compiler.h`, and accepted them as written.
 
-- What follows from the owner's decisions in
-  [ADR-011](ADR/ADR-011-development-tools-live-in-tools.md),
-  [ADR-013](ADR/ADR-013-the-suites-under-addresssanitizer.md),
-  [ADR-014](ADR/ADR-014-end-takes-its-status-from-a-slot.md) and
-  [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md).
-- The five points that [ADR-017](ADR/ADR-017-the-allocator.md#for-the-owner-to-confirm) lists.
-- The default sizes of a component's stack, call area and frame slots, in
-  `Tools/NccCore/Compiler.h`.
+An ADR written after those says in its status whether it still waits for the owner. What only the
+owner can decide next is in [BuildPlan.md](BuildPlan.md#what-only-the-owner-can-decide).

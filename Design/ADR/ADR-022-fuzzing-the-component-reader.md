@@ -5,8 +5,8 @@ one project each and CI runs each for 60 seconds; that the seeds are compiled fr
 `Apps/CompilerTests` and nothing binary is committed; and that the fuzz configuration is `Asan`
 with libFuzzer added, unoptimized. And for the second target, the description reader: that its
 seeds are cut from the seed components, and that a P-code text in `Build/RunFuzz.py`, assembled by
-Pasm, adds what ncc does not write yet. The rest follows from the trials below and is for the owner
-to confirm.
+Pasm, adds what ncc does not write yet. The rest follows from the trials below and was
+confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 
@@ -205,6 +205,41 @@ elsewhere, with `-D_GLIBCXX_DEBUG`, before looking for a loop. The job's log has
 
 What it does not check: that the encoding is the one `Design/Components.md` lays down, since a reader
 and a writer that are wrong together agree. `CallValuesTests` holds that, against bytes written by hand.
+
+## The fourth target: a running instance
+
+`Fuzz/InstanceFuzz` runs `Runtime::Instance`, which will execute components from other machines. Its
+input is a program: a component, and the bytes that say what is called, with which values and handles,
+and how each call that comes out is answered. A component the reader refuses ends the input. One that
+is accepted becomes two members of one instance, and that instance is made twice. One is run whole and
+the other a few steps at a time, and the target holds them to this:
+
+- **The two agree**, on every status, value, fault, call out, answer, step and byte of memory.
+- **A retry is the same call.** The target keeps its own list of the writes whose outcome is unknown,
+  outside the instance. While a write is on it, the only call let out on that handle has the same
+  operation, bytes, numbers and handles, and a stop that needs checking is reported when one is left.
+- **Handles go where the interface says.** One that was given is gone, one that was lent is gone when
+  the call has returned, none is given twice in one call, and a component never holds more than its limit.
+- **Refusing changes nothing**: neither the state, nor the memory, nor the step count.
+- **A call out is well formed**: its bytes decode against the interface, and its deadline is no later
+  than the one the caller gave.
+
+Its seeds are a component written for it in P-code's text form, assembled by `Pasm`, with 15 scripts
+and 64 strings from a fixed start. The scripts are there because chance did not reach a retry.
+
+On Linux with clang, AddressSanitizer and UndefinedBehaviorSanitizer, two processes ran
+29.5 million inputs in 45 minutes, 11,000 a second together, with no finding.
+Twenty-two defects were planted one at a time in a scratch copy of `Instance.cpp`. The first version
+found 11 in 30 seconds each. With the scripts and two more checks it finds 20, each in under a second,
+because a seed reaches them all. The unchanged copy ran clean. **Two it does not find:**
+a call back into a component that is still in a call, let through where it must be refused, and a lent
+handle that stays held after its call and so refuses a later one. Both instances do the same wrong
+thing, and the target has no model of which component is in a call or holds what. `RuntimeTests` holds
+those two rules (`ACallBackIntoAComponentThatIsWaitingStopsTheInstance` and
+`ALentHandleIsTheReceiversUntilTheCallReturns`), and a target that is to hold them needs that model.
+
+The decoder's target, above, was also run for longer: 284 million inputs in 65 minutes, in two
+processes, with no finding. CI's minute remains a smoke test.
 
 ## What this forecloses
 

@@ -2,10 +2,26 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="MergeSmoke.cpp" />
+    <ClCompile Include="Content.cpp" />
+    <ClCompile Include="Counter.cpp" />
+    <ClCompile Include="HeldChanges.cpp" />
+    <ClCompile Include="Map.cpp" />
+    <ClCompile Include="Register.cpp" />
+    <ClCompile Include="Sequence.cpp" />
+    <ClCompile Include="Set.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="MergeSmoke.h" />
+    <ClInclude Include="ApplyResult.h" />
+    <ClInclude Include="Content.h" />
+    <ClInclude Include="Counter.h" />
+    <ClInclude Include="HeldChanges.h" />
+    <ClInclude Include="Map.h" />
+    <ClInclude Include="OperationId.h" />
+    <ClInclude Include="Register.h" />
+    <ClInclude Include="Sequence.h" />
+    <ClInclude Include="Set.h" />
+    <ClInclude Include="Value.h" />
+    <ClInclude Include="WriteHistory.h" />
   </ItemGroup>
 </Project>

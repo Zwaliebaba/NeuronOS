@@ -213,24 +213,31 @@ public:
     Assert::IsTrue(judgment.head == Id(521));
   }
 
-  TEST_METHOD(FindingTwoRemovalsThatNameEachOthersDeviceLeaveNobodyToDecide)
+  TEST_METHOD(TwoRemovalsThatNameEachOthersDeviceAreUnstuckByANewHeir)
   {
-    // ADR-032. The laptop is removed on the road with the phone as its heir, and the phone at home with the laptop as
-    // its heir. Each removal is in order by its own past. Together, every object either device decided has no device
-    // that decides it, and the design has no event that names another heir for a device that already has one, short
-    // of a lower start.
+    // ADR-032, finding 2. The laptop is removed on the road with the phone as its heir, and the phone at home with the
+    // laptop as its heir. Each removal is in order by its own past. Together, every object either device decided has
+    // no device that decides it. A root key may then name another heir for a removed device whose line of heirs has
+    // come to a stop, and only for such a device: an heir whose line still works is not replaced.
     World world = Household();
     const std::vector<Crypto::Hash256> household = HouseholdFrontier();
     world.Add(MakeRemoveWithHeir(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1), PHONE, LinkAt(LAPTOP_TAG, 1)), household);
     world.Add(MakeRemoveWithHeir(Id(21), SECOND_KEY, PHONE, LinkAt(PHONE_TAG, 1), LAPTOP, LinkAt(PHONE_TAG, 1)), household);
-    world.AddAfterAll(MakeNameHeir(Id(22), FIRST_KEY, PHONE, NODE, LinkAt(PHONE_TAG, 1)));
-    const Rules::JudgedLog judged = world.Judge();
+    Rules::JudgedLog judged = world.Judge();
     Assert::IsTrue(StandingOfEvent(judged, Id(20)) == Rules::EventStanding::Counts);
     Assert::IsTrue(StandingOfEvent(judged, Id(21)) == Rules::EventStanding::Counts);
-    Assert::IsTrue(StandingOfEvent(judged, Id(22)) == Rules::EventStanding::NotAuthorized);
     bool isFrozen = false;
     Assert::IsTrue(Rules::DecidingDevice(judged, LAPTOP, isFrozen) == PHONE && isFrozen);
     Assert::IsTrue(Rules::DecidingDevice(judged, PHONE, isFrozen) == LAPTOP && isFrozen);
+
+    world.AddAfterAll(MakeNameHeir(Id(22), FIRST_KEY, PHONE, NODE, LinkAt(PHONE_TAG, 1)));
+    world.AddAfterAll(MakeNameHeir(Id(23), FIRST_KEY, LAPTOP, NODE, LinkAt(LAPTOP_TAG, 1)));
+    judged = world.Judge();
+    Assert::IsTrue(StandingOfEvent(judged, Id(22)) == Rules::EventStanding::Counts);
+    Assert::IsTrue(Rules::DecidingDevice(judged, PHONE, isFrozen) == NODE && !isFrozen);
+    // What the laptop decided went to the phone, and goes on to the phone's new heir.
+    Assert::IsTrue(Rules::DecidingDevice(judged, LAPTOP, isFrozen) == NODE && !isFrozen);
+    Assert::IsTrue(StandingOfEvent(judged, Id(23)) == Rules::EventStanding::NotAuthorized);
   }
 
   TEST_METHOD(FindingADecidingDeviceWhoseStoreWasPutBackDecidesOnePlaceTwice)

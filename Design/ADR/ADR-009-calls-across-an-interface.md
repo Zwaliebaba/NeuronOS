@@ -287,7 +287,8 @@ which no call is refused with any more (1); and a saturating sum at exactly its 
   of no effect and no bytes.
 
 Neither of those two is in the tree. The decoder has a target of its own there since, written anew:
-`Fuzz/CallValuesFuzz` ([ADR-022](ADR-022-fuzzing-the-component-reader.md)). The instance has none.
+`Fuzz/CallValuesFuzz`, and so has the instance: `Fuzz/InstanceFuzz`
+([ADR-022](ADR-022-fuzzing-the-component-reader.md)).
 
 ## Open, for the owner
 

@@ -12,7 +12,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Neuron::EncodingTests
@@ -106,6 +108,13 @@ void RequireSample(std::string_view _hex, std::string_view _nameHex, Crypto::Has
 {
   RequireSample(_hex, _value, _write, _read);
   RequireSameName(_nameHex, Crypto::HashOf(_kind, BytesOf(_hex)));
+}
+
+/// What is there, in a test that can't go on without it.
+template <class Value> [[nodiscard]] Value Require(std::optional<Value> _value)
+{
+  Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(_value.has_value(), L"a value is missing");
+  return std::move(_value).value_or(Value{});
 }
 
 template <class Value> void RequireFault(Encoding::EncodingFault _expected, const std::expected<Value, Encoding::EncodingFault>& _actual)

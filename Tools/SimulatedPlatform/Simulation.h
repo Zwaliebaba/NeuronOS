@@ -57,8 +57,8 @@ struct SimulationSettings
   DelayRange processEnd{10'000, 5'000'000};     // from a process's end to its launcher's ProcessEnded
   DelayRange socketSend{1'000, 50'000};         // a datagram, from the port to the platform
   DelayRange consoleLine{1'000, 50'000};
-  LinkSettings link; // between any two machines, unless SetLink says otherwise
-  StoreSettings store;
+  LinkSettings link = {}; // between any two machines, unless SetLink says otherwise
+  StoreSettings store = {};
   std::uint64_t regionBytesMax = std::uint64_t{1} << 30u;        // for one process; beyond it the machine has no more
   std::int64_t wallClockNanoseconds = 1'800'000'000'000'000'000; // at the start, on every machine
 };

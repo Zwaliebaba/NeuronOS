@@ -232,7 +232,7 @@ public:
         LogConsole();
         Assert::Fail(m_next.exitStatus ? L"the launcher has ended" : L"what was waited for did not happen in time");
       }
-      const Platform::Event event = m_port->Wait(std::min(m_next.deadlineNanoseconds, now + POLL_NANOSECONDS));
+      const Platform::Event event = m_port->Wait(std::min<std::uint64_t>(m_next.deadlineNanoseconds, now + POLL_NANOSECONDS));
       if (!std::holds_alternative<Platform::TimedOut>(event) || m_next.deadlineNanoseconds <= m_port->MonotonicNanoseconds())
       {
         m_next = m_launcher->OnEvent(event);

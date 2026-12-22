@@ -244,6 +244,38 @@ public:
               [&] { return heard.ended.contains(process) && std::ranges::find(heard.closed, pair.first) != heard.closed.end(); });
   }
 
+  TEST_METHOD(AProgramWhoseConsoleIsClosedHasTimeToStop)
+  {
+    if (!ProbeIsBuilt())
+      return;
+    // As a person starts the launcher: not through a port, and in a console of its own, whose window is not shown.
+    HMODULE suite = nullptr;
+    Assert::IsTrue(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                      reinterpret_cast<LPCWSTR>(&ProbeIsBuilt), &suite) != FALSE);
+    std::array<wchar_t, 1024> module{};
+    const DWORD length = GetModuleFileNameW(suite, module.data(), static_cast<DWORD>(module.size()));
+    Assert::IsTrue(length > 0 && length < module.size());
+    const std::filesystem::path program = std::filesystem::path(module.data()).replace_filename(L"PortProbe.exe");
+    std::wstring commandLine = L"PortProbe close";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION process{};
+    Assert::IsTrue(CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr,
+                                  &startup, &process) != FALSE);
+    CloseHandle(process.hThread);
+    const DWORD waited = WaitForSingleObject(process.hProcess, PROCESS_WAIT_NANOSECONDS / 1'000'000);
+    DWORD status = 0;
+    GetExitCodeProcess(process.hProcess, &status);
+    if (waited != WAIT_OBJECT_0)
+      TerminateProcess(process.hProcess, 1);
+    CloseHandle(process.hProcess);
+    Assert::AreEqual<DWORD>(WAIT_OBJECT_0, waited);
+    // Windows gives a process it ended a status of its own.
+    Assert::AreEqual<DWORD>(42u, status);
+  }
+
   TEST_METHOD(AChannelHandedToARunningProcessArrivesWithItsLabel)
   {
     if (!ProbeIsBuilt())

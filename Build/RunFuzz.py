@@ -29,6 +29,13 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   SyncFuzz        the seeds are Build/SyncSamples.py's: every question and every answer between object stores, behind
                   the byte that says which of the two readers it is for (ADR-062).
 
+  MergeFuzz       the seeds are the contents of changes to merge objects, written here as ADR-053 says: one of each
+                  kind of operation, on the object itself and on a nested one, naming this change and another.
+
+  InstanceFuzz    the seeds are programs: a component of its own, INSTANCE_SEED_TEXT, assembled by Pasm, and the bytes
+                  that say what is called and how the calls that come out are answered. Some are INSTANCE_SCRIPTS,
+                  which reach what chance does not, and the rest are made up from a fixed start.
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
 splittable links and protocols over several states.
@@ -47,6 +54,7 @@ Nothing beyond the Python standard library.
 import argparse
 import hashlib
 import pathlib
+import random
 import re
 import shutil
 import subprocess
@@ -128,6 +136,317 @@ SEED_TEXT = """\
 .end
 """
 
+# InstanceFuzz's component, less a function for each call it can make (instance_seed_text). It imports a keeper and
+# exports one, so that two of it are an instance with a fused link inside; it holds two tokens and three journals
+# from outside; and it serves a splittable interface. Every handle it is passed is where a later call finds it, by its
+# number, and the keeper and the server do below what they are told to.
+INSTANCE_SEED_TEXT = """\
+; RunFuzz's component for InstanceFuzz (Build/RunFuzz.py).
+.version 1
+.memory 1024
+.frames 64
+.callarea 256
+
+.interface Token fused import
+  .operation Use write
+  .operation Burn write
+    .protocol 0 closed 0
+.end
+.interface Token fused import
+  .operation Use write
+  .operation Burn write
+    .protocol 0 closed 0
+.end
+
+.interface Journal splittable import
+{journal}.end
+.interface Journal splittable import
+{journal}.end
+.interface Journal splittable import
+{journal}.end
+
+.interface Keeper fused export
+{keeper_export}.end
+.interface Keeper fused import
+{keeper_import}.end
+
+.interface Server splittable export
+  .operation Serve write
+    .param value u64
+    .param value u64
+    .param value handle give 2
+    .param array 8 {{ handle lend 2*1 @0 }}
+    .result array 8 {{ handle give 2*1 @0 }}
+    .export Serve
+  .operation Ask read
+    .param value u64
+    .param array 1 {{ u8*1 @0 }}
+    .result value u64
+    .export Ask
+.end
+
+.rodata
+.u64 1, 2
+.data
+.u64 0, 4, 5, 6, 7, 8
+
+; s1 what to do below, s2 the outcome to return when it is not 0, s3 a journal given, s4 the journals lent, s5 how many,
+; s6 the room for journals, s7 how many, s8 where the count goes. What it was given it gives back when there is room, or
+; one that it was lent, which is not its to give, when s1 is 5.
+.function Serve returns params 9 slots 15
+    const32 s9, 1
+    mov     s10, s3
+    mov     s11, s1
+    call    Below, s9, s12
+    jz      s7, choose
+    const32 s13, 5
+    eq64    s13, s1, s13
+    jz      s13, give
+    jz      s5, give
+    ld64    s3, s4, 0
+give:
+    st64    s3, s6, 0
+    const32 s9, 1
+    st32    s9, s8, 0
+choose:
+    jz      s2, below
+    ret     s2
+below:
+    ret     s12
+.end
+
+; s1 what to do below, s2 bytes, s3 how many, s4 where the number goes. It uses a token after that, and divides by s3.
+.function Ask returns params 5 slots 12
+    const32 s5, 1
+    const32 s6, 3
+    mov     s7, s1
+    call    Below, s5, s8
+    const32 s10, 1
+    calli   s9, 0
+    divu64  s9, s8, s3
+    st64    s8, s4, 0
+    ret     s8
+.end
+
+; s1 a token, s2 a journal, s3 what to do with them. An outcome that is unknown is not this one's to pass on.
+.function Lend returns params 4 slots 9
+    mov     s4, s1
+    mov     s5, s2
+    mov     s6, s3
+    call    Below, s4, s7
+    const32 s8, 13
+    eq64    s8, s7, s8
+    jnz     s8, unknown
+    ret     s7
+unknown:
+    const32 s7, 6
+    ret     s7
+.end
+
+; s1 a token, s2 a journal, s3 the outcome to return, or 0 for *done*. The journal is kept where Back finds it.
+.function Give returns params 4 slots 5
+    const32 s4, 65560
+    st64    s2, s4, 0
+    jnz     s3, given
+    const32 s3, 1
+given:
+    ret     s3
+.end
+
+; s1 a handle to return, or less than 6 for the one that was kept, if there is one; s2 the room, s3 how much, s4 where
+; the count goes
+.function Back returns params 5 slots 8
+    const32 s5, 1
+    const32 s6, 6
+    divu64  s6, s1, s6
+    jnz     s6, give
+    const32 s6, 65560
+    ld64    s1, s6, 0
+    st64    s7, s6, 0
+    jnz     s1, give
+    ret     s5
+give:
+    st64    s1, s2, 0
+    st32    s5, s4, 0
+    ret     s5
+.end
+
+; s0 a token, s1 a journal, s2 what to do: 0 uses the token, 1 opens the journal, 2 appends, 3 asks for an append again,
+; and more than that gives the journal to a journal of its own
+.function Below returns params 3 slots 16
+    mov     s6, s1
+    const32 s7, 1000
+    jz      s2, use
+    addi64  s2, -1
+    jz      s2, open
+    const32 s8, 65544
+    const32 s9, 2
+    const32 s10, 65600
+    addi64  s2, -1
+    jz      s2, append
+    addi64  s2, -1
+    jz      s2, again
+    mov     s8, s1
+    mov     s9, s1
+    const32 s6, 3
+    const32 s8, 3
+    const32 s10, 4
+    const32 s11, 1
+    const32 s12, 65624
+    const32 s13, 1
+    const32 s14, 65632
+    calli   s5, {pass_on}
+    ret     s5
+again:
+    retryi  s5, {append}
+    ret     s5
+append:
+    calli   s5, {append}
+    ret     s5
+open:
+    calli   s5, {open}
+    ret     s5
+use:
+    mov     s6, s0
+    calli   s5, 0
+    ret     s5
+.end
+"""
+
+JOURNAL_OPERATIONS = """\
+  .states 2
+  .operation Open write
+    .protocol 0 1 0
+    .protocol 1 1 1
+  .operation Append write
+    .protocol 0 0 0
+    .protocol 1 1 1
+    .param array 1 { u8*1 @0 }
+    .result value u64
+  .operation Read read
+    .protocol 0 0 1
+    .protocol 1 1 0
+    .result array 1 { u8*1 @0 }
+  .operation Close write
+    .protocol 1 closed 0
+  .operation Pass write
+    .protocol 0 0 0
+    .protocol 1 1 1
+    .param value handle lend self
+    .param value handle give self
+    .param value handle give self
+    .param value bool
+    .result array 8 { handle give self*1 @0 }
+"""
+
+# Each operation of the keeper, and its values.
+KEEPER_OPERATIONS = (
+  ("Lend", "    .param value handle lend 0\n    .param value handle lend 2\n    .param value u64\n"),
+  ("Give", "    .param value handle give 0\n    .param value handle give 2\n    .param value u64\n"),
+  ("Back", "    .param value u64\n    .result array 8 { handle give 2*1 @0 }\n"),
+)
+# The calls the component can make, a function for each: its name, the interface's place in the text, the operation, and
+# what goes in the slots from the handle on. A letter is a parameter of the function, and one letter twice is one
+# parameter; a number is itself, and those from 65536 are addresses in the memory. The time to wait is 1000.
+INSTANCE_CALLS = (
+  ("Use", 0, 0, "a"),
+  ("Burn", 0, 1, "a"),
+  ("Open", 2, 0, "a 1000"),
+  ("Append", 2, 1, "a 1000 65544 2 65600"),
+  ("Read", 2, 2, "a 1000 65608 8 65616"),
+  ("Close", 2, 3, "a 1000"),
+  ("Pass", 2, 4, "a 1000 b c d 1 65624 1 65632"),
+  ("PassAny", 2, 4, "a b c d e f g h i"),
+  ("Lend", 6, 0, "6 a b c"),
+  ("Give", 6, 1, "6 a b 1"),
+  ("GiveAny", 6, 1, "a b c d"),
+  ("Back", 6, 2, "6 a 65640 1 65648"),
+)
+JOURNAL_PLACE = 2
+INSTANCE_SEED_STRINGS = 64
+INSTANCE_SEED_BYTES = 256
+
+# Programs for that component that random bytes seldom make: the calls member 0 makes, by the names of INSTANCE_CALLS and
+# with their parameters, each with how the calls that come out are answered. "again" is the call before it asked for
+# again, and "serve" and "ask" are calls from outside of the operations it exports, with the bytes the target makes the
+# values from. Handles 1 and 2 are the tokens, 3 to 5 the journals, and those that arrive are numbered from 7. In the
+# bytes of a call from outside, a handle is 0 0 1: in its first state, and leading outside.
+DONE, NOT_CONFIRMED, BUSY, UNREACHABLE, REJECTED, TIMED_OUT, NEEDS_CHECKING = 1, 3, 8, 9, 10, 13, 14
+ROOM, ROOM_COUNT = 0xDB, 0xDC  # what the target reads as the addresses 65624 and 65632
+# How many bytes of the input the results of a call take, where it is more than the one every answer takes.
+INSTANCE_RESULT_BYTES = {"Append": 2, "Read": 3, "Pass": 5, "PassAny": 5, "serve": 2, "ask": 2}
+INSTANCE_SCRIPTS = (
+  # What is unresolved allows only the same call again.
+  (("Append", (3,), TIMED_OUT), ("Open", (3,)), ("Append", (4,), DONE), ("Append", (3,)), ("RetryAppend", (3,), NOT_CONFIRMED),
+   ("again", (), UNREACHABLE), ("Close", (3,))),
+  (("Append", (3,), UNREACHABLE), ("Append", (3,), NEEDS_CHECKING), ("RetryAppend", (3,))),
+  (("Open", (3,), TIMED_OUT), ("RetryClose", (3,)), ("RetryOpen", (3,), DONE)),
+  (("PassAny", (3, 1, 3, 4, 5, 1, ROOM, 1, ROOM_COUNT), TIMED_OUT), ("RetryPassAny", (3, 1, 3, 4, 5, 0, ROOM, 1, ROOM_COUNT)),
+   ("RetryPassAny", (3, 1, 3, 4, 5, 1, ROOM, 1, ROOM_COUNT), DONE)),
+  # A handle that goes with an unresolved write is held by it, and gone or back when that is settled.
+  (("Pass", (3, 3, 4, 5), TIMED_OUT), ("Append", (4,)), ("RetryPass", (3, 3, 5, 4)), ("RetryPass", (3, 3, 4, 5), TIMED_OUT),
+   ("again", (), DONE), ("Append", (4,)), ("Append", (7,), TIMED_OUT), ("RetryAppend", (7,), REJECTED)),
+  (("Append", (4,), TIMED_OUT), ("Pass", (3, 3, 4, 5)), ("RetryAppend", (4,), DONE), ("Pass", (3, 3, 4, 5), DONE)),
+  # What may be given, and what becomes of it.
+  (("Pass", (3, 4, 4, 5)), ("Pass", (3, 3, 4, 4)), ("Pass", (3, 3, 4, 5), BUSY), ("Pass", (3, 3, 4, 5), DONE), ("Open", (7,), DONE),
+   ("Close", (7,), DONE), ("Open", (7,))),
+  (("Open", (3,), DONE), ("Close", (3,), TIMED_OUT), ("RetryClose", (3,), DONE), ("Append", (3,))),
+  (("Burn", (1,), DONE), ("Use", (1,)), ("Use", (2,), REJECTED), ("Read", (3,), TIMED_OUT), ("Read", (3,), DONE)),
+  # Across the fused link: a handle that is kept and given back, and one that is only lent.
+  (("Give", (2, 3)), ("Append", (3,)), ("Back", (0,)), ("Append", (7,), TIMED_OUT), ("Give", (1, 7))),
+  (("Lend", (2, 3, 0), DONE), ("Lend", (1, 4, 2), TIMED_OUT), ("Append", (4,)), ("RetryAppend", (4,), DONE)),
+  (("Lend", (1, 4, 4)), ("Append", (4,), DONE)),
+  # From outside: what was lent is gone after the call, and is not given back; and a write was sent before a fault.
+  (("serve", (2, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0xD0), DONE), ("Append", (7,)), ("Append", (8,))),
+  (("serve", (5, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0xD0)), ("Append", (8,))),
+  (("ask", (2, 0, 0, 0, 0xD0), DONE, DONE),),
+)
+
+
+def instance_seed_text():
+  """INSTANCE_SEED_TEXT, with the functions of INSTANCE_CALLS, and for a call of a journal one more that asks for it
+  again. An operation is written as its number, because the text has interfaces of one name."""
+  def keeper(is_exported):
+    return "".join(f"  .operation {name} write\n{values}" + (f"    .export {name}\n" if is_exported else "")
+                   for name, values in KEEPER_OPERATIONS)
+
+  def function(name, instruction, place, operation, slots):
+    parameters = sorted({slot for slot in slots if slot.isalpha()})
+    first = len(parameters)
+    moves = "".join(f"    mov s{first + 1 + index}, s{parameters.index(slot)}\n" if slot.isalpha() else
+                    f"    const32 s{first + 1 + index}, {slot}\n" for index, slot in enumerate(slots))
+    return (f".function {name} returns params {first} slots {first + 1 + len(slots)}\n{moves}"
+            f"    {instruction} s{first}, {place * 65536 + operation}\n    ret s{first}\n.end\n")
+
+  text = INSTANCE_SEED_TEXT.format(journal=JOURNAL_OPERATIONS, keeper_export=keeper(True), keeper_import=keeper(False),
+                                   open=JOURNAL_PLACE * 65536, append=JOURNAL_PLACE * 65536 + 1, pass_on=JOURNAL_PLACE * 65536 + 4)
+  for name, place, operation, slots in INSTANCE_CALLS:
+    text += function(f"Call{name}", "calli", place, operation, slots.split())
+    if place == JOURNAL_PLACE:
+      text += function(f"Retry{name}", "retryi", place, operation, slots.split())
+  return text
+
+
+def script_bytes(script):
+  """One of INSTANCE_SCRIPTS as Fuzz/InstanceFuzz reads it: how many steps the second instance runs at a time, then for
+  each import of the two members where it leads (0 inside when the other member exports it), then the calls. After a call
+  that comes out follow the time it is, the outcome and the detail, and for *done* the results: one of everything."""
+  names = re.findall(r"^\.function (\w+)", instance_seed_text(), re.MULTILINE)
+  import_count = 6
+  program = bytearray([0] + [0] * import_count * 2)
+  called = ""
+  for name, parameters, *outcomes in script:
+    if name == "again":
+      program += bytes([3])
+    elif name in ("serve", "ask"):
+      program += bytes([0, 0, 1, 0 if name == "serve" else 1, *parameters])
+    else:
+      program += bytes([6, 0, names.index(name if name.startswith("Retry") else f"Call{name}") + 1, *parameters])
+    called = called if name == "again" else name.removeprefix("Retry")
+    for outcome in outcomes:
+      program += bytes([0, outcome, 0]) + bytes([1] * INSTANCE_RESULT_BYTES.get(called, 1) if outcome == DONE else [0])
+  return bytes(program)
+
 
 def compile_compiler_tests(ncc, seeds):
   """Every Apps/CompilerTests program, compiled with the library by ncc, as a component in `seeds`."""
@@ -153,11 +472,11 @@ def compile_compiler_tests(ncc, seeds):
   return True
 
 
-def assemble_seed_text(pasm, seeds):
-  """SEED_TEXT, assembled by Pasm as a component in `seeds`."""
-  text = seeds / "SeedText.pasm"
-  text.write_text(SEED_TEXT, encoding="utf-8", newline="\n")
-  component = seeds / "SeedText.component"
+def assemble(pasm, name, content, seeds):
+  """A P-code text, assembled by Pasm as a component in `seeds`."""
+  text = seeds / f"{name}.pasm"
+  text.write_text(content, encoding="utf-8", newline="\n")
+  component = seeds / f"{name}.component"
   try:
     result = subprocess.run([str(pasm), "assemble", str(text), str(component)], capture_output=True, text=True,
                             timeout=COMPILE_SECONDS_MAX, check=False)
@@ -166,9 +485,9 @@ def assemble_seed_text(pasm, seeds):
     return False
   text.unlink()
   if result.returncode != 0 or not component.is_file():
-    print(f"RunFuzz: Pasm refused the seed text (exit {result.returncode}):\n{result.stderr.strip()}", file=sys.stderr)
+    print(f"RunFuzz: Pasm refused {name} (exit {result.returncode}):\n{result.stderr.strip()}", file=sys.stderr)
     return False
-  print("RunFuzz: the seed text assembled by Pasm")
+  print(f"RunFuzz: {name} assembled by Pasm")
   return True
 
 
@@ -178,7 +497,7 @@ def compiled_components(arguments):
     directory = arguments.work / "Components"
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
-    made = compile_compiler_tests(arguments.ncc, directory) and assemble_seed_text(arguments.pasm, directory)
+    made = compile_compiler_tests(arguments.ncc, directory) and assemble(arguments.pasm, "SeedText", SEED_TEXT, directory)
     arguments.components = sorted(directory.glob("*.component")) if made else []
   return arguments.components or None
 
@@ -244,6 +563,25 @@ def make_calls(arguments, seeds):
         count += 1
   print(f"RunFuzz: {count} calls made from {len(descriptions)} descriptions")
   return bool(descriptions)
+
+
+def make_programs(arguments, seeds):
+  """The component of instance_seed_text with what is done to it, as Fuzz/InstanceFuzz reads an input: the component's
+  size in four bytes, the component, and bytes. The bytes are the scripts, and others made up from a fixed start, so that
+  every run has the same ones; the target reads almost any of them as calls and answers that make sense."""
+  directory = arguments.work / "InstanceComponent"
+  shutil.rmtree(directory, ignore_errors=True)
+  directory.mkdir(parents=True)
+  if not assemble(arguments.pasm, "InstanceSeed", instance_seed_text(), directory):
+    return False
+  component = (directory / "InstanceSeed.component").read_bytes()
+  made_up = random.Random(INSTANCE_SEED_STRINGS)
+  programs = [script_bytes(script) for script in INSTANCE_SCRIPTS]
+  programs += [made_up.randbytes(INSTANCE_SEED_BYTES) for _ in range(INSTANCE_SEED_STRINGS)]
+  for index, program in enumerate(programs):
+    (seeds / f"{index:04}.program").write_bytes(len(component).to_bytes(4, "little") + component + program)
+  print(f"RunFuzz: {len(programs)} programs made from a component of {len(component)} bytes")
+  return True
 
 
 # Seeds of CallValuesFuzz: the operations of a description that get one, and how many bytes the call takes. A place past
@@ -353,6 +691,51 @@ def write_encoding_samples(_, seeds):
   return True
 
 
+def write_merge_contents(_arguments, seeds):
+  """The contents of changes as Merge/Content.h writes them (ADR-053)."""
+  def number(value):
+    return value.to_bytes(4, "little")
+
+  def value(data):
+    return number(len(data)) + data
+
+  def own(index):
+    return b"\1" + number(index)
+
+  def other(fill, index):
+    return b"\2" + bytes([fill]) * 32 + number(index)
+
+  def names(*listed):
+    return number(len(listed)) + b"".join(listed)
+
+  def content(*operations):
+    return (1).to_bytes(2, "little") + number(len(operations)) + b"".join(operations)
+
+  itself = b"\1"
+  contents = {
+    "CounterAdd": content(itself + b"\1" + (5).to_bytes(8, "little", signed=True)),
+    "CounterTake": content(itself + b"\1" + (-7).to_bytes(8, "little", signed=True)),
+    "RegisterWrite": content(itself + b"\2" + value(b"first") + names(),
+                             itself + b"\2" + value(b"second") + names(own(0), other(0x11, 3))),
+    "Set": content(itself + b"\3" + value(b"element"), itself + b"\4" + names(own(0), other(0x22, 0))),
+    "MapValues": content(itself + b"\5" + value(b"key") + b"\2" + value(b"is") + names(),
+                         itself + b"\5" + value(b"key") + b"\1" + names(own(0))),
+    "MapObjects": content(*(itself + b"\5" + value(bytes([kind])) + b"\3" + bytes([kind]) + names() for kind in range(1, 6))),
+    "Nested": content(itself + b"\5" + value(b"list") + b"\3\5" + names(),
+                      b"\2" + own(0) + b"\6\1" + value(b"a"),
+                      b"\2" + own(0) + b"\6\2" + own(1) + value(b"b"),
+                      b"\2" + own(0) + b"\7" + names(own(1))),
+    "NestedElsewhere": content(b"\2" + other(0x33, 2) + b"\1" + (1).to_bytes(8, "little", signed=True),
+                               b"\2" + other(0x33, 4) + b"\6\2" + other(0x44, 9) + value(b"")),
+    "Sequence": content(itself + b"\6\1" + value(b"h"), itself + b"\6\2" + own(0) + value(b"i"),
+                        itself + b"\7" + names(other(0x55, 1), own(0))),
+  }
+  for name, data in contents.items():
+    (seeds / f"{name}.content").write_bytes(data)
+  print(f"RunFuzz: {len(contents)} contents of changes written")
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
@@ -363,6 +746,8 @@ SEED_MAKERS = {
   "EncodingFuzz": write_encoding_samples,
   "ServiceCallsFuzz": write_service_call_samples,
   "SyncFuzz": write_sync_samples,
+  "MergeFuzz": write_merge_contents,
+  "InstanceFuzz": make_programs,
 }
 
 

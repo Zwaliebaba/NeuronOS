@@ -22,7 +22,8 @@ struct TimedOut
 };
 
 /// The platform asked this process to stop: the console was closed, the person interrupted it, the machine is
-/// shutting down. Nothing else is promised; a process that does not stop is ended all the same.
+/// shutting down. The process is to end by itself, soon: one that does not is ended all the same, on Windows after
+/// about five seconds unless it was only interrupted.
 struct StopAsked
 {
 };

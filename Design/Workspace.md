@@ -198,7 +198,7 @@ a mock on a machine labelled untrusted, and the rules are exercised against the 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **Drawing and input.** How a view draws: the graphics and window system, input, fonts and
-  accessibility, on a surface the port provides or with each platform's own controls
+  accessibility, on a surface the port provides, where NeuronCore draws everything itself
   ([Platform.md](Platform.md#deferred)). A view can't reach the platform's files, clipboard or
   devices in the first design ([Platform.md](Platform.md#sealed-from-the-platform)).
 - **The view–work split in code.** One component exporting both parts, or two components.

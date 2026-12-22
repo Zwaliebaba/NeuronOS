@@ -56,10 +56,10 @@ The fifteen rules, in the order they run:
   PlatformHeaders Outside a port's platform directory, a test suite and a program a suite starts, no Windows SDK
                   header (R12); outside those and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers
                   that reach the platform (R13).
-  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h" and "Crypto/Ed25519.h",
-                  is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
+  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h", "Crypto/Sha256.h",
+                  "Crypto/Ed25519.h" and "Crypto/SlhDsa.h", is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
                   "Crypto/HashKind.h", which wants the kind of the thing, and signs and checks such a hash through
-                  "Crypto/SigningKey.h" and "Crypto/Signature.h".
+                  "Crypto/SigningKey.h", "Crypto/HashBasedSigningKey.h" and "Crypto/Signature.h".
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
                   directory, and matches a header directly inside every such project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
@@ -148,10 +148,12 @@ PROJECTS = {
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "InstanceFuzz": "Fuzz/InstanceFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
+  "MergeFuzz": "Fuzz/MergeFuzz",
   "SyncFuzz": "Fuzz/SyncFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
@@ -216,6 +218,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of a running instance: Runtime::Instance on made-up code, calls and answers (ADR-022).
+  "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
@@ -226,6 +230,7 @@ ALLOWED_DEPENDENCIES = {
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The fuzz target of every reader in Encoding (ADR-043).
   "EncodingFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "MergeFuzz": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # A call's record is bytes to Ipc, so it meets no Encoding; PCode is for the outcome of a call without an answer (ADR-044).
   "Ipc": {"Platform", "PCode", "CoreLibrary"},
   "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},
@@ -257,7 +262,7 @@ ALLOWED_DEPENDENCIES = {
   "RuntimeServiceCore": {"Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCoreTests": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -406,7 +411,9 @@ PLATFORM_STANDARD_HEADERS = {
 BARE_BYTES_HEADERS = {
   "Crypto/Blake2b.h": "Crypto/HashKind.h",
   "Crypto/Sha512.h": "Crypto/HashKind.h",
+  "Crypto/Sha256.h": "Crypto/HashKind.h",
   "Crypto/Ed25519.h": "Crypto/SigningKey.h or Crypto/Signature.h",
+  "Crypto/SlhDsa.h": "Crypto/HashBasedSigningKey.h or Crypto/Signature.h",
 }
 BARE_BYTES_PROJECT = "Crypto"
 BARE_BYTES_SUITE = "CryptoTests"
