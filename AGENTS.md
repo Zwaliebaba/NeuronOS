@@ -188,7 +188,8 @@ CoreLibrary             ← routines that know no layer
 Platform                ← the platform contract: headers that name no platform (ADR-025)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
-Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043)
+Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
+                          between the services (ADR-111)
 └── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
 
