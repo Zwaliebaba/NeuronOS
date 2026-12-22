@@ -428,7 +428,8 @@ public:
     // Half a record after them, as a process leaves that is stopped while it writes: a length of 8, and 3 bytes of it.
     const auto path = StorePath(installation, L"chunks");
     const auto wholeBytes = std::filesystem::file_size(path);
-    std::ofstream(path, std::ios::binary | std::ios::app) << std::string("\x08\0\0\0crc!abc", 11);
+    // Text mode would change a line end, and there is none in it.
+    std::ofstream(path, std::ios::app) << std::string("\x08\0\0\0crc!abc", 11);
     port = OpenIn(installation);
     store = OpenWhole(*port, "chunks");
     Assert::IsTrue(std::vector<std::string>{"one", "two", "three"} == store.records);
