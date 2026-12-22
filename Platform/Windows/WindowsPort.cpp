@@ -104,12 +104,22 @@ SRWLOCK g_stopLock = SRWLOCK_INIT;
 HANDLE g_stopPort = nullptr;
 bool g_portOpen = false;
 
-BOOL WINAPI StopHandler(DWORD /*_controlType*/) noexcept
+// Whether StopHandler is registered. Only Open uses it, and only while it holds g_portOpen.
+bool g_stopHandled = false;
+
+BOOL WINAPI StopHandler(DWORD _controlType) noexcept
 {
-  const ExclusiveLock lock(g_stopLock);
-  if (g_stopPort == nullptr)
-    return FALSE;
-  PostQueuedCompletionStatus(g_stopPort, 0, static_cast<ULONG_PTR>(CompletionKey::Stop), nullptr);
+  {
+    const ExclusiveLock lock(g_stopLock);
+    if (g_stopPort == nullptr)
+      return FALSE;
+    PostQueuedCompletionStatus(g_stopPort, 0, static_cast<ULONG_PTR>(CompletionKey::Stop), nullptr);
+  }
+  // After an interrupt the process goes on. After a closed console, a logoff or a shutdown, Windows ends it as soon as
+  // this returns, so this does not return: the process ends by itself when its program has stopped, or Windows ends it
+  // when the time it allows has passed.
+  if (_controlType != CTRL_C_EVENT && _controlType != CTRL_BREAK_EVENT)
+    Sleep(INFINITE);
   return TRUE;
 }
 
@@ -765,7 +775,10 @@ std::expected<std::unique_ptr<WindowsPort>, PortFault> WindowsPort::Open() noexc
     const ExclusiveLock lock(g_stopLock);
     g_stopPort = completionPort;
   }
-  SetConsoleCtrlHandler(&StopHandler, TRUE);
+  // Registered once and never removed: while the handler waits, a call to remove it could wait for it in turn, and the
+  // program would never end. With no port open it leaves the event to the next handler.
+  if (!g_stopHandled)
+    g_stopHandled = SetConsoleCtrlHandler(&StopHandler, TRUE) != FALSE;
   return port;
 }
 
@@ -782,7 +795,6 @@ WindowsPort::WindowsPort(HANDLE _completionPort, HANDLE _consoleOutput) noexcept
 
 WindowsPort::~WindowsPort()
 {
-  SetConsoleCtrlHandler(&StopHandler, FALSE);
   {
     const ExclusiveLock lock(g_stopLock);
     if (g_stopPort == m_completionPort)
