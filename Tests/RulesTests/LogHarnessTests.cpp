@@ -353,7 +353,8 @@ struct Explorer
     {
       if (_log.standings[index] == EventStanding::Kept)
       {
-        Expect(_log.isContested && (_log.events[index].kind == KeyEventKind::Remove || _log.events[index].kind == KeyEventKind::ReplaceRootKey),
+        Expect(_log.isContested &&
+                 (_log.events[index].kind == KeyEventKind::Remove || _log.events[index].kind == KeyEventKind::ReplaceRootKey),
                "something other than a removal is kept, or without a contest");
       }
       if (_log.standings[index] != EventStanding::Counts)
@@ -485,7 +486,8 @@ struct Explorer
     }
     if (_last.kind == KeyEventKind::Lift && isDue)
     {
-      Expect(!Rules::StandingOf(_after, _last.subject).isSuspended, "a lift that reaches every suspension counts and the device is suspended");
+      Expect(!Rules::StandingOf(_after, _last.subject).isSuspended,
+             "a lift that reaches every suspension counts and the device is suspended");
     }
   }
 
@@ -611,7 +613,8 @@ struct Explorer
              "what a holder is left with says something else about a device than the whole log");
       const Rules::Heir wholeHeir = Rules::HeirOf(_log, device);
       const Rules::Heir keptHeir = Rules::HeirOf(left, device);
-      Expect(wholeHeir.isNamed == keptHeir.isNamed && wholeHeir.device == keptHeir.device && wholeHeir.start.number == keptHeir.start.number,
+      Expect(wholeHeir.isNamed == keptHeir.isNamed && wholeHeir.device == keptHeir.device &&
+               wholeHeir.start.number == keptHeir.start.number,
              "what a holder is left with names another heir than the whole log");
     }
   }

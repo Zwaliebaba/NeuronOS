@@ -138,6 +138,86 @@ What follows from it, each to be shown by the harness:
 
 Points 2, 4 and 5 of the first revision stand. Its points 1 and 3 are replaced by 4 and 3 here.
 
+## Third revision: what the judge and the harness made of it
+
+The judge for this shape is written (`Rules/KeyEventLog.cpp`) and the harness runs it against every log of the
+household plus three events, where each event names any set of the earlier ones. **Where this section differs from
+the two before it, this one holds.** The harness forced six changes, each with an ordering that broke the version
+before.
+
+1. **Authority comes from what an event rests on, and from nothing it only names.** A name may be missing, so if a
+   name could take authority away, two holders of which one had dropped the named event judged differently: one saw
+   a contest and the other did not. What an event had seen now does one thing only: it protects the named event from
+   being voided by this one.
+2. **Having seen an event is not having seen what it rests on.** The second revision said it was. Then dropping a
+   void event changed what another event had seen. The past of an event is what it rests on, all the way down, and
+   the names it gives, each for itself.
+3. **After a switch means resting on it.** Naming a switch proves nothing: anyone who has seen it can name it. A
+   switch that counts voids every root-key event it does not name and that does not rest on it, a later switch
+   included. Two switches of which neither names the other or rests on it are contradictory, as before. A switch
+   that names the contradictory ones and rests on the commitment before them ends the contest, as before.
+4. **Two replacements of one root key**: the one that names the other was signed knowing the key was gone, and is
+   void. Of two that do not name each other the lower hash stands, as before.
+5. **A replacement stays in force while the identity is contested**, like a removal of a device (ADR-032, finding 1).
+   A replacement voids what it does not name, so without this a removed key that contests the identity brought back
+   every device that a later replacement had left out. The root keys stay as they are; only the voiding is kept.
+6. **What a remaining event rests on is not dropped**, void or not. Otherwise the event waits for ever.
+
+### The fields
+
+- A root-signed event carries **rests on** (at most 16 names) and **had seen** (at most 2,048). A suspension and the
+  inception carry neither: a suspension rests on the additions of its signer and its subject, which it names already.
+  What goes in **rests on**: the event that made the signing key a root key; for a switch the event that committed to
+  the fallback key; for a replacement the event that made the removed key a root key; the addition of every device
+  the event names; for the naming of an heir the removals and namings that show nobody decides for the device.
+- **Had seen** never names a suspension. A removal carries **keeps**: the suspensions the removed device signed that
+  stay, by hash, none by default. A lift and an acceptance of held work carry **reaches**: pairs of a signing device
+  and a number, and they reach every suspension of their subject that this device signed up to that number.
+- A suspension carries a **number**: its signer's count of what it has signed. It is a claim. A device that forks or
+  is put back and signs a lower number again finds that suspension ended by a lift that reached past it, which
+  costs only the device that did it. Rule 5 of Identity.md is unchanged for a device that counts upwards.
+- **A position** in a signed item is a list of names and nothing those reach. Admission reads the certificate's
+  position for the lift (work resumes under a working key whose certificate names the lift; the item's own position
+  is not needed for that, because nothing is signed under a key before the key is certified), and the item's
+  position for a device that names its own removal. The decided order reads the item's position for the event that
+  made its signer an heir. An epoch record's position names the withdrawals. Nothing reads a position in a call or a
+  token.
+
+### Ceilings
+
+Layer 0 (inception and switches) 32 events, layers 1 to 3 (replacements; other root-key events; suspensions) 512
+each. A layer over its ceiling is not judged, nor is what rests on it; the layers above it are. One device has at
+most 64 suspensions in force: of more, those with the lowest numbers count and the rest are surplus, so every
+holder keeps the same ones. A stolen device therefore cannot fill the layer of suspensions on its own, and another
+device can still suspend it.
+
+### What can be left out
+
+The judgment marks each event that can be dropped: one nobody had the authority to sign, a void or surplus
+suspension, and a root-key event that is void because an event that counts voids it or because what it rests on is
+dropped. Void by contest alone is kept, since the contest is known by it. A holder drops what is marked, keeps an
+event that waits for what it rests on, and takes a dropped event again when it is offered and would then not be
+marked. The harness checks that such holders, offered the same events in three different orders and all at once,
+end with the same judged events, and that those say the same about the root keys, the contest, every device and
+every heir as the whole log does.
+
+### What was run
+
+81 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders
+checked at every depth: 111,768 and 177,212 logs. The same again with every event resting on every event that claims
+to have made its key a root key, void or not, which is what a made-up event may do. Not yet built by MSVC.
+
+### Limits found and left
+
+- A removal by omission is not a removal: a replacement that leaves a device's addition unnamed voids it, and while
+  a contest lasts that is kept, but a switch that names the addition brings the device back. The broker removes a
+  device with a removal.
+- A lifted suspension stays an event, and counts toward its signer's 64. A device that suspends and is lifted 64
+  times suspends nothing more until a root key removes and adds it again.
+- An event that waits is kept by its holder. Anyone can sign an event that rests on something that does not exist,
+  so the store bounds what it keeps waiting, for each key the log knows.
+- A device whose addition was dropped is unknown, and its work is undecided and no longer refused.
+
 ## What this asks of others
 
 - **Encodings (ADR-043):** a key event carries the second list, and the frontier rule is part of a valid event.

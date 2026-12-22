@@ -638,7 +638,8 @@ public:
     Assert::IsTrue(SpentCount(judged) == 200);
     world = WithoutSpent(world, judged);
 
-    world.AddNaming(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, SECOND_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY), {INCEPTION, LAPTOP, PHONE, NODE});
+    world.AddNaming(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, SECOND_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY),
+                    {INCEPTION, LAPTOP, PHONE, NODE});
     judged = world.Judge();
     Expect(judged, Id(20), EventStanding::Void);
     Assert::IsTrue(!Rules::StandingOf(judged, LAPTOP).isRemoved && !Rules::StandingOf(judged, PHONE).isSuspended);

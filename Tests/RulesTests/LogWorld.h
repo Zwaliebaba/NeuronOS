@@ -409,6 +409,7 @@ private:
     {
       const std::vector<Rules::KeyEvent> all = Events();
       std::vector<Rules::KeyEvent> seenEvents;
+      seenEvents.reserve(draft.sees.size());
       for (const std::size_t place : draft.sees)
       {
         seenEvents.push_back(all[place]);

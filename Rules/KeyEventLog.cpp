@@ -548,13 +548,14 @@ enum class Settled : std::uint8_t
           const std::size_t index = circle[place];
           const bool waitsForCircle = isOnCircle(_workings.source[index]) ||
                                       std::any_of(_workings.challengers[index].begin(), _workings.challengers[index].end(), isOnCircle);
-          const bool isWaitedFor = std::any_of(circle.begin(), circle.end(),
-                                               [&](std::size_t _other)
-                                               {
-                                                 return _workings.source[_other] == index ||
-                                                        std::find(_workings.challengers[_other].begin(), _workings.challengers[_other].end(),
-                                                                  index) != _workings.challengers[_other].end();
-                                               });
+          const bool isWaitedFor =
+            std::any_of(circle.begin(), circle.end(),
+                        [&](std::size_t _other)
+                        {
+                          return _workings.source[_other] == index ||
+                                 std::find(_workings.challengers[_other].begin(), _workings.challengers[_other].end(), index) !=
+                                   _workings.challengers[_other].end();
+                        });
           if (waitsForCircle && isWaitedFor)
           {
             ++place;
@@ -609,17 +610,17 @@ enum class Settled : std::uint8_t
     standings[index] = settled[index] == Settled::Counts ? EventStanding::Counts : EventStanding::Void;
   }
 
-  _outIsContested =
-    std::any_of(contesting.begin(), contesting.end(),
-                [&](std::size_t _contesting)
-                {
-                  return std::none_of(candidates.begin(), candidates.end(),
-                                      [&](std::size_t _switch)
-                                      {
-                                        return _log.events[_switch].kind == KeyEventKind::Switch && settled[_switch] == Settled::Counts &&
-                                               TestBit(PastOf(_log, _switch), _contesting);
-                                      });
-                });
+  _outIsContested = std::any_of(contesting.begin(), contesting.end(),
+                                [&](std::size_t _contesting)
+                                {
+                                  return std::none_of(candidates.begin(), candidates.end(),
+                                                      [&](std::size_t _switch)
+                                                      {
+                                                        return _log.events[_switch].kind == KeyEventKind::Switch &&
+                                                               settled[_switch] == Settled::Counts &&
+                                                               TestBit(PastOf(_log, _switch), _contesting);
+                                                      });
+                                });
 
   // While the identity is contested a removal of a device stays in force (ADR-032): one that its own past authorized
   // and that is void for no other reason than the contest. Otherwise contesting the identity would bring back every
@@ -707,7 +708,8 @@ enum class Settled : std::uint8_t
   }
   if (_event.kind == KeyEventKind::Remove)
   {
-    return _suspension.signer == _event.subject && std::find(_event.keeps.begin(), _event.keeps.end(), _suspension.id) != _event.keeps.end();
+    return _suspension.signer == _event.subject &&
+           std::find(_event.keeps.begin(), _event.keeps.end(), _suspension.id) != _event.keeps.end();
   }
   if ((_event.kind != KeyEventKind::Lift && _event.kind != KeyEventKind::AcceptHeld) || _suspension.subject != _event.subject)
   {
@@ -760,7 +762,8 @@ enum class Settled : std::uint8_t
     const KeyEvent& event = _log.events[index];
     isLeftOut[index] = _log.isLayerOverCeiling[LayerOf(event.kind)] ? 1 : 0;
     const std::array<Crypto::Hash256, 2> devices{event.signer, event.subject};
-    const std::span<const Crypto::Hash256> rests = event.kind == KeyEventKind::Suspend ? std::span<const Crypto::Hash256>(devices) : event.restsOn;
+    const std::span<const Crypto::Hash256> rests =
+      event.kind == KeyEventKind::Suspend ? std::span<const Crypto::Hash256>(devices) : event.restsOn;
     restsOn[index].reserve(rests.size());
     for (const Crypto::Hash256& name : rests)
     {
@@ -982,7 +985,8 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
       suspensions.push_back(index);
     }
   }
-  std::stable_sort(suspensions.begin(), suspensions.end(), [&](std::size_t _left, std::size_t _right)
+  std::stable_sort(suspensions.begin(), suspensions.end(),
+                   [&](std::size_t _left, std::size_t _right)
                    {
                      const KeyEvent& left = judged.events[_left];
                      const KeyEvent& right = judged.events[_right];
