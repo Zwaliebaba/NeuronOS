@@ -73,7 +73,7 @@ between NeuronCore and the platform, which is implemented once per platform
   are networks NeuronCore does not work on, which is the accepted limit.
 - **The threat model** is in [Identity.md](Identity.md#trust-and-threats). In scope: lost or stolen
   devices, including several at once and including a node; losing every device; untrusted compute;
-  untrusted storage for the off-site backup only; and, as drafts, a quantum computer later on, for
+  untrusted storage for the off-site backup only; and a quantum computer later on, for
   what is stored and for the identity itself. Not in scope yet: untrusted storage in
   general, the operator of a rented node, and malicious apps or agents. Never in scope: the
   platform itself, whoever administers the machine, and other programs running under your account

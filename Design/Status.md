@@ -1,8 +1,8 @@
 # Status
 
-**As of:** 2026-12-21, at commit `50aa0f1`. This document says how much of the design is built. It
-decides nothing: where it and another document or the code differ, this one is wrong. A change that
-builds something listed here updates its row and the date above.
+**As of:** 2026-12-22, with the code at commit `50aa0f1`. This document says how much of the design
+is built. It decides nothing: where it and another document or the code differ, this one is wrong. A
+change that builds something listed here updates its row and the date above.
 
 It was written by reading the design documents, the ADRs and the code. The last CI run on `main` at
 that commit passed. CI builds and runs x64 only, in Debug, Asan and Fuzz: Release is not built
@@ -70,20 +70,14 @@ Still to be built:
 
 ## Waiting for the owner
 
-- **[ADR-018](ADR/ADR-018-stage-2a-language.md)**, as a whole. The code follows it already.
-- **The points not marked *(owner)*** in [ADR-004](ADR/ADR-004-what-the-verifier-refuses.md),
-  [ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md),
-  [ADR-006](ADR/ADR-006-an-instance-and-the-memory-it-is-handed.md),
-  [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md) and
-  [ADR-009](ADR/ADR-009-calls-across-an-interface.md). The code follows these too.
-- **Sections that are still drafts.** Each says so at its head, or where the draft stands.
-  - [Components.md](Components.md), whose header counts four:
-    [The interface's encoding](Components.md#the-interfaces-encoding);
-    [Writing an interface](Components.md#writing-an-interface), and in it the two interfaces that a
-    program with `main` uses; and what ADR-005 added to [The text form](Components.md#the-text-form).
-  - [Identity.md](Identity.md): [The fallback key](Identity.md#the-fallback-key) and
-    [What a signature covers](Identity.md#what-a-signature-covers).
-  - [Objects.md](Objects.md):
-    [What the algorithms must give](Objects.md#what-the-algorithms-must-give).
-- **[Compiler.md](Compiler.md)** still calls itself a draft, though its open points were confirmed
-  on 2026-12-19.
+The owner reviewed ADR-004, 005, 006, 007, 009 and 018 and the sections that were still drafts on
+2026-12-22, and accepted them as written. These points are still marked for the owner to confirm:
+
+- What follows from the owner's decisions in
+  [ADR-011](ADR/ADR-011-development-tools-live-in-tools.md),
+  [ADR-013](ADR/ADR-013-the-suites-under-addresssanitizer.md),
+  [ADR-014](ADR/ADR-014-end-takes-its-status-from-a-slot.md) and
+  [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md).
+- The five points that [ADR-017](ADR/ADR-017-the-allocator.md#for-the-owner-to-confirm) lists.
+- The default sizes of a component's stack, call area and frame slots, in
+  `Tools/NccCore/Compiler.h`.

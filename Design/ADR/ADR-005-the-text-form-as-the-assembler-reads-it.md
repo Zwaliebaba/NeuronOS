@@ -2,7 +2,8 @@
 
 **Status:** in force in the code. Where the tests' text lives was decided by the owner on
 2026-12-19, and so were the points marked *(owner)*, which answer the independent review. The
-rest was settled while writing the assembler and its printer, and is for the owner to confirm.
+rest was settled while writing the assembler and its printer, and was confirmed by the owner, as
+written, on 2026-12-22.
 
 ## Context
 
