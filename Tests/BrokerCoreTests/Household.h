@@ -105,7 +105,6 @@ template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
   if (!_optional.has_value())
   {
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
-    std::abort(); // Fail does not come back
   }
   return *_optional;
 }
