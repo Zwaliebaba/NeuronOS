@@ -9,6 +9,7 @@
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="Token.cpp" />
@@ -25,6 +26,7 @@
     <ClInclude Include="HostingDecision.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />
+    <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
     <ClInclude Include="SharedLayouts.h" />

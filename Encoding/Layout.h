@@ -291,9 +291,8 @@ public:
     _outList.clear();
     for (std::uint32_t index = 0; index < count && m_fault == EncodingFault::None; ++index)
     {
-      Element element{};
-      _describe(element);
-      _outList.push_back(std::move(element));
+      _outList.emplace_back();
+      _describe(_outList.back());
     }
   }
 

@@ -105,12 +105,9 @@ inline constexpr InstallationPlan NEURONCORE_PLAN{
                              [&_plan](const ServicePlan& _service)
                              {
                                return !_service.isReplacedAlone ||
-                                      std::ranges::all_of(_plan.services,
-                                                          [&_service](const ServicePlan& _other)
-                                                          {
-                                                            return _other.grants.receivesChannels ||
-                                                                   !AreJoined(_service.service, _other.service);
-                                                          });
+                                      std::ranges::all_of(
+                                        _plan.services, [&_service](const ServicePlan& _other)
+                                        { return _other.grants.receivesChannels || !AreJoined(_service.service, _other.service); });
                              });
 }
 
