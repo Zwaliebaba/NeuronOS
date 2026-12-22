@@ -570,6 +570,81 @@ struct Explorer
     return NEVER;
   }
 
+  // The holder as it is built. It is offered each event as it arrives. What it has judged and dropped it remembers,
+  // and is not offered again until it newly takes an event a root key signed: a suspension brings nothing back, and
+  // if each one of a flood set off a round of offers the work would grow with the square of the flood. And when an
+  // event it is offered has to wait, it asks once more for what that event rests on, remembered or not: an event
+  // that was dropped stays when something that stays rests on it.
+  struct Holder
+  {
+    const std::vector<Rules::KeyEvent>& all;
+    std::uint32_t held = 0;
+    std::uint32_t remembered = 0;
+    bool hasTakenRootEvent = false;
+
+    [[nodiscard]] std::uint32_t PlaceOf(const Crypto::Hash256& _id) const noexcept
+    {
+      std::uint32_t place = 0;
+      while (place < all.size() && all[place].id != _id)
+      {
+        ++place;
+      }
+      return place;
+    }
+
+    void Offer(std::size_t _place, bool _isAskedFor)
+    {
+      const std::uint32_t bit = 1u << _place;
+      if ((held & bit) != 0 || ((remembered & bit) != 0 && !_isAskedFor))
+      {
+        return;
+      }
+      const std::uint32_t before = held | bit;
+      held = Drop(all, before);
+      remembered |= before & ~held;
+      const std::uint32_t judged = Judged(all, held);
+      const Rules::KeyEvent& event = all[_place];
+      if ((judged & bit) != 0)
+      {
+        hasTakenRootEvent = hasTakenRootEvent || event.kind != KeyEventKind::Suspend;
+      }
+      else if ((held & bit) != 0 && !_isAskedFor)
+      {
+        // It waits. A suspension rests on the two devices it names.
+        const std::array<Crypto::Hash256, 2> devices{event.signer, event.subject};
+        const std::span<const Crypto::Hash256> rests =
+          event.kind == KeyEventKind::Suspend ? std::span<const Crypto::Hash256>(devices) : event.restsOn;
+        for (const Crypto::Hash256& rested : rests)
+        {
+          const std::uint32_t place = PlaceOf(rested);
+          if (place < all.size())
+          {
+            Offer(place, true);
+          }
+        }
+      }
+    }
+  };
+
+  [[nodiscard]] static std::uint32_t SettleOnRootEvents(const std::vector<Rules::KeyEvent>& _all, const std::vector<std::size_t>& _order)
+  {
+    Holder holder{_all};
+    for (int round = 0; round < 12; ++round)
+    {
+      holder.hasTakenRootEvent = false;
+      for (const std::size_t place : _order)
+      {
+        holder.Offer(place, false);
+      }
+      if (!holder.hasTakenRootEvent)
+      {
+        return Judged(_all, holder.held);
+      }
+      holder.remembered = 0;
+    }
+    return NEVER;
+  }
+
   // ADR-033: holders that were offered the same events end with the same events, whatever the order, and what they
   // end with says the same about every device as the whole log does.
   void CheckHolders(const Rules::JudgedLog& _log)
@@ -581,10 +656,13 @@ struct Explorer
       order[place] = place;
     }
     const std::uint32_t first = Settle(all, order);
+    Expect(first == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
     std::reverse(order.begin(), order.end());
     const std::uint32_t second = Settle(all, order);
+    Expect(second == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
     std::rotate(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(order.size() / 2), order.end());
     const std::uint32_t third = Settle(all, order);
+    Expect(third == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
     Expect(first != NEVER && second != NEVER && third != NEVER, "a holder that drops what can be left out never comes to rest");
     Expect(first == second && first == third, "two holders that were offered the same events end with different ones");
     Expect(first == Judged(all, Drop(all, (1u << all.size()) - 1u)), "a holder that is offered everything at once ends with other events");
