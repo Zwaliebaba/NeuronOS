@@ -2,7 +2,7 @@
 
 **Status:** accepted by the owner, 2026-12-19: that a third configuration, `Asan`, is tried for
 the test suites, that CI runs it, and that this record is written from what the trial showed. The
-rest follows from the trial and is for the owner to confirm.
+rest follows from the trial and was confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 
