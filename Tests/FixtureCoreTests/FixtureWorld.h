@@ -34,12 +34,24 @@ inline Bytes ComponentExporting(std::string_view _operation)
   return component ? *component : Bytes{};
 }
 
+/// A program as the caller is: it watches, calls the object by the interface ComponentExporting("Add") gives it, and
+/// writes to the console.
+inline Bytes CallerComponent()
+{
+  const auto component = Assembler::Assemble(".version 1\n"
+                                             ".interface NcWatch splittable import\n  .operation Next read\n.end\n"
+                                             ".interface Object fused import\n  .operation Add write\n.end\n"
+                                             ".interface NcConsole fused import\n  .operation Write write\n.end\n");
+  Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(component.has_value(), L"the test's caller must assemble");
+  return component ? *component : Bytes{};
+}
+
 /// R8: a public aggregate, so plain fields.
 struct World
 {
   Bytes merge = ComponentExporting("Add");
   Bytes central = ComponentExporting("Append");
-  Bytes caller = ComponentExporting("Start");
+  Bytes caller = CallerComponent();
 
   [[nodiscard]] FixtureCore::FixtureState Build(FixtureCore::FixtureSeed _seed = 1) const
   {

@@ -12,6 +12,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
@@ -144,6 +145,42 @@ private:
   keys.deviceKeys.emplace_back(ED25519, _deviceKey.secret);
   keys.workingKeys.emplace_back(ED25519, _workingKey.secret);
   return _builder.Take(Encoding::WriteDeviceKeys(keys));
+}
+
+/// What the caller is handed for each thing it imports: the console, a watch on the merge object, and the merge object
+/// itself by its own interface. An import of anything else is one the fixture has nothing for.
+[[nodiscard]] std::expected<std::vector<Encoding::ProgramImport>, FixtureFault>
+CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names, const Crypto::Hash256& _mergeInterface) noexcept
+{
+  const auto imports = ImportsOf(_caller);
+  if (!imports)
+  {
+    return std::unexpected(imports.error());
+  }
+  std::vector<Encoding::ProgramImport> handed;
+  for (const ImportedInterface& imported : *imports)
+  {
+    if (imported.name == "NcConsole")
+    {
+      handed.emplace_back(Encoding::ConsoleImport{});
+    }
+    else if (imported.name == "NcWatch")
+    {
+      handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});
+    }
+    else if (imported.hash == _mergeInterface)
+    {
+      handed.emplace_back(Encoding::ActiveObjectImport{
+        .capability = {.object = _names.mergeObject,
+                       .delegation = Encoding::Delegation{.token = _names.callerToken, .hostingDecision = std::nullopt}},
+        .interfaceHash = _mergeInterface});
+    }
+    else
+    {
+      return std::unexpected(FixtureFault::ComponentRefused);
+    }
+  }
+  return handed;
 }
 
 } // namespace
@@ -323,6 +360,26 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   };
   names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
+
+  // ── The caller, which the edge's runtime starts by itself ──
+
+  if (!_input.callerComponent.empty())
+  {
+    auto imports = CallerImports(_input.callerComponent, names, *mergeInterface);
+    if (!imports)
+    {
+      return std::unexpected(imports.error());
+    }
+    const Encoding::StartedPrograms programs{
+      .programs = {{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent),
+                    .storedFor = names.mergeObject,
+                    .holder = {.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice},
+                    .arguments = {},
+                    .imports = std::move(*imports)}}};
+    builder.Commit({&edge}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
+                                                      .name = Encoding::STARTED_PROGRAMS_NAME,
+                                                      .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+  }
 
   // ── Each device's keys, which only its broker is shown ──
 

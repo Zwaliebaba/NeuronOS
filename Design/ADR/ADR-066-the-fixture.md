@@ -38,12 +38,14 @@ itself reads it, and refuses a store that holds anything.
   `Nc`.** Such a name is NeuronCore's own, which the runtime calls ([ADR-068](ADR-068-what-an-active-object-is-handed.md)).
 - **One commit for each thing and its signature**, as a broker would write them, with the
   components before the creations that name them.
+- **The edge is told to start the caller** by a `StartedPrograms` record, a kept value of the
+  runtime's. Its imports follow the component's own order: a watch on the merge object for `NcWatch`,
+  the console for `NcConsole`, and the merge object, with the edge's token, for its interface. A
+  caller that imports anything else is refused. Without `--caller` there is no record.
 - **Certificates, tokens and decisions last a year** from `--time`, or from the clock.
 
 ## What it does not do
 
-- **It does not start the caller.** No record says that an instance is to be started. That is the
-  runtime service's to define.
 - **Object types** are 1 for the counter, 2 for the central object and 3 for the task. No registry of
   these numbers exists yet.
 - It writes no kept time floor, so a broker starts from its own clock.

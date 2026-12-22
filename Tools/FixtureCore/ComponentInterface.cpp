@@ -21,9 +21,15 @@ namespace
   return _name.size() >= 2 && _name[0] == 'N' && _name[1] == 'c';
 }
 
-} // namespace
+/// An interface of a component's list, with its description read. The views are of the component's bytes.
+struct ListedInterface
+{
+  PCode::InterfaceRole role;
+  std::span<const std::uint8_t> name;
+  Crypto::Hash256 hash;
+};
 
-std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const std::uint8_t> _component) noexcept
+[[nodiscard]] std::expected<std::vector<ListedInterface>, FixtureFault> InterfacesOf(std::span<const std::uint8_t> _component) noexcept
 {
   PCode::ComponentHeader header{};
   PCode::ComponentLayout layout{};
@@ -40,19 +46,34 @@ std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
-  std::optional<Crypto::Hash256> exported;
+  std::vector<ListedInterface> interfaces;
+  interfaces.reserve(entries.size());
   for (const PCode::InterfaceSectionEntry& entry : entries)
   {
-    if (entry.role != PCode::InterfaceRole::Exported)
-    {
-      continue;
-    }
     PCode::InterfaceDescription description;
     if (PCode::ReadInterfaceDescription(entry.description, description) != PCode::DescriptionFault::None)
     {
       return std::unexpected(FixtureFault::ComponentRefused);
     }
-    if (IsOffered(description.name))
+    interfaces.push_back(
+      {.role = entry.role, .name = description.name, .hash = Crypto::HashOf(Crypto::HashKind::Interface, entry.description)});
+  }
+  return interfaces;
+}
+
+} // namespace
+
+std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const std::uint8_t> _component) noexcept
+{
+  const auto interfaces = InterfacesOf(_component);
+  if (!interfaces)
+  {
+    return std::unexpected(interfaces.error());
+  }
+  std::optional<Crypto::Hash256> exported;
+  for (const ListedInterface& listed : *interfaces)
+  {
+    if (listed.role != PCode::InterfaceRole::Exported || IsOffered(listed.name))
     {
       continue;
     }
@@ -60,13 +81,31 @@ std::expected<Crypto::Hash256, FixtureFault> ExportedInterfaceOf(std::span<const
     {
       return std::unexpected(FixtureFault::ComponentRefused);
     }
-    exported = Crypto::HashOf(Crypto::HashKind::Interface, entry.description);
+    exported = listed.hash;
   }
   if (!exported)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
   return *exported;
+}
+
+std::expected<std::vector<ImportedInterface>, FixtureFault> ImportsOf(std::span<const std::uint8_t> _component) noexcept
+{
+  const auto interfaces = InterfacesOf(_component);
+  if (!interfaces)
+  {
+    return std::unexpected(interfaces.error());
+  }
+  std::vector<ImportedInterface> imports;
+  for (const ListedInterface& listed : *interfaces)
+  {
+    if (listed.role == PCode::InterfaceRole::Imported)
+    {
+      imports.push_back({.name = {listed.name.begin(), listed.name.end()}, .hash = listed.hash});
+    }
+  }
+  return imports;
 }
 
 } // namespace Neuron::FixtureCore

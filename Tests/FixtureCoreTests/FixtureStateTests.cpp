@@ -13,6 +13,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/CommitJudge.h"
@@ -238,10 +239,10 @@ public:
       std::size_t keptCount = 0;
       for (const Encoding::StoreEntry& entry : EntriesOf(*records))
       {
-        if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry))
+        if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
+            kept != nullptr && kept->service == Encoding::KeepingService::Broker)
         {
-          Assert::IsTrue(kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS &&
-                         kept->value.has_value());
+          Assert::IsTrue(kept->name == Encoding::KEPT_DEVICE_KEYS && kept->value.has_value());
           const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
           Assert::IsTrue(keys.has_value() && keys->sealing == Encoding::KeySealing::Open);
           Assert::IsTrue(keys->identity == state.names.identity && keys->device == device && keys->certificate == certificate);
@@ -295,6 +296,57 @@ public:
       const ObjectStoreCore::HeldChain* chain = judged.FindChain(state.names.centerDevice);
       Assert::IsTrue(chain != nullptr && chain->end.number == 3);
     }
+  }
+
+  TEST_METHOD(TheEdgeAloneIsToldToStartTheCaller)
+  {
+    const World world;
+    const auto state = world.Build();
+    const auto startedOf = [](const std::vector<Bytes>& _records)
+    {
+      std::vector<Encoding::StartedPrograms> found;
+      for (const Encoding::StoreEntry& entry : EntriesOf(_records))
+      {
+        const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
+        if (kept != nullptr && kept->service == Encoding::KeepingService::Runtime)
+        {
+          Assert::IsTrue(kept->name == Encoding::STARTED_PROGRAMS_NAME);
+          const auto programs = Encoding::ReadStartedPrograms(kept->value.value_or(Bytes{}));
+          Assert::IsTrue(programs.has_value());
+          found.push_back(programs.value_or(Encoding::StartedPrograms{}));
+        }
+      }
+      return found;
+    };
+    Assert::IsTrue(startedOf(state.centerRecords).empty());
+    const auto started = startedOf(state.edgeRecords);
+    Assert::AreEqual(std::size_t{1}, started.size());
+    Assert::AreEqual(std::size_t{1}, started.at(0).programs.size());
+    const Encoding::StartedProgram& caller = started.at(0).programs.at(0);
+    Assert::IsTrue(state.names.callerComponent == caller.component && caller.storedFor == state.names.mergeObject);
+    Assert::IsTrue(caller.holder.kind == Encoding::PrincipalKind::Device && caller.holder.name == state.names.edgeDevice);
+    Assert::AreEqual(std::size_t{3}, caller.imports.size());
+    const auto* watch = std::get_if<Encoding::WatchImport>(&caller.imports.at(0));
+    const auto* object = std::get_if<Encoding::ActiveObjectImport>(&caller.imports.at(1));
+    Assert::IsTrue(watch != nullptr && watch->object == state.names.mergeObject);
+    Assert::IsTrue(object != nullptr && object->capability.object == state.names.mergeObject && object->capability.delegation &&
+                   object->capability.delegation->token == state.names.callerToken);
+    Assert::IsTrue(std::holds_alternative<Encoding::ConsoleImport>(caller.imports.at(2)));
+  }
+
+  TEST_METHOD(ACallerThatWantsSomethingElseIsRefused)
+  {
+    World world;
+    world.caller = ComponentExporting("Start");
+    (void)world.Build(); // imports nothing, so there is nothing to refuse
+    const auto other = Assembler::Assemble(".version 1\n.interface Other fused import\n  .operation Do write\n.end\n");
+    Assert::IsTrue(other.has_value());
+    const auto state = FixtureCore::BuildFixture({.seed = 1,
+                                                  .issuedAtSeconds = ISSUED_AT_SECONDS,
+                                                  .mergeComponent = world.merge,
+                                                  .centralComponent = world.central,
+                                                  .callerComponent = other.value_or(Bytes{})});
+    Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
   }
 
   TEST_METHOD(WhatIsNoComponentIsRefused)
