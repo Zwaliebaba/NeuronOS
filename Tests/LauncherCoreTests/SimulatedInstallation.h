@@ -48,12 +48,29 @@ inline constexpr std::size_t GREETING_COUNT = 2 * LauncherCore::SERVICE_CHANNELS
   return plan;
 }
 
+/// A program that ends as soon as it is started.
+class EndingAtOnce final : public Platform::Program
+{
+public:
+  static constexpr std::uint32_t STATUS = 9;
+
+  [[nodiscard]] Platform::NextTurn Start() noexcept override
+  {
+    return {.exitStatus = STATUS};
+  }
+  [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& /*_event*/) noexcept override
+  {
+    return {.exitStatus = STATUS};
+  }
+};
+
 class SimulatedInstallation
 {
 public:
-  explicit SimulatedInstallation(std::uint64_t _seed = 1, const LauncherCore::InstallationPlan& _plan = LauncherCore::NEURONCORE_PLAN)
+  explicit SimulatedInstallation(std::uint64_t _seed = 1, const LauncherCore::InstallationPlan& _plan = LauncherCore::NEURONCORE_PLAN,
+                                 const SimulatedPlatform::SimulationSettings& _settings = {})
     : m_choices(_seed),
-      m_simulation(m_choices)
+      m_simulation(m_choices, _settings)
   {
     const Platform::UdpAddress home = Platform::Ipv4Address({10, 0, 0, 1}, 0);
     m_machine = m_simulation.AddMachine({&home, 1});
@@ -112,7 +129,8 @@ public:
 
   void RequireLine(std::string_view _text, std::size_t _count = 1) const
   {
-    const auto count = static_cast<std::size_t>(std::ranges::count(m_simulation.ConsoleLines(), _text, &SimulatedPlatform::ConsoleLine::text));
+    const auto count =
+      static_cast<std::size_t>(std::ranges::count(m_simulation.ConsoleLines(), _text, &SimulatedPlatform::ConsoleLine::text));
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::AreEqual(_count, count, std::wstring(_text.begin(), _text.end()).c_str());
   }
 
@@ -122,6 +140,18 @@ public:
     m_simulation.AskToStop(m_launcher);
     static_cast<void>(m_simulation.RunUntil([this] { return Status().has_value(); }, _nanosecondsMax));
     return Status();
+  }
+
+  /// From here on a process of this program ends as soon as it is started, and says so.
+  void MakeEndAtOnce(std::string_view _program)
+  {
+    m_simulation.AddProgram(_program,
+                            [](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
+                            {
+                              const auto written = _port.WriteLine("started and ending");
+                              Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(written.has_value());
+                              return std::make_unique<EndingAtOnce>();
+                            });
   }
 
   [[nodiscard]] std::optional<std::uint32_t> Status() const

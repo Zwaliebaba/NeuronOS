@@ -16,7 +16,7 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <format>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <span>
@@ -68,7 +68,7 @@ public:
     {
       m_name = "Instance";
       AddNeighbors(channels, std::vector<std::string>(channels.size(), "RuntimeService"));
-      line = std::format("Instance: started with {} channel", channels.size());
+      line = "Instance: started with " + std::to_string(channels.size()) + " channel";
     }
     else
     {
@@ -79,20 +79,18 @@ public:
       }
       m_name = NameOf(start->service);
       std::vector<std::string> names;
-      line = std::format("{}: started with", m_name);
+      line = m_name + ": started with";
       for (const Encoding::InstallationProcess other : start->channels)
       {
         names.emplace_back(NameOf(other));
         line += " " + names.back();
       }
-      line += start->ownAddress ? std::format(", address {}", start->ownAddress->portNumber) : "";
-      line += start->peerAddress ? std::format(", peer {}", start->peerAddress->portNumber) : "";
+      line += start->ownAddress ? ", address " + std::to_string(start->ownAddress->portNumber) : "";
+      line += start->peerAddress ? ", peer " + std::to_string(start->peerAddress->portNumber) : "";
       AddNeighbors(channels, names);
     }
     // Any address of the machine and a number the platform chooses, so that no two installations are in each other's way.
-    line += std::format(", network {}", Granted(m_port.OpenUdp({})));
-    line += std::format(", storage {}", Granted(m_port.OpenStore("probe")));
-    Say(line);
+    Say({line, ", network ", Granted(m_port.OpenUdp({})), ", storage ", Granted(m_port.OpenStore("probe"))});
 
     for (const auto& [name, neighbor] : m_neighbors)
     {
@@ -103,16 +101,20 @@ public:
     }
     if (m_name == "RuntimeService")
     {
-      Ask("Launcher", *Encoding::WriteLauncherCall(Encoding::StartInstance{PROBE_INSTANCE}));
+      Ask("Launcher", *Encoding::WriteLauncherCall(Encoding::LaunchInstance{PROBE_INSTANCE}));
     }
     return EndTurn();
   }
 
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override
   {
+    if (m_isStopping)
+    {
+      return {.exitStatus = 0};
+    }
     if (const auto* handed = std::get_if<Platform::ChannelHandedIn>(&_event))
     {
-      std::string name = std::format("instance {}", handed->label);
+      std::string name = "instance " + std::to_string(handed->label);
       for (const auto process : {Encoding::InstallationProcess::Gate, Encoding::InstallationProcess::Placement})
       {
         if (handed->label == Encoding::LabelOf(process))
@@ -133,6 +135,7 @@ public:
 private:
   static constexpr Ipc::Window WINDOW{.callCountMax = 16, .callBytesMax = 4096, .answerBytesMax = 4096};
   static constexpr std::uint32_t ANSWER_BYTES_MAX = 64;
+  static constexpr std::uint64_t ENDING_NANOSECONDS = 1'000'000;
 
   struct Neighbor
   {
@@ -176,26 +179,26 @@ private:
   {
     if (_name != "Launcher")
     {
-      Say(std::format("{}: called by {}", m_name, std::string(_arrived.record.begin(), _arrived.record.end())));
-      static_cast<void>(_calls.Answer(_arrived.call, {m_name.begin(), m_name.end()}));
+      Say({m_name, ": called by ", std::string(_arrived.record.begin(), _arrived.record.end())});
+      m_isAnswerLost = !_calls.Answer(_arrived.call, {m_name.begin(), m_name.end()}) || m_isAnswerLost;
       return;
     }
     const auto call = Encoding::ReadServiceCall(_arrived.record);
     if (!call)
     {
-      static_cast<void>(_calls.Refuse(_arrived.call));
+      m_isAnswerLost = true;
       return;
     }
-    if (const auto* ended = std::get_if<Encoding::InstanceEnded>(&*call))
+    if (const auto* ended = std::get_if<Encoding::InstanceProcessEnded>(&*call))
     {
-      Say(std::format("{}: instance {} ended with {}", m_name, ended->instance, ended->exitStatus));
+      Say({m_name, ": instance ", std::to_string(ended->instance), " ended with ", std::to_string(ended->exitStatus)});
     }
     else
     {
-      Say(std::format("{}: stopping", m_name));
+      Say({m_name, ": stopping"});
       m_isStopping = true;
     }
-    static_cast<void>(_calls.Answer(_arrived.call, {}));
+    m_isAnswerLost = !_calls.Answer(_arrived.call, {}) || m_isAnswerLost;
   }
 
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept
@@ -220,7 +223,7 @@ private:
         }
         else if (const auto* answered = std::get_if<Ipc::AnswerArrived>(&*event); answered != nullptr && name != "Launcher")
         {
-          Say(std::format("{}: answered by {}", m_name, std::string(answered->record.begin(), answered->record.end())));
+          Say({m_name, ": answered by ", std::string(answered->record.begin(), answered->record.end())});
         }
         else if (std::holds_alternative<Ipc::ConnectionClosed>(*event) && m_name == "Instance")
         {
@@ -230,22 +233,36 @@ private:
       neighbor.link->SendWaiting();
       next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, calls.NextDeadlineNanoseconds());
     }
+    if (m_isAnswerLost)
+    {
+      return {.exitStatus = MISUSED_STATUS};
+    }
     if (m_isStopping)
     {
-      next.exitStatus = 0;
+      // As a real one: its channels close as its port does, and the process ends a little later.
+      m_neighbors.clear();
+      next.deadlineNanoseconds = m_port.MonotonicNanoseconds() + ENDING_NANOSECONDS;
     }
     return next;
   }
 
-  void Say(std::string_view _line) noexcept
+  /// Says nothing more once a line was lost, because lines with a gap would tell a test what did not happen.
+  void Say(std::initializer_list<std::string_view> _parts) noexcept
   {
-    static_cast<void>(m_port.WriteLine(_line));
+    std::string line;
+    for (const std::string_view part : _parts)
+    {
+      line += part;
+    }
+    m_isMute = m_isMute || !m_port.WriteLine(line);
   }
 
   Platform::Port& m_port;
   std::string m_name;
   std::map<std::string, Neighbor> m_neighbors;
   bool m_isStopping = false;
+  bool m_isMute = false;
+  bool m_isAnswerLost = false; // or a call from the launcher was none: this has no business going on
 };
 
 } // namespace Neuron::LauncherProbe

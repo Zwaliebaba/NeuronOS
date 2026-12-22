@@ -319,6 +319,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/LauncherProbe/LauncherProbe.vcxproj" Id="5ddb58fc-ce8c-5122-95a8-c5b95e3d9881">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tests/LauncherCoreTests/LauncherCoreTests.vcxproj" Id="bb4f290f-15da-4322-8f30-b442db8b22a5">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
