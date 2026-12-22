@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/Authority.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/AppManifest.h"
 #include "Rules/Admission.h"
 #include "Rules/DecidedOrder.h"
 #include "Rules/Freshness.h"
@@ -65,8 +66,10 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
     {
       return Refuse(Refusal::Invalid);
     }
+    // Nobody publishes an app for you, so a token on one never gives the right to write it.
+    const std::uint32_t rights = IsApp(_capability.object) ? (*token)->rights & ~Encoding::RIGHT_WRITE : (*token)->rights;
     return Encoding::GrantedCapability{
-      .capability = _capability, .rights = (*token)->rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
+      .capability = _capability, .rights = rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
   }
 
   // A device's own authority is its membership, and nobody but the device has it.
@@ -86,6 +89,10 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
     }
     own.rights = Encoding::RIGHT_READ | Encoding::RIGHT_WRITE;
     own.expiresAtNanoseconds = m_credentials.FindHostingDecision(*hosting)->expiresAtNanoseconds;
+  }
+  if (IsApp(_capability.object) && !MayPublish(_device))
+  {
+    own.rights &= ~Encoding::RIGHT_WRITE;
   }
   return own;
 }
@@ -398,6 +405,18 @@ std::expected<void, Refusal> Authority::CheckSigner(const Encoding::SigningDevic
   return {};
 }
 
+bool Authority::IsApp(const Crypto::Hash256& _object) const noexcept
+{
+  const Encoding::CreateObject* creation = m_creations.Find(_object);
+  return creation != nullptr && creation->objectType == Encoding::APP_OBJECT_TYPE;
+}
+
+bool Authority::MayPublish(const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::AddDevice* device = m_log.FindDevice(_device);
+  return device != nullptr && device->role == DeviceRole::Home && device->isInteractive;
+}
+
 bool Authority::MayDecide(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device) const noexcept
 {
   const Crypto::Hash256* decider = DeciderOf(_creation);
@@ -476,6 +495,11 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
   if (write != nullptr && object == nullptr)
   {
     return Refuse(Refusal::CreationMissing);
+  }
+  // Nobody can hand publishing an app on, so a delegation of any kind is refused before it is looked at.
+  if (write != nullptr && object->objectType == Encoding::APP_OBJECT_TYPE && (!MayPublish(device) || change->delegation))
+  {
+    return ChangeVerdict::Refused;
   }
   if (write != nullptr && DeciderOf(*object) != nullptr && !IsInDecidingLine(*DeciderOf(*object), device))
   {

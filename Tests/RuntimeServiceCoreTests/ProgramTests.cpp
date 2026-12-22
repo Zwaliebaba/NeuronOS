@@ -306,7 +306,7 @@ public:
   TEST_METHOD(TwoInstallationsDoNotShareAProgramsIntent)
   {
     Encoding::StartedProgram program{.component = NameOf(6, 1),
-                                     .storedFor = TALLY,
+                                     .app = APP,
                                      .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
                                      .arguments = {},
                                      .imports = {Encoding::ConsoleImport{}}};

@@ -462,7 +462,7 @@ public:
     Scene scene;
     scene.Start();
     Refused(scene.machine.Ask(0, scene.Version(scene.house.counter, 2)), DetailOf(Detail::CapabilityInvalid));
-    Assert::IsTrue(scene.machine.Ask(0, scene.Version(scene.house.starter, 4)).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.Ask(0, scene.Version(scene.house.starter, 6)).outcome == Outcome::Done);
   }
 
   TEST_METHOD(AnObjectWritesByItsToken)
@@ -485,7 +485,7 @@ public:
     Scene scene;
     scene.Start();
     static_cast<void>(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{scene.house.Suspension(CENTER, EDGE, {})}}));
-    Refused(scene.machine.Ask(0, scene.Version(scene.house.starter, 4)), DetailOf(Detail::CapabilityRevoked));
+    Refused(scene.machine.Ask(0, scene.Version(scene.house.starter, 6)), DetailOf(Detail::CapabilityRevoked));
   }
 
   TEST_METHOD(AStoresRefusalUsesNoNumber)

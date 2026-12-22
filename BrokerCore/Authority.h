@@ -104,6 +104,11 @@ private:
   [[nodiscard]] std::expected<void, Refusal> CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
                                                          std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,
                                                          Basis _basis) const noexcept;
+  [[nodiscard]] bool IsApp(const Crypto::Hash256& _object) const noexcept;
+  /// Whether a device may publish an app: a home device that you use yourself. What an app consists of runs on every
+  /// machine of yours, so publishing is for you to do, and not for a node, a cache or a server (ADR-096). It goes by how
+  /// the log added the device, which every device reads alike.
+  [[nodiscard]] bool MayPublish(const Crypto::Hash256& _device) const noexcept;
   /// Whether a device is in the line that decides, at any time, for whoever decided first.
   [[nodiscard]] bool IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept;
 

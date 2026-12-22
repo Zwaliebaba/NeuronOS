@@ -181,6 +181,7 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
   Instance& instance = m_instances[_call.instance];
   if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
   {
+    m_world.started.push_back(*start);
     instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
     m_queue.emplace_back(AnswerToCore{.tag = _call.tag,
                                       .record = Encoding::WriteRuntimeToInstanceAnswer(

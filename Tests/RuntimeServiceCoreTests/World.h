@@ -10,6 +10,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
@@ -50,9 +51,14 @@ inline const Crypto::Hash256 CENTRAL = NameOf(1, 2); // the other machine
 inline const Crypto::Hash256 TALLY = NameOf(2, 1);   // a merge active object hosted here
 inline const Crypto::Hash256 LEDGER = NameOf(2, 2);  // an object the other machine decides
 inline const Crypto::Hash256 VAULT = NameOf(2, 3);   // an active object this device decides
+inline const Crypto::Hash256 APP = NameOf(2, 4);     // the app they all run, which this world publishes
+inline const Crypto::Hash256 FRONT = NameOf(2, 5);   // a merge active object whose component has a helper beside it
+inline const Crypto::Hash256 DECOY = NameOf(2, 6);   // it has the ledger's interface, and is none of the app's
 inline const Crypto::Hash256 TALLY_INTERFACE = NameOf(3, 1);
 inline const Crypto::Hash256 LEDGER_INTERFACE = NameOf(3, 2);
 inline const Crypto::Hash256 VAULT_INTERFACE = NameOf(3, 3);
+inline const Crypto::Hash256 FRONT_INTERFACE = NameOf(3, 4);
+inline const Crypto::Hash256 HELPER_INTERFACE = NameOf(3, 5);
 inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
 
 [[nodiscard]] inline RuntimeServiceCore::ProvidedInterfaces TestInterfaces() noexcept
@@ -82,6 +88,22 @@ inline constexpr std::uint32_t RECORD = 0;       // of the tally's own interface
 inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
 inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installation starts
+
+inline constexpr std::uint8_t LEDGER_COMPONENT = 'L'; // runs on the other machine, and is published here all the same
+inline constexpr std::uint8_t FRONT_COMPONENT = 'F';  // calls the helper across a fused link
+inline constexpr std::uint8_t HELPER_COMPONENT = 'H'; // which counts and posts for it, in the same instance
+inline constexpr std::uint8_t WRONG_COMPONENT = 'W';  // in no app
+
+/// The places of the handles of an instance of the front and its helper: the front's own first.
+inline constexpr std::uint64_t FRONT_CONSOLE_HANDLE = 1;
+inline constexpr std::uint64_t HELPER_COUNTER_HANDLE = 2;
+inline constexpr std::uint64_t HELPER_LEDGER_HANDLE = 3;
+
+/// A component is named by its hash, as a manifest names it.
+[[nodiscard]] inline Crypto::Hash256 ComponentName(std::uint8_t _component) noexcept
+{
+  return Crypto::HashOf(Crypto::HashKind::Component, {&_component, 1});
+}
 
 /// Stands in for Runtime::Component::Verify.
 [[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
@@ -122,8 +144,50 @@ inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installat
     };
     return shape;
   }
+  if (_file.size() == 1 && _file[0] == LEDGER_COMPONENT)
+  {
+    shape.interfaces = {InterfaceShape{PCode::InterfaceRole::Exported, LEDGER_INTERFACE, PCode::LinkKind::Splittable, writeThenRead}};
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == FRONT_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Exported, FRONT_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, HELPER_INTERFACE, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == HELPER_COMPONENT)
+  {
+    shape.memoryBytes = 8192;
+    shape.frameSlotCount = 32;
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.counter, PCode::LinkKind::Fused, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, LEDGER_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Exported, HELPER_INTERFACE, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
   return std::nullopt;
 }
+
+/// The files of the app this world publishes.
+[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> EveryComponent()
+{
+  return {{TALLY_COMPONENT}, {VAULT_COMPONENT}, {CALLER_COMPONENT}, {LEDGER_COMPONENT}, {FRONT_COMPONENT}, {HELPER_COMPONENT}};
+}
+
+/// An app, before it is published: its manifest, and the file of each component in the manifest's order.
+struct AppToPublish
+{
+  Encoding::AppManifest manifest;
+  std::optional<Encoding::PublisherSignature> publisher;
+  std::vector<std::vector<std::uint8_t>> files;
+};
+
+/// The app of these components, with a link for each import that one of them exports.
+[[nodiscard]] AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::uint64_t _version = 1);
 
 /// For a result that changes nothing in a test whichever way it went.
 template <class Result> void Disregard(const Result& /*result*/) noexcept {}
@@ -239,6 +303,9 @@ public:
   App tallyApp;
   App vaultApp;
   App callerApp;
+  App frontApp;
+  std::map<Crypto::Hash256, Encoding::ChangeVerdict> verdicts; // of changes the broker does not admit
+  std::vector<Encoding::GrantedCapability> grantedFirst;       // to the objects here, before what they always hold
 
   // What lasts through a crash of the runtime.
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> kept;
@@ -246,16 +313,24 @@ public:
   std::map<Crypto::Hash256, StoredObject> objects;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> chunks;
   Ledger ledger;
-  std::map<Crypto::Hash256, std::vector<std::uint8_t>> components;
   std::uint64_t chainNumber = 0;
   Crypto::Hash256 chainEnd{};
 
   // What does not.
   std::set<std::uint64_t> instances;
   std::vector<std::string> console;
+  std::vector<Encoding::StartInstance> started; // every instance, in order, as it was told to start
 
   /// Every process of the installation ended and started again.
   void Restart() noexcept;
+
+  /// Publishes a version of the app that follows the changes named, or the heads the store has where none are. Answers
+  /// with the change's name. Nothing is checked here: what the runtime makes of it is what is tested.
+  Crypto::Hash256 Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows = {});
+  Crypto::Hash256 PublishContents(std::vector<std::vector<std::uint8_t>> _contents, std::vector<Crypto::Hash256> _follows = {},
+                                  std::uint32_t _contentVersion = Encoding::APP_CONTENT_VERSION);
+  /// Takes every publication away, as if none had been made.
+  void Unpublish() noexcept;
 
   /// Writes the record that has the installation start the caller, as the fixture tool does.
   void StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept;
@@ -281,6 +356,7 @@ public:
 private:
   void AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
                  std::uint8_t _component) noexcept;
+  void AddCreation(const Crypto::Hash256& _object, StoredObject _stored) noexcept;
   [[nodiscard]] std::vector<std::uint8_t> ServeStore(const Encoding::RuntimeToStore& _request) noexcept;
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> ServeBroker(const Encoding::RuntimeToBroker& _request) noexcept;
   [[nodiscard]] Encoding::RuntimeToBrokerAnswer Commit(const Encoding::CommitVersion& _commit) noexcept;

@@ -3,6 +3,7 @@
 // Who may do what: one test for each reason to refuse, beside the case that is allowed.
 #include "pch.h"
 #include "BrokerCore/Authority.h"
+#include "Encoding/AppManifest.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
 
@@ -553,6 +554,96 @@ public:
     Assert::IsTrue(identity.log.MembershipAt(house.devices[LAPTOP].name, std::vector{removal}) ==
                    BrokerCore::KeyLog::Membership::NotAMember);
     const auto verdict = identity.authority.JudgeChange(after);
+    Assert::IsTrue(verdict.has_value() && *verdict == ChangeVerdict::Held);
+  }
+
+  // ── Publishing an app (ADR-096) ──
+
+  /// An app of the task, which merges as a counter does. Its name is the only thing about it that differs here.
+  [[nodiscard]] static Hash256 MakeApp(Household& _house)
+  {
+    return _house.Create(
+      {.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = _house.task, .binding = {}});
+  }
+
+  /// The laptop gives way to a device that the log added in another way.
+  static void ReplaceLaptop(Household& _house, Encoding::DeviceRole _role, bool _isInteractive)
+  {
+    Household::Device& device = _house.devices[LAPTOP];
+    device.deviceKey = TestKey(40);
+    device.workingKey = TestKey(41);
+    device.name = _house.AddRootEvent(Encoding::AddDevice{.role = _role,
+                                                          .nodePlace = {},
+                                                          .isInteractive = _isInteractive,
+                                                          .signingKeys = device.deviceKey.Group(),
+                                                          .unwrappingKeys = TestKey(42).Group()});
+    _house.Certify(device, WALL_START - DAY, WALL_START + 365 * DAY);
+  }
+
+  TEST_METHOD(AHomeDeviceYouUsePublishesAnApp)
+  {
+    Household house;
+    const Hash256 app = MakeApp(house);
+    Judged(ChangeVerdict::Admitted, house, Write(house, LAPTOP, app));
+    Judged(ChangeVerdict::Admitted, house, Write(house, CENTER, app));
+  }
+
+  TEST_METHOD(NoOtherDevicePublishesAnApp)
+  {
+    for (const auto& [role, isInteractive] : {std::pair(Encoding::DeviceRole::Home, false), std::pair(Encoding::DeviceRole::Cache, true)})
+    {
+      Household house;
+      ReplaceLaptop(house, role, isInteractive);
+      const Hash256 app = MakeApp(house);
+      Judged(ChangeVerdict::Refused, house, Write(house, LAPTOP, app));
+      Judged(ChangeVerdict::Admitted, house, Write(house, LAPTOP, house.counter));
+      const Books books(house);
+      const Hash256& device = house.devices[LAPTOP].name;
+      const auto granted = books.identity->authority.FindGrant(DevicePrincipal(device), device, {app, {}});
+      Assert::IsTrue(granted.has_value() && (granted->rights & RIGHT_WRITE) == 0);
+    }
+  }
+
+  TEST_METHOD(ANodeThatRunsAnAppCanReadItAndNotPublishIt)
+  {
+    Household house;
+    const Hash256 app = MakeApp(house);
+    Judged(ChangeVerdict::Refused, house, Write(house, EDGE, app));
+    Books books(house);
+    books.Hold(house.Hosting(CENTER, app, EDGE, house.task));
+    const Hash256& edge = house.devices[EDGE].name;
+    const auto granted = books.identity->authority.FindGrant(DevicePrincipal(edge), edge, {app, {}});
+    Assert::IsTrue(granted.has_value());
+    Assert::AreEqual(RIGHT_READ, granted->rights);
+  }
+
+  TEST_METHOD(NobodyIsHandedTheRightToPublish)
+  {
+    // A token that says so is of no use, neither on a node nor at a device that may publish for itself.
+    Household house;
+    const Hash256 app = MakeApp(house);
+    const Credential token = house.Token(CENTER, DevicePrincipal(house.devices[LAPTOP].name), app, RIGHT_READ | RIGHT_WRITE);
+    const Encoding::Delegation delegation{Encoding::NameOf(token), {}};
+    // Whether the token is held makes no difference: another device might not have it, and has to say the same.
+    Judged(ChangeVerdict::Refused, house, Write(house, LAPTOP, app, delegation));
+    Books books(house);
+    books.Hold(token);
+    const Hash256& laptop = house.devices[LAPTOP].name;
+    const auto granted = books.identity->authority.FindGrant(DevicePrincipal(laptop), laptop, {app, delegation});
+    Assert::IsTrue(granted.has_value());
+    Assert::AreEqual(RIGHT_READ, granted->rights);
+  }
+
+  TEST_METHOD(AnAppPublishedAboveTheCutIsHeld)
+  {
+    Household house;
+    const Hash256 app = MakeApp(house);
+    static_cast<void>(Write(house, LAPTOP, app));
+    const Encoding::ItemLink cut = house.chains[LAPTOP].end;
+    const Bytes after = Write(house, LAPTOP, app);
+    Books books(house);
+    books.TakeEvent(house.Suspension(CENTER, LAPTOP, cut));
+    const auto verdict = books.identity->authority.JudgeChange(after);
     Assert::IsTrue(verdict.has_value() && *verdict == ChangeVerdict::Held);
   }
 

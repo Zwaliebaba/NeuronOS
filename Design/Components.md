@@ -989,8 +989,10 @@ attribute; for any other compiler, to nothing.
 | 12 | `NcDetailCapabilityExpired` | rejected | The capability has expired |
 | 13 | `NcDetailCapabilityRevoked` | rejected | The capability was revoked |
 | 14 | `NcDetailFaulted` | not committed, needs checking | The other side faulted while serving the call |
+| 15 | `NcDetailNotPublished` | rejected | No publication of the app that you signed holds the component ([ADR-096](ADR/ADR-096-publishing-an-app.md)) |
+| 16 | `NcDetailLinkMismatch` | rejected | The app's links are not those its components declare ([ADR-097](ADR/ADR-097-starting-an-app.md)) |
 
-Numbers 15 to 255 are kept for NeuronCore.
+Numbers 17 to 255 are kept for NeuronCore.
 
 **An example**
 
