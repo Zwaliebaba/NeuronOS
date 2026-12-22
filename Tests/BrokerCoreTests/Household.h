@@ -25,7 +25,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -99,13 +98,12 @@ private:
   return std::vector<Bytes>(1, _record);
 }
 
-/// What an optional holds. A test that finds nothing there fails.
+/// What an optional holds. A test that finds nothing there fails, and Fail does not come back.
 template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
 {
   if (!_optional.has_value())
   {
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
-    std::abort(); // Fail does not come back
   }
   return *_optional;
 }
