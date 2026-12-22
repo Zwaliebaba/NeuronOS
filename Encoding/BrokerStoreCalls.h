@@ -61,6 +61,7 @@ struct CommitSignatures
 /// An item of this device's chain that the store does not hold: the first send of an intent.
 struct CommitLink
 {
+  Crypto::Hash256 device{}; // this one, which nothing else in a commit of a link alone says
   ChainEntry entry;
 
   bool operator==(const CommitLink&) const = default;
@@ -95,7 +96,9 @@ struct ForgetKeptValue
 using CommitEntry = std::variant<CommitChange, CommitKeyEvent, CommitCredentials, CommitSignatures, CommitLink, CommitServedIntent,
                                  CommitKeptValue, ForgetKeptValue>;
 
-/// All of it, or none.
+/// All of it, or none. The store writes a commit as one record of its file, which is what makes it so, and a record
+/// holds 4 MiB. Manifests do not count, since they are stored before it. A commit that is larger is *rejected* with
+/// PCode::Detail::TooLarge, and uses no number.
 struct CommitEntries
 {
   std::vector<CommitEntry> entries;

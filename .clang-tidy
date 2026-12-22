@@ -111,7 +111,7 @@ WarningsAsErrors: '*'
 # matches headers sitting DIRECTLY in a project folder, which is every hand-written one
 # (AGENTS.md §2's flat-directory rule). A bare `.*` would also match build output, the CRT and the
 # Windows SDK, and most of what it reported would be from headers nobody here wrote.
-HeaderFilterRegex: '(^|[/\\])(CoreLibrary|Crypto|PCode|Runtime|Platform|Platform[/\\]Windows|Session|Sync|LauncherCore|GateCore|PlacementCore|BrokerCore|ObjectStoreCore|RuntimeServiceCore|InstanceCore|Tools[/\\]FixtureCore|Launcher|Gate|Placement|Broker|ObjectStore|RuntimeService|Instance|Tools[/\\]Fixture|Encoding|Ipc|Merge|Tools[/\\]SimulatedPlatform|Tools[/\\]ComponentWriter|Tools[/\\]Assembler|Tools[/\\]Pasm|Tools[/\\]NccCore|Tools[/\\]Ncc|Fuzz[/\\]ComponentFuzz|Fuzz[/\\]DescriptionFuzz|Fuzz[/\\]EncodingFuzz|Fuzz[/\\]IpcFuzz|Fuzz[/\\]StoreFuzz|Tests[/\\]PortProbe|Tests[/\\][A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
+HeaderFilterRegex: '(^|[/\\])(CoreLibrary|Crypto|PCode|Runtime|Platform|Platform[/\\]Windows|Session|Sync|LauncherCore|GateCore|PlacementCore|BrokerCore|ObjectStoreCore|RuntimeServiceCore|InstanceCore|Tools[/\\]FixtureCore|Launcher|Gate|Placement|Broker|ObjectStore|RuntimeService|Instance|Tools[/\\]Fixture|Encoding|Ipc|Merge|Tools[/\\]SimulatedPlatform|Tools[/\\]ComponentWriter|Tools[/\\]Assembler|Tools[/\\]Pasm|Tools[/\\]NccCore|Tools[/\\]Ncc|Fuzz[/\\]ComponentFuzz|Fuzz[/\\]DescriptionFuzz|Fuzz[/\\]EncodingFuzz|Fuzz[/\\]IpcFuzz|Fuzz[/\\]StoreFuzz|Fuzz[/\\]ServiceCallsFuzz|Tests[/\\]PortProbe|Tests[/\\][A-Za-z0-9]+Tests)[/\\][A-Za-z0-9]+\.h$'
 
 CheckOptions:
   # ── Errors: nothing throws, and an allocation that fails ends the process (ADR-002) ───────
