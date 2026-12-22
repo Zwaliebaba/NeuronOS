@@ -70,14 +70,9 @@ Still to be built:
 
 ## Waiting for the owner
 
-The owner reviewed ADR-004, 005, 006, 007, 009 and 018 and the sections that were still drafts on
-2026-12-22, and accepted them as written. These points are still marked for the owner to confirm:
+On 2026-12-22 the owner reviewed every point that ADR-001 to ADR-029 had left to confirm, the
+sections that were still drafts, and the default sizes of a component's stack, call area and frame
+slots in `Tools/NccCore/Compiler.h`, and accepted them as written.
 
-- What follows from the owner's decisions in
-  [ADR-011](ADR/ADR-011-development-tools-live-in-tools.md),
-  [ADR-013](ADR/ADR-013-the-suites-under-addresssanitizer.md),
-  [ADR-014](ADR/ADR-014-end-takes-its-status-from-a-slot.md) and
-  [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md).
-- The five points that [ADR-017](ADR/ADR-017-the-allocator.md#for-the-owner-to-confirm) lists.
-- The default sizes of a component's stack, call area and frame slots, in
-  `Tools/NccCore/Compiler.h`.
+An ADR written after those says in its status whether it still waits for the owner. What only the
+owner can decide next is in [BuildPlan.md](BuildPlan.md#what-only-the-owner-can-decide).

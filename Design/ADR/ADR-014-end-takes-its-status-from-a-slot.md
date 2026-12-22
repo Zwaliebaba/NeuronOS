@@ -2,7 +2,7 @@
 
 **Status:** accepted by the owner, 2026-12-19: that `end` keeps its number and takes a slot rather
 than a constant, that it reports the slot's low 32 bits, and that the version of P-code does not
-change. The rest follows from those and is for the owner to confirm.
+change. The rest follows from those and was confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 
