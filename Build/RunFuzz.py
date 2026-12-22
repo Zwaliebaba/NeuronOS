@@ -20,6 +20,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
 
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
+  ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
+                  behind the byte that says which reader it is for (ADR-111).
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
@@ -44,6 +46,7 @@ import subprocess
 import sys
 
 import EncodingSamples
+import ServiceCallSamples
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / "Apps"
@@ -261,6 +264,17 @@ def write_stores(_arguments, seeds):
   return True
 
 
+def write_service_call_samples(_, seeds):
+  if ServiceCallSamples.OUTPUT.read_text(encoding="utf-8") != ServiceCallSamples.header():
+    print("RunFuzz: the services' known answers are out of date; run Build/ServiceCallSamples.py", file=sys.stderr)
+    return False
+  samples = ServiceCallSamples.samples()
+  for sample, direction, is_answer, data in samples:
+    (seeds / f"{sample}.call").write_bytes(ServiceCallSamples.fuzz_seed(direction, is_answer, data))
+  print(f"RunFuzz: {len(samples)} samples of the calls between the services written")
+  return True
+
+
 def u16(value):
   return value.to_bytes(2, "little")
 
@@ -299,6 +313,7 @@ SEED_MAKERS = {
   "EncodingFuzz": write_encoding_samples,
   "StoreFuzz": write_stores,
   "IpcFuzz": ipc_scripts,
+  "ServiceCallsFuzz": write_service_call_samples,
 }
 
 

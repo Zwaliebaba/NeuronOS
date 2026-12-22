@@ -18,7 +18,7 @@
 // says.
 //
 // Both ends are always of one build, and none of these records is stored or leaves the machine. So a layout here may
-// change with any build, unlike the records of ADR-043. A record of ADR-043 that travels in one is carried as its own
+// change with any build, unlike the records of ADR-043, except for the parts that Encoding/ServiceParts.h names. A record of ADR-043 that travels in one is carried as its own
 // bytes and read by its own reader.
 #pragma once
 

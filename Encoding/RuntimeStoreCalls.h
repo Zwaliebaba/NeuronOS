@@ -72,7 +72,8 @@ struct KeepChunk
   bool operator==(const KeepChunk&) const = default;
 };
 
-/// Sets and forgets values of the runtime's in one durable step.
+/// Sets and forgets values of the runtime's in one durable step, which holds 4 MiB as a commit of the broker's does
+/// (Encoding/BrokerStoreCalls.h).
 struct CommitKeptValues
 {
   std::vector<KeptValue> set;          // in ascending order of their names

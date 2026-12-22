@@ -1,6 +1,9 @@
 // Encoding/ServiceParts.h
 //
 // What more than one of the pairs in Encoding/ServiceAnswer.h speaks of.
+//
+// ServedIntent and ChainEntry are part of the object store's own record on disk too (Encoding/StoreRecord.h). A change
+// to either is a new version of that record.
 #pragma once
 
 #include "Crypto/Hash256.h"
