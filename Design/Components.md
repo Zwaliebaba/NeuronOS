@@ -706,10 +706,13 @@ This is what the compiler writes and what the runtime is given: one file for one
 - **One decoder in the runtime turns a message into arguments, driven by the interface's table.**
   Packing is not left to code the compiler writes into each component: the runtime trusts no
   compiler (AGENTS.md R27), and one decoder is one thing to verify and to fuzz.
-- **The record is the same on an IPC channel and in a datagram.** A call carries the interface,
+- **A call says the same on an IPC channel and in a datagram**, each in a record of its own
+  ([ADR-111](ADR/ADR-111-the-calls-between-the-services.md),
+  [ADR-043](ADR/ADR-043-the-canonical-encodings.md)). It carries the interface,
   named by the hash of its canonical encoding; the operation; the intent it belongs to, or the mark
   that it is a read; what is left of the deadline; the capability — a handle's number on a channel,
-  the token and its chain in a datagram; and the values. Its answer carries the effect, the
+  the token and its chain in a datagram; and the values. An instance knows no intent, so it gives
+  two numbers that the runtime derives one from. Its answer carries the effect, the
   outcome, a detail, and evidence where there is any
   ([Failure.md](Failure.md#outcomes)).
 
@@ -1375,7 +1378,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   whole number.
 - **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
   knows beyond a header.
-- **The call record's exact encoding**, on a channel and on the wire.
 - **The interfaces NeuronCore offers** to components.
 - **What the compiler does with C the standard leaves undefined.**
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.

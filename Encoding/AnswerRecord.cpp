@@ -25,16 +25,6 @@ namespace
 
 } // namespace
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChannelResults>& _results) noexcept
-{
-  DescribeHandles(_archive, _results.handles);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<MachineResults>& _results) noexcept
-{
-  DescribeCapabilities(_archive, _results.handles);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AnswerRecord>& _answer) noexcept
 {
   // Held against the list before it is one byte, so that a larger number is not cut down to an outcome.
@@ -55,13 +45,10 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_answer.detail);
   _archive.Flag(_answer.isWorkOwed);
   _archive.Require(!_answer.isWorkOwed || _answer.outcome == PCode::Outcome::Done, EncodingFault::Contradiction);
-  DescribeChoice(_archive, _answer.results);
+  DescribeCapabilities(_archive, _answer.handles);
   _archive.Bytes(_answer.values, 0, ANSWER_RECORD_BYTES_MAX);
 
-  const auto* channel = std::get_if<ChannelResults>(&_answer.results);
-  const auto* machine = std::get_if<MachineResults>(&_answer.results);
-  const bool hasHandles = (channel != nullptr && !channel->handles.empty()) || (machine != nullptr && !machine->handles.empty());
-  const bool isEmpty = _answer.values.empty() && !hasHandles;
+  const bool isEmpty = _answer.values.empty() && _answer.handles.empty();
   _archive.Require(isEmpty || effect == PCode::Effect::Done, EncodingFault::Contradiction);
 }
 

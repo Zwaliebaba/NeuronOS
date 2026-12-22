@@ -86,7 +86,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_CREATE_ACTIVE_OBJECT, CHANGE},
   Sample{SAMPLE_WRITE, CHANGE},
   Sample{SAMPLE_MANIFEST_OF_TWO_CHUNKS, ReadAndWrite<Encoding::ReadManifest, Encoding::WriteManifest>},
-  Sample{SAMPLE_CHANNEL_WRITE, CALL},
+  Sample{SAMPLE_MACHINE_READ, CALL},
   Sample{SAMPLE_MACHINE_FIRST_SEND, CALL},
   Sample{SAMPLE_MACHINE_RETRY, CALL},
   Sample{SAMPLE_ANSWER_DONE, ANSWER},

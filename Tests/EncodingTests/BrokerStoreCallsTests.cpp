@@ -5,6 +5,7 @@
 #include "Tests/EncodingTests/ServiceSampleValues.h"
 
 #include <cstdint>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -47,7 +48,7 @@ void RequireStoreAnswer(std::string_view _hex, const Encoding::StoreToBrokerAnsw
 
 [[nodiscard]] Encoding::TakeChain SampleChain()
 {
-  return {.device = Name(0x14), .entries = TwoChainEntries(), .signatures = {{0x23}, {0x25, 0x26}}};
+  return {.device = Name(0x14), .stretch = SomeStretch(), .signatures = {{0x23}, {0x25, 0x26}}};
 }
 
 } // namespace
@@ -60,8 +61,7 @@ public:
     const Encoding::CommitEntries everyKind{
       .entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {0x33}}, Encoding::CommitKeyEvent{.event = {0x21}},
                   Encoding::CommitCredentials{.credentials = {0x24}}, Encoding::CommitSignatures{.signatures = {0x23}},
-                  Encoding::CommitLink{.device = Name(0x11), .entry = TwoChainEntries()[0]},
-                  Encoding::CommitServedIntent{.served = Served()},
+                  Encoding::CommitLink{.device = Name(0x11), .entry = SomeChainEntry()}, Encoding::CommitServedIntent{.served = Served()},
                   Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Runtime, .value = TwoKeptValues()[0]},
                   Encoding::ForgetKeptValue{.name = Name(0x05)}}};
     RequireRequest(SAMPLE_COMMIT_ENTRIES, everyKind);
@@ -72,6 +72,7 @@ public:
     RequireRequest(SAMPLE_BROKER_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x05)});
     RequireRequest(SAMPLE_BROKER_LISTS_KEPT_VALUES, Encoding::ListKeptValues{});
     RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}});
+    RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -86,10 +87,12 @@ public:
                   Done<Answer>(Encoding::StoredCredentialsRead{.credentials = {0x24}, .next = 3, .isLast = false}));
     const Encoding::TakeChain chain = SampleChain();
     RequireAnswer(SAMPLE_CHAIN_READ,
-                  Done<Answer>(Encoding::ChainRead{.entries = chain.entries, .signatures = chain.signatures, .isLast = true}));
+                  Done<Answer>(Encoding::ChainRead{.stretch = chain.stretch, .signatures = chain.signatures, .isLast = true}));
     RequireAnswer(SAMPLE_NO_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{}));
     RequireAnswer(SAMPLE_BROKER_KEPT_VALUES_LISTED, Done<Answer>(Encoding::KeptValuesListed{.names = {}, .isLast = true}));
     RequireAnswer(SAMPLE_SYNC_SERVED, Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .message = {0x51}}));
+    RequireAnswer(SAMPLE_CREATION_READ, Done<Answer>(Encoding::CreationRead{.change = {0x31}}));
+    RequireAnswer(SAMPLE_NO_CREATION_READ, NotDone<Answer>(Outcome::Rejected, DetailNumber(ServiceDetail::NotHere)));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -120,30 +123,41 @@ public:
 
   TEST_METHOD(ALinkSaysWhoseChainItIsOn)
   {
-    const Encoding::CommitLink nobodys{.device = {}, .entry = TwoChainEntries()[0]};
+    const Encoding::CommitLink nobodys{.device = {}, .entry = SomeChainEntry()};
     RequireFault(EncodingFault::NameMissing, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {nobodys}}));
-  }
-
-  TEST_METHOD(AStretchOfAChainHasNoGapAndNoOtherChainInIt)
-  {
-    Encoding::TakeChain chain = SampleChain();
-    chain.entries[1].number = 10;
-    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
-    chain = SampleChain();
-    chain.entries[1].previous = Name(0x47);
-    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
   }
 
   TEST_METHOD(OnlyTheFirstOfAChainFollowsNothing)
   {
+    const auto writeEntry = [](const Encoding::ChainEntry& _entry)
+    {
+      return Encoding::WriteBrokerToStore(
+        Encoding::CommitEntries{.entries = {Encoding::CommitLink{.device = Name(0x11), .entry = _entry}}});
+    };
+    Assert::IsTrue(writeEntry({.number = 1, .item = Name(0x41), .previous = {}}).has_value());
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 1, .item = Name(0x41), .previous = Name(0x40)}));
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 2, .item = Name(0x42), .previous = {}}));
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 0, .item = Name(0x42), .previous = Name(0x41)}));
+  }
+
+  TEST_METHOD(AStretchStartsAtALinkAndNamesItsItems)
+  {
     Encoding::TakeChain chain = SampleChain();
-    chain.entries = {{.number = 1, .item = Name(0x41), .previous = {}}, {.number = 2, .item = Name(0x42), .previous = Name(0x41)}};
+    chain.stretch.start = {};
     Assert::IsTrue(Encoding::WriteStoreToBroker(chain).has_value());
-    chain.entries = {{.number = 1, .item = Name(0x41), .previous = Name(0x40)}};
+    chain.stretch.start = {.number = 0, .hash = Name(0x47)};
     RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
-    chain.entries = {{.number = 2, .item = Name(0x42), .previous = {}}};
-    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
-    chain.entries = {{.number = 0, .item = Name(0x42), .previous = Name(0x41)}};
+    chain = SampleChain();
+    chain.stretch.items[1] = {};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteStoreToBroker(chain));
+  }
+
+  TEST_METHOD(AStretchDoesNotRunPastTheLastNumber)
+  {
+    Encoding::TakeChain chain = SampleChain();
+    chain.stretch.start.number = std::numeric_limits<std::uint64_t>::max() - 2;
+    Assert::IsTrue(Encoding::WriteStoreToBroker(chain).has_value());
+    chain.stretch.start.number += 1;
     RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
   }
 

@@ -7,7 +7,6 @@
 
 #include <cstdint>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -21,16 +20,6 @@ using Encoding::AnswerRecord;
 using Encoding::CallRecord;
 using Encoding::EncodingFault;
 using PCode::Outcome;
-
-[[nodiscard]] CallRecord ChannelRead()
-{
-  return {.interfaceHash = Name(0x71),
-          .operation = 3,
-          .purpose = Encoding::ReadPurpose{},
-          .evidence = Encoding::EvidencePolicy::Yours,
-          .route = Encoding::ChannelRoute{.handle = 1, .passedHandles = {}},
-          .values = {5, 0, 0, 0}};
-}
 
 [[nodiscard]] Encoding::MachineRoute SampleRoute()
 {
@@ -47,19 +36,20 @@ using PCode::Outcome;
 
 [[nodiscard]] CallRecord MachineRead()
 {
-  CallRecord call = ChannelRead();
-  call.route = SampleRoute();
-  return call;
+  return {.interfaceHash = Name(0x71),
+          .operation = 3,
+          .purpose = Encoding::ReadPurpose{},
+          .evidence = Encoding::EvidencePolicy::Yours,
+          .route = SampleRoute(),
+          .values = {5, 0, 0, 0}};
 }
 
 [[nodiscard]] CallRecord MachineRetry()
 {
-  CallRecord call = ChannelRead();
+  CallRecord call = MachineRead();
   call.purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
-  Encoding::MachineRoute route = SampleRoute();
-  route.capability = {.object = Name(0x74), .delegation = Encoding::Delegation{.token = Name(0x75), .hostingDecision = Name(0x76)}};
-  route.passedHandles = {{.object = Name(0x73), .delegation = {}}};
-  call.route = route;
+  call.route.capability = {.object = Name(0x74), .delegation = Encoding::Delegation{.token = Name(0x75), .hostingDecision = Name(0x76)}};
+  call.route.passedHandles = {{.object = Name(0x73), .delegation = {}}};
   return call;
 }
 
@@ -67,13 +57,13 @@ using PCode::Outcome;
 {
   CallRecord call = MachineRetry();
   call.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
-  std::get<Encoding::MachineRoute>(call.route).place = Encoding::ChainPlace{.number = 8, .previous = Name(0x61)};
+  call.route.place = Encoding::ChainPlace{.number = 8, .previous = Name(0x61)};
   return call;
 }
 
 [[nodiscard]] AnswerRecord Answer(Outcome _outcome)
 {
-  return {.outcome = _outcome, .detail = 0, .isWorkOwed = false, .results = Encoding::ChannelResults{}, .values = {}};
+  return {.outcome = _outcome, .detail = 0, .isWorkOwed = false, .handles = {}, .values = {}};
 }
 
 void RequireCall(std::string_view _hex, std::string_view _nameHex, const CallRecord& _call)
@@ -96,18 +86,6 @@ void RequireRefused(EncodingFault _fault, const CallRecord& _call)
 TEST_CLASS(CallRecordTests)
 {
 public:
-  TEST_METHOD(CallsOnAChannel)
-  {
-    RequireCall(SAMPLE_CHANNEL_READ, SAMPLE_CHANNEL_READ_HASH, ChannelRead());
-    CallRecord call = ChannelRead();
-    call.operation = 0;
-    call.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
-    call.evidence = Encoding::EvidencePolicy::Signed;
-    call.route = Encoding::ChannelRoute{.handle = 2, .passedHandles = {9, 4}};
-    call.values.clear();
-    RequireCall(SAMPLE_CHANNEL_WRITE, SAMPLE_CHANNEL_WRITE_HASH, call);
-  }
-
   TEST_METHOD(CallsToAnotherMachine)
   {
     RequireCall(SAMPLE_MACHINE_READ, SAMPLE_MACHINE_READ_HASH, MachineRead());
@@ -118,36 +96,37 @@ public:
   TEST_METHOD(OnlyTheFirstSendOfAnIntentIsOnTheSignersChain)
   {
     CallRecord call = MachineFirstSend();
-    std::get<Encoding::MachineRoute>(call.route).place.reset();
+    call.route.place.reset();
     RequireRefused(EncodingFault::Contradiction, call);
     for (CallRecord other : {MachineRead(), MachineRetry()})
     {
-      std::get<Encoding::MachineRoute>(other.route).place = Encoding::ChainPlace{.number = 8, .previous = Name(0x61)};
+      other.route.place = Encoding::ChainPlace{.number = 8, .previous = Name(0x61)};
       RequireRefused(EncodingFault::Contradiction, other);
     }
   }
 
   TEST_METHOD(ACallLeavesNothingUnsaid)
   {
-    CallRecord call = ChannelRead();
-    call.route = Encoding::ChannelRoute{.handle = 0, .passedHandles = {}};
+    CallRecord call = MachineRead();
+    call.route.capability.object = {};
     RequireRefused(EncodingFault::NameMissing, call);
-    call.route = Encoding::ChannelRoute{.handle = 1, .passedHandles = {0}};
+    call = MachineRetry();
+    call.route.passedHandles[0].object = {};
     RequireRefused(EncodingFault::NameMissing, call);
-    call = ChannelRead();
+    call = MachineRead();
     call.evidence = static_cast<Encoding::EvidencePolicy>(0);
     RequireRefused(EncodingFault::UnknownNumber, call);
     call = MachineRead();
-    std::get<Encoding::MachineRoute>(call.route).timeLeftNanoseconds = 0;
+    call.route.timeLeftNanoseconds = 0;
     RequireRefused(EncodingFault::TimeOutOfRange, call);
     call = MachineRead();
-    std::get<Encoding::MachineRoute>(call.route).receiver = {};
+    call.route.receiver = {};
     RequireRefused(EncodingFault::NameMissing, call);
   }
 
   TEST_METHOD(ACallPastItsCeilingIsRefused)
   {
-    CallRecord call = ChannelRead();
+    CallRecord call = MachineRead();
     call.values.assign(Encoding::CALL_RECORD_BYTES_MAX, 0);
     RequireRefused(EncodingFault::TooLarge, call);
     const std::vector<std::uint8_t> bytes(Encoding::CALL_RECORD_BYTES_MAX + 1, 0);
@@ -161,7 +140,7 @@ public:
     RequireSameName(SAMPLE_REQUEST_FINGERPRINT, *fingerprint);
 
     CallRecord retry = MachineRetry();
-    auto& route = std::get<Encoding::MachineRoute>(retry.route);
+    Encoding::MachineRoute& route = retry.route;
     route.signer.certificate = Name(0x13);
     route.position = {Name(0x23)};
     route.signedAtNanoseconds += 1;
@@ -180,9 +159,8 @@ public:
     other.operation = 4;
     Assert::IsFalse(Encoding::FingerprintOf(other) == fingerprint);
     other = MachineRetry();
-    std::get<Encoding::MachineRoute>(other.route).passedHandles[0].object = Name(0x79);
+    other.route.passedHandles[0].object = Name(0x79);
     Assert::IsFalse(Encoding::FingerprintOf(other) == fingerprint);
-    RequireFault(EncodingFault::Contradiction, Encoding::FingerprintOf(ChannelRead()));
   }
 
   TEST_METHOD(AnIntentMadeWhileServingAnotherIsDerivedFromIt)
@@ -195,14 +173,14 @@ public:
   TEST_METHOD(Answers)
   {
     AnswerRecord answer = Answer(Outcome::Done);
-    answer.results = Encoding::ChannelResults{.handles = {5}};
+    answer.handles = {{.object = Name(0x73), .delegation = {}}};
     answer.values = {1, 2, 3};
     RequireAnswer(SAMPLE_ANSWER_DONE, answer);
 
     answer = Answer(Outcome::Done);
     answer.detail = 256;
     answer.isWorkOwed = true;
-    answer.results = Encoding::MachineResults{.handles = {{.object = Name(0x73), .delegation = {}}}};
+    answer.handles = {{.object = Name(0x73), .delegation = {}}};
     RequireAnswer(SAMPLE_ANSWER_OWED, answer);
 
     answer = Answer(Outcome::Rejected);
@@ -210,7 +188,6 @@ public:
     RequireAnswer(SAMPLE_ANSWER_REJECTED, answer);
 
     answer = Answer(Outcome::NeedsChecking);
-    answer.results = Encoding::MachineResults{};
     RequireAnswer(SAMPLE_ANSWER_NEEDS_CHECKING, answer);
   }
 
@@ -244,7 +221,7 @@ public:
     answer.values = {1};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteAnswerRecord(answer));
     answer = Answer(Outcome::TimedOut);
-    answer.results = Encoding::ChannelResults{.handles = {1}};
+    answer.handles = {{.object = Name(0x73), .delegation = {}}};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteAnswerRecord(answer));
     answer = Answer(Outcome::NotYetSynced);
     answer.values = {1};

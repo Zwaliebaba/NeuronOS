@@ -27,7 +27,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <span>
-#include <variant>
 
 namespace Neuron::EncodingFuzz
 {
@@ -58,9 +57,9 @@ template <auto Read, auto Write> void CheckRecord(std::span<const std::uint8_t> 
 void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 {
   CheckRecord<Encoding::ReadCallRecord, Encoding::WriteCallRecord>(_bytes);
-  // Every call to another machine that is read has a fingerprint, and no other call does.
+  // Every call that is read has a fingerprint.
   const auto call = Encoding::ReadCallRecord(_bytes);
-  Require(!call || Encoding::FingerprintOf(*call).has_value() == std::holds_alternative<Encoding::MachineRoute>(call->route));
+  Require(!call || Encoding::FingerprintOf(*call).has_value());
 }
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;

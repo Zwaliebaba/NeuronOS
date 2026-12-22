@@ -135,11 +135,12 @@ ordering of partitions, crashes and clock skew up to a stated bound, and checks 
 hold. It is a unit test and needs no port. That is a bounded search and not a proof; a model in
 another notation may be added beside it, and is not required.
 
-- **IPC, and what the platform contract leaves open** — confinement on Linux, and what
-  [Platform.md](Platform.md#deferred) lists. The interface a port implements for the first stage, how
-  Windows confines a process, and how a channel pushes back on its sender are settled
-  ([ADR-025](ADR/ADR-025-the-platform-contract.md)). For IPC, the framing, canceling and backpressure are
-  settled ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)), and so is what a call carries
+- **IPC, and what the platform contract leaves open** — the calls that later services add, and
+  confinement on Linux ([Platform.md](Platform.md#deferred)). The interface a port implements for
+  the first stage and how Windows confines a process are settled
+  ([ADR-025](ADR/ADR-025-the-platform-contract.md)). So are the IPC's framing, canceling and
+  backpressure ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)), the calls between the
+  first services ([ADR-111](ADR/ADR-111-the-calls-between-the-services.md)), and what a call carries
   ([Components.md](Components.md#what-a-call-carries)). A handle is invalidated explicitly when
   the service holding it restarts.
 - **Networking and peer sessions** — the session between your devices. The platform carries IP;
