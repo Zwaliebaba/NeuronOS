@@ -23,7 +23,7 @@ each choice here is what the launcher has to read, and from whom.
 |---|---|---|
 | Object store | storage | broker, runtime |
 | Network gate | network | broker |
-| Identity broker | nothing | gate, object store, runtime |
+| Identity broker | later channels | gate, object store, runtime |
 | Placement scheduler | nothing | runtime |
 | Runtime | later channels | broker, object store, placement scheduler, each instance |
 | Instance | nothing | runtime |

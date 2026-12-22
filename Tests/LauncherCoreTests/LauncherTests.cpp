@@ -167,7 +167,7 @@ public:
 
   TEST_METHOD(AnyOtherServiceTakesEverythingWithIt)
   {
-    for (const std::string_view program : {"ObjectStore", "Gate", "Broker", "RuntimeService"})
+    for (const std::string_view program : {"ObjectStore", "Broker", "RuntimeService"})
     {
       SimulatedInstallation installation;
       installation.LaunchAndSettle();
@@ -190,14 +190,16 @@ public:
     }
   }
 
-  TEST_METHOD(WithABrokerThatTakesANewChannelTheGateIsReplacedAlone)
+  TEST_METHOD(TheGateIsReplacedAloneAndReachesTheSameBroker)
   {
-    SimulatedInstallation installation(1, GateAlonePlan());
+    SimulatedInstallation installation;
     installation.LaunchAndSettle();
     const auto before = Services(installation);
+    const ProcessNumber instance = installation.The("Instance");
     installation.Simulation().Crash(installation.The("Gate"));
     installation.Simulation().RunFor(SECOND);
     Assert::AreEqual<std::size_t>(1, ReplacedCount(before, Services(installation)));
+    Assert::IsTrue(instance == installation.The("Instance"));
     installation.RequireLine("Broker: answered by Gate", 2);
     installation.RequireLine("Gate: answered by Broker", 2);
     Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
@@ -205,7 +207,7 @@ public:
 
   TEST_METHOD(AServiceThatKeepsEndingIsTriedLessAndLessOften)
   {
-    for (const std::string_view program : {"Placement", "Gate"})
+    for (const std::string_view program : {"Placement", "Gate", "ObjectStore"})
     {
       SimulatedInstallation installation;
       installation.LaunchAndSettle();
@@ -215,7 +217,7 @@ public:
       // Waits of 0.1 s doubling to 51.2 s are ten starts in 102 s, and then one follows each minute.
       const std::size_t starts = installation.CountOf("started and ending");
       Assert::IsTrue(starts >= 17 && starts <= 19, std::format(L"{} starts", starts).c_str());
-      Assert::IsTrue((installation.CountOf("RuntimeService: started") == 1) == (program == "Placement"));
+      Assert::IsTrue((installation.CountOf("RuntimeService: started") == 1) == (program != "ObjectStore"));
       Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
     }
   }
@@ -232,7 +234,7 @@ public:
     {
       SimulatedInstallation installation(seed, LauncherCore::NEURONCORE_PLAN, settings);
       installation.LaunchAndSettle();
-      installation.Simulation().Crash(installation.The("Gate"));
+      installation.Simulation().Crash(installation.The("Broker"));
       Assert::IsTrue(
         installation.Simulation().RunUntil([&] { return installation.CountOf("Every service is started again") == 1; }, 3 * SECOND));
       const std::uint64_t heard = installation.Simulation().NowNanoseconds();
@@ -323,7 +325,7 @@ public:
     constexpr std::array<std::string_view, 6> PROGRAMS{"ObjectStore", "Gate", "Broker", "Placement", "RuntimeService", "Instance"};
     for (std::uint64_t seed = 1; seed <= 150; ++seed)
     {
-      SimulatedInstallation installation(seed, seed % 2 == 0 ? GateAlonePlan() : LauncherCore::NEURONCORE_PLAN);
+      SimulatedInstallation installation(seed);
       SimulatedPlatform::SeededNumbers numbers(seed);
       installation.Launch();
       for (int crash = 0; crash < 6; ++crash)

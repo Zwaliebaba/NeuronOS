@@ -66,7 +66,8 @@ public:
   {
     Assert::IsTrue(Granted(&Platform::ProcessGrants::network) == std::set{InstallationProcess::Gate});
     Assert::IsTrue(Granted(&Platform::ProcessGrants::storage) == std::set{InstallationProcess::ObjectStore});
-    Assert::IsTrue(Granted(&Platform::ProcessGrants::receivesChannels) == std::set{InstallationProcess::RuntimeService});
+    Assert::IsTrue(Granted(&Platform::ProcessGrants::receivesChannels) ==
+                   std::set{InstallationProcess::Broker, InstallationProcess::RuntimeService});
   }
 
   TEST_METHOD(TheGateReachesTheBrokerAndNobodyElse)
@@ -84,15 +85,15 @@ public:
     LauncherCore::InstallationPlan plan = NEURONCORE_PLAN;
     for (LauncherCore::ServicePlan& service : plan.services)
     {
-      Assert::AreEqual(service.service == InstallationProcess::Placement, service.isReplacedAlone);
-      service.isReplacedAlone = service.isReplacedAlone || service.service == InstallationProcess::Gate;
-    }
-    Assert::IsFalse(LauncherCore::CanBeCarriedOut(plan));
-    for (LauncherCore::ServicePlan& service : plan.services)
-    {
-      service.grants.receivesChannels = service.grants.receivesChannels || service.service == InstallationProcess::Broker;
+      const bool isAlone = service.service == InstallationProcess::Placement || service.service == InstallationProcess::Gate;
+      Assert::AreEqual(isAlone, service.isReplacedAlone);
     }
     Assert::IsTrue(LauncherCore::CanBeCarriedOut(plan));
+    for (LauncherCore::ServicePlan& service : plan.services)
+    {
+      service.grants.receivesChannels = service.grants.receivesChannels && service.service != InstallationProcess::Broker;
+    }
+    Assert::IsFalse(LauncherCore::CanBeCarriedOut(plan));
   }
 
   TEST_METHOD(TheWaitDoublesUpToAMinuteAndIsForgottenAfterAGoodRun)
