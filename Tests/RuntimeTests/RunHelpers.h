@@ -32,6 +32,9 @@ namespace Neuron::RuntimeTests
 inline constexpr std::uint64_t NO_BUDGET = std::numeric_limits<std::uint64_t>::max();
 inline constexpr std::uint64_t TEST_FRAME_SLOT_COUNT_MAX = 1u << 20u;
 
+/// The handles a component in a group may hold beside those of its imports: few, so that a test can fill the table.
+inline constexpr std::uint32_t TEST_RECEIVED_HANDLE_COUNT_MAX = 4;
+
 /// What a test says when an expectation fails: the instruction or the program it was about.
 inline std::wstring Wide(std::string_view _text)
 {
@@ -273,7 +276,9 @@ private:
       provided.push_back(Runtime::ProvidedInterface{.hash = m_components[provides.part]->Interfaces()[provides.interfaceIndex].hash,
                                                     .messageBytesMax = provides.messageBytesMax});
     }
-    auto started = Runtime::Instance::Start(components, provided, Runtime::InstanceLimits{.frameSlotCountMax = _frameSlotCountMax});
+    auto started = Runtime::Instance::Start(
+      components, provided,
+      Runtime::InstanceLimits{.frameSlotCountMax = _frameSlotCountMax, .receivedHandleCountMax = TEST_RECEIVED_HANDLE_COUNT_MAX});
     if (!started.has_value())
     {
       return started.error();
