@@ -122,13 +122,19 @@ on. Everything else takes a root key.
   a merged description that any device, including a node cleared for almost nothing, could rewrite.
 - **Every device chains what it signs.** Each item that leaves a lasting trace — a key event, a
   change, the first send of an intent — carries a number, counting upwards by one, and the hash of
-  the item numbered one below it. The identity broker makes the number durable before the item
-  leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
+  the **link** numbered one below it. A link is a hash over the device, the number, the link before
+  it and the item's own hash ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)). The identity
+  broker makes the number durable before the item leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
   without a gap: a number and two hashes per item, synced with your key-event log to every device,
   including one that does not hold the objects. Calls are not chained: a device that knows of a
   suspension refuses the suspended device's calls outright.
+- **A chain can be checked without its items** *(follows)*. A device that passes a chain on may be
+  the thief's. From the items' hashes alone a receiver works out each link, up to the one that was
+  signed or that a cut names. Were the signature over the item's own hash, only a holder of the
+  item could tell which one it follows, and a stolen device could show later work as standing below
+  a cut.
 - **A removal or a suspension states a cut, and a cut names a link.** The event that suspends or
-  removes a device says "accept this device's work up to number *n*, the item with hash *h*": the
+  removes a device says "accept this device's work up to number *n*, the link with hash *h*": the
   end of that device's chain as the event's signer holds it without a gap. An item is at or below
   the cut only if the chain leads back to it from that link. A number alone would be written by the
   very device the cut is aimed at; with the link, a stolen device can sign nothing new below a
@@ -403,7 +409,7 @@ This section was accepted by the owner on 2026-12-22. It shapes the format of ev
 change, and the rules that admit one, so it was settled before those are written as code.
 
 - **A signature is made over one link of a signing chain, and covers every item behind that link
-  that was made under the same working key.** Each item names the hash of the item before it
+  that was made under the same working key.** Each item names the hash of the link before it
   ([Device lifecycle](#device-lifecycle)) and the working-key certificate it was made under, so
   one signature on a later link vouches for all of them. A device signs the last item of what it
   sends together, and does not have to sign each.

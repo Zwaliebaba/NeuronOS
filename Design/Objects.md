@@ -18,7 +18,7 @@ There are no paths and no files. All state is objects, of two kinds:
 - **Heads** are the mutable things you work with: a document, a notebook, the workspace, a
   key-event log. A head is a **history of signed changes**, each naming by hash the changes it
   follows. Each change is also a link on its signer's chain — it carries the signer's running
-  number and the hash of the item the signer numbered one below
+  number and the hash of the signer's link numbered one below
   ([Identity.md](Identity.md#device-lifecycle)) — and cites the position in your key-event log
   that its signer knew. Those two are what let every device judge it the same way
   ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
@@ -66,6 +66,7 @@ another, whatever its bytes are (AGENTS.md R28).
 | Call | 13 |
 | Intent | 14 |
 | Request | 15 |
+| Chain link | 16 |
 
 Kinds 9 to 15 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
 
