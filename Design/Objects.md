@@ -1,10 +1,10 @@
 # Objects, sync and consistency
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
+**Status:** first design, agreed with the owner; last changed 2026-12-22, when
+the owner accepted the one section that was still a draft. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
 trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
-[Identity.md](Identity.md) for principals, keys and capabilities. One section is a draft that the
-owner has not yet reviewed, and says so at its head.
+[Identity.md](Identity.md) for principals, keys and capabilities.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -147,7 +147,7 @@ is untrusted storage, and it needed no new encryption ([Off-site backup](#off-si
 
 ### What the algorithms must give
 
-**This section is a draft for the owner's review.** It comes from a review of the designs
+This section was accepted by the owner on 2026-12-22. It comes from a review of the designs
 (2026-12-19) and chooses no algorithm. It says what the ADRs that choose them
 ([Deferred](#deferred)) have to meet. Each point follows from something already decided in this
 document, and none can be put right once data has left your devices.
