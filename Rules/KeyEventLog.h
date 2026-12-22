@@ -28,8 +28,9 @@ inline constexpr std::array<std::size_t, KEY_EVENT_LAYER_COUNT> KEY_EVENT_LAYER_
 /// The most events JudgeLog takes at all: every layer full.
 inline constexpr std::size_t KEY_EVENT_CEILING = 32 + 512 + 512 + 512;
 
-/// The most suspensions one device has in force. Of more, those with the lowest numbers stay, and of equal numbers
-/// those with the lower hash, so that every holder of the same events keeps the same ones.
+/// The most suspensions one device has in force. Of more that are given, void ones included, those with the lowest
+/// numbers stay, and of equal numbers those with the lower hash, so that every holder of the same events keeps the
+/// same ones. The rest do not count toward the ceiling of their layer.
 inline constexpr std::size_t SUSPENSIONS_PER_DEVICE_CEILING = 64;
 
 [[nodiscard]] std::size_t LayerOf(KeyEventKind _kind) noexcept;
@@ -52,7 +53,8 @@ enum class EventStanding : std::uint8_t
   /// A removal of a device that is void only because the identity is contested. Until a switch ends the contest the
   /// device stays removed and the cut holds, and nothing else the event says has effect: it names no heir (ADR-032).
   Kept,
-  /// A suspension that would count, by a device that has as many in force as one device may. It has no effect.
+  /// A suspension by a device that has signed more than one device may have in force. It is not judged and has no
+  /// effect.
   Surplus
 };
 

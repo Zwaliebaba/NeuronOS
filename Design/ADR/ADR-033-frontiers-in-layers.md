@@ -1,8 +1,10 @@
 # ADR-033 — Frontiers in layers, so that a flood never blocks the event that ends it
 
-**Status:** proposed, not yet reviewed by the owner and not yet implemented. It changes what a key event says it had
-seen, which is part of the encoding of [ADR-043](ADR-043-the-canonical-encodings.md), so it is settled before the
-first record is kept. Two tests in `RulesTests` show the fault as the rules stand.
+**Status:** chosen by the owner on 2026-12-22 ("Frontiers in layers"). The text grew in three revisions as the
+identity broker, the encodings and the harness each showed a version wrong; **the section "Third revision" is what
+holds**, and the earlier sections are kept for the reasons they give. It changes what a key event says it had seen,
+which is part of the encoding of [ADR-043](ADR-043-the-canonical-encodings.md), so it goes in before the first
+record is kept.
 
 ## Context
 
@@ -203,12 +205,24 @@ every heir as the whole log does.
 
 ### What was run
 
-81 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders
+82 tests under clang 23 with the address and undefined-behaviour sanitizers. The harness at depth 3 with the holders
 checked at every depth: 111,768 and 177,212 logs. The same again with every event resting on every event that claims
 to have made its key a root key, void or not, which is what a made-up event may do. Not yet built by MSVC.
 
 ### Limits found and left
 
+- The number of a suspension is its signer's claim, so the 64 that stay are the signer's to choose. A stolen device
+  that counts downwards pushes one of its own suspensions out with each new one: every holder checks, judges, writes
+  and drops again, and who is suspended moves back and forth, until the device is removed, which the layer above
+  always admits. A store may limit how many events of one signer it takes in a period. That limit answers "not yet"
+  and never "refused", so that holders still end with the same events.
+- A stolen device can sign a suspension with a number near the top. The lift that ends it reaches that far, so every
+  suspension the device signs after it is back in your hands is ended already. The broker says so when it signs such
+  a lift, and advises removing the device and adding it again.
+- The 64 are counted before anything is judged, over every suspension of the signer that is given, void ones
+  included. A void one is dropped, and what it kept out is taken when it is offered again.
+- More events than every layer full are not judged at all (1,568). Whoever feeds the judge gives it one signer's
+  suspensions 64 at a time at most.
 - A removal by omission is not a removal: a replacement that leaves a device's addition unnamed voids it, and while
   a contest lasts that is kept, but a switch that names the addition brings the device back. The broker removes a
   device with a removal.

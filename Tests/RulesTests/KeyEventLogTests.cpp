@@ -554,15 +554,34 @@ public:
     Assert::IsTrue(SpentCount(judged) == flood);
   }
 
+  TEST_METHOD(OneDevicesFloodInOneBatchLeavesItsLayerJudged)
+  {
+    // More suspensions by the laptop than their whole layer holds, given at once. All but what one device may have in
+    // force are surplus before anything is judged, so the layer is not over its ceiling and the phone's suspension of
+    // the laptop is judged.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    for (std::uint32_t count = 0; count < Rules::KEY_EVENT_LAYER_CEILINGS[3] + 100; ++count)
+    {
+      world.Add(MakeSuspend(Id(1000 + count), LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)), household);
+    }
+    world.Add(MakeSuspend(Id(20), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.fault == Rules::LogFault::None);
+    Expect(judged, Id(20), EventStanding::Counts);
+    Assert::IsTrue(Count(judged, EventStanding::Counts, KeyEventKind::Suspend) == Rules::SUSPENSIONS_PER_DEVICE_CEILING + 1);
+    Assert::IsTrue(SpentCount(judged) == Rules::KEY_EVENT_LAYER_CEILINGS[3] + 100 - Rules::SUSPENSIONS_PER_DEVICE_CEILING);
+  }
+
   TEST_METHOD(AFullLayerOfSuspensionsLeavesTheLayersAboveJudged)
   {
-    // Past the ceiling of their layer the suspensions are not judged at all. The removal is in the layer above, is
-    // judged, and what it leaves of the flood is nothing.
+    // It takes many devices to put the layer of suspensions over its ceiling: here made-up ones, each signing one.
+    // The suspensions are then not judged at all. The removal is in the layer above, and is judged.
     World world = Household();
     const std::vector<Crypto::Hash256> household = HouseholdFrontier();
     for (std::uint32_t count = 0; count <= Rules::KEY_EVENT_LAYER_CEILINGS[3]; ++count)
     {
-      world.Add(MakeSuspend(Id(1000 + count), LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)), household);
+      world.Add(MakeSuspend(Id(1000 + count), count == 0 ? LAPTOP : Id(3000 + count), PHONE, LinkAt(PHONE_TAG, 1)), household);
     }
     world.Add(MakeRemove(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
     const Rules::JudgedLog judged = world.Judge();

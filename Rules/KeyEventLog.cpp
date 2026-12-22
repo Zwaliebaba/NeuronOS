@@ -68,6 +68,8 @@ struct Workings
   std::vector<std::size_t> subjectSource;
   // For each event, the events it says it rests on.
   std::vector<std::vector<std::size_t>> restsOn;
+  // 1 for a suspension beyond what its signer may have in force. It is not judged.
+  std::vector<std::uint8_t> isSurplus;
 };
 
 // Whether `_event` rests on `_on`, directly or through what it rests on. That is what "after" means for a switch: an
@@ -739,10 +741,36 @@ enum class Settled : std::uint8_t
   _log.standings.assign(eventCount, EventStanding::Incomplete);
   _log.isSpent.assign(eventCount, 0);
 
-  std::array<std::size_t, KEY_EVENT_LAYER_COUNT> layerSizes{};
-  for (const KeyEvent& event : _log.events)
+  // One device has only so many suspensions in force (ADR-033). Of all it signed that are given, those with the
+  // lowest numbers stay; the events are in the order of their hashes, so of equal numbers the lower hash stays. The
+  // rest are not judged and do not count toward the ceiling of their layer, so that one device's flood, arriving at
+  // once, does not put the layer over it.
+  _workings.isSurplus.assign(eventCount, 0);
+  std::vector<std::size_t> suspensions;
+  for (std::size_t index = 0; index < eventCount; ++index)
   {
-    ++layerSizes[LayerOf(event.kind)];
+    if (_log.events[index].kind == KeyEventKind::Suspend)
+    {
+      suspensions.push_back(index);
+    }
+  }
+  std::stable_sort(suspensions.begin(), suspensions.end(), [&](std::size_t _left, std::size_t _right)
+                   {
+                     const KeyEvent& left = _log.events[_left];
+                     const KeyEvent& right = _log.events[_right];
+                     return left.signer != right.signer ? left.signer < right.signer : left.number < right.number;
+                   });
+  std::size_t inForce = 0;
+  for (std::size_t place = 0; place < suspensions.size(); ++place)
+  {
+    inForce = place != 0 && _log.events[suspensions[place - 1]].signer == _log.events[suspensions[place]].signer ? inForce + 1 : 1;
+    _workings.isSurplus[suspensions[place]] = inForce > SUSPENSIONS_PER_DEVICE_CEILING ? 1 : 0;
+  }
+
+  std::array<std::size_t, KEY_EVENT_LAYER_COUNT> layerSizes{};
+  for (std::size_t index = 0; index < eventCount; ++index)
+  {
+    layerSizes[LayerOf(_log.events[index].kind)] += _workings.isSurplus[index] != 0 ? 0u : 1u;
   }
   for (std::size_t layer = 0; layer < KEY_EVENT_LAYER_COUNT; ++layer)
   {
@@ -760,7 +788,7 @@ enum class Settled : std::uint8_t
   for (std::size_t index = 0; index < eventCount; ++index)
   {
     const KeyEvent& event = _log.events[index];
-    isLeftOut[index] = _log.isLayerOverCeiling[LayerOf(event.kind)] ? 1 : 0;
+    isLeftOut[index] = _log.isLayerOverCeiling[LayerOf(event.kind)] || _workings.isSurplus[index] != 0 ? 1 : 0;
     const std::array<Crypto::Hash256, 2> devices{event.signer, event.subject};
     const std::span<const Crypto::Hash256> rests =
       event.kind == KeyEventKind::Suspend ? std::span<const Crypto::Hash256>(devices) : event.restsOn;
@@ -975,31 +1003,12 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
   }
   judged.standings = JudgeWithin(judged, workings, within, judged.isContested, &judged.isSpent);
 
-  // One device has only so many suspensions in force (ADR-033). Those with the lowest numbers stay; the events are in
-  // the order of their hashes, so of equal numbers the lower hash stays.
-  std::vector<std::size_t> suspensions;
   for (std::size_t index = 0; index < eventCount; ++index)
   {
-    if (CountsAs(judged, judged.standings, index, KeyEventKind::Suspend))
+    if (workings.isSurplus[index] != 0)
     {
-      suspensions.push_back(index);
-    }
-  }
-  std::stable_sort(suspensions.begin(), suspensions.end(),
-                   [&](std::size_t _left, std::size_t _right)
-                   {
-                     const KeyEvent& left = judged.events[_left];
-                     const KeyEvent& right = judged.events[_right];
-                     return left.signer != right.signer ? left.signer < right.signer : left.number < right.number;
-                   });
-  std::size_t inForce = 0;
-  for (std::size_t place = 0; place < suspensions.size(); ++place)
-  {
-    inForce = place != 0 && judged.events[suspensions[place - 1]].signer == judged.events[suspensions[place]].signer ? inForce + 1 : 1;
-    if (inForce > SUSPENSIONS_PER_DEVICE_CEILING)
-    {
-      judged.standings[suspensions[place]] = EventStanding::Surplus;
-      judged.isSpent[suspensions[place]] = 1;
+      judged.standings[index] = EventStanding::Surplus;
+      judged.isSpent[index] = 1;
     }
   }
 
