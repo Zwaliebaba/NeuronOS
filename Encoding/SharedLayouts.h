@@ -1,0 +1,158 @@
+// Encoding/SharedLayouts.h
+//
+// The layouts of what several records are made of: names, times, links, keys, principals and chunks.
+// Like Encoding/Layout.h, this header is for the .cpp files of Encoding.
+#pragma once
+
+#include "Crypto/HashKind.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/Layout.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+/// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
+inline constexpr std::uint64_t TIME_NANOSECONDS_MAX = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+
+[[nodiscard]] inline bool IsZero(const Crypto::Hash256& _hash) noexcept
+{
+  return _hash == Crypto::Hash256{};
+}
+
+/// A hash where something has to be named. Zeros are what a field holds that nobody filled in.
+template <class Archive> void DescribeName(Archive& _archive, typename Archive::template Field<Crypto::Hash256>& _name) noexcept
+{
+  _archive.Hash(_name);
+  _archive.Require(!IsZero(_name), EncodingFault::NameMissing);
+}
+
+/// Names that are a set: in ascending order, compared as bytes, and each once.
+template <class Archive>
+void DescribeNames(Archive& _archive, typename Archive::template Field<std::vector<Crypto::Hash256>>& _names, std::size_t _minCount,
+                   std::size_t _maxCount) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_names, _minCount, _maxCount,
+                [&_archive, &previous](auto& _name)
+                {
+                  DescribeName(_archive, _name);
+                  // The first is above zeros too, since no name is zeros.
+                  _archive.Require(previous < _name, EncodingFault::NotInOrder);
+                  previous = _name;
+                });
+}
+
+template <class Archive> void DescribeLogPosition(Archive& _archive, typename Archive::template Field<LogPosition>& _position) noexcept
+{
+  DescribeNames(_archive, _position, 1, LOG_POSITION_EVENTS_MAX);
+}
+
+/// Nanoseconds since 1970-01-01 00:00 UTC.
+template <class Archive> void DescribeTime(Archive& _archive, typename Archive::template Field<std::uint64_t>& _timeNanoseconds) noexcept
+{
+  _archive.U64(_timeNanoseconds);
+  _archive.Require(_timeNanoseconds >= 1 && _timeNanoseconds <= TIME_NANOSECONDS_MAX, EncodingFault::TimeOutOfRange);
+}
+
+/// When something was issued, and when it ends, which is later.
+template <class Archive>
+void DescribeLifetime(Archive& _archive, typename Archive::template Field<std::uint64_t>& _issuedAtNanoseconds,
+                      typename Archive::template Field<std::uint64_t>& _expiresAtNanoseconds) noexcept
+{
+  DescribeTime(_archive, _issuedAtNanoseconds);
+  DescribeTime(_archive, _expiresAtNanoseconds);
+  _archive.Require(_issuedAtNanoseconds < _expiresAtNanoseconds, EncodingFault::TimeOutOfRange);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ItemLink>& _link) noexcept
+{
+  _archive.U64(_link.number);
+  _archive.Hash(_link.hash);
+  _archive.Require((_link.number == 0) == IsZero(_link.hash), EncodingFault::BadLink);
+}
+
+/// A link that names an item, and not the place before the first.
+template <class Archive> void DescribeItem(Archive& _archive, typename Archive::template Field<ItemLink>& _link) noexcept
+{
+  Describe(_archive, _link);
+  _archive.Require(_link.number != 0, EncodingFault::BadLink);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainPlace>& _place) noexcept
+{
+  _archive.U64(_place.number);
+  _archive.Hash(_place.previous);
+  _archive.Require(_place.number != 0 && (_place.number == 1) == IsZero(_place.previous), EncodingFault::BadLink);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SigningDevice>& _signer) noexcept
+{
+  DescribeName(_archive, _signer.device);
+  DescribeName(_archive, _signer.certificate);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Delegation>& _delegation) noexcept
+{
+  DescribeName(_archive, _delegation.token);
+  _archive.Optional(_delegation.hostingDecision, [&_archive](auto& _decision) { DescribeName(_archive, _decision); });
+}
+
+/// Algorithm numbers in ascending order, each once. `_previous` starts at zero, which is never an algorithm.
+template <class Archive>
+void DescribeAlgorithm(Archive& _archive, typename Archive::template Field<std::uint32_t>& _algorithm, std::uint32_t& _previous) noexcept
+{
+  _archive.U32(_algorithm);
+  _archive.Require(_algorithm != 0, EncodingFault::UnknownNumber);
+  _archive.Require(_previous < _algorithm, EncodingFault::NotInOrder);
+  _previous = _algorithm;
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyGroup>& _group) noexcept
+{
+  std::uint32_t previous = 0;
+  _archive.List(_group.keys, 1, KEY_GROUP_KEYS_MAX,
+                [&_archive, &previous](auto& _key)
+                {
+                  DescribeAlgorithm(_archive, _key.algorithm, previous);
+                  _archive.Bytes(_key.bytes, 1, PUBLIC_KEY_BYTES_MAX);
+                });
+}
+
+template <> struct LastNumber<DeviceRole>
+{
+  static constexpr DeviceRole VALUE = DeviceRole::Node;
+};
+
+template <> struct LastNumber<NodePlace>
+{
+  static constexpr NodePlace VALUE = NodePlace::Rented;
+};
+
+template <> struct LastNumber<PrincipalKind>
+{
+  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
+{
+  _archive.Enumerated(_principal.kind);
+  DescribeName(_archive, _principal.name);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ManifestChunk>& _chunk) noexcept
+{
+  DescribeName(_archive, _chunk.address);
+  DescribeName(_archive, _chunk.epoch);
+  DescribeName(_archive, _chunk.writer);
+}
+
+} // namespace Neuron::Encoding

@@ -1,0 +1,245 @@
+// Encoding/RuntimeBrokerCalls.h
+//
+// The calls between the runtime and the identity broker (ADR-111). The runtime holds instances, handles and content.
+// The broker holds the keys, judges, numbers and signs, and is the only way out of the machine.
+//
+// Whatever takes a number on this device's signing chain is asked of the broker, which numbers it, signs it and has
+// the object store commit it, before it answers or sends anything. What must become durable in the same step goes
+// with the request.
+//
+// A call to an active object takes the same road wherever its host is. One whose receiver is this device comes back
+// to the runtime as ServeCall without passing the gate.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/CallRecord.h"
+#include "Encoding/EncodingFault.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/ServiceAnswer.h"
+#include "Encoding/ServiceParts.h"
+#include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+inline constexpr std::size_t HOSTS_MAX = 256;
+
+// ── The runtime asks the broker ──
+
+/// Which machines may run an active object, by the hosting decisions the broker holds that are in force.
+struct FindHosts
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const FindHosts&) const = default;
+};
+
+/// What a principal of this device's holds: what an activation or a started instance is handed.
+struct FindCapabilities
+{
+  Principal holder;
+
+  bool operator==(const FindCapabilities&) const = default;
+};
+
+/// Whether a holder still has a capability. *Rejected* with a PCode::Detail that says why not.
+struct CheckCapability
+{
+  Principal holder;
+  RemoteCapability capability;
+
+  bool operator==(const CheckCapability&) const = default;
+};
+
+/// Calls an active object. The broker adds what a call between machines needs beyond this (Encoding/CallRecord.h),
+/// makes the egress check, and answers with what the receiver said. *Unreachable* means that nothing was sent.
+struct SendCall
+{
+  Principal caller;
+  Crypto::Hash256 receiver{}; // a device, which may be this one
+  RemoteCapability capability;
+  Crypto::Hash256 interfaceHash{};
+  std::uint32_t operation = 0;
+  CallPurpose purpose;
+  EvidencePolicy evidence = EvidencePolicy::Yours;
+  std::vector<RemoteCapability> passedHandles;
+  std::vector<std::uint8_t> values;
+  /// Durable together with the call's link and before anything is sent: the runtime's own record that the intent has
+  /// been sent, and to whom. Only with a first send; empty otherwise.
+  std::vector<KeptValue> kept;
+
+  bool operator==(const SendCall&) const = default;
+};
+
+/// Writes a new version of an object. Its chunks are in the object store already. The broker makes the manifest and
+/// the change, because both hold the number that only it gives. *Conflict* where one device decides the object and
+/// the change does not follow its head.
+struct CommitVersion
+{
+  Crypto::Hash256 object{};
+  std::vector<Crypto::Hash256> follows; // in ascending order
+  std::optional<Delegation> delegation; // where the write is an agent's or an active object's
+  std::optional<Crypto::Hash256> intent;
+  std::uint32_t objectType = 0;
+  std::uint32_t contentVersion = 0;
+  std::vector<ManifestChunk> chunks;
+  std::optional<ServedIntent> served; // durable in the same step as the effect (AGENTS.md R22)
+  std::vector<KeptValue> kept;        // and so are these
+
+  bool operator==(const CommitVersion&) const = default;
+};
+
+/// Which of these changes count, by the key-event log and the chains as the broker holds them now.
+struct JudgeChanges
+{
+  std::vector<std::vector<std::uint8_t>> changes; // Change records
+
+  bool operator==(const JudgeChanges&) const = default;
+};
+
+/// Answered once a round trip with the device succeeds, and otherwise ends at its deadline. This is how work that
+/// waits for a machine learns that the way is open again.
+struct AwaitDevice
+{
+  Crypto::Hash256 device{};
+
+  bool operator==(const AwaitDevice&) const = default;
+};
+
+using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice>;
+
+struct HostsFound
+{
+  std::vector<HostCandidate> hosts; // in the hosting set's order
+
+  bool operator==(const HostsFound&) const = default;
+};
+
+/// `view` counts the broker's views of your identity: whatever was found under one is asked again once ViewChanged
+/// has named a later one.
+struct CapabilitiesFound
+{
+  std::uint64_t view = 0;
+  std::vector<GrantedCapability> capabilities;
+
+  bool operator==(const CapabilitiesFound&) const = default;
+};
+
+struct CapabilityChecked
+{
+  std::uint64_t view = 0;
+  GrantedCapability granted;
+
+  bool operator==(const CapabilityChecked&) const = default;
+};
+
+struct CallAnswered
+{
+  bool isWorkOwed = false;
+  std::vector<GrantedCapability> handles;
+  std::vector<std::uint8_t> values;
+
+  bool operator==(const CallAnswered&) const = default;
+};
+
+struct VersionCommitted
+{
+  std::optional<ItemLink> change; // the change's place on this device's chain and its name; none when it was refused
+  CommitRefusal refusal;
+
+  bool operator==(const VersionCommitted&) const = default;
+};
+
+enum class ChangeVerdict : std::uint8_t
+{
+  Admitted = 1,
+  Held = 2,    // for review: above its signer's cut
+  Refused = 3, // its signer never had the authority, or it is not on its signer's chain
+  NotYet = 4   // the broker lacks an event or a link that judging it takes
+};
+
+struct ChangesJudged
+{
+  std::uint64_t view = 0;
+  std::vector<ChangeVerdict> verdicts; // one for each change, in the same order
+
+  bool operator==(const ChangesJudged&) const = default;
+};
+
+struct DeviceReached
+{
+  bool operator==(const DeviceReached&) const = default;
+};
+
+using RuntimeToBrokerAnswer = ServiceAnswer<
+  std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached>>;
+
+// ── The broker asks the runtime ──
+
+/// A call for an active object here, from any of your machines, this one included. The broker has checked the caller,
+/// the capability, and that this device is a host. An intent that was served before is the runtime's to recognize.
+struct ServeCall
+{
+  Crypto::Hash256 callerDevice{};
+  Principal caller;
+  GrantedCapability capability; // of the object that is called
+  Crypto::Hash256 interfaceHash{};
+  std::uint32_t operation = 0;
+  CallPurpose purpose;
+  EvidencePolicy evidence = EvidencePolicy::Yours;
+  Crypto::Hash256 fingerprint{}; // FingerprintOf the call as it was signed
+  std::vector<GrantedCapability> passedHandles;
+  std::vector<std::uint8_t> values;
+
+  bool operator==(const ServeCall&) const = default;
+};
+
+/// The key-event log, a token or a hosting decision changed, or one expired. The runtime asks again about each
+/// handle it holds and each object it has open.
+struct ViewChanged
+{
+  std::uint64_t view = 0;
+
+  bool operator==(const ViewChanged&) const = default;
+};
+
+using BrokerToRuntime = std::variant<ServeCall, ViewChanged>;
+
+struct CallServed
+{
+  bool isWorkOwed = false; // only ever with Outcome::Done
+  std::vector<RemoteCapability> handles;
+  std::vector<std::uint8_t> values;
+
+  bool operator==(const CallServed&) const = default;
+};
+
+struct ViewTaken
+{
+  bool operator==(const ViewTaken&) const = default;
+};
+
+using BrokerToRuntimeAnswer = ServiceAnswer<std::variant<CallServed, ViewTaken>>;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToBroker(const RuntimeToBroker& _request) noexcept;
+[[nodiscard]] std::expected<RuntimeToBroker, EncodingFault> ReadRuntimeToBroker(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteRuntimeToBrokerAnswer(const RuntimeToBrokerAnswer& _answer) noexcept;
+[[nodiscard]] std::expected<RuntimeToBrokerAnswer, EncodingFault> ReadRuntimeToBrokerAnswer(std::span<const std::uint8_t> _bytes) noexcept;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToRuntime(const BrokerToRuntime& _request) noexcept;
+[[nodiscard]] std::expected<BrokerToRuntime, EncodingFault> ReadBrokerToRuntime(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteBrokerToRuntimeAnswer(const BrokerToRuntimeAnswer& _answer) noexcept;
+[[nodiscard]] std::expected<BrokerToRuntimeAnswer, EncodingFault> ReadBrokerToRuntimeAnswer(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

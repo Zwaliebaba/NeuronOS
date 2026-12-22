@@ -150,11 +150,52 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="EncodingSmoke.cpp" />
+    <ClCompile Include="AnswerRecord.cpp" />
+    <ClCompile Include="BrokerGateCalls.cpp" />
+    <ClCompile Include="BrokerStoreCalls.cpp" />
+    <ClCompile Include="CallRecord.cpp" />
+    <ClCompile Include="Change.cpp" />
+    <ClCompile Include="Credentials.cpp" />
+    <ClCompile Include="HostingDecision.cpp" />
+    <ClCompile Include="KeyEvent.cpp" />
+    <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="RuntimeBrokerCalls.cpp" />
+    <ClCompile Include="RuntimeInstanceCalls.cpp" />
+    <ClCompile Include="RuntimePlacementCalls.cpp" />
+    <ClCompile Include="RuntimeStoreCalls.cpp" />
+    <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="Token.cpp" />
+    <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="EncodingSmoke.h" />
+    <ClInclude Include="AnswerRecord.h" />
+    <ClInclude Include="BrokerGateCalls.h" />
+    <ClInclude Include="BrokerStoreCalls.h" />
+    <ClInclude Include="CallLayouts.h" />
+    <ClInclude Include="CallRecord.h" />
+    <ClInclude Include="Change.h" />
+    <ClInclude Include="Credentials.h" />
+    <ClInclude Include="EncodingFault.h" />
+    <ClInclude Include="HostingDecision.h" />
+    <ClInclude Include="KeptCalls.h" />
+    <ClInclude Include="KeyEvent.h" />
+    <ClInclude Include="Keys.h" />
+    <ClInclude Include="Layout.h" />
+    <ClInclude Include="Manifest.h" />
+    <ClInclude Include="PeerAddress.h" />
+    <ClInclude Include="RuntimeBrokerCalls.h" />
+    <ClInclude Include="RuntimeInstanceCalls.h" />
+    <ClInclude Include="RuntimePlacementCalls.h" />
+    <ClInclude Include="RuntimeStoreCalls.h" />
+    <ClInclude Include="ServiceAnswer.h" />
+    <ClInclude Include="ServiceLayouts.h" />
+    <ClInclude Include="ServiceParts.h" />
+    <ClInclude Include="SharedLayouts.h" />
+    <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="Token.h" />
+    <ClInclude Include="WorkingKeyCertificate.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\PCode\PCode.vcxproj">

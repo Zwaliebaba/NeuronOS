@@ -59,6 +59,15 @@ another, whatever its bytes are (AGENTS.md R28).
 | Epoch's record | 6 |
 | Component | 7 |
 | Interface | 8 |
+| Key group | 9 |
+| Working-key certificate | 10 |
+| Token | 11 |
+| Hosting decision | 12 |
+| Call | 13 |
+| Intent | 14 |
+| Request | 15 |
+
+Kinds 9 to 15 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -438,8 +447,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ciphertext must also commit to its key, so that it can't be made to open as two different
   contents under two keys. That matters once somebody other than you can write
   ([Identity.md](Identity.md#deferred)).
-- **Encodings and formats.** The exact format of manifests, changes, heads, chunks and backup
-  manifests.
+- **Encodings and formats.** The exact format of heads, chunks and backup manifests. Changes and
+  manifests have theirs ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
 - **The sync protocol** on the wire, and how devices find each other (*Networking* in
   [Vision.md](Vision.md#open-topics)).
 - **History.** How long old versions are kept, when history can be pruned while keeping the

@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Build/EncodingSamples.py: a second writer of the canonical encodings, from the tables in ADR-043.
+
+It shares no code with Encoding/, and has two uses:
+
+  the known answers   Tests/EncodingTests/Samples.h holds one or more samples of every record as this script writes
+                      them, and the hash of each from hashlib. EncodingTests builds the same values in C++ and must get
+                      the same bytes and the same names.
+  the fuzzer's seeds  RunFuzz.py gives every sample to EncodingFuzz, so no seed is committed (ADR-022).
+
+A change to an encoding is made in Encoding/, in ADR-043 and here, and the header is written again:
+
+  python Build/EncodingSamples.py            writes Tests/EncodingTests/Samples.h
+  python Build/EncodingSamples.py --check    fails when the committed header is not what this would write
+
+Nothing beyond the Python standard library.
+"""
+import argparse
+import hashlib
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
+
+# The kinds of a hash (Design/Objects.md, "What an object is").
+KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
+KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST = range(9, 16)
+
+# Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
+RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
+           "AnswerRecord", "Credentials", "SignatureRecord"]
+
+
+def u8(value):
+  return value.to_bytes(1, "little")
+
+
+def u16(value):
+  return value.to_bytes(2, "little")
+
+
+def u32(value):
+  return value.to_bytes(4, "little")
+
+
+def u64(value):
+  return value.to_bytes(8, "little")
+
+
+def hash_of(kind, data):
+  return hashlib.blake2b(u32(kind) + data, digest_size=32).digest()
+
+
+def name(fill):
+  """A made-up hash: 32 times one byte."""
+  return bytes([fill]) * 32
+
+
+ZEROS = bytes(32)
+VERSION = u16(1)
+START = 1_800_000_000_000_000_000  # nanoseconds since 1970, in 2027
+HOUR = 3_600_000_000_000
+
+
+def sized(data):
+  return u32(len(data)) + data
+
+
+def listed(elements):
+  return u32(len(elements)) + b"".join(elements)
+
+
+def optional(data):
+  return u8(0) if data is None else u8(1) + data
+
+
+def group(*keys):
+  """A key group: (algorithm, byte, count) for each key, whose bytes are all that byte."""
+  return listed([u32(algorithm) + sized(bytes([fill]) * count) for algorithm, fill, count in keys])
+
+
+def group_name(key_group):
+  return hash_of(KIND_KEY_GROUP, key_group)
+
+
+def by_name(*groups):
+  return listed(sorted(groups, key=group_name))
+
+
+def algorithms(signing, wrapping):
+  return listed([u32(number) for number in signing]) + listed([u32(number) for number in wrapping])
+
+
+def link(number, fill):
+  return u64(number) + (name(fill) if number else ZEROS)
+
+
+SIGNER = name(0x11) + name(0x12)  # device, certificate
+POSITION = listed([name(0x21), name(0x22)])
+LIFETIME = u64(START) + u64(START + HOUR)
+ROOT_ONE = group((1, 0x31, 32))
+ROOT_TWO = group((1, 0x32, 32))
+PAIR = group((1, 0x33, 32), (7, 0x34, 48))
+FALLBACK = group((2, 0x35, 32))
+
+
+def key_event(kind, body, seen=(0x21,)):
+  return VERSION + u8(kind) + listed([name(fill) for fill in seen]) + body
+
+
+def key_events():
+  inception = by_name(ROOT_ONE, ROOT_TWO) + group_name(FALLBACK) + PAIR + algorithms([1, 2], [7])
+  return {
+    "Inception": key_event(1, inception, seen=()),
+    "AddHomeDevice": key_event(2, u8(1) + u8(1) + PAIR + ROOT_ONE),
+    "AddRentedNode": key_event(2, u8(3) + u8(2) + u8(0) + ROOT_ONE + PAIR, seen=(0x21, 0x22)),
+    "Suspend": key_event(3, SIGNER + link(7, 0x41) + name(0x42) + link(5, 0x43)),
+    "LiftAcceptingNothing": key_event(4, name(0x42) + u8(1)),
+    "LiftAcceptingEverything": key_event(4, name(0x42) + u8(2)),
+    "LiftAcceptingUpTo": key_event(4, name(0x42) + u8(3) + link(6, 0x44)),
+    "RemoveWithoutHeir": key_event(5, name(0x42) + link(0, 0) + u8(0)),
+    "RemoveWithHeir": key_event(5, name(0x42) + link(5, 0x43) + u8(1) + name(0x45) + link(4, 0x46)),
+    "NameHeir": key_event(6, name(0x42) + name(0x45) + link(4, 0x46)),
+    "ReplaceRootKey": key_event(7, group_name(ROOT_ONE) + ROOT_TWO),
+    "SwitchRootKeys": key_event(8, FALLBACK + by_name(ROOT_TWO, PAIR) + name(0x47)),
+    "LowerTimeFloor": key_event(9, u64(START)),
+    "AcceptHeldWork": key_event(10, name(0x42) + link(9, 0x48)),
+    "SetAlgorithms": key_event(11, algorithms([2], [])),
+    "RotateRecoveryKey": key_event(12, PAIR),
+  }
+
+
+def tokens():
+  device = u8(1) + name(0x11)
+  invoke = u8(1) + name(0x51) + u32(4)
+  caveats = [u8(1) + name(0x52), u8(1) + name(0x53), u8(2) + u64(250_000), u8(3)]
+  return {
+    "TokenFromDevice": VERSION + device + SIGNER + POSITION + u8(0) + u8(2) + name(0x54) + invoke + listed([]) + LIFETIME,
+    "TokenFromActiveObject": VERSION + u8(3) + name(0x55) + SIGNER + POSITION + u8(1) + name(0x56) + optional(name(0x57))
+                             + u8(3) + name(0x58) + u8(2) + name(0x59) + u32(7) + listed(caveats) + LIFETIME,
+  }
+
+
+def changes():
+  head = VERSION + SIGNER
+  first, later = link_place(1, None), link_place(8, 0x61)
+  return {
+    "CreateCounter": head + first + POSITION + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
+    "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
+                          + optional(name(0x63) + name(0x64)),
+    "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
+                          + u8(0),
+    "Write": head + later + POSITION + optional(name(0x65) + optional(name(0x66))) + optional(name(0x67)) + u8(2) + name(0x68)
+             + listed([name(0x69), name(0x6A)]) + name(0x6B),
+  }
+
+
+def link_place(number, previous):
+  return u64(number) + (ZEROS if previous is None else name(previous))
+
+
+def calls():
+  interface, values = name(0x71), sized(b"\x05\x00\x00\x00")
+  intent = name(0x72) + u64(START + HOUR)
+  plain = name(0x73) + u8(0)
+  delegated = name(0x74) + optional(name(0x75) + optional(name(0x76)))
+  remote = POSITION + name(0x77) + u64(START) + u64(5_000_000_000) + u32(65536)
+  return {
+    "ChannelRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(1) + u64(1) + listed([]) + values,
+    "ChannelWrite": VERSION + interface + u32(0) + u8(2) + intent + u8(3) + u8(1) + u64(2) + listed([u64(9), u64(4)]) + sized(b""),
+    "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(2) + SIGNER + remote + plain + listed([]) + values,
+    "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + u8(2) + SIGNER + link_place(8, 0x61) + remote
+                        + delegated + listed([plain]) + values,
+    "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + u8(2) + SIGNER + remote + delegated + listed([plain])
+                    + values,
+  }
+
+
+def answers():
+  return {
+    "AnswerDone": VERSION + u8(1) + u8(2) + u32(0) + u8(0) + u8(1) + listed([u64(5)]) + sized(b"\x01\x02\x03"),
+    "AnswerOwed": VERSION + u8(1) + u8(2) + u32(256) + u8(1) + u8(2) + listed([name(0x73) + u8(0)]) + sized(b""),
+    "AnswerRejected": VERSION + u8(10) + u8(1) + u32(4) + u8(0) + u8(1) + listed([]) + sized(b""),
+    "AnswerNeedsChecking": VERSION + u8(14) + u8(3) + u32(0) + u8(0) + u8(2) + listed([]) + sized(b""),
+  }
+
+
+def signature_record(subject):
+  sign = lambda key_group, *signatures: group_name(key_group) + listed(
+    [u32(algorithm) + sized(bytes([fill]) * count) for algorithm, fill, count in signatures])
+  groups = sorted([sign(ROOT_ONE, (1, 0x81, 64)), sign(PAIR, (1, 0x82, 64), (7, 0x83, 100))])
+  return VERSION + subject + listed(groups)
+
+
+def samples():
+  """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
+  found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
+  certificate = VERSION + name(0x11) + POSITION + PAIR + LIFETIME
+  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME
+  found.append(("Certificate", "WorkingKeyCertificate", KIND_CERTIFICATE, certificate))
+  found += [(sample, "Token", KIND_TOKEN, data) for sample, data in tokens().items()]
+  found.append(("Hosting", "HostingDecision", KIND_HOSTING, hosting))
+  found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
+  chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
+  head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
+  found.append(("ManifestOfTwoChunks", "Manifest", KIND_MANIFEST, head + chunks))
+  found.append(("ManifestOfNothing", "Manifest", KIND_MANIFEST, head + listed([])))
+  found += [(sample, "CallRecord", KIND_CALL, data) for sample, data in calls().items()]
+  found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
+
+  items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
+  items.sort(key=lambda item: hash_of(item[1], item[2]))
+  credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
+  found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
+  found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
+  return found
+
+
+def named_values():
+  """Names that are not the hash of a whole record: a key group's, a derived intent's and a request's fingerprint."""
+  request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
+  return {
+    "PairName": group_name(PAIR),
+    "DerivedIntent": hash_of(KIND_INTENT, name(0x72) + u64(3)),
+    "RequestFingerprint": hash_of(KIND_REQUEST, request),
+  }
+
+
+def hex_lines(data):
+  text = data.hex()
+  lines = [text[start:start + 120] for start in range(0, len(text), 120)]
+  return "\n".join(f'  "{line}"' for line in lines)
+
+
+def constant(sample):
+  return "".join("_" + letter if letter.isupper() and index else letter for index, letter in enumerate(sample)).upper()
+
+
+def header():
+  parts = ["""// Tests/EncodingTests/Samples.h
+//
+// Written by Build/EncodingSamples.py, which is a second writer of the encodings and shares no code with Encoding/. Do
+// not edit it by hand. Each record is in hexadecimal, and beside it the hash that names it, from Python's hashlib.
+#pragma once
+
+#include <string_view>
+
+namespace Neuron::EncodingTests
+{
+
+// clang-format off
+"""]
+  for sample, _, kind, data in samples():
+    parts.append(f"inline constexpr std::string_view SAMPLE_{constant(sample)} =\n{hex_lines(data)};\n")
+    if kind is not None:
+      parts.append(f"inline constexpr std::string_view SAMPLE_{constant(sample)}_HASH =\n{hex_lines(hash_of(kind, data))};\n")
+  for sample, data in named_values().items():
+    parts.append(f"inline constexpr std::string_view SAMPLE_{constant(sample)} =\n{hex_lines(data)};\n")
+  parts.append("""// clang-format on
+
+} // namespace Neuron::EncodingTests
+""")
+  return "\n".join(parts)
+
+
+def main():
+  parser = argparse.ArgumentParser(description="Write the known answers of the canonical encodings.")
+  parser.add_argument("--check", action="store_true", help="fail when the committed header is out of date")
+  arguments = parser.parse_args()
+  text = header()
+  if arguments.check:
+    if not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != text:
+      print(f"EncodingSamples: {OUTPUT.relative_to(ROOT)} is not what this script writes; run it again", file=sys.stderr)
+      return 1
+    return 0
+  OUTPUT.write_text(text, encoding="utf-8", newline="\n")
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())
