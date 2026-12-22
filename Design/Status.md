@@ -33,8 +33,8 @@ nothing that joins the runtime to the port.
 |---|---|
 | Waiting, clocks, randomness, memory, console, start-up | Built |
 | Channels | Built |
-| Processes and confinement | Built, except the network and storage grants: a start that asks for either answers `Failed` |
-| UDP | Declared in the contract; answers `Failed` |
+| Processes and confinement | Built, except the storage grant: a start that asks for it answers `Failed` |
+| UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
 | Storage | Declared in the contract; answers `Failed` |
 | Hardware keys, display and input | Not in the contract, and not in the first stage |
 
@@ -60,7 +60,7 @@ Still to be built:
 - **The rules that decide authority and commitment, as code, with the harness that runs them
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
-- The UDP and storage rows of the Windows port.
+- The storage row of the Windows port.
 - A signature scheme for the software device keys, which needs an ADR first
   ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.

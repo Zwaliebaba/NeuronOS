@@ -23,6 +23,9 @@ to a running process, stopping one, and the probe that proves confinement. The n
 grants answer `Failed` until their rows. What the platform made exact is written under
 "Processes on Windows" below.
 
+UDP landed on 2026-12-22, with the network grant. What it found and decided is
+[ADR-037](ADR-037-udp-on-windows.md).
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
