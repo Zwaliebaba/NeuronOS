@@ -42,19 +42,26 @@ from the outcome's name.
 | **Waiting for approval** | none | An agent's action needs your approval and hasn't had it, for example because you are offline. Nothing has been sent. | agents ([Workspace.md](Workspace.md#approval)) |
 | **Not available offline** | none | No reachable device holds the object. | cache devices |
 | **Not committed** | none | The object's deciding device is unreachable, or the component that was serving the call faulted before it had sent any write of its own ([Components.md](Components.md#components-and-links)). | objects decided by one device, egress, the effects journal |
-| **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. | objects decided by one device |
+| **Conflict** | none | The deciding device was reached, and refused the write because another write it had already put in order came first. Not the answer of an active object that had sent a write of its own before its commit was refused: that is *needs checking*. | objects decided by one device |
 | **Busy** | none | The receiver did not start the work, because it had too much waiting. Trying again later is safe. | active objects ([ActiveObjects.md](ActiveObjects.md#calls)), any receiver |
 | **Unreachable** | none | The target machine could not be contacted at all, so the request was never sent. | calls between machines |
 | **Rejected** | none | The capability presented is invalid, expired or revoked, or the call is not one its protocol state allows ([Components.md](Components.md#handles-and-protocol-state)). | every capability check |
 | **Unsupported version** | none | The data or the call uses an encoding version this device doesn't support. | [Objects.md](Objects.md#what-an-object-is) |
 | **Not trusted** | none | The work ran on untrusted compute, but its evidence doesn't meet the caller's policy, so its result is withheld and nothing is committed. | untrusted compute |
 | **Timed out** | unknown | The deadline passed with no answer. **The operation may or may not have happened.** Whether a retry is safe depends on the receiver. | calls between machines |
-| **Needs checking** | unknown | The operation may have happened, and no retry is allowed: the intent's end has passed, the receiver has no record of a retry, an outside system can't promise a safe one, or the component that was serving the call faulted after it had sent a write of its own. It is looked up or put to you, never sent again by itself. | intents past their end, an heir, outside systems |
+| **Needs checking** | unknown | The operation may have happened, and no retry is allowed: the intent's end has passed, the receiver has no record of a retry, an outside system can't promise a safe one, or the component that was serving the call faulted, or had its own write refused, after it had sent a write of its own. It is looked up or put to you, never sent again by itself. | intents past their end, an heir, outside systems |
 
 **Unreachable promises that nothing was sent.** A request that was sent and never answered may have
 arrived, and is *timed out*. So the transport confirms, with a round trip, that the other machine is
 there before it sends any request; that requirement is part of the networking design
 ([Vision.md](Vision.md#open-topics)).
+
+**Conflict and not committed say that nothing happened, and that covers what the call sent on.** A
+caller told either is right to start again under a new intent. An active object's activation that
+has sent a write to another object and then finds its own commit refused can't say so: started
+again under a new intent, it would send the inner write a second time under a new ID. Its caller is
+answered *needs checking* ([ADR-060](ADR/ADR-060-the-runtime-service.md)). The owner decided this on
+2026-12-22.
 
 **Not committed and unreachable both mean that nothing happened**, and a caller may treat them
 alike. They differ in what they tell you: *unreachable* is about the machine you called, *not

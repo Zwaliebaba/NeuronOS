@@ -93,8 +93,8 @@ meet. This ADR does. What an instance is handed is in
   earlier run sent.
 - ***Conflict* after a write was sent on is answered *needs checking*.** Failure.md gives *conflict*
   the effect "none", and a caller told so is right to start again under a new intent, which would
-  send the inner write a second time under a new ID. This is a place where the design's table says
-  less than is needed. It is recorded here and not changed there.
+  send the inner write a second time under a new ID. The owner decided on 2026-12-22 to keep this,
+  and Failure.md says it now. The same holds for *not committed* from a refused commit.
 
 **Kept intents**
 
