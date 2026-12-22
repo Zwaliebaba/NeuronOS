@@ -146,6 +146,9 @@ public:
   /// When OnTime has something to do, on the monotonic clock.
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
 
+  /// Whether a call is being served in the instance by this number. A channel for any other is nobody's.
+  [[nodiscard]] bool HasInstance(std::uint64_t _instance) const noexcept;
+
   /// The launcher asked the service to stop, and the answer to that is among the outputs.
   [[nodiscard]] bool IsStopping() const noexcept;
 

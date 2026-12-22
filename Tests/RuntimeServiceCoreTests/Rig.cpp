@@ -40,7 +40,7 @@ void Rig::Crash() noexcept
   m_instances.clear();
   for (const std::uint64_t call : m_openCalls)
   {
-    m_answers[call] = CallerAnswer{.isLost = true};
+    m_answers[call].isLost = true;
   }
   m_openCalls.clear();
   m_world.Restart();
@@ -103,14 +103,14 @@ void Rig::Drain() noexcept
       {
         const auto found = m_instances.find(answer->instance);
         const auto read = Encoding::ReadInstanceToRuntimeAnswer(answer->record);
-        if (found != m_instances.end() && read && found->second.isEntered && found->second.lastCall == answer->call)
+        if (found != m_instances.end() && read && found->second.fake.isEntered && found->second.lastCall == answer->call)
         {
           AppReply reply{.outcome = read->outcome, .detail = read->detail, .values = {}};
           if (read->results)
           {
             reply.values = std::get<Encoding::CallOutResults>(*read->results).values;
           }
-          found->second.replies.push_back(std::move(reply));
+          found->second.fake.replies.push_back(std::move(reply));
           StepApp(answer->instance);
         }
       }
@@ -129,44 +129,21 @@ void Rig::Drain() noexcept
 void Rig::StepApp(std::uint64_t _number) noexcept
 {
   Instance& instance = m_instances[_number];
-  const App& app = instance.component == TALLY_COMPONENT ? m_world.tallyApp : m_world.vaultApp;
-  const AppStep step = app ? app(instance.entered.interfaceIndex, instance.entered.operation, instance.entered.values, instance.replies)
-                           : AppStep{AppFault{}};
-  if (const auto* call = std::get_if<AppCall>(&step))
+  const InstanceMove move = m_world.NextMove(instance.fake);
+  if (const auto* callOut = std::get_if<Encoding::CallOut>(&move))
   {
     instance.lastCall = ++m_lastCall;
-    const Encoding::CallOut callOut{.handle = call->handle,
-                                    .operation = call->operation,
-                                    .isRetry = false,
-                                    .entryNumber = call->isSplittable ? 1u : 0u,
-                                    .callNumber = instance.splittableCount,
-                                    .passedHandles = {},
-                                    .values = call->values};
-    if (call->isSplittable)
-    {
-      ++instance.splittableCount;
-    }
     m_queue.emplace_back(CallToCore{.from = Neighbor::Instance,
                                     .instance = _number,
                                     .call = instance.lastCall,
                                     .deadlineNanoseconds = m_now + 5 * ONE_SECOND,
-                                    .record = Encoding::WriteInstanceToRuntime(callOut).value_or(std::vector<std::uint8_t>{})});
+                                    .record = Encoding::WriteInstanceToRuntime(*callOut).value_or(std::vector<std::uint8_t>{})});
     return;
   }
-  Encoding::InstanceEntered entered;
-  if (const auto* returned = std::get_if<AppReturn>(&step))
-  {
-    entered.end = Encoding::OperationReturned{.outcome = returned->outcome, .detail = 0, .handles = {}, .values = returned->values};
-  }
-  else
-  {
-    entered.end = Encoding::InstanceFaulted{.kind = 1, .memberIndex = 0, .functionNumber = 0, .instructionIndex = 0, .stopNumber = 0};
-  }
-  instance.isEntered = false;
-  m_queue.emplace_back(AnswerToCore{
-    .tag = instance.enterTag,
-    .record = Encoding::WriteRuntimeToInstanceAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(entered)})
-                .value_or(std::vector<std::uint8_t>{})});
+  m_queue.emplace_back(AnswerToCore{.tag = instance.enterTag,
+                                    .record = Encoding::WriteRuntimeToInstanceAnswer(
+                                                {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::get<Encoding::InstanceEntered>(move)})
+                                                .value_or(std::vector<std::uint8_t>{})});
 }
 
 void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept
@@ -179,18 +156,18 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call) noexcept
   Instance& instance = m_instances[_call.instance];
   if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
   {
-    instance.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
+    instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
     m_queue.emplace_back(AnswerToCore{
       .tag = _call.tag,
       .record = Encoding::WriteRuntimeToInstanceAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
                   .value_or(std::vector<std::uint8_t>{})});
     return;
   }
-  instance.isEntered = true;
   instance.enterTag = _call.tag;
-  instance.entered = std::get<Encoding::EnterInstance>(*request);
-  instance.replies.clear();
-  instance.splittableCount = 0;
+  instance.fake.isEntered = true;
+  instance.fake.entered = std::get<Encoding::EnterInstance>(*request);
+  instance.fake.replies.clear();
+  instance.fake.splittableCount = 0;
   StepApp(_call.instance);
 }
 

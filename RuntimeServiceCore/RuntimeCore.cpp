@@ -313,6 +313,11 @@ std::vector<Output> RuntimeCore::TakeOutputs() noexcept
   return std::exchange(m_outputs, {});
 }
 
+bool RuntimeCore::HasInstance(std::uint64_t _instance) const noexcept
+{
+  return m_instances.contains(_instance);
+}
+
 bool RuntimeCore::IsStopping() const noexcept
 {
   return m_isStopping;

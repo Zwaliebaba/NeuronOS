@@ -64,6 +64,33 @@ void World::AddObject(const Crypto::Hash256& _object, const Encoding::Consistenc
   objects[_object] = std::move(stored);
 }
 
+InstanceMove World::NextMove(FakeInstance& _instance) const noexcept
+{
+  const App& app = _instance.component == TALLY_COMPONENT ? tallyApp : vaultApp;
+  const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
+                           : AppStep{AppFault{}};
+  if (const auto* call = std::get_if<AppCall>(&step))
+  {
+    Encoding::CallOut callOut{.handle = call->handle,
+                              .operation = call->operation,
+                              .isRetry = false,
+                              .entryNumber = call->isSplittable ? 1u : 0u,
+                              .callNumber = _instance.splittableCount,
+                              .passedHandles = {},
+                              .values = call->values};
+    _instance.splittableCount += call->isSplittable ? 1 : 0;
+    return callOut;
+  }
+  _instance.isEntered = false;
+  if (const auto* returned = std::get_if<AppReturn>(&step))
+  {
+    return Encoding::InstanceEntered{
+      .end = Encoding::OperationReturned{.outcome = returned->outcome, .detail = 0, .handles = {}, .values = returned->values}};
+  }
+  return Encoding::InstanceEntered{
+    .end = Encoding::InstanceFaulted{.kind = 1, .memberIndex = 0, .functionNumber = 0, .instructionIndex = 0, .stopNumber = 0}};
+}
+
 std::size_t World::VersionCount(const Crypto::Hash256& _object) const noexcept
 {
   const auto found = objects.find(_object);

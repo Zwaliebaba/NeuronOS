@@ -77,12 +77,8 @@ private:
 
   struct Instance
   {
-    std::uint8_t component = 0;
-    bool isEntered = false;
+    FakeInstance fake;
     std::uint64_t enterTag = 0;
-    Encoding::EnterInstance entered;
-    std::vector<AppReply> replies;
-    std::uint64_t splittableCount = 0;
     std::uint64_t lastCall = 0;
   };
 

@@ -157,6 +157,19 @@ using AppStep = std::variant<AppCall, AppReturn, AppFault>;
 using App = std::function<AppStep(std::uint32_t _exportIndex, std::uint32_t _operation, std::span<const std::uint8_t> _values,
                                   const std::vector<AppReply>& _replies)>;
 
+/// An instance's process, as far as the runtime can tell one from the real program (InstanceCore).
+struct FakeInstance
+{
+  std::uint8_t component = 0;
+  bool isEntered = false;
+  Encoding::EnterInstance entered;
+  std::vector<AppReply> replies;
+  std::uint64_t splittableCount = 0;
+};
+
+/// What an instance does next in the operation it is in: a call out, or the end of the operation.
+using InstanceMove = std::variant<Encoding::CallOut, Encoding::InstanceEntered>;
+
 // ── What lasts ──
 
 struct StoredObject
@@ -215,6 +228,9 @@ public:
 
   /// Answers a call of the runtime's to a service, or nothing where no answer comes before the call's deadline.
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> Serve(RuntimeServiceCore::Neighbor _to, std::span<const std::uint8_t> _record) noexcept;
+
+  /// Runs the instance's app as far as its next call out or its end.
+  [[nodiscard]] InstanceMove NextMove(FakeInstance& _instance) const noexcept;
 
   /// How many versions an object has beyond its creation, and how many of them belong to this intent.
   [[nodiscard]] std::size_t VersionCount(const Crypto::Hash256& _object) const noexcept;

@@ -1,0 +1,386 @@
+// RuntimeServiceCore/RuntimeProgram.cpp
+#include "pch.h"
+
+#include "RuntimeServiceCore/RuntimeProgram.h"
+
+#include "Encoding/LauncherRecords.h"
+#include "Ipc/Frame.h"
+
+#include <algorithm>
+#include <optional>
+#include <variant>
+#include <vector>
+
+namespace Neuron::RuntimeServiceCore
+{
+
+namespace
+{
+
+/// R16: how often one turn looks again for what its own work brought. Each round takes what is there and no more.
+constexpr std::uint32_t ROUNDS_MAX = 64;
+
+[[nodiscard]] std::optional<Neighbor> NeighborOf(Encoding::InstallationProcess _process) noexcept
+{
+  switch (_process)
+  {
+  case Encoding::InstallationProcess::Launcher:
+    return Neighbor::Launcher;
+  case Encoding::InstallationProcess::Broker:
+    return Neighbor::Broker;
+  case Encoding::InstallationProcess::ObjectStore:
+    return Neighbor::Store;
+  case Encoding::InstallationProcess::Placement:
+    return Neighbor::Placement;
+  case Encoding::InstallationProcess::Gate:
+  case Encoding::InstallationProcess::RuntimeService:
+    break;
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] Ipc::Window WindowFor(Neighbor _neighbor) noexcept
+{
+  switch (_neighbor)
+  {
+  case Neighbor::Instance:
+    return INSTANCE_WINDOW;
+  case Neighbor::Broker:
+    return BROKER_WINDOW;
+  case Neighbor::Store:
+  case Neighbor::Launcher:
+    return NOTICE_WINDOW;
+  case Neighbor::Placement:
+    break;
+  }
+  return NO_CALLS;
+}
+
+[[nodiscard]] std::uint32_t AnswerRoomFor(Neighbor _neighbor) noexcept
+{
+  switch (_neighbor)
+  {
+  case Neighbor::Launcher:
+    return static_cast<std::uint32_t>(Encoding::LAUNCHER_ANSWER_BYTES);
+  case Neighbor::Placement:
+    return PLACEMENT_ANSWER_BYTES;
+  case Neighbor::Broker:
+  case Neighbor::Store:
+  case Neighbor::Instance:
+    break;
+  }
+  return RECORD_ANSWER_BYTES;
+}
+
+} // namespace
+
+RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings) noexcept : m_port(_port), m_core(_settings)
+{
+}
+
+Moment RuntimeProgram::Now() const noexcept
+{
+  return {.monotonicNanoseconds = m_port.MonotonicNanoseconds(), .wallNanoseconds = m_port.WallClockNanoseconds()};
+}
+
+void RuntimeProgram::AddLink(const LinkKey& _key, Platform::ChannelId _channel) noexcept
+{
+  DropLink(_key);
+  m_links[_key].link = std::make_unique<Ipc::ChannelLink>(m_port, _channel, WindowFor(_key.first));
+}
+
+void RuntimeProgram::DropLink(const LinkKey& _key) noexcept
+{
+  const auto found = m_links.find(_key);
+  if (found == m_links.end())
+  {
+    return;
+  }
+  Link link = std::move(found->second);
+  m_links.erase(found);
+  // Closing it ends every call that is out, and the core hears of each.
+  link.link->Close();
+  while (const auto event = link.link->Calls().NextEvent())
+  {
+    if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event))
+    {
+      if (const auto tag = link.tags.find(static_cast<std::uint64_t>(ended->call)); tag != link.tags.end())
+      {
+        m_core.OnCallEnded(tag->second, ended->end, Now());
+      }
+    }
+  }
+  for (const OutgoingCall& call : link.waiting)
+  {
+    m_core.OnCallEnded(call.tag, Ipc::CallEnd::NotSent, Now());
+  }
+  for (const auto& [own, number] : link.arrived)
+  {
+    m_arrived.erase(number);
+  }
+}
+
+Platform::NextTurn RuntimeProgram::Start() noexcept
+{
+  const auto start = Encoding::ReadServiceStart(m_port.StartupBytes());
+  const auto channels = m_port.StartupChannels();
+  if (!start || start->service != Encoding::InstallationProcess::RuntimeService || start->channels.size() != channels.size())
+  {
+    return {.exitStatus = static_cast<std::uint32_t>(RuntimeExit::BadStart)};
+  }
+  for (std::size_t index = 0; index < channels.size(); ++index)
+  {
+    const auto neighbor = NeighborOf(start->channels[index]);
+    if (!neighbor || m_links.contains({*neighbor, 0}))
+    {
+      return {.exitStatus = static_cast<std::uint32_t>(RuntimeExit::BadStart)};
+    }
+    AddLink({*neighbor, 0}, channels[index]);
+  }
+  // Without these three nothing can be served. Placement may come later: it is replaced alone (ADR-057).
+  for (const Neighbor needed : {Neighbor::Launcher, Neighbor::Broker, Neighbor::Store})
+  {
+    if (!m_links.contains({needed, 0}))
+    {
+      return {.exitStatus = static_cast<std::uint32_t>(RuntimeExit::BadStart)};
+    }
+  }
+  m_core.Start(Now());
+  return EndTurn();
+}
+
+Platform::NextTurn RuntimeProgram::OnEvent(const Platform::Event& _event) noexcept
+{
+  if (std::holds_alternative<Platform::StopAsked>(_event))
+  {
+    return {.exitStatus = static_cast<std::uint32_t>(RuntimeExit::Stopped)};
+  }
+  if (const auto* handed = std::get_if<Platform::ChannelHandedIn>(&_event))
+  {
+    if (handed->label == Encoding::LabelOf(Encoding::InstallationProcess::Placement))
+    {
+      AddLink({Neighbor::Placement, 0}, handed->channel);
+    }
+    else if (handed->label != 0 && handed->label <= Encoding::INSTANCE_NUMBER_MAX && m_core.HasInstance(handed->label))
+    {
+      AddLink({Neighbor::Instance, handed->label}, handed->channel);
+      m_core.OnInstanceChannel(handed->label, Now());
+    }
+    else
+    {
+      // An instance nobody waits for any more, or a label the runtime has no use for.
+      m_port.CloseChannel(handed->channel);
+    }
+  }
+  for (auto& [key, link] : m_links)
+  {
+    link.link->Handle(_event);
+  }
+  return EndTurn();
+}
+
+bool RuntimeProgram::TakeEvents() noexcept
+{
+  bool wasAny = false;
+  std::vector<LinkKey> closed;
+  for (auto& [key, link] : m_links)
+  {
+    Ipc::Connection& calls = link.link->Calls();
+    while (auto event = calls.NextEvent())
+    {
+      wasAny = true;
+      if (auto* answered = std::get_if<Ipc::AnswerArrived>(&*event))
+      {
+        if (const auto tag = link.tags.find(static_cast<std::uint64_t>(answered->call)); tag != link.tags.end())
+        {
+          const std::uint64_t number = tag->second;
+          link.tags.erase(tag);
+          m_core.OnAnswer(number, answered->record, Now());
+        }
+      }
+      else if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event))
+      {
+        if (const auto tag = link.tags.find(static_cast<std::uint64_t>(ended->call)); tag != link.tags.end())
+        {
+          const std::uint64_t number = tag->second;
+          link.tags.erase(tag);
+          m_core.OnCallEnded(number, ended->end, Now());
+        }
+      }
+      else if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
+      {
+        const std::uint64_t number = ++m_lastArrived;
+        m_arrived[number] = {.key = key, .call = arrived->call};
+        link.arrived[static_cast<std::uint64_t>(arrived->call)] = number;
+        m_core.OnCall(key.first, key.second, number, arrived->deadlineNanoseconds, arrived->record, Now());
+      }
+      else if (std::holds_alternative<Ipc::RoomAgain>(*event))
+      {
+        TryWaiting(link);
+      }
+      else if (std::holds_alternative<Ipc::ConnectionClosed>(*event))
+      {
+        closed.push_back(key);
+      }
+      // A caller that asks to cancel is answered when the call's own deadline ends it: nothing here can be undone.
+    }
+  }
+  for (const LinkKey& key : closed)
+  {
+    DropLink(key);
+    if (key.first == Neighbor::Instance)
+    {
+      m_core.OnInstanceGone(key.second, Now());
+    }
+    m_isLauncherGone = m_isLauncherGone || key.first == Neighbor::Launcher;
+  }
+  return wasAny;
+}
+
+void RuntimeProgram::TryWaiting(Link& _link) noexcept
+{
+  while (!_link.waiting.empty())
+  {
+    OutgoingCall& next = _link.waiting.front();
+    const std::uint64_t tag = next.tag;
+    // The record is moved only where the call is taken: a call that finds no room keeps its own.
+    auto called = _link.link->Calls().Call(next.record, AnswerRoomFor(next.to), next.deadlineNanoseconds);
+    if (!called && called.error() == Ipc::CallFault::Full)
+    {
+      return;
+    }
+    _link.waiting.pop_front();
+    if (called)
+    {
+      _link.tags[static_cast<std::uint64_t>(*called)] = tag;
+    }
+    else
+    {
+      // Too large for the other end, or the connection is closed: nothing was sent.
+      m_core.OnCallEnded(tag, Ipc::CallEnd::NotSent, Now());
+    }
+  }
+}
+
+void RuntimeProgram::Call(OutgoingCall _call) noexcept
+{
+  const auto found = m_links.find({_call.to, _call.to == Neighbor::Instance ? _call.instance : 0});
+  if (found == m_links.end())
+  {
+    m_core.OnCallEnded(_call.tag, Ipc::CallEnd::NotSent, Now());
+    return;
+  }
+  if (found->second.waiting.size() >= WAITING_CALLS_MAX)
+  {
+    m_core.OnCallEnded(_call.tag, Ipc::CallEnd::NotStarted, Now());
+    return;
+  }
+  found->second.waiting.push_back(std::move(_call));
+  TryWaiting(found->second);
+}
+
+void RuntimeProgram::Answer(const OutgoingAnswer& _answer) noexcept
+{
+  const auto arrived = m_arrived.find(_answer.call);
+  if (arrived == m_arrived.end())
+  {
+    return;
+  }
+  const Arrived call = arrived->second;
+  m_arrived.erase(arrived);
+  const auto found = m_links.find(call.key);
+  if (found == m_links.end())
+  {
+    return;
+  }
+  found->second.arrived.erase(static_cast<std::uint64_t>(call.call));
+  Ipc::Connection& calls = found->second.link->Calls();
+  const auto answered = calls.Answer(call.call, _answer.record);
+  if (answered || answered.error() != Ipc::CallFault::TooLarge)
+  {
+    return;
+  }
+  // The caller left less room than the answer takes. What was done stays done, so it is not told that nothing
+  // happened: *needs checking*, and it reads the object (ADR-060).
+  std::vector<std::uint8_t> small;
+  if (_answer.to == Neighbor::Broker)
+  {
+    small = Encoding::WriteBrokerToRuntimeAnswer({.outcome = PCode::Outcome::NeedsChecking,
+                                                  .detail = static_cast<std::uint32_t>(PCode::Detail::ResultTooLarge),
+                                                  .results = std::nullopt})
+              .value_or(std::vector<std::uint8_t>{});
+  }
+  else if (_answer.to == Neighbor::Instance)
+  {
+    small = Encoding::WriteInstanceToRuntimeAnswer({.outcome = PCode::Outcome::Rejected,
+                                                    .detail = static_cast<std::uint32_t>(PCode::Detail::ResultTooLarge),
+                                                    .results = std::nullopt})
+              .value_or(std::vector<std::uint8_t>{});
+  }
+  if (small.empty() || !calls.Answer(call.call, std::move(small)))
+  {
+    (void)calls.Refuse(call.call);
+  }
+}
+
+bool RuntimeProgram::CarryOutputs() noexcept
+{
+  std::vector<Output> outputs = m_core.TakeOutputs();
+  for (Output& output : outputs)
+  {
+    if (auto* call = std::get_if<OutgoingCall>(&output))
+    {
+      Call(std::move(*call));
+    }
+    else if (const auto* answer = std::get_if<OutgoingAnswer>(&output))
+    {
+      Answer(*answer);
+    }
+    else if (const auto* text = std::get_if<ConsoleText>(&output))
+    {
+      // A console that takes nothing for now loses the line. No call waits for a console (ADR-061).
+      (void)m_port.WriteLine(std::string_view(text->text).substr(0, Platform::CONSOLE_LINE_BYTES_MAX));
+    }
+    else
+    {
+      DropLink({Neighbor::Instance, std::get<InstanceDropped>(output).instance});
+    }
+  }
+  return !outputs.empty();
+}
+
+Platform::NextTurn RuntimeProgram::EndTurn() noexcept
+{
+  for (std::uint32_t round = 0; round < ROUNDS_MAX; ++round)
+  {
+    const bool hadEvents = TakeEvents();
+    if (m_core.NextDeadlineNanoseconds() <= m_port.MonotonicNanoseconds())
+    {
+      m_core.OnTime(Now());
+    }
+    const bool hadOutputs = CarryOutputs();
+    if (!hadEvents && !hadOutputs)
+    {
+      break;
+    }
+  }
+  Platform::NextTurn next;
+  next.deadlineNanoseconds = m_core.NextDeadlineNanoseconds();
+  for (auto& [key, link] : m_links)
+  {
+    link.link->SendWaiting();
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, link.link->Calls().NextDeadlineNanoseconds());
+  }
+  if (m_core.IsStopping())
+  {
+    // The answer to the launcher has been handed to the channel (ADR-056).
+    next.exitStatus = static_cast<std::uint32_t>(RuntimeExit::Stopped);
+  }
+  else if (m_isLauncherGone)
+  {
+    next.exitStatus = static_cast<std::uint32_t>(RuntimeExit::LauncherGone);
+  }
+  return next;
+}
+
+} // namespace Neuron::RuntimeServiceCore

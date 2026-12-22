@@ -16,8 +16,6 @@ namespace Neuron::RuntimeServiceCoreTests
 namespace
 {
 
-const Crypto::Hash256 INTENT = NameOf(10, 1);
-
 [[nodiscard]] Encoding::CallPurpose First(const Rig& _rig, const Crypto::Hash256& _intent = INTENT) noexcept
 {
   return Encoding::FirstSend{.intent = _intent, .endsAtNanoseconds = _rig.WallNanoseconds() + 3600 * ONE_SECOND};
@@ -75,6 +73,27 @@ public:
     const CallerAnswer answer = Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
     Assert::IsTrue(answer.outcome == PCode::Outcome::Done, L"the write is done");
     Assert::IsTrue(wasStored, L"the activation's record named the receiver before the ledger answered");
+  }
+
+  TEST_METHOD(TheStartIsStoredBeforeACallOutThatOnlyReads)
+  {
+    World world;
+    bool wasStored = false;
+    world.tallyApp = [&world, &wasStored](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>& _replies)
+    {
+      if (_replies.empty())
+      {
+        return AppStep{AppCall{.handle = LEDGER_HANDLE, .operation = READ, .values = {}, .isSplittable = true}};
+      }
+      // Nothing was sent that the broker would have stored the record with, so the runtime stored it itself.
+      wasStored = world.kept.contains(RuntimeServiceCore::ActivationRecordName(INTENT));
+      return AppStep{AppReturn{.outcome = _replies[0].outcome, .values = _replies[0].values}};
+    };
+    Rig rig(world);
+    const CallerAnswer answer = Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
+    Assert::IsTrue(answer.outcome == PCode::Outcome::Done && Number64(answer.values) == 0, L"the ledger's total was read");
+    Assert::IsTrue(wasStored, L"where the activation started was stored before its first call out");
+    Assert::IsTrue(world.ledger.posts.empty() && world.VersionCount(TALLY) == 0, L"and a read wrote nothing");
   }
 
   TEST_METHOD(ASecondArrivalIsAnsweredFromTheRecord)
