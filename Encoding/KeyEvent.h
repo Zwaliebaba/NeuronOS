@@ -31,6 +31,14 @@ inline constexpr std::size_t KEY_EVENT_BYTES_MAX = std::size_t{256} * 1024;
 inline constexpr std::size_t ROOT_KEYS_MAX = 8;
 inline constexpr std::size_t ACCEPTED_ALGORITHMS_MAX = 32;
 
+/// What an event may rest on, and what else it may say it had seen (ADR-033). A switch voids every event of a root key
+/// that it does not name, so the second has room for all that may be in force.
+inline constexpr std::size_t RESTS_ON_EVENTS_MAX = 16;
+inline constexpr std::size_t HAD_SEEN_EVENTS_MAX = 2048;
+
+inline constexpr std::size_t KEPT_SUSPENSIONS_MAX = 16;
+inline constexpr std::size_t SUSPENSION_REACHES_MAX = 64;
+
 /// The algorithms the identity's devices accept, each list in ascending order. A later event replaces both.
 struct AcceptedAlgorithms
 {
@@ -103,11 +111,23 @@ struct AcceptUpTo
   bool operator==(const AcceptUpTo&) const = default;
 };
 
-/// Ends the suspensions of the device that this event had seen.
+/// The suspensions of one device that `signer` signed at the places up to `number` of its chain. The number is a bare
+/// one, because a suspension is accepted from a device whose chain nobody else holds, and only its signer can write
+/// one that is too low.
+struct SuspensionReach
+{
+  Crypto::Hash256 signer{};
+  std::uint64_t number = 0;
+
+  bool operator==(const SuspensionReach&) const = default;
+};
+
+/// Ends the suspensions of the device that it reaches, of which there is at least one.
 struct LiftSuspension
 {
   Crypto::Hash256 device{};
   std::variant<AcceptNothing, AcceptEverything, AcceptUpTo> accepted;
+  std::vector<SuspensionReach> reaches; // in ascending order of the signers, one for each
 
   bool operator==(const LiftSuspension&) const = default;
 };
@@ -126,6 +146,7 @@ struct RemoveDevice
   Crypto::Hash256 device{};
   ItemLink cut;
   std::optional<Heir> heir;
+  std::vector<Crypto::Hash256> keeps; // the suspensions the removed device signed that stay, in ascending order
 
   bool operator==(const RemoveDevice&) const = default;
 };
@@ -164,11 +185,12 @@ struct LowerTimeFloor
   bool operator==(const LowerTimeFloor&) const = default;
 };
 
-/// Accepts work that was held for review: raises the device's cut to `last`.
+/// Accepts work that was held for review: raises the device's cut to `last`, over the suspensions it reaches.
 struct AcceptHeldWork
 {
   Crypto::Hash256 device{};
   ItemLink last;
+  std::vector<SuspensionReach> reaches; // in ascending order of the signers, one for each; none where a removal set the cut
 
   bool operator==(const AcceptHeldWork&) const = default;
 };
@@ -191,9 +213,17 @@ struct RotateRecoveryKey
 using KeyEventBody = std::variant<Inception, AddDevice, SuspendDevice, LiftSuspension, RemoveDevice, NameHeir, ReplaceRootKey,
                                   SwitchRootKeys, LowerTimeFloor, AcceptHeldWork, SetAlgorithms, RotateRecoveryKey>;
 
+/// Both lists are of what a root key signs, and are empty for an inception and a suspension: the first rests on nothing,
+/// and the second on the events that added its signer and the device it suspends, which it names already. Each is in
+/// ascending order, and no name is in both.
+///
+/// An event can't be judged before the events in `restsOn` are held, and is void if one of them is: the event that made
+/// its signer a root key, and those that made what it acts on what it is. A name in `hadSeen` says that and no more. It
+/// may be of an event that nobody holds, and what that event had seen is not seen by this one.
 struct KeyEvent
 {
-  LogPosition seen; // empty for the inception, and for nothing else
+  std::vector<Crypto::Hash256> restsOn;
+  std::vector<Crypto::Hash256> hadSeen;
   KeyEventBody body;
 
   bool operator==(const KeyEvent&) const = default;

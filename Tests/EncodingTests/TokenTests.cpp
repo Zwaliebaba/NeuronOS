@@ -48,7 +48,6 @@ using Encoding::Token;
 {
   return {.issuer = {.kind = PrincipalKind::Device, .name = Name(0x11)},
           .signer = Signer(),
-          .position = Position(),
           .authority = {},
           .holder = {.kind = PrincipalKind::Agent, .name = Name(0x54)},
           .target = {.kind = Encoding::TargetKind::Object, .name = Name(0x51)},
@@ -142,14 +141,19 @@ public:
     RequireRefused(EncodingFault::TimeOutOfRange, token);
   }
 
-  TEST_METHOD(EverythingThatIsSignedCitesALogPosition)
+  TEST_METHOD(APositionNamesWhatWasSeenAndNeverTheSignerItself)
   {
     Encoding::WorkingKeyCertificate certificate = SampleCertificate();
     certificate.position.clear();
-    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteWorkingKeyCertificate(certificate));
-    Token token = TokenFromDevice();
-    token.position.assign(Encoding::LOG_POSITION_EVENTS_MAX + 1, Name(1));
-    RequireRefused(EncodingFault::CountOutOfRange, token);
+    Assert::IsTrue(Encoding::WriteWorkingKeyCertificate(certificate).has_value());
+    // The event that added the device is the device's name, which the record has already.
+    certificate.position = {Name(0x10), certificate.device, Name(0x12)};
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteWorkingKeyCertificate(certificate));
+    Encoding::HostingDecision decision = SampleHosting();
+    decision.position = {decision.signer.device};
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteHostingDecision(decision));
+    decision.position = {Name(0x22), Name(0x21)};
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteHostingDecision(decision));
   }
 
   TEST_METHOD(ADeviceSignsForItselfAndForNoOtherDevice)

@@ -38,7 +38,19 @@ using Encoding::KeyEvent;
 
 [[nodiscard]] KeyEvent Event(Encoding::KeyEventBody _body)
 {
-  return {.seen = {Name(0x21)}, .body = std::move(_body)};
+  return {.restsOn = {Name(0x21)}, .hadSeen = {}, .body = std::move(_body)};
+}
+
+/// An inception or a suspension, which has neither list.
+[[nodiscard]] KeyEvent Alone(Encoding::KeyEventBody _body)
+{
+  return {.restsOn = {}, .hadSeen = {}, .body = std::move(_body)};
+}
+
+/// How far a lift reaches in the samples.
+[[nodiscard]] std::vector<Encoding::SuspensionReach> Reaches()
+{
+  return {{.signer = Name(0x11), .number = 7}};
 }
 
 [[nodiscard]] Encoding::Inception SampleInception()
@@ -75,36 +87,41 @@ TEST_CLASS(KeyEventTests)
 public:
   TEST_METHOD(TheEventsThatMakeAnIdentityAndItsDevices)
   {
-    RequireEvent(SAMPLE_INCEPTION, SAMPLE_INCEPTION_HASH, {.seen = {}, .body = SampleInception()});
+    RequireEvent(SAMPLE_INCEPTION, SAMPLE_INCEPTION_HASH, Alone(SampleInception()));
     RequireEvent(
       SAMPLE_ADD_HOME_DEVICE, SAMPLE_ADD_HOME_DEVICE_HASH,
       Event(Encoding::AddDevice{
         .role = Encoding::DeviceRole::Home, .nodePlace = {}, .isInteractive = true, .signingKeys = Pair(), .unwrappingKeys = RootOne()}));
-    RequireEvent(SAMPLE_ADD_RENTED_NODE, SAMPLE_ADD_RENTED_NODE_HASH, {.seen = Position(), .body = SampleNode()});
+    RequireEvent(SAMPLE_ADD_RENTED_NODE, SAMPLE_ADD_RENTED_NODE_HASH,
+                 {.restsOn = Position(), .hadSeen = {Name(0x23), Name(0x24)}, .body = SampleNode()});
   }
 
   TEST_METHOD(TheEventsOfASuspension)
   {
     RequireEvent(SAMPLE_SUSPEND, SAMPLE_SUSPEND_HASH,
-                 Event(Encoding::SuspendDevice{
+                 Alone(Encoding::SuspendDevice{
                    .signer = Signer(), .place = {.number = 7, .previous = Name(0x41)}, .device = Name(0x42), .cut = Link(5, 0x43)}));
     RequireEvent(SAMPLE_LIFT_ACCEPTING_NOTHING, SAMPLE_LIFT_ACCEPTING_NOTHING_HASH,
-                 Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptNothing{}}));
+                 Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptNothing{}, .reaches = Reaches()}));
     RequireEvent(SAMPLE_LIFT_ACCEPTING_EVERYTHING, SAMPLE_LIFT_ACCEPTING_EVERYTHING_HASH,
-                 Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptEverything{}}));
-    RequireEvent(SAMPLE_LIFT_ACCEPTING_UP_TO, SAMPLE_LIFT_ACCEPTING_UP_TO_HASH,
-                 Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptUpTo{.last = Link(6, 0x44)}}));
+                 Event(Encoding::LiftSuspension{.device = Name(0x42),
+                                                .accepted = Encoding::AcceptEverything{},
+                                                .reaches = {{.signer = Name(0x11), .number = 7}, {.signer = Name(0x13), .number = 2}}}));
+    RequireEvent(
+      SAMPLE_LIFT_ACCEPTING_UP_TO, SAMPLE_LIFT_ACCEPTING_UP_TO_HASH,
+      Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptUpTo{.last = Link(6, 0x44)}, .reaches = Reaches()}));
     RequireEvent(SAMPLE_ACCEPT_HELD_WORK, SAMPLE_ACCEPT_HELD_WORK_HASH,
-                 Event(Encoding::AcceptHeldWork{.device = Name(0x42), .last = Link(9, 0x48)}));
+                 Event(Encoding::AcceptHeldWork{.device = Name(0x42), .last = Link(9, 0x48), .reaches = Reaches()}));
   }
 
   TEST_METHOD(TheEventsOfARemoval)
   {
     const Encoding::Heir heir{.device = Name(0x45), .start = Link(4, 0x46)};
     RequireEvent(SAMPLE_REMOVE_WITHOUT_HEIR, SAMPLE_REMOVE_WITHOUT_HEIR_HASH,
-                 Event(Encoding::RemoveDevice{.device = Name(0x42), .cut = {}, .heir = {}}));
-    RequireEvent(SAMPLE_REMOVE_WITH_HEIR, SAMPLE_REMOVE_WITH_HEIR_HASH,
-                 Event(Encoding::RemoveDevice{.device = Name(0x42), .cut = Link(5, 0x43), .heir = heir}));
+                 Event(Encoding::RemoveDevice{.device = Name(0x42), .cut = {}, .heir = {}, .keeps = {}}));
+    RequireEvent(
+      SAMPLE_REMOVE_WITH_HEIR, SAMPLE_REMOVE_WITH_HEIR_HASH,
+      Event(Encoding::RemoveDevice{.device = Name(0x42), .cut = Link(5, 0x43), .heir = heir, .keeps = {Name(0x49), Name(0x4A)}}));
     RequireEvent(SAMPLE_NAME_HEIR, SAMPLE_NAME_HEIR_HASH, Event(Encoding::NameHeir{.removedDevice = Name(0x42), .heir = heir}));
   }
 
@@ -122,32 +139,99 @@ public:
     RequireEvent(SAMPLE_ROTATE_RECOVERY_KEY, SAMPLE_ROTATE_RECOVERY_KEY_HASH, Event(Encoding::RotateRecoveryKey{.recoveryKey = Pair()}));
   }
 
-  TEST_METHOD(OnlyTheInceptionHasSeenNothing)
+  TEST_METHOD(OnlyWhatARootKeySignsSaysWhatItRestsOn)
   {
-    RequireRefused(EncodingFault::CountOutOfRange, {.seen = {Name(0x21)}, .body = SampleInception()});
-    RequireRefused(EncodingFault::CountOutOfRange, {.seen = {}, .body = SampleNode()});
+    RequireRefused(EncodingFault::CountOutOfRange, Alone(SampleNode()));
+    KeyEvent event = Event(SampleNode());
+    event.restsOn.assign(Encoding::RESTS_ON_EVENTS_MAX + 1, Name(1));
+    RequireRefused(EncodingFault::CountOutOfRange, event);
+    event = Event(SampleNode());
+    event.hadSeen.assign(Encoding::HAD_SEEN_EVENTS_MAX + 1, Name(1));
+    RequireRefused(EncodingFault::CountOutOfRange, event);
+
+    const Encoding::SuspendDevice suspension{.signer = Signer(), .place = {.number = 1, .previous = {}}, .device = Name(0x42), .cut = {}};
+    for (const Encoding::KeyEventBody& body : {Encoding::KeyEventBody(SampleInception()), Encoding::KeyEventBody(suspension)})
+    {
+      Assert::IsTrue(Encoding::WriteKeyEvent(Alone(body)).has_value());
+      RequireRefused(EncodingFault::Contradiction, Event(body));
+      RequireRefused(EncodingFault::Contradiction, {.restsOn = {}, .hadSeen = {Name(0x21)}, .body = body});
+    }
   }
 
-  TEST_METHOD(WhatWasSeenIsInOneOrder)
+  TEST_METHOD(APastIsInOneOrderAndNamesNothingTwice)
   {
-    RequireRefused(EncodingFault::NotInOrder, {.seen = {Name(0x22), Name(0x21)}, .body = SampleNode()});
-    RequireRefused(EncodingFault::NotInOrder, {.seen = {Name(0x21), Name(0x21)}, .body = SampleNode()});
-    RequireRefused(EncodingFault::NameMissing, {.seen = {Name(0)}, .body = SampleNode()});
+    RequireRefused(EncodingFault::NotInOrder, {.restsOn = {Name(0x22), Name(0x21)}, .hadSeen = {}, .body = SampleNode()});
+    RequireRefused(EncodingFault::NotInOrder, {.restsOn = {Name(0x21), Name(0x21)}, .hadSeen = {}, .body = SampleNode()});
+    RequireRefused(EncodingFault::NameMissing, {.restsOn = {Name(0)}, .hadSeen = {}, .body = SampleNode()});
+    RequireRefused(EncodingFault::NotInOrder, {.restsOn = {Name(0x21)}, .hadSeen = {Name(0x23), Name(0x22)}, .body = SampleNode()});
+    RequireRefused(EncodingFault::Contradiction, {.restsOn = {Name(0x21)}, .hadSeen = Position(), .body = SampleNode()});
 
     Encoding::LogPosition names{Name(0x22), Name(0x21), Name(0x22)};
     Encoding::SortNames(names);
     Assert::IsTrue(names == Position());
   }
 
+  TEST_METHOD(ALiftNamesEachSignerOnceAndHowFarItReaches)
+  {
+    Encoding::LiftSuspension lift{.device = Name(0x42), .accepted = Encoding::AcceptNothing{}, .reaches = {}};
+    RequireRefused(EncodingFault::CountOutOfRange, Event(lift));
+    lift.reaches = {{.signer = Name(0x11), .number = 0}};
+    RequireRefused(EncodingFault::BadLink, Event(lift));
+    lift.reaches = {{.signer = {}, .number = 1}};
+    RequireRefused(EncodingFault::NameMissing, Event(lift));
+    lift.reaches = {{.signer = Name(0x11), .number = 1}, {.signer = Name(0x11), .number = 2}};
+    RequireRefused(EncodingFault::NotInOrder, Event(lift));
+    lift.reaches.assign(Encoding::SUSPENSION_REACHES_MAX + 1, {.signer = Name(0x11), .number = 1});
+    RequireRefused(EncodingFault::CountOutOfRange, Event(lift));
+    // Work that a removal's cut holds is accepted without a suspension in the way.
+    Assert::IsTrue(
+      Encoding::WriteKeyEvent(Event(Encoding::AcceptHeldWork{.device = Name(0x42), .last = Link(9, 0x48), .reaches = {}})).has_value());
+  }
+
+  TEST_METHOD(ARemovalKeepsFewSuspensionsAndEachOnce)
+  {
+    Encoding::RemoveDevice removal{.device = Name(0x42), .cut = {}, .heir = {}, .keeps = {Name(0x4A), Name(0x49)}};
+    RequireRefused(EncodingFault::NotInOrder, Event(removal));
+    removal.keeps.assign(Encoding::KEPT_SUSPENSIONS_MAX + 1, Name(0x49));
+    RequireRefused(EncodingFault::CountOutOfRange, Event(removal));
+  }
+
+  TEST_METHOD(ASwitchCanNameEveryEventItKeeps)
+  {
+    // The longest list and eight root keys of the largest sort are one event still.
+    const std::vector<std::uint8_t> largest(Encoding::PUBLIC_KEY_BYTES_MAX, 1);
+    Encoding::SwitchRootKeys change{.fallbackKey = Fallback(), .rootKeys = {}, .nextFallbackCommitment = Name(0x47)};
+    for (std::uint32_t algorithm = 1; algorithm <= Encoding::ROOT_KEYS_MAX * Encoding::KEY_GROUP_KEYS_MAX;
+         algorithm += Encoding::KEY_GROUP_KEYS_MAX)
+    {
+      Encoding::KeyGroup group;
+      for (std::uint32_t index = 0; index < Encoding::KEY_GROUP_KEYS_MAX; ++index)
+      {
+        group.keys.push_back({.algorithm = algorithm + index, .bytes = largest});
+      }
+      change.rootKeys.push_back(std::move(group));
+    }
+    std::ranges::sort(change.rootKeys, {}, NameOfGroup);
+    KeyEvent event = Event(change);
+    for (std::size_t index = 0; index < Encoding::HAD_SEEN_EVENTS_MAX; ++index)
+    {
+      Crypto::Hash256 name = Name(0x22);
+      name[1] = static_cast<std::uint8_t>(index >> 8u);
+      name[2] = static_cast<std::uint8_t>(index);
+      event.hadSeen.push_back(name);
+    }
+    Assert::IsTrue(Encoding::WriteKeyEvent(event).has_value());
+  }
+
   TEST_METHOD(RootKeysAreInOneOrder)
   {
     Encoding::Inception inception = SampleInception();
     std::ranges::reverse(inception.rootKeys);
-    RequireRefused(EncodingFault::NotInOrder, {.seen = {}, .body = inception});
+    RequireRefused(EncodingFault::NotInOrder, Alone(inception));
     inception.rootKeys = {RootOne(), RootOne()};
-    RequireRefused(EncodingFault::NotInOrder, {.seen = {}, .body = inception});
+    RequireRefused(EncodingFault::NotInOrder, Alone(inception));
     inception.rootKeys.clear();
-    RequireRefused(EncodingFault::CountOutOfRange, {.seen = {}, .body = inception});
+    RequireRefused(EncodingFault::CountOutOfRange, Alone(inception));
   }
 
   TEST_METHOD(AlgorithmsAreInOneOrder)
@@ -175,32 +259,32 @@ public:
 
   TEST_METHOD(ALinkHasANumberAndAHashOrNeither)
   {
-    Encoding::RemoveDevice removal{.device = Name(0x42), .cut = {.number = 3, .hash = {}}, .heir = {}};
+    Encoding::RemoveDevice removal{.device = Name(0x42), .cut = {.number = 3, .hash = {}}, .heir = {}, .keeps = {}};
     RequireRefused(EncodingFault::BadLink, Event(removal));
     removal.cut = {.number = 0, .hash = Name(1)};
     RequireRefused(EncodingFault::BadLink, Event(removal));
     // Up to nothing has a spelling already.
-    RequireRefused(EncodingFault::BadLink,
-                   Event(Encoding::LiftSuspension{.device = Name(0x42), .accepted = Encoding::AcceptUpTo{.last = {}}}));
-    RequireRefused(EncodingFault::BadLink, Event(Encoding::AcceptHeldWork{.device = Name(0x42), .last = {}}));
+    RequireRefused(EncodingFault::BadLink, Event(Encoding::LiftSuspension{
+                                             .device = Name(0x42), .accepted = Encoding::AcceptUpTo{.last = {}}, .reaches = Reaches()}));
+    RequireRefused(EncodingFault::BadLink, Event(Encoding::AcceptHeldWork{.device = Name(0x42), .last = {}, .reaches = {}}));
   }
 
   TEST_METHOD(APlaceOnAChainNamesTheItemBefore)
   {
     Encoding::SuspendDevice suspension{.signer = Signer(), .place = {.number = 1, .previous = {}}, .device = Name(0x42), .cut = {}};
-    Assert::IsTrue(Encoding::WriteKeyEvent(Event(suspension)).has_value());
+    Assert::IsTrue(Encoding::WriteKeyEvent(Alone(suspension)).has_value());
     suspension.place = {.number = 0, .previous = {}};
-    RequireRefused(EncodingFault::BadLink, Event(suspension));
+    RequireRefused(EncodingFault::BadLink, Alone(suspension));
     suspension.place = {.number = 1, .previous = Name(1)};
-    RequireRefused(EncodingFault::BadLink, Event(suspension));
+    RequireRefused(EncodingFault::BadLink, Alone(suspension));
     suspension.place = {.number = 2, .previous = {}};
-    RequireRefused(EncodingFault::BadLink, Event(suspension));
+    RequireRefused(EncodingFault::BadLink, Alone(suspension));
   }
 
   TEST_METHOD(AnHeirIsAnotherDeviceAndStartsNoHigherThanTheCut)
   {
     Encoding::RemoveDevice removal{
-      .device = Name(0x42), .cut = Link(5, 0x43), .heir = Encoding::Heir{.device = Name(0x45), .start = Link(5, 0x43)}};
+      .device = Name(0x42), .cut = Link(5, 0x43), .heir = Encoding::Heir{.device = Name(0x45), .start = Link(5, 0x43)}, .keeps = {}};
     Assert::IsTrue(Encoding::WriteKeyEvent(Event(removal)).has_value());
     removal.heir->start = Link(5, 0x44);
     RequireRefused(EncodingFault::Contradiction, Event(removal));

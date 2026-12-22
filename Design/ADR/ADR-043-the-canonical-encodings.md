@@ -86,39 +86,44 @@ A public key has at most 4,096 bytes and a signature 65,536. Whole records have 
 | Working-key certificate | 32 KiB | Call and answer | 16 MiB |
 | Token | 16 KiB | Credentials | 4 MiB, 64 items |
 | Hosting decision | 16 KiB | Signature record | 2 MiB |
-| Change | 32 KiB | Log position, in any of them | 256 events |
+| Change | 32 KiB | Log position, in any that has one | 256 events |
 
 ## The records
 
-*Name* is a 32-byte hash that is not zero. *Position* is a list of the names of the newest key events the signer knew.
+*Name* is a 32-byte hash that is not zero. *Position* is a list of the names, 0 to 256 in
+ascending order, of the key events the signer says it had seen and that whoever judges the item looks for. It never names
+the event that added the signer, which is the signer's own name, and is refused if it does.
 *Group* is a key group. *Link* is a number of eight bytes and a link's hash, both zero for the place before the first item.
 *Signer* is the names of a device and of its working key's certificate. *Place* is an item's number on its signer's
 chain and the hash of the link before it, which is zero for number 1. *Delegation* is the name of a token and,
 optionally, of a hosting decision. A *time* is eight bytes of nanoseconds since 1970, from 1 to 2^63 - 1. Every record
 has its version in front, and the fields follow in this order.
 
-**Key event**: the kind, one byte; what its signer had seen, as a position, which is empty for the inception alone; and
+**Key event**: the kind, one byte; what it rests on, 1 to 16 names; what else its signer had seen, 0 to 2,048 names; and what
+the table says. Both lists are in ascending order and no name is in both. An inception and a suspension have neither list,
+and no bytes for them.
 
 | Kind | Holds |
 |---|---|
 | 1 Inception | root keys, a list of 1 to 8 groups in the order of their names; fallback commitment, name; recovery key, group; accepted algorithms |
 | 2 Add device | role: 1 home, 2 cache, 3 node; for a node its place: 1 on premises, 2 rented; interactive, flag, never of a node; signing group; unwrapping group |
 | 3 Suspend device | signer; place; device, name; cut, link |
-| 4 Lift suspension | device, name; accepts: 1 nothing, 2 everything, 3 up to a link |
-| 5 Remove device | device, name; cut, link; optionally the heir: device, name, and start, link |
+| 4 Lift suspension | device, name; accepts: 1 nothing, 2 everything, 3 up to a link; reaches, 1 to 64 |
+| 5 Remove device | device, name; cut, link; optionally the heir: device, name, and start, link; the suspensions of the device that stay, 0 to 16 names |
 | 6 Name an heir | removed device, name; heir, as above |
 | 7 Replace root key | removed key, name of its group; added group |
 | 8 Switch | fallback group; root keys, as in 1; next commitment, name |
 | 9 Lower the time floor | time |
-| 10 Accept held work | device, name; the last item accepted, link |
+| 10 Accept held work | device, name; the last item accepted, link; reaches, 0 to 64 |
 | 11 Set algorithms | accepted algorithms |
 | 12 Rotate recovery key | group |
 
-*Accepted algorithms* are two lists of four-byte numbers, for signing and for wrapping.
+*Accepted algorithms* are two lists of four-byte numbers, for signing and for wrapping. *Reaches* are a list, in the order
+of the signers' names, of a signing device, name, and the number up to which its suspensions are reached, eight bytes.
 
 **Working-key certificate**: device, name; position; group; issued, time; expires, time.
 
-**Token**: issuer: 1 device, 2 agent, 3 active object, and name; signer; position; optionally the delegation the issuer
+**Token**: issuer: 1 device, 2 agent, 3 active object, and name; signer; optionally the delegation the issuer
 held; holder, as the issuer; target: 1 object, 2 component, and name; rights, four bytes: read 1, write 2, invoke 4;
 caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a budget of eight bytes in microcents, and
 3 *nothing sensitive*.
@@ -135,7 +140,7 @@ caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a bu
 bytes; content version, four bytes; and the chunks in order, each as three names: its address, its epoch and its writer.
 
 **Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
-and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; position; receiver, name; signed, time;
+and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; receiver, name; signed, time;
 time left, eight bytes of nanoseconds; the longest answer, four bytes; the capability, which is an object's name and
 optionally a delegation; a list of the capabilities that are passed; the values. A call between two processes of one
 machine has other records ([ADR-111](ADR-111-the-calls-between-the-services.md)).
@@ -158,6 +163,11 @@ operation, the evidence, the capability's object, the list of the passed objects
 
 These went beyond what the design says, or chose where it left a choice:
 
+- **A key event says what it rests on apart from what else its signer had seen** (ADR-033). The first form had one list,
+  the newest events the signer knew, and an event could not be judged before all of them were held. A stolen device
+  could then fill the log, and nothing that honest devices signed afterwards could be judged without its flood. Now
+  only what an event's authority rests on can keep it waiting, and if that is void the event is void with it.
+- **A call and a token carry no position**, because nothing that judges them reads one.
 - **An object is created by a change without content.** The creation can't hold content: that is encrypted under an
   epoch, the epoch's record names the object, and the object's name is the creation's hash.
 - **A manifest names its version by device and chain number**, because the change names the manifest and the two can't

@@ -48,7 +48,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _token.issuer);
   Describe(_archive, _token.signer);
-  DescribeLogPosition(_archive, _token.position);
   const bool isIssuerDevice = _token.issuer.kind == PrincipalKind::Device;
   _archive.Require(!isIssuerDevice || _token.issuer.name == _token.signer.device, EncodingFault::Contradiction);
 
