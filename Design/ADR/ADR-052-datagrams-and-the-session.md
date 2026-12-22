@@ -52,6 +52,9 @@ on, and hand out datagrams, events and the time of the next wake.
 - **Unreachable means that no part of the request was handed to the gate.** The first piece leaves only when the other
   machine answered something that was sent in the last 5 seconds. The cookie and the handshake count, and after a longer
   silence a ping does. A machine is tried for 5 seconds, or until the deadline if that is sooner.
+- **A device can be reached without a request.** The broker spends a number on its signing chain for a first send, and does
+  so only after this says that the machine is there. *Reached* means an answer to something sent in the last 2.5
+  seconds, which leaves as long again to sign and ask.
 - **A request is handed to the other machine at most once.** Each has a number on its connection, and the receiver keeps
   the newest 1,024. A request that has left stays with its connection: after a restart of the other machine it ends as
   *timed out*, at its deadline, and whoever made it sends it again as a retry under its intent. The session never makes a

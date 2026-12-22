@@ -34,6 +34,9 @@ namespace Neuron::Session
 
 /// For how long an answer shows that a machine is there.
 inline constexpr std::uint64_t PRESENCE_NANOSECONDS = 5'000'000'000;
+/// A machine counts as reached when it answered what was sent this recently, so that whoever wanted to know has the rest
+/// of PRESENCE_NANOSECONDS to make its request.
+inline constexpr std::uint64_t REACHED_NANOSECONDS = PRESENCE_NANOSECONDS / 2;
 /// Pieces of a message are kept for this long after the last one came.
 inline constexpr std::uint64_t PARTIAL_MESSAGE_NANOSECONDS = 60'000'000'000;
 /// How many messages of one connection may be half there at once.
@@ -90,7 +93,10 @@ public:
   /// When Advance has something to do again, if nothing else happens.
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
-  /// Since when requests have waited for a sign that the other end is there, or nothing when none waits.
+  /// Asks for a sign of life although no request waits for one, until it is told not to.
+  void SeekPresence(bool _isSought) noexcept;
+  [[nodiscard]] bool IsReached(std::uint64_t _nowNanoseconds) const noexcept;
+  /// Since when a sign that the other end is there has been waited for, or nothing when none is.
   [[nodiscard]] std::optional<std::uint64_t> WaitingSinceNanoseconds() const noexcept;
   /// Hands back the requests that have not left, in the order they were asked.
   [[nodiscard]] std::vector<WaitingRequest> TakeUnsent(std::uint64_t _nowNanoseconds) noexcept;
@@ -185,6 +191,7 @@ private:
 
   // What this end knows of the other one.
   std::uint64_t m_presentAtNanoseconds;
+  bool m_isPresenceSought = false;
   std::optional<std::uint64_t> m_waitingSinceNanoseconds;
   std::uint64_t m_lastHeardNanoseconds;
   std::optional<std::uint64_t> m_highestArrived; // of this end's datagrams

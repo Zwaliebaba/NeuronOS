@@ -108,6 +108,7 @@ struct Machine
   std::unique_ptr<Session::Endpoint> endpoint;
   std::map<Session::RequestId, Session::RequestEnded> ended;
   std::map<Session::RequestId, std::uint64_t> endedAt;
+  std::map<Session::RequestId, bool> reached;
   std::vector<Session::RequestArrived> arrived;
   std::map<std::tuple<std::uint16_t, Encoding::ConnectionId, std::size_t>, std::map<std::uint8_t, Bytes>> pieces;
   std::uint8_t cookieFill = 0xC0;
@@ -270,6 +271,10 @@ private:
           Assert::IsFalse(machine.ended.contains(ended->id), L"a request ended twice");
           machine.endedAt[ended->id] = now;
           machine.ended.emplace(ended->id, std::move(*ended));
+        }
+        else if (const auto* reach = std::get_if<Session::ReachEnded>(&event); reach != nullptr)
+        {
+          Assert::IsTrue(machine.reached.emplace(reach->id, reach->isReached).second, L"a reach ended twice");
         }
         else if (auto* arrived = std::get_if<Session::RequestArrived>(&event); arrived != nullptr)
         {

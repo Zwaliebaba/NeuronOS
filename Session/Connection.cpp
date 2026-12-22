@@ -171,6 +171,16 @@ std::uint64_t Connection::NextWakeNanoseconds() const noexcept
   return std::min(wake, ProbeTimeNanoseconds().value_or(UINT64_MAX));
 }
 
+void Connection::SeekPresence(bool _isSought) noexcept
+{
+  m_isPresenceSought = _isSought;
+}
+
+bool Connection::IsReached(std::uint64_t _nowNanoseconds) const noexcept
+{
+  return _nowNanoseconds - m_presentAtNanoseconds <= REACHED_NANOSECONDS;
+}
+
 std::optional<std::uint64_t> Connection::WaitingSinceNanoseconds() const noexcept
 {
   return m_waitingSinceNanoseconds;
@@ -469,8 +479,9 @@ Connection::Requests::iterator Connection::EndRequest(Requests::iterator _reques
 
 void Connection::NoticeWaiting(std::uint64_t _nowNanoseconds) noexcept
 {
-  const bool isWaiting =
+  const bool isRequestWaiting =
     !IsPresent(_nowNanoseconds) && std::ranges::any_of(m_requests, [](const auto& _entry) { return !_entry.second.message.HasLeft(); });
+  const bool isWaiting = isRequestWaiting || (m_isPresenceSought && !IsReached(_nowNanoseconds));
   if (!isWaiting)
   {
     m_waitingSinceNanoseconds.reset();

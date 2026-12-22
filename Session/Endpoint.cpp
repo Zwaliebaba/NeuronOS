@@ -116,6 +116,10 @@ void Endpoint::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
     {
       m_events.emplace_back(RequestEnded{.id = request.id, .outcome = RequestOutcome::Unreachable, .answer = {}});
     }
+    for (const WaitingRequest& reach : entry->second.reaches)
+    {
+      m_events.emplace_back(ReachEnded{.id = reach.id, .isReached = false});
+    }
     entry = m_peers.erase(entry);
   }
   for (auto entry = m_connections.begin(); entry != m_connections.end();)
@@ -175,10 +179,35 @@ std::expected<RequestId, AskFault> Endpoint::Ask(const Crypto::Hash256& _device,
   return id;
 }
 
+std::expected<RequestId, AskFault> Endpoint::Reach(const Crypto::Hash256& _device, const Encoding::PeerAddress& _address,
+                                                   std::uint64_t _deadlineNanoseconds, std::uint64_t _nowNanoseconds) noexcept
+{
+  const auto entry = m_peers.find(_device);
+  if (entry == m_peers.end())
+  {
+    return std::unexpected(AskFault::NotAPeer);
+  }
+  Peer& peer = entry->second;
+  if (peer.reaches.size() >= REQUESTS_PER_DEVICE_MAX)
+  {
+    return std::unexpected(AskFault::Full);
+  }
+  const RequestId id = m_nextRequestId;
+  ++m_nextRequestId;
+  peer.address = _address;
+  peer.reaches.push_back({.id = id, .bytes = {}, .deadlineNanoseconds = _deadlineNanoseconds, .waitingSinceNanoseconds = _nowNanoseconds});
+  return id;
+}
+
 void Endpoint::Cancel(RequestId _id) noexcept
 {
   for (auto& [device, peer] : m_peers)
   {
+    if (std::erase_if(peer.reaches, [_id](const WaitingRequest& _reach) { return _reach.id == _id; }) != 0)
+    {
+      m_events.emplace_back(ReachEnded{.id = _id, .isReached = false});
+      return;
+    }
     if (std::erase_if(peer.waiting, [_id](const WaitingRequest& _request) { return _request.id == _id; }) != 0)
     {
       m_events.emplace_back(RequestEnded{.id = _id, .outcome = RequestOutcome::Unreachable, .answer = {}});
@@ -284,6 +313,10 @@ std::uint64_t Endpoint::NextWakeNanoseconds() const noexcept
     for (const WaitingRequest& request : peer.waiting)
     {
       wake = std::min(wake, EndsAtNanoseconds(request));
+    }
+    for (const WaitingRequest& reach : peer.reaches)
+    {
+      wake = std::min(wake, EndsAtNanoseconds(reach));
     }
     if (peer.dial)
     {
@@ -545,8 +578,29 @@ void Endpoint::Open(const ConnectionEnds& _ends, Datagrams&& _finish, std::uint6
   }
 }
 
+void Endpoint::AdvanceReaches(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
+{
+  const auto current = m_connections.find(_peer.current);
+  const bool isReached = current != m_connections.end() && current->second.IsReached(_nowNanoseconds);
+  const auto isOver = [isReached, _nowNanoseconds](const WaitingRequest& _reach)
+  { return isReached || EndsAtNanoseconds(_reach) <= _nowNanoseconds; };
+  for (const WaitingRequest& reach : _peer.reaches)
+  {
+    if (isOver(reach))
+    {
+      m_events.emplace_back(ReachEnded{.id = reach.id, .isReached = isReached});
+    }
+  }
+  std::erase_if(_peer.reaches, isOver);
+  if (current != m_connections.end())
+  {
+    current->second.SeekPresence(!_peer.reaches.empty());
+  }
+}
+
 void Endpoint::AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
 {
+  AdvanceReaches(_peer, _nowNanoseconds);
   const auto current = m_connections.find(_peer.current);
   if (current != m_connections.end())
   {
@@ -557,6 +611,7 @@ void Endpoint::AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
     }
     // The other machine may have restarted and forgotten this connection. What has left stays with it until it ends.
     _peer.waiting = current->second.TakeUnsent(_nowNanoseconds);
+    current->second.SeekPresence(false);
   }
   _peer.current = 0;
 
@@ -569,7 +624,7 @@ void Endpoint::AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept
   }
   std::erase_if(_peer.waiting,
                 [_nowNanoseconds](const WaitingRequest& _request) { return EndsAtNanoseconds(_request) <= _nowNanoseconds; });
-  if (_peer.waiting.empty())
+  if (_peer.waiting.empty() && _peer.reaches.empty())
   {
     _peer.dial.reset();
     return;

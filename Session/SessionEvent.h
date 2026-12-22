@@ -48,7 +48,14 @@ struct RequestEnded
   std::vector<std::uint8_t> answer; // of an answered request, and empty otherwise
 };
 
-using SessionEvent = std::variant<RequestArrived, RequestEnded>;
+/// Names one Reach, from the same row of numbers as the requests.
+struct ReachEnded
+{
+  RequestId id = 0;
+  bool isReached = false;
+};
+
+using SessionEvent = std::variant<RequestArrived, RequestEnded, ReachEnded>;
 
 struct OutgoingDatagram
 {

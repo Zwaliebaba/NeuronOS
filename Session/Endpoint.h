@@ -65,7 +65,12 @@ public:
   [[nodiscard]] std::expected<RequestId, AskFault> Ask(const Crypto::Hash256& _device, const Encoding::PeerAddress& _address,
                                                        std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                                        std::uint64_t _nowNanoseconds) noexcept;
-  /// Ends a request now, as its deadline would. Does nothing when it has ended.
+  /// Finds out whether a device is there, without sending it a request. One ReachEnded follows, at the deadline at the
+  /// latest. A request made at once after it says *reached* leaves without another round trip, unless it has to wait
+  /// for others that are on their way.
+  [[nodiscard]] std::expected<RequestId, AskFault> Reach(const Crypto::Hash256& _device, const Encoding::PeerAddress& _address,
+                                                         std::uint64_t _deadlineNanoseconds, std::uint64_t _nowNanoseconds) noexcept;
+  /// Ends a request or a Reach now, as its deadline would. Does nothing when it has ended.
   void Cancel(RequestId _id) noexcept;
   /// Sends the answer to a request that arrived, until the deadline. False when it can't be sent: the connection is
   /// gone, the request has been answered, the size is out of range or there is no room.
@@ -104,6 +109,7 @@ private:
   struct Peer
   {
     std::vector<WaitingRequest> waiting; // for a connection
+    std::vector<WaitingRequest> reaches; // which have no bytes
     Encoding::PeerAddress address;       // where it was last asked for
     std::optional<Dial> dial;
     Encoding::ConnectionId current = 0; // the connection new requests go to, or zero
@@ -128,6 +134,7 @@ private:
   [[nodiscard]] bool MakeRoom() noexcept;
   void Open(const ConnectionEnds& _ends, std::vector<std::vector<std::uint8_t>>&& _finish, std::uint64_t _presentAtNanoseconds,
             std::uint64_t _nowNanoseconds) noexcept;
+  void AdvanceReaches(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
   void AdvancePeer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
   void AdvanceDial(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
   void Send(const Encoding::PeerAddress& _address, const std::vector<std::vector<std::uint8_t>>& _datagrams) noexcept;

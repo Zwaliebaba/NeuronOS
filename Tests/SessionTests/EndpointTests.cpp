@@ -412,6 +412,55 @@ public:
     }
   }
 
+  TEST_METHOD(ADeviceIsReachedWithoutARequest)
+  {
+    SimulatedLink link;
+    const auto reach = [&link](std::uint64_t _timeLeft)
+    { return link.At(ASKER).Reach(DeviceName(OTHER), AddressOf(OTHER), link.now + _timeLeft, link.now).value_or(0); };
+    const auto endOf = [&link](Session::RequestId _id) -> std::optional<bool>
+    {
+      const auto entry = link.machines[ASKER]->reached.find(_id);
+      return entry != link.machines[ASKER]->reached.end() ? std::optional(entry->second) : std::nullopt;
+    };
+    const auto first = reach(2 * SECOND);
+    link.Run(4 * ONE_WAY_NANOSECONDS);
+    Assert::IsTrue(endOf(first) == true);
+    Assert::IsTrue(link.requestBytesSent.empty());
+
+    // The connection is there, so the request leaves at once.
+    const std::uint64_t start = link.now;
+    const auto id = link.Ask(ASKER, OTHER, {1}, 2 * SECOND);
+    link.Run(SECOND);
+    Assert::AreEqual(start + 2 * ONE_WAY_NANOSECONDS, link.machines[ASKER]->endedAt[id]);
+
+    // After a silence it takes a ping, and says so in time for a request that leaves at once.
+    link.Run(4 * SECOND);
+    const auto second = reach(2 * SECOND);
+    link.Run(ONE_WAY_NANOSECONDS);
+    Assert::IsFalse(endOf(second).has_value());
+    link.Run(ONE_WAY_NANOSECONDS);
+    Assert::IsTrue(endOf(second) == true);
+
+    link.Run(10 * SECOND);
+    link.fateOf = Lost;
+    const auto third = reach(60 * SECOND);
+    const auto canceled = reach(60 * SECOND);
+    link.At(ASKER).Cancel(canceled);
+    link.Run(Session::REACH_NANOSECONDS - 1);
+    Assert::IsTrue(endOf(canceled) == false);
+    Assert::IsFalse(endOf(third).has_value());
+    link.Run(1);
+    Assert::IsTrue(endOf(third) == false);
+    link.Run(20 * SECOND);
+
+    // The other machine starts again and has forgotten the connection.
+    link.fateOf = Arrives;
+    link.Restart(OTHER);
+    const auto fourth = reach(5 * SECOND);
+    link.Run(2 * SECOND);
+    Assert::IsTrue(endOf(fourth) == true);
+  }
+
   TEST_METHOD(WithoutRandomnessNothingIsSent)
   {
     SimulatedLink link;
