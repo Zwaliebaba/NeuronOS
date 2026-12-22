@@ -209,5 +209,15 @@
       <Build Solution="Asan|*" Project="false" />
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
+    <Project Path="Fuzz/IpcFuzz/IpcFuzz.vcxproj" Id="7c0d5a3e-52f4-4b1c-9a66-3f1e8d27c4b9">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
   </Folder>
 </Solution>

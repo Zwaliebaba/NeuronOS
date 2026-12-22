@@ -12,6 +12,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   DescriptionFuzz the seeds are interface descriptions, cut from those components' interface sections: each different
                   description once. The cutting reads only the section's framing, which Components.md fixes; a cut
                   that finds no description fails the run rather than start a target from nothing.
+  IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
+                  (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
@@ -203,10 +205,42 @@ def cut_descriptions(arguments, seeds):
   return True
 
 
+def u16(value):
+  return value.to_bytes(2, "little")
+
+
+def ipc_scripts(_arguments, seeds):
+  """Scripts for IpcFuzz, in the steps of Fuzz/IpcFuzz/IpcFuzz.cpp. A size is written as a quarter of itself."""
+  def frame(kind, number=0, size=0, rest=b""):
+    return bytes([1, kind, number]) + u16(size // 4) + rest
+  opened = frame(0, rest=bytes([8]) + u16(50000) + u16(50000)) + bytes([6])
+  call = bytes([2]) + u16(10) + u16(25) + bytes([0])
+  large_call = bytes([2]) + u16(40000) + u16(25) + bytes([200])
+  arriving = frame(1, 1, 100, bytes([200]) + u16(50))
+  large_arriving = frame(1, 1, 150000, bytes([200]) + u16(50))
+  more = frame(2, 1)
+  scripts = {
+    "Answered": opened + call + bytes([6]) + frame(3, 1, 40),
+    "LargeAnswered": opened + large_call + bytes([6, 6, 6]) + frame(5, 1),
+    "TimedOut": opened + large_call + bytes([6, 6, 6, 7, 250, 6]) + frame(3, 1, 40),
+    "Canceled": opened + large_call + bytes([6, 3, 1, 6]) + frame(5, 1) + call,
+    "Served": opened + arriving + bytes([4]) + u16(20) + bytes([6]),
+    "LargeServed": opened + large_arriving + more + more + bytes([4]) + u16(30) + bytes([6]),
+    "RefusedAfterCancel": opened + arriving + frame(6, 1) + bytes([5, 6]),
+    "CanceledArriving": opened + large_arriving + frame(6, 1) + bytes([6]),
+    "BothWays": opened + call + arriving + bytes([6, 4]) + u16(10) + bytes([6]) + frame(3, 1, 8),
+    "Bytes": opened + bytes([0]) + u16(12) + bytes([7, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
+  }
+  for name, script in scripts.items():
+    (seeds / f"{name}.script").write_bytes(script)
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
+  "IpcFuzz": ipc_scripts,
 }
 
 

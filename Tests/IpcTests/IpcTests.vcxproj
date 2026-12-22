@@ -137,7 +137,9 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ChannelLinkTests.cpp" />
+    <ClCompile Include="ConnectionTests.cpp" />
+    <ClCompile Include="FrameTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -149,17 +151,11 @@
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
       <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">
-      <Project>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</Project>
-    </ProjectReference>
     <ProjectReference Include="..\..\Platform\Platform.vcxproj">
       <Project>{DE7FF432-886D-4DAA-B880-F2DFBA477FF3}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\PCode\PCode.vcxproj">
       <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
-    </ProjectReference>
-    <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
-      <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\CoreLibrary\CoreLibrary.vcxproj">
       <Project>{2A897A72-114B-4D8C-A457-1FE73485CD71}</Project>
