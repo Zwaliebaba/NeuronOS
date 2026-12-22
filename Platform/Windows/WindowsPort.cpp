@@ -1373,6 +1373,16 @@ std::optional<Event> WindowsPort::OnSocketCompleted(OVERLAPPED& _overlapped, DWO
 
 std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view _name) noexcept
 {
+  return StartStore(StoreTask::Open, _name);
+}
+
+std::expected<StoreId, PortFault> WindowsPort::RemoveStore(std::string_view _name) noexcept
+{
+  return StartStore(StoreTask::Remove, _name);
+}
+
+std::expected<StoreId, PortFault> WindowsPort::StartStore(StoreTask _task, std::string_view _name) noexcept
+{
   if (!IsName(_name, STORE_NAME_BYTES_MAX))
     return std::unexpected(PortFault::Invalid);
   if (const auto found = FindStoreDirectory(); !found)
@@ -1392,7 +1402,7 @@ std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view _name)
   }
   const StoreAnnouncement announcement{m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Store),
                                        static_cast<ULONG_PTR>(CompletionKey::StoreEnded)};
-  auto store = WindowsStore::Start(StoreId{m_lastStore + 1}, std::move(path), announcement, before);
+  auto store = WindowsStore::Start(StoreId{m_lastStore + 1}, _task, std::move(path), announcement, before);
   if (!store)
     return std::unexpected(store.error());
   ++m_lastStore;
@@ -1400,12 +1410,20 @@ std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view _name)
   return StoreId{m_lastStore};
 }
 
-std::expected<void, PortFault> WindowsPort::Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept
+std::expected<RecordPlace, PortFault> WindowsPort::Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept
 {
   const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
   if (found == m_stores.end())
     return std::unexpected(PortFault::Invalid);
   return found->second->Append(_bytes);
+}
+
+std::expected<void, PortFault> WindowsPort::ReadRecord(StoreId _store, RecordPlace _place) noexcept
+{
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->ReadRecord(_place);
 }
 
 std::expected<void, PortFault> WindowsPort::Flush(StoreId _store) noexcept
@@ -1448,9 +1466,9 @@ std::optional<Event> WindowsPort::OnStore(std::uint32_t _store) noexcept
   if (found == m_stores.end())
     return std::nullopt; // closed since
   auto event = found->second->Next();
-  if (event && std::holds_alternative<RecordRead>(*event))
+  if (event && (std::holds_alternative<RecordRead>(*event) || std::holds_alternative<RecordRefused>(*event)))
     m_deliveredStore = _store;
-  else if (event && std::holds_alternative<StoreFailed>(*event))
+  else if (event && (std::holds_alternative<StoreFailed>(*event) || std::holds_alternative<StoreRemoved>(*event)))
     m_stores.erase(found);
   return event;
 }

@@ -37,15 +37,22 @@ struct StoreAnnouncement
   ULONG_PTR endedKey; // a store that was closed has let go of its file, and can be destroyed without waiting
 };
 
+/// What a WindowsStore is for.
+enum class StoreTask : std::uint8_t
+{
+  Open,
+  Remove
+};
+
 class WindowsStore
 {
 public:
-  /// Starts opening the store. _before is a store on the same file that was closed and may still be writing: this one
+  /// Starts opening the store, or removing it. _before is a store on the same file that was closed and may still be writing: this one
   /// waits for it. Exhausted if there is no thread to be had.
   [[nodiscard]] static std::expected<std::unique_ptr<WindowsStore>, PortFault>
-  Start(StoreId _id, std::wstring _path, const StoreAnnouncement& _announcement, const WindowsStore* _before) noexcept;
+  Start(StoreId _id, StoreTask _task, std::wstring _path, const StoreAnnouncement& _announcement, const WindowsStore* _before) noexcept;
 
-  WindowsStore(StoreId _id, std::wstring _path, const StoreAnnouncement& _announcement) noexcept;
+  WindowsStore(StoreId _id, StoreTask _task, std::wstring _path, const StoreAnnouncement& _announcement) noexcept;
   /// Closes the store if it was not, and waits until its thread has ended.
   ~WindowsStore();
 
@@ -57,7 +64,8 @@ public:
   [[nodiscard]] StoreId Id() const noexcept;
   [[nodiscard]] const std::wstring& Path() const noexcept;
 
-  [[nodiscard]] std::expected<void, PortFault> Append(std::span<const std::uint8_t> _bytes) noexcept;
+  [[nodiscard]] std::expected<RecordPlace, PortFault> Append(std::span<const std::uint8_t> _bytes) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> ReadRecord(RecordPlace _place) noexcept;
   [[nodiscard]] std::expected<void, PortFault> Flush() noexcept;
 
   /// Asks the thread to end, and returns at once. What Append accepted is still written, and not flushed.
@@ -73,11 +81,16 @@ private:
   static DWORD WINAPI ThreadMain(void* _self) noexcept;
   void Run() noexcept;
   [[nodiscard]] std::expected<void, PortFault> Serve() noexcept;
+  [[nodiscard]] std::expected<void, PortFault> Remove() const noexcept;
   [[nodiscard]] std::expected<bool, PortFault> ReadRecords(StoreLog& _log) noexcept;
-  [[nodiscard]] std::expected<void, PortFault> WriteRecords(StoreLog& _log) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> ServeRecords(StoreLog& _log) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> WriteRecords(StoreLog& _log, std::vector<std::vector<std::uint8_t>>& _records) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> MakeDurable(StoreLog& _log) noexcept;
+  void ReadBack(StoreLog& _log, RecordPlace _place) noexcept;
   void Announce(ULONG_PTR _key) const noexcept;
 
   const StoreId m_id;
+  const StoreTask m_task;
   const std::wstring m_path;
   const StoreAnnouncement m_announcement;
   HANDLE m_before = nullptr; // the thread of the store before this one on the same file
@@ -86,6 +99,8 @@ private:
   // Touched by the process's thread alone.
   bool m_isOpen = false; // StoreOpened has been delivered
   std::uint64_t m_appendedCount = 0;
+  std::uint64_t m_appendedEndBytes = 0; // where the next record will begin in the file
+  std::size_t m_readsLeft = 0;          // asked for and not yet delivered
 
   // Everything below is shared by the two threads, and touched only under m_lock.
   SRWLOCK m_lock = SRWLOCK_INIT;
@@ -98,6 +113,19 @@ private:
   std::vector<std::uint8_t> m_readBytes;
   std::vector<std::size_t> m_readEnds;
   std::size_t m_readNext = 0;
+  std::uint64_t m_readOffset = 0; // where the first of them begins in the file
+
+  // Records to be read back, and the one that was: its bytes or its fault. The process's thread has it, as it has those
+  // above, and the next is read once it is done with it.
+  struct ReadBackAnswer
+  {
+    RecordPlace place;
+    std::optional<PortFault> fault;
+    bool isDelivered;
+  };
+  std::deque<RecordPlace> m_wanted;
+  std::optional<ReadBackAnswer> m_answer;
+  std::vector<std::uint8_t> m_answerBytes;
 
   // Records accepted and not yet written, framed but for their first bytes, which the thread fills in.
   std::deque<std::vector<std::uint8_t>> m_waiting;
@@ -109,7 +137,9 @@ private:
   // What Next is to say, once each.
   std::optional<StoreOpened> m_opened;
   std::optional<StoreDurable> m_durable;
+  std::uint64_t m_openedEndBytes = 0;
   bool m_writable = false;
+  bool m_removed = false;
   std::optional<PortFault> m_fault;
 };
 

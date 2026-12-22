@@ -37,7 +37,7 @@ nothing that joins the runtime to the port.
 | Channels | Built |
 | Processes and confinement | Built |
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
-| Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md)) |
+| Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Hardware keys, display and input | Not in the contract, and not in the first stage |
 
 ## What is design only

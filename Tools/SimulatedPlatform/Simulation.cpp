@@ -228,6 +228,17 @@ void Simulation::FailStore(MachineNumber _machine, std::string_view _installatio
   installation->second.stores[std::string(_store)].nextFault = _fault;
 }
 
+void Simulation::DamageRecord(MachineNumber _machine, std::string_view _installation, std::string_view _store,
+                              std::uint64_t _record) noexcept
+{
+  auto& installations = MachineOf(_machine).installations;
+  const auto installation = installations.find(std::string(_installation));
+  Require(installation != installations.end());
+  const auto store = installation->second.stores.find(std::string(_store));
+  Require(store != installation->second.stores.end() && _record < store->second.records.size());
+  store->second.damaged.insert(_record);
+}
+
 void Simulation::SetConsole(MachineNumber _machine, ConsoleState _state) noexcept
 {
   MachineOf(_machine).console = _state;
@@ -370,6 +381,10 @@ template <typename T> void Simulation::FoldKind(const T* _said) noexcept
     Fold(NumberOf(_said->socket));
   if constexpr (requires { _said->store; })
     Fold(NumberOf(_said->store));
+  if constexpr (requires { _said->place; })
+    Fold(NumberOf(_said->place));
+  if constexpr (requires { _said->fault; })
+    Fold(NumberOf(_said->fault));
   if constexpr (requires { _said->recordCount; })
     Fold(_said->recordCount);
   if constexpr (requires { _said->exitStatus; })
