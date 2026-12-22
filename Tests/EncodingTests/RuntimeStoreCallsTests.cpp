@@ -68,7 +68,7 @@ public:
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{.bytes = std::vector<std::uint8_t>{0x0a}}));
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUES_LISTED,
                   Done<Answer>(Encoding::KeptValuesListed{.names = {Name(0x01), Name(0x02)}, .isLast = true}));
-    RequireAnswer(SAMPLE_SYNC_STATE_READ, Done<Answer>(Encoding::SyncStateRead{.changeCount = 5, .missingCounts = {2, 0}}));
+    RequireAnswer(SAMPLE_SYNC_STATE_READ, Done<Answer>(Encoding::SyncStateRead{.heldCount = 5, .missingCounts = {2, 0}}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -92,7 +92,15 @@ public:
     RequireFault(EncodingFault::CountOutOfRange,
                  Encoding::WriteRuntimeToStore(Encoding::ReadSyncState{.object = Name(0x68), .devices = {}}));
     RequireFault(EncodingFault::Contradiction,
-                 Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(Encoding::SyncStateRead{.changeCount = 5, .missingCounts = {5, 6}})));
+                 Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(Encoding::SyncStateRead{.heldCount = 5, .missingCounts = {5, 6}})));
+  }
+
+  TEST_METHOD(AnObjectWithoutWritesHasItsCreationToSync)
+  {
+    RequireFault(EncodingFault::Contradiction,
+                 Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(Encoding::SyncStateRead{.heldCount = 0, .missingCounts = {0}})));
+    Assert::IsTrue(
+      Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(Encoding::SyncStateRead{.heldCount = 1, .missingCounts = {1}})).has_value());
   }
 
   TEST_METHOD(NoValueIsSetAndForgottenAtOnce)

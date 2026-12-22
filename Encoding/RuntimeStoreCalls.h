@@ -158,7 +158,7 @@ struct ServedIntentRead
 /// away, and is never too low. Zero is *synced*.
 struct SyncStateRead
 {
-  std::uint64_t changeCount = 0;            // of the object's writes here, when this was answered
+  std::uint64_t heldCount = 0;              // of the object's changes here, its creation among them; never zero
   std::vector<std::uint64_t> missingCounts; // of those, for each device in the order they were asked for
 
   bool operator==(const SyncStateRead&) const = default;

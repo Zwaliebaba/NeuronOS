@@ -74,7 +74,7 @@ two numbers the runtime derives it from.
 
 **The store says how many of an object's changes each named device lacks.** It knows that from what the other stores have told
 it that they hold, and not from what it sent. So a count can be too high, never too low, and an app is not told that work is
-safe elsewhere when it may not be. The store doesn't know who hosts an object. The runtime takes the hosts from the broker
+safe elsewhere when it may not be. The creation counts too, or an object that was never written would pass for synced. The store doesn't know who hosts an object. The runtime takes the hosts from the broker
 and names them, so a host that was removed no longer holds an object at *not yet synced*. When a device is heard to hold
 more, the store says that the state changed, and the runtime reads it again.
 
@@ -167,7 +167,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 6 Read a served intent | intent, name | optionally the served intent |
 | 7 Read a kept value | name | optionally bytes |
 | 8 List kept values | the name to start after, or zeros | names; last, flag |
-| 9 Read the sync state | object, name; a list of devices, at least one | how many changes, eight bytes; for each device how many of them it lacks, eight bytes |
+| 9 Read the sync state | object, name; a list of devices, at least one | how many changes, its creation among them, eight bytes; for each device how many of them it lacks, eight bytes |
 
 **Store to runtime**
 
