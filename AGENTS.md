@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the libraries the services will be built from, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)). There is no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), the libraries the services will be built from, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)), and a simulated platform to test them on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)). There is no service yet.
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -185,7 +185,7 @@ CoreLibrary             ← routines that know no layer
 ├── PCode               ← references CoreLibrary: what P-code is, as data
 │   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
 
-Platform                ← the platform contract: headers that name no platform (ADR-025)
+Platform                ← the platform contract: headers that name no platform (ADR-025), and what a process runs (ADR-045)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042)
@@ -193,7 +193,7 @@ Encoding                ← references PCode, Crypto, CoreLibrary: the canonical
 └── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
-├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
+├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
