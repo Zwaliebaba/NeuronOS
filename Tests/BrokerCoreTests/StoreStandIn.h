@@ -81,7 +81,7 @@ private:
     {
       if (_asked != nullptr)
       {
-        answer = Answer(*_asked);
+        answer = this->Answer(*_asked);
       }
     };
     (serve(std::get_if<Kinds>(&_request)), ...);

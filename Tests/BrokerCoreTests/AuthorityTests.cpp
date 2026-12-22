@@ -240,7 +240,7 @@ public:
   {
     Scene scene;
     const Hash256 parent = scene.books.Hold(scene.StarterToken());
-    const auto handOn = [&scene, parent](const Encoding::Delegation& _authority, std::size_t _signer)
+    const auto handOn = [&scene](const Encoding::Delegation& _authority, std::size_t _signer)
     {
       return scene.house.Token(_signer, DevicePrincipal(scene.Name(LAPTOP)), scene.house.counter, RIGHT_INVOKE,
                                {.authority = _authority, .issuer = ObjectPrincipal(scene.house.starter)});

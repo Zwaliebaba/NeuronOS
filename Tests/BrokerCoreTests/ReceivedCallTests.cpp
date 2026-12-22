@@ -457,7 +457,7 @@ public:
   {
     Scene scene;
     scene.StartOnce();
-    scene.machine.At(0).store.syncAnswer = {.objects = {scene.house.starter}, .message = {7}};
+    scene.machine.At(0).store.syncAnswer = {.objects = {scene.house.starter}, .described = {}, .message = {7}};
     scene.machine.At(0).store.credentials.push_back(scene.starterHosting);
     const auto ask = [&scene]
     {

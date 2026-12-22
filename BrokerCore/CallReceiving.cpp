@@ -36,7 +36,8 @@ CallReceiving::CallReceiving(ServingParts& _parts) noexcept
 
 void CallReceiving::Refuse(const OnAnswer& _onAnswer, const Refused& _refused) noexcept
 {
-  auto answer = Encoding::WriteAnswerRecord({.outcome = _refused.outcome, .detail = _refused.detail});
+  auto answer =
+    Encoding::WriteAnswerRecord({.outcome = _refused.outcome, .detail = _refused.detail, .isWorkOwed = false, .handles = {}, .values = {}});
   _onAnswer({.answer = std::move(answer).value_or(std::vector<std::uint8_t>{}), .credentials = NoCredentials()});
 }
 
