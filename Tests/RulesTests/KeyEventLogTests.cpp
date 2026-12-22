@@ -201,28 +201,37 @@ public:
     Expect(judged, Id(21), EventStanding::Void);
   }
 
-  TEST_METHOD(FindingAContestBringsBackADeviceThatWasRemoved)
+  TEST_METHOD(WhileContestedARemovedDeviceStaysRemoved)
   {
-    // ADR-032. What follows from the finding above, with a laptop that was stolen together with the old security
-    // key. The second key was replaced, and the laptop was removed afterwards. The thief back-dates a removal of the
-    // first key to the household as it was. Both replacements are void, and so is the removal of the laptop, because
-    // the back-dated event had not seen it: the stolen laptop is a device of yours again, and its work is admitted,
-    // until the fallback key is used. That is so whichever root key signed the laptop's removal.
+    // ADR-032, finding 1. A laptop was stolen together with the old security key. The second key was replaced, and
+    // the laptop was removed afterwards. The thief back-dates a removal of the first key to the household as it was.
+    // Both replacements are void, and the removal of the laptop would be void with them, because the back-dated event
+    // had not seen it. It is kept: the laptop stays removed and its cut holds while the identity is contested.
     World world = Household();
     world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY));
-    world.AddAfterAll(MakeRemove(Id(21), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    world.AddAfterAll(MakeRemoveWithHeir(Id(21), THIRD_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1), PHONE, LinkAt(LAPTOP_TAG, 1)));
     Assert::IsTrue(Rules::StandingOf(world.Judge(), LAPTOP).isRemoved);
 
     world.Add(MakeReplaceRootKey(Id(22), SECOND_KEY, FIRST_KEY, FOURTH_KEY), HouseholdFrontier());
-    const Rules::JudgedLog judged = world.Judge();
+    // The same holds for the thief: with the old key it removes the phone from the old past, and that is kept too.
+    world.Add(MakeRemove(Id(23), SECOND_KEY, PHONE, LinkAt(PHONE_TAG, 1)), HouseholdFrontier());
+    Rules::JudgedLog judged = world.Judge();
     Assert::IsTrue(judged.isContested);
-    Expect(judged, Id(21), EventStanding::Void);
-    const Rules::DeviceStanding laptop = Rules::StandingOf(judged, LAPTOP);
-    Assert::IsTrue(laptop.isYours && !laptop.isRemoved && !laptop.isSuspended);
+    Expect(judged, Id(21), EventStanding::Kept);
+    Expect(judged, Id(23), EventStanding::Kept);
+    Assert::IsTrue(Rules::StandingOf(judged, LAPTOP).isRemoved && Rules::StandingOf(judged, PHONE).isRemoved);
+    // A kept removal names no heir: nothing gains authority while contested.
+    Assert::IsFalse(Rules::HeirOf(judged, LAPTOP).isNamed);
 
-    // A suspension rests on one device and not on the root keys, so it still holds the laptop while contested.
-    world.AddAfterAll(MakeSuspend(Id(23), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
-    Assert::IsTrue(Rules::StandingOf(world.Judge(), LAPTOP).isSuspended);
+    // The switch ends the contest and what was only kept: the owner removes again what is to stay removed.
+    world.AddAfterAll(MakeSwitch(Id(24), FIRST_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY));
+    judged = world.Judge();
+    Assert::IsFalse(judged.isContested);
+    Expect(judged, Id(21), EventStanding::Void);
+    Expect(judged, Id(23), EventStanding::Void);
+    Assert::IsFalse(Rules::StandingOf(judged, PHONE).isRemoved);
+    world.AddAfterAll(MakeRemove(Id(25), FIFTH_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    Assert::IsTrue(Rules::StandingOf(world.Judge(), LAPTOP).isRemoved);
   }
 
   TEST_METHOD(WhileContestedNothingRestsOnRootAuthorityThatAContestingEventHadNotSeen)
@@ -365,6 +374,42 @@ public:
     Expect(judged, Id(22), EventStanding::Counts);
     Expect(judged, Id(23), EventStanding::NotAuthorized);
     Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+  }
+
+  TEST_METHOD(ASwitchEndsAContest)
+  {
+    // Rule 6: contested "until the fallback key is used". The switch had seen both sides, names the root keys and
+    // everything after it proceeds again.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.Add(MakeReplaceRootKey(Id(21), SECOND_KEY, FIRST_KEY, FOURTH_KEY), household);
+    Assert::IsTrue(world.Judge().isContested);
+    world.AddAfterAll(MakeSwitch(Id(22), FIRST_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY));
+    world.AddAfterAll(MakeAddDevice(Id(23), FIFTH_KEY, Rules::DeviceRole::Home, true));
+    world.AddAfterAll(MakeRemove(Id(24), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(22), EventStanding::Counts);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == FIFTH_KEY);
+    Expect(judged, Id(23), EventStanding::Counts);
+    Expect(judged, Id(24), EventStanding::Counts);
+    Assert::IsTrue(Rules::MemberCount(judged) == 3);
+  }
+
+  TEST_METHOD(ASwitchThatNamesARemovedKeyGivesItBack)
+  {
+    // The first key is removed, and a later switch names it as a root key again. What it signs after the switch
+    // counts: rule 3 voids what the removal had not seen, and the switch, which had seen the removal, answers it.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, FOURTH_KEY));
+    world.AddAfterAll(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY));
+    world.AddAfterAll(MakeAddDevice(Id(22), FIRST_KEY, Rules::DeviceRole::Home, true));
+    // From a past before the switch the removal still holds.
+    world.Add(MakeAddDevice(Id(23), FIRST_KEY, Rules::DeviceRole::Home, true), HouseholdFrontier());
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(22), EventStanding::Counts);
+    Expect(judged, Id(23), EventStanding::Void);
   }
 
   TEST_METHOD(TwoSwitchesThatHadNotSeenEachOtherAreContradictory)

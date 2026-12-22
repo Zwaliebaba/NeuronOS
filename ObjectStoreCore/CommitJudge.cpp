@@ -1,0 +1,496 @@
+// ObjectStoreCore/CommitJudge.cpp
+#include "pch.h"
+#include "ObjectStoreCore/CommitJudge.h"
+
+#include "Crypto/HashKind.h"
+#include "Encoding/Change.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/Token.h"
+#include "Encoding/WorkingKeyCertificate.h"
+#include "ObjectStoreCore/Choice.h"
+
+#include <algorithm>
+#include <optional>
+#include <set>
+#include <utility>
+#include <variant>
+
+namespace Neuron::ObjectStoreCore
+{
+namespace
+{
+
+using Encoding::EncodingFault;
+using Verdict = std::expected<void, Refusal>;
+
+[[nodiscard]] std::unexpected<Refusal> Refuse(StoreFault _fault) noexcept
+{
+  return std::unexpected(Refusal{.fault = _fault, .present = {}});
+}
+
+[[nodiscard]] std::unexpected<Refusal> RefuseRecord(EncodingFault _fault) noexcept
+{
+  return Refuse(_fault == EncodingFault::UnsupportedVersion ? StoreFault::UnsupportedVersion : StoreFault::Unreadable);
+}
+
+/// Why a credential can't be read, or none.
+[[nodiscard]] EncodingFault FaultOf(const Encoding::CredentialEntry& _entry) noexcept
+{
+  switch (_entry.kind)
+  {
+  case Encoding::CredentialKind::Token:
+    return Encoding::ReadToken(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::HostingDecision:
+    return Encoding::ReadHostingDecision(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::WorkingKeyCertificate:
+    break;
+  }
+  return Encoding::ReadWorkingKeyCertificate(_entry.credential).error_or(EncodingFault::None);
+}
+
+/// The one device that may write an object, where there is one.
+[[nodiscard]] std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
+{
+  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_mode))
+  {
+    return decided->device;
+  }
+  if (const auto* single = std::get_if<Encoding::SingleWriter>(&_mode))
+  {
+    return single->device;
+  }
+  return std::nullopt;
+}
+
+/// One commit being judged: what the index holds, and the parts judged so far as if they were taken.
+class CommitJudge
+{
+public:
+  CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests) noexcept
+    : m_index(_index),
+      m_manifests(_manifests),
+      m_origin(_origin)
+  {
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::ChangeEntry& _entry) noexcept
+  {
+    auto change = Encoding::ReadChange(_entry.change);
+    if (!change)
+    {
+      return RefuseRecord(change.error());
+    }
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, _entry.change);
+    if (m_origin == CommitOrigin::Settled && ObjectOf(name))
+    {
+      return {};
+    }
+    const Verdict place = JudgePlace(change->signer.device, change->place);
+    if (!place)
+    {
+      return place;
+    }
+    if (const auto* write = std::get_if<Encoding::WriteObject>(&change->body))
+    {
+      const Verdict verdict = JudgeWrite(*change, *write);
+      if (!verdict)
+      {
+        return verdict;
+      }
+    }
+    m_judged.parts.emplace_back(NewChange{.name = name, .change = std::move(*change), .bytes = _entry.change});
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::KeyEventEntry& _entry) noexcept
+  {
+    const auto event = Encoding::ReadKeyEvent(_entry.event);
+    if (!event)
+    {
+      return RefuseRecord(event.error());
+    }
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _entry.event);
+    if (HoldsRecord(name))
+    {
+      return {};
+    }
+    if (!std::ranges::all_of(event->seen, [this](const Crypto::Hash256& _seen) { return HoldsRecord(_seen); }))
+    {
+      return Refuse(StoreFault::KeyEventMissing);
+    }
+    NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = event->seen, .bytes = _entry.event}, .link = {}};
+    if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
+    {
+      part.link = {.device = suspension->signer.device,
+                   .link = {.number = suspension->place.number, .item = name, .previous = suspension->place.previous}};
+      part.event.subject = LinkOf(part.link->device, part.link->link);
+      // Its link may be here before it: the chain went on over it while it was spent, dropped or yet to come. Then it goes to
+      // the place it has. It still needs its own signature, since the broker checks every event again at its next start.
+      if (!IsEntryHeld(*part.link))
+      {
+        const Verdict place = JudgePlace(suspension->signer.device, suspension->place);
+        if (!place)
+        {
+          return place;
+        }
+      }
+    }
+    m_toBeSigned.push_back(part.event.subject);
+    m_judged.parts.emplace_back(std::move(part));
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::CredentialEntry& _entry) noexcept
+  {
+    const EncodingFault fault = FaultOf(_entry);
+    if (fault != EncodingFault::None)
+    {
+      return RefuseRecord(fault);
+    }
+    const Crypto::Hash256 name = Encoding::NameOf(Encoding::Credential{.kind = _entry.kind, .item = _entry.credential, .signatures = {}});
+    if (!HoldsRecord(name))
+    {
+      m_judged.parts.emplace_back(HeldCredential{.kind = _entry.kind, .name = name, .bytes = _entry.credential});
+      m_toBeSigned.push_back(name);
+    }
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::SignatureEntry& _entry) noexcept
+  {
+    const auto record = Encoding::ReadSignatureRecord(_entry.signatures);
+    if (!record)
+    {
+      return RefuseRecord(record.error());
+    }
+    if (!IsSubjectHere(record->subject))
+    {
+      return Refuse(StoreFault::SubjectMissing);
+    }
+    NewSignatures part{.subject = record->subject, .keyGroups = {}, .bytes = _entry.signatures};
+    for (const Encoding::GroupSignature& group : record->groups)
+    {
+      part.keyGroups.push_back(group.keyGroup);
+    }
+    std::erase(m_toBeSigned, record->subject);
+    m_judged.parts.emplace_back(std::move(part));
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::ChainLinkEntry& _entry) noexcept
+  {
+    const Verdict place = JudgePlace(_entry.device, {.number = _entry.link.number, .previous = _entry.link.previous});
+    if (!place)
+    {
+      return place;
+    }
+    if (!IsEntryHeld(_entry))
+    {
+      m_judged.parts.emplace_back(_entry);
+    }
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::ServedIntentEntry& _entry) noexcept
+  {
+    // What was settled stands: the store may have forgotten the intent since, and then taken its name again.
+    if (m_origin == CommitOrigin::Own)
+    {
+      const Encoding::ServedIntent* known = m_index.FindIntent(_entry.served.intent);
+      for (const CommitPart& part : m_judged.parts)
+      {
+        const auto* served = std::get_if<Encoding::ServedIntent>(&part);
+        known = served != nullptr && served->intent == _entry.served.intent ? served : known;
+      }
+      if (known != nullptr)
+      {
+        Refusal refusal{.fault = StoreFault::IntentKnown, .present = {}};
+        refusal.present.knownIntent = *known;
+        return std::unexpected(std::move(refusal));
+      }
+    }
+    m_judged.parts.emplace_back(_entry.served);
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::KeptValueEntry& _entry) noexcept
+  {
+    m_judged.parts.emplace_back(_entry);
+    return {};
+  }
+
+  /// Judged as if all of them were gone, since what is dropped together may rest on each other.
+  [[nodiscard]] Verdict Judge(const Encoding::DropKeyEventsEntry& _entry) noexcept
+  {
+    DroppedKeyEvents dropped;
+    for (const HeldKeyEvent& event : m_index.KeyEvents())
+    {
+      if (std::ranges::binary_search(_entry.names, event.name))
+      {
+        dropped.names.insert(event.name);
+      }
+    }
+    for (const HeldKeyEvent& event : m_index.KeyEvents())
+    {
+      if (!dropped.names.contains(event.name) &&
+          std::ranges::any_of(event.restsOn, [&dropped](const Crypto::Hash256& _name) { return dropped.names.contains(_name); }))
+      {
+        return Refuse(StoreFault::RestedOn);
+      }
+    }
+    if (!dropped.names.empty())
+    {
+      m_judged.parts.emplace_back(std::move(dropped));
+    }
+    return {};
+  }
+
+  [[nodiscard]] std::expected<JudgedCommit, Refusal> Finish() noexcept
+  {
+    if (!m_toBeSigned.empty())
+    {
+      return Refuse(StoreFault::Unsigned);
+    }
+    return std::move(m_judged);
+  }
+
+private:
+  [[nodiscard]] Verdict JudgePlace(const Crypto::Hash256& _device, const Encoding::ChainPlace& _place) const noexcept
+  {
+    if (m_origin == CommitOrigin::Settled)
+    {
+      return {};
+    }
+    const Encoding::ItemLink end = ChainEndOf(_device);
+    if (_place.number == end.number + 1 && _place.previous == end.hash)
+    {
+      return {};
+    }
+    Refusal refusal{.fault = StoreFault::ChainMoved, .present = {}};
+    refusal.present.chainEnd = end;
+    return std::unexpected(std::move(refusal));
+  }
+
+  [[nodiscard]] Verdict JudgeWrite(const Encoding::Change& _change, const Encoding::WriteObject& _write) const noexcept
+  {
+    const Encoding::CreateObject* creation = CreationOf(_write.object);
+    if (creation == nullptr)
+    {
+      return Refuse(StoreFault::ObjectMissing);
+    }
+    if (!std::ranges::all_of(_write.follows, [this, &_write](const Crypto::Hash256& _name) { return ObjectOf(_name) == _write.object; }))
+    {
+      return Refuse(StoreFault::FollowedMissing);
+    }
+    if (const auto writer = OnlyWriterOf(creation->mode); writer && m_origin == CommitOrigin::Own)
+    {
+      if (*writer != _change.signer.device)
+      {
+        return Refuse(StoreFault::NotDecidedHere);
+      }
+      const std::set<Crypto::Hash256> heads = HeadsOf(_write.object);
+      if (!std::ranges::equal(_write.follows, heads))
+      {
+        Refusal refusal{.fault = StoreFault::HeadsMoved, .present = {}};
+        refusal.present.heads.assign(heads.begin(), heads.end());
+        // An answer has room for as many as a change can follow.
+        refusal.present.heads.resize(std::min(refusal.present.heads.size(), Encoding::FOLLOWED_CHANGES_MAX));
+        return std::unexpected(std::move(refusal));
+      }
+    }
+    return JudgeManifest(_change, _write, *creation);
+  }
+
+  [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
+                                      const Encoding::CreateObject& _creation) const noexcept
+  {
+    const auto given = m_manifests.find(_write.manifest);
+    const std::vector<std::uint8_t>* bytes =
+      given != m_manifests.end() ? &given->second : m_index.FindItem(Encoding::ItemKind::Manifest, _write.manifest);
+    if (bytes == nullptr)
+    {
+      return Refuse(StoreFault::ManifestMissing);
+    }
+    const auto manifest = Encoding::ReadManifest(*bytes);
+    if (!manifest)
+    {
+      return RefuseRecord(manifest.error());
+    }
+    if (manifest->object != _write.object || manifest->device != _change.signer.device || manifest->number != _change.place.number ||
+        manifest->objectType != _creation.objectType)
+    {
+      return Refuse(StoreFault::ManifestDiffers);
+    }
+    const bool isWhole = std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
+                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
+    return isWhole ? Verdict{} : Refuse(StoreFault::ChunkMissing);
+  }
+
+  // ── What is here once the parts judged so far are taken ──
+
+  [[nodiscard]] const NewChange* FindNew(const Crypto::Hash256& _change) const noexcept
+  {
+    for (const CommitPart& part : m_judged.parts)
+    {
+      const auto* change = std::get_if<NewChange>(&part);
+      if (change != nullptr && change->name == _change)
+      {
+        return change;
+      }
+    }
+    return nullptr;
+  }
+
+  [[nodiscard]] const Encoding::CreateObject* CreationOf(const Crypto::Hash256& _object) const noexcept
+  {
+    if (const HeldObject* held = m_index.FindObject(_object))
+    {
+      return &held->creation;
+    }
+    const NewChange* change = FindNew(_object);
+    return change == nullptr ? nullptr : std::get_if<Encoding::CreateObject>(&change->change.body);
+  }
+
+  /// The object a change is of: a creation is of the one it creates, which is named by it.
+  [[nodiscard]] std::optional<Crypto::Hash256> ObjectOf(const Crypto::Hash256& _change) const noexcept
+  {
+    if (const HeldChange* held = m_index.FindChange(_change))
+    {
+      return held->object;
+    }
+    const NewChange* change = FindNew(_change);
+    if (change == nullptr)
+    {
+      return std::nullopt;
+    }
+    const auto* write = std::get_if<Encoding::WriteObject>(&change->change.body);
+    return write == nullptr ? _change : write->object;
+  }
+
+  [[nodiscard]] std::set<Crypto::Hash256> HeadsOf(const Crypto::Hash256& _object) const noexcept
+  {
+    std::set<Crypto::Hash256> heads;
+    if (const HeldObject* held = m_index.FindObject(_object))
+    {
+      heads = held->heads;
+    }
+    for (const CommitPart& part : m_judged.parts)
+    {
+      const auto* change = std::get_if<NewChange>(&part);
+      if (change == nullptr || ObjectOf(change->name) != _object)
+      {
+        continue;
+      }
+      if (const auto* write = std::get_if<Encoding::WriteObject>(&change->change.body))
+      {
+        for (const Crypto::Hash256& followed : write->follows)
+        {
+          heads.erase(followed);
+        }
+      }
+      heads.insert(change->name);
+    }
+    return heads;
+  }
+
+  /// The entry a part puts on a chain, if it does.
+  [[nodiscard]] static std::optional<Encoding::ChainLinkEntry> LinkIn(const CommitPart& _part) noexcept
+  {
+    if (const auto* change = std::get_if<NewChange>(&_part))
+    {
+      const Encoding::ChainPlace& place = change->change.place;
+      return Encoding::ChainLinkEntry{.device = change->change.signer.device,
+                                      .link = {.number = place.number, .item = change->name, .previous = place.previous}};
+    }
+    if (const auto* event = std::get_if<NewKeyEvent>(&_part))
+    {
+      return event->link;
+    }
+    const auto* link = std::get_if<Encoding::ChainLinkEntry>(&_part);
+    return link == nullptr ? std::nullopt : std::optional(*link);
+  }
+
+  /// Only of the device that commits, whose every new entry follows the one before it.
+  [[nodiscard]] Encoding::ItemLink ChainEndOf(const Crypto::Hash256& _device) const noexcept
+  {
+    const HeldChain* held = m_index.FindChain(_device);
+    Encoding::ItemLink end = held == nullptr ? Encoding::ItemLink{} : held->end;
+    for (const CommitPart& part : m_judged.parts)
+    {
+      if (const auto link = LinkIn(part); link && link->device == _device)
+      {
+        end = {.number = link->link.number, .hash = LinkOf(_device, link->link)};
+      }
+    }
+    return end;
+  }
+
+  [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept
+  {
+    return m_index.HoldsRecord(_name) || std::ranges::any_of(m_judged.parts,
+                                                             [&_name](const CommitPart& _part)
+                                                             {
+                                                               const auto* event = std::get_if<NewKeyEvent>(&_part);
+                                                               const auto* credential = std::get_if<HeldCredential>(&_part);
+                                                               return (event != nullptr && event->event.name == _name) ||
+                                                                      (credential != nullptr && credential->name == _name);
+                                                             });
+  }
+
+  /// What has a place on a chain is signed by its link, and what has none by its name.
+  [[nodiscard]] bool IsSubjectHere(const Crypto::Hash256& _subject) const noexcept
+  {
+    return m_index.HoldsLink(_subject) || HoldsRecord(_subject) ||
+           std::ranges::any_of(m_judged.parts,
+                               [&_subject](const CommitPart& _part)
+                               {
+                                 const auto link = LinkIn(_part);
+                                 return link && LinkOf(link->device, link->link) == _subject;
+                               });
+  }
+
+  [[nodiscard]] bool IsEntryHeld(const Encoding::ChainLinkEntry& _entry) const noexcept
+  {
+    const HeldChain* chain = m_index.FindChain(_entry.device);
+    if (chain == nullptr)
+    {
+      return false;
+    }
+    const auto found = chain->entries.find(_entry.link.number);
+    return found != chain->entries.end() && std::ranges::contains(found->second, _entry.link);
+  }
+
+  const StoreIndex& m_index;
+  const ManifestsByName& m_manifests;
+  CommitOrigin m_origin;
+  JudgedCommit m_judged;
+  /// Key events and credentials that no signature in the commit was over yet.
+  std::vector<Crypto::Hash256> m_toBeSigned;
+};
+
+} // namespace
+
+bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
+{
+  return _commit.entries.size() == 1 && std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front());
+}
+
+std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,
+                                                 const ManifestsByName& _manifests) noexcept
+{
+  CommitJudge judge(_index, _origin, _manifests);
+  for (const Encoding::StoreEntry& entry : _commit.entries)
+  {
+    Verdict verdict = WithChoice(entry, [&judge](const auto& _entry) { return judge.Judge(_entry); });
+    if (!verdict)
+    {
+      return std::unexpected(std::move(verdict.error()));
+    }
+  }
+  return judge.Finish();
+}
+
+} // namespace Neuron::ObjectStoreCore

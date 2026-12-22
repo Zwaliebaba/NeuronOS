@@ -50,6 +50,7 @@ public:
   TEST_METHOD(TheNumbersAreFixed)
   {
     Assert::AreEqual(1u, static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519));
+    Assert::AreEqual(2u, static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SlhDsaSha2Small128));
   }
 
   TEST_METHOD(AKeysSignatureIsItsOwn)

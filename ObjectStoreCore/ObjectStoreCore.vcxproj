@@ -150,11 +150,28 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="ObjectStoreCoreSmoke.cpp" />
+    <ClCompile Include="ChainShape.cpp" />
+    <ClCompile Include="CommitJudge.cpp" />
+    <ClCompile Include="ObjectStorage.cpp" />
+    <ClCompile Include="ObjectStore.cpp" />
+    <ClCompile Include="StoreAnswers.cpp" />
+    <ClCompile Include="StoreIndex.cpp" />
+    <ClCompile Include="StoreSync.cpp" />
+    <ClCompile Include="SyncAnswers.cpp" />
+    <ClCompile Include="SyncRound.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="ObjectStoreCoreSmoke.h" />
+    <ClInclude Include="ChainShape.h" />
+    <ClInclude Include="Choice.h" />
+    <ClInclude Include="CommitJudge.h" />
+    <ClInclude Include="ObjectStorage.h" />
+    <ClInclude Include="ObjectStore.h" />
+    <ClInclude Include="StoreAnswers.h" />
+    <ClInclude Include="StoreIndex.h" />
+    <ClInclude Include="StoreSync.h" />
+    <ClInclude Include="SyncAnswers.h" />
+    <ClInclude Include="SyncRound.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Sync\Sync.vcxproj">

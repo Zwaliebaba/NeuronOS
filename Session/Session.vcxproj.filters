@@ -2,10 +2,24 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SessionSmoke.cpp" />
+    <ClCompile Include="ArrivalLog.cpp" />
+    <ClCompile Include="Connection.cpp" />
+    <ClCompile Include="Endpoint.cpp" />
+    <ClCompile Include="NullCipher.cpp" />
+    <ClCompile Include="OutgoingMessage.cpp" />
+    <ClCompile Include="PathEstimate.cpp" />
+    <ClCompile Include="RequestWindow.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="SessionSmoke.h" />
+    <ClInclude Include="ArrivalLog.h" />
+    <ClInclude Include="Connection.h" />
+    <ClInclude Include="Endpoint.h" />
+    <ClInclude Include="NullCipher.h" />
+    <ClInclude Include="OutgoingMessage.h" />
+    <ClInclude Include="PathEstimate.h" />
+    <ClInclude Include="Randomness.h" />
+    <ClInclude Include="RequestWindow.h" />
+    <ClInclude Include="SessionEvent.h" />
   </ItemGroup>
 </Project>

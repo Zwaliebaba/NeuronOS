@@ -147,6 +147,7 @@
     <ClCompile Include="MathGammaTests.cpp" />
     <ClCompile Include="MathTrigonometricDoubleTests.cpp" />
     <ClCompile Include="MathTrigonometricTests.cpp" />
+    <ClCompile Include="NameObjectTests.cpp" />
     <ClCompile Include="ParserTests.cpp" />
     <ClCompile Include="PreprocessorTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />

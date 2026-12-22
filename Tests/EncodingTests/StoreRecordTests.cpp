@@ -1,0 +1,167 @@
+// Tests/EncodingTests/StoreRecordTests.cpp
+#include "pch.h"
+#include "Encoding/StoreRecord.h"
+#include "Tests/EncodingTests/SampleValues.h"
+#include "Tests/EncodingTests/Samples.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <variant>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::EncodingTests
+{
+namespace
+{
+
+using Encoding::EncodingFault;
+using Encoding::ItemPiece;
+using Bytes = std::vector<std::uint8_t>;
+
+[[nodiscard]] ItemPiece SamplePiece()
+{
+  return {.kind = Encoding::ItemKind::Chunk, .itemBytes = 5, .offsetBytes = 0, .bytes = {'c', 'h', 'u', 'n', 'k'}};
+}
+
+/// The entries' records are other samples, so this one shows only how they are held.
+[[nodiscard]] Encoding::StoreCommit SampleCommit()
+{
+  const auto write = BytesOf(SAMPLE_WRITE);
+  const auto expected = Encoding::ReadStoreRecord(BytesOf(SAMPLE_COMMIT_OF_EACH_KIND));
+  Assert::IsTrue(expected.has_value(), L"the sample could not be read");
+  const auto* read = std::get_if<Encoding::StoreCommit>(&*expected);
+  Assert::IsTrue(read != nullptr && read->entries.size() == 8);
+  const auto* signatures = std::get_if<Encoding::SignatureEntry>(&read->entries[3]);
+  Assert::IsTrue(signatures != nullptr);
+  return {.entries = {Encoding::ChangeEntry{write}, Encoding::KeyEventEntry{BytesOf(SAMPLE_INCEPTION)},
+                      Encoding::CredentialEntry{Encoding::CredentialKind::Token, BytesOf(SAMPLE_TOKEN_FROM_DEVICE)}, *signatures,
+                      Encoding::ChainLinkEntry{.device = Name(0x11), .link = {.number = 9, .item = Name(0x42), .previous = Name(0x41)}},
+                      Encoding::ServedIntentEntry{{.intent = Name(0x72),
+                                                   .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
+                                                   .fingerprint = Name(0x75),
+                                                   .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+                                                   .reply = {1, 2, 3}}},
+                      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = Bytes{4}},
+                      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(0x77), .value = {}}}};
+}
+
+void RequireRefused(EncodingFault _fault, const Encoding::StoreRecord& _record)
+{
+  RequireFault(_fault, Encoding::WriteStoreRecord(_record));
+}
+
+} // namespace
+
+TEST_CLASS(StoreRecordTests)
+{
+public:
+  TEST_METHOD(APieceAndACommitOfEachKindOfEntry)
+  {
+    RequireSample(SAMPLE_ITEM_PIECE, Encoding::StoreRecord(SamplePiece()), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
+    RequireSample(SAMPLE_COMMIT_OF_EACH_KIND, Encoding::StoreRecord(SampleCommit()), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
+    const Encoding::StoreCommit drop{.entries = {Encoding::DropKeyEventsEntry{.names = {Name(0x42), Name(0x43)}}}};
+    RequireSample(SAMPLE_COMMIT_OF_A_DROP, Encoding::StoreRecord(drop), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
+  }
+
+  TEST_METHOD(APieceCarriesExactlyWhatItsPlaceSays)
+  {
+    ItemPiece piece = SamplePiece();
+    piece.itemBytes = 0;
+    RequireRefused(EncodingFault::SizeOutOfRange, piece);
+    piece = SamplePiece();
+    piece.itemBytes = 6;
+    RequireRefused(EncodingFault::Contradiction, piece);
+    piece = SamplePiece();
+    piece.offsetBytes = 1;
+    RequireRefused(EncodingFault::Contradiction, piece);
+    piece = SamplePiece();
+    piece.offsetBytes = 5;
+    RequireRefused(EncodingFault::Contradiction, piece);
+    piece = SamplePiece();
+    piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX) + 1;
+    RequireRefused(EncodingFault::SizeOutOfRange, piece);
+    piece = SamplePiece();
+    piece.kind = static_cast<Encoding::ItemKind>(4);
+    RequireRefused(EncodingFault::UnknownNumber, piece);
+  }
+
+  TEST_METHOD(AnItemIsCutInOneWay)
+  {
+    using Encoding::ITEM_PIECE_BYTES_MAX;
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteItem(Encoding::ItemKind::Chunk, {}));
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteItem(Encoding::ItemKind::Chunk, Bytes(Encoding::ITEM_BYTES_MAX + 1)));
+
+    for (const std::size_t size : {std::size_t{1}, ITEM_PIECE_BYTES_MAX, ITEM_PIECE_BYTES_MAX + 1, Encoding::ITEM_BYTES_MAX})
+    {
+      Bytes item(size);
+      for (std::size_t index = 0; index < size; ++index)
+      {
+        item[index] = static_cast<std::uint8_t>(index * 31 + index / 251);
+      }
+      const auto records = Encoding::WriteItem(Encoding::ItemKind::Manifest, item);
+      Assert::IsTrue(records.has_value());
+      Assert::AreEqual((size + ITEM_PIECE_BYTES_MAX - 1) / ITEM_PIECE_BYTES_MAX, records->size());
+      Bytes joined;
+      for (const Bytes& record : *records)
+      {
+        Assert::IsTrue(record.size() <= Encoding::STORE_RECORD_SIZE_MAX);
+        const auto read = Encoding::ReadStoreRecord(record);
+        Assert::IsTrue(read.has_value());
+        const auto* piece = std::get_if<ItemPiece>(&*read);
+        Assert::IsTrue(piece != nullptr && piece->offsetBytes == joined.size() && piece->itemBytes == size);
+        joined.insert(joined.end(), piece->bytes.begin(), piece->bytes.end());
+      }
+      Assert::IsTrue(joined == item, L"the pieces are not the item");
+    }
+  }
+
+  TEST_METHOD(ACommitIsNeverEmptyAndHasACeiling)
+  {
+    RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{});
+    const Encoding::KeptValueEntry kept{.service = Encoding::KeepingService::Broker, .name = Name(1), .value = Bytes{}};
+    Encoding::StoreCommit commit{.entries = std::vector<Encoding::StoreEntry>(Encoding::STORE_ENTRIES_MAX, kept)};
+    Assert::IsTrue(Encoding::WriteStoreRecord(commit).has_value());
+    commit.entries.emplace_back(kept);
+    RequireRefused(EncodingFault::CountOutOfRange, commit);
+  }
+
+  TEST_METHOD(ADropGoesAlone)
+  {
+    const Encoding::KeptValueEntry kept{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = {}};
+    const Encoding::DropKeyEventsEntry drop{.names = {Name(0x42)}};
+    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {kept, drop}});
+    RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{.entries = {Encoding::DropKeyEventsEntry{}}});
+  }
+
+  TEST_METHOD(ACommitThatWouldNotFitInOneRecordIsRefused)
+  {
+    // Four values at their largest, each allowed by itself.
+    const Encoding::KeptValueEntry kept{
+      .service = Encoding::KeepingService::Runtime, .name = Name(1), .value = Bytes(Encoding::KEPT_BYTES_MAX)};
+    Assert::IsTrue(Encoding::WriteStoreRecord(Encoding::StoreCommit{{kept, kept, kept}}).has_value());
+    RequireRefused(EncodingFault::TooLarge, Encoding::StoreCommit{{kept, kept, kept, kept}});
+  }
+
+  TEST_METHOD(EachEntryKeepsItsRules)
+  {
+    RequireRefused(EncodingFault::SizeOutOfRange, Encoding::StoreCommit{{Encoding::ChangeEntry{}}});
+    RequireRefused(EncodingFault::SizeOutOfRange, Encoding::StoreCommit{{Encoding::SignatureEntry{}}});
+    RequireRefused(EncodingFault::NameMissing, Encoding::StoreCommit{{Encoding::KeptValueEntry{}}});
+    Encoding::StoreCommit commit = SampleCommit();
+    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).device = {};
+    RequireRefused(EncodingFault::NameMissing, commit);
+    commit = SampleCommit();
+    std::get<Encoding::ChainLinkEntry>(commit.entries[4]).link.number = 1;
+    RequireRefused(EncodingFault::BadLink, commit);
+    commit = SampleCommit();
+    std::get<Encoding::ServedIntentEntry>(commit.entries[5]).served.endsAtNanoseconds = 0;
+    RequireRefused(EncodingFault::TimeOutOfRange, commit);
+    commit = SampleCommit();
+    std::get<Encoding::ServedIntentEntry>(commit.entries[5]).served.reply.resize(Encoding::KEPT_BYTES_MAX + 1);
+    RequireRefused(EncodingFault::SizeOutOfRange, commit);
+  }
+};
+
+} // namespace Neuron::EncodingTests

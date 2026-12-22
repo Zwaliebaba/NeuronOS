@@ -222,20 +222,24 @@ whole or absent ([Platform.md](Platform.md#the-platform-contract)). A device mak
 durable in a fixed order:
 
 1. The **chunks** it needs, each a record of its own.
-2. **One record** that holds the **change**, which refers to the chunks through the new version's
-   manifest; the record of the **intent** the write belongs to, where it belongs to one
-   ([Failure.md](Failure.md#intents-and-safe-retries)); and the **head**, which moves to the new
-   change.
+2. The new version's **manifest**, which names those chunks, a record too.
+3. **One record** that holds the **change**, which refers to the manifest; and the record of the
+   **intent** the write belongs to, where it belongs to one
+   ([Failure.md](Failure.md#intents-and-safe-retries)).
 
-That second record is the one durable step. Only then does the write count as accepted locally,
-and only then is it shown as *not yet synced*. A crash at any point leaves the previous head
-intact, no change ever refers to a chunk that isn't stored, and an effect and its intent record
-are both there or both absent. Chunks stay records of their own so that an interrupted transfer
-resumes where it stopped. Sync follows the same rule: a device sends a change only together with
-whatever its manifest needs.
+That last record is the one durable step. Only then does the write count as accepted locally,
+and only then is it shown as *not yet synced*. **The head has no record of its own**: an object's
+heads are the changes that no other change follows, so a head moves with the change that moves it
+([ADR-054](ADR/ADR-054-what-the-object-store-keeps.md)). A crash at any point leaves the previous
+head intact, no change ever refers to a chunk that isn't stored, and an effect and its intent
+record are both there or both absent. Chunks stay records of their own so that an interrupted
+transfer resumes where it stopped. Sync follows the same rule: a device sends a change only
+together with whatever its manifest needs.
 
-**A durable write that fails is a crash of that store.** The object store stops using the store
-and opens it again, as it would after a restart. It never repeats the flush and carries on.
+**A durable write that fails is a crash of that store.** The object store never repeats the flush
+and carries on. Its process ends without answering, and the one that is started in its place opens
+the store as it would after any crash
+([ADR-055](ADR/ADR-055-when-the-object-store-answers.md)).
 
 ## Where data lives
 
@@ -387,8 +391,13 @@ If a deciding device is lost:
    entries. Raising the cut alone would admit the old decision at a position the heir has already
    used, and one lock would have two holders.
 
-**A *done* from a removed deciding device, above its heir's start, is the one *done* that can be
-taken back.** It is shown as *held for review* on the object until the heir has decided. And a
+**A *done* can be taken back in three cases**
+([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md), finding 3). From a removed
+deciding device, above its heir's start. From a deciding device whose store was put back to an
+earlier state, by a backup or a copied disk, and which then decided one place a second time: both
+entries are held until a cut names one branch. And from the losing one of two heirs that were
+named while apart, for what it decided as heir. Each is shown as *held for review* on the object
+until it is decided. And a
 *done* from a deciding device that is then lost, for a write no other device holds, is lost with
 it.
 
@@ -468,6 +477,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
   what gives way when it is full.
 - **How concurrent register values are shown to you.** The algorithm behind each type is decided
-  ([ADR-048](ADR/ADR-048-the-merge-types.md)); how an operation is stored is not yet.
+  ([ADR-048](ADR/ADR-048-the-merge-types.md)), and so are the bytes of a change's operations
+  ([ADR-053](ADR/ADR-053-the-content-of-a-change.md)).
 - **App-supplied merge functions**, if the fixed set proves too small.
 - **Moving a deciding device, and quorum consensus**, together with the fencing rule both need.

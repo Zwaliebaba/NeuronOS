@@ -79,6 +79,7 @@ struct NameTable
 struct CompileOutput
 {
   std::vector<std::uint8_t> component;
+  std::vector<std::uint8_t> nameObject; // the names and source lines as the object beside the component (ADR-098)
   NameTable names;
   std::vector<CompileWarning> warnings; // in the order they were found (ADR-029)
   bool warningsTruncated = false;       // there were more than COMPILE_WARNINGS_MAX

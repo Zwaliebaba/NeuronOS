@@ -1,0 +1,122 @@
+// Tests/BrokerCoreTests/Machine.h
+//
+// Brokers on a simulated machine with everything around them, which a test asks things of and switches off and on again.
+#pragma once
+
+#include "BrokerCore/Broker.h"
+#include "CppUnitTest.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Tests/BrokerCoreTests/Around.h"
+#include "Tests/BrokerCoreTests/Household.h"
+#include "Tools/SimulatedPlatform/Simulation.h"
+
+#include <algorithm>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+namespace Neuron::BrokerCoreTests
+{
+
+class Machine
+{
+public:
+  static constexpr std::uint64_t MINUTE = 60 * SECOND;
+
+  /// Which devices have a broker here, and whether the test plays another machine beside them.
+  Machine(const Household& _household, std::initializer_list<std::size_t> _devices, bool _hasStranger = false, std::uint64_t _seed = 1)
+    : around(_household),
+      m_choices(_seed),
+      m_simulation(m_choices)
+  {
+    for (const std::size_t device : _devices)
+    {
+      around.installations.push_back(std::make_unique<Installation>(_household, device));
+    }
+    if (_hasStranger)
+    {
+      around.stranger.emplace();
+    }
+    m_machine = m_simulation.AddMachine({});
+    m_simulation.AddInstallation(m_machine, INSTALLATION);
+    m_simulation.AddProgram("Broker", [](Platform::Port& _port) { return std::make_unique<BrokerCore::Broker>(_port); });
+    m_simulation.AddProgram("Around", [this](Platform::Port& _port) { return std::make_unique<Around>(_port, around); });
+  }
+
+  void Start()
+  {
+    static_cast<void>(m_simulation.Launch(m_machine, "Around", {}));
+  }
+  void CutPower()
+  {
+    m_simulation.CutPower(m_machine);
+  }
+
+  /// Runs until something holds. Whether it came to that.
+  [[nodiscard]] bool RunUntil(const std::function<bool()>& _condition, std::uint64_t _nanosecondsMax = MINUTE)
+  {
+    return m_simulation.RunUntil(_condition, _nanosecondsMax);
+  }
+
+  /// Asks as the runtime and waits for the end.
+  Encoding::RuntimeToBrokerAnswer Ask(std::size_t _place, Encoding::RuntimeToBroker _request, std::uint64_t _timeLeft = 20 * SECOND)
+  {
+    RuntimeAsked& asked = around.installations[_place]->runtimeAsked.emplace_back(
+      RuntimeAsked{.request = std::move(_request), .timeLeftNanoseconds = _timeLeft});
+    return Await(asked.end);
+  }
+  Encoding::StoreToBrokerAnswer AskAsStore(std::size_t _place, Encoding::StoreToBroker _request, std::uint64_t _timeLeft = 20 * SECOND)
+  {
+    StoreAsked& asked =
+      around.installations[_place]->storeAsked.emplace_back(StoreAsked{.request = std::move(_request), .timeLeftNanoseconds = _timeLeft});
+    return Await(asked.end);
+  }
+  /// Asks a broker as the machine that the test plays, and waits for the end.
+  Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request)
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = std::move(_request)});
+    Assert::IsTrue(RunUntil([&asked] { return asked.end.has_value(); }), L"the request did not end");
+    return Held(asked.end);
+  }
+
+  [[nodiscard]] SimulatedPlatform::Simulation& Simulation()
+  {
+    return m_simulation;
+  }
+  [[nodiscard]] bool HasSaid(std::string_view _words) const
+  {
+    return std::ranges::any_of(m_simulation.ConsoleLines(),
+                               [_words](const SimulatedPlatform::ConsoleLine& _line) { return _line.text.contains(_words); });
+  }
+  void SetWallClock(std::uint64_t _nanoseconds)
+  {
+    m_simulation.SetWallClock(m_machine, static_cast<std::int64_t>(_nanoseconds));
+  }
+
+  [[nodiscard]] Installation& At(std::size_t _place) const
+  {
+    return *around.installations[_place];
+  }
+
+  Surroundings around;
+
+private:
+  template <class Answer> [[nodiscard]] Answer Await(const Ended<Answer>& _end)
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    Assert::IsTrue(RunUntil([&_end] { return _end.index() != 0; }), L"the call did not end");
+    Assert::IsFalse(around.isBroken, L"a broker sent what does not read");
+    Assert::IsTrue(std::holds_alternative<Answer>(_end), L"the call ended without an answer");
+    return std::get<Answer>(_end);
+  }
+
+  SimulatedPlatform::SeededChoices m_choices;
+  SimulatedPlatform::Simulation m_simulation;
+  SimulatedPlatform::MachineNumber m_machine{};
+};
+
+} // namespace Neuron::BrokerCoreTests

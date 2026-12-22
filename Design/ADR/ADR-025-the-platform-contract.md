@@ -24,7 +24,10 @@ grants answer `Failed` until their rows. What the platform made exact is written
 "Processes on Windows" below.
 
 Storage landed on 2026-12-22. [ADR-035](ADR-035-byte-stores-on-windows.md) says in which order a
-store is written, cut and flushed, and corrects the storage row below where it differs.
+store is written, cut and flushed, and corrects the storage row below where it differs. So does
+[ADR-112](ADR-112-a-damaged-store-is-refused.md): a store with a damaged record is refused, on the
+owner's decision, and the file has a new version. [ADR-113](ADR-113-reading-back-and-removing.md) adds
+reading a record back and removing a store.
 
 UDP landed on 2026-12-22, with the network grant. What it found and decided is
 [ADR-037](ADR-037-udp-on-windows.md).
@@ -118,7 +121,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   starts: an instance still gets its one channel only at start, and the runtime is the one process
   that receives channels later. It does so only because the launcher granted it
   `receivesChannels`, and only from the launcher. The request the launcher reads from the runtime
-  has a fixed shape.
+  has a fixed shape. *(Widened by the owner, 2026-12-22,
+  [ADR-057](ADR-057-what-is-started-again.md): the broker receives a channel too, to a gate that was replaced.)*
 - **Instances of one installation share one AppContainer**, the instance program's. A profile for
   each instance would mean a write to the registry for each one started. They are kept apart by
   the DACL on their process and thread objects, and by holding nothing to open: an instance has no
@@ -137,6 +141,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **Configuration comes in on the launcher's command line.** The port hands the launcher its
   command line as UTF-8 start-up bytes. The launcher reads the installation, its UDP address and
   its peer's address from them, and passes each service, over its channels, what its row needs.
+  *(Changed by [ADR-056](ADR-056-what-the-launcher-starts-and-grants.md): it comes in the service's start-up
+  bytes.)*
   The installation's bytes go back to the launcher's port through `OpenInstallation`, unread, so
   no path is ever interpreted above the port. The fixture keys reach the identity broker as
   records in the installation's byte stores, written there by the fixture tool.
@@ -273,7 +279,7 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   `NetworkIsolationSetAppContainerConfig`, which Microsoft documents for debugging. That setup is
   for a developer's machine. The second stage runs on two machines and needs none. Microsoft's
   per-app loopback rules were considered and do not serve, because they cover TCP and not UDP.
-- **Storage.** (Corrected by ADR-035.) The store directory is inside the installation, and its access-control list grants
+- **Storage.** (Corrected by ADR-035 and, for the file and for damage, by ADR-112.) The store directory is inside the installation, and its access-control list grants
   the object store's SID. A store is one file, opened for appending only, overlapped and shared
   with no one. `FlushFileBuffers` runs on a thread of the port's, and `StoreDurable` follows it.
   **The port frames each record**, so that a torn end is found and cut, the same way on every
@@ -298,7 +304,13 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   a write that failed.
 - **Stopping.** The launcher's port turns the console's interrupt and close events into
   `StopAsked`. `StopProcess` ends a process through its job. Asking a service to stop cleanly is
-  a message over its channel, above the port.
+  a message over its channel, above the port. When a console is closed, Windows ends the process as
+  soon as the port's handler returns, or after a time limit, five seconds by default. So the handler
+  does not return, and the program has that long to stop; it is never removed either, because a
+  removal could wait for a handler that waits. The handler treats a logoff and a shutdown the same
+  way, but Windows documents that it does not send those to an interactive program that has loaded
+  `user32.dll` or `gdi32.dll`, so they may end an installation without `StopAsked`. That is a crash
+  as far as its stores are concerned, and loses nothing durable (ADR-035).
 
 ### Where it lives, and what it runs on
 
@@ -355,10 +367,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   channel, at start, from the launcher.
 - **A launcher that exits once the services run**, as Platform.md's process table said it would.
   It stays, because it is the one process allowed to start another.
-- **Telling damage in the middle of a store from a torn end.** Both end the store where they
-  start, and `cutBytes` says how much went. A store's owner that knows how many records it had made
-  durable can compare. A port that can tell the two apart may say so later, in a new version of the
-  framing.
+- **Telling damage in the middle of a store from a torn end.** This no longer holds. ADR-112 tells the
+  two apart, in version 2 of the file, and refuses the damaged store.
 - **A second encoding of a store's records on another port.** The framing above is the same on
   every port, so the code that reads it is platform-neutral, in `Platform/`. It is a parser of
   bytes from storage, so it gets a fuzz target (AGENTS.md §3), and CRC-32C gets known-answer tests,

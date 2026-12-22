@@ -1,10 +1,18 @@
 // Launcher/Main.cpp
 //
-// A placeholder for the program. It calls LauncherCore's placeholder, so that the build proves it links its library.
+// The launcher as a program: it opens the port, makes the launcher and runs it. What it does is in LauncherCore.
 #include "pch.h"
-#include "LauncherCore/LauncherCoreSmoke.h"
+#include "LauncherCore/Launcher.h"
+#include "Platform/OpenPort.h"
+#include "Platform/Program.h"
 
 int main()
 {
-  return Neuron::LauncherCore::LauncherCoreSmokeValue() == 1 ? 0 : 1;
+  const auto port = Neuron::Platform::OpenPort();
+  if (!port)
+  {
+    return static_cast<int>(Neuron::LauncherCore::EXIT_NOT_STARTED);
+  }
+  Neuron::LauncherCore::Launcher launcher(**port, (*port)->StartupBytes());
+  return static_cast<int>(Neuron::Platform::RunProgram(**port, launcher));
 }

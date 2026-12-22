@@ -2,25 +2,29 @@
 #include "pch.h"
 #include "Rules/Admission.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace Neuron::Rules
 {
 
 namespace
 {
 
-// The item of the chain with this number and hash. A hash covers the hash before it, so two entries with one number
-// and one hash say the same; if made-up input says otherwise, the lower `previous` is taken, whatever the order.
-[[nodiscard]] const ChainItem* FindItem(std::span<const ChainItem> _chain, const ChainLink& _link) noexcept
+// Orders chain entries by number, then hash, then what they follow. A hash covers the hash before it, so two entries
+// with one number and one hash say the same; if made-up input says otherwise, the lower `previous` comes first and is
+// the one taken, whatever order the entries were handed over in.
+[[nodiscard]] bool ComesBefore(const ChainItem* _left, const ChainItem* _right) noexcept
 {
-  const ChainItem* found = nullptr;
-  for (const ChainItem& item : _chain)
+  if (_left->number != _right->number)
   {
-    if (item.number == _link.number && item.hash == _link.hash && (found == nullptr || item.previous < found->previous))
-    {
-      found = &item;
-    }
+    return _left->number < _right->number;
   }
-  return found;
+  if (_left->hash != _right->hash)
+  {
+    return _left->hash < _right->hash;
+  }
+  return _left->previous < _right->previous;
 }
 
 // Three answers gathered into one: one No decides, and otherwise one NotHeld leaves it open.
@@ -38,16 +42,29 @@ Below IsAtOrBelow(std::span<const ChainItem> _chain, const ChainLink& _item, con
   {
     return Below::No;
   }
+  // The entries between the two, sorted once, so that the walk down costs a search for each step and not a pass over
+  // the whole chain: a chain with a cut is handed over whole.
+  std::vector<const ChainItem*> between;
+  for (const ChainItem& entry : _chain)
+  {
+    if (entry.number > _item.number && entry.number <= _link.number)
+    {
+      between.push_back(&entry);
+    }
+  }
+  std::sort(between.begin(), between.end(), ComesBefore);
+
   ChainLink current = _link;
   while (current.number > _item.number)
   {
-    const ChainItem* held = FindItem(_chain, current);
-    if (held == nullptr)
+    const ChainItem wanted{current.number, current.hash, Crypto::Hash256{}};
+    const auto held = std::lower_bound(between.begin(), between.end(), &wanted, ComesBefore);
+    if (held == between.end() || (*held)->number != current.number || (*held)->hash != current.hash)
     {
       return Below::NotHeld;
     }
     current.number -= 1;
-    current.hash = held->previous;
+    current.hash = (*held)->previous;
   }
   return current.hash == _item.hash ? Below::Yes : Below::No;
 }
@@ -79,12 +96,13 @@ Admission Admit(const JudgedLog& _log, std::span<const ChainItem> _chain, const 
   {
     const KeyEvent& source = _log.events[index];
     const bool isCut = source.kind == KeyEventKind::Suspend || source.kind == KeyEventKind::Remove;
-    if (!isCut || _log.standings[index] != EventStanding::Counts || source.subject != _item.device)
+    const bool isInForce = _log.standings[index] == EventStanding::Counts || IsRemovalInForce(_log, index);
+    if (!isCut || !isInForce || source.subject != _item.device)
     {
       continue;
     }
     // A device that cites its own removal knew it was no longer yours.
-    if (source.kind == KeyEventKind::Remove && Contains(cited, index))
+    if (source.kind == KeyEventKind::Remove && _log.standings[index] == EventStanding::Counts && Contains(cited, index))
     {
       return Admission::Refused;
     }

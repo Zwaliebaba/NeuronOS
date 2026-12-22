@@ -22,7 +22,8 @@ struct TimedOut
 };
 
 /// The platform asked this process to stop: the console was closed, the person interrupted it, the machine is
-/// shutting down. Nothing else is promised; a process that does not stop is ended all the same.
+/// shutting down. The process is to end by itself, soon: one that does not is ended all the same, on Windows after
+/// about five seconds unless it was only interrupted.
 struct StopAsked
 {
 };
@@ -73,11 +74,22 @@ struct SocketWritable
   SocketId socket;
 };
 
-/// One record of a store being opened, in the order it was appended.
+/// One record of a store. While the store is being opened every record of it arrives, in the order they were appended;
+/// after StoreOpened, one for each that ReadRecord asked for, in the order it was asked.
 struct RecordRead
 {
   StoreId store;
   std::span<const std::uint8_t> bytes;
+  RecordPlace place;
+};
+
+/// A record that ReadRecord asked for can't be given: Damaged if it is not whole, or Failed if the platform could not
+/// read it. The store stays open. A damaged one will not open again once it is closed.
+struct RecordRefused
+{
+  StoreId store;
+  RecordPlace place;
+  PortFault fault;
 };
 
 /// A store has been read to its end, every record of it has arrived as RecordRead, and it takes appends. Every one of
@@ -103,8 +115,16 @@ struct StoreWritable
   StoreId store;
 };
 
-/// A store failed, or could not be opened. It is closed, as if this process had crashed, and what is durable is what it was; the store is
-/// opened again to go on (Design/Platform.md, "The platform contract").
+/// A store that RemoveStore named is gone, and stays gone whatever happens next. Its number names nothing any more.
+struct StoreRemoved
+{
+  StoreId store;
+};
+
+/// A store failed, or could not be opened or removed. It is closed, as if this process had crashed, and what is durable is what it was; the store is
+/// opened again to go on (Design/Platform.md, "The platform contract"). Damaged is the exception: a record that was
+/// durable is not whole, or the store is not one this build can read. Nothing in it was changed, it will not open until a
+/// person has replaced or removed it, and trying again is of no use.
 struct StoreFailed
 {
   StoreId store;
@@ -118,8 +138,8 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event =
-  std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable, DatagramArrived,
-               SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded>;
+using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
+                           DatagramArrived, SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded,
+                           RecordRefused, StoreRemoved>;
 
 } // namespace Neuron::Platform

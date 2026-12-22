@@ -72,7 +72,8 @@ next write, and stall or remove its console.
 - **It is not the platform.** Where the contract leaves a choice open, the simulation may answer unlike Windows. A
   test that passes here shows that a service is right for the contract, not that the Windows port keeps it. The
   suites are held together by hand: a promise of the contract that is tested in `PlatformTests` and is not about
-  confinement is tested in `SimulatedPlatformTests` too.
+  confinement is tested in `SimulatedPlatformTests` too. Reading a record back and removing a store have one text for
+  both (ADR-113).
 
 ### By hand
 

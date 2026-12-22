@@ -12,9 +12,14 @@ template <> struct LastNumber<KeptValueOwner>
   static constexpr KeptValueOwner VALUE = KeptValueOwner::Runtime;
 };
 
+template <> struct LastNumber<ScopeReach>
+{
+  static constexpr ScopeReach VALUE = ScopeReach::Described;
+};
+
 template <> struct LastNumber<RecordVerdict>
 {
-  static constexpr RecordVerdict VALUE = RecordVerdict::NotYet;
+  static constexpr RecordVerdict VALUE = RecordVerdict::Spent;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitChange>& _entry) noexcept
@@ -60,9 +65,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _entry.name);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DropKeyEvents>& _entry) noexcept
+{
+  DescribeNames(_archive, _entry.after, 0, DROPPED_KEY_EVENTS_MAX);
+  DescribeNames(_archive, _entry.names, 0, DROPPED_KEY_EVENTS_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitEntries>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, COMMIT_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
+  RequireAlone<DropKeyEvents>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadKeyEvents>& _read) noexcept
@@ -81,10 +93,28 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_read.after);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NamedObjects>& _named) noexcept
+{
+  Crypto::Hash256 previous{};
+  bool isFirst = true;
+  _archive.List(_named.objects, 0, SYNC_SCOPE_OBJECTS_MAX,
+                [&_archive, &previous, &isFirst](auto& _object)
+                {
+                  DescribeName(_archive, _object.object);
+                  _archive.Enumerated(_object.reach);
+                  _archive.Require(isFirst || previous < _object.object, EncodingFault::NotInOrder);
+                  previous = _object.object;
+                  isFirst = false;
+                });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<EveryObject>& /*_every*/) noexcept {}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeSync>& _serve) noexcept
 {
   DescribeName(_archive, _serve.device);
   _archive.Bytes(_serve.message, 0, SYNC_BYTES_MAX);
+  DescribeChoice(_archive, _serve.scope);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadCreation>& _read) noexcept
@@ -121,6 +151,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncServed>& _served) noexcept
 {
   DescribeNames(_archive, _served.objects, 0, SERVICE_LIST_MAX);
+  DescribeNames(_archive, _served.described, 0, SERVICE_LIST_MAX);
   _archive.Bytes(_served.message, 0, SYNC_BYTES_MAX);
 }
 
@@ -152,6 +183,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _carry.device);
   DescribeNames(_archive, _carry.objects, 0, SERVICE_LIST_MAX);
   _archive.Bytes(_carry.message, 0, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadSyncScope>& _read) noexcept
+{
+  DescribeName(_archive, _read.device);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncScopeRead>& _read) noexcept
+{
+  DescribeChoice(_archive, _read.scope);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyEventsTaken>& _taken) noexcept

@@ -137,10 +137,12 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="HostRankingTests.cpp" />
+    <ClCompile Include="PlacementServiceTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Candidates.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\PlacementCore\PlacementCore.vcxproj">

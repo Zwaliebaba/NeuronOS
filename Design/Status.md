@@ -11,8 +11,8 @@ there, and nothing has run on ARM64 ([ADR-016](ADR/ADR-016-arm64-is-built-not-ru
 ## In short
 
 The tools that make a component, and the machine that verifies and runs one, are built. The
-distributed system the design is about is not started: there is no service, no launcher, and
-nothing that joins the runtime to the port.
+distributed system the design is about has its launcher and its first service, the object store,
+and nothing joins the runtime to the port yet.
 
 ## What is built
 
@@ -23,10 +23,19 @@ nothing that joins the runtime to the port.
 | **The assembler and the component writer** | Built | `Tools/Assembler`, `Tools/Pasm`, `Tools/ComponentWriter` |
 | **P-code, the verifier and the interpreter** | Built, with calls across an interface inside one instance. Only tests and fuzz targets run a component: no program hosts one yet. | `PCode`, `Runtime`; [ADR-009](ADR/ADR-009-calls-across-an-interface.md) |
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
-| **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
-| **The merge types** | Counter, register, set, map and sequence, as a library that nothing calls yet. An operation has no stored form yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md) |
-| **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
-| **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
+| **Cryptography** | BLAKE2b, hashes that say their kind, constant-time comparison, and signatures with Ed25519 and, for the fallback key, SLH-DSA, the content cipher, key wrapping and the session handshake, which nothing uses yet. Nobody but the author has reviewed it. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md), [ADR-030](ADR/ADR-030-ed25519.md), [ADR-031](ADR/ADR-031-the-fallback-keys-signature.md) |
+| **The network gate** | The first stage's: cookies, the pieces of a message, limits on what one sender and all of them may cost, and sending for the broker. It has run on simulated machines only, against a stand-in for the broker. | `GateCore`, `Gate`; [ADR-051](ADR/ADR-051-the-network-gate.md) |
+| **The session between machines** | The first stage's: the cookie's round trip, resending, splitting and the outcomes, with the null cipher under the final header. The identity broker uses it, and it has run on a simulated link only. | `Session`, `Encoding/Datagram.h`; [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) |
+| **A simulated platform**, for tests | Built. It confines nothing. The launcher and the identity broker are tested on it. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
+| **Identity broker** | Built: it judges the log with the rules, checks tokens and hosting decisions, signs and numbers its chain, makes the egress check, and talks to another broker. Its keys lie open in the store, the session under it encrypts nothing, and key epochs are a stub. It has run only in a simulation, with stand-ins for the other services. | `BrokerCore`, `Broker`; [ADR-050](ADR/ADR-050-what-the-broker-checks-and-signs.md), [ADR-110](ADR/ADR-110-what-two-brokers-say.md) |
+| **The runtime's service** | Serves a call to an active object in a fresh instance, commits its write with the answer in one step, finishes the intents an object kept, and starts the programs an installation's record names. Tested against a model of the broker, the store and the launcher, and on the simulated platform. Not yet run with the real ones. | `RuntimeServiceCore`, `RuntimeService`; [ADR-060](ADR/ADR-060-the-runtime-service.md), [ADR-061](ADR/ADR-061-what-an-instance-is-provided.md) |
+| **The fixture tool** | Writes the starting state of the first stage's two installations. Its keys are public | `Tools/FixtureCore`, `Tools/Fixture`; [ADR-066](ADR/ADR-066-the-fixture.md) |
+| **The merge types** | Counter, register, set, map and sequence, and the bytes of a change's operations, as a library that nothing calls yet. | `Merge`; [ADR-048](ADR/ADR-048-the-merge-types.md), [ADR-053](ADR/ADR-053-the-content-of-a-change.md) |
+| **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service provides the interfaces they import, and has not run them yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
+| **Launcher** | Built: it starts the services confined, starts instances for the runtime, starts again what ended, and stops everything. So far it has only started stand-ins, not the services themselves. A service that hangs is not noticed. | `LauncherCore`, `Launcher`; [ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), [ADR-057](ADR/ADR-057-what-is-started-again.md) |
+| **Object store** | The service: what it keeps, the order it writes in and when it answers. Not yet: epoch keys, an heir's writes, large blobs | `ObjectStoreCore`, `ObjectStore`; [ADR-054](ADR/ADR-054-what-the-object-store-keeps.md), [ADR-055](ADR/ADR-055-when-the-object-store-answers.md) |
+| **Sync** | Object stores of your devices take from each other what they lack, check all of it, and tell the runtime which devices hold a change. Tested on the simulated platform only: no two real machines yet. A node is sent only what is placed on it, which is tested with a stand-in for the broker. Stores that keep different key events, because the rules left some out, still end with the same changes; that too is tested with a stand-in. Not yet: the broker's side of either, large blobs | `Sync`, `ObjectStoreCore`; [ADR-062](ADR/ADR-062-what-object-stores-say-to-each-other.md), [ADR-063](ADR/ADR-063-how-a-sync-round-runs.md), [ADR-118](ADR/ADR-118-what-a-node-is-sent-by-sync.md), [ADR-119](ADR/ADR-119-how-sync-with-a-node-was-tested.md) |
+| **System tests** | The demonstrator's four steps between two whole installations: on the simulated platform over many seeds, with processes ended and power cut, and once with two real launchers over loopback. Reconciling is shown from the edge to the center only. | `Tests/SystemTests`; [ADR-070](ADR/ADR-070-the-system-tests.md) |
 | **Drawing** | A list of what to draw becomes pixels, with its text laid out, a point traced back and the whole told in words. Nothing calls it, there is no font, and the port has no display yet. | `Drawing`; [ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md), [ADR-121](ADR/ADR-121-from-a-list-to-pixels.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
@@ -38,7 +47,7 @@ nothing that joins the runtime to the port.
 | Channels | Built |
 | Processes and confinement | Built |
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
-| Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md)) |
+| Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Hardware keys, display and input | Not in the contract, and not in the first stage |
 
 ## What is design only
@@ -50,7 +59,7 @@ nothing that joins the runtime to the port.
 | Active objects and hosting | [ActiveObjects.md](ActiveObjects.md) |
 | Placement, egress and checking results | [Execution.md](Execution.md) |
 | Intents, retries and the evidence for an outcome | [Failure.md](Failure.md) |
-| The services, the launcher, the network gate, and the IPC messages between them | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
+| The services | [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) |
 | The session between machines | [Vision.md](Vision.md#open-topics), an open topic |
 | The workspace and agents, which are not in the first stage | [Workspace.md](Workspace.md) |
 
@@ -63,12 +72,7 @@ Still to be built:
 - **The rules that decide authority and commitment, as code, with the harness that runs them
   against every ordering.** [Vision.md](Vision.md#open-topics) names this as the next design step.
   It needs no port.
-- A signature scheme for the software device keys, which needs an ADR first
-  ([Identity.md](Identity.md#deferred)).
 - The canonical encodings of key events, tokens, changes and calls.
-- The launcher, the identity broker, the network gate, the object store, the runtime's service and
-  its instance program.
-- The fixture tool that makes the key-event log.
 
 ## Waiting for the owner
 

@@ -2,10 +2,19 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="FixtureCoreSmoke.cpp" />
+    <ClCompile Include="ComponentInterface.cpp" />
+    <ClCompile Include="FixtureKeys.cpp" />
+    <ClCompile Include="FixtureOptions.cpp" />
+    <ClCompile Include="FixtureState.cpp" />
+    <ClCompile Include="InstallationWriter.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="FixtureCoreSmoke.h" />
+    <ClInclude Include="ComponentInterface.h" />
+    <ClInclude Include="FixtureFault.h" />
+    <ClInclude Include="FixtureKeys.h" />
+    <ClInclude Include="FixtureOptions.h" />
+    <ClInclude Include="FixtureState.h" />
+    <ClInclude Include="InstallationWriter.h" />
   </ItemGroup>
 </Project>

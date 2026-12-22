@@ -172,4 +172,4 @@ Three facts of the design shape the answer.
 - **Checking that an operation saw what it names.** The backwards rule is the only check here. That
   a named operation is really in the past of the change that names it is for whoever holds the
   history to check.
-- **The encoding of an operation**, which is decided with the format of a change (ADR-053).
+- **The encoding of an operation**, which [ADR-053](ADR-053-the-content-of-a-change.md) decides.

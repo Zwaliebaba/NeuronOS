@@ -62,7 +62,9 @@ of them, and the other documents point here.
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
-**services**.
+**services**. Which of them share a channel, what each is started with and how an installation stops are in
+[ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), and what is started again when one ends in
+[ADR-057](ADR/ADR-057-what-is-started-again.md).
 
 - **The identity broker is two programs** *(owner's decision, 2026-12-19)*: the service in the
   table, which holds the keys, and the **network gate**, which holds the sockets
@@ -73,9 +75,11 @@ The identity broker, the object store, the runtime and the placement scheduler a
 - **The runtime is two programs** *(follows)*: the service in the table, and the interpreter that
   runs in each instance's process. The handle table, the protocol states and the label are kept by
   the service, because a fault in the interpreter must not reach them.
-- **A channel is handed to a process when it starts, with one exception** *(owner's decision,
-  2026-12-20; ADR-025)*. The runtime receives each instance's channel from the launcher, after it
-  has started. On Windows, a process that a confined process starts shares its confinement, so the
+- **A channel is handed to a process when it starts, except in three cases** *(owner's decisions,
+  2026-12-20 and 2026-12-22; ADR-025, ADR-057)*. The broker receives a new channel to the gate when
+  the gate was replaced, and the runtime one to the placement scheduler when that was. And the
+  runtime receives each instance's channel from the launcher, after it has started. On Windows, a
+  process that a confined process starts shares its confinement, so the
   runtime can't start an instance itself without the instance sharing the runtime's. An instance
   gets its one channel when it starts, and never another. A handle is a number in the runtime's
   table for one instance, and the instance's one channel is how it names it. No channel crosses a
@@ -104,7 +108,7 @@ The identity broker, the object store, the runtime and the placement scheduler a
 ## The platform contract
 
 What a port provides. The interface is `Platform/Port.h`, for the first stage's rows, and
-ADR-025 says how the Windows port provides each one, with ADR-035 for storage.
+ADR-025 says how the Windows port provides each one, with ADR-035, ADR-112 and ADR-113 for storage.
 
 | Need | What the port provides |
 |---|---|
@@ -194,7 +198,10 @@ before the IPC and the first port are written, because it changes what the launc
 - **Coming in, the gate checks what can be checked without a key** *(follows)*: that a datagram is
   well-formed as far as its header, that its sender has answered from the address it claims
   ([Vision.md](Vision.md#open-topics)), and that the pieces of a split message stay inside a stated
-  bound (AGENTS.md R16). It passes on whole messages and nothing else.
+  bound (AGENTS.md R16). It passes on whole messages and nothing else. A sealed datagram is a whole
+  message to the gate: what it is a piece of shows only after the broker has opened it
+  ([ADR-052](ADR/ADR-052-datagrams-and-the-session.md)). How much is held, for one sender and for all, is
+  [ADR-051](ADR/ADR-051-the-network-gate.md).
 - **The broker authenticates before it parses** *(follows)*. Of what the gate passes on, the broker
   reads the fixed-size fields a handshake needs, and beyond those only what it has first checked
   under a session's key. Nothing of varying shape that a stranger wrote is parsed in the process
@@ -307,8 +314,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   [ADR-121](ADR/ADR-121-from-a-list-to-pixels.md)).
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
-  (ADR-025, ADR-035). Also open: removing a store, and whether damage in the middle of one should
-  stop it from being opened rather than cut off what follows (ADR-035).
+  (ADR-025, ADR-035), and so are damage in a store, which stops it from being opened
+  ([ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md)), and removing one
+  ([ADR-113](ADR/ADR-113-reading-back-and-removing.md)). Repairing a damaged store is open.
 - **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
   background, whether a UDP datagram can be received there, and whether downloaded code may run at
   all. What a phone can do as a narrow client before its platform has a port is an open topic
@@ -322,6 +330,5 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   is taken up. What a platform offers is part of the question: on Windows, running the services
   under an account of their own, and the platform's own ways of closing a process's memory to
   others.
-- **The network gate in detail**: how much the gate holds for one sender and for all of them; and
-  whether a session's keys should sit in a third process, so that the process holding the device's keys
-  opens no datagram at all.
+- **The keys of a session**: whether they should sit in a third process, so that the process holding
+  the device's keys opens no datagram at all.

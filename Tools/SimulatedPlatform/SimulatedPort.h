@@ -96,10 +96,13 @@ public:
   void CloseSocket(Platform::SocketId _socket) noexcept override;
 
   [[nodiscard]] std::expected<Platform::StoreId, Platform::PortFault> OpenStore(std::string_view _name) noexcept override;
-  [[nodiscard]] std::expected<void, Platform::PortFault> Append(Platform::StoreId _store,
-                                                                std::span<const std::uint8_t> _bytes) noexcept override;
+  [[nodiscard]] std::expected<Platform::RecordPlace, Platform::PortFault> Append(Platform::StoreId _store,
+                                                                                 std::span<const std::uint8_t> _bytes) noexcept override;
+  [[nodiscard]] std::expected<void, Platform::PortFault> ReadRecord(Platform::StoreId _store,
+                                                                    Platform::RecordPlace _place) noexcept override;
   [[nodiscard]] std::expected<void, Platform::PortFault> Flush(Platform::StoreId _store) noexcept override;
   void CloseStore(Platform::StoreId _store) noexcept override;
+  [[nodiscard]] std::expected<Platform::StoreId, Platform::PortFault> RemoveStore(std::string_view _name) noexcept override;
 
   [[nodiscard]] std::expected<void, Platform::PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -188,6 +191,8 @@ private:
 
   std::map<std::uint32_t, std::shared_ptr<SimulatedSocket>> m_sockets;
   std::uint32_t m_lastSocket = 0;
+
+  [[nodiscard]] std::expected<Platform::StoreId, Platform::PortFault> TakeStore(std::string_view _name) noexcept;
 
   struct OpenedStore
   {

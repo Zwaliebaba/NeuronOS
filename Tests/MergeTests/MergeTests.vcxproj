@@ -137,6 +137,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ContentTests.cpp" />
     <ClCompile Include="CounterTests.cpp" />
     <ClCompile Include="MapTests.cpp" />
     <ClCompile Include="RegisterTests.cpp" />

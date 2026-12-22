@@ -1,0 +1,75 @@
+// Tools/FixtureCore/FixtureState.h
+//
+// The starting state of the two installations of the first stage (Design/ActiveObjects.md, "What the first stage is
+// made of"; ADR-066): the key-event log, the certificates, the task, the two active objects, their hosting decisions,
+// the two tokens and each device's keys, as the records its object store is to hold. It is a function of its input and
+// of nothing else: no clock, no random number (AGENTS.md R21).
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/StoreRecord.h"
+#include "Tools/FixtureCore/FixtureFault.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace Neuron::FixtureCore
+{
+
+// What the content of each of the fixture's objects is. No registry of these numbers exists yet (ADR-066).
+inline constexpr std::uint32_t OBJECT_TYPE_COUNTER = 1; // the merge object
+inline constexpr std::uint32_t OBJECT_TYPE_CENTRAL = 2; // the object the central machine decides
+inline constexpr std::uint32_t OBJECT_TYPE_TASK = 3;
+
+/// Where an algorithm is wanted for unwrapping and there is none yet: the first stage encrypts nothing, so it says
+/// that it is a stub (Design/ActiveObjects.md). It is far from any number of a wrap, which start at 256 (ADR-039).
+inline constexpr std::uint32_t WRAPPING_ALGORITHM_NONE = 0xFFFF'FFFFu;
+
+/// The fallback key's scheme is not built. Its group is committed to and can never be shown, so a fixture identity
+/// can't switch its root keys.
+inline constexpr std::uint32_t FALLBACK_ALGORITHM_STUB = 2;
+
+/// Certificates, tokens and hosting decisions all last this long from the time that is given.
+inline constexpr std::uint64_t LIFETIME_SECONDS = 365ull * 24 * 60 * 60;
+
+struct FixtureInput
+{
+  FixtureSeed seed = 0;
+  std::uint64_t issuedAtSeconds = 0; // since 1970-01-01 00:00 UTC; never zero
+  std::span<const std::uint8_t> mergeComponent;
+  std::span<const std::uint8_t> centralComponent;
+  std::span<const std::uint8_t> callerComponent; // empty: the edge gets none
+};
+
+/// The names everything in a fixture goes by.
+struct FixtureNames
+{
+  Crypto::Hash256 identity{};
+  Crypto::Hash256 centerDevice{};
+  Crypto::Hash256 edgeDevice{};
+  Crypto::Hash256 centerCertificate{};
+  Crypto::Hash256 edgeCertificate{};
+  Crypto::Hash256 task{};
+  Crypto::Hash256 mergeObject{};
+  Crypto::Hash256 centralObject{};
+  Crypto::Hash256 callerToken{}; // the edge device's, to invoke the merge object
+  Crypto::Hash256 objectToken{}; // the merge object's, to invoke the central object
+  std::optional<Crypto::Hash256> callerComponent;
+};
+
+/// The records of each installation's object store, in the order they are appended.
+struct FixtureState
+{
+  FixtureNames names;
+  std::vector<std::vector<std::uint8_t>> centerRecords;
+  std::vector<std::vector<std::uint8_t>> edgeRecords;
+};
+
+[[nodiscard]] std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _input) noexcept;
+
+} // namespace Neuron::FixtureCore

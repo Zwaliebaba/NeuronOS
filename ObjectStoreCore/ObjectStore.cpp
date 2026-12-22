@@ -1,0 +1,291 @@
+// ObjectStoreCore/ObjectStore.cpp
+#include "pch.h"
+#include "ObjectStoreCore/ObjectStore.h"
+
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/RuntimeStoreCalls.h"
+#include "ObjectStoreCore/StoreAnswers.h"
+#include "PCode/Outcome.h"
+
+#include <algorithm>
+#include <expected>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace Neuron::ObjectStoreCore
+{
+namespace
+{
+
+using Encoding::InstallationProcess;
+
+static_assert(Encoding::SERVICE_RECORD_BYTES_MAX == Ipc::RECORD_BYTES_MAX);
+
+/// What a service may have here at once: a few of the largest calls, and many small ones.
+constexpr Ipc::Window SERVICE_WINDOW{
+  .callCountMax = 256, .callBytesMax = std::uint64_t{48} << 20u, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
+constexpr Ipc::Window LAUNCHER_WINDOW{
+  .callCountMax = 1, .callBytesMax = Encoding::LAUNCHER_RECORD_BYTES_MAX, .answerBytesMax = Encoding::LAUNCHER_RECORD_BYTES_MAX};
+
+struct AnswerRecords
+{
+  std::vector<std::uint8_t> whole;
+  std::vector<std::uint8_t> brief;
+};
+
+/// To a call that is not one of those agreed on.
+template <class Answer> [[nodiscard]] Answer Unread() noexcept
+{
+  return {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::BadValue), .results = std::nullopt};
+}
+
+/// The bytes of an answer. One that can't be written, or has no room at the caller's, is a read's: what a commit is
+/// answered is small and fixed, or is the reason for a refusal, which the outcome and the detail say too.
+template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const Answer& _answer, Write _write) noexcept
+{
+  Answer brief{.outcome = _answer.outcome, .detail = _answer.detail, .results = std::nullopt};
+  if (_answer.outcome == PCode::Outcome::Done)
+  {
+    brief.outcome = PCode::Outcome::Rejected;
+    brief.detail = static_cast<std::uint32_t>(PCode::Detail::ResultTooLarge);
+  }
+  AnswerRecords records;
+  records.brief = _write(brief).value_or(std::vector<std::uint8_t>{});
+  records.whole = _write(_answer).value_or(records.brief);
+  return records;
+}
+
+} // namespace
+
+ObjectStore::ObjectStore(Platform::Port& _port) noexcept
+  : m_port(_port),
+    m_storage(_port),
+    m_sync(m_storage)
+{
+}
+
+ObjectStore::~ObjectStore() = default;
+
+Platform::NextTurn ObjectStore::Start() noexcept
+{
+  const auto start = Encoding::ReadServiceStart(m_port.StartupBytes());
+  const auto channels = m_port.StartupChannels();
+  if (!start || start->service != InstallationProcess::ObjectStore || start->channels.size() != channels.size())
+  {
+    return {.exitStatus = EXIT_NOT_STARTED};
+  }
+  for (std::size_t index = 0; index < channels.size(); ++index)
+  {
+    const InstallationProcess neighbor = start->channels[index];
+    if (neighbor == InstallationProcess::Launcher)
+    {
+      m_launcher = std::make_unique<Ipc::ChannelLink>(m_port, channels[index], LAUNCHER_WINDOW);
+    }
+    else if (neighbor == InstallationProcess::Broker)
+    {
+      m_broker = std::make_unique<Ipc::ChannelLink>(m_port, channels[index], SERVICE_WINDOW);
+    }
+    else if (neighbor == InstallationProcess::RuntimeService)
+    {
+      m_runtime = std::make_unique<Ipc::ChannelLink>(m_port, channels[index], SERVICE_WINDOW);
+    }
+  }
+  if (!m_launcher || !m_broker || !m_runtime)
+  {
+    return {.exitStatus = EXIT_NOT_STARTED};
+  }
+  m_storage.Open();
+  return EndTurn();
+}
+
+Platform::NextTurn ObjectStore::OnEvent(const Platform::Event& _event) noexcept
+{
+  m_storage.Handle(_event);
+  for (Ipc::ChannelLink* link : {m_launcher.get(), m_broker.get(), m_runtime.get()})
+  {
+    link->Handle(_event);
+  }
+  return EndTurn();
+}
+
+void ObjectStore::TakeLauncherCalls() noexcept
+{
+  while (const auto event = m_launcher->Calls().NextEvent())
+  {
+    const auto* arrived = std::get_if<Ipc::CallArrived>(&*event);
+    if (arrived == nullptr)
+    {
+      continue;
+    }
+    const auto call = Encoding::ReadServiceCall(arrived->record);
+    if (call && std::holds_alternative<Encoding::StopService>(*call))
+    {
+      m_stopCall = arrived->call;
+    }
+    else
+    {
+      Refuse(*m_launcher, arrived->call);
+    }
+  }
+}
+
+void ObjectStore::TakeServiceCalls() noexcept
+{
+  for (Ipc::ChannelLink* link : {m_broker.get(), m_runtime.get()})
+  {
+    // What a neighbor asked before it was gone is still carried out. Its answer reaches nobody, and the launcher is
+    // about to start everything again.
+    while (const auto event = link->Calls().NextEvent())
+    {
+      if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
+      {
+        OnServiceCall(*link, *arrived);
+      }
+      else if (link == m_broker.get())
+      {
+        m_sync.OnBrokerEvent(*event, m_port.MonotonicNanoseconds());
+      }
+      else
+      {
+        m_sync.OnRuntimeEvent(*event);
+      }
+    }
+  }
+}
+
+void ObjectStore::OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived& _arrived) noexcept
+{
+  // It may have waited while the byte store was read.
+  if (m_stopCall || _arrived.deadlineNanoseconds <= m_port.MonotonicNanoseconds())
+  {
+    Refuse(_link, _arrived.call);
+    return;
+  }
+  AnswerRecords records;
+  if (&_link == m_broker.get())
+  {
+    auto request = Encoding::ReadBrokerToStore(_arrived.record);
+    records = RecordsOf(request ? AnswerBroker(m_storage, m_sync, *request, m_port.MonotonicNanoseconds())
+                                : Unread<Encoding::BrokerToStoreAnswer>(),
+                        Encoding::WriteBrokerToStoreAnswer);
+  }
+  else
+  {
+    auto request = Encoding::ReadRuntimeToStore(_arrived.record);
+    records = RecordsOf(request ? AnswerRuntime(m_storage, m_sync, *request) : Unread<Encoding::RuntimeToStoreAnswer>(),
+                        Encoding::WriteRuntimeToStoreAnswer);
+  }
+  m_answers.push_back({.link = &_link,
+                       .call = _arrived.call,
+                       .receipt = m_storage.Receipt(),
+                       .record = std::move(records.whole),
+                       .shortRecord = std::move(records.brief)});
+}
+
+void ObjectStore::Refuse(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call) noexcept
+{
+  if (!_link.Calls().Refuse(_call))
+  {
+    _link.Close(); // it is a call that was just handed over, so it is there to be refused
+  }
+}
+
+void ObjectStore::GiveAnswer(HeldAnswer& _held) noexcept
+{
+  // A caller that is gone, or that waited no longer, has nobody left to answer.
+  Ipc::Connection& calls = _held.link->Calls();
+  const auto given = calls.Answer(_held.call, std::move(_held.record));
+  if (given || given.error() != Ipc::CallFault::TooLarge)
+  {
+    return;
+  }
+  if (!calls.Answer(_held.call, std::move(_held.shortRecord)))
+  {
+    _held.link->Close(); // one that has no room for a few bytes breaks the rules
+  }
+}
+
+void ObjectStore::GiveAnswers() noexcept
+{
+  while (!m_answers.empty() && m_storage.IsDurable(m_answers.front().receipt))
+  {
+    GiveAnswer(m_answers.front());
+    m_answers.pop_front();
+  }
+}
+
+Platform::NextTurn ObjectStore::EndTurn() noexcept
+{
+  TakeLauncherCalls();
+  if (m_storage.IsOpen() && !m_storage.Failure())
+  {
+    TakeServiceCalls();
+    if (!m_stopCall)
+    {
+      m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());
+    }
+    m_storage.WriteWaiting();
+  }
+  if (const auto& failure = m_storage.Failure())
+  {
+    return EndForFailure(*failure);
+  }
+  GiveAnswers();
+
+  Platform::NextTurn next;
+  if (m_stopCall && m_storage.IsDurable(m_storage.Receipt()))
+  {
+    if (!m_launcher->Calls().Answer(*m_stopCall, {}))
+    {
+      m_launcher->Close();
+    }
+    next.exitStatus = EXIT_STOPPED;
+  }
+  for (Ipc::ChannelLink* link : {m_launcher.get(), m_broker.get(), m_runtime.get()})
+  {
+    link->SendWaiting();
+  }
+  if (m_storage.IsOpen() && !m_stopCall)
+  {
+    // Only sync calls out of here, and only sync does anything without being asked. Every event of the two links has
+    // been taken above, so their deadlines are those of its calls.
+    next.deadlineNanoseconds =
+      std::min({m_sync.NextWakeNanoseconds(), m_broker->Calls().NextDeadlineNanoseconds(), m_runtime->Calls().NextDeadlineNanoseconds()});
+  }
+  return next;
+}
+
+Platform::NextTurn ObjectStore::EndForFailure(const StorageFailure& _failure) noexcept
+{
+  if (const auto* unread = std::get_if<StoreFault>(&_failure))
+  {
+    Say({"the byte store holds what this build can't take, fault ", std::to_string(static_cast<std::uint32_t>(*unread)),
+         ". Starting again does not help. Nothing was changed."});
+    return {.exitStatus = Encoding::STATUS_STORE_UNREAD};
+  }
+  if (const auto* fault = std::get_if<Platform::PortFault>(&_failure))
+  {
+    if (*fault == Platform::PortFault::Damaged)
+    {
+      Say({"the byte store \"", Encoding::OBJECT_STORE_NAME,
+           "\" is damaged, and starting again does not help. Put it back from a copy, or remove it. Nothing was changed."});
+      return {.exitStatus = Encoding::STATUS_STORE_DAMAGED};
+    }
+    Say({"the byte store failed, port fault ", std::to_string(static_cast<std::uint32_t>(*fault)), "."});
+  }
+  return {.exitStatus = EXIT_STORE_FAILED};
+}
+
+void ObjectStore::Say(std::initializer_list<std::string_view> _parts) noexcept
+{
+  // Without a console there is nobody to tell.
+  std::string line = "ObjectStore: ";
+  for (const std::string_view part : _parts)
+  {
+    line += part;
+  }
+  static_cast<void>(m_port.WriteLine(line).has_value());
+}
+
+} // namespace Neuron::ObjectStoreCore

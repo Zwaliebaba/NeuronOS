@@ -137,10 +137,15 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="InstallationPlanTests.cpp" />
+    <ClCompile Include="LauncherOptionsTests.cpp" />
+    <ClCompile Include="LauncherTests.cpp" />
+    <ClCompile Include="RealInstallationTests.cpp" />
+    <ClCompile Include="RuntimeCallTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SimulatedInstallation.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\LauncherCore\LauncherCore.vcxproj">

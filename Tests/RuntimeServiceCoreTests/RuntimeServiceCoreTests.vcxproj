@@ -137,10 +137,20 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ProgramTests.cpp" />
+    <ClCompile Include="RecordTests.cpp" />
+    <ClCompile Include="Rig.cpp" />
+    <ClCompile Include="ServedCallTests.cpp" />
+    <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Around.h" />
+    <ClInclude Include="Rig.h" />
+    <ClInclude Include="Scenario.h" />
+    <ClInclude Include="World.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
@@ -148,6 +158,9 @@
     </ProjectReference>
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
       <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Runtime\Runtime.vcxproj">
       <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
