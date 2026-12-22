@@ -67,6 +67,12 @@ struct DatagramArrived
   std::span<const std::uint8_t> bytes;
 };
 
+/// A socket that answered Full has room again for a datagram of any size.
+struct SocketWritable
+{
+  SocketId socket;
+};
+
 /// One record of a store being opened, in the order it was appended.
 struct RecordRead
 {
@@ -112,7 +118,8 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
-                           DatagramArrived, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded>;
+using Event =
+  std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable, DatagramArrived,
+               SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded>;
 
 } // namespace Neuron::Platform

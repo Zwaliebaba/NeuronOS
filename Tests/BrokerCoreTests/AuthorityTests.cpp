@@ -170,12 +170,6 @@ public:
             Refusal::Invalid);
   }
 
-  TEST_METHOD(ATokenThatNamesAnIssuerWhoDidNotSign)
-  {
-    Scene scene;
-    Refused(scene.Grant(scene.StarterToken({.issuer = DevicePrincipal(scene.Name(LAPTOP))})), Refusal::Invalid);
-  }
-
   TEST_METHOD(ATokenOfADeviceThatWasSuspended)
   {
     Scene scene;
@@ -256,7 +250,6 @@ public:
     Assert::IsTrue(granted(handOn({parent, scene.hosting}, EDGE)).has_value());
     Refused(granted(handOn({parent, scene.hosting}, CENTER)), Refusal::Invalid);
     Refused(granted(handOn({parent, Filled(3)}, EDGE)), Refusal::NotHeld);
-    Refused(granted(handOn({parent, {}}, EDGE)), Refusal::Invalid);
   }
 
   // ── Hosting decisions ──

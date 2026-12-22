@@ -64,6 +64,7 @@
     <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="StubEpoch.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="WorkingKeyCertificate.h" />
   </ItemGroup>

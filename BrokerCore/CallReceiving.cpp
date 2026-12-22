@@ -21,6 +21,12 @@ namespace
 /// What the runtime's answer has beside the values: the handles, and the record's own fields.
 constexpr std::uint32_t SERVED_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::PEER_CALL_BYTES_MAX);
 
+/// The record that is sent beside every answer that has nothing to show.
+[[nodiscard]] std::vector<std::uint8_t> NoCredentials() noexcept
+{
+  return Encoding::WriteCredentials({}).value_or(std::vector<std::uint8_t>{});
+}
+
 } // namespace
 
 CallReceiving::CallReceiving(ServingParts& _parts) noexcept
@@ -31,7 +37,7 @@ CallReceiving::CallReceiving(ServingParts& _parts) noexcept
 void CallReceiving::Refuse(const OnAnswer& _onAnswer, const Refused& _refused) noexcept
 {
   auto answer = Encoding::WriteAnswerRecord({.outcome = _refused.outcome, .detail = _refused.detail});
-  _onAnswer({.answer = std::move(answer).value_or(std::vector<std::uint8_t>{}), .credentials = {}});
+  _onAnswer({.answer = std::move(answer).value_or(std::vector<std::uint8_t>{}), .credentials = NoCredentials()});
 }
 
 std::expected<Encoding::CallRecord, CallReceiving::Refused> CallReceiving::Authenticate(const Crypto::Hash256& _from,
@@ -273,7 +279,7 @@ void CallReceiving::Finish(const std::shared_ptr<Received>& _received, Encoding:
         }
       }
 
-      Encoding::PeerCallAnswer answer;
+      Encoding::PeerCallAnswer answer{.answer = {}, .credentials = NoCredentials()};
       if (!delegations.empty())
       {
         const auto collected = identity.credentials.Collect(identity.signer->Name().certificate, delegations);

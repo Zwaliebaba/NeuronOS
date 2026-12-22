@@ -24,21 +24,12 @@ else native: functions over plain structs, `noexcept`, with no class that holds 
 `Rules` references `Crypto` for the type of a hash, and `CoreLibrary`. It does not reference `Encoding`: a rule reads
 a key event that is already decoded and whose signature the caller has already checked. Checking signatures and
 decoding are the caller's job and a precondition of every function here. So is the chain: an entry of a device's
-signing chain says which item an item follows, and the rules believe it. A caller that holds a chain without its items
-must be able to check each entry by other means, or a relay can admit held work by lying about one entry
-(`AChainEntryThatWasNotCheckedAdmitsHeldWork` shows the lie working). The encodings have to give that means.
-
-| File | What it decides | From |
-|---|---|---|
-| `KeyEventLog` | Which key events count, who the root keys and devices are, heirs, *contested* | [Identity.md](../Identity.md#concurrent-identity-events), rules 1 to 7 |
-| `Admission` | Whether a device's signed item is admitted, held or refused | [Identity.md](../Identity.md#device-lifecycle), cuts, lifts and held work |
-| `DecidedOrder` | The status of a write to an object one device decides, through removal and heirs | [Objects.md](../Objects.md#the-deciding-device-is-fixed) |
-| `Freshness` | A device's time and floor, expiry, whether its view of the log is fresh enough | [Identity.md](../Identity.md#when-a-suspension-bites) |
-| `KeyEpoch` | Whether a device may write under a key epoch | [Objects.md](../Objects.md#encryption-and-keys) |
-| `Intent` | What a receiver does with a request under an intent, and what the caller does next | [Failure.md](../Failure.md#intents-and-safe-retries) |
-
-A log is judged whole, from the set of events, by `JudgeLog`. An event's authority is judged from its own past, which
-is itself judged as a log. The ceiling is 512 key events (R16).
+signing chain says which link a link follows, and the rules believe it. With ADR-043 the caller can check that
+without the items: a link is a hash over the device, the number, the link before it and the item's name, and a cut, an
+heir's start, a lift's limit and an item's signature all name the link. The hash in `ChainLink` and `ChainItem` is
+that link, and the caller makes the entries with `LinkOf` or `FollowChain` of `Encoding`, so a lie about any entry
+ends at another link than the cut. A caller that hands over entries it did not derive that way gets held work
+admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
 
 ### Choices the design leaves open
 

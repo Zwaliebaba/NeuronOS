@@ -163,6 +163,9 @@
     <ProjectReference Include="..\Merge\Merge.vcxproj">
       <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Ipc\Ipc.vcxproj">
       <Project>{5F8C16F2-065C-4EBA-BBBF-E140E77DB358}</Project>
     </ProjectReference>

@@ -200,8 +200,8 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
 ├── LauncherCore, GateCore, PlacementCore
 ├── BrokerCore          ← and Session, Rules
-├── ObjectStoreCore     ← and Sync
-├── RuntimeServiceCore  ← and Runtime, Merge
+├── ObjectStoreCore     ← and Sync, Rules
+├── RuntimeServiceCore  ← and Runtime, Merge, Rules
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship

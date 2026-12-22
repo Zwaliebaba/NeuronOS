@@ -90,6 +90,12 @@ private:
   return hash;
 }
 
+/// A list of one record. Braces would take the record for a list of its own bytes.
+[[nodiscard]] inline std::vector<Bytes> Only(const Bytes& _record)
+{
+  return std::vector<Bytes>(1, _record);
+}
+
 [[nodiscard]] inline Principal DevicePrincipal(const Hash256& _device)
 {
   return {.kind = PrincipalKind::Device, .name = _device};
@@ -308,7 +314,7 @@ private:
       device.workingKey = TestKey(static_cast<std::uint8_t>(20 + number));
       Encoding::AddDevice added{.role = index == EDGE ? Encoding::DeviceRole::Node : Encoding::DeviceRole::Home,
                                 .nodePlace = {},
-                                .isInteractive = false,
+                                .isInteractive = index != EDGE, // a suspension takes one that is
                                 .signingKeys = device.deviceKey.Group(),
                                 .unwrappingKeys = Wrapping(static_cast<std::uint8_t>(30 + number))};
       if (index == EDGE)

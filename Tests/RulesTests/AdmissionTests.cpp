@@ -201,9 +201,9 @@ public:
   TEST_METHOD(AChainEntryThatWasNotCheckedAdmitsHeldWork)
   {
     // ADR-032, what the rules take for granted. The laptop's chain forks at 2, and the cut names the first branch at 3.
-    // The other item numbered 2 is held. A relay that passes the chain on without the items says that the cut's item
-    // follows that other item. The rules cannot see the lie: an entry says what an item follows, and only the item, or
-    // a link hash that is itself chained and signed, proves it. So whoever calls Admit has checked every entry.
+    // The other item numbered 2 is held. A relay that passes the chain on without the items says that the cut's link
+    // follows that other one. The rules cannot see the lie: they believe an entry. The caller can, because a link is a
+    // hash over the link before it (ADR-043), and it hands over only entries it has derived that way.
     World world = Household();
     world.AddAfterAll(MakeSuspend(Id(20), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 3)));
     const Rules::JudgedLog judged = world.Judge();

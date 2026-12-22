@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 
 namespace Neuron::Runtime
 {
@@ -45,6 +46,7 @@ struct Element
   std::span<const ValueRun> runs;
   std::uint64_t memoryBytes = 0; // what one element takes in a component's memory, as C lays it out
   std::uint64_t callBytes = 0;   // what it takes in a call: its runs with nothing between them
+  std::uint64_t handleCount = 0; // the handles in it, which are beside a call's bytes
   bool hasBool = false;
   bool isPlain = false; // the two are the same bytes: no gap, no handle, and no `bool` to look at
 };
@@ -57,6 +59,7 @@ struct Element
   {
     element.callBytes += std::uint64_t{run.count} * PCode::CallBytesOf(run.kind);
     element.hasBool = element.hasBool || run.kind == ValueKind::Bool;
+    element.handleCount += run.kind == ValueKind::Handle ? run.count : 0;
   }
   // One number or handle has no element size in its description: it is as large as its kind.
   element.memoryBytes = _value.shape == ValueShape::One ? PCode::MemoryBytesOf(element.runs.front().kind) : _value.elementBytes;
@@ -80,16 +83,23 @@ struct Element
   return std::all_of(_bytes, _bytes + _byteCount, [](std::uint8_t _byte) noexcept { return _byte <= 1; });
 }
 
-// Copies `_count` elements from a component's memory to a call's bytes and moves `_cursor` past them. False when a
-// `bool` among them is neither 0 nor 1. The caller has checked that the elements are in the memory and that
-// `_count` is not zero.
-[[nodiscard]] bool Pack(const Element& _element, std::uint64_t _count, const std::uint8_t* _memory, std::uint8_t*& _cursor) noexcept
+// Where the next bytes and the next handle of a call go.
+struct PackCursor
+{
+  std::uint8_t* bytes = nullptr;
+  HandleValue* handles = nullptr;
+};
+
+// Copies `_count` elements from a component's memory to a call's bytes and its list of handles, and moves `_cursor`
+// past them. False when a `bool` among them is neither 0 nor 1. The caller has checked that the elements are in the
+// memory and that `_count` is not zero.
+[[nodiscard]] bool Pack(const Element& _element, std::uint64_t _count, const std::uint8_t* _memory, PackCursor& _cursor) noexcept
 {
   if (_element.isPlain)
   {
     const std::size_t byteCount = static_cast<std::size_t>(_count * _element.memoryBytes);
-    std::memcpy(_cursor, _memory, byteCount);
-    _cursor += byteCount;
+    std::memcpy(_cursor.bytes, _memory, byteCount);
+    _cursor.bytes += byteCount;
     return true;
   }
   for (std::uint64_t index = 0; index < _count; ++index)
@@ -97,26 +107,35 @@ struct Element
     const std::uint8_t* const element = _memory + (index * _element.memoryBytes);
     for (const ValueRun& run : _element.runs)
     {
-      const std::size_t byteCount = std::size_t{run.count} * PCode::CallBytesOf(run.kind);
-      if (byteCount == 0)
-      {
-        continue; // handles, which are not in the bytes
-      }
       const std::uint8_t* const bytes = element + run.placeBytes;
+      if (run.kind == ValueKind::Handle)
+      {
+        for (std::size_t place = 0; place < run.count; ++place)
+        {
+          *_cursor.handles = HandleValue{.number = CoreLibrary::LoadLe64(bytes + (place * HANDLE_VALUE_BYTES)),
+                                         .handleInterface = run.handleInterface,
+                                         .mode = run.handleMode};
+          ++_cursor.handles;
+        }
+        continue;
+      }
+      const std::size_t byteCount = std::size_t{run.count} * PCode::CallBytesOf(run.kind);
       if (run.kind == ValueKind::Bool && !AreBools(bytes, byteCount))
       {
         return false;
       }
-      std::memcpy(_cursor, bytes, byteCount);
-      _cursor += byteCount;
+      std::memcpy(_cursor.bytes, bytes, byteCount);
+      _cursor.bytes += byteCount;
     }
   }
   return true;
 }
 
-// The reverse: `_count` elements from a call's bytes to a component's memory. Only the bytes a run covers are
-// written. The caller has checked everything, and that `_count` is not zero.
-void Unpack(const Element& _element, std::uint64_t _count, const std::uint8_t* _packed, std::uint8_t* _memory) noexcept
+// The reverse: `_count` elements from a call's bytes, and the numbers of its handles, to a component's memory. Only the
+// bytes a run covers are written, and `_handles` moves past the numbers that were. The caller has checked everything,
+// and that `_count` is not zero.
+void Unpack(const Element& _element, std::uint64_t _count, const std::uint8_t* _packed, const std::uint64_t*& _handles,
+            std::uint8_t* _memory) noexcept
 {
   if (_element.isPlain)
   {
@@ -128,11 +147,16 @@ void Unpack(const Element& _element, std::uint64_t _count, const std::uint8_t* _
     std::uint8_t* const element = _memory + (index * _element.memoryBytes);
     for (const ValueRun& run : _element.runs)
     {
-      const std::size_t byteCount = std::size_t{run.count} * PCode::CallBytesOf(run.kind);
-      if (byteCount == 0)
+      if (run.kind == ValueKind::Handle)
       {
+        for (std::size_t place = 0; place < run.count; ++place)
+        {
+          CoreLibrary::StoreLe64(element + run.placeBytes + (place * HANDLE_VALUE_BYTES), *_handles);
+          ++_handles;
+        }
         continue;
       }
+      const std::size_t byteCount = std::size_t{run.count} * PCode::CallBytesOf(run.kind);
       std::memcpy(element + run.placeBytes, _packed, byteCount);
       _packed += byteCount;
     }
@@ -233,6 +257,51 @@ private:
   std::uint64_t m_usedBytes = 0;
 };
 
+// The handles of these values in a call's bytes, of which only the counts of the arrays are looked at.
+[[nodiscard]] CallFault ListHandles(const InterfaceDescription& _interface, std::span<const ValueDescription> _values,
+                                    std::span<const std::uint8_t> _bytes, std::size_t _handleCount,
+                                    std::vector<HandleValue>& _outHandles) noexcept
+{
+  _outHandles.clear();
+  ByteReader reader(_bytes);
+  std::size_t room = _handleCount;
+  for (const ValueDescription& value : _values)
+  {
+    const Element element = ElementOf(_interface, value);
+    std::uint64_t count = 1;
+    if (value.shape == ValueShape::CountedArray)
+    {
+      std::uint32_t countInCall = 0;
+      if (!reader.ReadU32(countInCall))
+      {
+        return CallFault::BadValue;
+      }
+      count = countInCall;
+    }
+    std::span<const std::uint8_t> packed;
+    if (!reader.ReadBytes(static_cast<std::size_t>(count * element.callBytes), packed) || count * element.handleCount > room)
+    {
+      return CallFault::BadValue;
+    }
+    if (element.handleCount == 0)
+    {
+      continue;
+    }
+    room -= static_cast<std::size_t>(count * element.handleCount);
+    for (std::uint64_t index = 0; index < count; ++index)
+    {
+      for (const ValueRun& run : element.runs)
+      {
+        if (run.kind == ValueKind::Handle)
+        {
+          _outHandles.insert(_outHandles.end(), run.count, HandleValue{.handleInterface = run.handleInterface, .mode = run.handleMode});
+        }
+      }
+    }
+  }
+  return room == 0 ? CallFault::None : CallFault::BadValue;
+}
+
 [[nodiscard]] std::size_t ParameterSlotCount(const InterfaceDescription& _interface, const OperationDescription& _operation) noexcept
 {
   std::size_t slotCount = 0;
@@ -258,9 +327,10 @@ std::uint32_t ValueSlotCount(const InterfaceDescription& _interface, const Opera
 
 CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationDescription& _operation,
                         std::span<const std::uint64_t> _slots, const Memory& _memory, std::uint64_t _messageBytesMax,
-                        std::vector<std::uint8_t>& _outMessage) noexcept
+                        std::vector<std::uint8_t>& _outMessage, std::vector<HandleValue>& _outHandles) noexcept
 {
   _outMessage.clear();
+  _outHandles.clear();
   if (_slots.size() != ValueSlotCount(_interface, _operation))
   {
     return CallFault::BadValue;
@@ -271,6 +341,7 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
   // First every address, and how large the message is. Nothing is read through an address yet, and nothing is
   // allocated. An array of no elements has no address to check, as a block instruction of no bytes has none.
   std::uint64_t messageBytes = 0;
+  std::uint64_t handleCount = 0;
   bool isCountable = true;
   std::size_t slot = 0;
   for (const ValueDescription& parameter : parameters)
@@ -288,7 +359,8 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
     {
       return CallFault::OutsideMemory;
     }
-    isCountable = CoreLibrary::CheckedAdd(messageBytes, valueBytes, messageBytes) && isCountable;
+    isCountable = CoreLibrary::CheckedAdd(messageBytes, valueBytes, messageBytes) &&
+                  CoreLibrary::CheckedAdd(handleCount, count * element.handleCount, handleCount) && isCountable;
     slot += SlotsOfParameter(parameter);
   }
   for (const ValueDescription& result : results)
@@ -318,13 +390,14 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
     }
     slot += SlotsOfResult(result);
   }
-  if (!isCountable || messageBytes > _messageBytesMax)
+  if (!isCountable || messageBytes > _messageBytesMax || handleCount > (_messageBytesMax - messageBytes) / HANDLE_VALUE_BYTES)
   {
     return CallFault::TooLarge;
   }
 
   _outMessage.resize(static_cast<std::size_t>(messageBytes));
-  std::uint8_t* cursor = _outMessage.data();
+  _outHandles.resize(static_cast<std::size_t>(handleCount));
+  PackCursor cursor{.bytes = _outMessage.data(), .handles = _outHandles.data()};
   bool isValid = true;
   slot = 0;
   for (const ValueDescription& parameter : parameters)
@@ -346,8 +419,8 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
     case ValueShape::CountedArray:
     {
       const std::uint32_t count = Low(_slots[slot + 1]);
-      CoreLibrary::StoreLe32(cursor, count);
-      cursor += CALL_COUNT_BYTES;
+      CoreLibrary::StoreLe32(cursor.bytes, count);
+      cursor.bytes += CALL_COUNT_BYTES;
       isValid = count == 0 || Pack(element, count, _memory.At(_slots[slot]), cursor);
       break;
     }
@@ -363,17 +436,49 @@ CallFault EncodeMessage(const InterfaceDescription& _interface, const OperationD
   {
     if (result.shape == ValueShape::CountedArray)
     {
-      CoreLibrary::StoreLe32(cursor, Low(_slots[slot + 1]));
-      cursor += CALL_COUNT_BYTES;
+      CoreLibrary::StoreLe32(cursor.bytes, Low(_slots[slot + 1]));
+      cursor.bytes += CALL_COUNT_BYTES;
     }
     slot += SlotsOfResult(result);
   }
   return CallFault::None;
 }
 
+CallFault ListMessageHandles(const InterfaceDescription& _interface, const OperationDescription& _operation,
+                             std::span<const std::uint8_t> _message, std::size_t _handleCount,
+                             std::vector<HandleValue>& _outHandles) noexcept
+{
+  return ListHandles(_interface, _interface.ParametersOf(_operation), _message, _handleCount, _outHandles);
+}
+
+CallFault ListAnswerHandles(const InterfaceDescription& _interface, const OperationDescription& _operation,
+                            std::span<const std::uint8_t> _answer, std::size_t _handleCount, std::vector<HandleValue>& _outHandles) noexcept
+{
+  return ListHandles(_interface, _interface.ResultsOf(_operation), _answer, _handleCount, _outHandles);
+}
+
+std::uint64_t ResultHandleCountMax(const InterfaceDescription& _interface, const OperationDescription& _operation,
+                                   std::span<const std::uint64_t> _slots) noexcept
+{
+  // At most 255 results, each of fewer than 2^32 elements in a memory no larger than an address can say: only the sum
+  // over arrays that do not fit any memory could wrap, so it is held at the top.
+  std::uint64_t handleCount = 0;
+  std::size_t slot = ParameterSlotCount(_interface, _operation);
+  for (const ValueDescription& result : _interface.ResultsOf(_operation))
+  {
+    const std::uint64_t room = result.shape == ValueShape::CountedArray ? Low(_slots[slot + 1]) : 1;
+    if (!CoreLibrary::CheckedAdd(handleCount, room * ElementOf(_interface, result).handleCount, handleCount))
+    {
+      return std::numeric_limits<std::uint64_t>::max();
+    }
+    slot += SlotsOfResult(result);
+  }
+  return handleCount;
+}
+
 CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationDescription& _operation,
-                        std::span<const std::uint8_t> _message, const Memory& _memory, std::uint64_t _callAreaBytes,
-                        std::span<std::uint64_t> _outSlots, std::uint64_t& _outAreaBytes) noexcept
+                        std::span<const std::uint8_t> _message, std::span<const std::uint64_t> _handleNumbers, const Memory& _memory,
+                        std::uint64_t _callAreaBytes, std::span<std::uint64_t> _outSlots, std::uint64_t& _outAreaBytes) noexcept
 {
   _outAreaBytes = 0;
   if (_outSlots.size() != ValueSlotCount(_interface, _operation))
@@ -390,6 +495,7 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
   // First the message is read through and the call area laid out, into the slots. No memory is written yet.
   CallArea area(PCode::MEMORY_BASE_ADDRESS + (_memory.ByteCount() - _callAreaBytes), _callAreaBytes);
   ByteReader reader(_message);
+  std::uint64_t handlesLeft = _handleNumbers.size();
   std::size_t slot = 0;
   for (const ValueDescription& parameter : parameters)
   {
@@ -405,14 +511,15 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
       count = countInCall;
     }
     std::span<const std::uint8_t> packed;
-    if (!reader.ReadBytes(static_cast<std::size_t>(count * element.callBytes), packed) ||
+    if (!reader.ReadBytes(static_cast<std::size_t>(count * element.callBytes), packed) || count * element.handleCount > handlesLeft ||
         !ArePackedBoolsValid(element, count, packed.data()))
     {
       return CallFault::BadValue;
     }
     if (parameter.shape == ValueShape::One)
     {
-      _outSlots[slot] = SlotOfNumber(element.runs.front().kind, packed.data());
+      _outSlots[slot] = element.handleCount != 0 ? _handleNumbers[_handleNumbers.size() - static_cast<std::size_t>(handlesLeft)]
+                                                 : SlotOfNumber(element.runs.front().kind, packed.data());
     }
     else if (!area.Place(count * element.memoryBytes, _outSlots[slot]))
     {
@@ -422,6 +529,7 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
     {
       _outSlots[slot + 1] = count;
     }
+    handlesLeft -= count * element.handleCount;
     slot += SlotsOfParameter(parameter);
   }
   for (const ValueDescription& result : results)
@@ -451,7 +559,7 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
     }
     slot += SlotsOfResult(result);
   }
-  if (reader.RemainingBytes() != 0)
+  if (reader.RemainingBytes() != 0 || handlesLeft != 0)
   {
     return CallFault::BadValue;
   }
@@ -460,6 +568,7 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
   // bytes written are counted, and are never more than the call area.
   std::uint64_t areaBytes = 0;
   const std::uint8_t* packed = _message.data();
+  const std::uint64_t* handles = _handleNumbers.data();
   slot = 0;
   for (const ValueDescription& parameter : parameters)
   {
@@ -474,8 +583,12 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
     {
       std::uint8_t* const to = _memory.At(_outSlots[slot]);
       std::memset(to, 0, static_cast<std::size_t>(count * element.memoryBytes));
-      Unpack(element, count, packed, to);
+      Unpack(element, count, packed, handles, to);
       areaBytes += count * element.memoryBytes;
+    }
+    else
+    {
+      handles += count * element.handleCount; // one handle, which is in its slot already
     }
     packed += count * element.callBytes;
     slot += SlotsOfParameter(parameter);
@@ -502,9 +615,11 @@ CallFault DecodeMessage(const InterfaceDescription& _interface, const OperationD
 }
 
 CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDescription& _operation,
-                       std::span<const std::uint64_t> _slots, const Memory& _memory, std::vector<std::uint8_t>& _outAnswer) noexcept
+                       std::span<const std::uint64_t> _slots, const Memory& _memory, std::vector<std::uint8_t>& _outAnswer,
+                       std::vector<HandleValue>& _outHandles) noexcept
 {
   _outAnswer.clear();
+  _outHandles.clear();
   if (_slots.size() != ValueSlotCount(_interface, _operation))
   {
     return CallFault::BadValue;
@@ -515,6 +630,7 @@ CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDe
   // How large the answer is. Every result lies in the component's memory, in room the runtime set aside, so the
   // answer is no larger than that room and a count for each array.
   std::uint64_t answerBytes = 0;
+  std::uint64_t handleCount = 0;
   bool isCountable = true;
   std::size_t slot = firstResultSlot;
   for (const ValueDescription& result : results)
@@ -540,7 +656,8 @@ CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDe
     {
       return CallFault::OutsideMemory;
     }
-    isCountable = CoreLibrary::CheckedAdd(answerBytes, valueBytes, answerBytes) && isCountable;
+    isCountable = CoreLibrary::CheckedAdd(answerBytes, valueBytes, answerBytes) &&
+                  CoreLibrary::CheckedAdd(handleCount, count * element.handleCount, handleCount) && isCountable;
     slot += SlotsOfResult(result);
   }
   if (!isCountable)
@@ -549,7 +666,8 @@ CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDe
   }
 
   _outAnswer.resize(static_cast<std::size_t>(answerBytes));
-  std::uint8_t* cursor = _outAnswer.data();
+  _outHandles.resize(static_cast<std::size_t>(handleCount));
+  PackCursor cursor{.bytes = _outAnswer.data(), .handles = _outHandles.data()};
   slot = firstResultSlot;
   for (const ValueDescription& result : results)
   {
@@ -558,12 +676,13 @@ CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDe
     if (result.shape == ValueShape::CountedArray)
     {
       count = CoreLibrary::LoadLe32(_memory.At(_slots[slot + 2]));
-      CoreLibrary::StoreLe32(cursor, static_cast<std::uint32_t>(count));
-      cursor += CALL_COUNT_BYTES;
+      CoreLibrary::StoreLe32(cursor.bytes, static_cast<std::uint32_t>(count));
+      cursor.bytes += CALL_COUNT_BYTES;
     }
     if (count != 0 && !Pack(element, count, _memory.At(_slots[slot]), cursor))
     {
       _outAnswer.clear();
+      _outHandles.clear();
       return CallFault::BadValue;
     }
     slot += SlotsOfResult(result);
@@ -572,7 +691,8 @@ CallFault EncodeAnswer(const InterfaceDescription& _interface, const OperationDe
 }
 
 CallFault DecodeAnswer(const InterfaceDescription& _interface, const OperationDescription& _operation,
-                       std::span<const std::uint8_t> _answer, std::span<const std::uint64_t> _slots, const Memory& _memory) noexcept
+                       std::span<const std::uint8_t> _answer, std::span<const std::uint64_t> _handleNumbers,
+                       std::span<const std::uint64_t> _slots, const Memory& _memory) noexcept
 {
   if (_slots.size() != ValueSlotCount(_interface, _operation))
   {
@@ -583,6 +703,7 @@ CallFault DecodeAnswer(const InterfaceDescription& _interface, const OperationDe
 
   // First the answer is read through and held against the room the caller made. No memory is written yet.
   ByteReader reader(_answer);
+  std::uint64_t handlesLeft = _handleNumbers.size();
   std::size_t slot = firstResultSlot;
   for (const ValueDescription& result : results)
   {
@@ -625,19 +746,21 @@ CallFault DecodeAnswer(const InterfaceDescription& _interface, const OperationDe
       }
     }
     std::span<const std::uint8_t> packed;
-    if (!reader.ReadBytes(static_cast<std::size_t>(count * element.callBytes), packed) ||
+    if (!reader.ReadBytes(static_cast<std::size_t>(count * element.callBytes), packed) || count * element.handleCount > handlesLeft ||
         !ArePackedBoolsValid(element, count, packed.data()))
     {
       return CallFault::BadValue;
     }
+    handlesLeft -= count * element.handleCount;
     slot += SlotsOfResult(result);
   }
-  if (reader.RemainingBytes() != 0)
+  if (reader.RemainingBytes() != 0 || handlesLeft != 0)
   {
     return CallFault::BadValue;
   }
 
   const std::uint8_t* packed = _answer.data();
+  const std::uint64_t* handles = _handleNumbers.data();
   slot = firstResultSlot;
   for (const ValueDescription& result : results)
   {
@@ -650,7 +773,7 @@ CallFault DecodeAnswer(const InterfaceDescription& _interface, const OperationDe
     }
     if (count != 0)
     {
-      Unpack(element, count, packed, _memory.At(_slots[slot]));
+      Unpack(element, count, packed, handles, _memory.At(_slots[slot]));
     }
     packed += count * element.callBytes;
     if (result.shape == ValueShape::CountedArray)

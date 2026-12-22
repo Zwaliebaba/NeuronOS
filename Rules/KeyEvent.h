@@ -14,7 +14,8 @@
 namespace Neuron::Rules
 {
 
-/// A link of a device's signing chain: an item's number and its hash. Number 0 is "nothing": no item at all.
+/// A link of a device's signing chain: an item's number and the hash of its link (ADR-043), which covers the links
+/// before it. Number 0 is "nothing": no item at all.
 struct ChainLink
 {
   std::uint64_t number = 0;

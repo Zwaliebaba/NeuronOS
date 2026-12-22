@@ -17,12 +17,14 @@
 namespace Neuron::Rules
 {
 
-/// What a device keeps of every item on another device's signing chain: a number and two hashes.
+/// What a device keeps of every item on another device's signing chain: a number and two links. A link is the hash
+/// ADR-043 chains and signs, over the device, the number, the link before it and the item's name, and not the hash
+/// of the item. The caller derives each entry that way, so that an entry cannot lie about what it follows (ADR-032).
 struct ChainItem
 {
   std::uint64_t number = 0;
   Crypto::Hash256 hash{};
-  /// The hash of the item numbered one below. The item numbered 1 names no item.
+  /// The link numbered one below. The link numbered 1 names none.
   Crypto::Hash256 previous{};
 };
 

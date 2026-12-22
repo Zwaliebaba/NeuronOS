@@ -245,7 +245,7 @@ public:
     Enter(group, 0, APP_WRITE, {HANDLE, HELLO, 5});
     const Runtime::OutgoingCall call = RunToCall(group);
     Assert::AreEqual(std::uint32_t{0}, call.componentIndex);
-    Assert::AreEqual(std::uint32_t{1}, call.handleNumber);
+    Assert::AreEqual(std::uint64_t{1}, call.handleNumber);
     Assert::AreEqual(std::uint32_t{0}, call.providedIndex);
     Assert::AreEqual(CONSOLE_WRITE, call.operation);
     // The message is the call's values in the interface's encoding: a count, and that many bytes.
@@ -451,11 +451,11 @@ public:
     ExpectAnswer(AnswerStatus::NotAnOutcome, group.Instance().AnswerPending(static_cast<Outcome>(0), 0, {}));
     ExpectAnswer(AnswerStatus::NotAnOutcome, group.Instance().AnswerPending(static_cast<Outcome>(15), 0, {}));
     ExpectAnswer(AnswerStatus::NotAnOutcome, group.Instance().AnswerPending(static_cast<Outcome>(0xFFFFFFFFu), 0, {}));
-    // An outcome that leaves the effect unknown: what a handle allows after one is a splittable link's to carry.
+    // An outcome that leaves the effect unknown: the console is across a fused link, which has no retry.
     for (const Outcome outcome : {Outcome::NotConfirmed, Outcome::TimedOut, Outcome::NeedsChecking})
     {
-      ExpectAnswer(AnswerStatus::UnknownNotBuilt, group.Instance().AnswerPending(outcome, 0, {}));
-      ExpectAnswer(AnswerStatus::UnknownNotBuilt, group.Instance().AnswerPending(outcome, 0, Bytes{0, 0, 0, 0}));
+      ExpectAnswer(AnswerStatus::UnknownOnFused, group.Instance().AnswerPending(outcome, 0, {}));
+      ExpectAnswer(AnswerStatus::UnknownOnFused, group.Instance().AnswerPending(outcome, 0, Bytes{0, 0, 0, 0}));
     }
     ExpectState(InstanceState::CallingOut, group);
     Assert::AreEqual(steps, group.Instance().StepCount());
@@ -576,7 +576,7 @@ public:
     Enter(group, 0, 1, {HANDLE, BASE + 64});
     const Runtime::OutgoingCall call = RunToCall(group);
     Assert::AreEqual(std::uint32_t{1}, call.componentIndex, L"the middle made the call");
-    Assert::AreEqual(std::uint32_t{1}, call.handleNumber);
+    Assert::AreEqual(std::uint64_t{1}, call.handleNumber);
     Assert::AreEqual(CONSOLE_SIZE, call.operation);
     // Two `mov` and a `calli` in the top, then a `const32`, a `mov` and a `calli` in the middle, each in a frame of
     // five slots. Neither message has a byte, and the middle's call area has four zeroed for its result.

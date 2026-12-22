@@ -17,7 +17,7 @@ SuiteSmoke rule asks for. The shape is the one [BuildPlan.md](../BuildPlan.md) s
 | Project | References |
 |---|---|
 | `Encoding` | `PCode`, `Crypto`, `CoreLibrary` |
-| `Ipc` | `Encoding`, `Platform`, `PCode`, `Crypto`, `CoreLibrary` |
+| `Ipc` | `Platform`, `PCode`, `CoreLibrary` ([ADR-044](ADR-044-the-ipc-between-the-processes.md)) |
 | `Merge` | `Encoding`, `PCode`, `Crypto`, `CoreLibrary` |
 | `Tools/SimulatedPlatform` | `Platform`, `CoreLibrary` |
 
@@ -28,8 +28,8 @@ A service is a static library, `<Program>Core`, with a suite, and a console appl
 because a unit-test DLL can't link a program. `Launcher`, `Gate`, `Placement`, `Broker`, `ObjectStore`,
 `RuntimeService` and `Instance` are the programs. Each may use `Ipc`, `Encoding`, `Platform`, `PCode`, `Crypto` and
 `CoreLibrary`; the broker also `Session`, the object store `Sync`, the runtime service `Runtime` and `Merge`, and the
-instance's program `Runtime`. No service references another's library. The project that holds the rules for authority
-and commitment is not here yet, and whoever adds it adds its edges.
+instance's program `Runtime`. The broker, the object store and the runtime service also use `Rules`
+([ADR-032](ADR-032-the-rules-for-authority-and-commitment.md)). No service references another's library.
 
 `Tools/Fixture` is a tool front (R13). The suites of `Ipc`, `Session`, `Sync` and the services may also use
 `SimulatedPlatform`.

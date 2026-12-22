@@ -11,6 +11,9 @@
     <ClCompile Include="Port.cpp" />
     <ClCompile Include="StoreLog.cpp" />
     <ClCompile Include="Program.cpp" />
+    <ClCompile Include="Windows\UdpSocket.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
     <ClCompile Include="Windows\WindowsPort.cpp">
       <Filter>Windows</Filter>
     </ClCompile>
@@ -35,6 +38,9 @@
     <ClInclude Include="Program.h" />
     <ClInclude Include="UdpAddress.h" />
     <ClInclude Include="Windows\ExclusiveLock.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\UdpSocket.h">
       <Filter>Windows</Filter>
     </ClInclude>
     <ClInclude Include="Windows\WindowsPort.h">
