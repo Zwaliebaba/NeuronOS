@@ -279,8 +279,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   decided then.
 - **The IPC** between NeuronCore's processes: its messages, and how a call is cancelled. A channel
   carries whole messages and pushes back on its sender (ADR-025). What a call carries is settled
-  ([Components.md](Components.md#what-a-call-carries)), and a channel is handed over only when a
-  process starts.
+  ([Components.md](Components.md#what-a-call-carries)). A channel is handed over when a process
+  starts, but for the runtime, which receives each instance's channel later (ADR-025).
 - **Confinement on Linux**: the exact mechanism, the oldest version that has it, and what it does
   not stop. Windows's is settled (ADR-025).
 - **Hardware keys on each platform**: how the device key is made and used, how a security key is
