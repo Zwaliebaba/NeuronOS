@@ -36,8 +36,9 @@ of one that is may receive a channel, so the plan can't promise what the port wo
 
 **The gate is the most exposed process.** It reads what strangers send. If its crash restarted everything, whoever could
 crash it with a datagram could also end every handle and running app on the machine, as often as the wait allows. Now
-such a crash costs the datagrams under way, and the sessions with other machines have to shake hands again, because the
-new gate knows none of the old connections. Work on the machine itself goes on.
+such a crash costs the datagrams under way, and a handshake that was under way is begun again. Sessions with other
+machines go on, because they end in the broker, and the new gate passes on sealed datagrams of connections it does not
+know (ADR-051). So does work on the machine itself.
 
 It widens the owner's rule of 2026-12-20 by one process, and that process holds the keys. What keeps it small: the
 channel comes only from the launcher, over the pipe the port keeps for it, and the launcher hands the broker one only
