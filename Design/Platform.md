@@ -136,9 +136,14 @@ ADR-025 says how the Windows port provides each one.
 - **A service never waits inside the port, and keeps no state in static storage.** A port call
   that can't finish at once returns, and its completion arrives later as an event. A process is one
   thread, which takes the events one at a time from one call that waits up to a deadline, and it is
-  handed its port as an object rather than finding it in a global (ADR-025). Both are decided
-  now because they are costly to change later, and they are what keeps a
-  [simulated platform](#deferred) possible: installations that run in one process, from one seed.
+  handed its port as an object rather than finding it in a global (ADR-025). Its code is a program
+  that is handed each event and says when it next wants to be woken (ADR-045). Both are decided
+  now because they are costly to change later, and they are what a simulated platform needs.
+- **Whole installations also run in one process, from one seed**, on a simulated platform that cuts
+  links, stops processes, skews clocks and fails writes (ADR-045). It is for tests, and it is not a
+  port, because it confines nothing. The rules for authority and commitment do not need it: they
+  keep no state, and a harness runs them with no port at all
+  ([Identity.md](Identity.md#concurrent-identity-events)).
 
 ## Confinement
 
@@ -295,11 +300,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Display and input**: whether NeuronCore draws everything itself on a surface, or uses each
   platform's own controls. The first is one code base and is weak on accessibility and text input;
   the second is one interface per platform.
-- **A simulated platform**: a port for tests that cuts links, stops processes, skews clocks and
-  fails writes, so that whole installations can be run against every ordering in one process. The
-  rules for authority and commitment do not wait for it: they keep no state, and a harness runs
-  them with no port at all ([Identity.md](Identity.md#concurrent-identity-events)). Whether it is
-  built is to be decided. It could not be a port in the full sense, because it confines nothing.
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
   (ADR-025).
