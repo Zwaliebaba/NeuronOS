@@ -6,6 +6,7 @@
 #include "Tests/RulesTests/LogWorld.h"
 #include "Rules/Admission.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -221,6 +222,19 @@ public:
       }
     }
     Assert::IsTrue(Rules::Admit(judged, chain, held) == Admission::Admitted);
+  }
+
+  TEST_METHOD(ALongChainIsWalkedWithoutAPassForEveryStep)
+  {
+    // A chain with a cut is handed over whole. 20,000 entries in the wrong order take a moment, not minutes.
+    constexpr std::uint64_t LENGTH = 20000;
+    std::vector<Rules::ChainItem> chain = ChainOf(LAPTOP_TAG, LENGTH);
+    std::reverse(chain.begin(), chain.end());
+    using Rules::Below;
+    Assert::IsTrue(Rules::IsAtOrBelow(chain, LinkAt(LAPTOP_TAG, 1), LinkAt(LAPTOP_TAG, LENGTH)) == Below::Yes);
+    Assert::IsTrue(Rules::IsAtOrBelow(chain, LinkAt(LAPTOP_TAG, 2, 1), LinkAt(LAPTOP_TAG, LENGTH)) == Below::No);
+    chain.erase(chain.begin() + 7);
+    Assert::IsTrue(Rules::IsAtOrBelow(chain, LinkAt(LAPTOP_TAG, 1), LinkAt(LAPTOP_TAG, LENGTH)) == Below::NotHeld);
   }
 
   TEST_METHOD(AtOrBelowFollowsTheChainAndNotTheNumbers)

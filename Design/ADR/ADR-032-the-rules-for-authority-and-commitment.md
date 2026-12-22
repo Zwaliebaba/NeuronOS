@@ -44,7 +44,8 @@ admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
    **A removal of a device stays in force** (the owner's answer to finding 1): one that its own past authorized and
    that is void only because of the contest has the standing *kept*. The device stays removed and the cut holds, and
    the event names no heir. A switch that had seen the contest ends it, for itself and for everything that had seen
-   the switch, and what was only kept is void from then on.
+   the switch, and what was only kept is void from then on. Rule 3 holds for a kept removal as for one that counts:
+   what the removed device signed that the removal had not seen is void.
 4. **An event signed with root authority is not authorized when its own past is contested.** A switch is the exception.
 5. **A switch is not voided by rule 3.** A removal of the root key that signed a switch does not void the switch: the
    switch voids the removal, as rule 7 says of everything it had not seen.
@@ -78,7 +79,7 @@ position its working key's certificate cites.
 
 ### What the harness checks
 
-The harness is six tests in `LogHarnessTests` and `IntentHarnessTests`, beside 69 known-answer tests.
+The harness is six tests in `LogHarnessTests` and `IntentHarnessTests`, beside 70 known-answer tests.
 
 **Key-event logs.** Every log that is a household (two root keys, a laptop, a phone, a headless node) plus up to *n*
 more events from a menu, where each new event had seen any closed set of the earlier ones and was signed either after
@@ -191,6 +192,13 @@ a request for it could still be started." The steps the harness prints: the call
 runs; the receiver's clock passes the end and the skew, and it forgets the record; its time floor is lowered; a second
 copy of the request arrives, inside its end again, and runs. The same happens across a handover, where the heir's
 clock is behind. Choice 14 closes it.
+
+**7. A stolen device can fill the log.** Found by the identity broker's work, from outside the harness. A device
+that is stolen while unlocked signs suspensions until the log holds 512 events, the ceiling. `JudgeLog` then refuses
+the log whole, and with it the removal of that device. *Open, a known limit.* The fix that fits the rules: judge the
+events that rest on root authority first and by themselves, under their own ceiling, since no suspension has any say
+in them; then take only the suspensions whose signer that judgment leaves in place. A removal then always gets
+through and clears the flood it was aimed at. It is a change to how the log is judged, and it is not made here.
 
 **6. Two contradictory switches use the one-time fallback key twice.** Rule 7 handles them in the log. The fallback
 key's signature scheme must survive two signatures by the same key, or the second switch leaks it. This is a note for

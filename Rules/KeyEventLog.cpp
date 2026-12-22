@@ -602,6 +602,18 @@ enum class Settled : std::uint8_t
       standings[index] = EventStanding::Kept;
     }
   }
+
+  // Rule 3 holds for a kept removal as for one that counts: what the removed device signed that the removal had not
+  // seen is void. A removed device changes nothing.
+  for (const std::size_t index : candidates)
+  {
+    if (standings[index] == EventStanding::Counts &&
+        std::any_of(_workings.challengers[index].begin(), _workings.challengers[index].end(),
+                    [&](std::size_t _challenger) { return standings[_challenger] == EventStanding::Kept; }))
+    {
+      standings[index] = EventStanding::Void;
+    }
+  }
   return standings;
 }
 
