@@ -115,7 +115,7 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindPassedGrant(c
     const auto hosting = FindHosting(_receiver.name, _device);
     if (!hosting)
     {
-      return Refuse(checked.error());
+      return Refuse(hosting.error());
     }
     held.delegation->hostingDecision = *hosting;
   }
