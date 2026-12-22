@@ -1,0 +1,30 @@
+name: UDP temporary
+on:
+  push:
+    branches: [claude/project-thread-mv1w3d]
+jobs:
+  quick:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: msbuild NeuronCore.slnx "/t:Tests\PlatformTests;Tests\PortProbe" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal /warnaserror
+      - shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 "/Logger:console;verbosity=detailed"
+          $failed = $LASTEXITCODE
+          $key = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings'
+          $name = Get-ChildItem $key | ForEach-Object { (Get-ItemProperty $_.PSPath).Moniker } | Where-Object { $_ -like 'NeuronCore.*.PortProbe' } | Select-Object -First 1
+          Write-Output "=== EXEMPTED (-a) $name"
+          CheckNetIsolation.exe LoopbackExempt -a "-n=$name"
+          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 /Tests:LoopbackExperimentTemporary "/Logger:console;verbosity=detailed"
+          Write-Output "=== EXEMPTED (-a and -is)"
+          $server = Start-Process CheckNetIsolation.exe -ArgumentList 'LoopbackExempt','-is',"-n=$name" -PassThru
+          Start-Sleep 3
+          & $vstest x64\Debug\PlatformTests.dll /Platform:x64 /Tests:LoopbackExperimentTemporary "/Logger:console;verbosity=detailed"
+          Stop-Process -Id $server.Id
+          exit $failed
