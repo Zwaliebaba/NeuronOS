@@ -150,7 +150,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P31** | Placement in full: the description of your machines, the constraints, the ranking, the explanation, overrides | P27 | Opus 5.6 | Each constraint of [Execution.md](Execution.md#placement) has a test, and every placement explains itself |
 | **P32** | The app's manifest, publishing, countersigning, fused and splittable links between components | P14 | Opus 5.6 | An app of several components starts only if every link matches, and an unsigned one is refused |
 | **P33** | Names and source lines beside a component, and faults reported with them | P06 | Sonnet 5.6 | A fault prints a function, a file and a line, and the component's bytes are the same with and without |
-| **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
+| **P34** | Assurance for the cryptography: each primitive against Windows's own on random inputs, in the tests only, and timing measured on the optimized build | Signatures, the encryption thread | Opus 5.6 | Both run for every primitive that Windows also has, and the ones it lacks are listed |
 | **P35** | Verifying ECDSA P-256, for signatures made by a TPM or a security key | Signatures | Opus 5.6 | Published vectors pass, malformed keys and signatures are refused, and it is reached only through the algorithm's number |
 | **P36** | Hardware keys in the port: the device's two keys, a security key with its PIN, what a machine without them does | P22, P35 | Opus 5.6 | It works on the owner's hardware. CI covers only the machine without key hardware |
 | **P37** | The workspace's view, with every state [Failure.md](Failure.md#showing-it-to-you) lists, and how an app's view reaches the screen | P27, P44, P45 | Opus 5.6 | A view on a second installation shows the same workspace, and each state is shown on its object. An app can't draw what passes for NeuronCore's own request for approval |
@@ -201,7 +201,7 @@ the owner can overturn.
 | **D1** | May published test vectors be added, with their licence texts? | [Vision.md](Vision.md#open-topics) and AGENTS.md R14 say so | **Answered 2026-12-22:** yes, for those of NIST, of the IETF's RFCs and of Google's Wycheproof. Any other source is asked for |
 | **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | **Answered 2026-12-22:** yes, for `Crypto` and `CryptoTests` alone |
 | **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | **Answered 2026-12-22:** NeuronCore draws everything itself, on a surface the port provides. Accessibility and text input are weak at first |
-| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | **Answered 2026-12-22:** yes. The product uses none of Windows's own cryptography, and R14 stands without an exception. Working assumption, not put to the owner with this question: the review that R15 and H4 ask for still comes before any real secret |
+| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | **Answered 2026-12-22:** yes. The product uses none of Windows's own cryptography, and R14 stands without an exception. Someone independent reviews the cryptography before it protects a real secret, and the owner arranges it (H4). Two uses of Windows are untouched as the answer is read here: its random number generator, which R15 requires, and its key store for keys in a TPM, which R14 lets a port call. The second is to be confirmed with the owner before P36 starts |
 
 ## What only the owner can provide
 
@@ -210,7 +210,7 @@ the owner can overturn.
 | **H1** | Two Windows machines on one network, and an administrator on them | P26, and M2 |
 | **H2** | A machine with a TPM, and two FIDO2 security keys with PINs | P36 |
 | **H3** | A release key, kept by the owner, and a code-signing certificate if Windows is to trust the installer | P38 |
-| **H4** | Someone other than the author to review the cryptography | Any real secret |
+| **H4** | An independent expert to review the cryptography, whom the owner arranges | Any real secret |
 | **H5** | An ARM64 machine | Any claim that NeuronCore runs there |
 
 ## The weak points
