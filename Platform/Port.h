@@ -37,10 +37,13 @@ inline constexpr std::size_t CHANNEL_BYTES_IN_FLIGHT_MAX = std::size_t{4} << 20u
 inline constexpr std::size_t UDP_DATAGRAM_BYTES_MAX = 65507;
 inline constexpr std::size_t UDP_BYTES_IN_FLIGHT_MAX = std::size_t{1} << 20u;
 
-/// A store is named by 1 to this many ASCII letters and digits, and holds records of at most this size.
+/// A store is named by 1 to this many ASCII letters and digits, and holds records of at most this size. The last is how
+/// much may wait to be written, where each record counts for its bytes and a few more.
 inline constexpr std::size_t STORE_NAME_BYTES_MAX = 32;
 inline constexpr std::size_t STORE_RECORD_BYTES_MAX = std::size_t{4} << 20u;
 inline constexpr std::size_t STORE_BYTES_IN_FLIGHT_MAX = std::size_t{16} << 20u;
+/// The stores one process may have open at a time. One more is Exhausted.
+inline constexpr std::size_t STORE_COUNT_MAX = 16;
 
 /// One line of text, without its end, and how much may wait to be written.
 inline constexpr std::size_t CONSOLE_LINE_BYTES_MAX = 4096;
@@ -145,8 +148,9 @@ public:
   /// on it come as DatagramArrived.
   [[nodiscard]] virtual std::expected<SocketId, PortFault> OpenUdp(const UdpAddress& _bind) noexcept = 0;
 
-  /// Sends one datagram of at most UDP_DATAGRAM_BYTES_MAX. Full if the socket has too much waiting to be sent. Done
-  /// means handed to the platform, and promises nothing about delivery. The bytes are copied.
+  /// Sends one datagram of at most UDP_DATAGRAM_BYTES_MAX. Full if the socket has too much waiting to be sent, and then
+  /// SocketWritable says when to try again. Done means handed to the platform, and promises nothing about delivery: a
+  /// socket closed at once may take the datagram with it. The bytes are copied.
   [[nodiscard]] virtual std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
                                                                     std::span<const std::uint8_t> _bytes) noexcept = 0;
 
@@ -155,17 +159,23 @@ public:
   // ── Storage ──
 
   /// Opens one of the installation's byte stores by name, making it empty if there is none. Its records arrive as
-  /// RecordRead, then StoreOpened, and only then does it take appends.
+  /// RecordRead, then StoreOpened, and only then does it take appends: before that Append and Flush are Invalid. Names
+  /// that differ only in case are different stores. A name this process has open already is Invalid; one that another
+  /// process has open ends in StoreFailed. A process that was not granted storage is Denied, and one that belongs to
+  /// no installation is Invalid.
   [[nodiscard]] virtual std::expected<StoreId, PortFault> OpenStore(std::string_view _name) noexcept = 0;
 
-  /// Appends one record of at most STORE_RECORD_BYTES_MAX. Full if too much is waiting to be written. An appended
-  /// record is durable only once StoreDurable has counted it. The bytes are copied.
+  /// Appends one record of at most STORE_RECORD_BYTES_MAX, which may be empty. Full if too much is waiting to be
+  /// written, and then StoreWritable says when to try again; Closed if the store has failed and StoreFailed is still
+  /// to come. An appended record is durable only once StoreDurable has counted it. The bytes are copied.
   [[nodiscard]] virtual std::expected<void, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept = 0;
 
-  /// Asks for every record appended so far to be made durable. StoreDurable says when they are, or StoreFailed that
-  /// they may not be.
+  /// Asks for every record appended so far to be made durable. A StoreDurable that counts them all follows, also when
+  /// they already were, or StoreFailed says that they may not be. One StoreDurable may answer several calls.
   [[nodiscard]] virtual std::expected<void, PortFault> Flush(StoreId _store) noexcept = 0;
 
+  /// Closes a store, and nothing more is heard of it. What StoreDurable had not counted may be there when it is opened
+  /// again, up to some record and none after it, or may be gone.
   virtual void CloseStore(StoreId _store) noexcept = 0;
 
   // ── Console ──

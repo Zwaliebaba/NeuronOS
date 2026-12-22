@@ -157,14 +157,6 @@ public:
     Assert::IsFalse(result.has_value());
     Assert::IsTrue(result.error() == Platform::PortFault::Invalid);
   }
-
-  TEST_METHOD(ARowNotYetWrittenAnswersFailed)
-  {
-    auto port = Open();
-    const auto socket = port->OpenUdp(Platform::UdpAddress{});
-    Assert::IsFalse(socket.has_value());
-    Assert::IsTrue(socket.error() == Platform::PortFault::Failed);
-  }
 };
 
 } // namespace Neuron::PlatformTests

@@ -135,11 +135,11 @@ a retry may have, and who holds a handle given with a call that was not done.
   errors and failed calls only, not for wrong outcomes.
   The decoder on its own read 3.4 million made-up messages with handles and took 1.4 million: one that
   is refused wrote nothing, and one that is taken encodes back to the same bytes and handles.
+- **In the tree.** `Fuzz/CallValuesFuzz` holds the decoder to what is said above, with handles, in
+  every CI run ([ADR-022](ADR-022-fuzzing-the-component-reader.md)). The instance has no such target.
 
 ## Open
 
-- **The decoder has no fuzz target in the tree.** ADR-009's was never added, and this adds handles
-  to what it reads. Bytes from another machine must not reach it before it has one (AGENTS.md §3).
 - **A handle can stay held for ever** when a component passes it with a write on a handle it was lent
   from outside, and that call ends before the write is resolved. The embedding program knows of the
   write; the component can no longer ask.
