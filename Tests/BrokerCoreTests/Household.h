@@ -277,6 +277,18 @@ public:
     return name;
   }
 
+  /// Objects of the task, more than one check has rounds in which to ask the store for a creation.
+  std::vector<Hash256> CreateMany(std::size_t _count)
+  {
+    std::vector<Hash256> objects;
+    objects.reserve(_count);
+    for (std::size_t index = 0; index < _count; ++index)
+    {
+      objects.push_back(Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = task, .binding = {}}));
+    }
+    return objects;
+  }
+
   /// Puts an item on a device's chain, signed.
   void Extend(std::size_t _device, const Hash256& _item)
   {

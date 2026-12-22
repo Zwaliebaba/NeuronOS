@@ -3,11 +3,13 @@
 // The sessions with your other devices, and the way to them through the network gate (ADR-050, ADR-052). Requests go
 // out and their answers come back by continuation, and what another device asks is handed to one handler.
 //
-// THE FIRST STAGE'S SESSION PROVES NOTHING ABOUT WHO IS THERE (Session/NullCipher.h). The device it names is what the
-// other end says. Every call carries a signature of its own for that reason too.
+// The device that a session names has proved that it is there (ADR-074). A call still carries a signature of its own, because
+// what it did has to be shown to others later (AGENTS.md R26).
 #pragma once
 
+#include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/Neighbor.h"
+#include "BrokerCore/SessionProofs.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/PeerAddress.h"
@@ -47,11 +49,11 @@ public:
   using OnReached = std::function<void(bool)>;
   using OnRequest = std::function<void(Session::RequestArrived&&)>;
 
-  /// The first stage knows one address, the other installation's. The port and the gate outlive this.
-  PeerSessions(Platform::Port& _port, Neighbor& _gate, const Crypto::Hash256& _ownDevice,
+  /// The first stage knows one address, the other installation's. The port, the gate and the identity outlive this.
+  PeerSessions(Platform::Port& _port, Neighbor& _gate, const LocalIdentity& _identity,
                const std::optional<Encoding::PeerAddress>& _peerAddress, OnRequest&& _onRequest) noexcept;
 
-  // The endpoint holds a reference to the generator.
+  // The endpoint holds references to the generator and the proofs.
   PeerSessions(const PeerSessions&) = delete;
   PeerSessions& operator=(const PeerSessions&) = delete;
 
@@ -93,6 +95,7 @@ private:
   Platform::Port& m_port;
   Neighbor& m_gate;
   PortRandomness m_randomness;
+  SessionProofs m_proofs;
   Session::Endpoint m_endpoint;
   std::optional<Encoding::PeerAddress> m_peerAddress;
   OnRequest m_onRequest;

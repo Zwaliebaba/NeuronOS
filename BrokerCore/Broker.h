@@ -6,8 +6,8 @@
 // It does one thing at a time and never waits. Nothing of varying shape is read before it is known who made it, except
 // by the readers in Encoding/, which are fuzzed.
 //
-// IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, the session encrypts nothing and proves
-// nothing about who is there, and an epoch is a stub. The broker says so on the console each time it starts.
+// IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, and an epoch is a stub, so nothing that is
+// stored is encrypted. The broker says so on the console each time it starts.
 #pragma once
 
 #include "BrokerCore/CallReceiving.h"

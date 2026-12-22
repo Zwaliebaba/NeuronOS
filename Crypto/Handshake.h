@@ -65,7 +65,10 @@ public:
             std::span<const std::uint8_t, HANDSHAKE_RANDOM_BYTES> _random) noexcept;
   ~Handshake();
 
-  Handshake(const Handshake&) = delete;
+  /// A copy where this one is now, with its secrets, to read a message on that may turn out not to be authentic: the copy
+  /// ends then, and this one waits for the next. At most one copy of a starter writes a finish, and the others are not used
+  /// after that. Two that answered one reply with two payloads would use one key and one nonce twice.
+  explicit Handshake(const Handshake& _other) noexcept;
   Handshake& operator=(const Handshake&) = delete;
 
   // The starter's side.

@@ -48,6 +48,25 @@ Handshake::Handshake(HandshakeRole _role, const SecretBytes<X25519_KEY_BYTES>& _
   MixHash(_prologue);
 }
 
+Handshake::Handshake(const Handshake& _other) noexcept
+  : m_step(_other.m_step),
+    m_role(_other.m_role),
+    m_isPeerKnown(_other.m_isPeerKnown),
+    m_hash(_other.m_hash),
+    m_cipherCounter(_other.m_cipherCounter),
+    m_publicKey(_other.m_publicKey),
+    m_ephemeralPublicKey(_other.m_ephemeralPublicKey),
+    m_peerKey(_other.m_peerKey),
+    m_peerEphemeralKey(_other.m_peerEphemeralKey),
+    m_peerKemKey(_other.m_peerKemKey)
+{
+  std::ranges::copy(_other.m_chainingKey.View(), m_chainingKey.Fill().begin());
+  std::ranges::copy(_other.m_cipherKey.View(), m_cipherKey.Fill().begin());
+  std::ranges::copy(_other.m_privateKey.View(), m_privateKey.Fill().begin());
+  std::ranges::copy(_other.m_ephemeralKey.View(), m_ephemeralKey.Fill().begin());
+  std::ranges::copy(_other.m_kemRandom.View(), m_kemRandom.Fill().begin());
+}
+
 Handshake::~Handshake() = default;
 
 void Handshake::WipeSecrets() noexcept

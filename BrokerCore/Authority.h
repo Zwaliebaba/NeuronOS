@@ -64,6 +64,11 @@ public:
                                                                                     const Crypto::Hash256& _device,
                                                                                     const Encoding::RemoteCapability& _capability,
                                                                                     const Crypto::Hash256& _callee) const noexcept;
+  /// The same for all that one call or answer hands over. They are all looked at before a creation is said to be missing,
+  /// so that one round of a check fetches for every one: a call may hand over far more than a check has rounds.
+  [[nodiscard]] std::expected<std::vector<Encoding::GrantedCapability>, Refusal>
+  FindPassedGrants(const Encoding::Principal& _receiver, const Crypto::Hash256& _device,
+                   std::span<const Encoding::RemoteCapability> _capabilities, const Crypto::Hash256& _callee) const noexcept;
 
   /// The name of a hosting decision by which a device may act for an object now: of several, the one that lasts longest.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindHosting(const Crypto::Hash256& _object,

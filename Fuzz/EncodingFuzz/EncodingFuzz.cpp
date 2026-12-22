@@ -24,6 +24,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/SessionCertificate.h"
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -94,7 +95,9 @@ constexpr std::array<Check, 28> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadStoreRecord, Encoding::WriteStoreRecord>,
                                        CheckRecord<Encoding::ReadDatagram, Encoding::WriteDatagram>,
                                        CheckRecord<Encoding::ReadSessionContent, Encoding::WriteSessionContent>,
-                                       CheckRecord<Encoding::ReadSessionGreeting, Encoding::WriteSessionGreeting>,
+                                       CheckRecord<Encoding::ReadSessionCertificate, Encoding::WriteSessionCertificate>,
+                                       CheckRecord<Encoding::ReadSessionProof, Encoding::WriteSessionProof>,
+                                       CheckRecord<Encoding::ReadSessionIntroduction, Encoding::WriteSessionIntroduction>,
                                        CheckRecord<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>,
                                        CheckRecord<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>,
                                        CheckRecord<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>,
