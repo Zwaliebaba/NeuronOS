@@ -13,6 +13,7 @@
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -57,9 +58,14 @@ void DescribeNames(Archive& _archive, typename Archive::template Field<std::vect
                 });
 }
 
-template <class Archive> void DescribeLogPosition(Archive& _archive, typename Archive::template Field<LogPosition>& _position) noexcept
+/// What an item of `_device` says it had seen. The event that added the device is named by the device's own name, so
+/// naming it here would say it twice.
+template <class Archive>
+void DescribeLogPosition(Archive& _archive, typename Archive::template Field<LogPosition>& _position,
+                         const Crypto::Hash256& _device) noexcept
 {
-  DescribeNames(_archive, _position, 1, LOG_POSITION_EVENTS_MAX);
+  DescribeNames(_archive, _position, 0, LOG_POSITION_EVENTS_MAX);
+  _archive.Require(!std::ranges::binary_search(_position, _device), EncodingFault::Contradiction);
 }
 
 /// Nanoseconds since 1970-01-01 00:00 UTC.

@@ -42,7 +42,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _change.signer);
   Describe(_archive, _change.place);
-  DescribeLogPosition(_archive, _change.position);
+  DescribeLogPosition(_archive, _change.position, _change.signer.device);
   _archive.Optional(_change.delegation, [&_archive](auto& _delegation) { Describe(_archive, _delegation); });
   _archive.Optional(_change.intent, [&_archive](auto& _intent) { DescribeName(_archive, _intent); });
   DescribeChoice(_archive, _change.body);

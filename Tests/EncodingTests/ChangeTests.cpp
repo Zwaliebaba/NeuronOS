@@ -68,6 +68,7 @@ public:
   {
     Change change = ChangeWith(Encoding::CreateObject{.mode = Encoding::MergeMode{}, .objectType = 1, .owningTask = {}, .binding = {}});
     change.place = {.number = 1, .previous = {}};
+    change.position.clear();
     RequireChange(SAMPLE_CREATE_COUNTER, SAMPLE_CREATE_COUNTER_HASH, change);
     RequireChange(
       SAMPLE_CREATE_ACTIVE_OBJECT, SAMPLE_CREATE_ACTIVE_OBJECT_HASH,
@@ -107,7 +108,7 @@ public:
     change.place.previous = {};
     RequireRefused(EncodingFault::BadLink, change);
     change = SampleWrite();
-    change.position.clear();
+    change.position.assign(Encoding::LOG_POSITION_EVENTS_MAX + 1, Name(1));
     RequireRefused(EncodingFault::CountOutOfRange, change);
   }
 
