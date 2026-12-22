@@ -31,7 +31,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "ServiceStart", "LauncherCall", "LauncherAnswer",
-           "ServiceCall", "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer"]
+           "ServiceCall", "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer", "StoreRecord"]
 
 
 def u8(value):
@@ -193,6 +193,27 @@ def signature_record(subject):
   return VERSION + subject + listed(groups)
 
 
+def store_records():
+  """What the object store appends (ADR-054): a piece of an item, and a commit with each kind of entry."""
+  write = changes()["Write"]
+  signatures = signature_record(hash_of(KIND_CHANGE, write))
+  caller = u8(3) + name(0x92)
+  entries = [
+    u8(1) + sized(write),
+    u8(2) + sized(key_events()["Inception"]),
+    u8(3) + u8(2) + sized(tokens()["TokenFromDevice"]),
+    u8(4) + sized(signatures),
+    u8(5) + name(0x11) + u64(9) + name(0x42) + name(0x41),
+    u8(6) + name(0x72) + caller + name(0x75) + u64(START + HOUR) + sized(b"\x01\x02\x03"),
+    u8(7) + u8(1) + name(0x76) + optional(sized(b"\x04")),
+    u8(7) + u8(2) + name(0x77) + optional(None),
+  ]
+  return {
+    "ItemPiece": VERSION + u8(1) + u8(1) + u32(5) + u32(0) + sized(b"chunk"),
+    "CommitOfEachKind": VERSION + u8(2) + listed(entries),
+  }
+
+
 def launcher_records():
   """What the launcher and the services tell each other (ADR-056)."""
   ipv4 = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4100)
@@ -201,11 +222,11 @@ def launcher_records():
     ("StartGate", "ServiceStart", VERSION + u8(2) + listed([u8(1), u8(3)]) + ipv4 + u8(0)),
     ("StartBrokerWithPeer", "ServiceStart", VERSION + u8(3) + listed([u8(1), u8(2), u8(4), u8(5)]) + optional(ipv6)),
     ("StartPlacement", "ServiceStart", VERSION + u8(6) + listed([u8(1), u8(5)]) + u8(0)),
-    ("StartInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
-    ("StopInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
+    ("LaunchInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
+    ("EndInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
     ("StopService", "ServiceCall", VERSION + u8(1)),
-    ("InstanceEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),
+    ("InstanceProcessEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),
   ]
 
 
@@ -247,6 +268,7 @@ def samples():
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
   found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
+  found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   return found

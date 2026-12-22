@@ -38,6 +38,7 @@ namespace
 [[nodiscard]] std::vector<ProcessNumber> Services(const SimulatedInstallation& _installation)
 {
   std::vector<ProcessNumber> services;
+  services.reserve(SERVICE_PROGRAMS.size());
   for (const std::string_view program : SERVICE_PROGRAMS)
   {
     services.push_back(_installation.The(program));
@@ -116,10 +117,15 @@ public:
   TEST_METHOD(AServiceThatDoesNotStopIsEndedInTime)
   {
     SimulatedInstallation installation;
-    installation.Simulation().AddProgram("Broker", {}); // it never takes a turn
+    installation.Simulation().AddProgram("Broker", {}); // it never takes a turn, and neither does the instance
+    installation.Simulation().AddProgram("Instance", {});
     installation.Launch();
     installation.Simulation().RunFor(SECOND);
+    static_cast<void>(installation.The("Instance"));
     const std::uint64_t asked = installation.Simulation().NowNanoseconds();
+    Assert::IsFalse(installation.Stop(3 * SECOND).has_value());
+    // The instances end with their runtime, and wait for nobody.
+    Assert::IsTrue(installation.Simulation().Running(installation.Machine(), "Instance").empty());
     Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED_ROUGHLY);
     Assert::IsTrue(installation.Simulation().NowNanoseconds() - asked < LauncherCore::STOP_NANOSECONDS + 10 * MILLISECOND);
     installation.RequireLine("Launcher: the identity broker did not stop in time.");
@@ -199,32 +205,77 @@ public:
 
   TEST_METHOD(AServiceThatKeepsEndingIsTriedLessAndLessOften)
   {
+    for (const std::string_view program : {"Placement", "Gate"})
+    {
+      SimulatedInstallation installation;
+      installation.LaunchAndSettle();
+      installation.MakeEndAtOnce(program);
+      installation.Simulation().Crash(installation.The(program));
+      installation.Simulation().RunFor(600 * SECOND);
+      // Waits of 0.1 s doubling to 51.2 s are ten starts in 102 s, and then one follows each minute.
+      const std::size_t starts = installation.CountOf("started and ending");
+      Assert::IsTrue(starts >= 17 && starts <= 19, std::format(L"{} starts", starts).c_str());
+      Assert::IsTrue((installation.CountOf("RuntimeService: started") == 1) == (program == "Placement"));
+      Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    }
+  }
+
+  TEST_METHOD(NothingIsStartedAgainBeforeAllThatRanIsGone)
+  {
+    // The launcher hears of an end one to two seconds after it, far longer than it waits before a restart. Six processes
+    // are ended, so the last is heard of 1.86 s later on average, and the first 1.14 s.
+    constexpr std::uint64_t SEED_COUNT = 20;
+    SimulatedPlatform::SimulationSettings settings;
+    settings.processEnd = {SECOND, 2 * SECOND};
+    std::uint64_t waitedNanoseconds = 0;
+    for (std::uint64_t seed = 1; seed <= SEED_COUNT; ++seed)
+    {
+      SimulatedInstallation installation(seed, LauncherCore::NEURONCORE_PLAN, settings);
+      installation.LaunchAndSettle();
+      installation.Simulation().Crash(installation.The("Gate"));
+      Assert::IsTrue(
+        installation.Simulation().RunUntil([&] { return installation.CountOf("Every service is started again") == 1; }, 3 * SECOND));
+      const std::uint64_t heard = installation.Simulation().NowNanoseconds();
+      const std::size_t startCount = installation.CountOf(": started with");
+      Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.CountOf(": started with") > startCount; }, 3 * SECOND));
+      waitedNanoseconds += installation.Simulation().NowNanoseconds() - heard;
+    }
+    Assert::IsTrue(waitedNanoseconds / SEED_COUNT > 1'600 * MILLISECOND);
+  }
+
+  TEST_METHOD(AServiceThatClosesItsChannelToTheLauncherIsEnded)
+  {
+    SimulatedInstallation installation;
+    installation.Simulation().AddProgram("Placement", {});
+    installation.Launch();
+    installation.Simulation().RunFor(100 * MILLISECOND);
+    const ProcessNumber placement = installation.The("Placement");
+    Platform::Port& port = installation.Simulation().PortOf(placement);
+    port.CloseChannel(port.StartupChannels().front());
+    installation.Simulation().RunFor(50 * MILLISECOND);
+    Assert::IsTrue(installation.Simulation().ExitStatus(placement).has_value());
+  }
+
+  TEST_METHOD(AskingTwiceGivesNoMoreTime)
+  {
+    SimulatedInstallation installation;
+    installation.Simulation().AddProgram("Broker", {});
+    installation.Launch();
+    installation.Simulation().RunFor(SECOND);
+    const std::uint64_t asked = installation.Simulation().NowNanoseconds();
+    installation.Simulation().AskToStop(installation.The("Launcher"));
+    installation.Simulation().RunFor(3 * SECOND);
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED_ROUGHLY);
+    Assert::IsTrue(installation.Simulation().NowNanoseconds() - asked < LauncherCore::STOP_NANOSECONDS + 10 * MILLISECOND);
+  }
+
+  TEST_METHOD(AStopWhileEverythingIsStartedAgainNeedsNoWait)
+  {
     SimulatedInstallation installation;
     installation.LaunchAndSettle();
-    installation.Simulation().AddProgram("Placement",
-                                         [](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
-                                         {
-                                           static_cast<void>(_port.WriteLine("Placement: started and ending"));
-                                           class Ending final : public Platform::Program
-                                           {
-                                             [[nodiscard]] Platform::NextTurn Start() noexcept override
-                                             {
-                                               return {.exitStatus = 9};
-                                             }
-                                             [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& /*_event*/) noexcept override
-                                             {
-                                               return {.exitStatus = 9};
-                                             }
-                                           };
-                                           return std::make_unique<Ending>();
-                                         });
-    installation.Simulation().Crash(installation.The("Placement"));
-    installation.Simulation().RunFor(600 * SECOND);
-    // Waits of 0.1 s doubling to 51.2 s are ten starts in 102 s, and then one follows each minute.
-    const std::size_t starts = installation.CountOf("Placement: started and ending");
-    Assert::IsTrue(starts >= 17 && starts <= 19, std::format(L"{} starts", starts).c_str());
-    Assert::AreEqual<std::size_t>(1, installation.CountOf("RuntimeService: started"));
-    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    installation.Simulation().Crash(installation.The("Broker"));
+    installation.Simulation().RunFor(50 * MILLISECOND);
+    Assert::IsTrue(installation.Stop(20 * MILLISECOND) == LauncherCore::EXIT_STOPPED);
   }
 
   TEST_METHOD(WhatCantBeStartedEndsTheLauncherWithAReason)

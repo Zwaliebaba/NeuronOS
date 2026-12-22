@@ -20,6 +20,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/StoreRecord.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -66,7 +67,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 18> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 19> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -83,7 +84,8 @@ constexpr std::array<Check, 18> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>,
                                        CheckRecord<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>,
                                        CheckRecord<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>,
-                                       CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>};
+                                       CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>,
+                                       CheckRecord<Encoding::ReadStoreRecord, Encoding::WriteStoreRecord>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

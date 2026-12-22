@@ -1,0 +1,311 @@
+// Tests/FixtureCoreTests/FixtureStateTests.cpp
+//
+// What the fixture says of itself, checked by others: the key-event log by the rules, every signature by
+// Crypto::VerifySignature, and every record by the object store's own index and judge.
+#include "pch.h"
+#include "Tests/FixtureCoreTests/FixtureWorld.h"
+#include "Crypto/HashKind.h"
+#include "Crypto/Signature.h"
+#include "Crypto/SigningKey.h"
+#include "Encoding/Change.h"
+#include "Encoding/DeviceKeys.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
+#include "Encoding/WorkingKeyCertificate.h"
+#include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/StoreIndex.h"
+#include "Rules/KeyEventLog.h"
+
+#include <algorithm>
+#include <map>
+#include <optional>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::FixtureCoreTests
+{
+
+namespace
+{
+
+/// Every key group the fixture names, by its name.
+using Groups = std::map<Crypto::Hash256, Encoding::KeyGroup>;
+
+void AddGroup(Groups& _groups, const Encoding::KeyGroup& _group)
+{
+  const auto name = Encoding::NameOf(_group);
+  Assert::IsTrue(name.has_value());
+  if (name)
+  {
+    _groups[*name] = _group;
+  }
+}
+
+/// The one group signature of the record that follows, checked over `_subject`. Gives the group that signed.
+Crypto::Hash256 RequireSigned(const Groups& _groups, const Encoding::StoreEntry& _entry, const Crypto::Hash256& _subject)
+{
+  const auto* signatures = std::get_if<Encoding::SignatureEntry>(&_entry);
+  Assert::IsNotNull(signatures, L"a signature record follows what it signs");
+  const auto record = Encoding::ReadSignatureRecord(signatures->signatures);
+  Assert::IsTrue(record.has_value() && record->subject == _subject && record->groups.size() == 1);
+  const Encoding::GroupSignature& group = record->groups.front();
+  const auto found = _groups.find(group.keyGroup);
+  Assert::IsTrue(found != _groups.end() && found->second.keys.size() == 1 && group.signatures.size() == 1,
+                 L"the signer is a group of the fixture's");
+  const Encoding::PublicKey& key = found->second.keys.front();
+  const Encoding::Signature& signature = group.signatures.front();
+  Assert::IsTrue(Crypto::VerifySignature({.algorithm = static_cast<Crypto::SignatureAlgorithm>(key.algorithm), .bytes = key.bytes},
+                                         _subject,
+                                         {.algorithm = static_cast<Crypto::SignatureAlgorithm>(signature.algorithm),
+                                          .bytes = signature.bytes}) == Crypto::SignatureFault::None);
+  return group.keyGroup;
+}
+
+Crypto::Hash256 NameOfGroup(const Encoding::KeyGroup& _group)
+{
+  const auto name = Encoding::NameOf(_group);
+  Assert::IsTrue(name.has_value());
+  return name ? *name : Crypto::Hash256{};
+}
+
+/// Whether the secret of a DeviceKeys record makes the key group.
+bool Makes(const std::vector<Encoding::SigningSecret>& _secrets, const Encoding::KeyGroup& _group)
+{
+  if (_secrets.size() != 1 || _group.keys.size() != 1 || _secrets.front().byteCount != Crypto::HASH256_BYTES)
+  {
+    return false;
+  }
+  const Crypto::SigningKey key(_secrets.front().Bytes().first<Crypto::HASH256_BYTES>());
+  return std::ranges::equal(key.PublicKey().bytes, _group.keys.front().bytes);
+}
+
+} // namespace
+
+TEST_CLASS(FixtureStateTests)
+{
+public:
+  TEST_METHOD(OneSeedGivesTheSameBytesAndAnotherGivesOthers)
+  {
+    const World world;
+    const auto first = world.Build(1);
+    const auto again = world.Build(1);
+    const auto other = world.Build(2);
+    Assert::IsTrue(first.centerRecords == again.centerRecords && first.edgeRecords == again.edgeRecords);
+    Assert::IsFalse(first.names.identity == other.names.identity);
+    Assert::IsFalse(first.names.mergeObject == other.names.mergeObject);
+  }
+
+  TEST_METHOD(TheLogPassesTheRules)
+  {
+    const World world;
+    const auto state = world.Build();
+    for (const auto* records : {&state.centerRecords, &state.edgeRecords})
+    {
+      std::vector<Rules::KeyEvent> events;
+      std::vector<std::vector<Crypto::Hash256>> seen;
+      seen.reserve(8);
+      for (const Encoding::StoreEntry& entry : EntriesOf(*records))
+      {
+        const auto* logged = std::get_if<Encoding::KeyEventEntry>(&entry);
+        if (logged == nullptr)
+        {
+          continue;
+        }
+        const auto read = Encoding::ReadKeyEvent(logged->event);
+        Assert::IsTrue(read.has_value());
+        Rules::KeyEvent event;
+        event.id = Crypto::HashOf(Crypto::HashKind::KeyEvent, logged->event);
+        seen.push_back(read->seen);
+        event.seen = seen.back();
+        if (const auto* inception = std::get_if<Encoding::Inception>(&read->body))
+        {
+          event.kind = Rules::KeyEventKind::Inception;
+          Assert::AreEqual(std::size_t{2}, inception->rootKeys.size());
+          event.rootKeys = {NameOfGroup(inception->rootKeys[0]), NameOfGroup(inception->rootKeys[1])};
+          event.fallbackCommitment = inception->fallbackCommitment;
+        }
+        else
+        {
+          const auto* added = std::get_if<Encoding::AddDevice>(&read->body);
+          Assert::IsNotNull(added, L"the log has an inception and two devices, and nothing else");
+          event.kind = Rules::KeyEventKind::AddDevice;
+          event.signer = events.front().rootKeys[0];
+          event.role = added->role == Encoding::DeviceRole::Home ? Rules::DeviceRole::Home : Rules::DeviceRole::Node;
+          event.isInteractive = added->isInteractive;
+          event.isRented = added->nodePlace == Encoding::NodePlace::Rented;
+        }
+        events.push_back(event);
+      }
+      const Rules::JudgedLog log = Rules::JudgeLog(events, state.names.identity);
+      Assert::IsTrue(log.fault == Rules::LogFault::None && log.hasInception && !log.isContested);
+      Assert::AreEqual(std::size_t{3}, log.events.size());
+      Assert::IsTrue(std::ranges::all_of(log.standings, [](Rules::EventStanding _standing)
+                                         { return _standing == Rules::EventStanding::Counts; }));
+      Assert::AreEqual(std::size_t{2}, Rules::MemberCount(log));
+      const Rules::DeviceStanding center = Rules::StandingOf(log, state.names.centerDevice);
+      const Rules::DeviceStanding edge = Rules::StandingOf(log, state.names.edgeDevice);
+      Assert::IsTrue(center.isYours && center.role == Rules::DeviceRole::Home);
+      Assert::IsTrue(edge.isYours && edge.role == Rules::DeviceRole::Node && !edge.isRented);
+    }
+  }
+
+  TEST_METHOD(EverySignatureVerifiesAndEveryDeviceHasItsKeys)
+  {
+    const World world;
+    const auto state = world.Build();
+    const auto entries = EntriesOf(state.centerRecords);
+    Groups groups;
+    std::map<Crypto::Hash256, Encoding::KeyGroup> signing;  // by device
+    std::map<Crypto::Hash256, Encoding::KeyGroup> working;  // by certificate
+    std::map<Crypto::Hash256, Crypto::Hash256> certifies;   // certificate to device
+    Encoding::ItemLink chainEnd;
+    std::size_t signedCount = 0;
+    for (std::size_t index = 0; index < entries.size(); ++index)
+    {
+      if (const auto* logged = std::get_if<Encoding::KeyEventEntry>(&entries[index]))
+      {
+        const auto event = Encoding::ReadKeyEvent(logged->event);
+        Assert::IsTrue(event.has_value());
+        const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, logged->event);
+        if (const auto* inception = std::get_if<Encoding::Inception>(&event->body))
+        {
+          Assert::IsTrue(std::ranges::find(inception->algorithms.signing, std::uint32_t{1}) != inception->algorithms.signing.end());
+          for (const auto& root : inception->rootKeys)
+          {
+            AddGroup(groups, root);
+          }
+        }
+        else if (const auto* added = std::get_if<Encoding::AddDevice>(&event->body))
+        {
+          AddGroup(groups, added->signingKeys);
+          signing[name] = added->signingKeys;
+        }
+        (void)RequireSigned(groups, entries.at(index + 1), name);
+        ++signedCount;
+      }
+      else if (const auto* credential = std::get_if<Encoding::CredentialEntry>(&entries[index]))
+      {
+        const Crypto::HashKind kind = credential->kind == Encoding::CredentialKind::WorkingKeyCertificate
+                                        ? Crypto::HashKind::WorkingKeyCertificate
+                                      : credential->kind == Encoding::CredentialKind::Token ? Crypto::HashKind::Token
+                                                                                            : Crypto::HashKind::HostingDecision;
+        const Crypto::Hash256 name = Crypto::HashOf(kind, credential->credential);
+        const Crypto::Hash256 signer = RequireSigned(groups, entries.at(index + 1), name);
+        ++signedCount;
+        if (credential->kind == Encoding::CredentialKind::WorkingKeyCertificate)
+        {
+          const auto certificate = Encoding::ReadWorkingKeyCertificate(credential->credential);
+          Assert::IsTrue(certificate.has_value());
+          Assert::IsTrue(signer == NameOfGroup(signing.at(certificate->device)), L"a device signs its own certificate");
+          AddGroup(groups, certificate->workingKeys);
+          working[name] = certificate->workingKeys;
+          certifies[name] = certificate->device;
+        }
+        else
+        {
+          Assert::IsTrue(signer == NameOfGroup(working.at(state.names.centerCertificate)),
+                         L"the central machine's working key signs decisions and tokens");
+          if (credential->kind == Encoding::CredentialKind::Token)
+          {
+            const auto token = Encoding::ReadToken(credential->credential);
+            Assert::IsTrue(token.has_value() && token->caveats.empty() && !token->authority);
+          }
+        }
+      }
+      else if (const auto* change = std::get_if<Encoding::ChangeEntry>(&entries[index]))
+      {
+        const auto read = Encoding::ReadChange(change->change);
+        Assert::IsTrue(read.has_value());
+        Assert::IsTrue(read->place.number == chainEnd.number + 1 && read->place.previous == chainEnd.hash,
+                       L"the creations follow each other on one chain");
+        const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change->change);
+        chainEnd = {.number = read->place.number, .hash = Encoding::LinkOf(read->signer.device, read->place, name)};
+        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
+                       NameOfGroup(working.at(read->signer.certificate)));
+        ++signedCount;
+      }
+    }
+    // Three events, two certificates, three hosting decisions, two tokens and three creations.
+    Assert::AreEqual(std::size_t{13}, signedCount);
+    Assert::AreEqual(std::uint64_t{3}, chainEnd.number);
+
+    for (const auto& [records, device, certificate] :
+         {std::tuple{&state.centerRecords, state.names.centerDevice, state.names.centerCertificate},
+          std::tuple{&state.edgeRecords, state.names.edgeDevice, state.names.edgeCertificate}})
+    {
+      std::size_t keptCount = 0;
+      for (const Encoding::StoreEntry& entry : EntriesOf(*records))
+      {
+        if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry))
+        {
+          Assert::IsTrue(kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS &&
+                         kept->value.has_value());
+          const auto keys = Encoding::ReadDeviceKeys(*kept->value);
+          Assert::IsTrue(keys.has_value() && keys->sealing == Encoding::KeySealing::Open);
+          Assert::IsTrue(keys->identity == state.names.identity && keys->device == device && keys->certificate == certificate);
+          Assert::IsTrue(Makes(keys->deviceKeys, signing.at(device)));
+          Assert::IsTrue(Makes(keys->workingKeys, working.at(certificate)));
+          ++keptCount;
+        }
+      }
+      Assert::AreEqual(std::size_t{1}, keptCount);
+    }
+  }
+
+  TEST_METHOD(TheObjectStoreTakesEveryRecordAndJudgesEveryCommitAsFitting)
+  {
+    const World world;
+    const auto state = world.Build();
+    for (const bool isCenter : {true, false})
+    {
+      const auto& records = isCenter ? state.centerRecords : state.edgeRecords;
+      // As the store reads its records at a start.
+      ObjectStoreCore::StoreIndex replayed;
+      for (const Bytes& record : records)
+      {
+        Assert::IsTrue(replayed.TakeRecord(record).has_value());
+      }
+      // And as it would judge them, were they handed to it: the central machine makes its own, the edge is brought them.
+      ObjectStoreCore::StoreIndex judged;
+      for (const Bytes& bytes : records)
+      {
+        const auto record = Encoding::ReadStoreRecord(bytes);
+        Assert::IsTrue(record.has_value());
+        if (const auto* commit = std::get_if<Encoding::StoreCommit>(&*record))
+        {
+          auto taken = ObjectStoreCore::JudgeCommit(
+            judged, *commit, isCenter ? ObjectStoreCore::CommitOrigin::Own : ObjectStoreCore::CommitOrigin::Settled, {});
+          Assert::IsTrue(taken.has_value());
+          if (taken)
+          {
+            judged.TakeCommit(std::move(*taken));
+          }
+        }
+        else
+        {
+          Assert::IsTrue(judged.TakeRecord(bytes).has_value());
+        }
+      }
+      for (const Crypto::Hash256& object : {state.names.task, state.names.mergeObject, state.names.centralObject})
+      {
+        Assert::IsNotNull(replayed.FindObject(object));
+      }
+      const ObjectStoreCore::HeldChain* chain = judged.FindChain(state.names.centerDevice);
+      Assert::IsTrue(chain != nullptr && chain->end.number == 3);
+    }
+  }
+
+  TEST_METHOD(WhatIsNoComponentIsRefused)
+  {
+    const World world;
+    const Bytes junk{1, 2, 3};
+    const auto state = FixtureCore::BuildFixture(
+      {.seed = 1, .issuedAtSeconds = ISSUED_AT_SECONDS, .mergeComponent = junk, .centralComponent = world.central, .callerComponent = {}});
+    Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
+  }
+};
+
+} // namespace Neuron::FixtureCoreTests

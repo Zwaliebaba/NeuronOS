@@ -15,7 +15,9 @@
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />
     <ClCompile Include="RuntimeStoreCallsTests.cpp" />
+    <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
+    <ClCompile Include="StoreRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>
