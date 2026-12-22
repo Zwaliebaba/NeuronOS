@@ -1,0 +1,535 @@
+// Tests/BrokerCoreTests/Around.h
+//
+// The process that plays everything around the brokers of a simulated machine: the launcher that starts them, the network
+// gates and the network between them, the object stores and the runtimes. Another machine may be played too, by a
+// session that the test speaks through, so that it can say what no broker would.
+//
+// What the test asks and what was answered lie outside this process, and so do the stores: all of that outlives a
+// power cut.
+#pragma once
+
+#include "BrokerCore/PeerSessions.h"
+#include "Encoding/BrokerGateCalls.h"
+#include "Encoding/Datagram.h"
+#include "Encoding/LauncherRecords.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Ipc/ChannelLink.h"
+#include "Platform/Program.h"
+#include "Session/Endpoint.h"
+#include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/StoreStandIn.h"
+
+#include <algorithm>
+#include <array>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::BrokerCoreTests
+{
+
+inline constexpr std::string_view INSTALLATION = "tests";
+
+/// How a call that the test made ended: its answer, or how it ended without one.
+template <class Answer> using Ended = std::variant<std::monostate, Answer, Ipc::CallEnd>;
+
+/// One call to a broker, as the runtime or as the store, and what became of it.
+template <class Request, class Answer> struct Asked
+{
+  Request request;
+  std::uint64_t timeLeftNanoseconds = 0; // zero for no deadline
+  Ended<Answer> end;
+  bool isMade = false;
+};
+using RuntimeAsked = Asked<Encoding::RuntimeToBroker, Encoding::RuntimeToBrokerAnswer>;
+using StoreAsked = Asked<Encoding::StoreToBroker, Encoding::StoreToBrokerAnswer>;
+
+/// One installation: its device, what its store holds, and what its runtime was asked.
+struct Installation
+{
+  Installation(const Household& _household, std::size_t _device)
+    : device(_device),
+      store(_household, _device)
+  {
+  }
+
+  std::size_t device;
+  StoreStandIn store;
+  std::deque<RuntimeAsked> runtimeAsked;
+  std::deque<StoreAsked> storeAsked;
+  std::vector<Encoding::ServeCall> served;
+  std::vector<std::uint64_t> viewsTold;
+  /// What its runtime answers a call with. Unless a test says otherwise the values go back as they came.
+  std::function<Encoding::BrokerToRuntimeAnswer(const Encoding::ServeCall&)> serve = [](const Encoding::ServeCall& _call)
+  {
+    return Encoding::BrokerToRuntimeAnswer{.outcome = PCode::Outcome::Done,
+                                           .detail = 0,
+                                           .results = Encoding::CallServed{.isWorkOwed = false, .handles = {}, .values = _call.values}};
+  };
+  std::optional<std::uint32_t> exitStatus;
+  bool isStopAsked = false;
+  /// The gate is to be replaced, with its new channel handed over before the old one closes or after it.
+  enum class GateChange : std::uint8_t
+  {
+    None,
+    NewFirst,
+    OldFirst
+  };
+  GateChange gateChange = GateChange::None;
+  std::optional<std::uint64_t> strayLabel; // a channel is to be handed over under this label
+  bool isStrayClosed = false;
+  bool isUnplugged = false; // its gate passes nothing on, either way
+};
+
+/// The machine that the test plays, by its session.
+struct Stranger
+{
+  std::size_t device = LAPTOP; // the one it says it is
+  /// What it is to ask, and what came back.
+  struct Request
+  {
+    std::size_t to;
+    Bytes bytes;
+    bool isMade = false;
+    std::optional<Session::RequestEnded> end;
+  };
+  std::deque<Request> requests;
+  /// What was asked of it. It answers with this.
+  std::vector<Session::RequestArrived> arrived;
+  std::function<std::optional<Bytes>(const Session::RequestArrived&)> answer = [](const Session::RequestArrived&)
+  { return std::optional<Bytes>(); };
+};
+
+/// Everything that outlives the process.
+struct Surroundings
+{
+  explicit Surroundings(const Household& _household)
+    : household(_household)
+  {
+  }
+
+  const Household& household;
+  std::vector<std::unique_ptr<Installation>> installations;
+  std::optional<Stranger> stranger;
+  bool isBroken = false; // something was sent that does not read
+  /// Called when something has left a broker for a runtime or for the other machine.
+  std::function<void()> onLeft = [] {};
+};
+
+class Around final : public Platform::Program
+{
+public:
+  Around(Platform::Port& _port, Surroundings& _state) noexcept
+    : m_port(_port),
+      m_state(_state),
+      m_randomness(_port)
+  {
+  }
+
+  [[nodiscard]] Platform::NextTurn Start() noexcept override
+  {
+    static_cast<void>(
+      m_port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size()}).has_value());
+    m_ends.resize(m_state.installations.size());
+    for (std::size_t place = 0; place < m_ends.size(); ++place)
+    {
+      StartBroker(place);
+    }
+    if (m_state.stranger)
+    {
+      std::vector<Hash256> devices;
+      devices.reserve(m_state.household.devices.size());
+      for (const Household::Device& device : m_state.household.devices)
+      {
+        devices.push_back(device.name);
+      }
+      m_endpoint = std::make_unique<Session::Endpoint>(devices[m_state.stranger->device], m_randomness);
+      m_endpoint->SetPeers(devices);
+    }
+    return EndTurn();
+  }
+
+  [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override
+  {
+    for (std::size_t place = 0; place < m_ends.size(); ++place)
+    {
+      const auto* ended = std::get_if<Platform::ProcessEnded>(&_event);
+      if (ended != nullptr && ended->process == m_ends[place].process)
+      {
+        m_state.installations[place]->exitStatus = ended->exitStatus;
+      }
+      const auto* closed = std::get_if<Platform::ChannelClosed>(&_event);
+      if (closed != nullptr && closed->channel == m_ends[place].stray)
+      {
+        m_state.installations[place]->isStrayClosed = true;
+      }
+      for (const auto& link : m_ends[place].links)
+      {
+        link->Handle(_event);
+      }
+    }
+    return EndTurn();
+  }
+
+private:
+  static constexpr std::size_t LAUNCHER = 0;
+  static constexpr std::size_t GATE = 1;
+  static constexpr std::size_t STORE = 2;
+  static constexpr std::size_t RUNTIME = 3;
+  static constexpr std::size_t NEIGHBOR_COUNT = 4;
+  static constexpr Ipc::Window WINDOW{.callCountMax = 256, .callBytesMax = Ipc::WINDOW_BYTES_MAX, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
+  static constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{4} << 20u;
+  static constexpr std::uint64_t POLL_NANOSECONDS = 200'000; // how soon it sees what the test asks
+
+  using OnAnswer = std::function<void(const Ipc::CallEvent&)>;
+  struct Ends
+  {
+    Platform::ProcessId process{};
+    std::array<std::unique_ptr<Ipc::ChannelLink>, NEIGHBOR_COUNT> links;
+    std::array<std::map<Ipc::OutgoingCallId, OnAnswer>, NEIGHBOR_COUNT> made;
+    std::optional<Platform::ChannelId> stray;
+    bool isStopMade = false;
+  };
+  struct Travelling
+  {
+    std::size_t from;
+    std::size_t to;
+    Bytes bytes;
+  };
+
+  [[nodiscard]] static Encoding::PeerAddress AddressOf(std::size_t _place)
+  {
+    Encoding::PeerAddress address{.ipv6 = {}, .portNumber = 4000};
+    address.ipv6[15] = static_cast<std::uint8_t>(_place + 1);
+    return address;
+  }
+
+  void StartBroker(std::size_t _place) noexcept
+  {
+    using Encoding::InstallationProcess;
+    Ends& ends = m_ends[_place];
+    std::array<Platform::ChannelId, NEIGHBOR_COUNT> given{};
+    for (std::size_t index = 0; index < NEIGHBOR_COUNT; ++index)
+    {
+      const auto pair = m_port.CreateChannelPair();
+      ends.links[index] = std::make_unique<Ipc::ChannelLink>(m_port, pair->first, WINDOW);
+      given[index] = pair->second;
+    }
+    // The first stage knows of one other installation. Here that is the next one, or the machine that the test plays.
+    const std::size_t placeCount = m_ends.size() + (m_state.stranger ? 1 : 0);
+    Encoding::ServiceStart start{.service = InstallationProcess::Broker,
+                                 .channels = {InstallationProcess::Launcher, InstallationProcess::Gate, InstallationProcess::ObjectStore,
+                                              InstallationProcess::RuntimeService},
+                                 .ownAddress = {},
+                                 .peerAddress = {}};
+    if (placeCount > 1)
+    {
+      const Encoding::PeerAddress other = AddressOf((_place + 1) % placeCount);
+      start.peerAddress = Encoding::NetworkAddress{.ipv6 = other.ipv6, .portNumber = other.portNumber};
+    }
+    const Bytes bytes = *Encoding::WriteServiceStart(start);
+    ends.process =
+      *m_port.StartProcess({.program = "Broker", .channels = given, .startupBytes = bytes, .grants = {.receivesChannels = true}});
+  }
+
+  [[nodiscard]] Platform::NextTurn EndTurn() noexcept
+  {
+    for (std::size_t place = 0; place < m_ends.size(); ++place)
+    {
+      ReplaceGate(place);
+      TakeEvents(place);
+      MakeCalls(place);
+    }
+    TurnStranger();
+    for (const Travelling& datagram : std::exchange(m_onTheWay, {}))
+    {
+      Deliver(datagram);
+    }
+    std::uint64_t next = m_port.MonotonicNanoseconds() + POLL_NANOSECONDS;
+    for (Ends& ends : m_ends)
+    {
+      for (const auto& link : ends.links)
+      {
+        link->SendWaiting();
+        next = std::min(next, link->Calls().NextDeadlineNanoseconds());
+      }
+    }
+    return {.deadlineNanoseconds = m_onTheWay.empty() ? next : 0};
+  }
+
+  // ── The launcher, the store and the runtime ──
+
+  void ReplaceGate(std::size_t _place) noexcept
+  {
+    Installation& installation = *m_state.installations[_place];
+    Ends& ends = m_ends[_place];
+    if (const auto label = std::exchange(installation.strayLabel, std::nullopt); label)
+    {
+      const auto pair = m_port.CreateChannelPair();
+      static_cast<void>(m_port.HandChannel(pair->second, ends.process, *label).has_value());
+      ends.stray = pair->first;
+    }
+    const auto change = std::exchange(installation.gateChange, Installation::GateChange::None);
+    if (change == Installation::GateChange::None)
+    {
+      return;
+    }
+    if (change == Installation::GateChange::OldFirst)
+    {
+      ends.links[GATE]->Close();
+    }
+    const auto pair = m_port.CreateChannelPair();
+    static_cast<void>(m_port.HandChannel(pair->second, ends.process, Encoding::LabelOf(Encoding::InstallationProcess::Gate)).has_value());
+    ends.links[GATE] = std::make_unique<Ipc::ChannelLink>(m_port, pair->first, WINDOW);
+    ends.made[GATE].clear();
+  }
+
+  void TakeEvents(std::size_t _place) noexcept
+  {
+    for (std::size_t neighbor = 0; neighbor < NEIGHBOR_COUNT; ++neighbor)
+    {
+      Ipc::Connection& calls = m_ends[_place].links[neighbor]->Calls();
+      while (const auto event = calls.NextEvent())
+      {
+        if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
+        {
+          auto answer = Serve(_place, neighbor, arrived->record);
+          m_state.isBroken = m_state.isBroken || !answer;
+          static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})).has_value());
+        }
+        else if (const auto* answered = std::get_if<Ipc::AnswerArrived>(&*event))
+        {
+          m_ends[_place].made[neighbor].extract(answered->call).mapped()(*event);
+        }
+        else if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event))
+        {
+          m_ends[_place].made[neighbor].extract(ended->call).mapped()(*event);
+        }
+      }
+    }
+  }
+
+  [[nodiscard]] std::expected<Bytes, Encoding::EncodingFault> Serve(std::size_t _place, std::size_t _neighbor, const Bytes& _record)
+  {
+    Installation& installation = *m_state.installations[_place];
+    if (_neighbor == STORE)
+    {
+      const auto request = Encoding::ReadBrokerToStore(_record);
+      return request ? Encoding::WriteBrokerToStoreAnswer(installation.store.Serve(*request)) : std::unexpected(request.error());
+    }
+    if (_neighbor == RUNTIME)
+    {
+      const auto request = Encoding::ReadBrokerToRuntime(_record);
+      if (!request)
+      {
+        return std::unexpected(request.error());
+      }
+      if (const auto* view = std::get_if<Encoding::ViewChanged>(&*request))
+      {
+        installation.viewsTold.push_back(view->view);
+        return Encoding::WriteBrokerToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ViewTaken{}});
+      }
+      installation.served.push_back(*std::get_if<Encoding::ServeCall>(&*request));
+      m_state.onLeft();
+      return Encoding::WriteBrokerToRuntimeAnswer(installation.serve(installation.served.back()));
+    }
+    if (_neighbor == GATE)
+    {
+      const auto request = Encoding::ReadBrokerToGate(_record);
+      if (!request)
+      {
+        return std::unexpected(request.error());
+      }
+      const auto& send = *std::get_if<Encoding::SendDatagrams>(&*request);
+      for (const Bytes& datagram : send.datagrams)
+      {
+        m_onTheWay.push_back({.from = _place, .to = std::size_t{send.address.ipv6[15]} - 1, .bytes = datagram});
+      }
+      return Encoding::WriteBrokerToGateAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::DatagramsSent{}});
+    }
+    return std::unexpected(Encoding::EncodingFault::UnknownNumber); // a broker asks nothing of the launcher
+  }
+
+  void MakeCalls(std::size_t _place) noexcept
+  {
+    Installation& installation = *m_state.installations[_place];
+    for (RuntimeAsked& asked : installation.runtimeAsked)
+    {
+      Make(_place, RUNTIME, asked, &Encoding::WriteRuntimeToBroker, &Encoding::ReadRuntimeToBrokerAnswer);
+    }
+    for (StoreAsked& asked : installation.storeAsked)
+    {
+      Make(_place, STORE, asked, &Encoding::WriteStoreToBroker, &Encoding::ReadStoreToBrokerAnswer);
+    }
+    if (installation.isStopAsked && !m_ends[_place].isStopMade)
+    {
+      // Its answer may be lost with the process that gave it, so what counts is how the broker ends.
+      m_ends[_place].isStopMade =
+        CallBroker(_place, LAUNCHER, *Encoding::WriteServiceCall(Encoding::StopService{}), 0, [](const Ipc::CallEvent&) {});
+    }
+  }
+
+  template <class Request, class Answer, class Write, class Read>
+  void Make(std::size_t _place, std::size_t _neighbor, Asked<Request, Answer>& _asked, Write _write, Read _read) noexcept
+  {
+    if (_asked.isMade)
+    {
+      return;
+    }
+    _asked.isMade = CallBroker(_place, _neighbor, *_write(_asked.request), _asked.timeLeftNanoseconds,
+                               [this, &_asked, _read](const Ipc::CallEvent& _end)
+                               {
+                                 if (const auto* ended = std::get_if<Ipc::CallEnded>(&_end))
+                                 {
+                                   _asked.end = ended->end;
+                                   return;
+                                 }
+                                 auto answer = _read(std::get<Ipc::AnswerArrived>(_end).record);
+                                 m_state.isBroken = m_state.isBroken || !answer || !Encoding::AnswersRequest(*answer, _asked.request);
+                                 _asked.end = std::move(answer).value_or(Answer{});
+                               });
+  }
+
+  /// False when the broker has no room for it yet, or has not said how much it has.
+  bool CallBroker(std::size_t _place, std::size_t _neighbor, const Bytes& _record, std::uint64_t _timeLeft, OnAnswer _onAnswer) noexcept
+  {
+    const std::uint64_t deadline = _timeLeft == 0 ? Ipc::NO_DEADLINE : m_port.MonotonicNanoseconds() + _timeLeft;
+    const bool isService = _neighbor == STORE || _neighbor == RUNTIME;
+    const auto call = m_ends[_place].links[_neighbor]->Calls().Call(_record, isService ? ANSWER_BYTES_MAX : 256, deadline);
+    if (call)
+    {
+      m_ends[_place].made[_neighbor][*call] = std::move(_onAnswer);
+    }
+    return call.has_value();
+  }
+
+  // ── The network gates and the network ──
+
+  void TurnStranger() noexcept
+  {
+    if (!m_endpoint || !m_state.stranger)
+    {
+      return;
+    }
+    Stranger& stranger = *m_state.stranger;
+    const std::uint64_t now = m_port.MonotonicNanoseconds();
+    for (Stranger::Request& request : stranger.requests)
+    {
+      if (!request.isMade)
+      {
+        const Hash256& device = m_state.household.devices[m_state.installations[request.to]->device].name;
+        const auto id = m_endpoint->Ask(device, AddressOf(request.to), Bytes(request.bytes), now + 30 * SECOND, now);
+        request.isMade = true;
+        m_requests[*id] = &request;
+      }
+    }
+    m_endpoint->Advance(now);
+    for (Session::SessionEvent& event : m_endpoint->TakeEvents())
+    {
+      if (auto* ended = std::get_if<Session::RequestEnded>(&event))
+      {
+        m_requests.at(ended->id)->end = std::move(*ended);
+      }
+      else if (const auto* arrived = std::get_if<Session::RequestArrived>(&event))
+      {
+        stranger.arrived.push_back(*arrived);
+        m_state.onLeft();
+        if (auto answer = stranger.answer(*arrived))
+        {
+          static_cast<void>(m_endpoint->Answer(arrived->exchange, std::move(*answer), now + 30 * SECOND));
+        }
+      }
+    }
+    m_endpoint->Advance(now);
+    for (Session::OutgoingDatagram& datagram : m_endpoint->TakeDatagrams())
+    {
+      m_onTheWay.push_back({.from = m_ends.size(), .to = std::size_t{datagram.address.ipv6[15]} - 1, .bytes = std::move(datagram.bytes)});
+    }
+  }
+
+  /// What the gate at the other end does: it answers a knock with a cookie, checks the cookie of a hello, and passes a
+  /// handshake message on when all its pieces are there.
+  void Deliver(const Travelling& _datagram) noexcept
+  {
+    const auto isUnplugged = [this](std::size_t _place) { return _place < m_ends.size() && m_state.installations[_place]->isUnplugged; };
+    const auto read = Encoding::ReadDatagram(_datagram.bytes);
+    if (!read || isUnplugged(_datagram.from) || isUnplugged(_datagram.to))
+    {
+      m_state.isBroken = m_state.isBroken || !read;
+      return;
+    }
+    Encoding::Cookie cookie{};
+    cookie.fill(0xC0);
+    if (const auto* knock = std::get_if<Encoding::KnockDatagram>(&*read))
+    {
+      m_onTheWay.push_back({.from = _datagram.to,
+                            .to = _datagram.from,
+                            .bytes = *Encoding::WriteDatagram(Encoding::CookieDatagram{.starterId = knock->starterId, .cookie = cookie})});
+    }
+    else if (const auto* hello = std::get_if<Encoding::HelloDatagram>(&*read))
+    {
+      m_state.isBroken = m_state.isBroken || hello->cookie != cookie;
+      Collect(_datagram, hello->starterId, hello->place, read->index());
+    }
+    else if (const auto* reply = std::get_if<Encoding::ReplyDatagram>(&*read))
+    {
+      Collect(_datagram, reply->answererId, reply->place, read->index());
+    }
+    else if (const auto* finish = std::get_if<Encoding::FinishDatagram>(&*read))
+    {
+      Collect(_datagram, finish->answererId, finish->place, read->index());
+    }
+    else
+    {
+      PassOn(_datagram, {_datagram.bytes});
+    }
+  }
+
+  void Collect(const Travelling& _datagram, Encoding::ConnectionId _id, Encoding::PiecePlace _place, std::size_t _kind) noexcept
+  {
+    const std::tuple key{_datagram.from, _datagram.to, _id, _kind};
+    auto& pieces = m_pieces[key];
+    pieces[_place.index] = _datagram.bytes;
+    if (pieces.size() < _place.count)
+    {
+      return;
+    }
+    std::vector<Bytes> message;
+    for (const auto& [index, bytes] : pieces)
+    {
+      message.push_back(bytes);
+    }
+    m_pieces.erase(key);
+    PassOn(_datagram, std::move(message));
+  }
+
+  void PassOn(const Travelling& _datagram, std::vector<Bytes>&& _message) noexcept
+  {
+    if (_datagram.to >= m_ends.size())
+    {
+      m_endpoint->Receive(AddressOf(_datagram.from), _message, m_port.MonotonicNanoseconds());
+      TurnStranger();
+      return;
+    }
+    const Encoding::MessageArrived arrived{.address = AddressOf(_datagram.from), .datagrams = std::move(_message)};
+    static_cast<void>(CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {}));
+  }
+
+  Platform::Port& m_port;
+  Surroundings& m_state;
+  BrokerCore::PortRandomness m_randomness;
+  std::vector<Ends> m_ends;
+  std::vector<Travelling> m_onTheWay;
+  std::map<std::tuple<std::size_t, std::size_t, Encoding::ConnectionId, std::size_t>, std::map<std::uint32_t, Bytes>> m_pieces;
+  std::unique_ptr<Session::Endpoint> m_endpoint;
+  std::map<Session::RequestId, Stranger::Request*> m_requests;
+};
+
+} // namespace Neuron::BrokerCoreTests

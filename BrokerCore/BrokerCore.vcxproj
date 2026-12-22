@@ -150,13 +150,61 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="BrokerCoreSmoke.cpp" />
+    <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="Broker.cpp" />
+    <ClCompile Include="CallReceiving.cpp" />
+    <ClCompile Include="CallSending.cpp" />
+    <ClCompile Include="ChainBook.cpp" />
+    <ClCompile Include="CheckRunner.cpp" />
+    <ClCompile Include="Committer.cpp" />
+    <ClCompile Include="Creations.cpp" />
+    <ClCompile Include="CredentialBook.cpp" />
+    <ClCompile Include="DeviceWatch.cpp" />
+    <ClCompile Include="IdentityReader.cpp" />
+    <ClCompile Include="IdentityView.cpp" />
+    <ClCompile Include="KeyLog.cpp" />
+    <ClCompile Include="Neighbor.cpp" />
+    <ClCompile Include="PeerSessions.cpp" />
+    <ClCompile Include="RuntimeQuestions.cpp" />
+    <ClCompile Include="ServingParts.cpp" />
+    <ClCompile Include="SignatureCheck.cpp" />
+    <ClCompile Include="Signer.cpp" />
+    <ClCompile Include="StoreQuestions.cpp" />
+    <ClCompile Include="SyncScopeFinder.cpp" />
+    <ClCompile Include="TrustedClock.cpp" />
+    <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="BrokerCoreSmoke.h" />
+    <ClInclude Include="Authority.h" />
+    <ClInclude Include="Broker.h" />
+    <ClInclude Include="CallReceiving.h" />
+    <ClInclude Include="CallSending.h" />
+    <ClInclude Include="ChainBook.h" />
+    <ClInclude Include="CheckRunner.h" />
+    <ClInclude Include="Committer.h" />
+    <ClInclude Include="Creations.h" />
+    <ClInclude Include="CredentialBook.h" />
+    <ClInclude Include="DeviceWatch.h" />
+    <ClInclude Include="IdentityReader.h" />
+    <ClInclude Include="IdentityView.h" />
+    <ClInclude Include="KeyLog.h" />
+    <ClInclude Include="LocalIdentity.h" />
+    <ClInclude Include="Neighbor.h" />
+    <ClInclude Include="PeerSessions.h" />
+    <ClInclude Include="RuntimeQuestions.h" />
+    <ClInclude Include="ServingParts.h" />
+    <ClInclude Include="SignatureCheck.h" />
+    <ClInclude Include="Signer.h" />
+    <ClInclude Include="StoreQuestions.h" />
+    <ClInclude Include="SyncScopeFinder.h" />
+    <ClInclude Include="TrustedClock.h" />
+    <ClInclude Include="VersionCommits.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Session\Session.vcxproj">
       <Project>{4DCF62AF-0232-4CC4-A56A-3F0E1508C184}</Project>
     </ProjectReference>

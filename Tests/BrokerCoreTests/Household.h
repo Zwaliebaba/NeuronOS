@@ -1,0 +1,376 @@
+// Tests/BrokerCoreTests/Household.h
+//
+// An identity made for the tests, with every key in it: two root keys, a home machine at the center, a node at the edge
+// and a laptop, and one task whose objects they work on. It is made with the real encodings and real signatures, so a
+// test changes one thing and sees what the broker makes of it.
+#pragma once
+
+#include "CppUnitTest.h"
+#include "Crypto/Hash256.h"
+#include "Crypto/HashKind.h"
+#include "Crypto/SigningKey.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/Change.h"
+#include "Encoding/Credentials.h"
+#include "Encoding/DeviceKeys.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/ServiceParts.h"
+#include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
+#include "Encoding/WorkingKeyCertificate.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <optional>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::BrokerCoreTests
+{
+
+using Bytes = std::vector<std::uint8_t>;
+using Crypto::Hash256;
+using Encoding::Credential;
+using Encoding::Principal;
+using Encoding::PrincipalKind;
+
+inline constexpr std::uint64_t SECOND = 1'000'000'000;
+inline constexpr std::uint64_t HOUR = 3600 * SECOND;
+inline constexpr std::uint64_t DAY = 24 * HOUR;
+/// What the simulated machines' wall clocks say at the start.
+inline constexpr std::uint64_t WALL_START = 1'800'000'000 * SECOND;
+
+inline constexpr std::size_t CENTER = 0;
+inline constexpr std::size_t EDGE = 1;
+inline constexpr std::size_t LAPTOP = 2;
+inline constexpr std::size_t DEVICE_COUNT = 3;
+
+/// A key of the tests, by a number.
+class TestKey
+{
+public:
+  explicit TestKey(std::uint8_t _number)
+  {
+    m_seed.fill(_number);
+  }
+
+  [[nodiscard]] Encoding::KeyGroup Group() const
+  {
+    const Crypto::SigningKey key(m_seed);
+    const Crypto::PublicKeyView view = key.PublicKey();
+    return {.keys = {{.algorithm = static_cast<std::uint32_t>(view.algorithm), .bytes = Bytes(view.bytes.begin(), view.bytes.end())}}};
+  }
+  [[nodiscard]] Hash256 Name() const
+  {
+    return *Encoding::NameOf(Group());
+  }
+  [[nodiscard]] Bytes Sign(const Hash256& _subject) const
+  {
+    const Crypto::SigningKey key(m_seed);
+    Encoding::Signature signature{.algorithm = static_cast<std::uint32_t>(key.Algorithm()), .bytes = Bytes(key.SignatureBytes())};
+    static_cast<void>(key.Sign(_subject, signature.bytes));
+    return *Encoding::WriteSignatureRecord({.subject = _subject, .groups = {{.keyGroup = Name(), .signatures = {std::move(signature)}}}});
+  }
+  [[nodiscard]] Encoding::SigningSecret Secret() const
+  {
+    return {static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), m_seed};
+  }
+
+private:
+  std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> m_seed{};
+};
+
+[[nodiscard]] inline Hash256 Filled(std::uint8_t _byte)
+{
+  Hash256 hash{};
+  hash.fill(_byte);
+  return hash;
+}
+
+/// A list of one record. Braces would take the record for a list of its own bytes.
+[[nodiscard]] inline std::vector<Bytes> Only(const Bytes& _record)
+{
+  return std::vector<Bytes>(1, _record);
+}
+
+/// What an optional holds. A test that finds nothing there fails.
+template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
+{
+  if (!_optional.has_value())
+  {
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
+    std::abort(); // Fail does not come back
+  }
+  return *_optional;
+}
+
+/// The results in an answer between two services, which are of this kind or the test fails.
+template <class Result, class Answer> [[nodiscard]] const Result& ResultOf(const Answer& _answer)
+{
+  return std::get<Result>(Held(_answer.results));
+}
+
+[[nodiscard]] inline Principal DevicePrincipal(const Hash256& _device)
+{
+  return {.kind = PrincipalKind::Device, .name = _device};
+}
+[[nodiscard]] inline Principal ObjectPrincipal(const Hash256& _object)
+{
+  return {.kind = PrincipalKind::ActiveObject, .name = _object};
+}
+
+/// What a test may state otherwise about a token or a hosting decision.
+struct Terms
+{
+  std::uint64_t issuedAtNanoseconds = WALL_START - HOUR;
+  std::uint64_t expiresAtNanoseconds = WALL_START + 30 * DAY;
+  std::vector<Encoding::Caveat> caveats;
+  std::optional<Encoding::Delegation> authority;
+  std::optional<Principal> issuer; // where that is not the signing device
+};
+
+class Household
+{
+public:
+  struct Device
+  {
+    TestKey deviceKey{0};
+    TestKey workingKey{0};
+    Hash256 name{};
+    Hash256 certificateName{};
+    Credential certificate;
+
+    [[nodiscard]] Encoding::SigningDevice Signer() const
+    {
+      return {.device = name, .certificate = certificateName};
+    }
+  };
+
+  /// What a device's signing chain holds, for a store to answer with.
+  struct Chain
+  {
+    std::vector<Hash256> items;
+    Encoding::ItemLink end;
+    Bytes signatures; // over the end
+  };
+
+  Household()
+  {
+    MakeEvents();
+    for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
+    {
+      Certify(devices[index], WALL_START - DAY, WALL_START + 365 * DAY);
+    }
+    MakeObjects();
+  }
+
+  // ── Key events ──
+
+  /// Adds an event that a root key signs, on top of all that there are.
+  Hash256 AddRootEvent(const Encoding::KeyEventBody& _body, std::size_t _rootKey = 0)
+  {
+    return AddEvent({.seen = position, .body = _body}, rootKeys[_rootKey]);
+  }
+
+  /// A suspension, which is a link of its signer's chain.
+  [[nodiscard]] Encoding::SignedRecord Suspension(std::size_t _signer, std::size_t _suspended, const Encoding::ItemLink& _cut) const
+  {
+    const Chain& chain = chains[_signer];
+    const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
+    Bytes record =
+      *Encoding::WriteKeyEvent({.seen = position,
+                                .body = Encoding::SuspendDevice{
+                                  .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record);
+    Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, name));
+    return {.record = std::move(record), .signatures = std::move(signatures)};
+  }
+
+  [[nodiscard]] Encoding::SignedRecord RootSigned(const Encoding::KeyEvent& _event, const TestKey& _key) const
+  {
+    Bytes record = *Encoding::WriteKeyEvent(_event);
+    Bytes signatures = _key.Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, record));
+    return {.record = std::move(record), .signatures = std::move(signatures)};
+  }
+
+  // ── Credentials ──
+
+  [[nodiscard]] static Credential Signed(Encoding::CredentialKind _kind, Bytes _item, const TestKey& _key)
+  {
+    Credential credential{.kind = _kind, .item = std::move(_item), .signatures = {}};
+    credential.signatures = _key.Sign(Encoding::NameOf(credential));
+    return credential;
+  }
+
+  void Certify(Device& _device, std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const
+  {
+    _device.certificate = Signed(Encoding::CredentialKind::WorkingKeyCertificate,
+                                 *Encoding::WriteWorkingKeyCertificate({.device = _device.name,
+                                                                        .position = position,
+                                                                        .workingKeys = _device.workingKey.Group(),
+                                                                        .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                                        .expiresAtNanoseconds = _expiresAtNanoseconds}),
+                                 _device.deviceKey);
+    _device.certificateName = Encoding::NameOf(_device.certificate);
+  }
+
+  [[nodiscard]] Credential Token(std::size_t _signer, const Principal& _holder, const Hash256& _object, std::uint32_t _rights,
+                                 const Terms& _terms = {}) const
+  {
+    const Device& signer = devices[_signer];
+    return Signed(Encoding::CredentialKind::Token,
+                  *Encoding::WriteToken({.issuer = _terms.issuer.value_or(DevicePrincipal(signer.name)),
+                                         .signer = signer.Signer(),
+                                         .position = position,
+                                         .authority = _terms.authority,
+                                         .holder = _holder,
+                                         .target = {.kind = Encoding::TargetKind::Object, .name = _object},
+                                         .rights = _rights,
+                                         .caveats = _terms.caveats,
+                                         .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
+                                         .expiresAtNanoseconds = _terms.expiresAtNanoseconds}),
+                  signer.workingKey);
+  }
+
+  [[nodiscard]] Credential Hosting(std::size_t _signer, const Hash256& _object, std::size_t _host, const Hash256& _task,
+                                   const Terms& _terms = {}) const
+  {
+    const Device& signer = devices[_signer];
+    return Signed(Encoding::CredentialKind::HostingDecision,
+                  *Encoding::WriteHostingDecision({.object = _object,
+                                                   .host = devices[_host].name,
+                                                   .task = _task,
+                                                   .signer = signer.Signer(),
+                                                   .position = position,
+                                                   .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
+                                                   .expiresAtNanoseconds = _terms.expiresAtNanoseconds}),
+                  signer.workingKey);
+  }
+
+  [[nodiscard]] static Encoding::Credentials Together(std::vector<Credential> _items)
+  {
+    std::ranges::sort(_items,
+                      [](const Credential& _one, const Credential& _other) { return Encoding::NameOf(_one) < Encoding::NameOf(_other); });
+    return {.items = std::move(_items)};
+  }
+
+  // ── Objects ──
+
+  /// Creates an object as the center's next link.
+  Hash256 Create(const Encoding::CreateObject& _creation)
+  {
+    Bytes change = *Encoding::WriteChange({.signer = devices[CENTER].Signer(),
+                                           .place = {.number = chains[CENTER].end.number + 1, .previous = chains[CENTER].end.hash},
+                                           .position = position,
+                                           .delegation = {},
+                                           .intent = {},
+                                           .body = _creation});
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
+    creations.emplace_back(name, std::move(change));
+    Extend(CENTER, name);
+    return name;
+  }
+
+  /// Puts an item on a device's chain, signed.
+  void Extend(std::size_t _device, const Hash256& _item)
+  {
+    Chain& chain = chains[_device];
+    const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
+    chain.items.push_back(_item);
+    chain.end = {.number = place.number, .hash = Encoding::LinkOf(devices[_device].name, place, _item)};
+    chain.signatures = devices[_device].workingKey.Sign(chain.end.hash);
+  }
+
+  [[nodiscard]] Encoding::DeviceKeys KeysOf(std::size_t _device) const
+  {
+    const Device& device = devices[_device];
+    return {.sealing = Encoding::KeySealing::Open,
+            .identity = identity,
+            .device = device.name,
+            .certificate = device.certificateName,
+            .deviceKeys = {device.deviceKey.Secret()},
+            .workingKeys = {device.workingKey.Secret()}};
+  }
+
+  std::array<TestKey, 2> rootKeys{TestKey(1), TestKey(2)};
+  TestKey strangeKey{99};
+  Hash256 identity{};
+  std::vector<Encoding::SignedRecord> events;
+  Encoding::LogPosition position;
+  std::array<Device, DEVICE_COUNT> devices;
+  std::array<Chain, DEVICE_COUNT> chains;
+  std::vector<std::pair<Hash256, Bytes>> creations;
+
+  Hash256 task{};      // decided by the center
+  Hash256 counter{};   // an active object of the task that merges
+  Hash256 ledger{};    // an active object of the task that the center decides
+  Hash256 starter{};   // an active object of the task that calls the others
+  Hash256 otherTask{}; // decided by the center too
+  Hash256 stranger{};  // an object of the other task
+
+private:
+  void MakeEvents()
+  {
+    std::vector<Encoding::KeyGroup> groups{rootKeys[0].Group(), rootKeys[1].Group()};
+    std::ranges::sort(groups, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+    const std::uint32_t signing = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
+    identity = AddEvent({.seen = {},
+                         .body = Encoding::Inception{.rootKeys = std::move(groups),
+                                                     .fallbackCommitment = TestKey(3).Name(),
+                                                     .recoveryKey = Wrapping(4),
+                                                     .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}},
+                        rootKeys[0]);
+    for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
+    {
+      const auto number = static_cast<std::uint8_t>(index);
+      Device& device = devices[index];
+      device.deviceKey = TestKey(static_cast<std::uint8_t>(10 + number));
+      device.workingKey = TestKey(static_cast<std::uint8_t>(20 + number));
+      Encoding::AddDevice added{.role = index == EDGE ? Encoding::DeviceRole::Node : Encoding::DeviceRole::Home,
+                                .nodePlace = {},
+                                .isInteractive = index != EDGE, // a suspension takes one that is
+                                .signingKeys = device.deviceKey.Group(),
+                                .unwrappingKeys = Wrapping(static_cast<std::uint8_t>(30 + number))};
+      if (index == EDGE)
+      {
+        added.nodePlace = Encoding::NodePlace::OnPremises;
+      }
+      device.name = AddRootEvent(added);
+    }
+  }
+
+  void MakeObjects()
+  {
+    const Encoding::ActiveBinding binding{.component = Filled(0x51), .exportedInterface = Filled(0x52)};
+    const Encoding::DecidedByOneDevice byCenter{devices[CENTER].name};
+    task = Create({.mode = byCenter, .objectType = 1, .owningTask = {}, .binding = {}});
+    counter = Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = task, .binding = binding});
+    ledger = Create({.mode = byCenter, .objectType = 3, .owningTask = task, .binding = binding});
+    starter = Create({.mode = Encoding::MergeMode{}, .objectType = 4, .owningTask = task, .binding = binding});
+    otherTask = Create({.mode = byCenter, .objectType = 5, .owningTask = {}, .binding = {}});
+    stranger = Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = otherTask, .binding = binding});
+  }
+
+  Hash256 AddEvent(const Encoding::KeyEvent& _event, const TestKey& _key)
+  {
+    events.push_back(RootSigned(_event, _key));
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
+    position = {name};
+    return name;
+  }
+
+  static constexpr std::uint32_t WRAPPING = 257;
+
+  [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _byte)
+  {
+    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(32, _byte)}}};
+  }
+};
+
+} // namespace Neuron::BrokerCoreTests

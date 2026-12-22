@@ -198,7 +198,10 @@ before the IPC and the first port are written, because it changes what the launc
 - **Coming in, the gate checks what can be checked without a key** *(follows)*: that a datagram is
   well-formed as far as its header, that its sender has answered from the address it claims
   ([Vision.md](Vision.md#open-topics)), and that the pieces of a split message stay inside a stated
-  bound (AGENTS.md R16). It passes on whole messages and nothing else.
+  bound (AGENTS.md R16). It passes on whole messages and nothing else. A sealed datagram is a whole
+  message to the gate: what it is a piece of shows only after the broker has opened it
+  ([ADR-052](ADR/ADR-052-datagrams-and-the-session.md)). How much is held, for one sender and for all, is
+  [ADR-051](ADR/ADR-051-the-network-gate.md).
 - **The broker authenticates before it parses** *(follows)*. Of what the gate passes on, the broker
   reads the fixed-size fields a handshake needs, and beyond those only what it has first checked
   under a session's key. Nothing of varying shape that a stranger wrote is parsed in the process
@@ -324,6 +327,5 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   is taken up. What a platform offers is part of the question: on Windows, running the services
   under an account of their own, and the platform's own ways of closing a process's memory to
   others.
-- **The network gate in detail**: how much the gate holds for one sender and for all of them; and
-  whether a session's keys should sit in a third process, so that the process holding the device's keys
-  opens no datagram at all.
+- **The keys of a session**: whether they should sit in a third process, so that the process holding
+  the device's keys opens no datagram at all.

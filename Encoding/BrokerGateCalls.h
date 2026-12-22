@@ -26,6 +26,11 @@ namespace Neuron::Encoding
 inline constexpr std::size_t GATE_DATAGRAM_BYTES_MAX = 65507;
 /// One SendDatagrams, or one MessageArrived.
 inline constexpr std::size_t GATE_DATAGRAMS_MAX = 64;
+/// How many MessageArrived the gate leaves unanswered at once, and how many bytes their records have together. The
+/// window the broker states for the gate is at least this, or the shares the gate gives each sender of it don't hold
+/// (ADR-051).
+inline constexpr std::size_t GATE_MESSAGES_WAITING_MAX = 256;
+inline constexpr std::size_t GATE_MESSAGE_BYTES_WAITING_MAX = std::size_t{4} * 1024 * 1024;
 
 /// Datagrams that are finished, header included. *Done* once all were handed to the platform, which promises nothing
 /// about their arrival. *Busy* when there is no room, and then none was sent.
