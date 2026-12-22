@@ -153,13 +153,13 @@ public:
     }
     for (const std::size_t place : places)
     {
-      signature[place] ^= 0x01u;
+      signature[place] = static_cast<std::uint8_t>(signature[place] ^ 0x01u);
       Assert::IsFalse(Check(genuine, bytes, message, {}));
-      signature[place] ^= 0x01u;
+      signature[place] = static_cast<std::uint8_t>(signature[place] ^ 0x01u);
     }
 
     std::vector<std::uint8_t> otherMessage = message;
-    otherMessage.back() ^= 0x80u;
+    otherMessage.back() = static_cast<std::uint8_t>(otherMessage.back() ^ 0x80u);
     Assert::IsFalse(Check(genuine, bytes, otherMessage, {}));
     otherMessage.pop_back();
     Assert::IsFalse(Check(genuine, bytes, otherMessage, {}));

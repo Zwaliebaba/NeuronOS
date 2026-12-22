@@ -147,6 +147,7 @@
     <ClCompile Include="SignatureTests.cpp" />
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
+    <ClCompile Include="EcdsaP256Tests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -154,6 +155,8 @@
     <ClInclude Include="HexBytes.h" />
     <ClInclude Include="WycheproofEd25519.h" />
     <ClInclude Include="NistSlhDsa.h" />
+    <ClInclude Include="NistEcdsaP256.h" />
+    <ClInclude Include="WycheproofEcdsaP256.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
