@@ -261,9 +261,9 @@ private:
       {
         return;
       }
-      if (const auto answer = m_script.serve(*out))
+      if (const auto reply = m_script.serve(*out))
       {
-        if (auto record = Encoding::WriteInstanceToRuntimeAnswer(*answer))
+        if (auto record = Encoding::WriteInstanceToRuntimeAnswer(*reply))
         {
           if (!m_link->Calls().Answer(call->call, std::move(*record)))
           {
