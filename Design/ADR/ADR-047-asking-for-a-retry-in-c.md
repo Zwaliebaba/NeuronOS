@@ -77,8 +77,8 @@ beside this one, as ADR-046, and the rules under "What a retry means" were agree
 
 - `SplittableCallTests` compiles components, verifies them and runs them on the interpreter, with the test answering
   each `calli` and `retryi` where the instance would. It holds the slots of a call on a splittable interface, that a
-  retry passes the same ones, and that an export is entered without the time to wait. A run through a whole instance
-  waits for ADR-046: today's runtime does not start one with a splittable interface.
+  retry passes the same ones, and that an export is entered without the time to wait. Its last two tests run a whole
+  instance (ADR-046): a retry loop until its write is resolved, and a retry with other bytes.
 - `ProtocolCheckTests` has six more. With the retry's rule narrowed to the states in the set, three of them fail.
 - On Linux, built with g++ 13 by a harness of the session: 517 tests of `NccCoreTests`, none failing, being every file
   but the mathematics, the preprocessor and the type table. MSVC, and the whole suite, are CI's.
