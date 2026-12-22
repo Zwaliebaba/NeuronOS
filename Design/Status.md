@@ -25,6 +25,7 @@ nothing that joins the runtime to the port.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **Apps** | A first one, which prints a line, and the demonstrator's three, which have run only on the interpreter with a test answering their calls. The runtime service does not serve their interfaces yet. | `Apps/Hello`, `Apps/Tally`, `Apps/Ledger`, `Apps/Caller`; [ADR-027](ADR/ADR-027-building-an-app.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md), [ADR-069](ADR/ADR-069-the-demonstrators-components.md) |
+| **A simulated platform**, for tests | Built. It confines nothing, and no service uses it yet. | `Tools/SimulatedPlatform`, `Platform/Program.h`; [ADR-045](ADR/ADR-045-a-simulated-platform.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port

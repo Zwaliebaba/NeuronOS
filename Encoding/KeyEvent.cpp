@@ -6,16 +6,6 @@
 namespace Neuron::Encoding
 {
 
-template <> struct LastNumber<DeviceRole>
-{
-  static constexpr DeviceRole VALUE = DeviceRole::Node;
-};
-
-template <> struct LastNumber<NodePlace>
-{
-  static constexpr NodePlace VALUE = NodePlace::Rented;
-};
-
 namespace
 {
 

@@ -2,9 +2,16 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ChannelTests.cpp" />
+    <ClCompile Include="ChoicesTests.cpp" />
+    <ClCompile Include="PortTests.cpp" />
+    <ClCompile Include="ProcessTests.cpp" />
+    <ClCompile Include="SimulationTests.cpp" />
+    <ClCompile Include="StoreTests.cpp" />
+    <ClCompile Include="UdpTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="HandDriven.h" />
   </ItemGroup>
 </Project>
