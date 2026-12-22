@@ -119,16 +119,18 @@ two processes make of each other, and the services can't be written apart until 
 
 ### Wave 4: from a demonstrator to the design
 
-P20, P21 and P24 change `ObjectStoreCore` or `BrokerCore` in the same places, so each waits for the one
-before it in the same directory.
+P20, P22, P24 and P41 change `ObjectStoreCore` in the same places, and P20 and P22 `BrokerCore` too. So
+they run one after another, in that order. P40 is in directories of its own and can run beside them.
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
 | **P20** | Encrypted objects, using the formats of ADR-049 in the services: starting an epoch, wrapping for devices and the recovery key, handing out a wrap; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
 | **P21** | The real session: the handshake, new keys at intervals, the replay window, a changed address | `Session`, `GateCore` | P19, the encryption thread | Opus 5.6 | A replayed, altered or reordered datagram changes nothing, and both ends are devices the log names |
-| **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested* | `BrokerCore` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included |
+| **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested*. The broker tells the store, with each commit, which device decides and which head to follow, because the store now takes the deciding device from the object's creation and refuses an heir's writes | `BrokerCore`, `ObjectStoreCore`, `Encoding/BrokerStoreCalls.h` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included, and an heir's write is accepted where the device before it is refused |
 | **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
-| **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P20 | Opus 5.6 | A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
+| **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P22, P40 | Opus 5.6 | A store larger than memory opens and reads. A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
+| **P40** | Two rows of the platform contract: reading a stored record back by its place, and removing a store. Today the port hands records over only while a store opens, so the object store keeps everything in memory, 1 GiB at most | `Platform`, `Tools/SimulatedPlatform` | Storage, P04 | Opus 5.6 | Both ports pass the same tests, a damaged record is refused when it is read back, and a crash while a store is removed leaves it whole or gone |
+| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | Opus 5.6 | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store |
 | **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24 | Opus 5.6 | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
 | **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
 
@@ -170,7 +172,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115 |
 
 **Merging, for every thread**
 
