@@ -1,10 +1,10 @@
 # Identity, capabilities and trust
 
-**Status:** first design, agreed with the owner; last changed 2026-12-19. It covers the scope set
-in [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across
-their own devices. Anything that only matters once other people are involved is listed under
-*Deferred* rather than designed here. Two sections are drafts that the owner has not yet reviewed,
-and each says so at its head.
+**Status:** first design, agreed with the owner; last changed 2026-12-22, when the owner accepted
+the two sections that were still drafts. It covers the scope set in
+[Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
+own devices. Anything that only matters once other people are involved is listed under *Deferred*
+rather than designed here.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -310,7 +310,7 @@ its own rules, and **every device that holds the same events derives the same re
    that has been removed can't cause it afterwards: by rule 3, whatever it signs that its removal
    had not seen is void. Two removals of one device are not contradictory
    ([Device lifecycle](#device-lifecycle)).
-7. **A switch voids what it had not seen** *(draft, with [The fallback key](#the-fallback-key))*.
+7. **A switch voids what it had not seen** *(with [The fallback key](#the-fallback-key))*.
    Every event that rests on root authority and is not in the past the switch names is void, as in
    rule 3, and void spreads as in rule 4. Two switches that had not seen each other are
    contradictory, as in rule 6.
@@ -323,11 +323,10 @@ bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
 
 ## The fallback key
 
-**The inception event commits to a fallback key** *(owner's decision, 2026-12-19)*. **The rest of
-this section is a draft for the owner's review**: that the commitment exists was decided, and how
-the key is used was not put to the owner as a question. It has to be settled before the rules are
-written as code, because it adds a rule to them ([Concurrent identity
-events](#concurrent-identity-events), rule 7).
+**The inception event commits to a fallback key** *(owner's decision, 2026-12-19)*. How the key is
+used, which is the rest of this section, was accepted by the owner on 2026-12-22. It adds a rule to
+the ones that are written as code ([Concurrent identity events](#concurrent-identity-events), rule
+7).
 
 **Why.** A root key lives in a security key, which signs with elliptic curves and with nothing
 else ([Deferred](#deferred)). Its public key is in your key-event log, and the log is shown to any
@@ -406,9 +405,8 @@ format has to allow, so that an algorithm can be replaced without replacing your
 
 ### What a signature covers
 
-**This section is a draft for the owner's review.** The choice in it was put to the owner as an
-open one, and what is written here is what the review recommended. It shapes the format of every
-change, and the rules that admit one, so it is settled before those are written as code.
+This section was accepted by the owner on 2026-12-22. It shapes the format of every
+change, and the rules that admit one, so it was settled before those are written as code.
 
 - **A signature is made over one link of a signing chain, and covers every item behind that link
   that was made under the same working key.** Each item names the hash of the link before it
@@ -521,11 +519,10 @@ The first design defends against:
   ciphertext, signed metadata and the locked recovery key. It can lose your backup, withhold it or
   serve an old copy, but it cannot read it, change it without that showing, or pass off an old copy
   as current while the checkpoint is reachable ([Objects.md](Objects.md#off-site-backup)).
-- **A quantum computer, later on, for what is stored and for the identity itself.** Both are
-  drafts: every wrap of an object's key is to hold against one
-  ([Objects.md](Objects.md#what-the-algorithms-must-give)), and the fallback key gives the identity
-  back after root signatures have been forged ([The fallback key](#the-fallback-key)). What it reads
-  or forges before you switch is not defended against.
+- **A quantum computer, later on, for what is stored and for the identity itself.** Every wrap of an
+  object's key is to hold against one ([Objects.md](Objects.md#what-the-algorithms-must-give)), and
+  the fallback key gives the identity back after root signatures have been forged ([The fallback
+  key](#the-fallback-key)). What it reads or forges before you switch is not defended against.
 - **Untrusted compute** (machines that are not yours):
   - *Integrity:* every result carries evidence of how it was produced, and is a proposal until a
     device of yours checks and commits it ([Failure.md](Failure.md#evidence-for-results)).
