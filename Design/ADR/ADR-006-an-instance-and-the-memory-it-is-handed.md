@@ -1,11 +1,10 @@
 # ADR-006 — An instance, and the memory it is handed
 
-**Status:** in force in the code. That the memory is handed in, and that entering a function by
-its number stays as the runtime's own door, were decided by the owner on 2026-12-19 and are
-marked *(owner)*. The rest was settled while writing the interpreter and is for the owner to
-confirm.
-[ADR-009](ADR-009-calls-across-an-interface.md) made an instance several components; what that
-changed here is marked.
+**Status:** in force in the code. That the memory is handed in, and that entering a function by its
+number stays as the runtime's own door, were decided by the owner on 2026-12-19 and are marked
+*(owner)*. The rest was settled while writing the interpreter and was confirmed by the owner, as
+written, on 2026-12-22. [ADR-009](ADR-009-calls-across-an-interface.md) made an instance several
+components; what that changed here is marked.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-018 — Stage 2a's language
 
-**Status:** chosen while building, and for the owner to confirm.
+**Status:** chosen while building, and accepted by the owner, 2026-12-22, as written.
 
 ## Context
 
@@ -63,7 +63,7 @@ leaves a choice, ncc makes the one clang makes for x86-64 Linux, and a compiler 
     16, which is what every frame is aligned to.
   - A local that needs more than 16, from `alignas` or from its type, is *not supported yet*.
 
-## For the owner to confirm
+## Confirmed by the owner
 
 1. Following clang's x86-64 layout for bit-fields, including every integer type as a bit-field's type and a plain
    `int` bit-field being signed.
