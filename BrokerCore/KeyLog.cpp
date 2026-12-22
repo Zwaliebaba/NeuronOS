@@ -536,9 +536,7 @@ KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::spa
   }
   for (std::size_t index = 0; index < m_judged.events.size(); ++index)
   {
-    const Rules::KeyEvent& event = m_judged.events[index];
-    if (event.kind == Rules::KeyEventKind::Remove && event.subject == _device &&
-        m_judged.standings[index] == Rules::EventStanding::Counts && Rules::Contains(position, index))
+    if (m_judged.events[index].subject == _device && Rules::IsRemovalInForce(m_judged, index) && Rules::Contains(position, index))
     {
       return Membership::NotAMember;
     }

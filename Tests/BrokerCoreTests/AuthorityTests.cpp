@@ -494,6 +494,30 @@ public:
     Assert::IsTrue(verdict.has_value() && *verdict == ChangeVerdict::Held);
   }
 
+  TEST_METHOD(ARemovalHoldsWhileTheIdentityIsContested)
+  {
+    // The laptop is removed. Then whoever has the other root key contests the identity, from before the removal.
+    Household house;
+    static_cast<void>(Write(house, LAPTOP, house.counter));
+    const Encoding::ItemLink cut = house.chains[LAPTOP].end;
+    const Bytes after = Write(house, LAPTOP, house.counter);
+    const std::vector<Hash256> old = house.position;
+    const Hash256 removal = house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = cut, .heir = {}});
+    house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
+    const Encoding::KeyEvent replacement{
+      .seen = old, .body = Encoding::ReplaceRootKey{.removedKey = house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}};
+    Books books(house);
+    books.TakeEvent(house.RootSigned(replacement, house.rootKeys[1]));
+
+    const BrokerCore::LocalIdentity& identity = *books.identity;
+    Assert::IsTrue(identity.log.Judged().isContested);
+    Assert::IsFalse(identity.log.IsAccepted(house.devices[LAPTOP].name));
+    Assert::IsTrue(identity.log.MembershipAt(house.devices[LAPTOP].name, std::vector{removal}) ==
+                   BrokerCore::KeyLog::Membership::NotAMember);
+    const auto verdict = identity.authority.JudgeChange(after);
+    Assert::IsTrue(verdict.has_value() && *verdict == ChangeVerdict::Held);
+  }
+
   TEST_METHOD(AWriteToAnObjectThatIsNotHere)
   {
     Household house;

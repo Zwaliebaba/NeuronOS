@@ -180,8 +180,9 @@ std::vector<Rules::ChainItem> ChainBook::ItemsOf(const Crypto::Hash256& _device)
   for (std::size_t index = 0; index < log.events.size(); ++index)
   {
     const Rules::KeyEvent& event = log.events[index];
-    hasCut = hasCut || (log.standings[index] == Rules::EventStanding::Counts && event.subject == _device &&
-                        (event.kind == Rules::KeyEventKind::Suspend || event.kind == Rules::KeyEventKind::Remove));
+    // A removal can keep its cut while the identity is contested, where nothing else counts.
+    const bool isSuspension = event.kind == Rules::KeyEventKind::Suspend && log.standings[index] == Rules::EventStanding::Counts;
+    hasCut = hasCut || (event.subject == _device && (isSuspension || Rules::IsRemovalInForce(log, index)));
   }
   const auto chain = m_chains.find(_device);
   if (!hasCut || chain == m_chains.end())
