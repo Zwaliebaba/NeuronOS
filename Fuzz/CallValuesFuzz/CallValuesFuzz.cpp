@@ -105,7 +105,9 @@ public:
   [[nodiscard]] Bytes TakeBytes() noexcept
   {
     static_assert(MADE_UP_BYTES_MAX == 0xFF);
-    const std::size_t byteCount = std::min<std::size_t>(TakeU8(), m_bytes.size());
+    // The length first and in a statement of its own: the order in which arguments are evaluated is the compiler's.
+    const std::size_t wanted = TakeU8();
+    const std::size_t byteCount = std::min(wanted, m_bytes.size());
     const std::span<const std::uint8_t> taken = m_bytes.first(byteCount);
     m_bytes = m_bytes.subspan(byteCount);
     return {taken.begin(), taken.end()};

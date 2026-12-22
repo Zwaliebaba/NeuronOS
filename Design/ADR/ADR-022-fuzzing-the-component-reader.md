@@ -196,6 +196,13 @@ of nothing but handles, and an array that is a result. The seed text has them no
 answer past its room is made on purpose, and all twelve are found, the slowest in 6 seconds. That is
 some 250,000 inputs, so a defect of that depth may take MSVC the whole of its minute or longer.
 
+Its first run on CI (51004660448) failed, on a defect in the target and not in the runtime: it took a
+length from the input and asked how much was left in the arguments of one call, whose order is the
+compiler's, and MSVC's is not clang's. It was reported as a timeout of 11 seconds, with no line of
+ours in the stack. A check of the debug library that fails, and `std::abort` with it, most likely waits
+there for somebody to close a window. So a timeout on CI may be a broken promise: run its input
+elsewhere, with `-D_GLIBCXX_DEBUG`, before looking for a loop. The job's log has the input in base64.
+
 What it does not check: that the encoding is the one `Design/Components.md` lays down, since a reader
 and a writer that are wrong together agree. `CallValuesTests` holds that, against bytes written by hand.
 
