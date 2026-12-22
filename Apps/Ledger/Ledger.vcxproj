@@ -63,6 +63,7 @@
           Command="&quot;$(OutDir)Ncc.exe&quot; &quot;$(OutDir)$(ProjectName).component&quot; @(NccSource->'Apps/$(ProjectName)/%(Filename)%(Extension)', ' ') @(NccLibrary->'Apps/Libc/%(Filename)%(Extension)', ' ') -I Apps/Libc -I Apps" />
     <ItemGroup>
       <FileWrites Include="$(OutDir)$(ProjectName).component" />
+      <FileWrites Include="$(OutDir)$(ProjectName).names" />
     </ItemGroup>
   </Target>
 </Project>

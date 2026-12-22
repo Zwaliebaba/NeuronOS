@@ -137,14 +137,37 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="FixtureStateTests.cpp" />
+    <ClCompile Include="FixtureToolTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="FixtureWorld.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Tools\FixtureCore\FixtureCore.vcxproj">
       <Project>{40B16579-DEA0-42E5-A8DC-398A951B53AD}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\Assembler\Assembler.vcxproj">
+      <Project>{360B8DD5-BE79-4906-9FA5-CD9332D3978B}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
+      <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\ObjectStoreCore\ObjectStoreCore.vcxproj">
+      <Project>{8F226B3A-2ED6-401E-9EF6-E450EDA66AA4}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Sync\Sync.vcxproj">
+      <Project>{F02342F0-12D3-4299-9EC8-16829D0D9BAD}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Ipc\Ipc.vcxproj">
+      <Project>{5F8C16F2-065C-4EBA-BBBF-E140E77DB358}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">
       <Project>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</Project>

@@ -5,6 +5,7 @@
     <ClCompile Include="ComponentPartsTests.cpp" />
     <ClCompile Include="ConstantPoolTests.cpp" />
     <ClCompile Include="InterfacePartsTests.cpp" />
+    <ClCompile Include="NameObjectTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

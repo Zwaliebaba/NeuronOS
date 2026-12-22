@@ -1,0 +1,155 @@
+// Encoding/StoreRecord.cpp
+#include "pch.h"
+#include "Encoding/StoreRecord.h"
+#include "Encoding/Change.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/ServiceLayouts.h"
+#include "Encoding/WorkingKeyCertificate.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace Neuron::Encoding
+{
+
+template <> struct LastNumber<ItemKind>
+{
+  static constexpr ItemKind VALUE = ItemKind::Component;
+};
+
+template <> struct LastNumber<KeepingService>
+{
+  static constexpr KeepingService VALUE = KeepingService::Runtime;
+};
+
+namespace
+{
+
+/// The largest of the three a credential can be. Its own reader holds it to its own ceiling.
+constexpr std::size_t CREDENTIAL_BYTES_MAX = std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX});
+
+} // namespace
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ItemPiece>& _piece) noexcept
+{
+  _archive.Enumerated(_piece.kind);
+  _archive.U32(_piece.itemBytes);
+  _archive.Require(_piece.itemBytes != 0 && _piece.itemBytes <= ITEM_BYTES_MAX, EncodingFault::SizeOutOfRange);
+  _archive.U32(_piece.offsetBytes);
+  _archive.Require(_piece.offsetBytes < _piece.itemBytes && _piece.offsetBytes % ITEM_PIECE_BYTES_MAX == 0, EncodingFault::Contradiction);
+  _archive.Bytes(_piece.bytes, 1, ITEM_PIECE_BYTES_MAX);
+  // Held against the offset once more by the subtraction, which may only run where the rule above holds.
+  const std::size_t dueBytes = _piece.offsetBytes < _piece.itemBytes ? _piece.itemBytes - _piece.offsetBytes : 0;
+  _archive.Require(_piece.bytes.size() == std::min(dueBytes, ITEM_PIECE_BYTES_MAX), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChangeEntry>& _entry) noexcept
+{
+  _archive.Bytes(_entry.change, 1, CHANGE_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyEventEntry>& _entry) noexcept
+{
+  _archive.Bytes(_entry.event, 1, KEY_EVENT_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CredentialEntry>& _entry) noexcept
+{
+  _archive.Enumerated(_entry.kind);
+  _archive.Bytes(_entry.credential, 1, CREDENTIAL_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SignatureEntry>& _entry) noexcept
+{
+  _archive.Bytes(_entry.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainLinkEntry>& _entry) noexcept
+{
+  DescribeName(_archive, _entry.device);
+  Describe(_archive, _entry.link);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedIntentEntry>& _entry) noexcept
+{
+  Describe(_archive, _entry.served);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeptValueEntry>& _entry) noexcept
+{
+  _archive.Enumerated(_entry.service);
+  DescribeName(_archive, _entry.name);
+  _archive.Optional(_entry.value, [&_archive](auto& _value) { _archive.Bytes(_value, 0, KEPT_BYTES_MAX); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DropKeyEventsEntry>& _entry) noexcept
+{
+  DescribeNames(_archive, _entry.names, 1, DROPPED_KEY_EVENTS_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
+{
+  _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
+  RequireAlone<DropKeyEventsEntry>(_archive, _commit.entries);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept
+{
+  DescribeChoice(_archive, _record);
+}
+
+Crypto::HashKind HashKindOf(ItemKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case ItemKind::Chunk:
+    return Crypto::HashKind::Chunk;
+  case ItemKind::Manifest:
+    return Crypto::HashKind::Manifest;
+  case ItemKind::Component:
+    break;
+  }
+  return Crypto::HashKind::Component;
+}
+
+Crypto::Hash256 NameOfItem(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept
+{
+  return Crypto::HashOf(HashKindOf(_kind), _item);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStoreRecord(const StoreRecord& _record) noexcept
+{
+  return WriteRecord(_record, STORE_RECORD_VERSION, STORE_RECORD_SIZE_MAX);
+}
+
+std::expected<StoreRecord, EncodingFault> ReadStoreRecord(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<StoreRecord>(_bytes, STORE_RECORD_VERSION, STORE_RECORD_SIZE_MAX);
+}
+
+std::expected<std::vector<std::vector<std::uint8_t>>, EncodingFault> WriteItem(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept
+{
+  if (_item.empty() || _item.size() > ITEM_BYTES_MAX)
+  {
+    return std::unexpected(EncodingFault::SizeOutOfRange);
+  }
+  std::vector<std::vector<std::uint8_t>> records;
+  for (std::size_t offset = 0; offset < _item.size(); offset += ITEM_PIECE_BYTES_MAX)
+  {
+    const std::span<const std::uint8_t> bytes = _item.subspan(offset, std::min(ITEM_PIECE_BYTES_MAX, _item.size() - offset));
+    auto record = WriteStoreRecord(ItemPiece{.kind = _kind,
+                                             .itemBytes = static_cast<std::uint32_t>(_item.size()),
+                                             .offsetBytes = static_cast<std::uint32_t>(offset),
+                                             .bytes = {bytes.begin(), bytes.end()}});
+    if (!record)
+    {
+      return std::unexpected(record.error());
+    }
+    records.push_back(std::move(*record));
+  }
+  return records;
+}
+
+} // namespace Neuron::Encoding

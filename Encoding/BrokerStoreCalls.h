@@ -30,6 +30,49 @@ namespace Neuron::Encoding
 
 inline constexpr std::size_t COMMIT_ENTRIES_MAX = 64;
 inline constexpr std::size_t SYNC_BYTES_MAX = std::size_t{8} * 1024 * 1024;
+inline constexpr std::size_t SYNC_SCOPE_OBJECTS_MAX = 4096;
+
+// ── What two stores may both have ──
+
+/// How far an object is shared with another device.
+enum class ScopeReach : std::uint8_t
+{
+  Content = 1,  // its changes and what they lead to may be sent to that device
+  Withheld = 2, // that device was given it once and is not now: what it holds of it is taken from it, and nothing of it is sent
+  Described = 3 // its creation alone may be sent: it says of what task the object is and which device decides it
+};
+
+struct ScopedObject
+{
+  Crypto::Hash256 object{};
+  ScopeReach reach = ScopeReach::Content;
+
+  bool operator==(const ScopedObject&) const = default;
+};
+
+struct NamedObjects
+{
+  std::vector<ScopedObject> objects; // in ascending order of their names, each once
+
+  bool operator==(const NamedObjects&) const = default;
+};
+
+struct EveryObject
+{
+  bool operator==(const EveryObject&) const = default;
+};
+
+/// What this device and another share: everything between two home devices, and otherwise what the one that is a
+/// node hosts or once hosted, and the objects it has to know the creation of. The broker says it, and the store goes
+/// by it in what it offers the other device's store and in what it states of itself (ADR-118).
+///
+/// It is good for the one round, or the one message, it was given for: a hosting decision can end at any time. One
+/// that nobody filled in names no object, and so allows nothing.
+///
+/// It does not stand in for the egress check. The broker still checks the objects named beside every sync message
+/// that leaves, since a store that was taken over goes by no scope. A device that shares more objects than
+/// SYNC_SCOPE_OBJECTS_MAX is not told a part of them: the broker refuses the call.
+using SyncScope = std::variant<NamedObjects, EveryObject>;
 
 // ── The broker asks the store ──
 
@@ -93,8 +136,20 @@ struct ForgetKeptValue
   bool operator==(const ForgetKeptValue&) const = default;
 };
 
+/// Key events that the rules leave out (ADR-033), which the store then holds no longer. It is the only entry of its commit.
+/// A name in `names` that is not held is passed over. The commit is *rejected* with NotHere while one in `after` is not
+/// held: those are the events the broker has judged by, and a crash may not keep the drop without its cause. It is
+/// *rejected* with PCode::Detail::BadValue if an event that stays rests on one that would go.
+struct DropKeyEvents
+{
+  std::vector<Crypto::Hash256> after; // both in ascending order, and either may be empty
+  std::vector<Crypto::Hash256> names;
+
+  bool operator==(const DropKeyEvents&) const = default;
+};
+
 using CommitEntry = std::variant<CommitChange, CommitKeyEvent, CommitCredentials, CommitSignatures, CommitLink, CommitServedIntent,
-                                 CommitKeptValue, ForgetKeptValue>;
+                                 CommitKeptValue, ForgetKeptValue, DropKeyEvents>;
 
 /// All of it, or none. The store writes a commit as one record of its file, which is what makes it so, and a record
 /// holds 4 MiB. Manifests do not count, since they are stored before it. A commit that is larger is *rejected* with
@@ -134,6 +189,7 @@ struct ServeSync
 {
   Crypto::Hash256 device{};
   std::vector<std::uint8_t> message;
+  SyncScope scope; // what the two may both have, as the broker sees it now
 
   bool operator==(const ServeSync&) const = default;
 };
@@ -186,7 +242,8 @@ struct ChainRead
 /// What leaves for another device, with the objects it concerns.
 struct SyncServed
 {
-  std::vector<Crypto::Hash256> objects; // in ascending order
+  std::vector<Crypto::Hash256> objects;   // whose changes or items the message carries, in ascending order
+  std::vector<Crypto::Hash256> described; // of which it carries the creation and nothing else, in ascending order
   std::vector<std::uint8_t> message;
 
   bool operator==(const SyncServed&) const = default;
@@ -218,7 +275,7 @@ struct TakeCredentials
   bool operator==(const TakeCredentials&) const = default;
 };
 
-/// A stretch of another device's chain that follows what the broker has of it.
+/// A stretch of another device's chain, from any link that the broker holds. It may hold some or all of it already.
 struct TakeChain
 {
   Crypto::Hash256 device{};
@@ -238,14 +295,23 @@ struct CarrySync
   bool operator==(const CarrySync&) const = default;
 };
 
-using StoreToBroker = std::variant<TakeKeyEvents, TakeCredentials, TakeChain, CarrySync>;
+/// What this device and another may both have, asked before a round states anything to that device.
+struct ReadSyncScope
+{
+  Crypto::Hash256 device{};
+
+  bool operator==(const ReadSyncScope&) const = default;
+};
+
+using StoreToBroker = std::variant<TakeKeyEvents, TakeCredentials, TakeChain, CarrySync, ReadSyncScope>;
 
 /// Whether the broker took a record. It says nothing of whether a key event counts, which later events may change.
 enum class RecordVerdict : std::uint8_t
 {
   Taken = 1,
   Refused = 2, // it does not read, or its signatures do not hold: it is not to be kept
-  NotYet = 3   // it cites something the broker lacks: to be shown again
+  NotYet = 3,  // it cites something the broker lacks: to be shown again
+  Spent = 4    // a key event the log has no use for as it stands: not to be kept, and to be shown again once the log has changed
 };
 
 struct KeyEventsTaken
@@ -264,7 +330,9 @@ struct CredentialsTaken
 
 struct ChainTaken
 {
-  std::uint64_t signedUpTo = 0; // the last link a signature that holds covers; items above it are not signed yet
+  // The last link of the stretch that a signature covers which holds. Zero when the stretch is not on the line that the
+  // broker holds: a fork, or one that starts nowhere.
+  std::uint64_t signedUpTo = 0;
 
   bool operator==(const ChainTaken&) const = default;
 };
@@ -276,7 +344,14 @@ struct SyncCarried
   bool operator==(const SyncCarried&) const = default;
 };
 
-using StoreToBrokerAnswer = ServiceAnswer<std::variant<KeyEventsTaken, CredentialsTaken, ChainTaken, SyncCarried>>;
+struct SyncScopeRead
+{
+  SyncScope scope;
+
+  bool operator==(const SyncScopeRead&) const = default;
+};
+
+using StoreToBrokerAnswer = ServiceAnswer<std::variant<KeyEventsTaken, CredentialsTaken, ChainTaken, SyncCarried, SyncScopeRead>>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStore(const BrokerToStore& _request) noexcept;
 [[nodiscard]] std::expected<BrokerToStore, EncodingFault> ReadBrokerToStore(std::span<const std::uint8_t> _bytes) noexcept;

@@ -1,0 +1,438 @@
+// RuntimeServiceCore/RuntimeCore.h
+//
+// What the runtime's service decides (Design/Platform.md, "What NeuronCore is on a machine"; ADR-060, ADR-061): which
+// call an activation serves, the intent it belongs to, what the instance may reach, what is committed with its answer,
+// and what is sent again for an intent an object has kept.
+//
+// It touches no port and reads no clock. Calls and answers go in and come out as the records of ADR-111, and the time
+// is handed in, so every order of answers, every lost answer and a crash at any point can be tried in a test.
+// RuntimeProgram joins one to a port's channels.
+//
+// It keeps nothing that has to outlive it. Whatever must survive a crash is in the object store before anything rests
+// on it, and a core that starts reads it back.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/Change.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Encoding/RuntimeInstanceCalls.h"
+#include "Encoding/RuntimeStoreCalls.h"
+#include "Encoding/ServiceParts.h"
+#include "Encoding/StartedPrograms.h"
+#include "Ipc/CallEvent.h"
+#include "RuntimeServiceCore/ComponentShape.h"
+#include "RuntimeServiceCore/RuntimeRecords.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace Neuron::RuntimeServiceCore
+{
+
+/// Who is at the other end of a channel of the runtime's.
+enum class Neighbor : std::uint8_t
+{
+  Broker,
+  Store,
+  Placement,
+  Launcher,
+  Instance
+};
+
+/// The time, as the port gave it when something happened.
+/// R8: a public aggregate, so plain fields.
+struct Moment
+{
+  std::uint64_t monotonicNanoseconds = 0;
+  std::int64_t wallNanoseconds = 0;
+};
+
+/// The interfaces the runtime itself stands behind, by the hash of each one's description (ADR-061).
+/// R8: a public aggregate, so plain fields.
+struct ProvidedInterfaces
+{
+  Crypto::Hash256 console{};
+  Crypto::Hash256 counter{};
+  Crypto::Hash256 value{};
+  Crypto::Hash256 keeper{};
+  Crypto::Hash256 kept{};    // exported by a component, and called by the runtime
+  Crypto::Hash256 watch{};   // for a program the installation starts
+  Crypto::Hash256 program{}; // exported by such a program, and entered by the runtime
+};
+
+/// The hashes of Apps/Nc's headers as ncc writes them.
+[[nodiscard]] ProvidedInterfaces StandardInterfaces() noexcept;
+
+/// R8: a public aggregate, so plain fields.
+struct RuntimeSettings
+{
+  ProvidedInterfaces interfaces = StandardInterfaces();
+  ShapeReader readShape = ReadComponentShape;
+  std::size_t waitingCallsMax = 16; // for one object; one more is *busy*
+  /// The longest end of an intent this receiver accepts, counted from now.
+  std::uint64_t longestEndSeconds = std::uint64_t{7} * 24 * 3600;
+  /// The end a kept intent is given at the first attempt that is sent.
+  std::uint64_t keptEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
+  /// How long one wait for a device is, and the least time between two attempts of a kept intent.
+  std::uint64_t awaitNanoseconds = std::uint64_t{30} * 1'000'000'000;
+  std::uint64_t attemptGapNanoseconds = 1'000'000'000;
+  /// The deadline of the call that tells an object what became of an intent it kept.
+  std::uint64_t deliveryNanoseconds = std::uint64_t{30} * 1'000'000'000;
+  /// The end of the intents under which a program the installation starts writes, counted from its start.
+  std::uint64_t programEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
+};
+
+/// A call the runtime makes. Its answer or its end comes back with the tag.
+/// R8: a public aggregate, so plain fields.
+struct OutgoingCall
+{
+  Neighbor to = Neighbor::Broker;
+  std::uint64_t instance = 0; // for an instance, its number
+  std::uint64_t tag = 0;
+  std::vector<std::uint8_t> record;
+  std::uint64_t deadlineNanoseconds = 0;
+};
+
+/// The answer to a call that arrived.
+/// R8: a public aggregate, so plain fields.
+struct OutgoingAnswer
+{
+  Neighbor to = Neighbor::Broker;
+  std::uint64_t instance = 0;
+  std::uint64_t call = 0;
+  std::vector<std::uint8_t> record;
+};
+
+/// One line for the console.
+struct ConsoleText
+{
+  std::string text;
+};
+
+/// The runtime has done with an instance's channel.
+struct InstanceDropped
+{
+  std::uint64_t instance = 0;
+};
+
+using Output = std::variant<OutgoingCall, OutgoingAnswer, ConsoleText, InstanceDropped>;
+
+class RuntimeCore
+{
+public:
+  explicit RuntimeCore(const RuntimeSettings& _settings = {}) noexcept;
+
+  /// The first thing, once: reads back what an earlier run of the service kept.
+  void Start(const Moment& _now) noexcept;
+
+  /// A call from a neighbor, to be answered once.
+  void OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
+              std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
+  void OnAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
+  void OnCallEnded(std::uint64_t _tag, Ipc::CallEnd _end, const Moment& _now) noexcept;
+
+  /// The launcher handed over an instance's channel, or the channel closed.
+  void OnInstanceChannel(std::uint64_t _instance, const Moment& _now) noexcept;
+  void OnInstanceGone(std::uint64_t _instance, const Moment& _now) noexcept;
+
+  void OnTime(const Moment& _now) noexcept;
+
+  /// What the core wants done, in order. Taken once.
+  [[nodiscard]] std::vector<Output> TakeOutputs() noexcept;
+
+  /// When OnTime has something to do, on the monotonic clock.
+  [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
+
+  /// Whether a call is being served in the instance by this number. A channel for any other is nobody's.
+  [[nodiscard]] bool HasInstance(std::uint64_t _instance) const noexcept;
+
+  /// The launcher asked the service to stop, and the answer to that is among the outputs.
+  [[nodiscard]] bool IsStopping() const noexcept;
+
+private:
+  /// What an answer that is waited for is the answer to.
+  enum class What : std::uint8_t
+  {
+    ServedIntent,
+    ActivationRecord,
+    Object,
+    Capabilities,
+    Component,
+    Launch,
+    InstanceStart,
+    Enter,
+    Changes,
+    Judge,
+    Chunk,
+    RecordStart,
+    Hosts,
+    Rank,
+    Send,
+    Epoch,
+    KeepChunk,
+    Commit,
+    CommitKept,
+    Ignored,
+    ListKept,
+    ReadKept,
+    KeptHosts,
+    KeptRank,
+    KeptSend,
+    KeptAwait,
+    KeptResolve,
+    ReadPrograms,
+    WatchObject,
+    WatchHosts,
+    WatchSync
+  };
+
+  struct Waiting
+  {
+    What what = What::Ignored;
+    std::uint64_t serving = 0; // or zero
+    Crypto::Hash256 kept{};    // the name of a kept intent's record, where it is one's
+  };
+
+  enum class Stage : std::uint8_t
+  {
+    Queued,
+    Records,
+    Object,
+    Preparing, // the component, the capabilities, the instance's process and its channel
+    Starting,
+    Entered,
+    Sealing,
+    Committing
+  };
+
+  struct ConsoleBinding
+  {
+  };
+  struct CounterBinding
+  {
+  };
+  struct ValueBinding
+  {
+  };
+  struct KeeperBinding
+  {
+  };
+  struct RemoteBinding
+  {
+    Encoding::RemoteCapability capability;
+    Crypto::Hash256 interfaceHash{};
+    std::vector<PCode::OperationKind> operations;
+  };
+  /// An object's state as a program was last told it (ADR-061).
+  struct WatchBinding
+  {
+    Crypto::Hash256 object{};
+    std::uint64_t version = 0; // zero until it was read once
+    std::uint64_t changeCount = 0;
+    bool isNotYetSynced = false;
+    std::uint32_t pendingCount = 0;
+  };
+  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding, WatchBinding>;
+
+  /// The object's content as the activation started from it.
+  struct StartContent
+  {
+    std::int64_t counter = 0;
+    std::vector<std::uint8_t> value;
+  };
+
+  /// What is being read to work a base out.
+  struct ContentReading
+  {
+    std::uint64_t nextChange = 0;
+    std::vector<Encoding::StoredVersion> versions; // those read and not yet judged or summed
+    std::vector<Crypto::Hash256> chunks;           // of admitted versions, still to read, in order
+    std::size_t nextChunk = 0;
+    bool isLast = false;
+    StartContent base;
+  };
+
+  /// A call an instance made that the runtime has not answered yet.
+  struct CallOutState
+  {
+    std::uint64_t call = 0; // the IPC's number for it
+    std::uint64_t deadlineNanoseconds = 0;
+    Encoding::CallOut request;
+    std::size_t binding = 0;
+    Crypto::Hash256 object{}; // the active object it leads to, where it leads to one
+    Crypto::Hash256 fingerprint{};
+    bool isWrite = false;
+    std::vector<Crypto::Hash256> candidates;
+    std::size_t nextCandidate = 0;
+    bool isRetrySend = false;
+  };
+
+  /// The last write an activation sent across a splittable link, which is what it may keep.
+  struct LastWrite
+  {
+    std::uint64_t callNumber = 0;
+    PCode::Outcome outcome = PCode::Outcome::Done;
+    std::size_t binding = 0;
+    std::uint32_t operation = 0;
+    std::vector<std::uint8_t> values;
+    std::optional<Crypto::Hash256> receiver; // where it was sent, if it was
+    bool isKept = false;
+  };
+
+  struct Serving
+  {
+    std::uint64_t id = 0;
+    std::optional<std::uint64_t> brokerCall;         // none for a call the runtime makes itself
+    std::optional<Crypto::Hash256> delivered;        // the kept intent's record this tells the object of
+    std::optional<Encoding::StartedProgram> program; // where it is no call but a program the installation starts
+    std::uint64_t programNumber = 0;                 // its place in the record, from 1
+    std::uint64_t deadlineNanoseconds = 0;
+    Encoding::ServeCall call;
+    Crypto::Hash256 object{};
+    std::optional<Crypto::Hash256> intent;
+    std::uint64_t endsAtNanoseconds = 0;
+    Stage stage = Stage::Queued;
+    std::uint32_t waitingCount = 0;
+
+    std::optional<Encoding::ServedIntent> served;
+    ActivationRecord record;
+    bool hasRecord = false; // the store holds one
+    Encoding::CreateObject creation;
+    Encoding::ActiveBinding binding; // the creation's, which an object that is served has
+    std::vector<Encoding::GrantedCapability> granted;
+    std::vector<std::uint8_t> component;
+    std::uint64_t instance = 0;
+    bool isLaunched = false;
+    bool hasChannel = false;
+    bool hasInstanceEnded = false;
+    std::vector<Binding> handles;
+    std::uint32_t exportIndex = 0;
+    std::string consoleLine;
+
+    bool hasSentWrite = false;
+    std::optional<std::int64_t> stagedAdd;
+    std::optional<std::vector<std::uint8_t>> stagedValue;
+    std::vector<KeptIntentRecord> stagedKept;
+    std::set<std::uint64_t> unsentCalls; // writes whose every attempt ended *unreachable*
+    std::optional<LastWrite> lastWrite;
+    std::optional<CallOutState> callOut;
+    bool isWatchReading = false; // the state a watch waits for is being read
+    bool isWatchStale = false;   // and something changed meanwhile
+    std::uint64_t watchChangeCount = 0;
+    std::optional<StartContent> base;
+    std::optional<ContentReading> reading;
+    StoredAnswer answer;
+    Encoding::EpochFound epoch;
+  };
+
+  /// An intent an object has kept, as the runtime sends it.
+  struct Kept
+  {
+    KeptIntentRecord record; // as the store holds it
+    bool isBusy = false;
+    std::uint64_t retryAtNanoseconds = 0;
+    std::vector<Crypto::Hash256> candidates;
+    std::size_t nextCandidate = 0;
+    KeptIntentRecord sending; // the record as the attempt under way writes it
+  };
+
+  struct ObjectQueue
+  {
+    std::optional<std::uint64_t> active;
+    std::deque<std::uint64_t> waiting;
+  };
+
+  // ── Calls and answers ──
+  std::uint64_t Ask(Neighbor _to, std::uint64_t _instance, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
+                    std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept;
+  void AskFor(Serving& _serving, Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record,
+              What _what) noexcept;
+  void Settle() noexcept;
+  void Handle(std::uint64_t _tag, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void HandleServing(Serving& _serving, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void HandleKept(Kept& _kept, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept;
+
+  // ── Serving a call ──
+  void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
+  [[nodiscard]] bool BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
+  void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
+  void Enqueue(Serving _serving) noexcept;
+  void Begin(Serving& _serving) noexcept;
+  void JudgeRecords(Serving& _serving) noexcept;
+  void ReadObject(Serving& _serving) noexcept;
+  void Prepare(Serving& _serving) noexcept;
+  void Launch(Serving& _serving) noexcept;
+  void StartInstanceIfReady(Serving& _serving) noexcept;
+  [[nodiscard]] bool BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
+  void Enter(Serving& _serving) noexcept;
+  void OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void Stopped(Serving& _serving, bool _isFault) noexcept;
+  void Commit(Serving& _serving) noexcept;
+  void CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept;
+  void OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void AnswerFromStored(Serving& _serving, std::span<const std::uint8_t> _reply, const Crypto::Hash256& _fingerprint) noexcept;
+  void Finish(Serving& _serving, StoredAnswer _answer) noexcept;
+  void FinishNone(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail = 0) noexcept;
+
+  // ── What an instance asks ──
+  void OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
+                 std::span<const std::uint8_t> _record) noexcept;
+  void AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values = {}) noexcept;
+  void AnswerInstance(std::uint64_t _instance, std::uint64_t _call, PCode::Outcome _outcome, std::uint32_t _detail,
+                      std::vector<std::uint8_t> _values) noexcept;
+  void AbandonCallOut(Serving& _serving) noexcept;
+  void ContinueCallOut(Serving& _serving) noexcept;
+  void WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept;
+  void FlushConsole(Serving& _serving) noexcept;
+  void CounterCall(Serving& _serving) noexcept;
+  void ValueCall(Serving& _serving) noexcept;
+  void KeeperCall(Serving& _serving) noexcept;
+  void RemoteCall(Serving& _serving) noexcept;
+  void SendRemote(Serving& _serving) noexcept;
+  void OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void WatchCall(Serving& _serving) noexcept;
+  void RefreshWatch(Serving& _serving) noexcept;
+  void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
+  void WakeWatchers(const Crypto::Hash256& _object) noexcept;
+  void WakeWatchersOfKept() noexcept;
+  [[nodiscard]] std::uint32_t KeptCountOf(const Crypto::Hash256& _object) const noexcept;
+  void ReadBase(Serving& _serving) noexcept;
+  void ContinueBase(Serving& _serving) noexcept;
+
+  // ── Kept intents ──
+  void TakeKept(const KeptIntentRecord& _record) noexcept;
+  void Pump(Kept& _kept) noexcept;
+  void SendKept(Kept& _kept) noexcept;
+  void ResolveKept(Kept& _kept, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
+  void Deliver(Kept& _kept) noexcept;
+  void Later(Kept& _kept, std::uint64_t _afterNanoseconds) noexcept;
+
+  [[nodiscard]] Serving* ServingOf(std::uint64_t _id) noexcept;
+  [[nodiscard]] Serving* ServingOfInstance(std::uint64_t _instance) noexcept;
+  [[nodiscard]] std::uint64_t WallNanoseconds() const noexcept;
+
+  RuntimeSettings m_settings;
+  Moment m_now;
+  std::vector<Output> m_outputs;
+  std::map<std::uint64_t, Waiting> m_waiting;
+  std::deque<std::uint64_t> m_unsendable; // calls that could not be written, to be ended as NotSent
+  std::uint64_t m_lastTag = 0;
+  std::uint64_t m_lastServing = 0;
+  std::uint64_t m_lastInstance = 0;
+  std::map<std::uint64_t, Serving> m_servings;
+  std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves
+  std::map<Crypto::Hash256, ObjectQueue> m_objects;
+  std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
+  bool m_isStopping = false;
+};
+
+} // namespace Neuron::RuntimeServiceCore

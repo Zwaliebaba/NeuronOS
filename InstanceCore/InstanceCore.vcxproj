@@ -150,11 +150,11 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="InstanceCoreSmoke.cpp" />
+    <ClCompile Include="InstanceProgram.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="InstanceCoreSmoke.h" />
+    <ClInclude Include="InstanceProgram.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Runtime\Runtime.vcxproj">

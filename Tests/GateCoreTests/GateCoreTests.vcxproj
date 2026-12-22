@@ -137,10 +137,15 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="CookieMakerTests.cpp" />
+    <ClCompile Include="DatagramFilterTests.cpp" />
+    <ClCompile Include="GateTests.cpp" />
+    <ClCompile Include="LimitTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="GateSamples.h" />
+    <ClInclude Include="GateStage.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\GateCore\GateCore.vcxproj">

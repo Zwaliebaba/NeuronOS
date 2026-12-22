@@ -558,9 +558,12 @@ This is what the compiler writes and what the runtime is given: one file for one
   and no device has to carry the source's details in order to run it.
 - **That object holds each function's name, the source file and line each instruction came
   from, and the names of data labels.** It holds no variable and no type, so it can say where a
-  fault happened and can't show a value.
+  fault happened and can't show a value. Its format is in
+  [ADR-098](ADR/ADR-098-names-and-source-lines.md).
 - **A fault is reported as its kind, a function's number and an instruction's index**
   ([The instructions](#the-instructions)), which that object turns back into a name and a line.
+  It is one place and not a chain of calls, so a fault inside a library's function is traced to
+  the library's line and not to the line that called it.
 - **Links are in the app's manifest.** A component states only what it imports and exports. The
   manifest of an app lists its components by hash, with a build for each version of P-code it is
   published for, and each link between them with its kind. One component can then be replaced, or
@@ -1382,7 +1385,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Looking an outcome up** when a retry is no longer allowed.
 - **The app's manifest**: its format, how it lists links, and its signature
   ([Execution.md](Execution.md#deferred)).
-- **The object that holds names and source lines**: its format.
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the routines an app's library provides, such as rounding to a
   whole number.

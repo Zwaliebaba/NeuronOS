@@ -1,0 +1,71 @@
+# ADR-066 — The starting state of the first stage, and the tool that writes it
+
+**Status:** in force in the code. The owner asked on 2026-12-22 for the whole design to be built
+without stopping for each choice, so what is settled here beyond the design was decided while
+building and can be challenged.
+
+## Context
+
+[ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of) has a fixture tool make the
+key-event log, the task and the keys that the first stage does not build in full. It does not say
+where the keys come from, what goes into which installation, or how it gets there.
+
+## Decision
+
+**The tool is `Fixture --seed <n> --center <folder> --edge <folder> --merge <component>
+--central <component> [--caller <component>] [--time <seconds>]`.** Both folders have to exist, as
+they do for the launcher. It writes each installation's object store through the port, as the store
+itself reads it, and refuses a store that holds anything.
+
+- **Every key comes from `--seed`, so no fixture key is a secret.** Each secret is a hash of one
+  sentence that says so, the number and the key's purpose. The same number and time give the same
+  bytes. A seed is a small decimal number on purpose: it can't be taken for a real source of
+  randomness. `DeviceKeys` says *Open*, which no build that takes a real secret accepts.
+- **What has no scheme yet is a stub that says so.** The unwrapping and recovery keys carry
+  algorithm `0xFFFFFFFF`, which is far from any wrap's number. The fallback key is committed to and
+  can never be shown, so a fixture identity can't switch its root keys.
+- **The log** is an inception with two root keys, the central machine as a home device and the edge
+  as a node on your premises. No root secret is written anywhere.
+- **The task** is an object that one device decides, the central machine, because that is the one way
+  a creation can name the task's deciding device.
+- **Both installations hold the same** log, certificates, creations, hosting decisions and tokens.
+  Each holds its own device's keys, and the components it runs: the merge object's on both, the
+  central object's at the center, the caller's at the edge.
+- **Hosting:** the merge object at both, the central object at the center.
+- **Two tokens**, both issued by the central machine, both to invoke and without a caveat: the edge
+  device's on the merge object, and the merge object's on the central one.
+- **An object is called by the one interface its component exports whose name does not begin with
+  `Nc`.** Such a name is NeuronCore's own, which the runtime calls ([ADR-068](ADR-068-what-an-active-object-is-handed.md)).
+- **One commit for each thing and its signature**, as a broker would write them, with the
+  components before the creations that name them.
+- **The edge is told to start the caller** by a `StartedPrograms` record, a kept value of the
+  runtime's. Its imports follow the component's own order: a watch on the merge object for `NcWatch`,
+  the console for `NcConsole`, and the merge object, with the edge's token, for its interface. A
+  caller that imports anything else is refused. Without `--caller` there is no record.
+- **Certificates, tokens and decisions last a year** from `--time`, or from the clock.
+
+## What it does not do
+
+- **Object types** are 1 for the counter, 2 for the central object and 3 for the task. No registry of
+  these numbers exists yet.
+- It writes no kept time floor, so a broker starts from its own clock.
+
+## How it is tested
+
+`FixtureCoreTests` holds what the tool writes against the things that read it: the key-event log
+against the rules, every signature against `Crypto::VerifySignature`, every record against the
+object store's index and its judge of commits, and each device's secrets against the keys the log and
+its certificate name. The writing is run on the simulated platform. That a real installation starts
+from these records is the system test's to show.
+
+## Alternatives
+
+- **Keys from the platform's generator.** Real randomness for keys that must protect nothing would
+  make them look like keys that protect something, and no two runs would give the same bytes.
+- **Writing the store's file directly.** A second writer of the port's framing, to keep in step.
+- **One run for each installation.** The two share every name, and a second run that was given other
+  input would give an installation that does not fit the first.
+
+## What this forecloses
+
+Nothing that lasts. A later stage that pairs devices does not read a fixture at all.

@@ -2,10 +2,17 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="RuntimeServiceCoreSmoke.cpp" />
+    <ClCompile Include="ComponentShape.cpp" />
+    <ClCompile Include="RuntimeCore.cpp" />
+    <ClCompile Include="RuntimeProgram.cpp" />
+    <ClCompile Include="RuntimeRecords.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="RuntimeServiceCoreSmoke.h" />
+    <ClInclude Include="ComponentShape.h" />
+    <ClInclude Include="ContentSeal.h" />
+    <ClInclude Include="RuntimeCore.h" />
+    <ClInclude Include="RuntimeProgram.h" />
+    <ClInclude Include="RuntimeRecords.h" />
   </ItemGroup>
 </Project>

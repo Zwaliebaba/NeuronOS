@@ -12,10 +12,15 @@
 #include "Tools/ComponentWriter/ComponentParts.h"
 #include "Tools/ComponentWriter/ConstantPool.h"
 #include "Tools/ComponentWriter/InterfaceParts.h"
+#include "Tools/ComponentWriter/NameWriter.h"
+
+#include "Crypto/HashKind.h"
+#include "PCode/NameObject.h"
 
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <tuple>
 
 namespace Neuron::NccCore
 {
@@ -126,6 +131,63 @@ std::uint64_t DeepestFrames(const std::vector<GeneratedFunction>& _functions) no
     }
   }
   return deepest;
+}
+
+/// The object of names and source lines for `_component` (ADR-098), from the notes of the compile. Words side by side
+/// that were written for one line are one run; only the files a run names are listed, in the order they are first named.
+std::expected<std::vector<std::uint8_t>, ComponentWriter::WriteError>
+EncodeNames(const NameTable& _names, std::span<const SourceFile> _sources, std::span<const std::uint8_t> _component) noexcept
+{
+  PCode::NameObject object;
+  object.component = Crypto::HashOf(Crypto::HashKind::Component, _component);
+
+  std::vector<std::uint32_t> listed(_sources.size(), PCode::NO_SOURCE_FILE); // by a source's index, its place in `files`
+  object.functions.reserve(_names.functions.size());
+  for (const FunctionName& function : _names.functions)
+  {
+    PCode::NamedFunction named;
+    named.name = function.name;
+    named.isExportEntry = function.isExportEntry;
+    named.instructionCount = static_cast<std::uint32_t>(function.places.size());
+    for (std::uint32_t index = 0; index < named.instructionCount; ++index)
+    {
+      const Place& place = function.places[index];
+      PCode::LineRun run{.firstInstruction = index, .file = PCode::NO_SOURCE_FILE, .line = 0};
+      if (place.file < _sources.size() && place.line != 0)
+      {
+        if (listed[place.file] == PCode::NO_SOURCE_FILE)
+        {
+          listed[place.file] = static_cast<std::uint32_t>(object.files.size());
+          object.files.push_back(_sources[place.file].name);
+        }
+        run.file = listed[place.file];
+        run.line = place.line;
+      }
+      if (named.runs.empty() || named.runs.back().file != run.file || named.runs.back().line != run.line)
+      {
+        named.runs.push_back(run);
+      }
+    }
+    object.functions.push_back(std::move(named));
+  }
+
+  // The data that have names: a string literal has none. A name declared in more than one translation unit is one
+  // object, and is listed once.
+  for (const DataName& datum : _names.data)
+  {
+    if (!datum.name.empty())
+    {
+      object.data.push_back(PCode::NamedData{datum.name, datum.address, datum.sizeBytes});
+    }
+  }
+  const auto order = [](const PCode::NamedData& _left, const PCode::NamedData& _right) noexcept
+  { return std::tie(_left.address, _left.name, _left.sizeBytes) < std::tie(_right.address, _right.name, _right.sizeBytes); };
+  const auto same = [](const PCode::NamedData& _left, const PCode::NamedData& _right) noexcept
+  { return _left.address == _right.address && _left.name == _right.name; };
+  std::ranges::sort(object.data, order);
+  object.data.erase(std::unique(object.data.begin(), object.data.end(), same), object.data.end());
+
+  return ComponentWriter::WriteNameObject(object, PCode::NAME_OBJECT_BYTES_MAX);
 }
 
 } // namespace
@@ -294,6 +356,12 @@ std::expected<CompileOutput, CompileFailure> Compile(std::span<const SourceFile>
       output.names.data.push_back(DataName{std::string(), layout.stringAddresses[index], program.strings[index].bytes.size()});
     }
   }
+  std::expected<std::vector<std::uint8_t>, ComponentWriter::WriteError> nameObject = EncodeNames(output.names, _sources, output.component);
+  if (!nameObject)
+  {
+    return std::unexpected(CompileFailure{{CompileError{CompileFault::ComponentTooLarge, Place{}}}, false, {}, false});
+  }
+  output.nameObject = std::move(*nameObject);
   return output;
 }
 

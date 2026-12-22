@@ -2,10 +2,10 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="InstanceCoreSmoke.cpp" />
+    <ClCompile Include="InstanceProgram.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="InstanceCoreSmoke.h" />
+    <ClInclude Include="InstanceProgram.h" />
   </ItemGroup>
 </Project>

@@ -20,6 +20,9 @@
 namespace Neuron::Encoding
 {
 
+/// The most key events that one commit drops.
+inline constexpr std::size_t DROPPED_KEY_EVENTS_MAX = 1024;
+
 /// Opaque bytes a service has the object store keep, and the reply kept with an intent.
 inline constexpr std::size_t KEPT_BYTES_MAX = std::size_t{1024} * 1024;
 inline constexpr std::size_t KEPT_VALUES_PER_COMMIT_MAX = 16;

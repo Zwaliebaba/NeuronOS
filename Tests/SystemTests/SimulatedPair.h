@@ -1,0 +1,267 @@
+// Tests/SystemTests/SimulatedPair.h
+//
+// The first stage's two installations, each on a machine of its own in one simulation (ADR-070). Every process runs the
+// program that its own main runs; only the platform under them is simulated (ADR-045). They start from what the fixture
+// tool writes.
+#pragma once
+
+#include "CppUnitTest.h"
+
+#include "BrokerCore/Broker.h"
+#include "Crypto/Hash256.h"
+#include "Crypto/HashKind.h"
+#include "Encoding/Change.h"
+#include "Encoding/StoreRecord.h"
+#include "GateCore/Gate.h"
+#include "InstanceCore/InstanceProgram.h"
+#include "LauncherCore/Launcher.h"
+#include "ObjectStoreCore/ObjectStore.h"
+#include "PlacementCore/PlacementService.h"
+#include "Platform/UdpAddress.h"
+#include "RuntimeServiceCore/RuntimeProgram.h"
+#include "Tests/SystemTests/DemonstratorComponents.h"
+#include "Tools/FixtureCore/FixtureState.h"
+#include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/SimulatedPlatform/Simulation.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace Neuron::SystemTests
+{
+
+inline constexpr std::uint64_t MILLISECOND = 1'000'000;
+inline constexpr std::uint64_t SECOND = 1'000 * MILLISECOND;
+
+enum class Side : std::uint8_t
+{
+  Center,
+  Edge
+};
+inline constexpr std::array BOTH_SIDES{Side::Center, Side::Edge};
+
+inline const FixtureCore::FixtureState& Fixture()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    const DemonstratorComponents& components = Demonstrator();
+    const auto built = FixtureCore::BuildFixture({.seed = 1,
+                                                  .issuedAtSeconds = 1'800'000'000, // when a simulation's wall clock starts
+                                                  .mergeComponent = components.tally,
+                                                  .centralComponent = components.ledger,
+                                                  .callerComponent = components.caller});
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(built.has_value(), L"the fixture must build");
+    return built ? *built : FixtureCore::FixtureState{};
+  }();
+  return STATE;
+}
+
+class SimulatedPair
+{
+public:
+  using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+
+  explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {})
+    : m_choices(_seed),
+      m_simulation(m_choices, _settings)
+  {
+    m_simulation.AddProgram("Launcher",
+                            [](Platform::Port& _port) { return std::make_unique<LauncherCore::Launcher>(_port, _port.StartupBytes()); });
+    AddService<ObjectStoreCore::ObjectStore>("ObjectStore");
+    AddService<GateCore::Gate>("Gate");
+    AddService<BrokerCore::Broker>("Broker");
+    AddService<PlacementCore::PlacementService>("Placement");
+    AddService<RuntimeServiceCore::RuntimeProgram>("RuntimeService");
+    AddService<InstanceCore::InstanceProgram>("Instance");
+    m_simulation.AddProgram("Fixture", {}); // by hand, because the tool waits for its store itself
+    for (const Side side : BOTH_SIDES)
+    {
+      const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, side == Side::Center ? std::uint8_t{1} : std::uint8_t{2}}, 0);
+      Of(side).machine = m_simulation.AddMachine({&address, 1});
+      m_simulation.AddInstallation(Of(side).machine, INSTALLATION);
+      WriteFixture(side);
+    }
+  }
+
+  // ── What happens to them ──
+
+  void Launch(Side _side)
+  {
+    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher",
+                                             _side == Side::Center ? "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200"
+                                                                   : "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100");
+  }
+  void LaunchBoth()
+  {
+    Launch(Side::Center);
+    Launch(Side::Edge);
+  }
+
+  void CutLink()
+  {
+    m_simulation.CutLink(Of(Side::Center).machine, Of(Side::Edge).machine);
+  }
+  void RestoreLink()
+  {
+    m_simulation.RestoreLink(Of(Side::Center).machine, Of(Side::Edge).machine);
+  }
+
+  /// Ends the first process of this program at once. False, and nothing done, if none runs.
+  bool Crash(Side _side, std::string_view _program)
+  {
+    const auto running = m_simulation.Running(Of(_side).machine, _program);
+    if (!running.empty())
+    {
+      m_simulation.Crash(running.front());
+    }
+    return !running.empty();
+  }
+
+  void CutPower(Side _side)
+  {
+    m_simulation.CutPower(Of(_side).machine);
+  }
+
+  /// Asks a launcher to stop, and gives the status it ends with, or nothing if it does not within ten seconds.
+  [[nodiscard]] std::optional<std::uint32_t> Stop(Side _side)
+  {
+    const auto status = [this, _side] { return m_simulation.ExitStatus(Of(_side).launcher); };
+    m_simulation.AskToStop(Of(_side).launcher);
+    static_cast<void>(m_simulation.RunUntil([&status] { return status().has_value(); }, 10 * SECOND));
+    return status();
+  }
+
+  [[nodiscard]] SimulatedPlatform::Simulation& Simulation()
+  {
+    return m_simulation;
+  }
+
+  // ── What they say ──
+
+  /// The lines of this machine that have this in them, in order.
+  [[nodiscard]] std::vector<std::string> Lines(Side _side, std::string_view _part) const
+  {
+    std::vector<std::string> lines;
+    for (const SimulatedPlatform::ConsoleLine& line : m_simulation.ConsoleLines())
+    {
+      if (line.machine == Of(_side).machine && line.text.contains(_part))
+      {
+        lines.push_back(line.text);
+      }
+    }
+    return lines;
+  }
+  [[nodiscard]] bool HasSaid(Side _side, std::string_view _part) const
+  {
+    return std::ranges::any_of(m_simulation.ConsoleLines(), [this, _side, _part](const SimulatedPlatform::ConsoleLine& _line)
+                               { return _line.machine == Of(_side).machine && _line.text.contains(_part); });
+  }
+  void RequireSaid(Side _side, std::string_view _part, std::uint64_t _nanosecondsMax)
+  {
+    if (!m_simulation.RunUntil([&] { return HasSaid(_side, _part); }, _nanosecondsMax))
+    {
+      Fail(std::format("was not said in time: {}", _part));
+    }
+  }
+
+  /// Everything both machines wrote, and then what is wrong.
+  void Fail(std::string_view _what) const
+  {
+    using Microsoft::VisualStudio::CppUnitTestFramework::Logger;
+    for (const SimulatedPlatform::ConsoleLine& line : m_simulation.ConsoleLines())
+    {
+      Logger::WriteMessage(std::format("{:12.6f} {} {}\n", static_cast<double>(line.timeNanoseconds) / static_cast<double>(SECOND),
+                                       line.machine == Of(Side::Center).machine ? "center" : "edge  ", line.text)
+                             .c_str());
+    }
+    Assert::Fail(std::wstring(_what.begin(), _what.end()).c_str());
+  }
+
+  // ── What their stores hold ──
+
+  /// The names of the writes to an object that a machine's store holds.
+  [[nodiscard]] std::set<Crypto::Hash256> WritesOf(Side _side, const Crypto::Hash256& _object) const
+  {
+    std::set<Crypto::Hash256> writes;
+    for (const auto& bytes : m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      if (commit == nullptr)
+      {
+        continue;
+      }
+      for (const Encoding::StoreEntry& entry : commit->entries)
+      {
+        const auto* held = std::get_if<Encoding::ChangeEntry>(&entry);
+        const auto change = held != nullptr ? Encoding::ReadChange(held->change) : std::unexpected(Encoding::EncodingFault{});
+        const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+        if (write != nullptr && write->object == _object)
+        {
+          writes.insert(Crypto::HashOf(Crypto::HashKind::Change, held->change));
+        }
+      }
+    }
+    return writes;
+  }
+
+  /// Whether what the caller asked for is there once, and everywhere it belongs: one write to the merge object at both,
+  /// the same one, and one to the central object at the center.
+  [[nodiscard]] bool IsReconciled() const
+  {
+    const auto atEdge = WritesOf(Side::Edge, Fixture().names.mergeObject);
+    return atEdge.size() == 1 && atEdge == WritesOf(Side::Center, Fixture().names.mergeObject) &&
+           WritesOf(Side::Center, Fixture().names.centralObject).size() == 1;
+  }
+
+private:
+  static constexpr std::string_view INSTALLATION = "home";
+
+  struct Installation
+  {
+    SimulatedPlatform::MachineNumber machine{};
+    SimulatedPlatform::ProcessNumber launcher{};
+  };
+
+  template <class Service> void AddService(std::string_view _name)
+  {
+    m_simulation.AddProgram(_name, [](Platform::Port& _port) { return std::make_unique<Service>(_port); });
+  }
+
+  void WriteFixture(Side _side)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    const auto& records = _side == Side::Center ? Fixture().centerRecords : Fixture().edgeRecords;
+    Assert::IsTrue(FixtureCore::WriteStore(port, records, 30 * SECOND).has_value(), L"the fixture must be written");
+    m_simulation.Crash(process);
+  }
+
+  [[nodiscard]] Installation& Of(Side _side)
+  {
+    return m_installations[static_cast<std::size_t>(_side)];
+  }
+  [[nodiscard]] const Installation& Of(Side _side) const
+  {
+    return m_installations[static_cast<std::size_t>(_side)];
+  }
+
+  SimulatedPlatform::SeededChoices m_choices;
+  SimulatedPlatform::Simulation m_simulation;
+  std::array<Installation, 2> m_installations;
+};
+
+} // namespace Neuron::SystemTests

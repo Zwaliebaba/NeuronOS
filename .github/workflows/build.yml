@@ -9,7 +9,7 @@ name: Build
 #
 # The solution and the three checker scripts are in the tree, so no step is guarded on its input
 # any more. A step whose input does not exist yet is guarded on that file and SKIPPED, never faked
-# and never `continue-on-error`: the next one to need that is the first system test.
+# and never `continue-on-error`.
 # Remove such a guard once its input is permanently there; never add one to get past a red build.
 #
 # ── What this builds ───────────────────────────────────────────────────────────────────────
@@ -40,9 +40,9 @@ name: Build
 #
 # AND FUZZ, the fuzz targets (owner decision, 2026-12-20; ADR-022). Each target in Fuzz/ is built in the
 # Fuzz configuration -- Asan with libFuzzer -- and run for 60 seconds by Build/RunFuzz.py, from seeds it makes fresh:
-# ncc's components of Apps/CompilerTests and Pasm's of the seed text in RunFuzz.py, and the descriptions cut from
-# both. Sixty seconds is a smoke test: it finds what is shallow and proves the target still runs. Deep fuzzing is a
-# longer run on a developer's machine.
+# ncc's components of Apps/CompilerTests and Pasm's of the seed texts in RunFuzz.py, the descriptions cut from both,
+# programs that call one of them, and what RunFuzz.py says of the others. Sixty seconds is a smoke test: it finds what
+# is shallow and proves the target still runs. Deep fuzzing is a longer run on a developer's machine.
 #
 # ── What is pinned, and what is not ────────────────────────────────────────────────────────
 #
@@ -100,7 +100,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    # The suites alone take over 20 minutes, and clang-tidy follows them.
+    timeout-minutes: 60
 
     env:
       CONFIGURATION: Debug
@@ -179,12 +180,17 @@ jobs:
           foreach ($app in $apps) {
             $component = "x64\$env:CONFIGURATION\$($app.Name).component"
             if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
+            $names = "x64\$env:CONFIGURATION\$($app.Name).names"
+            if (-not (Test-Path $names)) { throw "$($app.Name) built no names beside its component, at $names." }
             Write-Output "app: $component, $((Get-Item $component).Length) bytes"
           }
 
       # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
       # found" as a pass, so an empty result is turned into a failure here: a solution with no test
       # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      #
+      # SystemTests.dll is among them. It starts two real installations and exempts their two gates from loopback
+      # isolation, which takes an administrator: this runner's user is one (ADR-070).
       - name: Run the unit tests
         shell: pwsh
         run: |
@@ -225,7 +231,7 @@ jobs:
     runs-on: windows-2025-vs2026
     # NccCoreTests alone takes 21 to 27 minutes under the sanitizer, depending on the runner: most of it is compiling
     # Libc once for each test that runs a program.
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     env:
       CONFIGURATION: Asan

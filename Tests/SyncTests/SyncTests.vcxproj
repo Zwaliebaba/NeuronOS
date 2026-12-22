@@ -137,10 +137,11 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="SyncMessageTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SyncSamples.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Sync\Sync.vcxproj">

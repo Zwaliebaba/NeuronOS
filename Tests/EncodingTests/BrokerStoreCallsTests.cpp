@@ -46,6 +46,14 @@ void RequireStoreAnswer(std::string_view _hex, const Encoding::StoreToBrokerAnsw
   return answer;
 }
 
+[[nodiscard]] Encoding::SyncScope SampleScope()
+{
+  using Encoding::ScopeReach;
+  return Encoding::NamedObjects{.objects = {{.object = Name(0x68), .reach = ScopeReach::Content},
+                                            {.object = Name(0x73), .reach = ScopeReach::Withheld},
+                                            {.object = Name(0x74), .reach = ScopeReach::Described}}};
+}
+
 [[nodiscard]] Encoding::TakeChain SampleChain()
 {
   return {.device = Name(0x14), .stretch = SomeStretch(), .signatures = {{0x23}, {0x25, 0x26}}};
@@ -66,12 +74,16 @@ public:
                   Encoding::ForgetKeptValue{.name = Name(0x05)}}};
     RequireRequest(SAMPLE_COMMIT_ENTRIES, everyKind);
     RequireRequest(SAMPLE_COMMIT_CREATION, Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {}}}});
+    RequireRequest(SAMPLE_COMMIT_DROP,
+                   Encoding::CommitEntries{.entries = {Encoding::DropKeyEvents{.after = {Name(0x41)}, .names = {Name(0x42), Name(0x43)}}}});
     RequireRequest(SAMPLE_READ_KEY_EVENTS, Encoding::ReadKeyEvents{.start = 2});
     RequireRequest(SAMPLE_READ_STORED_CREDENTIALS, Encoding::ReadStoredCredentials{.start = 2});
     RequireRequest(SAMPLE_READ_CHAIN, Encoding::ReadChain{.device = Name(0x14), .after = 7});
     RequireRequest(SAMPLE_BROKER_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x05)});
     RequireRequest(SAMPLE_BROKER_LISTS_KEPT_VALUES, Encoding::ListKeptValues{});
-    RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}});
+    RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = SampleScope()});
+    RequireRequest(SAMPLE_SERVE_SYNC_OF_EVERYTHING,
+                   Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = Encoding::EveryObject{}});
     RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
   }
 
@@ -90,7 +102,8 @@ public:
                   Done<Answer>(Encoding::ChainRead{.stretch = chain.stretch, .signatures = chain.signatures, .isLast = true}));
     RequireAnswer(SAMPLE_NO_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{}));
     RequireAnswer(SAMPLE_BROKER_KEPT_VALUES_LISTED, Done<Answer>(Encoding::KeptValuesListed{.names = {}, .isLast = true}));
-    RequireAnswer(SAMPLE_SYNC_SERVED, Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .message = {0x51}}));
+    RequireAnswer(SAMPLE_SYNC_SERVED,
+                  Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .described = {Name(0x74)}, .message = {0x51}}));
     RequireAnswer(SAMPLE_CREATION_READ, Done<Answer>(Encoding::CreationRead{.change = {0x31}}));
     RequireAnswer(SAMPLE_NO_CREATION_READ, NotDone<Answer>(Outcome::Rejected, DetailNumber(ServiceDetail::NotHere)));
   }
@@ -104,11 +117,49 @@ public:
     RequireStoreRequest(SAMPLE_TAKE_CHAIN, SampleChain());
     RequireStoreRequest(SAMPLE_CARRY_SYNC,
                         Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
-    RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN, Done<StoreAnswer>(Encoding::KeyEventsTaken{
-                                                  .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet}}));
+    RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14)});
+    RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
+    RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
+    RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,
+                       Done<StoreAnswer>(Encoding::KeyEventsTaken{
+                         .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet, RecordVerdict::Spent}}));
     RequireStoreAnswer(SAMPLE_CREDENTIALS_TAKEN, Done<StoreAnswer>(Encoding::CredentialsTaken{.verdicts = {RecordVerdict::NotYet}}));
     RequireStoreAnswer(SAMPLE_CHAIN_TAKEN, Done<StoreAnswer>(Encoding::ChainTaken{.signedUpTo = 8}));
     RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}}));
+  }
+
+  TEST_METHOD(AScopeThatNobodyFilledInNamesNoObject)
+  {
+    // Forgetting to say what two devices share must never come out as everything.
+    const Encoding::ServeSync serve{.device = Name(0x14), .message = {0x51}, .scope = {}};
+    Assert::IsTrue(std::holds_alternative<Encoding::NamedObjects>(serve.scope));
+    Assert::IsTrue(std::get<Encoding::NamedObjects>(serve.scope).objects.empty());
+  }
+
+  TEST_METHOD(AScopeNamesEachObjectOnceInOrderAndAtMostFourThousand)
+  {
+    using Encoding::ScopeReach;
+    const auto write = [](Encoding::NamedObjects _named)
+    {
+      return Encoding::WriteStoreToBrokerAnswer(Done<Encoding::StoreToBrokerAnswer>(Encoding::SyncScopeRead{.scope = std::move(_named)}));
+    };
+    RequireFault(EncodingFault::NotInOrder, write({.objects = {{.object = Name(0x73), .reach = ScopeReach::Content},
+                                                               {.object = Name(0x68), .reach = ScopeReach::Content}}}));
+    RequireFault(EncodingFault::NotInOrder, write({.objects = {{.object = Name(0x68), .reach = ScopeReach::Content},
+                                                               {.object = Name(0x68), .reach = ScopeReach::Described}}}));
+    RequireFault(EncodingFault::NameMissing, write({.objects = {{.object = {}, .reach = ScopeReach::Content}}}));
+    RequireFault(EncodingFault::UnknownNumber, write({.objects = {{.object = Name(0x68), .reach = static_cast<ScopeReach>(4)}}}));
+    Encoding::NamedObjects many;
+    for (std::uint32_t number = 0; number != Encoding::SYNC_SCOPE_OBJECTS_MAX + 1; ++number)
+    {
+      Crypto::Hash256 object = Name(0x01);
+      object[30] = static_cast<std::uint8_t>(number >> 8u);
+      object[31] = static_cast<std::uint8_t>(number);
+      many.objects.push_back({.object = object, .reach = ScopeReach::Content});
+    }
+    RequireFault(EncodingFault::CountOutOfRange, write(many));
+    many.objects.pop_back();
+    Assert::IsTrue(write(many).has_value());
   }
 
   TEST_METHOD(ACommitHasOneToSixtyFourEntries)
@@ -119,6 +170,17 @@ public:
     Assert::IsTrue(Encoding::WriteBrokerToStore(commit).has_value());
     commit.entries.push_back(commit.entries[0]);
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteBrokerToStore(commit));
+  }
+
+  TEST_METHOD(ADropHasACommitToItself)
+  {
+    const Encoding::DropKeyEvents drop{.after = {}, .names = {Name(0x42)}};
+    Assert::IsTrue(Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop}}).has_value());
+    RequireFault(EncodingFault::Contradiction,
+                 Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop, Encoding::ForgetKeptValue{.name = Name(0x05)}}}));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {drop, drop}}));
+    const Encoding::DropKeyEvents turned{.after = {}, .names = {Name(0x43), Name(0x42)}};
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {turned}}));
   }
 
   TEST_METHOD(ALinkSaysWhoseChainItIsOn)
