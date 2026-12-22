@@ -32,16 +32,17 @@ namespace Neuron::PlatformTests
 namespace
 {
 
-/// Whether the probe is built beside this suite: it is in every configuration but Asan.
-bool ProbeIsBuilt()
-{
+/// A test that needs the probe, which Asan does not build. There it is marked as ignored, so that vstest counts it as skipped and not
+/// as passed (ADR-070).
 #if defined(__SANITIZE_ADDRESS__)
-  Logger::WriteMessage("PortProbe is not built in Asan: skipped\n");
-  return false;
+#   define PROBE_TEST_METHOD(_name)     \
+     BEGIN_TEST_METHOD_ATTRIBUTE(_name) \
+     TEST_IGNORE()                      \
+     END_TEST_METHOD_ATTRIBUTE()        \
+     TEST_METHOD(_name)
 #else
-  return true;
+#   define PROBE_TEST_METHOD(_name) TEST_METHOD(_name)
 #endif
-}
 
 constexpr std::string_view PROBE = "PortProbe";
 // Starting a process and hearing from it takes well under a second; this long is a process that will not answer.
@@ -191,10 +192,8 @@ public:
     }
   }
 
-  TEST_METHOD(AProcessGetsItsStartupBytesAndChannelsInOrder)
+  PROBE_TEST_METHOD(AProcessGetsItsStartupBytesAndChannelsInOrder)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto first = CreatePair(*port);
     const auto second = CreatePair(*port);
@@ -219,10 +218,8 @@ public:
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process]);
   }
 
-  TEST_METHOD(AProcessThatEndsSaysHow)
+  PROBE_TEST_METHOD(AProcessThatEndsSaysHow)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto process = StartProbe(*port, "exit\n7", {});
     Heard heard;
@@ -230,10 +227,8 @@ public:
     Assert::AreEqual<std::uint32_t>(7u, heard.ended[process]);
   }
 
-  TEST_METHOD(AStoppedProcessEndsAtOnce)
+  PROBE_TEST_METHOD(AStoppedProcessEndsAtOnce)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto pair = CreatePair(*port);
     const std::array handed{pair.second};
@@ -244,14 +239,12 @@ public:
               [&] { return heard.ended.contains(process) && std::ranges::find(heard.closed, pair.first) != heard.closed.end(); });
   }
 
-  TEST_METHOD(AProgramWhoseConsoleIsClosedHasTimeToStop)
+  PROBE_TEST_METHOD(AProgramWhoseConsoleIsClosedHasTimeToStop)
   {
-    if (!ProbeIsBuilt())
-      return;
     // As a person starts the launcher: not through a port, and in a console of its own, whose window is not shown.
     HMODULE suite = nullptr;
     Assert::IsTrue(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                      reinterpret_cast<LPCWSTR>(&ProbeIsBuilt), &suite) != FALSE);
+                                      reinterpret_cast<LPCWSTR>(&InstallationFolder), &suite) != FALSE);
     std::array<wchar_t, 1024> module{};
     const DWORD length = GetModuleFileNameW(suite, module.data(), static_cast<DWORD>(module.size()));
     Assert::IsTrue(length > 0 && length < module.size());
@@ -276,10 +269,8 @@ public:
     Assert::AreEqual<DWORD>(42u, status);
   }
 
-  TEST_METHOD(AChannelHandedToARunningProcessArrivesWithItsLabel)
+  PROBE_TEST_METHOD(AChannelHandedToARunningProcessArrivesWithItsLabel)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto process = StartProbe(*port, "handed", {}, true);
     const auto pair = CreatePair(*port);
@@ -294,10 +285,8 @@ public:
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process]);
   }
 
-  TEST_METHOD(AChannelIsHandedOnlyUnusedAndOnlyToAProcessThatReceivesThem)
+  PROBE_TEST_METHOD(AChannelIsHandedOnlyUnusedAndOnlyToAProcessThatReceivesThem)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto receiver = StartProbe(*port, "wait", {}, true);
     const auto other = StartProbe(*port, "wait", {});
@@ -322,10 +311,8 @@ public:
     WaitUntil(*port, heard, [&] { return heard.ended.contains(receiver) && heard.ended.contains(other); });
   }
 
-  TEST_METHOD(AProcessGrantedTheNetworkOpensASocketAndSends)
+  PROBE_TEST_METHOD(AProcessGrantedTheNetworkOpensASocketAndSends)
   {
-    if (!ProbeIsBuilt())
-      return;
     auto port = OpenLauncher();
     const auto pair = CreatePair(*port);
     const std::array handed{pair.second};
@@ -345,10 +332,8 @@ public:
     Assert::IsTrue(reports[1] == "send done" || reports[1] == "send 6", std::wstring(reports[1].begin(), reports[1].end()).c_str());
   }
 
-  TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)
+  PROBE_TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)
   {
-    if (!ProbeIsBuilt())
-      return;
     // A file this account can read, the account's own profile, this process and the folder of the probe's own
     // AppContainer: none of them is the probe's to reach.
     const auto readable = InstallationFolder() / L"Readable.txt";
