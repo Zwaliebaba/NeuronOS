@@ -24,7 +24,7 @@ inline constexpr std::uint64_t WAIT_FOREVER = std::numeric_limits<std::uint64_t>
 struct NextTurn
 {
   std::uint64_t deadlineNanoseconds = WAIT_FOREVER;
-  std::optional<std::uint32_t> exitStatus;
+  std::optional<std::uint32_t> exitStatus = std::nullopt;
 };
 
 /// One process's code. It is given its port when it is made, and keeps no state anywhere but in itself. It never calls
