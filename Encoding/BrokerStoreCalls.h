@@ -124,7 +124,7 @@ struct ReadStoredCredentials
 struct ReadChain
 {
   Crypto::Hash256 device{};
-  std::uint64_t after = 0; // the entries above this number
+  std::uint64_t after = 0; // the items above this number
 
   bool operator==(const ReadChain&) const = default;
 };
@@ -167,7 +167,7 @@ struct StoredCredentialsRead
 
 struct ChainRead
 {
-  std::vector<ChainEntry> entries;
+  ChainStretch stretch;
   std::vector<std::vector<std::uint8_t>> signatures; // SignatureRecords: the latest held for each working key
   bool isLast = false;
 
@@ -206,7 +206,7 @@ struct TakeCredentials
 struct TakeChain
 {
   Crypto::Hash256 device{};
-  std::vector<ChainEntry> entries;
+  ChainStretch stretch;
   std::vector<std::vector<std::uint8_t>> signatures; // SignatureRecords over links of it
 
   bool operator==(const TakeChain&) const = default;

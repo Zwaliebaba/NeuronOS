@@ -137,6 +137,7 @@ struct Expr
   ExprKind kind = ExprKind::Integer;
   Operator op = Operator::None;
   bool isLvalue = false;
+  bool isRetry = false; // Call: `NC_RETRY` of it, a call of a write on a splittable interface (ADR-047)
   TypeId type = NO_TYPE;
   TypeId operationType = NO_TYPE; // CompoundAssign: see Operator. ImportHandle: the interface's struct type
   Place place;

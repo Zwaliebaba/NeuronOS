@@ -3,9 +3,8 @@
 **Status:** in force in the code. Fourteen points are the owner's decisions of 2026-12-19 and are
 marked *(owner)*; five of them changed what was first built — three answering the independent
 review, two answering what this ADR first left open — and each says so. Everything else was
-settled while building, from [Components.md](../Components.md#interfaces), and is for the owner
-to confirm. This is the least
-reviewed part of the design, so the list is long on purpose.
+settled while building, from [Components.md](../Components.md#interfaces), and was
+confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 

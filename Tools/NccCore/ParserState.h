@@ -516,6 +516,7 @@ private:
   [[nodiscard]] Result<ExprId> ParseSizeof();
   [[nodiscard]] Result<ExprId> ParseAlignof();
   [[nodiscard]] Result<ExprId> ParseImport();
+  [[nodiscard]] Result<ExprId> ParseRetry();
   [[nodiscard]] Result<ExprId> ParseGeneric();
   [[nodiscard]] Result<TextEncoding> StringEncodingAhead() const;
   [[nodiscard]] Result<ConstantValue> ParseConstantExpression();
@@ -544,6 +545,8 @@ private:
   [[nodiscard]] bool IsPointerAssignable(TypeId _left, TypeId _right);
   [[nodiscard]] bool ArePointeesCompatible(TypeId _left, TypeId _right);
   [[nodiscard]] bool IsNodiscardCall(ExprId _expr) const noexcept;
+  /// A call, by its name, of an operation that is a write on a splittable interface.
+  [[nodiscard]] bool IsSplittableWrite(ExprId _expr) const noexcept;
 
   // ---- ParserInitializers.cpp ------------------------------------------------------------------------------------
   /// `_parsed`: the initializer's expression, already parsed after the `=` at `_equalsPlace` (an inferred type's).

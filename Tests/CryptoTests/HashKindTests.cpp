@@ -50,7 +50,8 @@ Crypto::Hash256 HashFromHex(std::string_view _hex)
 constexpr std::initializer_list<HashKind> EVERY_KIND = {
   HashKind::Blob,        HashKind::Chunk,           HashKind::Change,    HashKind::Manifest, HashKind::KeyEvent,
   HashKind::EpochRecord, HashKind::Component,       HashKind::Interface, HashKind::KeyGroup, HashKind::WorkingKeyCertificate,
-  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,      HashKind::Intent,   HashKind::Request};
+  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,      HashKind::Intent,   HashKind::Request,
+  HashKind::ChainLink};
 
 } // namespace
 
@@ -76,6 +77,7 @@ public:
     Assert::AreEqual(std::uint32_t{13}, static_cast<std::uint32_t>(HashKind::Call));
     Assert::AreEqual(std::uint32_t{14}, static_cast<std::uint32_t>(HashKind::Intent));
     Assert::AreEqual(std::uint32_t{15}, static_cast<std::uint32_t>(HashKind::Request));
+    Assert::AreEqual(std::uint32_t{16}, static_cast<std::uint32_t>(HashKind::ChainLink));
   }
 
   TEST_METHOD(KnownAnswers)

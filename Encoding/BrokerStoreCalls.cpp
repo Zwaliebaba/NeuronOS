@@ -107,7 +107,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainRead>& _read) noexcept
 {
-  DescribeChainEntries(_archive, _read.entries);
+  Describe(_archive, _read.stretch);
   _archive.List(_read.signatures, 0, SERVICE_LIST_MAX,
                 [&_archive](auto& _signatures) { DescribeRecordBytes(_archive, _signatures, SIGNATURE_RECORD_BYTES_MAX); });
   _archive.Flag(_read.isLast);
@@ -132,7 +132,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TakeChain>& _take) noexcept
 {
   DescribeName(_archive, _take.device);
-  DescribeChainEntries(_archive, _take.entries);
+  Describe(_archive, _take.stretch);
   _archive.List(_take.signatures, 0, SERVICE_LIST_MAX,
                 [&_archive](auto& _signatures) { DescribeRecordBytes(_archive, _signatures, SIGNATURE_RECORD_BYTES_MAX); });
 }

@@ -25,7 +25,8 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
 
 # The kinds of a hash (Design/Objects.md, "What an object is").
 KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
-KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST = range(9, 16)
+KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST, \
+  KIND_CHAIN_LINK = range(9, 17)
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -167,22 +168,20 @@ def calls():
   delegated = name(0x74) + optional(name(0x75) + optional(name(0x76)))
   remote = POSITION + name(0x77) + u64(START) + u64(5_000_000_000) + u32(65536)
   return {
-    "ChannelRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(1) + u64(1) + listed([]) + values,
-    "ChannelWrite": VERSION + interface + u32(0) + u8(2) + intent + u8(3) + u8(1) + u64(2) + listed([u64(9), u64(4)]) + sized(b""),
-    "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(2) + SIGNER + remote + plain + listed([]) + values,
-    "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + u8(2) + SIGNER + link_place(8, 0x61) + remote
+    "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + SIGNER + remote + plain + listed([]) + values,
+    "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + SIGNER + link_place(8, 0x61) + remote
                         + delegated + listed([plain]) + values,
-    "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + u8(2) + SIGNER + remote + delegated + listed([plain])
+    "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + SIGNER + remote + delegated + listed([plain])
                     + values,
   }
 
 
 def answers():
   return {
-    "AnswerDone": VERSION + u8(1) + u8(2) + u32(0) + u8(0) + u8(1) + listed([u64(5)]) + sized(b"\x01\x02\x03"),
-    "AnswerOwed": VERSION + u8(1) + u8(2) + u32(256) + u8(1) + u8(2) + listed([name(0x73) + u8(0)]) + sized(b""),
-    "AnswerRejected": VERSION + u8(10) + u8(1) + u32(4) + u8(0) + u8(1) + listed([]) + sized(b""),
-    "AnswerNeedsChecking": VERSION + u8(14) + u8(3) + u32(0) + u8(0) + u8(2) + listed([]) + sized(b""),
+    "AnswerDone": VERSION + u8(1) + u8(2) + u32(0) + u8(0) + listed([name(0x73) + u8(0)]) + sized(b"\x01\x02\x03"),
+    "AnswerOwed": VERSION + u8(1) + u8(2) + u32(256) + u8(1) + listed([name(0x73) + u8(0)]) + sized(b""),
+    "AnswerRejected": VERSION + u8(10) + u8(1) + u32(4) + u8(0) + listed([]) + sized(b""),
+    "AnswerNeedsChecking": VERSION + u8(14) + u8(3) + u32(0) + u8(0) + listed([]) + sized(b""),
   }
 
 
@@ -217,13 +216,24 @@ def samples():
   return found
 
 
+def follow_chain(device, items):
+  """The link after the last of `items`, the names of the first items on the chain of `device`."""
+  previous = ZEROS
+  for number, item in enumerate(items, start=1):
+    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + item)
+  return previous
+
+
 def named_values():
-  """Names that are not the hash of a whole record: a key group's, a derived intent's and a request's fingerprint."""
+  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint and a
+  chain's links."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
     "DerivedIntent": hash_of(KIND_INTENT, name(0x72) + u64(3)),
     "RequestFingerprint": hash_of(KIND_REQUEST, request),
+    "FirstLink": follow_chain(name(0x11), [name(0xB1)]),
+    "ThirdLink": follow_chain(name(0x11), [name(0xB1), name(0xB2), name(0xB3)]),
   }
 
 

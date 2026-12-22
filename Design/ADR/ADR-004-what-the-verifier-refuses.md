@@ -2,7 +2,7 @@
 
 **Status:** in force in the code. The rules marked *owner* were decided by the owner on
 2026-12-19. The rest follow from [Components.md](../Components.md), were settled while writing the
-verifier, and are for the owner to confirm.
+verifier, and were confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 

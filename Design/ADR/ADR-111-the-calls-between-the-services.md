@@ -70,6 +70,12 @@ decision in one place, and the call comes back to the runtime as *serve a call*.
 It names a handle by number alone, and the runtime looks up what the number leads to. A call out has no intent, only the
 two numbers the runtime derives it from.
 
+### No record is shared with the wire
+
+ADR-043's first form had one call record for a channel and for a datagram. An instance can't fill it, because it knows no
+intent, and between services it says too little. So a channel has the calls listed here, and `CallRecord` and
+`AnswerRecord` are only what passes between machines. Their choice between the two, a byte each, is gone.
+
 ### Ceilings
 
 A record has at most 16 MiB, which is the IPC's own. A list has at most 1,024 elements unless the table says otherwise,
@@ -99,7 +105,9 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 **Shared parts**
 
 - *Granted*: capability; rights, four bytes; optionally when it expires, time.
-- *Entry of a chain*: number, eight bytes; the item, name; the item before, a hash that is zero for number 1 alone.
+- *Entry of a chain*: number, eight bytes; the item, name; the link before it, a hash that is zero for number 1 alone.
+- *Stretch of a chain*: the link it starts after; a list of the items' names, in order. The links in between are worked
+  out from these and not stated, so that nobody believes one that was only stated.
 - *Kept value*: name; bytes. *Set* values are in the order of their names.
 - *Served intent*: intent, name; caller, principal; fingerprint, name; its end, time; the reply, bytes.
 - *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag.
@@ -170,7 +178,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget | refusal |
 | 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
-| 4 Read a chain | device, name; the number to start after | entries that follow each other; signature records; last, flag |
+| 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
 | 5, 6 Kept values | as the runtime's 7 and 8 | the same |
 | 7 Serve sync | device, name; message, bytes | the objects it concerns, names; message, bytes |
 
@@ -180,7 +188,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 |---|---|---|
 | 1 Take key events | a list of: event and signatures, bytes | for each: 1 taken, 2 refused, 3 not yet |
 | 2 Take credentials | credentials, bytes | the same for each item |
-| 3 Take a chain | device, name; entries that follow each other; signature records | the last number a signature covers |
+| 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
 | 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |
 
 **Broker to gate**, 1 send datagrams, and **gate to broker**, 1 a message arrived: address; a list of datagrams, bytes.
@@ -208,7 +216,7 @@ Neither has results.
   changes of every byte. The rules a call has beyond that are broken one at a time.
 - **`Fuzz/ServiceCallsFuzz` runs all 22 readers**, chosen by an input's first byte, from the same samples.
 - **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, and the target under
-  clang 18's libFuzzer with both: 14.4 million inputs in 91 seconds, clean. Three rules were taken out one at a time, and a
+  clang 18's libFuzzer with both: 7.6 million inputs in 46 seconds, clean. Three rules were taken out one at a time, and a
   test failed for each.
 
 ## What this forecloses

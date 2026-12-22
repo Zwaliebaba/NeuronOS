@@ -76,7 +76,8 @@ struct AddDevice
   bool operator==(const AddDevice&) const = default;
 };
 
-/// The one event a device signs, and so the one that is a link on a signing chain.
+/// The one event a device signs, and so the one that is a link on a signing chain. It is signed over that link, which
+/// its own fields give, so a device that holds nothing else of the chain can check it.
 struct SuspendDevice
 {
   SigningDevice signer;

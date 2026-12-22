@@ -40,14 +40,41 @@ before every allocation (R16), and a kind in every hash and an algorithm in ever
 - **A thing is named by the hash of its bytes with its kind, and its signatures lie beside it**, in a
   `SignatureRecord`. A name then depends on no signature. ECDSA, which key hardware uses, gives a different signature
   each time, and one signature on a chain covers every item behind it.
+- **What has a place on a chain is signed over its link, and anything else over its name.** See
+  [The signing chain](#the-signing-chain).
 - **A device is named by the hash of the event that added it.** An object is named by the hash of the change that
   created it.
 - **Keys that are used together are a key group**: one to four keys of different algorithms, in ascending order. Where
   any one of several is enough, as with the root keys, each is a group. That says both things Identity.md asks for
   without a field for it. A group is named by its hash, which is also what the inception event commits to for the
   fallback key. A wrapping scheme that is itself made of two, as X-Wing is, is one key of one algorithm. A group has no version, because the commitment has to be checkable for as long as the identity exists.
-- **Seven kinds of hash are added**, taking the next numbers: key group 9, working-key certificate 10, token 11,
-  hosting decision 12, call 13, intent 14 and request 15.
+- **Eight kinds of hash are added**, taking the next numbers: key group 9, working-key certificate 10, token 11,
+  hosting decision 12, call 13, intent 14, request 15
+  and chain link 16.
+
+### The signing chain
+
+A **link** is the hash, as a chain link, of the device (32 bytes), the item's number (eight), the link before it (32,
+zero for number 1) and the item's own name (32). An item's place holds the link before it, a cut and an heir's start name
+a link, and the signature on an item with a place is made over its link.
+
+The first form of this ADR had the item's own name in all three. That was wrong, and the thread that writes the calls
+between the services found it. Identity.md has every device keep every other's chain, also without the items: a number
+and two hashes for each. But which item another one follows stood only in that item's bytes, so such a device had to
+take the word of whoever passed the chain on. A stolen device could sign new work numbered 8, show it as what the
+signed item 9 follows, and have it stand below a cut at 9. Checking each item's own signature does not help, because
+that device holds the key.
+
+With links, a receiver works out each link from the names alone (`FollowChain`). Another item, order, number or device
+gives another link at the end than the one that was signed or that the cut names. Three things follow:
+
+- **An item gives its own link**, from its signer, its place and its name. So a suspension is still accepted by a device
+  that holds nothing else of the chain, as Identity.md asks.
+- **What an item says of its place is not what puts it there.** An item whose device, number or previous link differ from
+  the stretch it is shown in has another link, and so isn't on that chain. Only its signer can make one, and it counts
+  for nothing.
+- **Which certificate an item was made under is not in the link**, so a device without the item can't tell which working
+  key has to cover it. It needs to only when it judges the item, and then it has it.
 
 ### Ceilings
 
@@ -64,9 +91,9 @@ A public key has at most 4,096 bytes and a signature 65,536. Whole records have 
 ## The records
 
 *Name* is a 32-byte hash that is not zero. *Position* is a list of the names of the newest key events the signer knew.
-*Group* is a key group. *Link* is a number of eight bytes and a hash, both zero for the place before the first item.
+*Group* is a key group. *Link* is a number of eight bytes and a link's hash, both zero for the place before the first item.
 *Signer* is the names of a device and of its working key's certificate. *Place* is an item's number on its signer's
-chain and the hash of the item before it, which is zero for number 1. *Delegation* is the name of a token and,
+chain and the hash of the link before it, which is zero for number 1. *Delegation* is the name of a token and,
 optionally, of a hosting decision. A *time* is eight bytes of nanoseconds since 1970, from 1 to 2^63 - 1. Every record
 has its version in front, and the fields follow in this order.
 
@@ -108,15 +135,14 @@ caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a bu
 bytes; content version, four bytes; and the chunks in order, each as three names: its address, its epoch and its writer.
 
 **Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
-and its end, time; evidence: 1 yours, 2 attested, 3 signed; the route; the values.
-
-- 1, on a channel: the handle, eight bytes, and a list of the handles that are passed.
-- 2, to a machine: signer; for a first send, its place; position; receiver, name; signed, time; time left, eight bytes of
-  nanoseconds; the longest answer, four bytes; the capability, which is an object's name and optionally a delegation; and
-  a list of the capabilities that are passed.
+and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; position; receiver, name; signed, time;
+time left, eight bytes of nanoseconds; the longest answer, four bytes; the capability, which is an object's name and
+optionally a delegation; a list of the capabilities that are passed; the values. A call between two processes of one
+machine has other records ([ADR-111](ADR-111-the-calls-between-the-services.md)).
 
 **Answer**: outcome, one byte, as [Failure.md](../Failure.md#outcomes) numbers them; effect: 1 none, 2 done, 3 unknown;
-detail, four bytes; whether work is owed, flag; what is passed back, 1 on a channel or 2 from a machine; the values.
+detail, four bytes; whether work is owed, flag; a list of the capabilities that are
+passed back; the values.
 
 **Credentials**: a list, in the order of the items' names, of: 1 a certificate, 2 a token or 3 a hosting decision; the
 record, as bytes; its signature record, as bytes.
@@ -124,7 +150,7 @@ record, as bytes; its signature record, as bytes.
 **Signature record**: subject, the hash that is signed; a list, in the order of the groups' names, of: the group, name;
 and its signatures, each an algorithm and bytes.
 
-Two hashes are not of a whole record. **A derived intent** is the hash, as an intent, of the parent intent and the
+Three hashes are not of a whole record. **A link** is [above](#the-signing-chain). **A derived intent** is the hash, as an intent, of the parent intent and the
 call's index, eight bytes. **A request's fingerprint** is the hash, as a request, of a version, the interface, the
 operation, the evidence, the capability's object, the list of the passed objects, and the values.
 
@@ -141,7 +167,7 @@ These went beyond what the design says, or chose where it left a choice:
 - **A token is named in a call by its hash and travels beside it**, in a credentials record, only when the receiver may
   not have it. This settles the question Identity.md left to the call's encoding. A receiver without it answers
   *rejected*, with nothing done, and the call is sent again with it.
-- **The time left is in the call between machines only.** On a channel it is in the IPC's framing, which fills it in
+- **The time left is in the call between machines.** Between two processes it is in the IPC's framing, which fills it in
   when it sends.
 - **An answer carries no evidence yet**, because the first stage runs nothing on untrusted compute. Evidence comes with
   version 2 of the answer.
@@ -151,11 +177,14 @@ These went beyond what the design says, or chose where it left a choice:
 
 ## How it was tested
 
-- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 37 samples, at
+- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 35 samples, at
   least one of every record and every kind of key event, and the names of those that have one from Python's `hashlib`.
+  It works out a chain's links too.
   `EncodingTests` builds the same values in C++ and gets the same bytes and names, both ways.
 - **The rules are broken one at a time**, by values the writer has to refuse. On most samples, every shorter length, a byte too many, another version, and
   three changes of every byte are tried: whatever is still accepted is written back as the same bytes.
+- **A chain is forged** in `SigningChainTests`: an item is exchanged, left out, added, moved, or shown on another
+  device's chain, and no such chain ends at the signed link.
 - **`Fuzz/EncodingFuzz` runs all ten readers**, chosen by an input's first byte, from the same samples.
 - **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, under g++ and
   clang 23.1.7 at `-O2`, and the target under clang's libFuzzer: 4.1 million inputs
@@ -171,7 +200,7 @@ MSVC builds it in CI only, and nothing here has run on ARM64.
 
 ## What this forecloses
 
-- **The layouts and the seven kinds.** From the first record that is kept, a change is a new version.
+- **The layouts and the eight kinds.** From the first record that is kept, a change is a new version.
 - **More than 65,536 chunks in one version**, until manifests have a second version or a second level.
 - **Two keys of one algorithm in one group.** Where either is enough they are two groups.
 - **Naming a machine that is not in the key-event log** as a call's receiver. How such a machine is named is open.

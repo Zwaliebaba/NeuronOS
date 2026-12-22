@@ -35,8 +35,8 @@ imports each interface once, so `NC_IMPORT(Type)` names one handle.
   - **A followed call** on an import's handle, with the set S before it: if no state of S allows the operation, the
     call is reported. Otherwise the set after it is the *done* and *none* states of each state of S that allows it,
     together with each state of S that does not, since a refused call changes nothing.
-  - **After *timed out*, the runtime's state is unknown** until the intent is resolved, and C has no way yet to ask
-    for the retry that resolves it ([Compiler.md](../Compiler.md#deferred)). The check takes the call's *done* and
+  - **After *timed out*, the runtime's state is unknown** until the intent is resolved. The retry that resolves it has a
+    rule of its own ([ADR-047](ADR-047-asking-for-a-retry-in-c.md)). The check takes the call's *done* and
     *none* states, which allow at least what the unknown state does, so it reports nothing the runtime could allow.
   - **A call of an operation whose handle is not followed**, or that is given another interface's handle, leaves every
     interface it could reach in any state its protocol can reach.
