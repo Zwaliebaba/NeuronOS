@@ -144,6 +144,7 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
+  "EncodingFuzz": "Fuzz/EncodingFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -209,6 +210,8 @@ ALLOWED_DEPENDENCIES = {
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of every reader in Encoding (ADR-043).
+  "EncodingFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   # A call's record is bytes to Ipc, so it meets no Encoding; PCode is for the outcome of a call without an answer (ADR-044).
   "Ipc": {"Platform", "PCode", "CoreLibrary"},
   "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},

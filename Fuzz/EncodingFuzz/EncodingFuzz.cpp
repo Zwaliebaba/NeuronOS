@@ -1,0 +1,90 @@
+// Fuzz/EncodingFuzz/EncodingFuzz.cpp
+//
+// The fuzz target of every reader in Encoding (AGENTS.md §3; ADR-043). The first byte of an input says which record
+// the rest is, so that one target covers them all, in the order of RECORDS in Build/EncodingSamples.py, which makes
+// the seeds.
+//
+// What a reader accepts must be written back as the bytes it was read from: a value has one spelling, or the same
+// thing has two hashes (AGENTS.md R21). What it refuses must have a reason. Anything else stops the process, and
+// libFuzzer keeps the input that did it.
+#include "pch.h"
+#include "Encoding/AnswerRecord.h"
+#include "Encoding/CallRecord.h"
+#include "Encoding/Change.h"
+#include "Encoding/Credentials.h"
+#include "Encoding/EncodingFault.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
+#include "Encoding/Token.h"
+#include "Encoding/WorkingKeyCertificate.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <span>
+#include <variant>
+
+namespace Neuron::EncodingFuzz
+{
+namespace
+{
+
+/// Stops the process when a promise does not hold: libFuzzer reports it and keeps the input.
+void Require(bool _holds) noexcept
+{
+  if (!_holds)
+  {
+    std::abort();
+  }
+}
+
+template <auto Read, auto Write> void CheckRecord(std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto record = Read(_bytes);
+  if (!record)
+  {
+    Require(record.error() != Encoding::EncodingFault::None);
+    return;
+  }
+  const auto written = Write(*record);
+  Require(written.has_value() && std::ranges::equal(*written, _bytes));
+}
+
+void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
+{
+  CheckRecord<Encoding::ReadCallRecord, Encoding::WriteCallRecord>(_bytes);
+  // Every call to another machine that is read has a fingerprint, and no other call does.
+  const auto call = Encoding::ReadCallRecord(_bytes);
+  Require(!call || Encoding::FingerprintOf(*call).has_value() == std::holds_alternative<Encoding::MachineRoute>(call->route));
+}
+
+using Check = void (*)(std::span<const std::uint8_t>) noexcept;
+
+constexpr std::array<Check, 10> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+                                       CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
+                                       CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
+                                       CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
+                                       CheckRecord<Encoding::ReadChange, Encoding::WriteChange>,
+                                       CheckRecord<Encoding::ReadManifest, Encoding::WriteManifest>,
+                                       CheckCallRecord,
+                                       CheckRecord<Encoding::ReadAnswerRecord, Encoding::WriteAnswerRecord>,
+                                       CheckRecord<Encoding::ReadCredentials, Encoding::WriteCredentials>,
+                                       CheckRecord<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>};
+
+} // namespace
+} // namespace Neuron::EncodingFuzz
+
+// libFuzzer's entry, with the name and the signature it calls (R4). It returns 0, as libFuzzer asks.
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* _data, std::size_t _size)
+{
+  const std::span<const std::uint8_t> bytes(_data, _size);
+  if (!bytes.empty() && bytes[0] < Neuron::EncodingFuzz::CHECKS.size())
+  {
+    Neuron::EncodingFuzz::CHECKS[bytes[0]](bytes.subspan(1));
+  }
+  return 0;
+}
