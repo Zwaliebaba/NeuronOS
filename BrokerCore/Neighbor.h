@@ -47,6 +47,8 @@ public:
   /// Makes the calls that wait, as far as there is room, and sends what is to be sent.
   void Send(std::uint64_t _nowNanoseconds) noexcept;
 
+  /// Whether Send has something to do that it had not when it was last called.
+  [[nodiscard]] bool IsDue() const noexcept;
   [[nodiscard]] bool IsClosed() const noexcept;
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() noexcept;
 
@@ -64,6 +66,7 @@ private:
   Ipc::ChannelLink m_link;
   std::deque<WaitingCall> m_waiting;
   std::map<Ipc::OutgoingCallId, OnResult> m_made;
+  bool m_hasAnswered = false; // since Send was last called
   bool m_isFull = false; // until the other end says that there is room again
   bool m_isClosed = false;
 };

@@ -26,6 +26,7 @@ std::size_t Neighbor::WaitingCount() const noexcept
 
 bool Neighbor::Answer(Ipc::IncomingCallId _call, std::vector<std::uint8_t>&& _record) noexcept
 {
+  m_hasAnswered = true;
   const auto answered = m_link.Calls().Answer(_call, std::move(_record));
   // A call that is gone, or a channel that is, has nobody left to answer.
   return answered || answered.error() != Ipc::CallFault::TooLarge;
@@ -33,6 +34,7 @@ bool Neighbor::Answer(Ipc::IncomingCallId _call, std::vector<std::uint8_t>&& _re
 
 void Neighbor::Refuse(Ipc::IncomingCallId _call) noexcept
 {
+  m_hasAnswered = true;
   static_cast<void>(m_link.Calls().Refuse(_call));
 }
 
@@ -81,6 +83,7 @@ std::optional<Ipc::CallArrived> Neighbor::NextCall() noexcept
 
 void Neighbor::Send(std::uint64_t _nowNanoseconds) noexcept
 {
+  m_hasAnswered = false;
   // A continuation may make further calls, so each one is taken out before it is told.
   std::vector<WaitingCall> late;
   for (auto call = m_waiting.begin(); call != m_waiting.end();)
@@ -119,6 +122,11 @@ void Neighbor::Send(std::uint64_t _nowNanoseconds) noexcept
     call.onResult(Ipc::CallEnd::NotSent);
   }
   m_link.SendWaiting();
+}
+
+bool Neighbor::IsDue() const noexcept
+{
+  return !m_isClosed && (m_hasAnswered || (!m_waiting.empty() && !m_isFull));
 }
 
 bool Neighbor::IsClosed() const noexcept

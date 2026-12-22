@@ -1,0 +1,68 @@
+// BrokerCore/ServingParts.h
+//
+// What the parts of the broker that serve calls have in common (ADR-050), and how they answer.
+#pragma once
+
+#include "BrokerCore/Authority.h"
+#include "BrokerCore/CheckRunner.h"
+#include "BrokerCore/Committer.h"
+#include "BrokerCore/DeviceWatch.h"
+#include "BrokerCore/IdentityView.h"
+#include "BrokerCore/LocalIdentity.h"
+#include "BrokerCore/Neighbor.h"
+#include "BrokerCore/PeerSessions.h"
+#include "Crypto/Hash256.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/Credentials.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Encoding/ServiceAnswer.h"
+#include "Ipc/CallEvent.h"
+#include "PCode/Outcome.h"
+#include "Platform/Port.h"
+
+#include <cstdint>
+#include <span>
+
+namespace Neuron::BrokerCore
+{
+
+/// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
+struct ServingParts
+{
+  Platform::Port& port;
+  Neighbor& store;
+  Neighbor& runtime;
+  LocalIdentity& identity;
+  Committer& committer;
+  CheckRunner& checks;
+  PeerSessions& sessions;
+  DeviceWatch& watch;
+  IdentityView& view;
+};
+
+/// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.
+[[nodiscard]] std::uint32_t DetailOf(Refusal _refusal) noexcept;
+[[nodiscard]] constexpr std::uint32_t DetailOf(PCode::Detail _detail) noexcept
+{
+  return static_cast<std::uint32_t>(_detail);
+}
+[[nodiscard]] constexpr std::uint32_t DetailOf(Encoding::ServiceDetail _detail) noexcept
+{
+  return static_cast<std::uint32_t>(_detail);
+}
+
+/// An answer that leaves the caller's room is answered without its results. One whose effect was done then says that it
+/// needs checking, and never that nothing happened.
+void Answer(Neighbor& _runtime, Ipc::IncomingCallId _call, const Encoding::RuntimeToBrokerAnswer& _answer) noexcept;
+void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreToBrokerAnswer& _answer) noexcept;
+
+/// Whether something of these objects may be sent to a device (Design/Execution.md, "Egress"; Design/ActiveObjects.md,
+/// "Nodes"). The device is one of yours, neither removed nor suspended, and a node is sent only what is hosted on it.
+[[nodiscard]] std::expected<void, Refusal> CheckEgress(const LocalIdentity& _identity, const Crypto::Hash256& _device,
+                                                       std::span<const Crypto::Hash256> _objects) noexcept;
+
+/// Takes credentials into the book, and has the store keep those that are new. Nobody waits for that: what is lost in a
+/// crash is offered again by whoever has a use for it.
+[[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const Encoding::Credentials& _credentials) noexcept;
+
+} // namespace Neuron::BrokerCore

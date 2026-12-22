@@ -1,0 +1,115 @@
+// BrokerCore/ServingParts.cpp
+#include "pch.h"
+#include "BrokerCore/ServingParts.h"
+
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+template <class Results>
+void AnswerWith(Neighbor& _neighbor, Ipc::IncomingCallId _call, const Encoding::ServiceAnswer<Results>& _answer,
+                std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> (*_write)(
+                  const Encoding::ServiceAnswer<Results>&) noexcept) noexcept
+{
+  auto record = _write(_answer);
+  if (record && _neighbor.Answer(_call, std::move(*record)))
+  {
+    return;
+  }
+  const bool hasNoEffect = PCode::EffectOf(_answer.outcome) == PCode::Effect::None;
+  record = _write({.outcome = hasNoEffect ? PCode::Outcome::Rejected : PCode::Outcome::NeedsChecking,
+                   .detail = DetailOf(PCode::Detail::ResultTooLarge),
+                   .results = std::nullopt});
+  if (!record || !_neighbor.Answer(_call, std::move(*record)))
+  {
+    // Not even that has room. A call that is refused was never started, which would be untrue for one that was.
+    if (hasNoEffect)
+    {
+      _neighbor.Refuse(_call);
+    }
+  }
+}
+
+} // namespace
+
+std::uint32_t DetailOf(Refusal _refusal) noexcept
+{
+  switch (_refusal)
+  {
+  case Refusal::CreationMissing:
+    return DetailOf(Encoding::ServiceDetail::NotHere);
+  case Refusal::NotHeld:
+    return DetailOf(Encoding::ServiceDetail::TooFarBehind);
+  case Refusal::Invalid:
+    return DetailOf(PCode::Detail::CapabilityInvalid);
+  case Refusal::Expired:
+    return DetailOf(PCode::Detail::CapabilityExpired);
+  case Refusal::Revoked:
+    return DetailOf(PCode::Detail::CapabilityRevoked);
+  case Refusal::NotAHost:
+    break;
+  }
+  return DetailOf(Encoding::ServiceDetail::NotAHost);
+}
+
+void Answer(Neighbor& _runtime, Ipc::IncomingCallId _call, const Encoding::RuntimeToBrokerAnswer& _answer) noexcept
+{
+  AnswerWith(_runtime, _call, _answer, &Encoding::WriteRuntimeToBrokerAnswer);
+}
+
+void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreToBrokerAnswer& _answer) noexcept
+{
+  AnswerWith(_store, _call, _answer, &Encoding::WriteStoreToBrokerAnswer);
+}
+
+std::expected<void, Refusal> CheckEgress(const LocalIdentity& _identity, const Crypto::Hash256& _device,
+                                         std::span<const Crypto::Hash256> _objects) noexcept
+{
+  const Encoding::AddDevice* device = _identity.log.FindDevice(_device);
+  if (device == nullptr || !_identity.log.IsAccepted(_device))
+  {
+    return std::unexpected(Refusal::Revoked);
+  }
+  if (device->role != Encoding::DeviceRole::Node)
+  {
+    return {};
+  }
+  for (const Crypto::Hash256& object : _objects)
+  {
+    if (const auto hosting = _identity.authority.FindHosting(object, _device); !hosting)
+    {
+      return std::unexpected(hosting.error());
+    }
+  }
+  return {};
+}
+
+std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const Encoding::Credentials& _credentials) noexcept
+{
+  CredentialBook::Taken taken = _parts.identity.credentials.Take(_credentials);
+  if (!taken.added.items.empty())
+  {
+    _parts.view.Bump();
+    _parts.committer.Commit(
+      [added = std::move(taken.added)](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
+      {
+        auto record = Encoding::WriteCredentials(added);
+        if (!record)
+        {
+          return std::nullopt;
+        }
+        CommitPlan plan;
+        plan.entries.emplace_back(Encoding::CommitCredentials{std::move(*record)});
+        return plan;
+      },
+      [](CommitEnd&&) {});
+  }
+  return taken.verdicts;
+}
+
+} // namespace Neuron::BrokerCore

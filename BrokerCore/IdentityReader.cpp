@@ -1,0 +1,279 @@
+// BrokerCore/IdentityReader.cpp
+#include "pch.h"
+#include "BrokerCore/IdentityReader.h"
+#include "Crypto/SecureWipe.h"
+#include "Encoding/KeptCalls.h"
+#include "Encoding/ServiceAnswer.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+#include <variant>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+using Encoding::RecordVerdict;
+
+/// The largest answer a page may come in. The store cuts a list to what fits.
+constexpr std::uint32_t PAGE_BYTES_MAX = std::uint32_t{16} * 1024 * 1024;
+
+} // namespace
+
+IdentityReader::IdentityReader(Platform::Port& _port, Neighbor& _store, OnRead&& _onRead) noexcept
+  : m_port(_port),
+    m_store(_store),
+    m_onRead(std::move(_onRead))
+{
+}
+
+template <class Result, class Request, class Fn> void IdentityReader::Ask(const Request& _request, Fn&& _goOn) noexcept
+{
+  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{_request});
+  if (!record)
+  {
+    Fail("a question to the object store could not be written");
+    return;
+  }
+  // Without a deadline: a store that is still reading its files is waited for, and the launcher ends an installation
+  // whose store is gone.
+  m_store.Call(std::move(*record), PAGE_BYTES_MAX, Ipc::NO_DEADLINE,
+               [this, goOn = std::forward<Fn>(_goOn)](CallResult&& _result)
+               {
+                 auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+                 auto answer = bytes != nullptr
+                                 ? Encoding::ReadBrokerToStoreAnswer(*bytes)
+                                 : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
+                                     std::unexpected(Encoding::EncodingFault::Truncated));
+                 if (bytes != nullptr)
+                 {
+                   Crypto::SecureWipe(bytes->data(), bytes->size()); // one of them holds the keys (AGENTS.md R15)
+                 }
+                 Result* result = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                                    ? std::get_if<Result>(&*answer->results)
+                                    : nullptr;
+                 if (result == nullptr)
+                 {
+                   Fail("the object store did not answer");
+                   return;
+                 }
+                 goOn(std::move(*result));
+               });
+}
+
+void IdentityReader::Fail(std::string_view _reason) noexcept
+{
+  m_onRead(nullptr, _reason);
+}
+
+void IdentityReader::Start() noexcept
+{
+  ReadKeys();
+}
+
+void IdentityReader::ReadKeys() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_DEVICE_KEYS},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (!_read.bytes)
+                                 {
+                                   Fail("this installation has no device keys; the fixture tool makes them");
+                                   return;
+                                 }
+                                 auto keys = Encoding::ReadDeviceKeys(*_read.bytes);
+                                 Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
+                                 if (!keys)
+                                 {
+                                   Fail("the device keys can't be read");
+                                   return;
+                                 }
+                                 m_keys = std::move(*keys);
+                                 ReadFloor();
+                               });
+}
+
+void IdentityReader::ReadFloor() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_TIME_FLOOR},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 std::optional<Encoding::TimeFloor> floor;
+                                 if (_read.bytes)
+                                 {
+                                   const auto kept = Encoding::ReadTimeFloor(*_read.bytes);
+                                   if (!kept)
+                                   {
+                                     // Going on without it would bring expired tokens back.
+                                     Fail("the time floor can't be read");
+                                     return;
+                                   }
+                                   floor = *kept;
+                                 }
+                                 m_identity = std::make_unique<LocalIdentity>(m_port, m_keys->identity, floor);
+                                 ReadEvents(0);
+                               });
+}
+
+void IdentityReader::ReadEvents(std::uint64_t _start) noexcept
+{
+  Ask<Encoding::KeyEventsRead>(Encoding::ReadKeyEvents{_start},
+                               [this, _start](Encoding::KeyEventsRead&& _read)
+                               {
+                                 m_eventCount += _read.events.size();
+                                 if (m_eventCount > Rules::KEY_EVENT_CEILING || (_read.events.empty() && !_read.isLast))
+                                 {
+                                   Fail("the key-event log is longer than this build judges");
+                                   return;
+                                 }
+                                 for (Encoding::SignedRecord& event : _read.events)
+                                 {
+                                   if (m_identity->log.TakeEvent(event) != RecordVerdict::Taken)
+                                   {
+                                     m_waitingEvents.push_back(std::move(event));
+                                   }
+                                 }
+                                 if (_read.isLast)
+                                 {
+                                   ReadCredentials(0);
+                                 }
+                                 else
+                                 {
+                                   ReadEvents(_start + _read.events.size());
+                                 }
+                               });
+}
+
+void IdentityReader::ReadCredentials(std::uint64_t _start) noexcept
+{
+  Ask<Encoding::StoredCredentialsRead>(
+    Encoding::ReadStoredCredentials{_start},
+    [this, _start](Encoding::StoredCredentialsRead&& _read)
+    {
+      auto page = Encoding::ReadCredentials(_read.credentials);
+      if (!page || (!_read.isLast && _read.next <= _start))
+      {
+        Fail("the credentials can't be read");
+        return;
+      }
+      const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
+      for (std::size_t index = 0; index < page->items.size(); ++index)
+      {
+        // What cites a certificate of a later page is tried again at the end.
+        if (taken.verdicts[index] == RecordVerdict::NotYet && m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
+        {
+          m_waitingCredentials.items.push_back(std::move(page->items[index]));
+        }
+      }
+      if (_read.isLast)
+      {
+        SettleLog();
+      }
+      else
+      {
+        ReadCredentials(_read.next);
+      }
+    });
+}
+
+void IdentityReader::SettleLog() noexcept
+{
+  // A suspension needs the certificate it was signed under, and a certificate may cite a later event: each round takes
+  // what the last one made possible, and there are no more rounds than records.
+  std::size_t waitingCount = 0;
+  do
+  {
+    waitingCount = m_waitingEvents.size() + m_waitingCredentials.items.size();
+    std::erase_if(m_waitingEvents, [this](const Encoding::SignedRecord& _event)
+                  { return m_identity->log.TakeEvent(_event) == RecordVerdict::Taken; });
+    const CredentialBook::Taken taken = m_identity->credentials.Take(m_waitingCredentials);
+    std::size_t index = 0;
+    std::erase_if(m_waitingCredentials.items,
+                  [&taken, &index](const Encoding::Credential&) { return taken.verdicts[index++] != RecordVerdict::NotYet; });
+  } while (m_waitingEvents.size() + m_waitingCredentials.items.size() < waitingCount);
+
+  m_identity->log.Judge();
+  if (!m_waitingEvents.empty() || !m_identity->log.Judged().hasInception)
+  {
+    // The store keeps only what this broker took. One that no longer holds means that the store or this build is not
+    // what it was, and to leave a removal out would give back what it took away.
+    Fail("the key-event log does not hold");
+    return;
+  }
+  m_identity->clock.TakeLowering(m_identity->log.Judged());
+
+  std::string_view reason;
+  m_identity->signer = Signer::Open(*m_keys, m_identity->log, reason);
+  m_keys.reset();
+  if (m_identity->signer == nullptr)
+  {
+    Fail(reason);
+    return;
+  }
+  for (const Rules::KeyEvent& event : m_identity->log.Judged().events)
+  {
+    if (event.kind == Rules::KeyEventKind::AddDevice)
+    {
+      m_chainsToRead.push_back(event.id);
+    }
+  }
+  ReadChains();
+}
+
+void IdentityReader::ReadChains() noexcept
+{
+  if (m_chainsToRead.empty())
+  {
+    m_onRead(std::move(m_identity), {});
+    return;
+  }
+  m_stretch = {};
+  m_chainSignatures.clear();
+  ReadChain(0);
+}
+
+void IdentityReader::ReadChain(std::uint64_t _after) noexcept
+{
+  Ask<Encoding::ChainRead>(Encoding::ReadChain{.device = m_chainsToRead.back(), .after = _after},
+                           [this, _after](Encoding::ChainRead&& _read)
+                           {
+                             // The signature lies on the last link, which may be pages away, so they are put together
+                             // before any of it is believed.
+                             const std::size_t itemCount = m_stretch.items.size() + _read.stretch.items.size();
+                             if ((_read.stretch.items.empty() && !_read.isLast) || _read.stretch.start.number != _after ||
+                                 itemCount > CHAIN_LINKS_MAX)
+                             {
+                               Fail("a signing chain can't be read");
+                               return;
+                             }
+                             m_stretch.items.insert(m_stretch.items.end(), _read.stretch.items.begin(), _read.stretch.items.end());
+                             m_chainSignatures = std::move(_read.signatures);
+                             if (_read.isLast)
+                             {
+                               FinishChain();
+                             }
+                             else
+                             {
+                               ReadChain(itemCount);
+                             }
+                           });
+}
+
+void IdentityReader::FinishChain() noexcept
+{
+  const Crypto::Hash256 device = m_chainsToRead.back();
+  m_chainsToRead.pop_back();
+  static_cast<void>(m_identity->chains.Take(device, m_stretch, m_chainSignatures));
+  // This device signs the last link of every commit. If the end of its chain is not one that it signed, then a number
+  // would be given to a chain that is not its own, and the next signature would vouch for all of it.
+  if (device == m_identity->Self() && m_identity->chains.EndOf(device).number != m_stretch.items.size())
+  {
+    Fail("the end of this device's signing chain is not signed by it");
+    return;
+  }
+  ReadChains();
+}
+
+} // namespace Neuron::BrokerCore

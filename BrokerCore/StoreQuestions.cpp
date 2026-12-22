@@ -1,0 +1,225 @@
+// BrokerCore/StoreQuestions.cpp
+#include "pch.h"
+#include "BrokerCore/StoreQuestions.h"
+#include "Encoding/Credentials.h"
+#include "Session/SessionEvent.h"
+
+#include <memory>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+/// The largest answer of the store to another device's: the message, and the names of what it concerns.
+constexpr std::uint32_t SERVED_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::SYNC_BYTES_MAX) + std::uint32_t{64} * 1024;
+
+} // namespace
+
+StoreQuestions::StoreQuestions(ServingParts& _parts) noexcept
+  : m_parts(_parts)
+{
+}
+
+void StoreQuestions::Say(Ipc::IncomingCallId _call, Encoding::StoreToBrokerAnswer&& _answer) noexcept
+{
+  Answer(m_parts.store, _call, _answer);
+}
+
+void StoreQuestions::Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept
+{
+  Say(_call, {.outcome = PCode::Outcome::Rejected, .detail = _detail, .results = {}});
+}
+
+void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeKeyEvents& _question) noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  const Encoding::LogPosition before = identity.log.Position();
+  Encoding::KeyEventsTaken taken;
+  for (const Encoding::SignedRecord& event : _question.events)
+  {
+    taken.verdicts.push_back(identity.log.TakeEvent(event));
+  }
+  identity.log.Judge();
+  if (identity.log.Position() != before)
+  {
+    // At once, and before anything else is served: from here on a suspended device is refused.
+    identity.clock.TakeLowering(identity.log.Judged());
+    m_parts.sessions.SetPeers(identity.PeerDevices());
+    m_parts.view.Bump();
+  }
+  Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(taken)});
+}
+
+void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeCredentials& _question) noexcept
+{
+  const auto credentials = Encoding::ReadCredentials(_question.credentials);
+  if (!credentials)
+  {
+    Reject(_call, DetailOf(PCode::Detail::BadValue));
+    return;
+  }
+  // The store that asks keeps what was taken, so nothing is committed for it here.
+  CredentialBook::Taken taken = m_parts.identity.credentials.Take(*credentials);
+  if (!taken.added.items.empty())
+  {
+    m_parts.view.Bump();
+  }
+  Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::CredentialsTaken{std::move(taken.verdicts)}});
+}
+
+void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeChain& _question) noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  if (_question.device == identity.Self())
+  {
+    // This device's chain grows by its own commits alone. More of it from elsewhere means a copy that signs too.
+    Reject(_call, DetailOf(PCode::Detail::BadValue));
+    return;
+  }
+  const std::uint64_t before = identity.chains.EndOf(_question.device).number;
+  const std::uint64_t signedUpTo = identity.chains.Take(_question.device, _question.stretch, _question.signatures);
+  if (identity.chains.EndOf(_question.device).number != before)
+  {
+    m_parts.view.Bump(); // changes that were not judged yet may be now
+  }
+  Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ChainTaken{signedUpTo}});
+}
+
+void StoreQuestions::Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _question, std::uint64_t _deadlineNanoseconds) noexcept
+{
+  if (_deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    Reject(_call, DetailOf(PCode::Detail::BadValue));
+    return;
+  }
+  if (m_parts.identity.log.FindDevice(_question.device) == nullptr || _question.device == m_parts.identity.Self() ||
+      !m_parts.sessions.HasAddress())
+  {
+    Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
+    return;
+  }
+  m_parts.checks.Run(
+    [this, _call, question = std::make_shared<Encoding::CarrySync>(std::move(_question)), _deadlineNanoseconds](bool _isLast)
+    {
+      const auto mayLeave = CheckEgress(m_parts.identity, question->device, question->objects);
+      if (mayLeave)
+      {
+        Carry(_call, *question, _deadlineNanoseconds);
+        return CheckStep::Done;
+      }
+      if (mayLeave.error() == Refusal::CreationMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      Reject(_call, DetailOf(Encoding::ServiceDetail::EgressRefused));
+      return CheckStep::Done;
+    });
+}
+
+void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _question, std::uint64_t _deadlineNanoseconds) noexcept
+{
+  const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
+  if (_deadlineNanoseconds <= now)
+  {
+    Say(_call, {.outcome = PCode::Outcome::Unreachable, .detail = 0, .results = {}});
+    return;
+  }
+  auto request = Encoding::WritePeerRequest(
+    Encoding::PeerSync{.timeLeftNanoseconds = _deadlineNanoseconds - now, .message = std::move(_question.message)});
+  const auto onEnded = [this, _call](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _bytes)
+  {
+    if (_outcome != Session::RequestOutcome::Answered)
+    {
+      const bool wasSent = _outcome == Session::RequestOutcome::TimedOut;
+      Say(_call, {.outcome = wasSent ? PCode::Outcome::TimedOut : PCode::Outcome::Unreachable, .detail = 0, .results = {}});
+      return;
+    }
+    auto answer = Encoding::ReadPeerAnswer(_bytes);
+    auto* sync = answer ? std::get_if<Encoding::PeerSyncAnswer>(&*answer) : nullptr;
+    if (sync == nullptr)
+    {
+      Say(_call,
+          {.outcome = PCode::Outcome::NeedsChecking, .detail = DetailOf(PCode::Detail::Faulted), .results = {}});
+      return;
+    }
+    Encoding::StoreToBrokerAnswer carried{.outcome = sync->outcome, .detail = sync->detail, .results = {}};
+    if (sync->outcome == PCode::Outcome::Done)
+    {
+      carried.results = Encoding::SyncCarried{std::move(sync->message)};
+    }
+    Say(_call, std::move(carried));
+  };
+  if (!request)
+  {
+    Reject(_call, DetailOf(PCode::Detail::TooLarge));
+  }
+  else if (!m_parts.sessions.Ask(_question.device, std::move(*request), _deadlineNanoseconds, onEnded))
+  {
+    Say(_call, {.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}});
+  }
+}
+
+void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept
+{
+  if (!m_parts.identity.log.IsAccepted(_from))
+  {
+    _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(Refusal::Revoked), .message = {}});
+    return;
+  }
+  auto request = Encoding::WriteBrokerToStore(Encoding::ServeSync{.device = _from, .message = std::move(_arrived.message)});
+  if (!request)
+  {
+    _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::TooLarge), .message = {}});
+    return;
+  }
+  const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
+  const std::uint64_t deadline = _arrived.timeLeftNanoseconds < Ipc::NO_DEADLINE - now ? now + _arrived.timeLeftNanoseconds
+                                                                                       : Ipc::NO_DEADLINE - 1;
+  m_parts.store.Call(
+    std::move(*request), SERVED_ANSWER_BYTES_MAX, deadline,
+    [this, _from, onAnswer = std::move(_onAnswer)](CallResult&& _result)
+    {
+      if (const auto* end = std::get_if<Ipc::CallEnd>(&_result))
+      {
+        onAnswer({.outcome = Ipc::OutcomeOf(*end), .detail = 0, .message = {}});
+        return;
+      }
+      auto answer = Encoding::ReadBrokerToStoreAnswer(std::get<std::vector<std::uint8_t>>(_result));
+      auto* read = answer && answer->results ? std::get_if<Encoding::SyncServed>(&*answer->results) : nullptr;
+      if (!answer || (answer->outcome == PCode::Outcome::Done && read == nullptr))
+      {
+        onAnswer({.outcome = PCode::Outcome::NeedsChecking, .detail = DetailOf(PCode::Detail::Faulted), .message = {}});
+        return;
+      }
+      if (answer->outcome != PCode::Outcome::Done)
+      {
+        onAnswer({.outcome = answer->outcome, .detail = answer->detail, .message = {}});
+        return;
+      }
+      m_parts.checks.Run(
+        [this, _from, onAnswer, served = std::make_shared<Encoding::SyncServed>(std::move(*read))](bool _isLast)
+        {
+          const auto mayLeave = CheckEgress(m_parts.identity, _from, served->objects);
+          if (!mayLeave && mayLeave.error() == Refusal::CreationMissing && !_isLast)
+          {
+            return CheckStep::NeedsCreations;
+          }
+          if (mayLeave)
+          {
+            onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .message = std::move(served->message)});
+          }
+          else
+          {
+            onAnswer(
+              {.outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::EgressRefused), .message = {}});
+          }
+          return CheckStep::Done;
+        });
+    });
+}
+
+} // namespace Neuron::BrokerCore

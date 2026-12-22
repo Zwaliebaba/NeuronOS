@@ -1,0 +1,102 @@
+// BrokerCore/Broker.h
+//
+// The identity broker: the one process of an installation that holds the device's keys (Design/Platform.md; ADR-050).
+// It checks who may do what, numbers and signs what this device makes, and is the only way out of the machine.
+//
+// It does one thing at a time and never waits. Nothing of varying shape is read before it is known who made it, except
+// by the readers in Encoding/, which are fuzzed.
+//
+// IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, the session encrypts nothing and proves
+// nothing about who is there, and an epoch is a stub. The broker says so on the console each time it starts.
+#pragma once
+
+#include "BrokerCore/CallReceiving.h"
+#include "BrokerCore/CallSending.h"
+#include "BrokerCore/IdentityReader.h"
+#include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/ServingParts.h"
+#include "BrokerCore/StoreQuestions.h"
+#include "BrokerCore/VersionCommits.h"
+#include "Encoding/PeerAddress.h"
+#include "Platform/Event.h"
+#include "Platform/Port.h"
+#include "Platform/Program.h"
+#include "Session/SessionEvent.h"
+
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <utility>
+
+namespace Neuron::BrokerCore
+{
+
+// What the process ends with.
+inline constexpr std::uint32_t EXIT_STOPPED = 0;     // it was asked to
+inline constexpr std::uint32_t EXIT_NOT_STARTED = 1; // its start or its identity is not one it can serve with
+inline constexpr std::uint32_t EXIT_LOST = 2;        // it no longer knows where its signing chain ends
+
+class Broker final : public Platform::Program
+{
+public:
+  /// The port outlives the broker.
+  explicit Broker(Platform::Port& _port) noexcept;
+  ~Broker() override;
+
+  [[nodiscard]] Platform::NextTurn Start() noexcept override;
+  [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
+
+private:
+  /// Everything that needs an identity, in the order it is made.
+  struct Service
+  {
+    Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate, std::unique_ptr<LocalIdentity>&& _identity,
+            const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept;
+
+    void OnRequest(Session::RequestArrived&& _request) noexcept;
+
+    std::unique_ptr<LocalIdentity> identity;
+    Committer committer;
+    CheckRunner checks;
+    PeerSessions sessions;
+    DeviceWatch watch;
+    IdentityView view;
+    ServingParts parts;
+    RuntimeQuestions runtimeQuestions;
+    VersionCommits versions;
+    CallReceiving receiving;
+    CallSending sending;
+    StoreQuestions storeQuestions;
+  };
+
+  void OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept;
+  [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
+  void TakeCalls() noexcept;
+  void TakeLauncherCall(const Ipc::CallArrived& _call) noexcept;
+  void TakeGateCall(const Ipc::CallArrived& _call) noexcept;
+  void TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept;
+  void TakeStoreCall(Ipc::CallArrived&& _call) noexcept;
+  void Maintain() noexcept;
+  void KeepFloor() noexcept;
+  [[nodiscard]] std::uint64_t NextWakeNanoseconds() noexcept;
+  void Say(std::string_view _line) noexcept;
+
+  Platform::Port& m_port;
+  std::optional<Encoding::PeerAddress> m_peerAddress;
+  std::unique_ptr<Neighbor> m_launcher;
+  std::unique_ptr<Neighbor> m_gate;
+  std::unique_ptr<Neighbor> m_store;
+  std::unique_ptr<Neighbor> m_runtime;
+  std::unique_ptr<IdentityReader> m_reader;
+  std::unique_ptr<Service> m_service; // there once the identity has been read
+  std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before that
+  std::uint64_t m_nextMaintenanceNanoseconds = 0;
+  std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock
+  std::uint64_t m_expiryOfView = 0;                     // the view it was looked up for
+  std::uint64_t m_nextFloorNanoseconds = 0;
+  std::optional<std::uint32_t> m_exitStatus;
+};
+
+} // namespace Neuron::BrokerCore
