@@ -4,6 +4,11 @@
 // It takes a record in only once its signature holds, and has Rules judge what it took. Whether an event counts is the
 // rules' answer and may change with later events; that its signature holds never does.
 //
+// An event that the rules leave out is not kept (ADR-033): one that is spent on arrival is answered so and forgotten, and
+// one that a later event makes spent is forgotten here and named to the store, which drops it too. So no flood of events
+// that count for nothing fills the log, and each layer of events has room for the one that ends a flood in the layer
+// below it.
+//
 // What is signed is checked before it is read. The signature names its key group, the group is one this log knows
 // already, and the hash is taken over the bytes as they are. Two records can't be checked so: the inception, which its
 // name authenticates, and a suspension, whose signature is over a link that only its own fields give.
@@ -17,11 +22,13 @@
 #include "Encoding/SigningChain.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Rules/KeyEvent.h"
+#include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -43,13 +50,32 @@ public:
 
   // ── Taking records in ──
 
-  /// Checks an event and holds it. It has no effect until Judge is called.
+  /// Checks an event and holds it. It has no effect until Judge is called. NotYet while what it rests on is not held, or
+  /// while its layer is full.
   [[nodiscard]] Encoding::RecordVerdict TakeEvent(const Encoding::SignedRecord& _event) noexcept;
+  /// Judges what is held, and forgets what the rules leave out, until nothing more is left out.
   void Judge() noexcept;
 
-  /// Checks events and judges the log with them. One that its own past gives no authority is refused, since that never
-  /// changes, and so is what cites it. So nobody fills the log with what never had an effect.
+  /// Checks events and judges the log with them. One that what it rests on gives no authority is refused, since that
+  /// never changes. One that is spent as the log stands is answered Spent and not kept: it may be offered again when the
+  /// log has changed.
   [[nodiscard]] std::vector<Encoding::RecordVerdict> TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept;
+
+  /// What the store is to drop, as one DropKeyEvents entry has it: the events that were held before and are now left out,
+  /// and the events that were taken since, which have to be durable first. Empty when there is nothing to drop.
+  struct SpentEvents
+  {
+    std::vector<Crypto::Hash256> after; // both in ascending order
+    std::vector<Crypto::Hash256> names;
+  };
+  /// At most `_namesMax` names in each list. While more of `after` waits than fits, `names` is empty.
+  [[nodiscard]] SpentEvents TakeSpentEvents(std::size_t _namesMax) noexcept;
+  /// The store did not drop them: they are named again with the next ones.
+  void ReturnSpentEvents(SpentEvents&& _events) noexcept;
+  [[nodiscard]] bool HasSpentEvents() const noexcept;
+
+  /// Rises whenever the events held are others than before.
+  [[nodiscard]] std::uint64_t Revision() const noexcept;
 
   [[nodiscard]] Encoding::RecordVerdict TakeCertificate(std::span<const std::uint8_t> _item,
                                                         std::span<const std::uint8_t> _signatures) noexcept;
@@ -57,8 +83,15 @@ public:
   // ── What it says ──
 
   [[nodiscard]] const Rules::JudgedLog& Judged() const noexcept;
-  /// The newest events held, which is the position this device cites.
-  [[nodiscard]] const Encoding::LogPosition& Position() const noexcept;
+  /// The position an item that `_device` signs cites (ADR-033): the events that made it an heir, which is all that
+  /// whoever judges a change looks for there. Not the event that added it, which its name says, and no suspension.
+  [[nodiscard]] Encoding::LogPosition PositionOf(const Crypto::Hash256& _device) const noexcept;
+
+  /// An event that a root key is about to sign, with what a device that holds this log writes into it (ADR-033): what it
+  /// rests on, and every other event held as seen, so that it voids nothing its signer knew of. A lift or an acceptance
+  /// that says nothing of it reaches every suspension of its device that is held. Whoever makes key events on a device
+  /// makes them with this, so that no two makers come to differ.
+  [[nodiscard]] Encoding::KeyEvent WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey) const noexcept;
 
   /// The event that added a device, whether or not it counts.
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
@@ -71,9 +104,10 @@ public:
   {
     Member,
     NotAMember,
-    NotHeld // the position names an event that is not here
+    NotHeld // the event that added the device is not here
   };
-  /// Whether a device was one of yours at a position.
+  /// Whether a device is one of yours, and does not name its own removal at a position. A name in the position that is
+  /// not held is not there (ADR-033).
   [[nodiscard]] Membership MembershipAt(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
   /// Whether a certificate that cites this position was made after every lift that asks for a new working key. A lift that
@@ -97,7 +131,8 @@ private:
   struct HeldEvent
   {
     Encoding::KeyEvent event;
-    Rules::KeyEvent rules; // its spans point into `event`
+    std::vector<Rules::SuspensionReach> reaches;
+    Rules::KeyEvent rules; // its spans point into `event` and `reaches`
   };
 
   [[nodiscard]] Encoding::RecordVerdict TakeInception(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
@@ -107,6 +142,9 @@ private:
   [[nodiscard]] Encoding::RecordVerdict TakeSuspension(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
                                                        const Encoding::SignatureRecord& _signatures) noexcept;
   [[nodiscard]] bool HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept;
+  /// Whether the layer of an event of this kind has room. It judges first if that may make room.
+  [[nodiscard]] bool HasRoomFor(Rules::KeyEventKind _kind) noexcept;
+  void JudgeOnce() noexcept;
   void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept;
   /// Remembers the keys that an event names, which later signatures are checked with.
   void Learn(const Encoding::KeyEvent& _event) noexcept;
@@ -120,7 +158,13 @@ private:
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;  // by the name of the group
   std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
   Rules::JudgedLog m_judged;
-  Encoding::LogPosition m_position;
+  std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
+  std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority
+  std::set<Crypto::Hash256> m_spent;      // held before, left out since, and not yet dropped by the store
+  std::set<Crypto::Hash256> m_takenSince; // taken since the store last dropped, and still held
+  std::uint64_t m_revision = 0;
+  bool m_isJudged = true;
+  bool m_isTakingFromOutside = false;
 };
 
 } // namespace Neuron::BrokerCore

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <utility>
 #include <variant>
@@ -46,7 +47,7 @@ constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
   return Encoding::NameOf(_group).value_or(Crypto::Hash256{});
 }
 
-/// Fills in what a kind of event says beyond who signed it and what it had seen.
+/// Fills in what a kind of event says beyond who signed it and what it rests on and had seen.
 class RulesEventWriter
 {
 public:
@@ -73,6 +74,7 @@ public:
     m_event.kind = Rules::KeyEventKind::Suspend;
     m_event.subject = _body.device;
     m_event.link = ToRules(_body.cut);
+    m_event.number = _body.place.number;
   }
   void operator()(const Encoding::LiftSuspension& _body) const noexcept
   {
@@ -93,6 +95,7 @@ public:
     m_event.kind = Rules::KeyEventKind::Remove;
     m_event.subject = _body.device;
     m_event.link = ToRules(_body.cut);
+    m_event.keeps = _body.keeps;
     if (_body.heir)
     {
       SetHeir(*_body.heir);
@@ -224,10 +227,6 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
   {
     return RecordVerdict::Refused;
   }
-  if (m_events.size() >= Rules::KEY_EVENT_CEILING)
-  {
-    return RecordVerdict::NotYet;
-  }
   if (name == m_identity)
   {
     return TakeInception(name, _event, *signatures);
@@ -241,62 +240,38 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
 
 std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept
 {
-  std::set<Crypto::Hash256> added;
+  m_added.clear();
+  m_refused.clear();
+  m_isTakingFromOutside = true;
+  // An event that comes and goes within this call leaves the log as it was, and so does a whole flood of them.
+  std::vector<Crypto::Hash256> before;
+  before.reserve(m_events.size());
+  std::ranges::copy(m_events | std::views::keys, std::back_inserter(before));
   std::vector<Crypto::Hash256> names;
   std::vector<RecordVerdict> verdicts;
   names.reserve(_events.size());
   verdicts.reserve(_events.size());
   for (const Encoding::SignedRecord& event : _events)
   {
-    const std::size_t before = m_events.size();
     names.push_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record));
     verdicts.push_back(TakeEvent(event));
-    if (m_events.size() > before)
-    {
-      added.insert(names.back());
-    }
-  }
-  Judge();
-
-  std::set<Crypto::Hash256> dropped;
-  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
-  {
-    if (m_judged.standings[index] == Rules::EventStanding::NotAuthorized && added.contains(m_judged.events[index].id))
-    {
-      dropped.insert(m_judged.events[index].id);
-    }
-  }
-  if (dropped.empty())
-  {
-    return verdicts;
-  }
-  // What cites one of them was taken in this same call too, because it could not be taken before what it cites.
-  for (std::size_t count = 0; count != dropped.size();)
-  {
-    count = dropped.size();
-    for (const Crypto::Hash256& name : added)
-    {
-      if (std::ranges::any_of(m_events.at(name).event.seen, [&dropped](const Crypto::Hash256& _seen) { return dropped.contains(_seen); }))
-      {
-        dropped.insert(name);
-      }
-    }
-  }
-  std::erase_if(m_events, [&dropped](const auto& _held) { return dropped.contains(_held.first); });
-  // Nor may the keys stay that only they had named.
-  m_rootKeys.clear();
-  m_deviceKeys.clear();
-  for (const auto& [name, held] : m_events)
-  {
-    Learn(held.event);
   }
   Judge();
   for (std::size_t index = 0; index < names.size(); ++index)
   {
-    if (dropped.contains(names[index]))
+    if (verdicts[index] != RecordVerdict::Taken || m_events.contains(names[index]))
     {
-      verdicts[index] = RecordVerdict::Refused;
+      continue;
     }
+    // It was held and judged, and is left out. What never had authority never will, and the rest may count again.
+    verdicts[index] = m_refused.contains(names[index]) ? RecordVerdict::Refused : RecordVerdict::Spent;
+  }
+  m_added.clear();
+  m_refused.clear();
+  m_isTakingFromOutside = false;
+  if (!std::ranges::equal(m_events | std::views::keys, before))
+  {
+    ++m_revision;
   }
   return verdicts;
 }
@@ -374,7 +349,9 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
       return verdict;
     }
   }
-  if (!HoldsAll(event->seen))
+  Rules::KeyEvent described;
+  WriteBody(described, event->body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
+  if (!HoldsAll(event->restsOn) || !HasRoomFor(described.kind))
   {
     return RecordVerdict::NotYet;
   }
@@ -408,7 +385,8 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
     return RecordVerdict::Refused;
   }
   const Encoding::WorkingKeyCertificate* certificate = FindCertificate(suspension->signer.certificate);
-  if (certificate == nullptr || !HoldsAll(event->seen))
+  // It rests on the events that added its signer and the device it suspends.
+  if (certificate == nullptr || !HoldsAll(Encoding::WhatItRestsOn(*event)) || !HasRoomFor(Rules::KeyEventKind::Suspend))
   {
     return RecordVerdict::NotYet;
   }
@@ -432,9 +410,28 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
   held.event = std::move(_event);
   held.rules.id = _name;
   held.rules.signer = _signer;
-  held.rules.seen = held.event.seen;
+  held.rules.restsOn = held.event.restsOn;
+  held.rules.hadSeen = held.event.hadSeen;
   WriteBody(held.rules, held.event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
+  const auto* lift = std::get_if<Encoding::LiftSuspension>(&held.event.body);
+  const auto* acceptance = std::get_if<Encoding::AcceptHeldWork>(&held.event.body);
+  if (lift != nullptr || acceptance != nullptr)
+  {
+    for (const Encoding::SuspensionReach& reach : lift != nullptr ? lift->reaches : acceptance->reaches)
+    {
+      held.reaches.push_back({.signer = reach.signer, .number = reach.number});
+    }
+    held.rules.reaches = held.reaches;
+  }
   Learn(held.event);
+  if (m_isTakingFromOutside)
+  {
+    // What is read from the store at a start is there already.
+    m_added.insert(_name);
+    m_takenSince.insert(_name);
+  }
+  m_isJudged = false;
+  m_revision += m_isTakingFromOutside ? 0u : 1u;
 }
 
 void KeyLog::Learn(const Encoding::KeyEvent& _event) noexcept
@@ -462,24 +459,84 @@ void KeyLog::Know(const Encoding::KeyGroup& _rootKey) noexcept
   m_rootKeys[NameOfRead(_rootKey)] = _rootKey;
 }
 
-void KeyLog::Judge() noexcept
+bool KeyLog::HasRoomFor(Rules::KeyEventKind _kind) noexcept
+{
+  const std::size_t layer = Rules::LayerOf(_kind);
+  const auto isFull = [this, layer]
+  {
+    const auto count =
+      std::ranges::count_if(m_events, [layer](const auto& _held) { return Rules::LayerOf(_held.second.rules.kind) == layer; });
+    return static_cast<std::size_t>(count) >= Rules::KEY_EVENT_LAYER_CEILINGS[layer];
+  };
+  if (!isFull())
+  {
+    return true;
+  }
+  if (m_isJudged)
+  {
+    return false;
+  }
+  // What was taken since may be spent already, as most of a flood is.
+  Judge();
+  return !isFull();
+}
+
+void KeyLog::JudgeOnce() noexcept
 {
   std::vector<Rules::KeyEvent> events;
   events.reserve(m_events.size());
-  m_position.clear();
   for (const auto& [name, held] : m_events)
   {
     events.push_back(held.rules);
-    m_position.push_back(name);
-  }
-  for (const auto& [name, held] : m_events)
-  {
-    for (const Crypto::Hash256& seen : held.event.seen)
-    {
-      std::erase(m_position, seen);
-    }
   }
   m_judged = Rules::JudgeLog(events, m_identity);
+}
+
+void KeyLog::Judge() noexcept
+{
+  // Leaving one event out may leave another without what it stood on, so this goes round until nothing more goes. Every
+  // device that does so ends with the same events (ADR-033).
+  for (;;)
+  {
+    JudgeOnce();
+    std::vector<Crypto::Hash256> left;
+    for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+    {
+      if (m_judged.isSpent[index] == 0)
+      {
+        continue;
+      }
+      const Crypto::Hash256& name = m_judged.events[index].id;
+      left.push_back(name);
+      if (m_judged.standings[index] == Rules::EventStanding::NotAuthorized)
+      {
+        m_refused.insert(name);
+      }
+    }
+    if (left.empty())
+    {
+      break;
+    }
+    for (const Crypto::Hash256& name : left)
+    {
+      // The store holds only what was answered Taken in an earlier call.
+      if (!m_added.contains(name))
+      {
+        m_spent.insert(name);
+      }
+      m_takenSince.erase(name);
+      m_events.erase(name);
+    }
+    m_revision += m_isTakingFromOutside ? 0u : 1u;
+    // Nor may the keys stay that only they had named.
+    m_rootKeys.clear();
+    m_deviceKeys.clear();
+    for (const auto& [name, held] : m_events)
+    {
+      Learn(held.event);
+    }
+  }
+  m_isJudged = true;
 
   // The lists of algorithms that count and that no other such event had seen. Of two that did not know each other an
   // algorithm has to be in both: to stop trusting one is the safe side.
@@ -564,9 +621,93 @@ const Rules::JudgedLog& KeyLog::Judged() const noexcept
   return m_judged;
 }
 
-const Encoding::LogPosition& KeyLog::Position() const noexcept
+KeyLog::SpentEvents KeyLog::TakeSpentEvents(std::size_t _namesMax) noexcept
 {
-  return m_position;
+  SpentEvents events;
+  if (m_spent.empty())
+  {
+    return events;
+  }
+  const auto take = [_namesMax](std::set<Crypto::Hash256>& _from, std::vector<Crypto::Hash256>& _outNames)
+  {
+    while (!_from.empty() && _outNames.size() < _namesMax)
+    {
+      _outNames.push_back(*_from.begin());
+      _from.erase(_from.begin());
+    }
+  };
+  take(m_takenSince, events.after);
+  if (m_takenSince.empty())
+  {
+    take(m_spent, events.names);
+  }
+  return events;
+}
+
+void KeyLog::ReturnSpentEvents(SpentEvents&& _events) noexcept
+{
+  for (const Crypto::Hash256& name : _events.after)
+  {
+    if (m_events.contains(name))
+    {
+      m_takenSince.insert(name);
+    }
+  }
+  m_spent.insert(_events.names.begin(), _events.names.end());
+}
+
+bool KeyLog::HasSpentEvents() const noexcept
+{
+  return !m_spent.empty();
+}
+
+std::uint64_t KeyLog::Revision() const noexcept
+{
+  return m_revision;
+}
+
+Encoding::LogPosition KeyLog::PositionOf(const Crypto::Hash256& _device) const noexcept
+{
+  Encoding::LogPosition position;
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = m_judged.events[index];
+    if (event.namesHeir && event.heir == _device && m_judged.standings[index] == Rules::EventStanding::Counts &&
+        position.size() < Encoding::LOG_POSITION_EVENTS_MAX)
+    {
+      position.push_back(event.id);
+    }
+  }
+  std::ranges::sort(position);
+  return position;
+}
+
+Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey) const noexcept
+{
+  Rules::KeyEvent described;
+  described.signer = _rootKey;
+  WriteBody(described, _event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
+  Rules::KeyEventLists lists = Rules::ListsFor(m_judged, described);
+  std::ranges::sort(lists.restsOn);
+  std::ranges::sort(lists.hadSeen);
+  _event.restsOn = std::move(lists.restsOn);
+  _event.hadSeen = std::move(lists.hadSeen);
+
+  auto* lift = std::get_if<Encoding::LiftSuspension>(&_event.body);
+  auto* acceptance = std::get_if<Encoding::AcceptHeldWork>(&_event.body);
+  if (lift != nullptr || acceptance != nullptr)
+  {
+    std::vector<Encoding::SuspensionReach>& reaches = lift != nullptr ? lift->reaches : acceptance->reaches;
+    if (reaches.empty())
+    {
+      std::ranges::sort(lists.reaches, {}, &Rules::SuspensionReach::signer);
+      for (const Rules::SuspensionReach& reach : lists.reaches)
+      {
+        reaches.push_back({.signer = reach.signer, .number = reach.number});
+      }
+    }
+  }
+  return _event;
 }
 
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
@@ -597,16 +738,16 @@ bool KeyLog::IsAccepted(const Crypto::Hash256& _device) const noexcept
 
 KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
 {
-  const Rules::LogPosition position = Rules::PositionOf(m_judged, _position);
-  const std::size_t added = Rules::FindEvent(m_judged, _device);
-  if (!position.isKnown || added == Rules::NO_EVENT)
+  if (Rules::FindEvent(m_judged, _device) == Rules::NO_EVENT)
   {
     return Membership::NotHeld;
   }
-  if (!Rules::StandingOf(m_judged, _device).isYours || !Rules::Contains(position, added))
+  if (!Rules::StandingOf(m_judged, _device).isYours)
   {
     return Membership::NotAMember;
   }
+  // A device that names its own removal signed after it, and no longer for you.
+  const Rules::LogPosition position = Rules::PositionOf(m_judged, _position);
   for (std::size_t index = 0; index < m_judged.events.size(); ++index)
   {
     if (m_judged.events[index].subject == _device && Rules::IsRemovalInForce(m_judged, index) && Rules::Contains(position, index))
@@ -619,9 +760,7 @@ KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::spa
 
 bool KeyLog::IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
 {
-  std::vector<Crypto::Hash256> held;
-  std::ranges::copy_if(_position, std::back_inserter(held), [this](const Crypto::Hash256& _name) { return m_events.contains(_name); });
-  const Rules::LogPosition position = Rules::PositionOf(m_judged, held);
+  const Rules::LogPosition position = Rules::PositionOf(m_judged, _position);
   for (std::size_t index = 0; index < m_judged.events.size(); ++index)
   {
     const Rules::KeyEvent& event = m_judged.events[index];

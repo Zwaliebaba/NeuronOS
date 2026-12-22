@@ -42,7 +42,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _head.object);
   Describe(_archive, _head.signer);
   Describe(_archive, _head.place);
-  DescribeLogPosition(_archive, _head.position);
+  DescribeLogPosition(_archive, _head.position, _head.signer.device);
   DescribeNames(_archive, _head.hostingDecisions, 0, EPOCH_HOSTING_DECISIONS_MAX);
   DescribeName(_archive, _head.keyCommitment);
 }
@@ -68,7 +68,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _head.epoch);
   Describe(_archive, _head.signer);
   Describe(_archive, _head.place);
-  DescribeLogPosition(_archive, _head.position);
+  DescribeLogPosition(_archive, _head.position, _head.signer.device);
   _archive.Optional(_head.hostingDecision, [&_archive](auto& _decision) { DescribeName(_archive, _decision); });
 }
 

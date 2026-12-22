@@ -60,6 +60,7 @@ public:
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
   std::vector<Encoding::ServedIntent> served;
+  std::vector<Encoding::DropKeyEvents> drops; // as the broker asked for them, taken or not
   std::size_t commitCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
@@ -92,6 +93,10 @@ private:
   {
     return {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(_result)};
   }
+  [[nodiscard]] static Hash256 NameOf(const Encoding::SignedRecord& _event)
+  {
+    return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record);
+  }
   [[nodiscard]] static StoreAnswer Rejected(Encoding::ServiceDetail _detail)
   {
     return {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(_detail), .results = {}};
@@ -116,6 +121,22 @@ private:
       {
         signatures = signedLink->signatures;
       }
+    }
+    if (const auto* drop = std::get_if<Encoding::DropKeyEvents>(&_commit.entries.front()))
+    {
+      // As the real store does: nothing goes before what made it spent is here.
+      drops.push_back(*drop);
+      isBroken = isBroken || _commit.entries.size() != 1;
+      const auto holds = [this](const Hash256& _name)
+      { return std::ranges::any_of(events, [&_name](const Encoding::SignedRecord& _event) { return NameOf(_event) == _name; }); };
+      if (!std::ranges::all_of(drop->after, holds))
+      {
+        return Rejected(Encoding::ServiceDetail::NotHere);
+      }
+      std::erase_if(events,
+                    [drop](const Encoding::SignedRecord& _event) { return std::ranges::binary_search(drop->names, NameOf(_event)); });
+      ++commitCount;
+      return Done(Encoding::EntriesCommitted{});
     }
     Household::Chain& chain = chains.at(self);
     if (auto refused = link ? std::exchange(refusal, std::nullopt) : std::nullopt; refused)

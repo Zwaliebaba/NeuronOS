@@ -18,6 +18,7 @@
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/CommitJudge.h"
 #include "ObjectStoreCore/StoreIndex.h"
+#include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
 
 #include <algorithm>
@@ -106,8 +107,8 @@ public:
     for (const auto* records : {&state.centerRecords, &state.edgeRecords})
     {
       std::vector<Rules::KeyEvent> events;
-      std::vector<std::vector<Crypto::Hash256>> seen;
-      seen.reserve(8);
+      std::vector<Encoding::KeyEvent> read;
+      read.reserve(8);
       for (const Encoding::StoreEntry& entry : EntriesOf(*records))
       {
         const auto* logged = std::get_if<Encoding::KeyEventEntry>(&entry);
@@ -115,13 +116,14 @@ public:
         {
           continue;
         }
-        const auto read = Encoding::ReadKeyEvent(logged->event);
-        Assert::IsTrue(read.has_value());
+        const auto readEvent = Encoding::ReadKeyEvent(logged->event);
+        Assert::IsTrue(readEvent.has_value());
+        read.push_back(*readEvent);
         Rules::KeyEvent event;
         event.id = Crypto::HashOf(Crypto::HashKind::KeyEvent, logged->event);
-        seen.push_back(read->seen);
-        event.seen = seen.back();
-        if (const auto* inception = std::get_if<Encoding::Inception>(&read->body))
+        event.restsOn = read.back().restsOn;
+        event.hadSeen = read.back().hadSeen;
+        if (const auto* inception = std::get_if<Encoding::Inception>(&read.back().body))
         {
           event.kind = Rules::KeyEventKind::Inception;
           Assert::AreEqual(std::size_t{2}, inception->rootKeys.size());
@@ -130,7 +132,7 @@ public:
         }
         else
         {
-          const auto* added = std::get_if<Encoding::AddDevice>(&read->body);
+          const auto* added = std::get_if<Encoding::AddDevice>(&read.back().body);
           Assert::IsNotNull(added, L"the log has an inception and two devices, and nothing else");
           event.kind = Rules::KeyEventKind::AddDevice;
           event.signer = events.front().rootKeys[0];
@@ -138,6 +140,11 @@ public:
           event.isInteractive = added->isInteractive;
           event.isRented = added->nodePlace == Encoding::NodePlace::Rented;
         }
+        // Each is written as a device that holds the events before it writes it.
+        Rules::KeyEventLists lists = Rules::ListsFor(Rules::JudgeLog(events, state.names.identity), event);
+        std::ranges::sort(lists.restsOn);
+        std::ranges::sort(lists.hadSeen);
+        Assert::IsTrue(lists.restsOn == read.back().restsOn && lists.hadSeen == read.back().hadSeen);
         events.push_back(event);
       }
       const Rules::JudgedLog log = Rules::JudgeLog(events, state.names.identity);

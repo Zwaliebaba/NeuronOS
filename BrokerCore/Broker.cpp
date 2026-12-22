@@ -54,6 +54,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     sending(parts, receiving),
     storeQuestions(parts)
 {
+  // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
+  DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
   sessions.SetPeers(peers);
   for (const Crypto::Hash256& peer : peers)

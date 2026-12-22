@@ -199,6 +199,22 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.ChoiceBody(_event.body);
 }
 
+std::vector<Crypto::Hash256> WhatItRestsOn(const KeyEvent& _event)
+{
+  const auto* suspension = std::get_if<SuspendDevice>(&_event.body);
+  if (suspension == nullptr)
+  {
+    return _event.restsOn;
+  }
+  if (suspension->signer.device == suspension->device)
+  {
+    return {suspension->device};
+  }
+  std::vector<Crypto::Hash256> names{suspension->signer.device, suspension->device};
+  std::ranges::sort(names);
+  return names;
+}
+
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteKeyEvent(const KeyEvent& _event) noexcept
 {
   return WriteRecord(_event, KEY_EVENT_VERSION, KEY_EVENT_BYTES_MAX);

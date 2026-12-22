@@ -225,8 +225,37 @@ every heir as the whole log does.
 checked at every depth: 111,768 and 177,212 logs. The same again with every event resting on every event that claims
 to have made its key a root key, void or not, which is what a made-up event may do. By hand at depth 4, with the
 holders checked up to depth 3: 21,345,432 and 39,515,196 logs, none failed, in 25 minutes. That run was made before
-the last two changes (the surplus set aside before judging, and `Rules::ListsFor`), which were run again at depth 3.
-Not yet built by MSVC.
+the last changes (the surplus set aside before judging, `Rules::ListsFor`, the holder as it is built), which were run
+again at depth 3.
+
+### As it is built in the services
+
+- **The encoding** (ADR-043) carries the two lists, a lift's and an acceptance's reaches and a removal's kept
+  suspensions. A token and a call carry no position. A position in what a device signs never names the event that
+  added the device.
+- **The broker** (`BrokerCore/KeyLog`) takes an event once what it rests on is held and its layer has room. It judges,
+  and forgets what the rules leave out, round after round until nothing more goes. An event that is spent on arrival
+  is answered *spent* and never reaches the store. One that never had authority by what it rests on is *refused*. An
+  event that was held and is left out by a later one is named to the store in a `DropKeyEvents` commit, after the
+  events taken since, and again after the next events if the store did not hold those yet; at a start the broker
+  names what it finds spent in what the store gave it. A flood from one signer in one call does not pass its layer's
+  ceiling: when a layer is full the broker judges once, which empties it of what is spent, before it answers *not
+  yet*. `KeyLog::WithLists` writes the lists of an event a root key is about to sign, from `Rules::ListsFor`.
+- **Membership at a position** is whether the device is yours and the position does not name its own removal. A name
+  that is not held is not there, so no item waits for an event that was dropped. An item a device signs cites the
+  events that made it an heir (`KeyLog::PositionOf`), and a certificate the lifts it was made after.
+- **The store** keeps for each key event what it rests on, refuses to drop an event that a kept one rests on, and
+  takes a suspension only where the events that added its signer and the device it suspends are held. **Sync** asks
+  by name for what a waiting event rests on, and starts its lists over when the store commits a key event that is no
+  suspension (ADR-062, ADR-063).
+- **The fixture tool** writes its three events as `Rules::ListsFor` gives them, which its test checks.
+
+Run with all of it on Linux under g++ 13 with stand-ins for the test framework: the suites of the encodings, the
+rules, the broker, the store with sync, the fixture tool, the runtime service and the session, and the system tests
+with two whole installations on the simulated platform, the crash runs among them. Among the broker's tests: 80
+suspensions by one device, of which 64 are kept and all go with the device's removal; a full layer of events by one
+root key, which leaves room for that key's replacement and is empty after it; and a replaced root key that goes on
+signing, of which nothing is kept in the layer below its replacement and fewer replacements than their layer holds.
 
 ### Limits found and left
 
@@ -268,7 +297,7 @@ Not yet built by MSVC.
 ## What this asks of others
 
 - **Encodings (ADR-043):** a key event carries the second list, and the frontier rule is part of a valid event.
-- **The identity broker:** it makes frontiers by layer, names nothing of the target when it removes a device or
+- **The identity broker:** it writes an event's lists, names nothing of the target when it removes a device or
   replaces a key unless you choose to keep something, refuses at the door, and deletes what the result leaves out.
 - **The rules:** `KeyEvent` gains the second list, `JudgeLog` judges by layer, and the harness enumerates both lists
   and floods each layer past its ceiling, checking that the layer above still judges and that the remedy clears it.

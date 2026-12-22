@@ -76,16 +76,31 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
 /// The first key event there is.
 [[nodiscard]] inline Bytes Inception()
 {
-  return Written(Encoding::WriteKeyEvent({.seen = {},
+  return Written(Encoding::WriteKeyEvent({.restsOn = {},
+                                          .hadSeen = {},
                                           .body = Encoding::Inception{.rootKeys = {SomeKeys(0x31)},
                                                                       .fallbackCommitment = Name(0x32),
                                                                       .recoveryKey = SomeKeys(0x33),
                                                                       .algorithms = {.signing = {1}, .wrapping = {257}}}}));
 }
 
-[[nodiscard]] inline Bytes KeyEventAfter(const std::vector<Hash256>& _seen, std::uint64_t _timeNanoseconds)
+/// An event a root key signs, which rests on `_restsOn`.
+[[nodiscard]] inline Bytes KeyEventAfter(const std::vector<Hash256>& _restsOn, std::uint64_t _timeNanoseconds)
 {
-  return Written(Encoding::WriteKeyEvent({.seen = _seen, .body = Encoding::LowerTimeFloor{_timeNanoseconds}}));
+  return Written(Encoding::WriteKeyEvent({.restsOn = _restsOn, .hadSeen = {}, .body = Encoding::LowerTimeFloor{_timeNanoseconds}}));
+}
+
+/// The event that adds a device, whose name is the device's. A suspension rests on the one of its signer and the one
+/// of the device it suspends.
+[[nodiscard]] inline Bytes DeviceAddedAfter(const Hash256& _inception, std::uint8_t _keys)
+{
+  return Written(Encoding::WriteKeyEvent({.restsOn = {_inception},
+                                          .hadSeen = {},
+                                          .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                      .nodePlace = {},
+                                                                      .isInteractive = true,
+                                                                      .signingKeys = SomeKeys(_keys),
+                                                                      .unwrappingKeys = SomeKeys(static_cast<std::uint8_t>(_keys + 1))}}));
 }
 
 [[nodiscard]] inline Hash256 KeyEventName(const Bytes& _event)
@@ -142,6 +157,11 @@ class DeviceChain
 public:
   explicit DeviceChain(std::uint8_t _device)
     : m_device(Name(_device))
+  {
+  }
+
+  explicit DeviceChain(const Hash256& _device)
+    : m_device(_device)
   {
   }
 

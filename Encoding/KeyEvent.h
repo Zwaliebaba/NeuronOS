@@ -229,6 +229,10 @@ struct KeyEvent
   bool operator==(const KeyEvent&) const = default;
 };
 
+/// The events that have to be held before `_event` can be judged: its list, or for a suspension the events that added
+/// its signer and the device it suspends, which are those devices' names. In ascending order.
+[[nodiscard]] std::vector<Crypto::Hash256> WhatItRestsOn(const KeyEvent& _event);
+
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteKeyEvent(const KeyEvent& _event) noexcept;
 [[nodiscard]] std::expected<KeyEvent, EncodingFault> ReadKeyEvent(std::span<const std::uint8_t> _bytes) noexcept;
 
