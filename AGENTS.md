@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the libraries the services will be built from, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)). There is no service yet.
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -190,10 +190,22 @@ Platform                ← the platform contract: headers that name no platform
 
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042)
 ├── Ipc                 ← references Encoding, Platform, PCode, Crypto, CoreLibrary: the IPC between the processes
-└── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
+├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
+├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
+└── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
+
+<Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
+│                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
+├── LauncherCore, GateCore, PlacementCore
+├── BrokerCore          ← and Session
+├── ObjectStoreCore     ← and Sync
+├── RuntimeServiceCore  ← and Runtime, Merge
+└── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
+├── FixtureCore         ← references Encoding, Platform, PCode, Crypto, CoreLibrary: test fixtures' core
+│   └── Fixture         ← its front, an executable
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -202,11 +214,10 @@ Tools/                  ← development tools and what only they and the tests u
 
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
-│   NccCoreTests, EncodingTests, IpcTests, MergeTests,
-│   SimulatedPlatformTests
+│   NccCoreTests and one <Library>Tests for every library above
 │                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and IpcTests
-│                         SimulatedPlatform
+│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and the suites
+│                         of Ipc, Session, Sync and the services SimulatedPlatform
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
@@ -223,7 +234,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 └── Caller              ← the demonstrator's caller
 ```
 
-`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm` and `Ncc` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc` and `Fixture` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 
@@ -355,7 +366,7 @@ python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE mu
 
 **R12 — Only a port touches the platform, and a port is mechanism, not policy.** A port implements the platform contract ([`Design/Platform.md`](Design/Platform.md#the-platform-contract)) and nothing else: memory, processes, clocks, randomness, UDP, storage, hardware keys, IPC channels, a display surface and a console. No other code includes `<windows.h>` or any other header of the Windows SDK, calls a platform's function or links a platform's library. The exceptions are a test suite and a test program (§2), which call the platform only to check what a port did: a test program's job is to try the platform from inside a confined process and report what it was refused. A port decides nothing about authority, sensitivity or placement, and it passes nothing of the platform upward: no path, account name, `HANDLE`, `HRESULT` or Win32 error number crosses the contract. **One platform today is not a reason to let it through.** Something only Windows can do is not added to the port; it goes into the contract for every port that will exist, or it stays out. A feature that "would be simpler in the port" is a feature every platform then has to grow. The answer is no by default, and widening the contract is an ADR.
 
-**R13 — The standard library is used; the parts of it that reach the platform stay in a port.** Native code is hosted C++23 with the MSVC standard library and the C runtime, and uses them: containers, algorithms, `<span>`, `<array>`, `<string>`, `<optional>`, `<variant>`, `<expected>`, `<bit>`, `<format>` into a buffer, smart pointers. What it does not use outside a port is the part of the library that is the platform under another name, because R12, R19 and R26 would be empty if any service could open a file by calling `std::ofstream`: no `<filesystem>`, `<fstream>` or `<cstdio>` files; no `<iostream>`; no `<thread>`, `<mutex>` or the other threading headers; no clock from `<chrono>`; no `std::random_device`; no locale; no `std::getenv`. Each of those is something the platform contract provides. Three places may use all of it: a port, a test suite, and the front of a development tool — the compiler and the assembler — which reads and writes files and hands buffers to a core that touches no platform, so that the core is unit-tested and fuzzed like everything else.
+**R13 — The standard library is used; the parts of it that reach the platform stay in a port.** Native code is hosted C++23 with the MSVC standard library and the C runtime, and uses them: containers, algorithms, `<span>`, `<array>`, `<string>`, `<optional>`, `<variant>`, `<expected>`, `<bit>`, `<format>` into a buffer, smart pointers. What it does not use outside a port is the part of the library that is the platform under another name, because R12, R19 and R26 would be empty if any service could open a file by calling `std::ofstream`: no `<filesystem>`, `<fstream>` or `<cstdio>` files; no `<iostream>`; no `<thread>`, `<mutex>` or the other threading headers; no clock from `<chrono>`; no `std::random_device`; no locale; no `std::getenv`. Each of those is something the platform contract provides. Three places may use all of it: a port, a test suite, and the front of a development tool — the compiler, the assembler and the fixture tool — which reads and writes files and hands buffers to a core that touches no platform, so that the core is unit-tested and fuzzed like everything else.
 
 **R14 — No third-party code.** The C++ language, the MSVC toolset with its standard library and C runtime, and the Windows SDK, and nothing else: no NuGet package, no vcpkg port, no header-only library, no code copied in. Everything else that ends up in a NeuronCore executable or an app is written here: the compiler, the runtime, the cryptography, the NeuronCore protocol, the storage engine, and the routines a C library would provide to an app, which cannot link the platform's. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 
@@ -448,6 +459,8 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
+
+**A change that touches only Markdown runs no job** ([`build.yml`](.github/workflows/build.yml)'s `paths-ignore`): no check reads a document. A check that comes to read one removes that line in the same change.
 
 **CI does not build Release** (owner decision, 2026-12-19), **and does not build ARM64** (owner decision, 2026-12-20; [ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for each is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about Release or ARM64.
 
