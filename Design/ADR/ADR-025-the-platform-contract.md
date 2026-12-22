@@ -131,6 +131,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **Configuration comes in on the launcher's command line.** The port hands the launcher its
   command line as UTF-8 start-up bytes. The launcher reads the installation, its UDP address and
   its peer's address from them, and passes each service, over its channels, what its row needs.
+  *(Changed by [ADR-056](ADR-056-what-the-launcher-starts-and-grants.md): it comes in the service's start-up
+  bytes.)*
   The installation's bytes go back to the launcher's port through `OpenInstallation`, unread, so
   no path is ever interpreted above the port. The fixture keys reach the identity broker as
   records in the installation's byte stores, written there by the fixture tool.
