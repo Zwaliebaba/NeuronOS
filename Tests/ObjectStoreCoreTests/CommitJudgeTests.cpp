@@ -43,7 +43,8 @@ struct Bench
     return partCount;
   }
 
-  [[nodiscard]] std::expected<std::size_t, Refusal> Put(std::initializer_list<MadeChange> _changes, CommitOrigin _origin = CommitOrigin::Own)
+  [[nodiscard]] std::expected<std::size_t, Refusal> Put(std::initializer_list<MadeChange> _changes,
+                                                        CommitOrigin _origin = CommitOrigin::Own)
   {
     StoreCommit commit;
     ManifestsByName manifests;
@@ -202,13 +203,13 @@ public:
                                                             .contentVersion = 1,
                                                             .chunks = {}}));
     const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::Manifest, manifest);
-    const Bytes change = Written(Encoding::WriteChange(
-      {.signer = {.device = device.Device(), .certificate = Name(0x12)},
-       .place = {.number = 2, .previous = device.Last().hash},
-       .position = {Name(0x61)},
-       .delegation = {},
-       .intent = {},
-       .body = Encoding::WriteObject{.object = creation.name, .follows = {creation.name}, .manifest = name}}));
+    const Bytes change = Written(
+      Encoding::WriteChange({.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                             .place = {.number = 2, .previous = device.Last().hash},
+                             .position = {Name(0x61)},
+                             .delegation = {},
+                             .intent = {},
+                             .body = Encoding::WriteObject{.object = creation.name, .follows = {creation.name}, .manifest = name}}));
     RequireRefused(StoreFault::ManifestDiffers, bench.Put({.entries = {Encoding::ChangeEntry{change}}}, {{name, manifest}}));
   }
 
@@ -241,12 +242,12 @@ public:
 
     const auto suspend = [&device, &rootName](std::uint64_t _number)
     {
-      return Written(Encoding::WriteKeyEvent(
-        {.seen = {rootName},
-         .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
-                                         .place = {.number = _number, .previous = device.Last().hash},
-                                         .device = Name(0x22),
-                                         .cut = {}}}));
+      return Written(
+        Encoding::WriteKeyEvent({.seen = {rootName},
+                                 .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                                                                 .place = {.number = _number, .previous = device.Last().hash},
+                                                                 .device = Name(0x22),
+                                                                 .cut = {}}}));
     };
     const Bytes tooFar = suspend(3);
     RequireRefused(StoreFault::ChainMoved, bench.Put({.entries = {Encoding::KeyEventEntry{tooFar},
@@ -254,8 +255,8 @@ public:
     const Bytes event = suspend(2);
     const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, KeyEventName(event));
     // What has a place on a chain is signed by its link, and a signature over its name does not count.
-    RequireRefused(StoreFault::Unsigned, bench.Put({.entries = {Encoding::KeyEventEntry{event},
-                                                                Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
+    RequireRefused(StoreFault::Unsigned,
+                   bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
     RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}));
     const auto* chain = bench.index.FindChain(device.Device());
     Assert::AreEqual(std::size_t{2}, chain->line.size());
@@ -283,8 +284,8 @@ public:
     const auto refusal =
       RequireRefused(StoreFault::IntentKnown, bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x72, "second")}}}));
     Assert::IsTrue(refusal.present.knownIntent == Served(0x72, "first"));
-    RequireRefused(StoreFault::IntentKnown, bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x73)},
-                                                                   Encoding::ServedIntentEntry{Served(0x73)}}}));
+    RequireRefused(StoreFault::IntentKnown,
+                   bench.Put({.entries = {Encoding::ServedIntentEntry{Served(0x73)}, Encoding::ServedIntentEntry{Served(0x73)}}}));
     Assert::IsNull(bench.index.FindIntent(Name(0x73)));
   }
 

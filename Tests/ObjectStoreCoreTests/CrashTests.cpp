@@ -146,8 +146,8 @@ struct EntryFinder
     for (const Hash256& write : object.writes)
     {
       const auto* change = index.FindChange(write);
-      Assert::IsTrue(change != nullptr && change->manifest.has_value());
-      const Bytes* bytes = index.FindItem(Encoding::ItemKind::Manifest, *change->manifest);
+      Assert::IsTrue(change != nullptr);
+      const Bytes* bytes = index.FindItem(Encoding::ItemKind::Manifest, change->manifest.value_or(Hash256{}));
       Assert::IsNotNull(bytes, L"a change is there without its manifest");
       const auto manifest = Encoding::ReadManifest(*bytes);
       for (const Encoding::ManifestChunk& chunk : manifest->chunks)
@@ -182,16 +182,14 @@ struct EntryFinder
   const Hash256 two = keepChunk("two");
   const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
   broker({creation.entry, signedChange(creation), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Broker, {Name(0x01), {1}}}});
-  script.emplace_back(
-    Encoding::RuntimeToStore{Encoding::CommitKeptValues{.set = {{Name(0x02), {2}}, {Name(0x03), {3}}}, .forget = {}}});
+  script.emplace_back(Encoding::RuntimeToStore{Encoding::CommitKeptValues{.set = {{Name(0x02), {2}}, {Name(0x03), {3}}}, .forget = {}}});
 
   const MadeChange first = device.Write(creation.name, {creation.name}, {one}, Name(0x71));
   broker({first.entry, signedChange(first), Encoding::CommitServedIntent{Served(0x71)}});
   readChain();
   const MadeChange second = device.Write(creation.name, {first.name}, {one, two});
   const Encoding::Credential certificate = SomeCertificate(0x41);
-  broker({second.entry, signedChange(second),
-          Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {certificate}}))}});
+  broker({second.entry, signedChange(second), Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {certificate}}))}});
   readChain();
   broker({device.Link(0x42), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Runtime, {Name(0x04), {4}}}});
   const MadeChange third = device.Write(creation.name, {second.name}, {two}, Name(0x73));
@@ -225,7 +223,8 @@ struct EntryFinder
   const std::size_t doneCount = DoneCount(index, _script);
   Assert::IsTrue(doneCount >= _machine.Told().AnsweredCount(), L"something that was answered is gone");
   const auto* chain = index.FindChain(Name(DEVICE));
-  Assert::IsTrue(LongestChainTold(_machine.Told()) <= (chain == nullptr ? std::size_t{0} : chain->line.size()), L"something that was read is gone");
+  Assert::IsTrue(LongestChainTold(_machine.Told()) <= (chain == nullptr ? std::size_t{0} : chain->line.size()),
+                 L"something that was read is gone");
   RequireAllDone(_machine.Told());
   return doneCount;
 }
@@ -341,7 +340,7 @@ public:
       Machine machine(seed);
       machine.Start(script, {.stopsAtEnd = true});
       Assert::IsTrue(machine.Simulation().RunUntil([&machine] { return machine.Told().storeExitStatus.has_value(); }, MINUTE));
-      Assert::AreEqual(ObjectStoreCore::EXIT_STOPPED, *machine.Told().storeExitStatus);
+      Assert::AreEqual(ObjectStoreCore::EXIT_STOPPED, machine.Told().storeExitStatus.value_or(99));
       Assert::AreEqual(script.size(), DoneCount(IndexOf(machine.Stored()), script));
     }
   }

@@ -10,6 +10,7 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
+#include "ObjectStoreCore/Choice.h"
 
 #include <algorithm>
 #include <optional>
@@ -292,9 +293,8 @@ private:
     {
       return Refuse(StoreFault::ManifestDiffers);
     }
-    const bool isWhole =
-      std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
-                          { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
+    const bool isWhole = std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
+                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
     return isWhole ? Verdict{} : Refuse(StoreFault::ChunkMissing);
   }
 
@@ -399,15 +399,14 @@ private:
 
   [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept
   {
-    return m_index.HoldsRecord(_name) ||
-           std::ranges::any_of(m_judged.parts,
-                               [&_name](const CommitPart& _part)
-                               {
-                                 const auto* event = std::get_if<NewKeyEvent>(&_part);
-                                 const auto* credential = std::get_if<HeldCredential>(&_part);
-                                 return (event != nullptr && event->event.name == _name) ||
-                                        (credential != nullptr && credential->name == _name);
-                               });
+    return m_index.HoldsRecord(_name) || std::ranges::any_of(m_judged.parts,
+                                                             [&_name](const CommitPart& _part)
+                                                             {
+                                                               const auto* event = std::get_if<NewKeyEvent>(&_part);
+                                                               const auto* credential = std::get_if<HeldCredential>(&_part);
+                                                               return (event != nullptr && event->event.name == _name) ||
+                                                                      (credential != nullptr && credential->name == _name);
+                                                             });
   }
 
   /// What has a place on a chain is signed by its link, and what has none by its name.
@@ -449,7 +448,7 @@ std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const
   CommitJudge judge(_index, _origin, _manifests);
   for (const Encoding::StoreEntry& entry : _commit.entries)
   {
-    Verdict verdict = std::visit([&judge](const auto& _entry) { return judge.Judge(_entry); }, entry);
+    Verdict verdict = WithChoice(entry, [&judge](const auto& _entry) { return judge.Judge(_entry); });
     if (!verdict)
     {
       return std::unexpected(std::move(verdict.error()));

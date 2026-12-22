@@ -34,24 +34,24 @@ inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
 
 enum class StoreFault : std::uint32_t
 {
-  Unreadable = 1,      // a record, or one inside it, that its reader refuses
-  UnsupportedVersion,  // the same, for a version this build does not know
-  PieceOutOfPlace,     // a later piece of an item whose earlier ones are not before it
-  TooLarge,            // an item or a commit above what a record or an item may have
-  NoRoom,              // the index holds as much as it may
-  TooMuchWaiting,      // more is taken than the port has room for yet: later it will be taken
-  ObjectMissing,       // a write to an object whose creation is not here
-  FollowedMissing,     // a write that follows a change that is not here, or is another object's
-  ManifestMissing,     // a write whose manifest neither is here nor comes with it
-  ManifestDiffers,     // a manifest that is of another object, version or type than its change
-  ChunkMissing,        // a manifest that names a chunk that is not here
-  KeyEventMissing,     // a key event that had seen one that is not here
-  SubjectMissing,      // signatures over something that is not here
-  Unsigned,            // a key event or a credential with no signatures beside it
-  ChainMoved,          // an item of this device's that does not follow the end of its chain
-  HeadsMoved,          // a write by the deciding device that does not follow the object's one head
-  NotDecidedHere,      // a write of this device's to an object another device decides or writes
-  IntentKnown          // an intent that has a record already
+  Unreadable = 1,     // a record, or one inside it, that its reader refuses
+  UnsupportedVersion, // the same, for a version this build does not know
+  PieceOutOfPlace,    // a later piece of an item whose earlier ones are not before it
+  TooLarge,           // an item or a commit above what a record or an item may have
+  NoRoom,             // the index holds as much as it may
+  TooMuchWaiting,     // more is taken than the port has room for yet: later it will be taken
+  ObjectMissing,      // a write to an object whose creation is not here
+  FollowedMissing,    // a write that follows a change that is not here, or is another object's
+  ManifestMissing,    // a write whose manifest neither is here nor comes with it
+  ManifestDiffers,    // a manifest that is of another object, version or type than its change
+  ChunkMissing,       // a manifest that names a chunk that is not here
+  KeyEventMissing,    // a key event that had seen one that is not here
+  SubjectMissing,     // signatures over something that is not here
+  Unsigned,           // a key event or a credential with no signatures beside it
+  ChainMoved,         // an item of this device's that does not follow the end of its chain
+  HeadsMoved,         // a write by the deciding device that does not follow the object's one head
+  NotDecidedHere,     // a write of this device's to an object another device decides or writes
+  IntentKnown         // an intent that has a record already
 };
 
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.

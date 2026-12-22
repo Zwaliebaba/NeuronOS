@@ -17,7 +17,8 @@ namespace Neuron::ObjectStoreCore
 /// How much of a list goes in one answer, except that there is always at least one of it.
 inline constexpr std::size_t ANSWER_PART_BYTES_MAX = std::size_t{1} << 20u;
 
-[[nodiscard]] Encoding::BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore _request) noexcept;
-[[nodiscard]] Encoding::RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore _request) noexcept;
+/// What a request brings to be stored is taken out of it.
+[[nodiscard]] Encoding::BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore& _request) noexcept;
+[[nodiscard]] Encoding::RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore& _request) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

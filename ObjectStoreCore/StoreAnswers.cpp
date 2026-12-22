@@ -3,6 +3,7 @@
 #include "ObjectStoreCore/StoreAnswers.h"
 
 #include "Encoding/Credentials.h"
+#include "ObjectStoreCore/Choice.h"
 #include "PCode/Outcome.h"
 
 #include <algorithm>
@@ -208,7 +209,7 @@ private:
   CommitTranslation translation;
   for (Encoding::CommitEntry& entry : _request.entries)
   {
-    std::visit([&translation](auto& _entry) { translation.Take(_entry); }, entry);
+    WithChoice(entry, [&translation](auto& _entry) { translation.Take(_entry); });
   }
   if (!translation.isReadable)
   {
@@ -235,7 +236,8 @@ private:
   std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, events.size()));
   for (; next != events.size(); ++next)
   {
-    Encoding::SignedRecord event{.record = events[next].bytes, .signatures = CopyOrEmpty(_storage.Index().FindSignatures(events[next].subject))};
+    Encoding::SignedRecord event{.record = events[next].bytes,
+                                 .signatures = CopyOrEmpty(_storage.Index().FindSignatures(events[next].subject))};
     if (!part.Takes(event.record.size() + event.signatures.size()))
     {
       break;
@@ -254,9 +256,8 @@ private:
   std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, held.size()));
   for (; next != held.size(); ++next)
   {
-    Encoding::Credential credential{.kind = held[next].kind,
-                                    .item = held[next].bytes,
-                                    .signatures = CopyOrEmpty(_storage.Index().FindSignatures(held[next].name))};
+    Encoding::Credential credential{
+      .kind = held[next].kind, .item = held[next].bytes, .signatures = CopyOrEmpty(_storage.Index().FindSignatures(held[next].name))};
     if (!part.Takes(credential.item.size() + credential.signatures.size(), Encoding::CREDENTIALS_MAX))
     {
       break;
@@ -403,8 +404,8 @@ private:
   Encoding::StoreCommit commit;
   for (Encoding::KeptValue& value : _request.set)
   {
-    commit.entries.emplace_back(Encoding::KeptValueEntry{
-      .service = Encoding::KeepingService::Runtime, .name = value.name, .value = std::move(value.bytes)});
+    commit.entries.emplace_back(
+      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = value.name, .value = std::move(value.bytes)});
   }
   for (const Crypto::Hash256& name : _request.forget)
   {
@@ -438,14 +439,14 @@ private:
 
 } // namespace
 
-BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore _request) noexcept
+BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore& _request) noexcept
 {
-  return std::visit([&_storage](auto& _one) { return ForBroker(_storage, _one); }, _request);
+  return WithChoice(_request, [&_storage](auto& _one) { return ForBroker(_storage, _one); });
 }
 
-RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore _request) noexcept
+RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore& _request) noexcept
 {
-  return std::visit([&_storage](auto& _one) { return ForRuntime(_storage, _one); }, _request);
+  return WithChoice(_request, [&_storage](auto& _one) { return ForRuntime(_storage, _one); });
 }
 
 } // namespace Neuron::ObjectStoreCore

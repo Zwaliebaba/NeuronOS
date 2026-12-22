@@ -4,9 +4,8 @@
 // does and then calls it as the identity broker and as the runtime, by a script.
 #pragma once
 
-#include "CppUnitTest.h"
-
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/EncodingFault.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Ipc/ChannelLink.h"
@@ -14,11 +13,14 @@
 #include "Platform/Port.h"
 #include "Platform/Program.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -47,8 +49,8 @@ struct Progress
 {
   std::vector<Encoding::BrokerToStoreAnswer> brokerAnswers;
   std::vector<Encoding::RuntimeToStoreAnswer> runtimeAnswers;
-  std::size_t endedCount = 0; // calls that ended with no answer
   bool isStopAnswered = false;
+  bool isBroken = false; // the client could not do its part, or was answered what does not read
   std::optional<std::uint32_t> storeExitStatus;
 
   [[nodiscard]] std::size_t AnsweredCount() const
@@ -71,14 +73,19 @@ public:
   [[nodiscard]] Platform::NextTurn Start() noexcept override
   {
     using Encoding::InstallationProcess;
-    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const std::span<const std::uint8_t> installation(reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size());
-    Assert::IsTrue(m_port.OpenInstallation(installation).has_value());
+    if (!m_port.OpenInstallation(installation))
+    {
+      return GiveUp();
+    }
     std::array<Platform::ChannelId, 3> given{};
     for (std::size_t index = 0; index < given.size(); ++index)
     {
       const auto pair = m_port.CreateChannelPair();
-      Assert::IsTrue(pair.has_value());
+      if (!pair)
+      {
+        return GiveUp();
+      }
       m_links[index] = std::make_unique<Ipc::ChannelLink>(m_port, pair->first, Ipc::Window{});
       given[index] = pair->second;
     }
@@ -87,10 +94,10 @@ public:
        .channels = {InstallationProcess::Launcher, InstallationProcess::Broker, InstallationProcess::RuntimeService},
        .ownAddress = {},
        .peerAddress = {}});
-    Assert::IsTrue(start.has_value());
-    const auto process =
-      m_port.StartProcess({.program = "ObjectStore", .channels = given, .startupBytes = *start, .grants = {.storage = true}});
-    Assert::IsTrue(process.has_value());
+    if (!start || !m_port.StartProcess({.program = "ObjectStore", .channels = given, .startupBytes = *start, .grants = {.storage = true}}))
+    {
+      return GiveUp();
+    }
     return EndTurn();
   }
 
@@ -113,17 +120,27 @@ private:
   static constexpr std::size_t RUNTIME = 2;
   static constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{1} << 20u;
 
+  [[nodiscard]] Platform::NextTurn GiveUp() noexcept
+  {
+    m_progress.isBroken = true;
+    return {.exitStatus = 1};
+  }
+
+  template <class Answer> void Take(std::expected<Answer, Encoding::EncodingFault> _answer, std::vector<Answer>& _outAnswers) noexcept
+  {
+    m_progress.isBroken = m_progress.isBroken || !_answer;
+    if (_answer)
+    {
+      _outAnswers.push_back(std::move(*_answer));
+    }
+  }
+
   void TakeEvents() noexcept
   {
-    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     for (std::size_t index = 0; index < m_links.size(); ++index)
     {
       while (const auto event = m_links[index]->Calls().NextEvent())
       {
-        if (std::holds_alternative<Ipc::CallEnded>(*event))
-        {
-          ++m_progress.endedCount;
-        }
         const auto* answered = std::get_if<Ipc::AnswerArrived>(&*event);
         if (answered == nullptr)
         {
@@ -137,15 +154,11 @@ private:
         --m_openCount;
         if (index == BROKER)
         {
-          auto answer = Encoding::ReadBrokerToStoreAnswer(answered->record);
-          Assert::IsTrue(answer.has_value());
-          m_progress.brokerAnswers.push_back(std::move(*answer));
+          Take(Encoding::ReadBrokerToStoreAnswer(answered->record), m_progress.brokerAnswers);
         }
         else
         {
-          auto answer = Encoding::ReadRuntimeToStoreAnswer(answered->record);
-          Assert::IsTrue(answer.has_value());
-          m_progress.runtimeAnswers.push_back(std::move(*answer));
+          Take(Encoding::ReadRuntimeToStoreAnswer(answered->record), m_progress.runtimeAnswers);
         }
       }
     }
@@ -153,7 +166,6 @@ private:
 
   void MakeCalls() noexcept
   {
-    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     for (; m_next != m_script.size(); ++m_next)
     {
       const Step& step = m_script[m_next];
@@ -162,8 +174,14 @@ private:
       {
         return;
       }
-      const auto record = service == BROKER ? Encoding::WriteBrokerToStore(std::get<0>(step)) : Encoding::WriteRuntimeToStore(std::get<1>(step));
-      Assert::IsTrue(record.has_value(), L"a call of the script could not be written");
+      const auto* toStore = std::get_if<Encoding::BrokerToStore>(&step);
+      const auto record = toStore != nullptr ? Encoding::WriteBrokerToStore(*toStore)
+                                             : Encoding::WriteRuntimeToStore(*std::get_if<Encoding::RuntimeToStore>(&step));
+      if (!record)
+      {
+        m_progress.isBroken = true; // the script has a call that can't be written
+        return;
+      }
       if (!m_links[service]->Calls().Call(*record, ANSWER_BYTES_MAX, Ipc::NO_DEADLINE))
       {
         return; // it has not said yet what it takes, or it is gone
@@ -174,7 +192,7 @@ private:
     if (m_habits.stopsAtEnd && !m_isStopAsked && m_openCount == 0)
     {
       const auto stop = Encoding::WriteServiceCall(Encoding::StopService{});
-      m_isStopAsked = m_links[LAUNCHER]->Calls().Call(*stop, 64, Ipc::NO_DEADLINE).has_value();
+      m_isStopAsked = stop && m_links[LAUNCHER]->Calls().Call(*stop, 64, Ipc::NO_DEADLINE).has_value();
     }
   }
 

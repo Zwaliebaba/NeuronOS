@@ -146,12 +146,8 @@ public:
   [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks,
                                  std::optional<Hash256> _intent = {})
   {
-    Encoding::Manifest manifest{.object = _object,
-                                .device = m_device,
-                                .number = m_last.number + 1,
-                                .objectType = OBJECT_TYPE,
-                                .contentVersion = 1,
-                                .chunks = {}};
+    Encoding::Manifest manifest{
+      .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = OBJECT_TYPE, .contentVersion = 1, .chunks = {}};
     for (const Hash256& chunk : _chunks)
     {
       manifest.chunks.push_back({.address = chunk, .epoch = Name(0x51), .writer = m_device});

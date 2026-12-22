@@ -40,10 +40,9 @@ public:
     const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 1}, 0);
     m_machine = m_simulation.AddMachine({&address, 1});
     m_simulation.AddInstallation(m_machine, INSTALLATION);
-    m_simulation.AddProgram("ObjectStore",
-                            [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
-    m_simulation.AddProgram("Client", [this](Platform::Port& _port)
-                            { return std::make_unique<StoreClient>(_port, m_script, m_progress, m_habits); });
+    m_simulation.AddProgram("ObjectStore", [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
+    m_simulation.AddProgram("Client",
+                            [this](Platform::Port& _port) { return std::make_unique<StoreClient>(_port, m_script, m_progress, m_habits); });
   }
 
   /// Switches the machine on, with this to do.
@@ -110,6 +109,7 @@ private:
 inline void RequireAllDone(const Progress& _progress)
 {
   using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+  Assert::IsFalse(_progress.isBroken, L"the test's own client failed");
   for (const auto& answer : _progress.brokerAnswers)
   {
     Assert::IsTrue(answer.outcome == PCode::Outcome::Done, std::format(L"the broker was told detail {}", answer.detail).c_str());

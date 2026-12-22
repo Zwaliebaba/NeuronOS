@@ -84,13 +84,11 @@ public:
     const Bytes chunk = TextBytes("one");
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
-    const Conversation talk({Keep(chunk), Commit({creation.entry, write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}),
-                             BrokerToStore{Encoding::ReadCreation{creation.name}},
-                             BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}},
-                             RuntimeToStore{Encoding::ReadObject{creation.name}},
-                             RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
-                             RuntimeToStore{Encoding::ReadItem{
-                               .kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
+    const Conversation talk(
+      {Keep(chunk), Commit({creation.entry, write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}),
+       BrokerToStore{Encoding::ReadCreation{creation.name}}, BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}},
+       RuntimeToStore{Encoding::ReadObject{creation.name}}, RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
+       RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
     RequireAllDone(talk.machine.Told());
     Assert::IsTrue(talk.Runtime<Encoding::ChunkKept>(0).name == ChunkName(chunk));
     Assert::IsTrue(talk.Broker<Encoding::CreationRead>(1).change == creation.entry.change);
@@ -107,13 +105,11 @@ public:
 
   TEST_METHOD(WhatIsNotHereIsSaidToBeSo)
   {
-    const Conversation talk({RuntimeToStore{Encoding::ReadObject{Name(0x77)}},
-                             RuntimeToStore{Encoding::ReadChanges{.object = Name(0x77), .start = 0}},
-                             RuntimeToStore{Encoding::ReadItem{
-                               .kind = Encoding::StoredItemKind::Component, .name = Name(0x78), .object = Name(0x77)}},
-                             RuntimeToStore{Encoding::ReadServedIntent{Name(0x72)}},
-                             RuntimeToStore{Encoding::ReadKeptValue{Name(0x01)}}, BrokerToStore{Encoding::ReadCreation{Name(0x77)}},
-                             BrokerToStore{Encoding::ReadChain{.device = Name(0x11), .after = 5}}});
+    const Conversation talk(
+      {RuntimeToStore{Encoding::ReadObject{Name(0x77)}}, RuntimeToStore{Encoding::ReadChanges{.object = Name(0x77), .start = 0}},
+       RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Component, .name = Name(0x78), .object = Name(0x77)}},
+       RuntimeToStore{Encoding::ReadServedIntent{Name(0x72)}}, RuntimeToStore{Encoding::ReadKeptValue{Name(0x01)}},
+       BrokerToStore{Encoding::ReadCreation{Name(0x77)}}, BrokerToStore{Encoding::ReadChain{.device = Name(0x11), .after = 5}}});
     const auto& told = talk.machine.Told();
     for (std::size_t index = 0; index < 3; ++index)
     {
@@ -155,20 +151,20 @@ public:
         Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker, .value = {Name(name), Bytes(Encoding::KEPT_BYTES_MAX, name)}});
     }
     const Conversation talk({Commit(std::move(entries)), Commit({link})});
-RequireAnswered(Outcome::Rejected, PCode::Detail::TooLarge, talk.machine.Told().brokerAnswers.at(0));
+    RequireAnswered(Outcome::Rejected, PCode::Detail::TooLarge, talk.machine.Told().brokerAnswers.at(0));
     RequireAnswered(Outcome::Done, ServiceDetail::None, talk.machine.Told().brokerAnswers.at(1));
   }
 
   TEST_METHOD(AServiceSeesItsOwnValues)
   {
     using Owner = Encoding::KeptValueOwner;
-    const Conversation talk({Commit({Encoding::CommitKeptValue{Owner::Broker, {Name(0x01), {1}}},
-                                     Encoding::CommitKeptValue{Owner::Broker, {Name(0x02), {2}}},
-                                     Encoding::CommitKeptValue{Owner::Runtime, {Name(0x03), {3}}}}),
-                             Commit({Encoding::ForgetKeptValue{Name(0x01)}}), BrokerToStore{Encoding::ListKeptValues{}},
-                             RuntimeToStore{Encoding::ListKeptValues{}}, RuntimeToStore{Encoding::ReadKeptValue{Name(0x02)}},
-                             RuntimeToStore{Encoding::CommitKeptValues{.set = {{Name(0x04), {4}}}, .forget = {Name(0x03)}}},
-                             RuntimeToStore{Encoding::ListKeptValues{}}, RuntimeToStore{Encoding::ListKeptValues{.after = Name(0x04)}}});
+    const Conversation talk(
+      {Commit({Encoding::CommitKeptValue{Owner::Broker, {Name(0x01), {1}}}, Encoding::CommitKeptValue{Owner::Broker, {Name(0x02), {2}}},
+               Encoding::CommitKeptValue{Owner::Runtime, {Name(0x03), {3}}}}),
+       Commit({Encoding::ForgetKeptValue{Name(0x01)}}), BrokerToStore{Encoding::ListKeptValues{}},
+       RuntimeToStore{Encoding::ListKeptValues{}}, RuntimeToStore{Encoding::ReadKeptValue{Name(0x02)}},
+       RuntimeToStore{Encoding::CommitKeptValues{.set = {{Name(0x04), {4}}}, .forget = {Name(0x03)}}},
+       RuntimeToStore{Encoding::ListKeptValues{}}, RuntimeToStore{Encoding::ListKeptValues{.after = Name(0x04)}}});
     RequireAllDone(talk.machine.Told());
     Assert::IsTrue(talk.Broker<Encoding::KeptValuesListed>(2).names == std::vector{Name(0x02)});
     Assert::IsTrue(talk.Runtime<Encoding::KeptValuesListed>(0).names == std::vector{Name(0x03)});
@@ -216,7 +212,7 @@ RequireAnswered(Outcome::Rejected, PCode::Detail::TooLarge, talk.machine.Told().
     const Encoding::ReadItem read{.kind = Encoding::StoredItemKind::Chunk, .name = name, .object = Name(0x01)};
     // The client leaves room for a mebibyte, so what it hears first is that this is more.
     Conversation talk({Keep(chunk), Keep(chunk), RuntimeToStore{read}});
-RequireAnswered(Outcome::Rejected, PCode::Detail::ResultTooLarge, talk.machine.Told().runtimeAnswers.at(2));
+    RequireAnswered(Outcome::Rejected, PCode::Detail::ResultTooLarge, talk.machine.Told().runtimeAnswers.at(2));
     Assert::AreEqual(std::size_t{3}, talk.machine.Stored().size(), L"it is stored twice");
 
     talk.machine.SwitchOff();

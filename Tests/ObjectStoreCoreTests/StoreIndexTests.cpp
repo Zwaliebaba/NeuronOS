@@ -44,8 +44,7 @@ void RequireFault(StoreFault _fault, StoreIndex& _index, const Bytes& _record)
 [[nodiscard]] Bytes KeptValueRecord(std::uint8_t _name, std::optional<Bytes> _value)
 {
   return Written(Encoding::WriteStoreRecord(Encoding::StoreCommit{
-    .entries = {
-      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(_name), .value = std::move(_value)}}}));
+    .entries = {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(_name), .value = std::move(_value)}}}));
 }
 
 } // namespace

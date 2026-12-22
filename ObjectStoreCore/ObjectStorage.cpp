@@ -62,7 +62,7 @@ void ObjectStorage::Handle(const Platform::Event& _event) noexcept
 
 void ObjectStorage::WriteWaiting() noexcept
 {
-  if (m_failure || !m_isOpen)
+  if (m_failure || !m_isOpen || !m_store)
   {
     return;
   }

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "ObjectStoreCore/StoreIndex.h"
 
+#include "ObjectStoreCore/Choice.h"
 #include "ObjectStoreCore/CommitJudge.h"
 
 #include <algorithm>
@@ -78,10 +79,11 @@ std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece&
 
 void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept
 {
-  const std::uint64_t itemBytes = _item.size();
-  if (m_items.try_emplace({_kind, _name}, std::move(_item)).second)
+  const auto [held, isNew] = m_items.try_emplace(std::pair(_kind, _name));
+  if (isNew)
   {
-    Hold(itemBytes);
+    Hold(_item.size());
+    held->second = std::move(_item);
   }
 }
 
@@ -89,7 +91,7 @@ void StoreIndex::TakeCommit(JudgedCommit _commit) noexcept
 {
   for (CommitPart& part : _commit.parts)
   {
-    std::visit([this](auto& _part) { TakePart(_part); }, part);
+    WithChoice(part, [this](auto& _part) { TakePart(_part); });
   }
 }
 
