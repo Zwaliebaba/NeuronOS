@@ -136,7 +136,7 @@ ask for. Both machines have to be brought up to date, and until then each looks 
 - **`InterferenceTests`** has the review's attacks: strangers with one address and with many, a neighbor in
   the same network, a device that takes every
   place, a proof that no longer stands, messages that are three days late, a link with 1.2 seconds of round trip, a cut right
-  after the handshake, and 30 runs in which every message of three machines is sent again to any of them from any address.
+  after the handshake, and 10 runs in which every message of three machines is sent again to any of them from any address.
 - **Two brokers** with real signatures talk on the simulated platform while the power is cut, the gate is replaced and
   the days go by.
 - **The system tests** ([ADR-070](ADR-070-the-system-tests.md)): two whole installations go through the demonstrator's four

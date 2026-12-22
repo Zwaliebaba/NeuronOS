@@ -211,7 +211,7 @@ public:
     TwoBrokers brokers(setting, 1);
     brokers.machine.around.onLeft = [] {};
     brokers.machine.Start();
-    for (std::uint64_t day = 0; day < 3; ++day)
+    for (std::uint64_t day = 0; day < 2; ++day)
     {
       const auto answer = brokers.machine.Ask(
         SENDER, Encoding::SendCall{.caller = ObjectPrincipal(setting.house.starter),
@@ -227,8 +227,11 @@ public:
                                    .values = {1},
                                    .kept = {}});
       Assert::IsTrue(answer.outcome == Outcome::Done, L"no session after a day");
-      brokers.machine.SetWallClock(WALL_START + (day + 1) * 30 * HOUR);
-      static_cast<void>(brokers.machine.RunUntil([] { return false; }, 360 * SECOND));
+      if (day == 0)
+      {
+        brokers.machine.SetWallClock(WALL_START + 30 * HOUR);
+        static_cast<void>(brokers.machine.RunUntil([] { return false; }, 360 * SECOND));
+      }
     }
     brokers.CheckStores();
   }

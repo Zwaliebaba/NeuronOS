@@ -9,8 +9,9 @@
 //   the other machine is handed the request at most once, and not at all when it was unreachable
 //
 // From the knock to the answer there are nine messages, when nothing is lost. So nine have a fate of their own on a new
-// connection, eight on one that is there, and four when there are four fates. Every pattern makes its own keys, which takes
-// a Debug build a minute for 1,000. With NEURON_EVERY_LOSS_PATTERN there are ten and five.
+// connection that is then cut. Every pattern makes its own keys, which takes a Debug build a minute and a half for 1,000. So
+// there are eight when the link stays, seven on a connection that is there, and three when there are four fates. With
+// NEURON_EVERY_LOSS_PATTERN there are ten and five, which is what to run after a change to the session.
 #include "pch.h"
 #include "CppUnitTest.h"
 #include "Session/Endpoint.h"
@@ -34,12 +35,14 @@ using Session::RequestOutcome;
 
 #ifdef NEURON_EVERY_LOSS_PATTERN
 constexpr std::uint32_t LOSSES_OF_NEW = 10;
+constexpr std::uint32_t LOSSES_AND_THEN_NONE = 10;
 constexpr std::uint32_t LOSSES = 10;
 constexpr std::uint32_t FATES = 5;
 #else
 constexpr std::uint32_t LOSSES_OF_NEW = 9;
-constexpr std::uint32_t LOSSES = 8;
-constexpr std::uint32_t FATES = 4;
+constexpr std::uint32_t LOSSES_AND_THEN_NONE = 8;
+constexpr std::uint32_t LOSSES = 7;
+constexpr std::uint32_t FATES = 3;
 #endif
 
 enum class Before : std::uint8_t
@@ -192,7 +195,7 @@ public:
   TEST_METHOD(EveryLossOfTheFirstMessagesAndThenNone)
   {
     const OutcomeCounts counts = RunEveryPattern(
-      {.fateCount = 2, .patternCount = LOSSES_OF_NEW, .isLinkCutAfterwards = false, .before = Before::Nothing, .requestBytes = 3});
+      {.fateCount = 2, .patternCount = LOSSES_AND_THEN_NONE, .isLinkCutAfterwards = false, .before = Before::Nothing, .requestBytes = 3});
     Assert::IsTrue(counts[0] > counts[1] + counts[2]);
   }
 

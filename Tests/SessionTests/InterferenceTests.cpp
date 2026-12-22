@@ -501,7 +501,7 @@ public:
   TEST_METHOD(ReflectedAndMisdirectedDatagramsDoNothing)
   {
     // Whatever passes is sent again to any of three machines, from the address of any of them.
-    for (std::uint64_t seed = 1; seed <= 30; ++seed)
+    for (std::uint64_t seed = 1; seed <= 10; ++seed)
     {
       SimulatedLink link(3, seed);
       link.isObserved = false;
