@@ -17,7 +17,6 @@
 #include <array>
 #include <cstdint>
 #include <span>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -150,63 +149,75 @@ class RunnerInstance
 {
 public:
   explicit RunnerInstance(std::string_view _body)
+    : m_component(Compiled(_body)),
+      m_memory(m_component.Header().memoryBytes),
+      m_instance(Started(m_component, m_memory))
+  {
+    std::uint32_t runner = 0;
+    while (m_component.Interfaces()[runner].role != PCode::InterfaceRole::Exported)
+    {
+      ++runner;
+    }
+    PCode::Detail detail = PCode::Detail::None;
+    Assert::IsTrue(m_instance.Call(0, runner, 0, {}, detail) == Runtime::EnterStatus::Entered);
+  }
+
+  RunnerInstance(const RunnerInstance&) = delete;
+  RunnerInstance& operator=(const RunnerInstance&) = delete;
+
+  /// Runs to the next call of the Journal.
+  [[nodiscard]] Runtime::OutgoingCall NextCall()
+  {
+    Assert::IsTrue(m_instance.Run(STEPS_MAX).status == Runtime::RunStatus::CallsOut, L"it must call out");
+    return m_instance.PendingCall();
+  }
+
+  [[nodiscard]] Runtime::AnswerStatus Answer(PCode::Outcome _outcome, std::span<const std::uint8_t> _results = {})
+  {
+    return m_instance.AnswerPending(_outcome, 0, _results);
+  }
+
+  /// Runs to the end: what RunnerRun returned.
+  [[nodiscard]] std::uint64_t Returned()
+  {
+    const Runtime::RunResult result = m_instance.Run(STEPS_MAX);
+    Assert::IsTrue(result.status == Runtime::RunStatus::Returned, L"it must return");
+    return result.value;
+  }
+
+private:
+  static Runtime::Component Compiled(std::string_view _body)
   {
     const auto compiled = CompileWithLibrary({{"Program.c", Program(_body)}});
     Assert::IsTrue(compiled.has_value(), L"it must compile");
     std::expected<Runtime::Component, Runtime::VerifyError> component = Runtime::Component::Verify(compiled->component);
     Assert::IsTrue(component.has_value(), L"what ncc wrote must verify");
-    m_component.emplace(std::move(*component));
-    m_memory.resize(m_component->Header().memoryBytes);
+    return std::move(*component);
+  }
+
+  static Runtime::Instance Started(const Runtime::Component& _component, std::span<std::uint8_t> _memory)
+  {
     std::vector<Runtime::ProvidedInterface> provided;
     std::vector<Runtime::ImportBinding> imports;
-    std::uint32_t runner = 0;
-    for (std::uint32_t index = 0; index < m_component->Interfaces().size(); ++index)
+    for (const Runtime::ComponentInterface& listed : _component.Interfaces())
     {
-      const Runtime::ComponentInterface& listed = m_component->Interfaces()[index];
       if (listed.role == PCode::InterfaceRole::Imported)
       {
         imports.push_back(
           Runtime::ImportBinding{.target = Runtime::ImportTarget::Provided, .index = static_cast<std::uint32_t>(provided.size())});
         provided.push_back(Runtime::ProvidedInterface{listed.hash, 1024});
       }
-      else if (listed.role == PCode::InterfaceRole::Exported)
-      {
-        runner = index;
-      }
     }
-    const Runtime::InstanceComponent member{&*m_component, m_memory, imports};
+    const Runtime::InstanceComponent member{&_component, _memory, imports};
     std::expected<Runtime::Instance, Runtime::StartFault> instance =
       Runtime::Instance::Start(std::span(&member, 1), provided, Runtime::InstanceLimits{TEST_FRAME_SLOTS_MAX});
     Assert::IsTrue(instance.has_value(), L"it must start");
-    m_instance.emplace(std::move(*instance));
-    PCode::Detail detail = PCode::Detail::None;
-    Assert::IsTrue(m_instance->Call(0, runner, 0, {}, detail) == Runtime::EnterStatus::Entered);
+    return std::move(*instance);
   }
 
-  /// Runs to the next call of the Journal.
-  [[nodiscard]] Runtime::OutgoingCall NextCall()
-  {
-    Assert::IsTrue(m_instance->Run(STEPS_MAX).status == Runtime::RunStatus::CallsOut, L"it must call out");
-    return m_instance->PendingCall();
-  }
-
-  [[nodiscard]] Runtime::AnswerStatus Answer(PCode::Outcome _outcome, std::span<const std::uint8_t> _results = {})
-  {
-    return m_instance->AnswerPending(_outcome, 0, _results);
-  }
-
-  /// Runs to the end: what RunnerRun returned.
-  [[nodiscard]] std::uint64_t Returned()
-  {
-    const Runtime::RunResult result = m_instance->Run(STEPS_MAX);
-    Assert::IsTrue(result.status == Runtime::RunStatus::Returned, L"it must return");
-    return result.value;
-  }
-
-private:
-  std::optional<Runtime::Component> m_component;
+  Runtime::Component m_component; // the two after it are made from it, in this order
   std::vector<std::uint8_t> m_memory;
-  std::optional<Runtime::Instance> m_instance;
+  Runtime::Instance m_instance;
 };
 
 /// The program is refused with BadRetry on line `_line` of `_body`.
