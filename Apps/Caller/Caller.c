@@ -20,20 +20,9 @@ constexpr uint32_t QUIET_WAIT_COUNT_MAX = 24;
 
 static const char* OutcomeName(NcOutcome _outcome)
 {
-  static const char* const NAMES[] = {"done",
-                                      "not yet synced",
-                                      "not confirmed",
-                                      "waiting for approval",
-                                      "not available offline",
-                                      "not committed",
-                                      "conflict",
-                                      "busy",
-                                      "unreachable",
-                                      "rejected",
-                                      "unsupported version",
-                                      "not trusted",
-                                      "timed out",
-                                      "needs checking"};
+  static const char* const NAMES[] = {
+    "done", "not yet synced", "not confirmed", "waiting for approval", "not available offline", "not committed", "conflict",
+    "busy", "unreachable",    "rejected",      "unsupported version",  "not trusted",           "timed out",     "needs checking"};
   const uint32_t index = (uint32_t)_outcome - 1;
   return index < sizeof NAMES / sizeof NAMES[0] ? NAMES[index] : "unknown";
 }
