@@ -497,6 +497,42 @@ public:
     Assert::IsTrue(judged.fault == Rules::LogFault::TooManyEvents && judged.events.empty());
   }
 
+  TEST_METHOD(FindingAStolenDeviceFillsTheLogAndBlocksItsOwnRemoval)
+  {
+    // ADR-033. The laptop is stolen unlocked and signs suspensions until the log is at its ceiling. The removal of
+    // the laptop is then one event too many, and the log is refused whole.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    for (std::uint32_t count = 0; world.drafts.size() < Rules::KEY_EVENT_CEILING; ++count)
+    {
+      world.Add(MakeSuspend(Id(1000 + count), LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)), household);
+    }
+    Assert::IsTrue(Rules::StandingOf(world.Judge(), PHONE).isSuspended);
+    world.Add(MakeRemove(Id(20), FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.fault == Rules::LogFault::TooManyEvents);
+    Assert::IsFalse(Rules::StandingOf(judged, LAPTOP).isRemoved);
+  }
+
+  TEST_METHOD(FindingARemovedRootKeyFillsTheLogAndBlocksTheSwitch)
+  {
+    // ADR-033. The same with a root key that was removed long ago and has leaked: whoever holds it signs device
+    // additions from the old past. Each is authorized by its own past and void by rule 3, and each is an event of
+    // the log. At the ceiling nothing is judged any more, the switch to the fallback key included.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    for (std::uint32_t count = 0; world.drafts.size() < Rules::KEY_EVENT_CEILING; ++count)
+    {
+      world.Add(MakeAddDevice(Id(1000 + count), SECOND_KEY, Rules::DeviceRole::Cache, true), household);
+    }
+    Rules::JudgedLog judged = world.Judge();
+    Assert::IsTrue(judged.fault == Rules::LogFault::None && Rules::MemberCount(judged) == 3);
+    world.Add(MakeSwitch(Id(21), FIRST_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY), {Id(20)});
+    judged = world.Judge();
+    Assert::IsTrue(judged.fault == Rules::LogFault::TooManyEvents);
+  }
+
   TEST_METHOD(ARootKeyLowersTheTimeFloorAndTheLowestStands)
   {
     World world = Household();
