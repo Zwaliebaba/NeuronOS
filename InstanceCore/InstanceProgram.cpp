@@ -456,7 +456,7 @@ void InstanceProgram::Refuse(Encoding::ServiceDetail _detail) noexcept
 
 void InstanceProgram::AnswerCall(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
 {
-  AnswerServed({.outcome = _outcome, .detail = _detail});
+  AnswerServed({.outcome = _outcome, .detail = _detail, .results = {}});
 }
 
 void InstanceProgram::AnswerEntered(Encoding::InstanceEntered _entered) noexcept

@@ -100,7 +100,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    timeout-minutes: 30
+    # The suites alone take over 20 minutes, and clang-tidy follows them.
+    timeout-minutes: 60
 
     env:
       CONFIGURATION: Debug
@@ -225,7 +226,7 @@ jobs:
     runs-on: windows-2025-vs2026
     # NccCoreTests alone takes 21 to 27 minutes under the sanitizer, depending on the runner: most of it is compiling
     # Libc once for each test that runs a program.
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     env:
       CONFIGURATION: Asan

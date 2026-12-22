@@ -50,7 +50,8 @@ inline Script::Step Step(const Encoding::RuntimeToInstance& _request, bool _isWa
 
 inline Script::Step Enter(std::uint32_t _operation, bool _isWaitedFor = true)
 {
-  return Step(Encoding::EnterInstance{.memberIndex = 0, .interfaceIndex = 2, .operation = _operation}, _isWaitedFor);
+  return Step(Encoding::EnterInstance{.memberIndex = 0, .interfaceIndex = 2, .operation = _operation, .handles = {}, .values = {}},
+              _isWaitedFor);
 }
 
 /// The answer that says a call an instance made was done, with no results.

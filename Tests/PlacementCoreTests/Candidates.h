@@ -24,7 +24,11 @@ inline Crypto::Hash256 Name(std::uint8_t _number)
 
 inline Encoding::HostCandidate Candidate(std::uint8_t _number, bool _isThisDevice, bool _isReachable)
 {
-  return {.device = Name(_number), .isThisDevice = _isThisDevice, .isReachable = _isReachable};
+  return {.device = Name(_number),
+          .role = Encoding::DeviceRole::Home,
+          .nodePlace = {},
+          .isThisDevice = _isThisDevice,
+          .isReachable = _isReachable};
 }
 
 /// One line of an expected ranking. Not a std::pair, whose constructor takes a literal as an int and then narrows it,

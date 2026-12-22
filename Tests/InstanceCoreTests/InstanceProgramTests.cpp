@@ -180,10 +180,11 @@ public:
   TEST_METHOD(ALentHandleIsCalledByTheRuntimesNumber)
   {
     Script script;
-    script.steps = {
-      Step(StartRequest()),
-      Step(Encoding::EnterInstance{
-        .memberIndex = 0, .interfaceIndex = 2, .operation = LEND, .handles = {{.providedIndex = 2, .handle = TOKEN_HANDLE}}})};
+    script.steps = {Step(StartRequest()), Step(Encoding::EnterInstance{.memberIndex = 0,
+                                                                       .interfaceIndex = 2,
+                                                                       .operation = LEND,
+                                                                       .handles = {{.providedIndex = 2, .handle = TOKEN_HANDLE}},
+                                                                       .values = {}})};
     script.serve = [](const Encoding::CallOut&) { return std::optional(Done()); };
     Simulate(script);
 
