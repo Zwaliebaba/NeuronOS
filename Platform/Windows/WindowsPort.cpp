@@ -1,12 +1,13 @@
 // Platform/Windows/WindowsPort.cpp
 //
 // The platform contract on Windows (ADR-025): waiting, the clocks, randomness, memory, channels, the start-up, processes
-// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), the console and the request to stop.
+// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), byte stores, the console and the request to stop.
 #include "pch.h"
 
 #include "Platform/Windows/WindowsPort.h"
 
 #include "Platform/OpenPort.h"
+#include "Platform/Windows/ExclusiveLock.h"
 
 #include <aclapi.h>
 #include <bcrypt.h>
@@ -43,7 +44,9 @@ enum class CompletionKey : ULONG_PTR
   Channel = 3,       // a channel's read or write finished: the platform's own completion
   ChannelBroken = 4, // a channel's read could not even start: posted by the port, for the end's read
   ProcessEnded = 5,  // a process this one started has ended: posted by the platform's wait, with its number
-  Socket = 6         // a socket's receive or send finished: the platform's own completion
+  Store = 6,         // a store has an event: posted by its thread, with its number
+  StoreEnded = 7,    // a store that was closed has let go of its file: posted by its thread, with its number
+  Socket = 8         // a socket's receive or send finished: the platform's own completion
 };
 
 constexpr std::uint64_t NANOSECONDS_PER_INTERRUPT_UNIT = 100;
@@ -66,11 +69,15 @@ constexpr std::wstring_view PIPE_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCore-";
 // The installation is named by a folder's path, as UTF-8, of at most this many bytes.
 constexpr std::size_t INSTALLATION_BYTES_MAX = 1024;
 // The start-up record: its version, whether the process receives channels, how many it was handed and how many start-up
-// bytes follow, each a little-endian u32; then each channel's handle value, as a u32; then the bytes. Windows keeps a
-// handle's value in 32 bits so that two processes of different widths can share it, so a u32 holds every one.
-constexpr std::uint32_t STARTUP_RECORD_VERSION = 1;
-constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 16;
-constexpr std::size_t STARTUP_RECORD_BYTES_MAX = STARTUP_RECORD_HEADER_BYTES + (4 * STARTUP_CHANNEL_COUNT_MAX) + STARTUP_BYTES_MAX;
+// bytes follow, and how many bytes name the store directory, each a little-endian u32; then each channel's handle
+// value, as a u32; then the start-up bytes; then the store directory's path as UTF-8, empty for a process not granted
+// storage. Windows keeps a handle's value in 32 bits so that two processes of different widths can share it, so a u32
+// holds every one.
+constexpr std::uint32_t STARTUP_RECORD_VERSION = 2;
+constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 20;
+constexpr std::size_t STORE_DIRECTORY_BYTES_MAX = 4096;
+constexpr std::size_t STARTUP_RECORD_BYTES_MAX =
+  STARTUP_RECORD_HEADER_BYTES + (4 * STARTUP_CHANNEL_COUNT_MAX) + STARTUP_BYTES_MAX + STORE_DIRECTORY_BYTES_MAX;
 constexpr std::uint32_t STARTUP_RECEIVES_CHANNELS = 1;
 // A channel handed in later: its handle value as a u32, a zero u32, and the label as a u64, little-endian.
 constexpr std::size_t HANDED_CHANNEL_BYTES = 16;
@@ -86,32 +93,16 @@ constexpr UINT STOP_EXIT_STATUS = 1;
 // A program's own access to its executable: what loading and running it needs, and nothing more.
 constexpr ACCESS_MASK PROGRAM_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 
+// Where an installation keeps its byte stores, and what a process granted storage may do there: list the folder, make
+// a file in it, and read and write the files. It may not delete one, nor change who may reach it.
+constexpr std::wstring_view STORE_DIRECTORY = L"\\Stores";
+constexpr ACCESS_MASK STORE_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+
 // The request to stop arrives on a thread of the platform's, which reaches the open port only through these. They are
 // written by Open and by the destructor, and read by the handler, always under g_stopLock.
 SRWLOCK g_stopLock = SRWLOCK_INIT;
 HANDLE g_stopPort = nullptr;
 bool g_portOpen = false;
-
-class ExclusiveLock
-{
-public:
-  explicit ExclusiveLock(SRWLOCK& _lock) noexcept
-    : m_lock(_lock)
-  {
-    AcquireSRWLockExclusive(&m_lock);
-  }
-  ~ExclusiveLock()
-  {
-    ReleaseSRWLockExclusive(&m_lock);
-  }
-  ExclusiveLock(const ExclusiveLock&) = delete;
-  ExclusiveLock& operator=(const ExclusiveLock&) = delete;
-  ExclusiveLock(ExclusiveLock&&) = delete;
-  ExclusiveLock& operator=(ExclusiveLock&&) = delete;
-
-private:
-  SRWLOCK& m_lock;
-};
 
 BOOL WINAPI StopHandler(DWORD /*_controlType*/) noexcept
 {
@@ -200,11 +191,6 @@ private:
   SECURITY_ATTRIBUTES m_attributes{};
 };
 
-std::expected<void, PortFault> NotYet() noexcept
-{
-  return std::unexpected(PortFault::Failed);
-}
-
 /// What a platform's error says, as the contract says it.
 PortFault FaultOf(DWORD _error) noexcept
 {
@@ -259,10 +245,10 @@ std::uint64_t GetU64(std::span<const std::uint8_t> _bytes, std::size_t _offset) 
   return GetU32(_bytes, _offset) | (static_cast<std::uint64_t>(GetU32(_bytes, _offset + 4)) << 32u);
 }
 
-/// 1 to PROGRAM_NAME_BYTES_MAX ASCII letters and digits, so that a name never says anything to a path.
-bool IsProgramName(std::string_view _name) noexcept
+/// 1 to _bytesMax ASCII letters and digits, so that the name of a program or a store never says anything to a path.
+bool IsName(std::string_view _name, std::size_t _bytesMax) noexcept
 {
-  return !_name.empty() && _name.size() <= PROGRAM_NAME_BYTES_MAX &&
+  return !_name.empty() && _name.size() <= _bytesMax &&
          std::ranges::all_of(_name,
                              [](char _character)
                              {
@@ -282,6 +268,55 @@ std::optional<std::wstring> Widen(std::string_view _text)
   std::wstring wide(static_cast<std::size_t>(units), L'\0');
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, _text.data(), static_cast<int>(_text.size()), wide.data(), units);
   return wide;
+}
+
+std::string Narrow(std::wstring_view _text)
+{
+  if (_text.empty())
+    return {};
+  const int bytes = WideCharToMultiByte(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), nullptr, 0, nullptr, nullptr);
+  std::string narrow(static_cast<std::size_t>(std::max(bytes, 0)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), narrow.data(), bytes, nullptr, nullptr);
+  return narrow;
+}
+
+/// The whole path of a folder, from the platform's own root and with every link followed, so that it means the same
+/// to a process with another working directory and may be as long as it is.
+std::optional<std::wstring> WholePath(const std::wstring& _folder)
+{
+  const HANDLE folder = CreateFileW(_folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (folder == INVALID_HANDLE_VALUE)
+    return std::nullopt;
+  std::wstring path(MAX_PATH, L'\0');
+  DWORD length = GetFinalPathNameByHandleW(folder, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED);
+  if (length > path.size())
+  {
+    path.resize(length);
+    length = GetFinalPathNameByHandleW(folder, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED);
+  }
+  CloseHandle(folder);
+  if (length == 0 || length >= path.size())
+    return std::nullopt;
+  path.resize(length);
+  if (path.back() == L'\\')
+    path.pop_back(); // a disk's root, which alone ends in one
+  return path;
+}
+
+/// The file of a store: a prefix, because Windows keeps some names, such as NUL, for devices whatever follows them; and
+/// each capital as an underscore and its small letter, because Windows takes two names that differ only in case for one.
+std::wstring StoreFileName(std::string_view _name)
+{
+  std::wstring file = L"\\store-";
+  for (const char character : _name)
+  {
+    const bool isCapital = character >= 'A' && character <= 'Z';
+    if (isCapital)
+      file.push_back(L'_');
+    file.push_back(static_cast<wchar_t>(isCapital ? character - 'A' + 'a' : character));
+  }
+  return file + L".ncstore";
 }
 
 /// An installation's name for the AppContainers of its programs: 64-bit FNV-1a of the bytes it was named by. It keeps
@@ -366,6 +401,45 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
   }
   LocalFree(descriptor);
   return written;
+}
+
+/// Gives a program's AppContainer the store directory and what is in it, or takes it away (ADR-035). An entry is the
+/// program's and not one process's, so a program that was once granted storage has to lose it when it is started
+/// without. An entry that is already as it should be is left alone, because writing one visits every store's file.
+bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted) noexcept
+{
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (GetNamedSecurityInfoW(_directory.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) !=
+      ERROR_SUCCESS)
+    return false;
+  bool isPresent = false;
+  for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount && !isPresent; ++index)
+  {
+    void* entry = nullptr;
+    if (GetAce(dacl, index, &entry) != FALSE && static_cast<const ACE_HEADER*>(entry)->AceType == ACCESS_ALLOWED_ACE_TYPE)
+      isPresent = EqualSid(&static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart, _container) != FALSE;
+  }
+  bool isDone = isPresent == _isGranted;
+  if (!isDone)
+  {
+    EXPLICIT_ACCESS_W access{};
+    access.grfAccessPermissions = STORE_ACCESS;
+    access.grfAccessMode = _isGranted ? GRANT_ACCESS : REVOKE_ACCESS;
+    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    PACL updated = nullptr;
+    if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
+    {
+      isDone = SetNamedSecurityInfoW(_directory.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr) ==
+               ERROR_SUCCESS;
+      LocalFree(updated);
+    }
+  }
+  LocalFree(descriptor);
+  return isDone;
 }
 
 /// The functions of userenv.dll and combase.dll that only a launcher calls, found when it starts a process. Linking
@@ -728,6 +802,7 @@ WindowsPort::~WindowsPort()
   }
 
   EndProcesses();
+  EndStores();
   Drain();
   if (m_socketsStarted)
     WSACleanup();
@@ -745,6 +820,8 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
 {
   ResumeDelivered();
   ResumeSockets();
+  if (const auto store = m_stores.find(std::exchange(m_deliveredStore, 0)); store != m_stores.end())
+    store->second->Resume();
   StartFreshReads();
   for (;;)
   {
@@ -789,6 +866,14 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
       case CompletionKey::ProcessEnded:
         if (auto event = OnProcessEnded(transferred))
           return *event;
+        break;
+      case CompletionKey::Store:
+        if (auto event = OnStore(transferred))
+          return *event;
+        break;
+      case CompletionKey::StoreEnded:
+        std::erase_if(m_closingStores,
+                      [&](const std::unique_ptr<WindowsStore>& _store) { return static_cast<std::uint32_t>(_store->Id()) == transferred; });
         break;
       case CompletionKey::Channel:
       case CompletionKey::ChannelBroken:
@@ -957,6 +1042,10 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
   const DWORD attributes = GetFileAttributesW(path->c_str());
   if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
     return std::unexpected(PortFault::Invalid);
+  auto whole = WholePath(*path);
+  if (!whole)
+    return std::unexpected(PortFault::Failed);
+  m_installationPath = std::move(*whole);
   m_installationTag = InstallationTag(_installation);
   m_installationOpen = true;
   return {};
@@ -964,11 +1053,9 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
 
 std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart& _start) noexcept
 {
-  if (!m_installationOpen || !IsProgramName(_start.program) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
+  if (!m_installationOpen || !IsName(_start.program, PROGRAM_NAME_BYTES_MAX) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
       _start.startupBytes.size() > STARTUP_BYTES_MAX)
     return std::unexpected(PortFault::Invalid);
-  if (_start.grants.storage)
-    return std::unexpected(PortFault::Failed); // the row that grants it is not written yet
   if (m_lastProcess == std::numeric_limits<std::uint32_t>::max() || m_lastChannel == std::numeric_limits<std::uint32_t>::max())
     return std::unexpected(PortFault::Exhausted);
 
@@ -1009,6 +1096,20 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (!CloseProfileFolder(profiles, container.Get()) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
+  // The installation's stores are reached by a program started with the storage grant, and by no other.
+  std::string storeDirectory;
+  if (_start.grants.storage)
+  {
+    if (const auto found = FindStoreDirectory(); !found)
+      return std::unexpected(found.error());
+    storeDirectory = Narrow(m_storeDirectory);
+    if (storeDirectory.size() > STORE_DIRECTORY_BYTES_MAX)
+      return std::unexpected(PortFault::Failed);
+  }
+  std::wstring stores = m_installationPath + std::wstring(STORE_DIRECTORY);
+  if (GetFileAttributesW(stores.c_str()) != INVALID_FILE_ATTRIBUTES && !SetStoreAccess(stores, container.Get(), _start.grants.storage))
+    return std::unexpected(PortFault::Failed);
+
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.
   const auto startupPipes = CreatePipePair();
   if (!startupPipes)
@@ -1047,6 +1148,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   PutU32(record, _start.grants.receivesChannels ? STARTUP_RECEIVES_CHANNELS : 0u);
   PutU32(record, static_cast<std::uint32_t>(handed.size()));
   PutU32(record, static_cast<std::uint32_t>(_start.startupBytes.size()));
+  PutU32(record, static_cast<std::uint32_t>(storeDirectory.size()));
   bool inheritedAll = childStartup != nullptr;
   for (const std::uint32_t number : handed)
   {
@@ -1055,6 +1157,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     PutU32(record, HandleToULong(copy));
   }
   record.insert(record.end(), _start.startupBytes.begin(), _start.startupBytes.end());
+  record.insert(record.end(), storeDirectory.begin(), storeDirectory.end());
   // The launcher's console output, if it has one, is every process's (ADR-025).
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE childOutput = output == nullptr || output == INVALID_HANDLE_VALUE ? nullptr : inherit(output);
@@ -1254,24 +1357,100 @@ std::optional<Event> WindowsPort::OnSocketCompleted(OVERLAPPED& _overlapped, DWO
   return socket->OnCompleted(_overlapped, _transferredBytes, _error);
 }
 
-// ── Storage: not yet ──
+// ── Storage ──
 
-std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view /*_name*/) noexcept
+std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view _name) noexcept
 {
-  return std::unexpected(PortFault::Failed);
+  if (!IsName(_name, STORE_NAME_BYTES_MAX))
+    return std::unexpected(PortFault::Invalid);
+  if (const auto found = FindStoreDirectory(); !found)
+    return std::unexpected(found.error());
+  std::wstring path = m_storeDirectory + StoreFileName(_name);
+  if (std::ranges::any_of(m_stores, [&](const auto& _entry) { return _entry.second->Path() == path; }))
+    return std::unexpected(PortFault::Invalid);
+  // A closed store counts until it has let go of its file: it still holds what it was writing.
+  if (m_stores.size() + m_closingStores.size() >= STORE_COUNT_MAX || m_lastStore == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+
+  const WindowsStore* before = nullptr;
+  for (const auto& closing : m_closingStores)
+  {
+    if (closing->Path() == path)
+      before = closing.get(); // the last of them, which itself waits for any before it
+  }
+  const StoreAnnouncement announcement{m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Store),
+                                       static_cast<ULONG_PTR>(CompletionKey::StoreEnded)};
+  auto store = WindowsStore::Start(StoreId{m_lastStore + 1}, std::move(path), announcement, before);
+  if (!store)
+    return std::unexpected(store.error());
+  ++m_lastStore;
+  m_stores.emplace(m_lastStore, std::move(*store));
+  return StoreId{m_lastStore};
 }
 
-std::expected<void, PortFault> WindowsPort::Append(StoreId /*_store*/, std::span<const std::uint8_t> /*_bytes*/) noexcept
+std::expected<void, PortFault> WindowsPort::Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept
 {
-  return NotYet();
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Append(_bytes);
 }
 
-std::expected<void, PortFault> WindowsPort::Flush(StoreId /*_store*/) noexcept
+std::expected<void, PortFault> WindowsPort::Flush(StoreId _store) noexcept
 {
-  return NotYet();
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Flush();
 }
 
-void WindowsPort::CloseStore(StoreId /*_store*/) noexcept {}
+void WindowsPort::CloseStore(StoreId _store) noexcept
+{
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return;
+  m_closingStores.push_back(std::move(found->second));
+  m_stores.erase(found);
+  m_closingStores.back()->Close();
+}
+
+/// Learns where the stores are, the first time it is needed, and makes the folder if the installation has none yet.
+std::expected<void, PortFault> WindowsPort::FindStoreDirectory() noexcept
+{
+  if (!m_storeDirectory.empty())
+    return {};
+  if (m_startedByPort)
+    return std::unexpected(PortFault::Denied);
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  std::wstring directory = m_installationPath + std::wstring(STORE_DIRECTORY);
+  if (CreateDirectoryW(directory.c_str(), nullptr) == FALSE && GetLastError() != ERROR_ALREADY_EXISTS)
+    return std::unexpected(FaultOf(GetLastError()));
+  m_storeDirectory = std::move(directory);
+  return {};
+}
+
+std::optional<Event> WindowsPort::OnStore(std::uint32_t _store) noexcept
+{
+  const auto found = m_stores.find(_store);
+  if (found == m_stores.end())
+    return std::nullopt; // closed since
+  auto event = found->second->Next();
+  if (event && std::holds_alternative<RecordRead>(*event))
+    m_deliveredStore = _store;
+  else if (event && std::holds_alternative<StoreFailed>(*event))
+    m_stores.erase(found);
+  return event;
+}
+
+void WindowsPort::EndStores() noexcept
+{
+  // All are told before any is waited for. What was appended is written, and not flushed: nobody is left to be told.
+  for (const auto& [number, store] : m_stores)
+    store->Close();
+  m_stores.clear();
+  m_closingStores.clear();
+}
 
 // ── IPC, inside the port ──
 
@@ -1547,9 +1726,10 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   const std::span<const std::uint8_t> bytes(record);
   const std::uint32_t channelCount = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 8) : 0;
   const std::uint32_t startupBytes = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 12) : 0;
+  const std::uint32_t storeDirectoryBytes = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 16) : 0;
   if (bytes.size() < STARTUP_RECORD_HEADER_BYTES || GetU32(bytes, 0) != STARTUP_RECORD_VERSION ||
-      channelCount > STARTUP_CHANNEL_COUNT_MAX || startupBytes > STARTUP_BYTES_MAX ||
-      bytes.size() != STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount) + startupBytes)
+      channelCount > STARTUP_CHANNEL_COUNT_MAX || startupBytes > STARTUP_BYTES_MAX || storeDirectoryBytes > STORE_DIRECTORY_BYTES_MAX ||
+      bytes.size() != STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount) + startupBytes + storeDirectoryBytes)
   {
     CloseHandle(pipe);
     return std::unexpected(PortFault::Failed);
@@ -1566,7 +1746,10 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
     m_startupChannels.push_back(end->id);
   }
   const auto startup = bytes.subspan(STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount));
-  m_startupBytes.assign(startup.begin(), startup.end());
+  m_startupBytes.assign(startup.begin(), startup.begin() + startupBytes);
+  const auto storeDirectory = startup.subspan(startupBytes);
+  if (auto directory = Widen({reinterpret_cast<const char*>(storeDirectory.data()), storeDirectory.size()}))
+    m_storeDirectory = std::move(*directory);
   if ((GetU32(bytes, 4) & STARTUP_RECEIVES_CHANNELS) != 0)
   {
     if (AddEnd(pipe, EndRole::StartupFromLauncher) == nullptr)

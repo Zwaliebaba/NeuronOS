@@ -146,6 +146,7 @@ PROJECTS = {
   "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
+  "StoreFuzz": "Fuzz/StoreFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -209,6 +210,8 @@ ALLOWED_DEPENDENCIES = {
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
+  "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},

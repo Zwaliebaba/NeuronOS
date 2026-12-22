@@ -80,8 +80,9 @@ struct RecordRead
   std::span<const std::uint8_t> bytes;
 };
 
-/// A store has been read to its end, every record of it has arrived as RecordRead, and it takes appends. If its end
-/// was torn by a crash, that much was cut off and is gone.
+/// A store has been read to its end, every record of it has arrived as RecordRead, and it takes appends. Every one of
+/// those records is durable, whether or not it was before: until this event, one that was read may still be lost. If
+/// the store's end was torn by a crash, that much was cut off and is gone.
 struct StoreOpened
 {
   StoreId store;
@@ -96,7 +97,13 @@ struct StoreDurable
   std::uint64_t recordCount;
 };
 
-/// A store failed. It is closed, as if this process had crashed, and what is durable is what it was; the store is
+/// A store that answered Full has room again.
+struct StoreWritable
+{
+  StoreId store;
+};
+
+/// A store failed, or could not be opened. It is closed, as if this process had crashed, and what is durable is what it was; the store is
 /// opened again to go on (Design/Platform.md, "The platform contract").
 struct StoreFailed
 {
@@ -111,7 +118,8 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
-                           DatagramArrived, SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreFailed, ProcessEnded>;
+using Event =
+  std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable, DatagramArrived,
+               SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded>;
 
 } // namespace Neuron::Platform
