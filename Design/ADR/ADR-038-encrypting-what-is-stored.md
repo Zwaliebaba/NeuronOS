@@ -62,14 +62,15 @@ once data has left the owner's devices.
 
 - **Published answers, in the suite.** RFC 8439: the block of 2.3.2, the encryption of 2.4.2, the
   authenticator of 2.5.2 and its edge cases 7 to 11 of appendix A.3, the authenticated cipher of
-  2.8.2. The XChaCha draft: HChaCha20 of 2.2.1.
+  2.8.2. Project Wycheproof: all 316 cases of ChaCha20-Poly1305 with a 12-byte nonce, and all 306 of
+  XChaCha20-Poly1305 with a 24-byte one, which reach HChaCha20. The owner approved both sources on
+  2026-12-22 (`Tests/CryptoTests/VectorLicenses.md`).
 - **Answers from other implementations, in the suite**, where no document publishes any: HMAC and
   HKDF over BLAKE2b from CPython's `hmac` and `hashlib`, the HKDF ones agreeing with
   pyca/cryptography; and SIV as a whole from a Python program written from this ADR on CPython's
   `hmac` and OpenSSL's ChaCha20.
-- **Project Wycheproof's vectors, run in the container and not in the tree**, because content under
-  a licence needs the owner's approval first (AGENTS.md R14): all 316 of ChaCha20-Poly1305 with a
-  12-byte nonce, and all 306 of XChaCha20-Poly1305 with a 24-byte one, which reach HChaCha20.
+- **In the container and not in the tree**, because an Internet-Draft is not among those sources: the
+  XChaCha draft's answer for HChaCha20.
 - **3,000 random messages** up to 3,000 bytes gave the same bytes as the Python program for SIV and
   as OpenSSL for ChaCha20-Poly1305.
 - **Negative tests**: every single changed bit, a wrong key, epoch, writer or nonce, other

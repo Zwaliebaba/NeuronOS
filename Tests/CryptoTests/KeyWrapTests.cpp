@@ -1,8 +1,9 @@
 // Tests/CryptoTests/KeyWrapTests.cpp
 //
-// Known answers for X-Wing and for the wrap that stands on it (AGENTS.md R15, ADR-039). They are those of
-// draft-ietf-hpke-pq, for base mode with X-Wing, SHAKE256 and ChaCha20-Poly1305, and its first message. The public key
-// and the encapsulation are held to by their SHA3-256, because each has more than a thousand bytes.
+// Answers for X-Wing and for the wrap that stands on it (AGENTS.md R15, ADR-039). Its suite has published answers in
+// an Internet-Draft only, which are not kept here (AGENTS.md R14). So the wrap below was made by this code and opened by
+// Python's cryptography package, whose HPKE is written by others. The public key and the encapsulation are held to by
+// their SHA3-256, because each has more than a thousand bytes.
 #include "pch.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/Keccak.h"
@@ -25,11 +26,6 @@ namespace
 
 using Crypto::WRAP_OVERHEAD_BYTES;
 
-constexpr std::array<std::uint8_t, 32> READER_SEED = HexBytes<32>("ade62d76461f5fb35b5de3419f10b4ab4cfd81512da8e8a094d51ad9746d9868");
-constexpr std::array<std::uint8_t, 64> WRAP_RANDOM =
-  HexBytes<64>("ac9639cf4581ac270569ed0fd1f4ab0feb59db2956c91c38fd1744768102f69d29ad8d4e9fda6043676fa808d148fd448397fce724141d"
-               "d9b8e9827d274a9fa5");
-
 std::array<std::uint8_t, 32> Digest(std::span<const std::uint8_t> _bytes)
 {
   std::array<std::uint8_t, 32> digest{};
@@ -44,36 +40,29 @@ std::array<std::uint8_t, 32> Digest(std::span<const std::uint8_t> _bytes)
 TEST_CLASS(KeyWrapTests)
 {
 public:
-  TEST_METHOD(XWingOfTheDraft)
+  TEST_METHOD(XWingWithTheSameSecretAtBothEnds)
   {
-    const Crypto::XWingPrivateKey key(READER_SEED);
-    Assert::IsTrue(Digest(key.PublicKey()) == HexBytes<32>("d5806d029868bb685981ab052a4ad6e8b39e0289a7dd0ae4b56044e47d8d27c1"));
+    const Crypto::XWingPrivateKey key(CountingBytes<32>(1));
     std::array<std::uint8_t, Crypto::XWING_CIPHERTEXT_BYTES> ciphertext{};
     std::array<std::uint8_t, Crypto::XWING_SHARED_BYTES> shared{};
-    Assert::IsTrue(Crypto::XWingEncapsulate(key.PublicKey(), WRAP_RANDOM, ciphertext, shared));
-    Assert::IsTrue(Digest(ciphertext) == HexBytes<32>("0684bfa3889d1cbb944d3eecf94ae946be4247d2cebc3057dadda4306873759c"));
-    Assert::IsTrue(shared == HexBytes<32>("c3b302f7ad7e13ab4713facdd0d8058507133e966519acca3af01ab2d5c96549"));
     std::array<std::uint8_t, Crypto::XWING_SHARED_BYTES> opened{};
+    Assert::IsTrue(Crypto::XWingEncapsulate(key.PublicKey(), CountingBytes<64>(9), ciphertext, shared));
     key.Decapsulate(ciphertext, opened);
     Assert::IsTrue(opened == shared);
   }
 
-  TEST_METHOD(WrapOfTheDraft)
+  TEST_METHOD(WrapThatPythonsCryptographyOpens)
   {
-    // The draft spells the info and the plaintext as text that is itself hexadecimal.
-    const Crypto::XWingPrivateKey key(READER_SEED);
-    const Bytes info = BytesOfText("4f6465206f6e2061204772656369616e2055726e");
-    const Bytes associated = BytesOfText("Count-0");
-    const Bytes plaintext = BytesOfText("4265617574792069732074727574682c20747275746820626561757479");
-    Bytes wrapped(plaintext.size() + WRAP_OVERHEAD_BYTES);
-    Assert::IsTrue(Crypto::WrapFor(key.PublicKey(), info, associated, plaintext, WRAP_RANDOM, wrapped));
-    Assert::IsTrue(
-      ToBytes(std::span(wrapped).subspan(Crypto::XWING_CIPHERTEXT_BYTES)) ==
-      BytesFromHex("b6fc2a492f5c22a6ce272b8cec7bb643f3ce657fbd58eff2d689666bd7c67fd1fc9d8626b56be90dba0277a794220f8cbce54dfcfa0757"
-                   "2c7c88266a9608ea257a8fbbebacd960d7804e"));
-    Bytes opened(plaintext.size());
-    Assert::IsTrue(Crypto::Unwrap(key, info, associated, wrapped, opened));
-    Assert::IsTrue(opened == plaintext);
+    const Crypto::XWingPrivateKey key(CountingBytes<32>(1));
+    Assert::IsTrue(Digest(key.PublicKey()) == HexBytes<32>("2dd1fa09b2b71a824b31f12af701afee6984f5970c42f62f56e02f442f3b1bda"));
+    const Bytes info = BytesOfText("what the wrap is for");
+    const std::array<std::uint8_t, 32> contentKey = CountingBytes<32>(50);
+    std::array<std::uint8_t, 32 + WRAP_OVERHEAD_BYTES> wrapped{};
+    Assert::IsTrue(Crypto::WrapFor(key.PublicKey(), info, {}, contentKey, CountingBytes<64>(9), wrapped));
+    Assert::IsTrue(Digest(std::span(wrapped).first<Crypto::XWING_CIPHERTEXT_BYTES>()) ==
+                   HexBytes<32>("5bbbe7b04ec5fe7dcf9557003601b624ecb43565ab0b1757be0e0d57da9d46be"));
+    Assert::IsTrue(ToBytes(std::span(wrapped).subspan(Crypto::XWING_CIPHERTEXT_BYTES)) ==
+                   BytesFromHex("69fb38c11a795f2e35c8db67d34a669858b6fefc5c4ff5efd298a6b718c7b10ba0a33f08279f1fbd0f07248df2d03228"));
   }
 
   TEST_METHOD(WhatWasChangedDoesNotOpen)
