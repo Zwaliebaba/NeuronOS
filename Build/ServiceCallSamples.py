@@ -141,6 +141,7 @@ def runtime_and_store():
       "ReadServedIntent": request(6, name(0x72)),
       "RuntimeReadsKeptValue": request(7, name(0x01)),
       "RuntimeListsKeptValues": request(8, name(0x01)),
+      "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -152,9 +153,11 @@ def runtime_and_store():
       "NoServedIntentRead": done(6, NO),
       "RuntimeKeptValueRead": done(7, optional(sized(b"\x0a"))),
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
+      "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
     },
-    ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5))},
-    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1)},
+    ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
+                                "SyncStateChanged": request(2, name(0x68))},
+    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2)},
   }
 
 

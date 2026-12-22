@@ -52,6 +52,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _read.intent);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadSyncState>& _read) noexcept
+{
+  DescribeName(_archive, _read.object);
+  // A list and not a set: the counts come back in its order.
+  _archive.List(_read.devices, 1, SERVICE_LIST_MAX, [&_archive](auto& _device) { DescribeName(_archive, _device); });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectRead>& _read) noexcept
 {
   DescribeRecordBytes(_archive, _read.creation, CHANGE_BYTES_MAX);
@@ -84,6 +91,22 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedIntentRead>& _read) noexcept
 {
   _archive.Optional(_read.served, [&_archive](auto& _served) { Describe(_archive, _served); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncStateRead>& _read) noexcept
+{
+  _archive.U64(_read.changeCount);
+  _archive.List(_read.missingCounts, 1, SERVICE_LIST_MAX,
+                [&_archive, &_read](auto& _count)
+                {
+                  _archive.U64(_count);
+                  _archive.Require(_count <= _read.changeCount, EncodingFault::Contradiction);
+                });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncStateChanged>& _changed) noexcept
+{
+  DescribeName(_archive, _changed.object);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectChanged>& _changed) noexcept

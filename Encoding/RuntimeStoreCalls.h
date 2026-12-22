@@ -90,8 +90,18 @@ struct ReadServedIntent
   bool operator==(const ReadServedIntent&) const = default;
 };
 
-using RuntimeToStore =
-  std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue, ListKeptValues>;
+/// How much of an object each of these devices still lacks, as far as this store knows: what an app is shown as *not yet
+/// synced*. The store does not know who hosts an object, so the runtime names the devices it cares about.
+struct ReadSyncState
+{
+  Crypto::Hash256 object{};
+  std::vector<Crypto::Hash256> devices; // at least one
+
+  bool operator==(const ReadSyncState&) const = default;
+};
+
+using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
+                                    ListKeptValues, ReadSyncState>;
 
 struct ObjectRead
 {
@@ -144,8 +154,18 @@ struct ServedIntentRead
   bool operator==(const ServedIntentRead&) const = default;
 };
 
-using RuntimeToStoreAnswer = ServiceAnswer<
-  std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead, KeptValueRead, KeptValuesListed>>;
+/// A device lacks a change until its own store has said that it holds it. So a count may be too high while a device is
+/// away, and is never too low. Zero is *synced*.
+struct SyncStateRead
+{
+  std::uint64_t changeCount = 0;            // of the object's writes here, when this was answered
+  std::vector<std::uint64_t> missingCounts; // of those, for each device in the order they were asked for
+
+  bool operator==(const SyncStateRead&) const = default;
+};
+
+using RuntimeToStoreAnswer = ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead,
+                                                        KeptValueRead, KeptValuesListed, SyncStateRead>>;
 
 // ── The store asks the runtime ──
 
@@ -158,14 +178,28 @@ struct ObjectChanged
   bool operator==(const ObjectChanged&) const = default;
 };
 
-using StoreToRuntime = std::variant<ObjectChanged>;
+/// A device has said that it holds changes to this object that it was not known to hold. Whoever shows the object's sync
+/// state reads it again. A write made here is not told of: its commit was the runtime's own.
+struct SyncStateChanged
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const SyncStateChanged&) const = default;
+};
+
+using StoreToRuntime = std::variant<ObjectChanged, SyncStateChanged>;
 
 struct ObjectChangeTaken
 {
   bool operator==(const ObjectChangeTaken&) const = default;
 };
 
-using StoreToRuntimeAnswer = ServiceAnswer<std::variant<ObjectChangeTaken>>;
+struct SyncStateChangeTaken
+{
+  bool operator==(const SyncStateChangeTaken&) const = default;
+};
+
+using StoreToRuntimeAnswer = ServiceAnswer<std::variant<ObjectChangeTaken, SyncStateChangeTaken>>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToStore(const RuntimeToStore& _request) noexcept;
 [[nodiscard]] std::expected<RuntimeToStore, EncodingFault> ReadRuntimeToStore(std::span<const std::uint8_t> _bytes) noexcept;
