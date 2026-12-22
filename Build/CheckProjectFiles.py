@@ -56,10 +56,10 @@ The fifteen rules, in the order they run:
   PlatformHeaders Outside a port's platform directory, a test suite and a program a suite starts, no Windows SDK
                   header (R12); outside those and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers
                   that reach the platform (R13).
-  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h" and "Crypto/Ed25519.h",
-                  is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
+  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h", "Crypto/Sha256.h",
+                  "Crypto/Ed25519.h" and "Crypto/SlhDsa.h", is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
                   "Crypto/HashKind.h", which wants the kind of the thing, and signs and checks such a hash through
-                  "Crypto/SigningKey.h" and "Crypto/Signature.h".
+                  "Crypto/SigningKey.h", "Crypto/HashBasedSigningKey.h" and "Crypto/Signature.h".
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
                   directory, and matches a header directly inside every such project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
@@ -403,7 +403,9 @@ PLATFORM_STANDARD_HEADERS = {
 BARE_BYTES_HEADERS = {
   "Crypto/Blake2b.h": "Crypto/HashKind.h",
   "Crypto/Sha512.h": "Crypto/HashKind.h",
+  "Crypto/Sha256.h": "Crypto/HashKind.h",
   "Crypto/Ed25519.h": "Crypto/SigningKey.h or Crypto/Signature.h",
+  "Crypto/SlhDsa.h": "Crypto/HashBasedSigningKey.h or Crypto/Signature.h",
 }
 BARE_BYTES_PROJECT = "Crypto"
 BARE_BYTES_SUITE = "CryptoTests"
