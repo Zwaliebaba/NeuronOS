@@ -148,8 +148,9 @@ public:
   /// on it come as DatagramArrived.
   [[nodiscard]] virtual std::expected<SocketId, PortFault> OpenUdp(const UdpAddress& _bind) noexcept = 0;
 
-  /// Sends one datagram of at most UDP_DATAGRAM_BYTES_MAX. Full if the socket has too much waiting to be sent. Done
-  /// means handed to the platform, and promises nothing about delivery. The bytes are copied.
+  /// Sends one datagram of at most UDP_DATAGRAM_BYTES_MAX. Full if the socket has too much waiting to be sent, and then
+  /// SocketWritable says when to try again. Done means handed to the platform, and promises nothing about delivery: a
+  /// socket closed at once may take the datagram with it. The bytes are copied.
   [[nodiscard]] virtual std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
                                                                     std::span<const std::uint8_t> _bytes) noexcept = 0;
 

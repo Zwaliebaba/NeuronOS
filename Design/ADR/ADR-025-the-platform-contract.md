@@ -26,6 +26,9 @@ grants answer `Failed` until their rows. What the platform made exact is written
 Storage landed on 2026-12-22. [ADR-035](ADR-035-byte-stores-on-windows.md) says in which order a
 store is written, cut and flushed, and corrects the storage row below where it differs.
 
+UDP landed on 2026-12-22, with the network grant. What it found and decided is
+[ADR-037](ADR-037-udp-on-windows.md).
+
 ## Context
 
 [Platform.md](../Platform.md#the-platform-contract) lists what a port provides and leaves "the exact
