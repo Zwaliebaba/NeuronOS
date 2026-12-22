@@ -112,7 +112,9 @@ std::vector<Sync::RecordDigest> ItemDigests(const StoreIndex& _index, ChainPath 
   for (const Encoding::ChainEntry& entry : _path)
   {
     const HeldChange* change = _index.FindChange(entry.item);
-    if (change != nullptr ? _shared.Counts(entry.item, *change) : _index.HoldsRecord(entry.item))
+    // Key events are not counted: which of them a store keeps is the rules' to say, and two stores that hold the same
+    // log may have dropped different ones for a while (ADR-033). They travel with the log, and not by this.
+    if (change != nullptr && _shared.Counts(entry.item, *change))
     {
       Sync::AddToDigest(digest, entry.item);
     }

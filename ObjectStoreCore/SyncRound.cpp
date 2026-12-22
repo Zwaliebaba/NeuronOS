@@ -262,6 +262,7 @@ void SyncRound::StartList(Sync::RecordList _list) noexcept
 {
   m_list = _list;
   m_listPlace = Cursor();
+  m_startOverCount = m_cursors.startOverCount;
   m_isCursorHeld = false;
   m_pageCount = 0;
   m_phase = Phase::ListRecords;
@@ -298,7 +299,7 @@ void SyncRound::TakeListed(Sync::RecordsListed& _listed) noexcept
   m_lackingNext = 0;
   for (const Crypto::Hash256& name : m_page)
   {
-    if (!Index().HoldsRecord(name) && !m_cursors.refused.contains(name) && !std::ranges::contains(m_lacking, name))
+    if (!Index().HoldsRecord(name) && !m_cursors.IsSetAside(name) && !std::ranges::contains(m_lacking, name))
     {
       m_lacking.push_back(name);
     }
@@ -437,12 +438,53 @@ void SyncRound::TakeVerdicts(std::span<const Encoding::RecordVerdict> _verdicts)
         break;
       case Encoding::RecordVerdict::NotYet:
         m_hasNotYet = true;
+        AskForWhatItRestsOn(m_shown[index].second);
+        break;
+      case Encoding::RecordVerdict::Spent:
+        if (m_cursors.spent.size() == REFUSED_RECORDS_MAX)
+        {
+          m_cursors.spent.clear();
+        }
+        m_cursors.spent.insert(m_shown[index].first);
         break;
       }
     }
   }
   m_shown.clear();
   m_phase = Phase::FetchRecords;
+}
+
+void SyncRound::AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcept
+{
+  if (_waiting.kind != Sync::RecordKind::KeyEvent)
+  {
+    return;
+  }
+  const auto event = Encoding::ReadKeyEvent(_waiting.record);
+  if (!event)
+  {
+    return;
+  }
+  // An event that stays keeps what it rests on, void or not, so the broker may want now what it found spent before.
+  // It is asked for by name from the store that offered the waiting event. This starts nothing over.
+  // Until an event says what it rests on apart from what it had seen, what it had seen is taken for it.
+  std::size_t count = 0;
+  for (const Crypto::Hash256& name : event->seen)
+  {
+    if (count == RESTED_ON_NAMES_MAX || m_restedOnAskedCount == RESTED_ON_ASKS_MAX)
+    {
+      break;
+    }
+    const auto unasked = m_lacking.begin() + static_cast<std::ptrdiff_t>(m_lackingNext);
+    if (Index().HoldsRecord(name) || m_cursors.refused.contains(name) || std::ranges::contains(unasked, m_lacking.end(), name))
+    {
+      continue;
+    }
+    m_cursors.spent.erase(name);
+    m_lacking.push_back(name);
+    ++count;
+    ++m_restedOnAskedCount;
+  }
 }
 
 void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
@@ -456,7 +498,11 @@ void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
   {
     commit.entries.emplace_back(Encoding::CredentialEntry{.kind = CredentialKindOf(_record.kind), .credential = _record.record});
   }
-  commit.entries.emplace_back(Encoding::SignatureEntry{_record.signatures});
+  if (!_record.signatures.empty())
+  {
+    // A suspension deep in a chain has none of its own any more. The store keeps it only where it holds its link.
+    commit.entries.emplace_back(Encoding::SignatureEntry{_record.signatures});
+  }
   if (m_storage.Commit(commit, {}, CommitOrigin::Settled))
   {
     NoteKept();
@@ -469,9 +515,16 @@ void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
 
 void SyncRound::FinishPage() noexcept
 {
+  if (m_list == Sync::RecordList::KeyEvents && m_startOverCount != m_cursors.startOverCount)
+  {
+    // What was kept from this list has what was passed over count again: the cursor stays at the beginning, and
+    // the list is read once more.
+    m_isCursorHeld = true;
+    m_hasNotYet = true;
+  }
   for (std::size_t place = 0; place < m_page.size() && !m_isCursorHeld; ++place)
   {
-    if (Index().HoldsRecord(m_page[place]) || m_cursors.refused.contains(m_page[place]))
+    if (Index().HoldsRecord(m_page[place]) || m_cursors.IsSetAside(m_page[place]))
     {
       Cursor() = {.start = m_pageStart + place + 1, .before = m_page[place]};
     }
@@ -530,9 +583,9 @@ std::optional<RoundAsk> SyncRound::PrepareStretch(const Sync::Stretch& _stretch)
   for (; first != links->size(); ++first)
   {
     const Sync::StretchItem& item = _stretch.items[first];
-    const bool isWhole = index.FindLink((*links)[first].hash) != nullptr &&
-                         (item.kind != Sync::LinkedKind::Change || index.FindChange(item.name) != nullptr) &&
-                         (item.kind != Sync::LinkedKind::KeyEvent || index.HoldsRecord(item.name));
+    // Of a key event the link is all a chain brings: the event comes with the log, or not at all if it is spent.
+    const bool isWhole =
+      index.FindLink((*links)[first].hash) != nullptr && (item.kind != Sync::LinkedKind::Change || index.FindChange(item.name) != nullptr);
     if (!isWhole)
     {
       break;
@@ -602,13 +655,6 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
-    if (m_kinds[place] == Sync::LinkedKind::KeyEvent && !index.HoldsRecord(item))
-    {
-      // The key event comes with the log, and the chain goes on once it is here.
-      m_hasNotYet = true;
-      m_batchEnd = place;
-      break;
-    }
     if (m_kinds[place] == Sync::LinkedKind::Change && index.FindChange(item) == nullptr && !m_changes.contains(item))
     {
       fetch.names.push_back(item);

@@ -213,7 +213,7 @@ def broker_and_store():
       "ReadSyncScope": request(5, name(0x14)),
     },
     ("StoreToBroker", True): {
-      "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3)])),
+      "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),
       "CredentialsTaken": done(2, listed([u8(3)])),
       "ChainTaken": done(3, u64(8)),
       "SyncCarried": done(4, sized(b"\x51")),

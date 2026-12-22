@@ -326,6 +326,20 @@ public:
                                         Encoding::SignatureEntry{SignaturesOver(ObjectStoreCore::LinkOf(device.Device(), next))}}}));
     Assert::IsNull(bench.index.FindSignatures(link));
     Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
+
+    // The event may come back without a signature: its link is here, and only this event has that link.
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}}}, {}, ObjectStoreCore::CommitOrigin::Settled));
+    Assert::IsTrue(bench.index.HoldsRecord(KeyEventName(event)));
+    Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
+    // Another suspension at that place has another link, and is as unsigned as it looks.
+    const Bytes other =
+      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+                                       .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                                                                       .place = {.number = 2, .previous = device.Last().hash},
+                                                                       .device = Name(0x23),
+                                                                       .cut = {}}}));
+    RequireRefused(StoreFault::Unsigned,
+                   bench.Put({.entries = {Encoding::KeyEventEntry{other}}}, {}, ObjectStoreCore::CommitOrigin::Settled));
   }
 
   TEST_METHOD(SignaturesAreOverWhatIsHere)

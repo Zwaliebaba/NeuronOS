@@ -42,6 +42,9 @@ namespace Neuron::ObjectStoreCore
 
 /// How many records the broker refused are remembered for each device, so that they are not fetched again.
 inline constexpr std::size_t REFUSED_RECORDS_MAX = 4096;
+/// Of an event that waits, so many of the events it rests on are asked for by name (ADR-033), and so many in a round.
+inline constexpr std::size_t RESTED_ON_NAMES_MAX = 16;
+inline constexpr std::size_t RESTED_ON_ASKS_MAX = 256;
 /// How many items of a chain are fetched and committed together.
 inline constexpr std::size_t ROUND_BATCH_ENTRIES_MAX = 64;
 /// How much of manifests, and of chunks that are not whole yet, a round holds in memory (AGENTS.md R16). One more
@@ -68,6 +71,23 @@ struct PeerCursors
   ListCursor keyEvents;
   ListCursor credentials;
   std::set<Crypto::Hash256> refused;
+  /// Key events the broker found spent as the log stood. They are not fetched from this device again until the log
+  /// has gained an event that can change that, and then all of them are forgotten (ADR-033).
+  std::set<Crypto::Hash256> spent;
+  std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
+
+  /// The log gained an event that can make a spent one count: every key event is looked at again.
+  void StartKeyEventsOver() noexcept
+  {
+    spent.clear();
+    keyEvents = {};
+    ++startOverCount;
+  }
+
+  [[nodiscard]] bool IsSetAside(const Crypto::Hash256& _name) const noexcept
+  {
+    return refused.contains(_name) || spent.contains(_name);
+  }
 };
 
 /// A question for the other store, with the objects it is about as far as this store knows them.
@@ -160,6 +180,7 @@ private:
   void TakeFetched(Sync::RecordsFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskVerdicts() noexcept;
   void TakeVerdicts(std::span<const Encoding::RecordVerdict> _verdicts) noexcept;
+  void AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcept;
   void KeepRecord(const Sync::FetchedRecord& _record) noexcept;
   void FinishPage() noexcept;
 
@@ -209,6 +230,8 @@ private:
   std::vector<Crypto::Hash256> m_page;
   std::vector<Crypto::Hash256> m_lacking;
   std::size_t m_lackingNext = 0;
+  std::size_t m_restedOnAskedCount = 0; // in this round
+  std::uint64_t m_startOverCount = 0;   // of the cursors, when this list was begun
   std::vector<Crypto::Hash256> m_asked;
   std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_fetched;
   std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_shown; // to the broker, in the order of its verdicts

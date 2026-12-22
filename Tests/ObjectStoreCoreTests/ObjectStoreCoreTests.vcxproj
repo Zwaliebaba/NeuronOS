@@ -143,6 +143,7 @@
     <ClCompile Include="StoreIndexTests.cpp" />
     <ClCompile Include="SyncConvergenceTests.cpp" />
     <ClCompile Include="SyncNodeTests.cpp" />
+    <ClCompile Include="SyncSpentEventTests.cpp" />
     <ClCompile Include="SyncTrustTests.cpp" />
   </ItemGroup>
   <ItemGroup>

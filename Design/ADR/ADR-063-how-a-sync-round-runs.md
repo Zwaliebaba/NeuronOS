@@ -32,7 +32,7 @@ what is in the store.
 | What arrives | What it has to be | Who checks |
 |---|---|---|
 | A key event or a credential | The bytes whose hash is the name that was asked for | the store |
-| | Signed, and in order after the events it has seen | the broker: *taken*, *refused*, or *not yet* |
+| | Signed, and in order after the events it has seen | the broker: *taken*, *refused*, *not yet*, or *spent* |
 | An item of a chain | Up to a link the device signed | the broker: the number its check of the signatures reaches |
 | A change | The bytes whose hash is the chain's item, saying of itself the device, the number and the link before it that the chain gives it | the store |
 | A manifest | The bytes whose hash the change names, for that object, device and number | the store |
@@ -52,9 +52,35 @@ it.** A crash then leaves a chain without a gap and no change without what it le
 written when its last link is. The store answers nobody about any of it, and says nothing of it to another store,
 before it is durable ([ADR-055](ADR-055-when-the-object-store-answers.md)).
 
-The other store says of each item whether it is a change, a key event, or neither. For *neither* the store keeps the
-link alone. A store that lies about that can make this one hold a link without its change. It counts as lacking it
+The other store says of each item whether it is a change, a key event, or neither. For a key event and for *neither*
+the store keeps the link alone: a key event comes with the list of key events, or not at all
+([below](#key-events-the-rules-leave-out)). A store that lies about that can make this one hold a link without its change. It counts as lacking it
 then, and takes it in the next round with any store that says what it is.
+
+### Key events the rules leave out
+
+The rules may have no use for a key event as the log stands, and may have a holder drop one it kept
+([ADR-033](ADR-033-frontiers-in-layers.md)). Then stores of one owner keep different key events for a while. Sync has
+to leave that alone, and still bring an event back when it counts again.
+
+- **The broker answers *spent* for an event it has no use for now.** The store does not keep it and does not fetch
+  it from that device again. Unlike a refused one it is remembered only until the next point.
+- **When the store commits a key event it did not hold, and that event is not a suspension, everything remembered as
+  spent is forgotten and every device's list of key events is read from its beginning again.** It does not matter who
+  committed it: sync, the broker, or the fixture tool. Only such an event can make a spent one count. A suspension
+  can't, so a flood of suspensions starts nothing over. A drop starts nothing over either. A round that is under way
+  reads its list once more.
+- **When the broker answers *not yet* for a key event, the store asks the same device by name for what that event
+  rests on**, at most 16 names for an event and 256 in a round, also where it remembers them as spent. An event that
+  stays keeps what it rests on, void or not, so the broker may take now what it found spent before. This starts
+  nothing over. Until an event says what it rests on apart from what it had seen, what it had seen is taken for it.
+- **A chain goes on over a key event.** A suspension is a link of its signer's chain. The store keeps that link with
+  the stretch, whether it holds the event or not, so a spent or dropped suspension never holds up the changes behind
+  it. The store that answers calls a dropped event *neither*.
+- **A suspension whose link is held is kept without a signature of its own.** The link is the hash of that event at
+  that place, and it was taken under a signature of the device that covers it. Any other event is as unsigned as
+  before. This is what lets a suspension travel once later links are signed, and it had been missing: before this
+  change a suspension anywhere but at the end of a chain could not be taken by another store at all.
 
 ### When a round begins
 
@@ -111,6 +137,21 @@ and a network between them that loses, repeats and delays messages:
 
 Ten faults were planted one at a time. Seven made a test fail. Two were checks the store's own commit rules make again,
 so nothing wrong was kept without them. One was the second asking of a lost question, which only makes sync faster.
+
+For key events the rules leave out, with a stand-in broker that is told which events are spent and what brings them
+back:
+
+- A spent event is not kept, is shown to the broker once, and again only after the log gains an event that is not a
+  suspension. A suspension in between changes nothing.
+- A chain with a spent or a dropped suspension in it is taken whole, each store knows that the other holds every
+  change, and the event comes back to its link when it counts again.
+- An event that waits has what it rests on fetched, though that was found spent.
+- Three devices through loss, cuts and power cuts: one suspends, one finds every suspension spent, one drops those it
+  holds. They end with the same changes, and after an event that makes the suspensions count, with the same key
+  events as well.
+
+Eight faults were planted in this part, and each made a test fail. The stand-in is told what is spent; the rules
+themselves ([ADR-033](ADR-033-frontiers-in-layers.md)) and the real broker have not run against this.
 
 ## Limits
 

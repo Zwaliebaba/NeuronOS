@@ -120,8 +120,9 @@ public:
     RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14)});
     RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
     RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
-    RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN, Done<StoreAnswer>(Encoding::KeyEventsTaken{
-                                                  .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet}}));
+    RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,
+                       Done<StoreAnswer>(Encoding::KeyEventsTaken{
+                         .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet, RecordVerdict::Spent}}));
     RequireStoreAnswer(SAMPLE_CREDENTIALS_TAKEN, Done<StoreAnswer>(Encoding::CredentialsTaken{.verdicts = {RecordVerdict::NotYet}}));
     RequireStoreAnswer(SAMPLE_CHAIN_TAKEN, Done<StoreAnswer>(Encoding::ChainTaken{.signedUpTo = 8}));
     RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}}));

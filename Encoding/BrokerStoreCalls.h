@@ -310,7 +310,8 @@ enum class RecordVerdict : std::uint8_t
 {
   Taken = 1,
   Refused = 2, // it does not read, or its signatures do not hold: it is not to be kept
-  NotYet = 3   // it cites something the broker lacks: to be shown again
+  NotYet = 3,  // it cites something the broker lacks: to be shown again
+  Spent = 4    // a key event the log has no use for as it stands: not to be kept, and to be shown again once the log has changed
 };
 
 struct KeyEventsTaken

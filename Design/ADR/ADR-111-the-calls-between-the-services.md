@@ -200,7 +200,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Take key events | a list of: event and signatures, bytes | for each: 1 taken, 2 refused, 3 not yet |
+| 1 Take key events | a list of: event and signatures, bytes | for each: 1 taken, 2 refused, 3 not yet, 4 spent: the log has no use for it as it stands ([ADR-033](ADR-033-frontiers-in-layers.md)) |
 | 2 Take credentials | credentials, bytes | the same for each item |
 | 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
 | 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |

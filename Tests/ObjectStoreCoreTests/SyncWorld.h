@@ -101,6 +101,10 @@ struct Node
   // What the stand-in broker does with what sync shows it.
   std::set<Hash256> knownKeyEvents;
   std::set<Hash256> refusedRecords;
+  /// Key events the rules have no use for until this broker knows another one: the name, and what brings it back.
+  std::map<Hash256, Hash256> spentUntil;
+  std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
+  std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
   std::function<std::uint64_t(const Encoding::TakeChain&, std::uint64_t)> signedUpTo;
   std::vector<Encoding::TakeChain> chainsShown;
@@ -553,6 +557,20 @@ public:
       Assert::IsTrue(index->TakeRecord(record).has_value(), std::format(L"machine {} stored a record that does not read", _node).c_str());
     }
     return index;
+  }
+
+  /// Whether a machine's durable store has a link of a chain, for the stand-in broker, which may not fail a test.
+  [[nodiscard]] bool HoldsLinkDurably(std::size_t _node, const Hash256& _link) const noexcept
+  {
+    const auto index = std::make_unique<ObjectStoreCore::StoreIndex>();
+    for (const Bytes& record : m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME))
+    {
+      if (!index->TakeRecord(record))
+      {
+        return false;
+      }
+    }
+    return index->HoldsLink(_link);
   }
 
   /// Everything a store holds that every store of the owner is to hold, in one order.
@@ -1015,13 +1033,15 @@ inline void RestOfInstallation::TakeEvents() noexcept
         {
           const auto answer = Encoding::ReadBrokerToStoreAnswer(answered->record);
           node.isBroken = node.isBroken || !answer;
-          node.answers.emplace_back(answer.value_or(Encoding::BrokerToStoreAnswer{.outcome = PCode::Outcome::Rejected}));
+          node.answers.emplace_back(
+            answer.value_or(Encoding::BrokerToStoreAnswer{.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt}));
         }
         else
         {
           const auto answer = Encoding::ReadRuntimeToStoreAnswer(answered->record);
           node.isBroken = node.isBroken || !answer;
-          node.answers.emplace_back(answer.value_or(Encoding::RuntimeToStoreAnswer{.outcome = PCode::Outcome::Rejected}));
+          node.answers.emplace_back(
+            answer.value_or(Encoding::RuntimeToStoreAnswer{.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt}));
         }
         continue;
       }
@@ -1133,13 +1153,36 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
   {
     const Hash256 name = KeyEventName(shown.record);
     const auto event = Encoding::ReadKeyEvent(shown.record);
-    if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, name))
+    ++node.shownCount[name];
+    const auto spent = node.spentUntil.find(name);
+    // A suspension is signed over its link. Once later links are signed it has no signature of its own left, and
+    // then it is as good as its link, which this machine's store must hold.
+    Hash256 subject = name;
+    bool isCoveredByChain = false;
+    if (event)
+    {
+      if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
+      {
+        subject = Encoding::LinkOf(suspension->signer.device, suspension->place, name);
+        isCoveredByChain = shown.signatures.empty();
+      }
+    }
+    if (!event || node.refusedRecords.contains(name) || (!isCoveredByChain && !HoldsSignatures(shown.signatures, subject)))
     {
       taken.verdicts.push_back(Encoding::RecordVerdict::Refused);
     }
-    else if (!std::ranges::all_of(event->seen, [&node](const Hash256& _seen) { return node.knownKeyEvents.contains(_seen); }))
+    else if (isCoveredByChain && !m_world.HoldsLinkDurably(m_nodeNumber, subject))
     {
       taken.verdicts.push_back(Encoding::RecordVerdict::NotYet);
+    }
+    else if (!std::ranges::all_of(event->seen, [&node](const Hash256& _seen) { return node.knownKeyEvents.contains(_seen); }))
+    {
+      node.restedOnByWaiting.insert(event->seen.begin(), event->seen.end());
+      taken.verdicts.push_back(Encoding::RecordVerdict::NotYet);
+    }
+    else if (spent != node.spentUntil.end() && !node.knownKeyEvents.contains(spent->second) && !node.restedOnByWaiting.contains(name))
+    {
+      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
     }
     else
     {

@@ -19,7 +19,7 @@ template <> struct LastNumber<ScopeReach>
 
 template <> struct LastNumber<RecordVerdict>
 {
-  static constexpr RecordVerdict VALUE = RecordVerdict::NotYet;
+  static constexpr RecordVerdict VALUE = RecordVerdict::Spent;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitChange>& _entry) noexcept

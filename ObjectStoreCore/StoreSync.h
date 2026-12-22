@@ -159,6 +159,8 @@ private:
   RecordPlaces m_places;
   std::map<Crypto::Hash256, Peer> m_peers;
   std::uint64_t m_keyEventDropCount = 0;
+  /// The key events held that are not suspensions. One that is new here can make a spent event count again.
+  std::set<Crypto::Hash256> m_weightyEvents;
   std::size_t m_keyEventsSeen = 0;
   bool m_isBrokerGone = false;
 

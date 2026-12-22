@@ -64,7 +64,7 @@ private:
 [[nodiscard]] Encoding::ItemLink LinkAt(const Crypto::Hash256& _device, ChainPath _path, std::size_t _place) noexcept;
 
 /// For each entry of a path, the items up to it and including it that are stored here: how many, and their names folded
-/// together. A change counts only if the two devices share it. Key events are shared by all.
+/// together. A change counts only if the two devices share it. A key event does not count.
 [[nodiscard]] std::vector<Sync::RecordDigest> ItemDigests(const StoreIndex& _index, ChainPath _path, const SharedObjects& _shared) noexcept;
 
 /// The branches beside the line, each from number 1 to its end, in the order of their ends' links, and no more than

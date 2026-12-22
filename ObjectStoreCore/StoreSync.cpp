@@ -165,11 +165,17 @@ void StoreSync::FindPeers() noexcept
   const StoreIndex& index = m_storage.Index();
   m_places.CatchUp(index);
   const std::vector<HeldKeyEvent>& events = index.KeyEvents();
-  if (m_keyEventDropCount != index.KeyEventDropCount())
+  std::set<Crypto::Hash256> weightyBefore;
+  const bool isStartingOver = m_keyEventDropCount != index.KeyEventDropCount();
+  if (isStartingOver)
   {
+    // The list lost an event, and is read from its beginning. A drop is not news: only an event that was not here
+    // before is.
     m_keyEventDropCount = index.KeyEventDropCount();
     m_keyEventsSeen = 0;
+    weightyBefore = std::exchange(m_weightyEvents, {});
   }
+  bool hasGainedWeighty = false;
   for (; m_keyEventsSeen != events.size(); ++m_keyEventsSeen)
   {
     const HeldKeyEvent& held = events[m_keyEventsSeen];
@@ -177,6 +183,10 @@ void StoreSync::FindPeers() noexcept
     if (!event)
     {
       continue; // the store took it, so it reads. If not, it adds no device
+    }
+    if (!std::holds_alternative<Encoding::SuspendDevice>(event->body) && m_weightyEvents.insert(held.name).second)
+    {
+      hasGainedWeighty = hasGainedWeighty || !isStartingOver || !weightyBefore.contains(held.name);
     }
     if (std::holds_alternative<Encoding::AddDevice>(event->body))
     {
@@ -193,6 +203,15 @@ void StoreSync::FindPeers() noexcept
       {
         m_peers.erase(found);
       }
+    }
+  }
+  if (hasGainedWeighty)
+  {
+    // Whoever committed it: what was spent may count again, and a suspension can never bring that about. Every
+    // device is asked for its list from the beginning, and for what was set aside as spent (ADR-033).
+    for (auto& [device, peer] : m_peers)
+    {
+      peer.cursors.StartKeyEventsOver();
     }
   }
 }

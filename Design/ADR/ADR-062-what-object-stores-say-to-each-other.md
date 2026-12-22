@@ -52,7 +52,10 @@ reason to want, and it can name the object the bytes belong to, which the identi
 For each device's signing chain, the asker states places on the line it follows: the end, then one, two, four, eight
 back and so on. For each place it gives the number, the link, and **a digest of the items it has stored up to there**:
 how many, and their names folded together bit by bit. An item is stored when the change is there with its manifest and
-chunks, or the key event is there. A link alone does not count.
+chunks. A link alone does not count, and **a key event on a chain does not count either**: which key events a store
+keeps is for the rules to say, and two stores of one owner may keep different ones for a while
+([ADR-033](ADR-033-frontiers-in-layers.md)). If they counted, such stores would differ at that place for as long as
+that lasts, and offer each other the same stretch in every round.
 
 - **Two stores that state the same digest at a place they share hold the same items up to it.** The answerer sends
   what follows the highest such place. Above it, the asker may hold a link without what stands behind it, and is sent
@@ -91,6 +94,10 @@ a change. `Build/SyncSamples.py` is a second writer of every message, and `Fuzz/
 - *Take chain* is asked with a stretch that starts at any link the store holds, and again for a stretch it was asked
   before. *Take key events* and *take credentials* may show a record a second time.
 - *Carry sync* to this device itself, or to one the broker does not know, is refused and not sent round.
+- **A suspension may be shown without signatures.** It is signed over its link, and the store keeps the signatures of
+  a chain's last signed link only, so a suspension deep in a chain has none of its own left. The broker then takes it
+  only if the store holds its link, which was taken under a later signature of the same device, and answers *not yet*
+  until it does.
 
 ## Not decided here
 
