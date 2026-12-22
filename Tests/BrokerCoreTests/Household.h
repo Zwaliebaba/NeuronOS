@@ -9,6 +9,7 @@
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
+#include "Crypto/XWing.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -294,7 +295,33 @@ public:
             .device = device.name,
             .certificate = device.certificateName,
             .deviceKeys = {device.deviceKey.Secret()},
-            .workingKeys = {device.workingKey.Secret()}};
+            .workingKeys = {device.workingKey.Secret()},
+            .unwrappingKeys = {Encoding::SigningSecret(WRAPPING, UnwrappingSeed(UnwrappingNumber(_device)))}};
+  }
+
+  /// What an unwrapping key of the tests is made from, by a number: 4 is the recovery key's, and 30 and up the devices'.
+  [[nodiscard]] static std::array<std::uint8_t, Crypto::XWING_SEED_BYTES> UnwrappingSeed(std::uint8_t _number)
+  {
+    std::array<std::uint8_t, Crypto::XWING_SEED_BYTES> seed{};
+    seed.fill(_number);
+    return seed;
+  }
+  static constexpr std::uint8_t RECOVERY_KEY = 4;
+  static constexpr std::uint32_t WRAPPING = 257;
+  [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _number)
+  {
+    const Crypto::XWingPrivateKey key(UnwrappingSeed(_number));
+    const auto publicKey = key.PublicKey();
+    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(publicKey.begin(), publicKey.end())}}};
+  }
+  [[nodiscard]] static std::uint8_t UnwrappingNumber(std::size_t _device)
+  {
+    return static_cast<std::uint8_t>(30 + _device);
+  }
+  /// The name of the group a device unwraps with, as a wrap names its reader.
+  [[nodiscard]] static Hash256 UnwrappingGroup(std::size_t _device)
+  {
+    return *Encoding::NameOf(Wrapping(UnwrappingNumber(_device)));
   }
 
   std::array<TestKey, 2> rootKeys{TestKey(1), TestKey(2)};
@@ -322,7 +349,7 @@ private:
     identity = AddEvent({.seen = {},
                          .body = Encoding::Inception{.rootKeys = std::move(groups),
                                                      .fallbackCommitment = TestKey(3).Name(),
-                                                     .recoveryKey = Wrapping(4),
+                                                     .recoveryKey = Wrapping(RECOVERY_KEY),
                                                      .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}},
                         rootKeys[0]);
     for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
@@ -335,7 +362,7 @@ private:
                                 .nodePlace = {},
                                 .isInteractive = index != EDGE, // a suspension takes one that is
                                 .signingKeys = device.deviceKey.Group(),
-                                .unwrappingKeys = Wrapping(static_cast<std::uint8_t>(30 + number))};
+                                .unwrappingKeys = Wrapping(UnwrappingNumber(index))};
       if (index == EDGE)
       {
         added.nodePlace = Encoding::NodePlace::OnPremises;
@@ -364,12 +391,6 @@ private:
     return name;
   }
 
-  static constexpr std::uint32_t WRAPPING = 257;
-
-  [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _byte)
-  {
-    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(32, _byte)}}};
-  }
 };
 
 } // namespace Neuron::BrokerCoreTests

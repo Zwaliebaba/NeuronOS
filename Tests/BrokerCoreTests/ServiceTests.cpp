@@ -8,7 +8,6 @@
 #include "Encoding/CallRecord.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
-#include "Encoding/StubEpoch.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
@@ -89,15 +88,25 @@ struct Scene
     send.kept = {{.name = Filled(_intent), .bytes = {_intent}}};
     return send;
   }
-  [[nodiscard]] Encoding::CommitVersion Version(const Hash256& _object, std::uint32_t _type) const
+  /// A version as the runtime asks for one: its chunk is under the epoch the broker found for it. Where the broker finds
+  /// none, the version names one that is not, and the broker has its reason to refuse it.
+  [[nodiscard]] Encoding::CommitVersion Version(const Hash256& _object, std::uint32_t _type)
   {
+    Encoding::ManifestChunk chunk{.address = Filled(1), .epoch = Filled(2), .writer = Filled(3)};
+    const auto epoch = machine.Ask(0, Encoding::FindEpoch{.object = _object, .epoch = {}});
+    if (epoch.outcome == Outcome::Done)
+    {
+      const auto& found = ResultOf<Encoding::EpochFound>(epoch);
+      chunk.epoch = found.epoch;
+      chunk.writer = found.writer;
+    }
     return {.object = _object,
             .follows = {_object},
             .delegation = {},
             .intent = {},
             .objectType = _type,
             .contentVersion = 1,
-            .chunks = {{.address = Filled(1), .epoch = Filled(2), .writer = Filled(3)}},
+            .chunks = {chunk},
             .served = {},
             .kept = {}};
   }
@@ -356,12 +365,11 @@ public:
   {
     Scene scene;
     scene.Start();
-    const auto epoch = scene.machine.Ask(0, Encoding::FindEpoch{scene.house.starter});
-    const auto& found = ResultOf<Encoding::EpochFound>(epoch);
-    Assert::IsTrue(found.epoch == Encoding::StubEpochOf(scene.house.starter) && found.writer == scene.house.devices[EDGE].name);
-    // The counter is not hosted on this node.
-    Refused(scene.machine.Ask(0, Encoding::FindEpoch{scene.house.counter}), DetailOf(ServiceDetail::NotAHost));
-    Refused(scene.machine.Ask(0, Encoding::FindEpoch{Filled(9)}), DetailOf(ServiceDetail::NotHere));
+    // The counter is not hosted on this node, so it seals nothing for it and opens nothing of it.
+    Refused(scene.machine.Ask(0, Encoding::FindEpoch{scene.house.counter, {}}), DetailOf(ServiceDetail::NotAHost));
+    Refused(scene.machine.Ask(0, Encoding::FindEpoch{scene.house.counter, Filled(8)}), DetailOf(ServiceDetail::NotAHost));
+    Refused(scene.machine.Ask(0, Encoding::FindEpoch{Filled(9), {}}), DetailOf(ServiceDetail::NotHere));
+    Assert::AreEqual(std::size_t{0}, scene.Store().epochs.size());
   }
 
   TEST_METHOD(WaitingForADevice)
@@ -390,8 +398,8 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
-    const std::uint64_t before = scene.Store().Number();
     Encoding::CommitVersion version = scene.Version(scene.house.counter, 2);
+    const std::uint64_t before = scene.Store().Number();
     version.kept = {{.name = Filled(1), .bytes = {1}}};
     version.served = Encoding::ServedIntent{.intent = Filled(5),
                                             .caller = ObjectPrincipal(scene.house.starter),
@@ -423,11 +431,12 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
+    const Encoding::CommitVersion version = scene.Version(scene.house.counter, 2);
     const std::uint64_t before = scene.Store().Number();
     auto& asked = scene.machine.At(0).runtimeAsked;
     for (std::size_t count = 0; count < 20; ++count)
     {
-      asked.push_back({.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
+      asked.push_back({.request = version, .timeLeftNanoseconds = 20 * SECOND});
     }
     Assert::IsTrue(scene.machine.RunUntil(
       [&asked] { return std::ranges::all_of(asked, [](const RuntimeAsked& _one) { return _one.end.index() != 0; }); }));
@@ -439,6 +448,7 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
+    static_cast<void>(scene.Version(scene.house.counter, 2)); // the epoch takes a number, and no refusal does
     const std::uint64_t before = scene.Store().Number();
     Refused(scene.machine.Ask(0, scene.Version(Filled(9), 2)), DetailOf(ServiceDetail::NotHere));
     Refused(scene.machine.Ask(0, scene.Version(scene.house.counter, 3)), DetailOf(Detail::BadValue)); // another type
@@ -476,8 +486,19 @@ public:
     version.delegation = Encoding::Delegation{Encoding::NameOf(scene.invoke), Encoding::NameOf(scene.starterHosting)};
     Refused(scene.machine.Ask(0, version), DetailOf(Detail::CapabilityInvalid));
     Held(version.delegation).token = Encoding::NameOf(write);
-    Assert::IsTrue(scene.machine.Ask(0, version).outcome == Outcome::Done);
-    Assert::IsTrue(Encoding::ReadChange(scene.Store().changes.back())->delegation == version.delegation);
+    // The token gives the right. A node still seals nothing for an object that is not placed on it, so it has no epoch
+    // to write this one under.
+    Refused(scene.machine.Ask(0, version), DetailOf(ServiceDetail::EpochEnded));
+    // On a home device, which reads all that is yours, the same write goes through.
+    Scene home(CENTER);
+    home.Store().credentials.push_back(write);
+    const Credential hosting = home.house.Hosting(CENTER, home.house.starter, CENTER, home.house.task);
+    home.Store().credentials.push_back(hosting);
+    home.Start();
+    Encoding::CommitVersion written = home.Version(home.house.counter, 2);
+    written.delegation = Encoding::Delegation{Encoding::NameOf(write), Encoding::NameOf(hosting)};
+    Assert::IsTrue(home.machine.Ask(0, written).outcome == Outcome::Done);
+    Assert::IsTrue(Encoding::ReadChange(home.Store().changes.back())->delegation == written.delegation);
   }
 
   TEST_METHOD(ASuspendedDeviceWritesNothing)
@@ -492,12 +513,13 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
+    const Encoding::CommitVersion version = scene.Version(scene.house.counter, 2);
     const std::uint64_t before = scene.Store().Number();
     scene.Store().refusal = Encoding::BrokerToStoreAnswer{
       .outcome = Outcome::Conflict,
       .detail = DetailOf(ServiceDetail::HeadsMoved),
       .results = Encoding::EntriesCommitted{.refusal = {.heads = {Filled(4)}, .knownIntent = {}, .chainEnd = {}}}};
-    const auto refused = scene.machine.Ask(0, scene.Version(scene.house.counter, 2));
+    const auto refused = scene.machine.Ask(0, version);
     Refused(refused, DetailOf(ServiceDetail::HeadsMoved), Outcome::Conflict);
     Assert::IsTrue(ResultOf<Encoding::VersionCommitted>(refused).refusal.heads == std::vector{Filled(4)});
     const auto answer = scene.machine.Ask(0, scene.Version(scene.house.counter, 2));
@@ -512,8 +534,9 @@ public:
     {
       Scene scene(CENTER);
       scene.Start();
+      Encoding::CommitVersion version = scene.Version(scene.house.counter, 2);
       scene.Store().refusal = answer;
-      scene.machine.At(0).runtimeAsked.push_back({.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
+      scene.machine.At(0).runtimeAsked.push_back({.request = std::move(version), .timeLeftNanoseconds = 20 * SECOND});
       Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }));
       Assert::AreEqual(BrokerCore::EXIT_LOST, Held(scene.machine.At(0).exitStatus));
     }

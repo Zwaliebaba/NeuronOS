@@ -58,7 +58,9 @@ enum class ServiceDetail : std::uint32_t
   EgressRefused = 201,   // the egress check refused what was to be sent
   TooFarBehind = 202,    // the key-event log here lacks an event that the item cites
   NoRoom = 203,          // the store holds as much as it may. The outcome is NotCommitted
-  EpochMissing = 204     // a manifest names an epoch whose record is not stored, or is another object's
+  EpochMissing = 204,    // a manifest names an epoch whose record is not stored, or is another object's
+  EpochEnded = 205,      // a version is under an epoch this device may not write under now. Finding one again helps
+  NoWrap = 206           // a reader has no key this build wraps for, or the log accepts no way of wrapping it knows
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

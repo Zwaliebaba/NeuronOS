@@ -27,6 +27,9 @@ namespace Neuron::BrokerCore
 {
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
+class EpochKeys;
+
+/// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 struct ServingParts
 {
   Platform::Port& port;
@@ -38,6 +41,7 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
+  EpochKeys* epochs = nullptr; // set once it is made, which takes the parts
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.

@@ -85,6 +85,13 @@ public:
   /// Whether a change counts, as every device that holds the same log and the same chains will say.
   [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeChange(std::span<const std::uint8_t> _change) const noexcept;
 
+  /// Whether an item that is no change counts as its signer's: the record of an epoch, or a grant of its key. It is on
+  /// the signer's chain at its place, a working key of the signer signed that far, and the signer was a device of yours
+  /// at the position the item cites. Judged alike on every device that holds the same log and chains.
+  [[nodiscard]] Encoding::ChangeVerdict JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
+                                                       std::span<const Crypto::Hash256> _position,
+                                                       const Crypto::Hash256& _name) const noexcept;
+
 private:
   /// By what a delegation is judged: the clock, or no more than the log as it stood.
   enum class Basis : std::uint8_t

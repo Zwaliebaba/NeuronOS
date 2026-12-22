@@ -24,7 +24,6 @@ public:
   void Serve(Ipc::IncomingCallId _call, const Encoding::CheckCapability& _question) noexcept;
   void Serve(Ipc::IncomingCallId _call, Encoding::JudgeChanges&& _question) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDevice& _question, std::uint64_t _deadlineNanoseconds) noexcept;
-  void Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question) noexcept;
 
 private:
   void Say(Ipc::IncomingCallId _call, Encoding::RuntimeToBrokerAnswer&& _answer) noexcept;

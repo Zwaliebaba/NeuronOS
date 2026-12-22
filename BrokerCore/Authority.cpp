@@ -425,6 +425,42 @@ bool Authority::IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Cry
   return false;
 }
 
+ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
+                                        std::span<const Crypto::Hash256> _position, const Crypto::Hash256& _name) const noexcept
+{
+  // The same steps as the first half of JudgeChange, for an item that names no object's authority.
+  const Crypto::Hash256& device = _signer.device;
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
+  const std::optional<Crypto::Hash256> held = m_chains.LinkAt(device, _place.number);
+  if (certificate == nullptr || !held)
+  {
+    return ChangeVerdict::NotYet;
+  }
+  if (certificate->device != device || *held != Encoding::LinkOf(device, _place, _name))
+  {
+    return ChangeVerdict::Refused;
+  }
+  if (m_chains.SignedUpTo(device, _signer.certificate) < _place.number)
+  {
+    return ChangeVerdict::NotYet;
+  }
+  const std::vector<Rules::ChainItem> chain = m_chains.ItemsOf(device);
+  const Rules::SignedItem item{
+    .device = device, .link = {.number = _place.number, .hash = *held}, .cites = _position, .keyCertifiedAt = certificate->position};
+  switch (Rules::Admit(m_log.Judged(), chain, item))
+  {
+  case Rules::Admission::Admitted:
+    return ChangeVerdict::Admitted;
+  case Rules::Admission::Held:
+    return ChangeVerdict::Held;
+  case Rules::Admission::Refused:
+    return ChangeVerdict::Refused;
+  case Rules::Admission::Undecided:
+    break;
+  }
+  return ChangeVerdict::NotYet;
+}
+
 std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std::uint8_t> _change) const noexcept
 {
   // The bytes came from this device's own store, by way of the runtime, and were signed before they got there. They

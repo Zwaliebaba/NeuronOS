@@ -8,6 +8,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/KeptCalls.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Tests/BrokerCoreTests/Household.h"
@@ -50,6 +51,17 @@ public:
     return chains.at(self).end.number;
   }
 
+  /// Takes the record of an epoch, as sync brings one from another device.
+  Hash256 TakeEpoch(const Bytes& _record)
+  {
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::EpochRecord, _record);
+    if (epochs.emplace(name, _record).second)
+    {
+      epochsOf[Encoding::ReadEpochRecord(_record)->head.object].push_back(name);
+    }
+    return name;
+  }
+
   Hash256 self;
   std::vector<Encoding::SignedRecord> events;
   std::vector<Credential> credentials;
@@ -60,6 +72,9 @@ public:
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
   std::vector<Encoding::ServedIntent> served;
+  std::map<Hash256, Bytes> epochs;                     // the records, by name
+  std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
+  std::map<std::pair<Hash256, Hash256>, Bytes> grants; // by epoch and key group
   std::size_t commitCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
@@ -116,6 +131,21 @@ private:
       {
         signatures = signedLink->signatures;
       }
+      else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))
+      {
+        if (key->kind == Encoding::KeyRecordKind::Epoch)
+        {
+          const auto record = Encoding::ReadEpochRecord(key->record);
+          isBroken = isBroken || !record || record->head.signer.device != self;
+          link = {record ? record->head.place : Encoding::ChainPlace{}, Crypto::HashOf(Crypto::HashKind::EpochRecord, key->record)};
+        }
+        else
+        {
+          const auto grant = Encoding::ReadKeyGrant(key->record);
+          isBroken = isBroken || !grant || grant->head.signer.device != self || !epochs.contains(grant->head.epoch);
+          link = {grant ? grant->head.place : Encoding::ChainPlace{}, Crypto::HashOf(Crypto::HashKind::KeyGrant, key->record)};
+        }
+      }
     }
     Household::Chain& chain = chains.at(self);
     if (auto refused = link ? std::exchange(refusal, std::nullopt) : std::nullopt; refused)
@@ -158,6 +188,17 @@ private:
     {
       auto& values = value->owner == Encoding::KeptValueOwner::Broker ? brokerValues : runtimeValues;
       values[value->value.name] = value->value.bytes;
+    }
+    else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&_entry))
+    {
+      if (key->kind == Encoding::KeyRecordKind::Epoch)
+      {
+        static_cast<void>(TakeEpoch(key->record));
+      }
+      else if (const auto grant = Encoding::ReadKeyGrant(key->record))
+      {
+        grants[{grant->head.epoch, grant->reader.keyGroup}] = key->record;
+      }
     }
     else if (const auto* added = std::get_if<Encoding::CommitCredentials>(&_entry))
     {
@@ -232,6 +273,41 @@ private:
   {
     syncsServed.push_back(_asked);
     return Done(syncAnswer);
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::KeepKeyGrant& _asked)
+  {
+    const auto grant = Encoding::ReadKeyGrant(_asked.grant);
+    if (!grant || !epochs.contains(grant->head.epoch))
+    {
+      isBroken = true; // the broker keeps a grant it has opened, of an epoch it has read here
+      return Rejected(Encoding::ServiceDetail::NotHere);
+    }
+    grants[{grant->head.epoch, grant->reader.keyGroup}] = _asked.grant;
+    return Done(Encoding::KeyGrantKept{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ListEpochs& _asked) const
+  {
+    Encoding::EpochsListed listed{.epochs = {}, .isLast = true};
+    if (const auto held = epochsOf.find(_asked.object); held != epochsOf.end())
+    {
+      listed.epochs.assign(held->second.rbegin(), held->second.rend());
+      listed.epochs.erase(listed.epochs.begin(),
+                          listed.epochs.begin() + static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(_asked.start, listed.epochs.size())));
+    }
+    return Done(std::move(listed));
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadEpoch& _asked) const
+  {
+    const auto record = epochs.find(_asked.epoch);
+    if (record == epochs.end())
+    {
+      return Rejected(Encoding::ServiceDetail::NotHere);
+    }
+    const auto grant = grants.find({_asked.epoch, _asked.keyGroup});
+    return Done(Encoding::EpochRead{.record = record->second, .grant = grant == grants.end() ? Bytes{} : grant->second});
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadCreation& _asked) const

@@ -435,6 +435,12 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
   held.rules.seen = held.event.seen;
   WriteBody(held.rules, held.event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
   Learn(held.event);
+  if (const auto* added = std::get_if<Encoding::AddDevice>(&held.event.body))
+  {
+    // The first that names a group keeps it: a second device with the same key could read what was wrapped for the first
+    // anyway, and is never taken for it.
+    m_unwrappingDevices.try_emplace(NameOfRead(added->unwrappingKeys), _name);
+  }
 }
 
 void KeyLog::Learn(const Encoding::KeyEvent& _event) noexcept
@@ -480,6 +486,7 @@ void KeyLog::Judge() noexcept
     }
   }
   m_judged = Rules::JudgeLog(events, m_identity);
+  FindRecoveryKey();
 
   // The lists of algorithms that count and that no other such event had seen. Of two that did not know each other an
   // algorithm has to be in both: to stop trusting one is the safe side.
@@ -494,6 +501,7 @@ void KeyLog::Judge() noexcept
     }
   }
   m_acceptedAlgorithms.clear();
+  m_acceptedWrapping.clear();
   for (const std::size_t statement : statements)
   {
     if (std::ranges::any_of(statements, [this, statement](std::size_t _later) { return Rules::HasSeen(m_judged, _later, statement); }))
@@ -506,6 +514,7 @@ void KeyLog::Judge() noexcept
     if (inception != nullptr || setting != nullptr)
     {
       m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing : setting->algorithms.signing);
+      m_acceptedWrapping.push_back(inception != nullptr ? inception->algorithms.wrapping : setting->algorithms.wrapping);
     }
   }
 }
@@ -659,10 +668,64 @@ std::vector<Crypto::Hash256> KeyLog::CertificatesOf(const Crypto::Hash256& _devi
   return names;
 }
 
+const Crypto::Hash256* KeyLog::FindUnwrappingDevice(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_unwrappingDevices.find(_group);
+  return found == m_unwrappingDevices.end() ? nullptr : &found->second;
+}
+
+const Encoding::KeyGroup* KeyLog::RecoveryKey() const noexcept
+{
+  return m_recoveryKey;
+}
+
+void KeyLog::FindRecoveryKey() noexcept
+{
+  m_recoveryKey = nullptr;
+  if (const auto inception = m_events.find(m_identity); inception != m_events.end() && m_judged.hasInception)
+  {
+    if (const auto* body = std::get_if<Encoding::Inception>(&inception->second.event.body))
+    {
+      m_recoveryKey = &body->recoveryKey;
+    }
+  }
+  // The events are in ascending order of their names, so the first rotation that no other had seen is the lowest.
+  const auto counts = [this](std::size_t _index)
+  {
+    return m_judged.events[_index].kind == Rules::KeyEventKind::RotateRecoveryKey &&
+           m_judged.standings[_index] == Rules::EventStanding::Counts;
+  };
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (!counts(index))
+    {
+      continue;
+    }
+    bool isLast = true;
+    for (std::size_t later = 0; later < m_judged.events.size() && isLast; ++later)
+    {
+      isLast = !(counts(later) && later != index && Rules::HasSeen(m_judged, later, index));
+    }
+    const auto held = m_events.find(m_judged.events[index].id);
+    const auto* body = isLast && held != m_events.end() ? std::get_if<Encoding::RotateRecoveryKey>(&held->second.event.body) : nullptr;
+    if (body != nullptr)
+    {
+      m_recoveryKey = &body->recoveryKey;
+      return;
+    }
+  }
+}
+
 bool KeyLog::IsAlgorithmAccepted(std::uint32_t _algorithm) const noexcept
 {
   return !m_acceptedAlgorithms.empty() && std::ranges::all_of(m_acceptedAlgorithms, [_algorithm](const std::vector<std::uint32_t>& _list)
                                                               { return std::ranges::contains(_list, _algorithm); });
+}
+
+bool KeyLog::IsWrappingAccepted(std::uint32_t _algorithm) const noexcept
+{
+  return !m_acceptedWrapping.empty() && std::ranges::all_of(m_acceptedWrapping, [_algorithm](const std::vector<std::uint32_t>& _list)
+                                                            { return std::ranges::contains(_list, _algorithm); });
 }
 
 bool KeyLog::AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept

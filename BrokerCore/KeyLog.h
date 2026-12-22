@@ -89,9 +89,17 @@ public:
   [[nodiscard]] std::vector<Crypto::Hash256> CertificatesOf(const Crypto::Hash256& _device,
                                                             const Encoding::KeyGroup& _workingKeys) const noexcept;
 
+  /// The device that unwraps with a key group, by the group's name: one that an event added, whatever became of it.
+  [[nodiscard]] const Crypto::Hash256* FindUnwrappingDevice(const Crypto::Hash256& _group) const noexcept;
+  /// The recovery key every epoch's key is wrapped for now: the inception's, or the one of the last rotation that
+  /// counts. Of rotations that did not know each other the one with the lowest name stands, on every device alike.
+  /// None before the log was judged with its inception.
+  [[nodiscard]] const Encoding::KeyGroup* RecoveryKey() const noexcept;
   /// Whether a signature made now may use this algorithm: every list that counts and that no later one replaced has it.
   [[nodiscard]] bool IsAlgorithmAccepted(std::uint32_t _algorithm) const noexcept;
   [[nodiscard]] bool AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept;
+  /// The same for a way of wrapping a key, which the lists name apart from the ways of signing.
+  [[nodiscard]] bool IsWrappingAccepted(std::uint32_t _algorithm) const noexcept;
 
 private:
   struct HeldEvent
@@ -111,14 +119,18 @@ private:
   /// Remembers the keys that an event names, which later signatures are checked with.
   void Learn(const Encoding::KeyEvent& _event) noexcept;
   void Know(const Encoding::KeyGroup& _rootKey) noexcept;
+  void FindRecoveryKey() noexcept;
 
   Crypto::Hash256 m_identity;
   std::map<Crypto::Hash256, HeldEvent> m_events;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_rootKeys;   // that were ever named, by name
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_deviceKeys; // the devices' signing keys, by name
   std::map<Crypto::Hash256, Encoding::WorkingKeyCertificate> m_certificates;
+  std::map<Crypto::Hash256, Crypto::Hash256> m_unwrappingDevices; // by the name of the group a device unwraps with
+  const Encoding::KeyGroup* m_recoveryKey = nullptr;              // in an event of m_events
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;  // by the name of the group
   std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
   Rules::JudgedLog m_judged;
   Encoding::LogPosition m_position;
 };

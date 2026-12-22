@@ -12,6 +12,7 @@
 
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
+#include "BrokerCore/EpochKeys.h"
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
@@ -64,6 +65,7 @@ private:
     DeviceWatch watch;
     IdentityView view;
     ServingParts parts;
+    EpochKeys epochs;
     RuntimeQuestions runtimeQuestions;
     VersionCommits versions;
     CallReceiving receiving;

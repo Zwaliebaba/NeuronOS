@@ -10,6 +10,7 @@
 #include "BrokerCore/KeyLog.h"
 #include "BrokerCore/Signer.h"
 #include "BrokerCore/TrustedClock.h"
+#include "BrokerCore/Unwrapper.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/DeviceKeys.h"
 #include "Platform/Port.h"
@@ -56,7 +57,8 @@ struct LocalIdentity
   Creations creations;
   TrustedClock clock;
   Authority authority;
-  std::unique_ptr<Signer> signer; // there once the identity has been read whole
+  std::unique_ptr<Signer> signer;       // there once the identity has been read whole
+  std::unique_ptr<Unwrapper> unwrapper; // and so is this
 };
 
 } // namespace Neuron::BrokerCore

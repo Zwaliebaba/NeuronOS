@@ -12,6 +12,7 @@
     <ClCompile Include="Creations.cpp" />
     <ClCompile Include="CredentialBook.cpp" />
     <ClCompile Include="DeviceWatch.cpp" />
+    <ClCompile Include="EpochKeys.cpp" />
     <ClCompile Include="IdentityReader.cpp" />
     <ClCompile Include="IdentityView.cpp" />
     <ClCompile Include="KeyLog.cpp" />
@@ -24,6 +25,7 @@
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
+    <ClCompile Include="Unwrapper.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -38,6 +40,7 @@
     <ClInclude Include="Creations.h" />
     <ClInclude Include="CredentialBook.h" />
     <ClInclude Include="DeviceWatch.h" />
+    <ClInclude Include="EpochKeys.h" />
     <ClInclude Include="IdentityReader.h" />
     <ClInclude Include="IdentityView.h" />
     <ClInclude Include="KeyLog.h" />
@@ -51,6 +54,7 @@
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
     <ClInclude Include="TrustedClock.h" />
+    <ClInclude Include="Unwrapper.h" />
     <ClInclude Include="VersionCommits.h" />
   </ItemGroup>
 </Project>
