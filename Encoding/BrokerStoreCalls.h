@@ -218,7 +218,7 @@ struct TakeCredentials
   bool operator==(const TakeCredentials&) const = default;
 };
 
-/// A stretch of another device's chain that follows what the broker has of it.
+/// A stretch of another device's chain, from any link that the broker holds. It may hold some or all of it already.
 struct TakeChain
 {
   Crypto::Hash256 device{};
@@ -264,7 +264,9 @@ struct CredentialsTaken
 
 struct ChainTaken
 {
-  std::uint64_t signedUpTo = 0; // the last link a signature that holds covers; items above it are not signed yet
+  // The last link of the stretch that a signature covers which holds. Zero when the stretch is not on the line that the
+  // broker holds: a fork, or one that starts nowhere.
+  std::uint64_t signedUpTo = 0;
 
   bool operator==(const ChainTaken&) const = default;
 };

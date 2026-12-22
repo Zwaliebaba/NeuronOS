@@ -268,12 +268,11 @@ public:
   {
     Household house;
     const Books books(house);
-    const std::uint64_t held = house.chains[CENTER].end.number;
     house.Extend(CENTER, Filled(1));
     const Encoding::ItemLink start = house.chains[CENTER].end;
     house.Extend(CENTER, Filled(2));
-    Assert::AreEqual(held, books.identity->chains.Take(house.devices[CENTER].name, {.start = start, .items = {Filled(2)}},
-                                                       Only(house.chains[CENTER].signatures)));
+    Assert::AreEqual(std::uint64_t{0}, books.identity->chains.Take(house.devices[CENTER].name, {.start = start, .items = {Filled(2)}},
+                                                                   Only(house.chains[CENTER].signatures)));
   }
 
   TEST_METHOD(TheFirstOfTwoBranchesStays)
@@ -284,8 +283,19 @@ public:
     forked.Extend(LAPTOP, Filled(2));
     forked.Extend(LAPTOP, Filled(3));
     const Books books(house);
-    static_cast<void>(books.identity->chains.Take(house.devices[LAPTOP].name, {.start = {}, .items = forked.chains[LAPTOP].items},
-                                                  Only(forked.chains[LAPTOP].signatures)));
+    const auto take = [&books, &house](const Household& _from, std::size_t _count)
+    {
+      const std::vector<Hash256>& items = _from.chains[LAPTOP].items;
+      return books.identity->chains.Take(house.devices[LAPTOP].name,
+                                         {.start = {}, .items = {items.begin(), items.begin() + static_cast<std::ptrdiff_t>(_count)}},
+                                         Only(_from.chains[LAPTOP].signatures));
+    };
+    // Its own signatures hold, and so do those of the branch that is held. Neither makes it the one to keep.
+    Assert::AreEqual(std::uint64_t{0}, take(forked, forked.chains[LAPTOP].items.size()));
+    Assert::AreEqual(std::uint64_t{0}, take(forked, forked.chains[LAPTOP].items.size() - 1));
+    // The branch that is held is vouched for as often as it is shown.
+    Assert::AreEqual(house.chains[LAPTOP].end.number, take(house, house.chains[LAPTOP].items.size()));
+    Assert::AreEqual(house.chains[LAPTOP].end.number, take(house, house.chains[LAPTOP].items.size()));
     Assert::IsTrue(books.identity->chains.EndOf(house.devices[LAPTOP].name) == house.chains[LAPTOP].end);
   }
 

@@ -32,7 +32,8 @@ public:
   explicit ChainBook(const KeyLog& _log) noexcept;
 
   /// Takes a stretch that starts at or below the end of what is held. Links that are held already have to be the same:
-  /// the first of two branches is the one that stays. Returns the last number that a signature covers.
+  /// the first of two branches is the one that stays. Returns the last number of the stretch that a signature covers, or
+  /// zero for a stretch of another branch, whatever is signed of the one that is held.
   std::uint64_t Take(const Crypto::Hash256& _device, const Encoding::ChainStretch& _stretch,
                      std::span<const std::vector<std::uint8_t>> _signatures) noexcept;
 

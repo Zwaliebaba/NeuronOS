@@ -54,7 +54,7 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
     startNumber == 0 ? _stretch.start.hash == Crypto::Hash256{} : LinkAt(_device, startNumber) == std::optional(_stretch.start.hash);
   if (m_log.FindDevice(_device) == nullptr || !isStartHeld)
   {
-    return signedNumber();
+    return 0;
   }
 
   // The links are worked out, never taken from whoever sent them.
@@ -66,7 +66,7 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
     last = {.number = last.number + 1, .hash = Encoding::LinkOf(_device, {.number = last.number + 1, .previous = last.hash}, item)};
     if (last.number <= held.number && LinkAt(_device, last.number) != std::optional(last.hash))
     {
-      return signedNumber(); // a fork: what is held stays
+      return 0; // a fork: what is held stays, and no signature over that says anything for this
     }
     links.push_back(last.hash);
   }
@@ -113,7 +113,7 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
   }
   if (highest == 0 || (highest > held.number && highest - held.number > CHAIN_LINKS_MAX - m_linkCount))
   {
-    return signedNumber();
+    return std::min(signedNumber(), last.number);
   }
   Chain& chain = m_chains[_device];
   for (std::uint64_t number = held.number + 1; number <= highest; ++number)
@@ -126,7 +126,7 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
     std::uint64_t& signedUpTo = chain.signedUpTo[link.certificate];
     signedUpTo = std::max(signedUpTo, link.number);
   }
-  return signedNumber();
+  return std::min(signedNumber(), last.number);
 }
 
 void ChainBook::Append(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate, const Encoding::ItemLink& _link) noexcept
