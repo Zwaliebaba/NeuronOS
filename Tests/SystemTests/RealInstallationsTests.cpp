@@ -5,7 +5,8 @@
 // the services do in every order. This one shows that they do it on Windows, with the port, the confinement and the
 // files of the product.
 //
-// The programs and the apps are built in Debug and Release and not in Asan, so the suite's Asan run skips this.
+// The programs and the apps are built in Debug and Release and not in Asan. The suite's Asan run marks this test as
+// ignored, so that vstest counts it as skipped and not as passed.
 #include "pch.h"
 #include "LauncherCore/Launcher.h" // before <windows.h>, whose min and max are macros
 
@@ -41,17 +42,6 @@ namespace Neuron::SystemTests
 {
 namespace
 {
-
-/// Whether the programs and the apps are built beside this suite: they are in every configuration but Asan.
-[[nodiscard]] bool ProgramsAreBuilt()
-{
-#if defined(__SANITIZE_ADDRESS__)
-  Logger::WriteMessage("Launcher, Fixture and the apps are not built in Asan: skipped\n");
-  return false;
-#else
-  return true;
-#endif
-}
 
 using Clock = std::chrono::steady_clock;
 
@@ -104,7 +94,7 @@ private:
 {
   HMODULE module = nullptr;
   Assert::IsTrue(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                    reinterpret_cast<LPCWSTR>(&ProgramsAreBuilt), &module) != FALSE);
+                                    reinterpret_cast<LPCWSTR>(&ProgramDirectory), &module) != FALSE);
   std::wstring path(32'768, L'\0');
   const DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
   Assert::IsTrue(length > 0 && length < path.size());
@@ -577,12 +567,13 @@ private:
 TEST_CLASS(RealInstallationsTests)
 {
 public:
+#if defined(__SANITIZE_ADDRESS__)
+  BEGIN_TEST_METHOD_ATTRIBUTE(TheFourStepsOfTheDemonstratorOnWindows)
+  TEST_IGNORE()
+  END_TEST_METHOD_ATTRIBUTE()
+#endif
   TEST_METHOD(TheFourStepsOfTheDemonstratorOnWindows)
   {
-    if (!ProgramsAreBuilt())
-    {
-      return;
-    }
     // 1 and 2: the merge object is hosted on both and the central one at the center, and the network is cut.
     RealPair pair;
     pair.LaunchBoth();

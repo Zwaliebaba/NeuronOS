@@ -208,6 +208,12 @@ jobs:
           & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
           if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
 
+      # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
+      # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
+      - name: Run the demonstrator
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
+
       # After the build, so that a compile error is reported as a compile error rather than as
       # forty linter findings about a file that does not parse.
       - name: Run clang-tidy

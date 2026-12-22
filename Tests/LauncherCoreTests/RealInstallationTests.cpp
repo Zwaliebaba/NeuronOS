@@ -39,16 +39,17 @@ namespace Neuron::LauncherCoreTests
 namespace
 {
 
-/// Whether the probe is built beside this suite: it is in every configuration but Asan.
-[[nodiscard]] bool ProbeIsBuilt()
-{
+/// A test that needs the probe, which Asan does not build. There it is marked as ignored, so that vstest counts it as skipped and not
+/// as passed (ADR-070).
 #if defined(__SANITIZE_ADDRESS__)
-  Logger::WriteMessage("LauncherProbe is not built in Asan: skipped\n");
-  return false;
+#   define PROBE_TEST_METHOD(_name)     \
+     BEGIN_TEST_METHOD_ATTRIBUTE(_name) \
+     TEST_IGNORE()                      \
+     END_TEST_METHOD_ATTRIBUTE()        \
+     TEST_METHOD(_name)
 #else
-  return true;
+#   define PROBE_TEST_METHOD(_name) TEST_METHOD(_name)
 #endif
-}
 
 constexpr std::string_view PROBE = "LauncherProbe";
 /// In the order of the plan.
@@ -331,12 +332,8 @@ void Kill(std::string_view _program)
 TEST_CLASS(RealInstallationTests)
 {
 public:
-  TEST_METHOD(ARealInstallationStartsWithEachProcessHoldingItsRowAndStops)
+  PROBE_TEST_METHOD(ARealInstallationStartsWithEachProcessHoldingItsRowAndStops)
   {
-    if (!ProbeIsBuilt())
-    {
-      return;
-    }
     RealInstallation installation;
     installation.LaunchAndSettle();
     installation.RequireLine("Gate: started with Launcher Broker, address 4100, network granted, storage denied");
@@ -353,12 +350,8 @@ public:
     }
   }
 
-  TEST_METHOD(RealServicesThatAreKilledAreReplacedAndReachedAgain)
+  PROBE_TEST_METHOD(RealServicesThatAreKilledAreReplacedAndReachedAgain)
   {
-    if (!ProbeIsBuilt())
-    {
-      return;
-    }
     RealInstallation installation;
     installation.LaunchAndSettle();
     Kill("LauncherProbePlacement");
@@ -384,12 +377,8 @@ public:
     Assert::AreEqual<std::uint32_t>(LauncherCore::EXIT_STOPPED, installation.Stop());
   }
 
-  TEST_METHOD(TheRuntimeHearsOfARealInstanceThatEnds)
+  PROBE_TEST_METHOD(TheRuntimeHearsOfARealInstanceThatEnds)
   {
-    if (!ProbeIsBuilt())
-    {
-      return;
-    }
     RealInstallation installation;
     installation.LaunchAndSettle();
     Kill(PROBE_INSTANCE_PROGRAM);
@@ -397,12 +386,8 @@ public:
     Assert::AreEqual<std::uint32_t>(LauncherCore::EXIT_STOPPED, installation.Stop());
   }
 
-  TEST_METHOD(EveryRealProcessEndsWithItsLauncher)
+  PROBE_TEST_METHOD(EveryRealProcessEndsWithItsLauncher)
   {
-    if (!ProbeIsBuilt())
-    {
-      return;
-    }
     RealInstallation installation;
     installation.LaunchAndSettle();
     std::vector<std::unique_ptr<UniqueHandle>> processes;
