@@ -13,6 +13,7 @@
 #include "Runtime/Memory.h"
 #include "Tests/RuntimeTests/RunHelpers.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -152,7 +153,7 @@ public:
   [[nodiscard]] CallFault Encode(std::size_t _operation, const Slots& _slots, Bytes& _outMessage,
                                  std::uint64_t _messageBytesMax = 4096) const
   {
-    return Runtime::EncodeMessage(Interface(), Operation(_operation), _slots, m_memory, _messageBytesMax, _outMessage);
+    return Runtime::EncodeMessage(Interface(), Operation(_operation), _slots, m_memory, _messageBytesMax, _outMessage, m_handles);
   }
 
   [[nodiscard]] CallFault Decode(std::size_t _operation, const Bytes& _message, std::uint64_t _callAreaBytes, Slots& _outSlots) const
@@ -165,23 +166,24 @@ public:
                                  std::uint64_t& _outAreaBytes) const
   {
     _outSlots.assign(Runtime::ValueSlotCount(Interface(), Operation(_operation)), 0xDEADDEADDEADDEADu);
-    return Runtime::DecodeMessage(Interface(), Operation(_operation), _message, m_memory, _callAreaBytes, _outSlots, _outAreaBytes);
+    return Runtime::DecodeMessage(Interface(), Operation(_operation), _message, {}, m_memory, _callAreaBytes, _outSlots, _outAreaBytes);
   }
 
   [[nodiscard]] CallFault EncodeAnswer(std::size_t _operation, const Slots& _slots, Bytes& _outAnswer) const
   {
-    return Runtime::EncodeAnswer(Interface(), Operation(_operation), _slots, m_memory, _outAnswer);
+    return Runtime::EncodeAnswer(Interface(), Operation(_operation), _slots, m_memory, _outAnswer, m_handles);
   }
 
   [[nodiscard]] CallFault DecodeAnswer(std::size_t _operation, const Bytes& _answer, const Slots& _slots) const
   {
-    return Runtime::DecodeAnswer(Interface(), Operation(_operation), _answer, _slots, m_memory);
+    return Runtime::DecodeAnswer(Interface(), Operation(_operation), _answer, {}, _slots, m_memory);
   }
 
 private:
   std::unique_ptr<Runtime::Component> m_component;
   Bytes m_bytes;
   Runtime::Memory m_memory;
+  mutable std::vector<Runtime::HandleValue> m_handles; // none, for every operation of this interface
 };
 
 void ExpectFault(CallFault _expected, CallFault _actual)
@@ -260,6 +262,88 @@ public:
     Assert::AreEqual(std::uint32_t{0}, slotCount(NOTHING));
     Assert::AreEqual(std::uint32_t{3}, slotCount(TAIL));
     Assert::AreEqual(std::uint32_t{7}, slotCount(PAIR));
+  }
+
+  TEST_METHOD(AHandleIsBesideTheBytesAndNeverAmongThem)
+  {
+    // A handle on its own, then an array whose elements of 16 bytes hold a number and a handle each, and back: an
+    // array of nothing but handles.
+    const std::unique_ptr<Runtime::Component> component = VerifiedComponent(R"pasm(
+.version 1
+.interface Hold fused import
+  .operation Pass write
+    .param value handle lend self
+    .param array 16 { u32*1 @0, handle give self*1 @8 }
+    .result array 8 { handle give self*1 @0 }
+.end
+)pasm");
+    const PCode::InterfaceDescription& hold = component->Interfaces()[0].description;
+    const PCode::OperationDescription& pass = hold.operations[0];
+    Bytes bytes(128, UNTOUCHED);
+    const Runtime::Memory memory(bytes, 0);
+    const Bytes elements = {0x0A, 0, 0, 0, 0xEE, 0xEE, 0xEE, 0xEE, 7, 0, 0, 0, 0, 0, 0, 1,
+                            0x0B, 0, 0, 0, 0xEE, 0xEE, 0xEE, 0xEE, 8, 0, 0, 0, 0, 0, 0, 0};
+    std::ranges::copy(elements, bytes.begin());
+
+    // Out: the bytes are the count, the two numbers and the room, and the handles are in the list, all 64 bits.
+    const Slots slots = {5, BASE, 2, BASE + 64, 3, BASE + 120};
+    const Bytes expected = {2, 0, 0, 0, 0x0A, 0, 0, 0, 0x0B, 0, 0, 0, 3, 0, 0, 0};
+    Bytes message;
+    std::vector<Runtime::HandleValue> handles;
+    ExpectFault(CallFault::None, Runtime::EncodeMessage(hold, pass, slots, memory, 16 + (3 * 8), message, handles));
+    ExpectBytes(expected, message);
+    Assert::AreEqual(std::size_t{3}, handles.size());
+    Assert::AreEqual(std::uint64_t{5}, handles[0].number);
+    Assert::IsTrue(handles[0].mode == PCode::HandleMode::Lent);
+    Assert::AreEqual(std::uint64_t{0x0100000000000007u}, handles[1].number);
+    Assert::AreEqual(std::uint64_t{8}, handles[2].number);
+    Assert::IsTrue(handles[2].mode == PCode::HandleMode::Given);
+    Assert::AreEqual(std::uint64_t{3}, Runtime::ResultHandleCountMax(hold, pass, slots));
+    // Each handle counts its eight bytes against the ceiling.
+    ExpectFault(CallFault::TooLarge, Runtime::EncodeMessage(hold, pass, slots, memory, 16 + (3 * 8) - 1, message, handles));
+    Assert::IsTrue(message.empty() && handles.empty());
+
+    // How many there are is in the message, and any other number of them is not this message's.
+    ExpectFault(CallFault::None, Runtime::ListMessageHandles(hold, pass, expected, 3, handles));
+    Assert::AreEqual(std::size_t{3}, handles.size());
+    ExpectFault(CallFault::BadValue, Runtime::ListMessageHandles(hold, pass, expected, 2, handles));
+    ExpectFault(CallFault::BadValue, Runtime::ListMessageHandles(hold, pass, expected, 4, handles));
+
+    // In: the receiver's own numbers are written, in the slot and in the call area.
+    Bytes theirs(128, UNTOUCHED);
+    const Runtime::Memory theirMemory(theirs, 0);
+    Slots theirSlots(6, 0);
+    std::uint64_t areaBytes = 0;
+    const Slots two = {21, 22};
+    const Slots three = {21, 22, 23};
+    const Slots four = {21, 22, 23, 24};
+    for (const Slots& wrong : {Slots{}, two, four})
+    {
+      ExpectFault(CallFault::BadValue, Runtime::DecodeMessage(hold, pass, expected, wrong, theirMemory, 64, theirSlots, areaBytes));
+    }
+    Assert::IsTrue(theirs == Bytes(128, UNTOUCHED));
+    ExpectFault(CallFault::None, Runtime::DecodeMessage(hold, pass, expected, three, theirMemory, 64, theirSlots, areaBytes));
+    ExpectSlots({21, BASE + 64, 2, BASE + 96, 3, BASE + 120}, theirSlots);
+    const Bytes arrived = {0x0A, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0, 0x0B, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0, 0, 0, 0, 0, 0};
+    Assert::IsTrue(std::equal(arrived.begin(), arrived.end(), theirs.begin() + 64));
+    Assert::AreEqual(std::uint64_t{32 + 24 + 4}, areaBytes);
+
+    // Back: a count, and the handles beside it.
+    theirs[96] = 31;
+    theirs[104] = 32;
+    theirs[120] = 2;
+    Bytes answer;
+    ExpectFault(CallFault::None, Runtime::EncodeAnswer(hold, pass, theirSlots, theirMemory, answer, handles));
+    ExpectBytes({2, 0, 0, 0}, answer);
+    Assert::AreEqual(std::size_t{2}, handles.size());
+    Assert::AreEqual(std::uint64_t{32}, handles[1].number);
+    ExpectFault(CallFault::BadValue, Runtime::DecodeAnswer(hold, pass, answer, three, slots, memory));
+    Assert::AreEqual(std::uint32_t{UNTOUCHED}, std::uint32_t{bytes[64]});
+    ExpectFault(CallFault::None, Runtime::DecodeAnswer(hold, pass, answer, two, slots, memory));
+    Assert::AreEqual(std::uint32_t{21}, std::uint32_t{bytes[64]});
+    Assert::AreEqual(std::uint32_t{22}, std::uint32_t{bytes[72]});
+    Assert::AreEqual(std::uint32_t{UNTOUCHED}, std::uint32_t{bytes[80]});
+    Assert::AreEqual(std::uint32_t{2}, std::uint32_t{bytes[120]});
   }
 
   TEST_METHOD(AnArrayOfNothingHasItsPlaceAtTheVeryEndOfTheCallArea)
@@ -651,7 +735,7 @@ public:
     ExpectFault(CallFault::BadValue, fixture.DecodeAnswer(RECORD, RECORD_IN_CALL, {BASE}));
     Slots one(1, 0);
     std::uint64_t areaBytes = 0;
-    ExpectFault(CallFault::BadValue, Runtime::DecodeMessage(fixture.Interface(), fixture.Operation(RECORD), RECORD_IN_CALL,
+    ExpectFault(CallFault::BadValue, Runtime::DecodeMessage(fixture.Interface(), fixture.Operation(RECORD), RECORD_IN_CALL, {},
                                                             fixture.Memory(), 48, one, areaBytes));
     fixture.ExpectUntouched(0, 128);
   }
