@@ -310,8 +310,8 @@ SEED_MAKERS = {
   "DescriptionFuzz": cut_descriptions,
   "EncodingFuzz": write_encoding_samples,
   "IpcFuzz": ipc_scripts,
-  "ServiceCallsFuzz": write_service_call_samples,
   "StoreFuzz": write_stores,
+  "ServiceCallsFuzz": write_service_call_samples,
 }
 
 

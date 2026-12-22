@@ -148,8 +148,8 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
-  "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
+  "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -245,7 +245,7 @@ ALLOWED_DEPENDENCIES = {
   "RuntimeServiceCore": {"Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCoreTests": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
