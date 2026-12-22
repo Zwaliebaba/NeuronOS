@@ -22,6 +22,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
   ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
                   behind the byte that says which reader it is for (ADR-111).
+  SyncFuzz        the seeds are Build/SyncSamples.py's: every question and every answer between object stores, behind
+                  the byte that says which of the two readers it is for (ADR-062).
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
@@ -47,6 +49,7 @@ import sys
 
 import EncodingSamples
 import ServiceCallSamples
+import SyncSamples
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / "Apps"
@@ -275,6 +278,17 @@ def write_service_call_samples(_, seeds):
   return True
 
 
+def write_sync_samples(_, seeds):
+  if SyncSamples.OUTPUT.read_text(encoding="utf-8") != SyncSamples.header():
+    print("RunFuzz: the known answers of sync are out of date; run Build/SyncSamples.py", file=sys.stderr)
+    return False
+  samples = SyncSamples.samples()
+  for sample, is_answer, data in samples:
+    (seeds / f"{sample}.message").write_bytes(SyncSamples.fuzz_seed(is_answer, data))
+  print(f"RunFuzz: {len(samples)} samples of what object stores say to each other written")
+  return True
+
+
 def u16(value):
   return value.to_bytes(2, "little")
 
@@ -314,6 +328,7 @@ SEED_MAKERS = {
   "StoreFuzz": write_stores,
   "IpcFuzz": ipc_scripts,
   "ServiceCallsFuzz": write_service_call_samples,
+  "SyncFuzz": write_sync_samples,
 }
 
 

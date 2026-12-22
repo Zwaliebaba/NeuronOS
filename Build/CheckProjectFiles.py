@@ -147,6 +147,7 @@ PROJECTS = {
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
+  "SyncFuzz": "Fuzz/SyncFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -227,6 +228,8 @@ ALLOWED_DEPENDENCIES = {
   "SessionTests": {"Session", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "Sync": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of the two readers of what object stores say to each other (ADR-062).
+  "SyncFuzz": {"Sync", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The stand-in for every service is also run in the suite's own process, on the simulated platform (ADR-056).
   "LauncherProbe": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

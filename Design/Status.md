@@ -25,7 +25,8 @@ the port yet.
 | **The Windows port** | In part, [below](#the-windows-port) | `Platform`; [ADR-025](ADR/ADR-025-the-platform-contract.md) |
 | **Cryptography** | BLAKE2b, hashes that say their kind, and constant-time comparison. No signature, key agreement or encryption. | `Crypto`; [ADR-003](ADR/ADR-003-blake2b.md), [ADR-008](ADR/ADR-008-a-hash-and-its-kind.md) |
 | **Apps** | One, which prints a line | `Apps/Hello`; [ADR-027](ADR/ADR-027-building-an-app.md) |
-| **Object store** | The service: what it keeps, the order it writes in and when it answers. Not yet: sync, epoch keys, an heir's writes, large blobs | `ObjectStoreCore`, `ObjectStore`; [ADR-054](ADR/ADR-054-what-the-object-store-keeps.md), [ADR-055](ADR/ADR-055-when-the-object-store-answers.md) |
+| **Object store** | The service: what it keeps, the order it writes in and when it answers. Not yet: epoch keys, an heir's writes, large blobs | `ObjectStoreCore`, `ObjectStore`; [ADR-054](ADR/ADR-054-what-the-object-store-keeps.md), [ADR-055](ADR/ADR-055-when-the-object-store-answers.md) |
+| **Sync** | Object stores of your devices take from each other what they lack, check all of it, and tell the runtime which devices hold a change. Tested on the simulated platform only: no two real machines yet. Not yet: a device that holds only some objects, large blobs | `Sync`, `ObjectStoreCore`; [ADR-062](ADR/ADR-062-what-object-stores-say-to-each-other.md), [ADR-063](ADR/ADR-063-how-a-sync-round-runs.md) |
 | **Fuzz targets** | The component reader and the description reader | `Fuzz`; [ADR-022](ADR/ADR-022-fuzzing-the-component-reader.md) |
 
 ### The Windows port

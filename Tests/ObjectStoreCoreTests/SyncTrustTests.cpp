@@ -1,0 +1,516 @@
+// Tests/ObjectStoreCoreTests/SyncTrustTests.cpp
+//
+// What a store keeps of what another device's store answers (ADR-063). Nothing from another machine is kept because
+// that machine says so: a record is the bytes its name is the hash of, a chain item is one that the identity broker
+// found a signature for, and a change stands where it says it stands. A store that is answered anything else keeps
+// what it had, stays up, and takes the same things from a device that keeps the rules.
+#include "pch.h"
+#include "ObjectStoreCore/ChainShape.h"
+#include "Sync/SyncMessage.h"
+#include "Tests/ObjectStoreCoreTests/SyncWorld.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <utility>
+#include <variant>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::ObjectStoreCoreTests
+{
+namespace
+{
+
+/// Changes every answer of one kind on its way in, and leaves the others as they are.
+template <class Answer> [[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> Rewriting(std::function<void(Answer&)> _change)
+{
+  return [change = std::move(_change)](const Bytes& /*_question*/, Bytes _answer)
+  {
+    auto answer = Sync::ReadSyncAnswer(_answer);
+    if (!answer || !std::holds_alternative<Answer>(*answer))
+    {
+      return _answer;
+    }
+    change(std::get<Answer>(*answer));
+    return Sync::WriteSyncAnswer(*answer).value_or(_answer);
+  };
+}
+
+/// Has a store be told that this item of a chain is nothing a store keeps.
+[[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> Without(const Hash256& _item)
+{
+  return Rewriting<Sync::ChainsCompared>(
+    [_item](Sync::ChainsCompared& _compared)
+    {
+      for (Sync::Stretch& stretch : _compared.stretches)
+      {
+        for (Sync::StretchItem& item : stretch.items)
+        {
+          item.kind = item.name == _item ? Sync::LinkedKind::Other : item.kind;
+        }
+      }
+    });
+}
+
+[[nodiscard]] Bytes ForgedSignaturesOver(const Hash256& _subject)
+{
+  return Written(Encoding::WriteSignatureRecord(
+    {.subject = _subject, .groups = {{.keyGroup = Name(0x31), .signatures = {{.algorithm = 1, .bytes = Bytes(64, 0x82)}}}}}));
+}
+
+/// Two devices. The second has an object with three versions, and the first is about to take them.
+struct Pair
+{
+  explicit Pair(std::uint64_t _seed)
+    : world(_seed, 2)
+  {
+    world.Cut(0, 1);
+    world.StartAll();
+    object = world.MustCreate(1);
+    for (int count = 0; count != 3; ++count)
+    {
+      Assert::IsTrue(world.Write(1, object));
+    }
+  }
+
+  void Meet()
+  {
+    world.Cut(0, 1, false);
+  }
+
+  /// The first device holds nothing of the object, and is up.
+  void RequireNothingTaken()
+  {
+    const auto index = world.Index(0);
+    Assert::IsTrue(index->FindObject(object) == nullptr, L"the object was taken");
+    Assert::IsTrue(index->FindChain(world.NodeAt(1).device) == nullptr, L"items of the chain were taken");
+    RequireUp();
+  }
+
+  void RequireUp()
+  {
+    Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value(), L"the store ended");
+    Assert::IsTrue(world.IsOn(0));
+    Assert::IsFalse(world.NodeAt(0).isBroken);
+    world.RequireWhole(0);
+  }
+
+  /// With a device that keeps the rules, the first ends up holding what the second holds.
+  void RequireSameOnceHonest()
+  {
+    world.NodeAt(0).rewriteAnswer = nullptr;
+    world.NodeAt(0).signedUpTo = nullptr;
+    Assert::IsTrue(world.RunUntilSame(10 * MINUTE), world.Difference().c_str());
+    RequireUp();
+  }
+
+  SyncWorld world;
+  Hash256 object{};
+};
+
+} // namespace
+
+TEST_CLASS(SyncTrustTests)
+{
+public:
+  TEST_METHOD(AnAnswerThatDoesNotReadIsNotKept)
+  {
+    Pair pair(11);
+    pair.world.NodeAt(0).rewriteAnswer = [](const Bytes&, Bytes _answer)
+    {
+      _answer.assign(_answer.size(), 0xa5);
+      return _answer;
+    };
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    pair.RequireNothingTaken();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AnAnswerToAnotherQuestionEndsTheRound)
+  {
+    Pair pair(12);
+    // Whatever was asked, the answer is a list of names.
+    pair.world.NodeAt(0).rewriteAnswer = [](const Bytes&, Bytes _answer)
+    {
+      const auto read = Sync::ReadSyncAnswer(_answer);
+      if (read && std::holds_alternative<Sync::RecordsListed>(*read))
+      {
+        return _answer;
+      }
+      return Sync::WriteSyncAnswer(Sync::RecordsListed{.start = 0, .names = {Name(0x77)}, .isLast = true}).value_or(_answer);
+    };
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    pair.RequireNothingTaken();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AKeyEventThatIsNotWhatItsNameSaysIsNotKept)
+  {
+    Pair pair(13);
+    const Bytes event = KeyEventAfter({KeyEventName(pair.world.InceptionEvent())}, 7);
+    SyncWorld::Require(
+      1, pair.world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                             {Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(event))}}}}));
+    // Another event, with signatures that hold, under the name that was asked for.
+    const Bytes other = KeyEventAfter({KeyEventName(pair.world.InceptionEvent())}, 8);
+    pair.world.NodeAt(0).rewriteAnswer = Rewriting<Sync::RecordsFetched>(
+      [other](Sync::RecordsFetched& _fetched)
+      {
+        for (Sync::FetchedRecord& record : _fetched.records)
+        {
+          record.record = other;
+          record.signatures = SignaturesOver(KeyEventName(other));
+        }
+      });
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    const auto index = pair.world.Index(0);
+    Assert::IsFalse(index->HoldsRecord(KeyEventName(other)), L"a record was kept that was not asked for");
+    Assert::IsFalse(index->HoldsRecord(KeyEventName(event)));
+    pair.RequireUp();
+    pair.RequireSameOnceHonest();
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(event)));
+  }
+
+  TEST_METHOD(AKeyEventTheBrokerRefusesIsNotKeptAndNotAskedForAgain)
+  {
+    Pair pair(14);
+    const Bytes event = KeyEventAfter({KeyEventName(pair.world.InceptionEvent())}, 7);
+    SyncWorld::Require(
+      1, pair.world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                             {Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(event))}}}}));
+    pair.world.NodeAt(0).refusedRecords.insert(KeyEventName(event));
+    std::size_t fetchCount = 0;
+    pair.world.NodeAt(0).rewriteAnswer = [&fetchCount](const Bytes&, Bytes _answer)
+    {
+      const auto read = Sync::ReadSyncAnswer(_answer);
+      fetchCount += read && std::holds_alternative<Sync::RecordsFetched>(*read) ? 1 : 0;
+      return _answer;
+    };
+    pair.Meet();
+    pair.world.RunFor(10 * MINUTE);
+    const auto index = pair.world.Index(0);
+    Assert::IsFalse(index->HoldsRecord(KeyEventName(event)));
+    // The rest came through all the same.
+    Assert::IsTrue(index->FindObject(pair.object) != nullptr && index->FindObject(pair.object)->writes.size() == 3);
+    Assert::AreEqual(std::size_t{1}, fetchCount, L"a refused record was fetched again");
+    pair.RequireUp();
+  }
+
+  TEST_METHOD(ChainItemsWithoutASignatureThatHoldsAreNotKept)
+  {
+    SyncWorld world(15, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    // The second device's store was given signatures that do not hold. Its own broker would not have done that, so
+    // this is a device that is not what it says.
+    Author& author = world.AuthorOf(1);
+    const MadeChange creation = author.Create(Encoding::MergeMode{});
+    const Bytes chunk = TextBytes("content");
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = creation.name, .chunk = chunk}}));
+    const MadeChange write = author.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                                         {creation.entry, write.entry, Encoding::CommitSignatures{ForgedSignaturesOver(write.link)}}}}));
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    {
+      const auto index = world.Index(0);
+      Assert::IsTrue(index->FindChain(world.NodeAt(1).device) == nullptr, L"unsigned items were kept");
+      Assert::IsTrue(index->FindObject(creation.name) == nullptr);
+      Assert::IsFalse(world.NodeAt(0).chainsShown.empty(), L"the broker was never asked");
+    }
+    // A signature that holds over a later link vouches for all before it.
+    Assert::IsTrue(world.Write(1, creation.name));
+    Assert::IsTrue(world.RunUntilSame(10 * MINUTE), world.Difference().c_str());
+  }
+
+  TEST_METHOD(OnlyWhatTheBrokerVouchesForIsKept)
+  {
+    Pair pair(16);
+    pair.world.NodeAt(0).signedUpTo = [](const Encoding::TakeChain&, std::uint64_t _honest) { return std::min<std::uint64_t>(_honest, 2); };
+    pair.Meet();
+    pair.world.RunFor(5 * MINUTE);
+    const auto index = pair.world.Index(0);
+    const ObjectStoreCore::HeldChain* chain = index->FindChain(pair.world.NodeAt(1).device);
+    Assert::IsTrue(chain != nullptr && chain->entries.size() == 2, L"not exactly the two items the broker vouched for were kept");
+    Assert::AreEqual(std::size_t{1}, index->FindObject(pair.object)->writes.size());
+    pair.RequireUp();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AChangeThatIsNotTheChainsItemIsNotKept)
+  {
+    Pair pair(17);
+    pair.world.NodeAt(0).rewriteAnswer = Rewriting<Sync::ChangesFetched>(
+      [](Sync::ChangesFetched& _fetched)
+      {
+        for (Bytes& change : _fetched.changes)
+        {
+          change.back() ^= 1U;
+        }
+      });
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    Assert::IsTrue(pair.world.Index(0)->FindObject(pair.object) == nullptr);
+    pair.RequireUp();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AChangeThatStandsElsewhereThanTheChainSaysIsNotKept)
+  {
+    SyncWorld world(18, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    // A device whose chain names its first change a second time, as its second item, and signs that.
+    Author& author = world.AuthorOf(1);
+    const MadeChange creation = author.Create(Encoding::MergeMode{});
+    const Encoding::ChainEntry again{.number = 2, .item = creation.name, .previous = creation.link};
+    const Hash256 link = ObjectStoreCore::LinkOf(author.Device(), again);
+    SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                                         {creation.entry, Encoding::CommitLink{.device = author.Device(), .entry = again},
+                                          Encoding::CommitSignatures{SignaturesOver(link)}}}}));
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(0);
+    world.RequireWhole(0);
+    Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
+    // The change is the chain's first item, and is kept as that. Nothing is kept of a second item that it is not.
+    const ObjectStoreCore::HeldChange* change = index->FindChange(creation.name);
+    Assert::IsTrue(change == nullptr || change->number == 1);
+    const ObjectStoreCore::HeldChain* chain = index->FindChain(world.NodeAt(1).device);
+    Assert::IsTrue(chain == nullptr || !chain->entries.contains(2), L"a link was kept to a change that stands elsewhere");
+  }
+
+  TEST_METHOD(AnItemThatIsNotWhatItsNameSaysIsNotKept)
+  {
+    Pair pair(19);
+    std::vector<Hash256> altered;
+    pair.world.NodeAt(0).rewriteAnswer = Rewriting<Sync::ItemsFetched>(
+      [&altered](Sync::ItemsFetched& _fetched)
+      {
+        for (Sync::FetchedPiece& piece : _fetched.pieces)
+        {
+          piece.bytes.front() ^= 1U;
+          if (piece.kind == Sync::NeededKind::Chunk && piece.bytes.size() == piece.itemBytes)
+          {
+            altered.push_back(ChunkName(piece.bytes));
+          }
+        }
+      });
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    const auto index = pair.world.Index(0);
+    // Not under the name that was asked for, and not under its own.
+    for (const Hash256& chunk : altered)
+    {
+      Assert::IsTrue(index->FindItem(Encoding::ItemKind::Chunk, chunk) == nullptr, L"bytes nobody asked for were kept");
+    }
+    // The creation leads to no item, so it may be there. No version is: each needs a manifest and a chunk.
+    Assert::IsTrue(index->FindObject(pair.object) == nullptr || index->FindObject(pair.object)->writes.empty());
+    pair.RequireUp();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AnItemSaidToBeLongerThanItIsIsNotKept)
+  {
+    Pair pair(20);
+    pair.world.NodeAt(0).rewriteAnswer = Rewriting<Sync::ItemsFetched>(
+      [](Sync::ItemsFetched& _fetched)
+      {
+        for (Sync::FetchedPiece& piece : _fetched.pieces)
+        {
+          ++piece.itemBytes;
+        }
+      });
+    pair.Meet();
+    pair.world.RunFor(3 * MINUTE);
+    const auto index = pair.world.Index(0);
+    Assert::IsTrue(index->FindObject(pair.object) == nullptr || index->FindObject(pair.object)->writes.empty());
+    pair.RequireUp();
+    pair.RequireSameOnceHonest();
+  }
+
+  TEST_METHOD(AMessageThatDoesNotReadIsRefused)
+  {
+    SyncWorld world(21, 2);
+    world.StartAll();
+    const auto garbage =
+      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device, .message = Bytes(40, 0xa5)}});
+    Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
+    // A later version of sync is told that this one does not know it.
+    Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
+    later[0] = 2;
+    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device, .message = later}});
+    Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
+    Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
+  }
+};
+
+TEST_CLASS(SyncStateTests)
+{
+public:
+  TEST_METHOD(ADeviceLacksAChangeUntilItsStoreSaysItHoldsIt)
+  {
+    SyncWorld world(31, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.RunUntilSame(60 * SECOND));
+    world.SwitchOff(2);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 2, 60 * SECOND));
+    world.RunFor(10 * SECOND);
+    // The one that answered holds all three changes. The one that is off is taken to lack the two it can't have.
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+    Assert::IsTrue(world.MissingAt(0, object, 2) == std::uint64_t{2});
+    // And the device that took them knows that the writer holds them.
+    Assert::IsTrue(world.MissingAt(1, object, 0) == std::uint64_t{0});
+    world.SwitchOn(2);
+    Assert::IsTrue(world.RunUntilSame(5 * MINUTE));
+    world.RunFor(10 * SECOND);
+    Assert::IsTrue(world.MissingAt(0, object, 2) == std::uint64_t{0});
+    // The runtime was told of both: that the object changed where it arrived, and that the count changed where it left.
+    const auto told = [&world](std::size_t _node, const Encoding::StoreToRuntime& _notice)
+    { return std::ranges::count(world.NodeAt(_node).notices, _notice) != 0; };
+    Assert::IsTrue(told(2, Encoding::ObjectChanged{.object = object, .changeCount = 2}));
+    Assert::IsTrue(told(0, Encoding::SyncStateChanged{.object = object}));
+    Assert::IsFalse(told(0, Encoding::ObjectChanged{.object = object, .changeCount = 2}), L"a device was told of its own write");
+  }
+
+  TEST_METHOD(ADeviceTheStoreHasNotHeardFromLacksEverything)
+  {
+    SyncWorld world(32, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    const auto state = world.Ask(0, Encoding::RuntimeToStore{Encoding::ReadSyncState{
+                                      .object = object, .devices = {world.NodeAt(1).device, Name(0x99), world.NodeAt(0).device}}});
+    const auto* read = SyncWorld::ResultsOf<Encoding::SyncStateRead>(state);
+    Assert::IsTrue(read != nullptr);
+    Assert::IsTrue(*read == Encoding::SyncStateRead{.heldCount = 2, .missingCounts = {2, 2, 2}});
+  }
+
+  TEST_METHOD(WhatADeviceHeldIsForgottenWhenTheStoreStartsAgain)
+  {
+    SyncWorld world(33, 2);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.RunUntilSame(60 * SECOND));
+    world.RunFor(5 * SECOND);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+    world.Cut(0, 1);
+    world.SwitchOff(0);
+    world.SwitchOn(0);
+    // Until the other store says so again, the count is too high, which is the side it may err on.
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{1});
+    world.Cut(0, 1, false);
+    world.RunFor(2 * MINUTE);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+  }
+
+  TEST_METHOD(ALaterStatementReplacesTheOneBeforeIt)
+  {
+    // A device whose store was set back to an older state says less than it said before, and is taken at its word.
+    SyncWorld world(36, 2);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilSame(60 * SECOND));
+    world.RunFor(10 * SECOND);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+    world.SwitchOff(1);
+    const auto index = world.Index(0);
+    Sync::CompareChains stated{.keyEvents = {}, .credentials = {}, .chains = ObjectStoreCore::StateChains(*index, {})};
+    for (Sync::RecordDigest* digest : {&stated.keyEvents, &stated.credentials})
+    {
+      *digest = {};
+    }
+    // What it holds of the writer's chain is not in what it states now.
+    std::erase_if(stated.chains, [&world](const Sync::ChainStatement& _chain) { return _chain.device == world.NodeAt(0).device; });
+    const auto served = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device,
+                                                                                 .message = Written(Sync::WriteSyncRequest(stated))}});
+    Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"what a device no longer states was still counted as held");
+  }
+
+  TEST_METHOD(ADeviceThatHoldsTheLinkButNotTheChangeLacksIt)
+  {
+    // The second device is told that the writer's second change is nothing a store keeps, so it keeps the link alone.
+    SyncWorld world(34, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    const Hash256 first = world.MustCreate(0);
+    const Hash256 second = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, first));
+    world.NodeAt(1).rewriteAnswer = Without(second);
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    {
+      const auto index = world.Index(1);
+      const ObjectStoreCore::HeldChain* chain = index->FindChain(world.NodeAt(0).device);
+      Assert::IsTrue(chain != nullptr && chain->line.size() == 3, L"the second device did not take the chain");
+      Assert::IsTrue(index->FindChange(second) == nullptr);
+      Assert::IsTrue(index->FindObject(first) != nullptr && index->FindObject(first)->writes.size() == 1);
+    }
+    // Its chain is as long as the writer's, and it still lacks the object whose creation it was not given.
+    Assert::IsTrue(world.MissingAt(0, second, 1) == std::uint64_t{1}, L"a device was counted as holding a change it has only the link of");
+    // What stands above the gap is not counted either: too high is the side a count may err on.
+    Assert::IsTrue(world.MissingAt(0, first, 1) == std::uint64_t{1});
+    // Once it is told what the item is, it takes it.
+    world.NodeAt(1).rewriteAnswer = nullptr;
+    Assert::IsTrue(world.RunUntilSame(10 * MINUTE), world.Difference().c_str());
+    world.RunFor(10 * SECOND);
+    Assert::IsTrue(world.MissingAt(0, second, 1) == std::uint64_t{0});
+    Assert::IsTrue(world.MissingAt(0, first, 1) == std::uint64_t{0});
+  }
+
+  TEST_METHOD(AChangeAboveWhatTheOtherHoldsWholeIsNotCountedAsHeld)
+  {
+    // A third device made eight objects. The listener lacks the fifth and the speaker the seventh, so each holds seven
+    // of the chain's items: as many as the other, and not the same.
+    SyncWorld world(35, 3);
+    world.Cut(0, 1);
+    world.Cut(0, 2);
+    world.Cut(1, 2);
+    world.StartAll();
+    std::vector<Hash256> objects;
+    for (int count = 0; count != 8; ++count)
+    {
+      objects.push_back(world.MustCreate(2));
+    }
+    world.NodeAt(0).rewriteAnswer = Without(objects[4]);
+    world.NodeAt(1).rewriteAnswer = Without(objects[6]);
+    world.Cut(0, 2, false);
+    world.Cut(1, 2, false);
+    world.RunFor(3 * MINUTE);
+    Assert::IsTrue(world.Index(0)->FindChange(objects[4]) == nullptr && world.Index(0)->FindChange(objects[6]) != nullptr);
+    Assert::IsTrue(world.Index(1)->FindChange(objects[6]) == nullptr && world.Index(1)->FindChange(objects[4]) != nullptr);
+    Assert::AreEqual(std::size_t{8}, world.Index(0)->FindChain(world.NodeAt(2).device)->line.size());
+    Assert::AreEqual(std::size_t{8}, world.Index(1)->FindChain(world.NodeAt(2).device)->line.size());
+    // Now the two hear each other, and the writer is gone.
+    world.SwitchOff(2);
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    // The speaker lacks the seventh item, whatever the counts say.
+    Assert::IsTrue(world.MissingAt(0, objects[6], 1) == std::uint64_t{1}, L"a change the other device lacks was counted as held");
+    // Up to the fourth item the two hold the same, and that much is counted.
+    Assert::IsTrue(world.MissingAt(0, objects[3], 1) == std::uint64_t{0});
+    // And the other way round.
+    Assert::IsTrue(world.MissingAt(1, objects[4], 0) == std::uint64_t{1});
+    Assert::IsTrue(world.MissingAt(1, objects[3], 0) == std::uint64_t{0});
+    // Each gave the other what it lacked, once neither is told otherwise.
+    world.NodeAt(0).rewriteAnswer = nullptr;
+    world.NodeAt(1).rewriteAnswer = nullptr;
+    world.RunFor(5 * MINUTE);
+    Assert::IsTrue(world.Index(0)->FindChange(objects[4]) != nullptr && world.Index(1)->FindChange(objects[6]) != nullptr);
+    Assert::IsTrue(world.MissingAt(0, objects[6], 1) == std::uint64_t{0});
+  }
+};
+
+} // namespace Neuron::ObjectStoreCoreTests
