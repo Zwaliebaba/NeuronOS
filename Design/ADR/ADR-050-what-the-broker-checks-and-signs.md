@@ -72,6 +72,8 @@ framing of a message and of its credentials is read from whoever sent it. Those 
   before are given anew, because nothing tells them from those a thief made.
 - **Whether a change counts** goes by the position it cites and by nothing else, since every device has to come to the
   same answer (AGENTS.md R25). A change above its signer's cut is held and not dropped.
+- **A version of an app counts only from a home device you sit at**, and never by a token
+  ([ADR-096](ADR-096-publishing-an-app.md)). Both facts are in the log, so this too is the same everywhere.
 - **The clock is never earlier than the time floor.** The floor moves up with every signed time that is taken, and is
   made durable at most a minute behind, so to set a clock back gives nothing back that expired. A signed time more than
   24 hours ahead is refused and moves nothing. The 24 hours are provisional.

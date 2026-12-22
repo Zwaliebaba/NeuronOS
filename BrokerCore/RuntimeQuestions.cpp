@@ -82,6 +82,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
       {
         return CheckStep::NeedsCreations;
       }
+      bool isMissing = false;
       for (const auto& [name, token] : identity.credentials.Tokens())
       {
         if (!hosting || token.holder != holder || token.target.kind != Encoding::TargetKind::Object)
@@ -94,14 +95,18 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
           delegation.hostingDecision = *hosting;
         }
         auto granted = identity.authority.FindGrant(holder, identity.Self(), {.object = token.target.name, .delegation = delegation});
-        if (!granted && granted.error() == Refusal::CreationMissing && !_isLast)
+        if (!granted && granted.error() == Refusal::CreationMissing)
         {
-          return CheckStep::NeedsCreations;
+          isMissing = true;
         }
         if (granted && found.capabilities.size() < Encoding::SERVICE_LIST_MAX)
         {
           found.capabilities.push_back(*granted);
         }
+      }
+      if (isMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;

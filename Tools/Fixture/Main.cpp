@@ -141,7 +141,8 @@ int main()
                                                         .issuedAtSeconds = issuedAtSeconds,
                                                         .mergeComponent = *mergeComponent,
                                                         .centralComponent = *centralComponent,
-                                                        .callerComponent = *callerComponent});
+                                                        .callerComponent = *callerComponent,
+                                                        .helperComponents = {}});
   if (!state)
   {
     const bool isComponent = state.error() == FixtureFault::ComponentRefused;

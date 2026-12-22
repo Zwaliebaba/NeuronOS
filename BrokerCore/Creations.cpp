@@ -54,6 +54,11 @@ void Creations::AddAbsent(const Crypto::Hash256& _object) noexcept
   m_absent.insert(_object);
 }
 
+bool Creations::IsAbsent(const Crypto::Hash256& _object) const noexcept
+{
+  return m_absent.contains(_object);
+}
+
 void Creations::ForgetAbsent() noexcept
 {
   m_absent.clear();

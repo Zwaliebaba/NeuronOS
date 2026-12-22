@@ -20,6 +20,7 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/StartedPrograms.h"
 #include "Ipc/CallEvent.h"
+#include "RuntimeServiceCore/AppLoading.h"
 #include "RuntimeServiceCore/ComponentShape.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 
@@ -70,6 +71,9 @@ struct ProvidedInterfaces
 
 /// The hashes of Apps/Nc's headers as ncc writes them.
 [[nodiscard]] ProvidedInterfaces StandardInterfaces() noexcept;
+
+/// Those a component may import without a link in its app's manifest.
+[[nodiscard]] std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept;
 
 /// R8: a public aggregate, so plain fields.
 struct RuntimeSettings
@@ -165,7 +169,8 @@ private:
     ActivationRecord,
     Object,
     Capabilities,
-    Component,
+    App,
+    Target,
     Launch,
     InstanceStart,
     Enter,
@@ -206,7 +211,7 @@ private:
     Queued,
     Records,
     Object,
-    Preparing, // the component, the capabilities, the instance's process and its channel
+    Preparing, // the app and what its links lead to, the capabilities, the instance's process and its channel
     Starting,
     Entered,
     Sealing,
@@ -308,7 +313,10 @@ private:
     Encoding::CreateObject creation;
     Encoding::ActiveBinding binding; // the creation's, which an object that is served has
     std::vector<Encoding::GrantedCapability> granted;
-    std::vector<std::uint8_t> component;
+    std::optional<AppLoading> app;
+    std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
+    std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
+    std::size_t nextTarget = 0;
     std::uint64_t instance = 0;
     bool isLaunched = false;
     bool hasChannel = false;
@@ -363,7 +371,6 @@ private:
 
   // ── Serving a call ──
   void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
-  [[nodiscard]] bool BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
   void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
   void Enqueue(Serving _serving) noexcept;
   void Begin(Serving& _serving) noexcept;
@@ -372,7 +379,18 @@ private:
   void Prepare(Serving& _serving) noexcept;
   void Launch(Serving& _serving) noexcept;
   void StartInstanceIfReady(Serving& _serving) noexcept;
-  [[nodiscard]] bool BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
+  void ContinueApp(Serving& _serving) noexcept;
+  void ListTargets(Serving& _serving, const LoadedApp& _app) noexcept;
+  void ReadNextTarget(Serving& _serving) noexcept;
+  [[nodiscard]] PCode::Detail BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept;
+  [[nodiscard]] PCode::Detail FindExport(Serving& _serving, const ComponentShape& _entry) noexcept;
+  [[nodiscard]] std::expected<Binding, PCode::Detail> BindImport(const Serving& _serving, const LoadedApp& _app, std::uint32_t _component,
+                                                                 const InterfaceShape& _import, std::size_t& _nextGranted) const noexcept;
+  [[nodiscard]] std::expected<Binding, PCode::Detail> BindProgramImport(const Serving& _serving, const LoadedApp& _app,
+                                                                        std::uint32_t _component, const InterfaceShape& _import,
+                                                                        const Encoding::ProgramImport& _handed) const noexcept;
+  [[nodiscard]] static bool LeadsTo(const Serving& _serving, const LoadedApp& _app, const Encoding::AppLink* _link,
+                                    const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash) noexcept;
   void Enter(Serving& _serving) noexcept;
   void OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void Stopped(Serving& _serving, bool _isFault) noexcept;

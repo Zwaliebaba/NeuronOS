@@ -288,6 +288,25 @@ public:
 TEST_CLASS(RuntimeAskTests)
 {
 public:
+  TEST_METHOD(EveryCapabilityIsFoundHoweverManyObjectsAreNotHere)
+  {
+    // More than a check has rounds, so all the creations have to be asked for in one.
+    constexpr std::uint8_t TOKEN_COUNT = 30;
+    Scene scene;
+    for (std::uint8_t number = 0; number < TOKEN_COUNT; ++number)
+    {
+      scene.Store().credentials.push_back(scene.house.Token(CENTER, ObjectPrincipal(scene.house.starter),
+                                                            Filled(static_cast<std::uint8_t>(0x60 + number)), RIGHT_INVOKE | RIGHT_WRITE));
+    }
+    scene.Start();
+    const auto answer = scene.machine.Ask(0, Encoding::FindCapabilities{ObjectPrincipal(scene.house.starter)});
+    const auto found = ResultOf<Encoding::CapabilitiesFound>(answer).capabilities;
+    Assert::AreEqual(std::size_t{TOKEN_COUNT} + 1, found.size(), L"these and the one to call the central object");
+    Assert::IsTrue(
+      std::ranges::none_of(found, [](const Encoding::GrantedCapability& _granted) { return (_granted.rights & RIGHT_WRITE) != 0; }),
+      L"none of them can be written here");
+  }
+
   TEST_METHOD(TheHostsOfAnObject)
   {
     Scene scene;
@@ -472,7 +491,7 @@ public:
     Scene scene;
     scene.Start();
     Refused(scene.machine.Ask(0, scene.Version(scene.house.counter, 2)), DetailOf(Detail::CapabilityInvalid));
-    Assert::IsTrue(scene.machine.Ask(0, scene.Version(scene.house.starter, 4)).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.Ask(0, scene.Version(scene.house.starter, 6)).outcome == Outcome::Done);
   }
 
   TEST_METHOD(AnObjectWritesByItsToken)
@@ -506,7 +525,7 @@ public:
     Scene scene;
     scene.Start();
     static_cast<void>(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{scene.house.Suspension(CENTER, EDGE, {})}}));
-    Refused(scene.machine.Ask(0, scene.Version(scene.house.starter, 4)), DetailOf(Detail::CapabilityRevoked));
+    Refused(scene.machine.Ask(0, scene.Version(scene.house.starter, 6)), DetailOf(Detail::CapabilityRevoked));
   }
 
   TEST_METHOD(AStoresRefusalUsesNoNumber)
@@ -546,6 +565,23 @@ public:
 TEST_CLASS(SendingTests)
 {
 public:
+  TEST_METHOD(ACallToAnObjectThatIsNotHereLeavesWhateverElseItsTokenGives)
+  {
+    // The object is the other device's, and this one's store has never had it.
+    for (const std::uint32_t rights : {RIGHT_INVOKE, RIGHT_INVOKE | RIGHT_WRITE})
+    {
+      Scene scene;
+      const Hash256 away = Filled(0x66);
+      const Credential token = scene.house.Token(CENTER, ObjectPrincipal(scene.house.starter), away, rights);
+      scene.Store().credentials.push_back(token);
+      scene.Start();
+      Encoding::SendCall send = scene.Send();
+      send.capability = {.object = away,
+                         .delegation = Encoding::Delegation{Encoding::NameOf(token), Encoding::NameOf(scene.starterHosting)}};
+      Assert::IsTrue(scene.machine.Ask(0, send).outcome == Outcome::Done);
+    }
+  }
+
   TEST_METHOD(ACallIsSignedAndItsAnswerComesBack)
   {
     Scene scene;

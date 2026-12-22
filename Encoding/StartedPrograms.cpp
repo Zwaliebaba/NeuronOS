@@ -20,7 +20,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StartedProgram>& _program) noexcept
 {
   DescribeName(_archive, _program.component);
-  DescribeName(_archive, _program.storedFor);
+  DescribeName(_archive, _program.app);
   Describe(_archive, _program.holder);
   _archive.Bytes(_program.arguments, 0, PROGRAM_ARGUMENTS_BYTES_MAX);
   _archive.List(_program.imports, 0, PROGRAM_IMPORTS_MAX, [&_archive](auto& _import) { DescribeChoice(_archive, _import); });

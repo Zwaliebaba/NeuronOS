@@ -92,7 +92,7 @@ struct TwoBrokers
                                                           .follows = {house.starter},
                                                           .delegation = {},
                                                           .intent = {},
-                                                          .objectType = 4,
+                                                          .objectType = 6,
                                                           .contentVersion = 1,
                                                           .chunks = {{.address = Filled(intent), .epoch = epoch, .writer = house.devices[EDGE].name}},
                                                           .served = {},

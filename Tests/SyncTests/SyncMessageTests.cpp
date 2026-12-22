@@ -336,17 +336,17 @@ public:
   {
     Sync::RecordDigest one;
     Sync::RecordDigest other;
-    for (const std::uint8_t name : {1, 2, 3})
+    for (const std::uint8_t name : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}})
     {
       Sync::AddToDigest(one, Name(name));
     }
-    for (const std::uint8_t name : {3, 1, 2})
+    for (const std::uint8_t name : {std::uint8_t{3}, std::uint8_t{1}, std::uint8_t{2}})
     {
       Sync::AddToDigest(other, Name(name));
     }
     Assert::IsTrue(one == other && one.count == 3);
     Sync::RecordDigest swapped;
-    for (const std::uint8_t name : {1, 2, 4})
+    for (const std::uint8_t name : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{4}})
     {
       Sync::AddToDigest(swapped, Name(name));
     }

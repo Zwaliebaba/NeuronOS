@@ -150,6 +150,10 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="AppLinks.cpp" />
+    <ClCompile Include="AppLoading.cpp" />
+    <ClCompile Include="AppPublication.cpp" />
+    <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
@@ -157,6 +161,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="AppLinks.h" />
+    <ClInclude Include="AppLoading.h" />
+    <ClInclude Include="AppPublication.h" />
+    <ClInclude Include="AppVersions.h" />
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="RuntimeCore.h" />

@@ -52,9 +52,11 @@ struct SingleWriter
 /// How the object reconciles.
 using ConsistencyMode = std::variant<MergeMode, DecidedByOneDevice, SingleWriter>;
 
-/// What makes an object an active one: the component that runs it, and the interface it is called by.
+/// What makes an object an active one: the app it runs, the component of it, and the interface it is called by. The app is
+/// an object whose publications say what the component is linked with (Encoding/AppManifest.h).
 struct ActiveBinding
 {
+  Crypto::Hash256 app{};
   Crypto::Hash256 component{};
   Crypto::Hash256 exportedInterface{};
 

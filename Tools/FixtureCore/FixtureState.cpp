@@ -6,21 +6,29 @@
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StartedPrograms.h"
+#include "Encoding/StubEpoch.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
+#include "RuntimeServiceCore/AppLinks.h"
+#include "RuntimeServiceCore/AppPublication.h"
+#include "RuntimeServiceCore/ContentSeal.h"
+#include "RuntimeServiceCore/RuntimeCore.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
 
 #include <algorithm>
 #include <array>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace Neuron::FixtureCore
 {
@@ -104,18 +112,20 @@ public:
     }
   }
 
-  void Item(std::initializer_list<Records*> _stores, std::span<const std::uint8_t> _component) noexcept
+  /// One item, put whole into each of the stores given. Answers with its name.
+  Crypto::Hash256 Item(std::initializer_list<Records*> _stores, Encoding::ItemKind _kind, std::span<const std::uint8_t> _item) noexcept
   {
-    const auto records = Encoding::WriteItem(Encoding::ItemKind::Component, _component);
+    const auto records = Encoding::WriteItem(_kind, _item);
     if (!records)
     {
       m_hasFailed = true;
-      return;
+      return {};
     }
     for (Records* store : _stores)
     {
       store->insert(store->end(), records->begin(), records->end());
     }
+    return Encoding::NameOfItem(_kind, _item);
   }
 
 private:
@@ -183,6 +193,54 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
   return handed;
 }
 
+/// The app of every component given, with its links, and the content of each chunk of the version that publishes it.
+[[nodiscard]] std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault> ContentsOfApp(const FixtureInput& _input) noexcept
+{
+  std::vector<std::span<const std::uint8_t>> files{_input.mergeComponent, _input.centralComponent};
+  if (!_input.callerComponent.empty())
+  {
+    files.push_back(_input.callerComponent);
+  }
+  files.insert(files.end(), _input.helperComponents.begin(), _input.helperComponents.end());
+
+  std::vector<RuntimeServiceCore::ComponentToPublish> components;
+  components.reserve(files.size());
+  for (const std::span<const std::uint8_t> file : files)
+  {
+    auto shape = RuntimeServiceCore::ReadComponentShape(file);
+    if (!shape)
+    {
+      return std::unexpected(FixtureFault::ComponentRefused);
+    }
+    components.push_back({.file = file, .shape = std::move(*shape)});
+  }
+  const std::vector<Crypto::Hash256> provided = RuntimeServiceCore::ImportableInterfaces(RuntimeServiceCore::StandardInterfaces());
+  std::vector<std::size_t> order;
+  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(1, components, provided, order);
+  std::vector<RuntimeServiceCore::ComponentShape> shapes;
+  std::vector<std::span<const std::uint8_t>> builds;
+  for (const std::size_t place : order)
+  {
+    shapes.push_back(components[place].shape);
+    builds.push_back(components[place].file);
+  }
+  if (RuntimeServiceCore::CheckLinks(manifest, shapes, provided) != RuntimeServiceCore::LinkFault::None)
+  {
+    return std::unexpected(FixtureFault::ComponentRefused);
+  }
+  if (_input.flaw == AppFlaw::LinkToTheWrongExporter && !manifest.links.empty())
+  {
+    // No component exports what it imports, so the importer itself is always a wrong end.
+    manifest.links.front().exporter = manifest.links.front().importer;
+  }
+  auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+  if (!contents)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(*contents);
+}
+
 } // namespace
 
 std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _input) noexcept
@@ -192,6 +250,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   if (!mergeInterface || !centralInterface)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
+  }
+  const auto contents = ContentsOfApp(_input);
+  if (!contents)
+  {
+    return std::unexpected(contents.error());
   }
   if (_input.issuedAtSeconds == 0 || _input.issuedAtSeconds > UINT64_MAX / NANOSECONDS_PER_SECOND - LIFETIME_SECONDS)
   {
@@ -277,50 +340,71 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.centerCertificate = certificate(names.centerDevice, centerWorking, centerKey);
   names.edgeCertificate = certificate(names.edgeDevice, edgeWorking, edgeKey);
 
-  // ── The components, which the creations name, so they are in a store before them ──
+  // ── The task, the app and the two objects, on the central machine's signing chain ──
 
-  builder.Item(both, _input.mergeComponent);
-  builder.Item({&center}, _input.centralComponent);
-  if (!_input.callerComponent.empty())
+  struct Chain
   {
-    builder.Item({&edge}, _input.callerComponent);
-    names.callerComponent = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent);
-  }
+    Encoding::SigningDevice signer;
+    const SignerKey& key;
+    Encoding::ItemLink end;
+  };
+  Chain centerChain{.signer = {.device = names.centerDevice, .certificate = names.centerCertificate}, .key = centerWorking, .end = {}};
+  Chain edgeChain{.signer = {.device = names.edgeDevice, .certificate = names.edgeCertificate}, .key = edgeWorking, .end = {}};
+  const Encoding::SigningDevice signer = centerChain.signer;
 
-  // ── The task and the two objects, on the central machine's signing chain ──
-
-  const Encoding::SigningDevice signer{.device = names.centerDevice, .certificate = names.centerCertificate};
-  Encoding::ItemLink chainEnd;
-  const auto create = [&](const Encoding::CreateObject& _creation) noexcept
+  const auto append = [&](Chain& _chain, const std::variant<Encoding::CreateObject, Encoding::WriteObject>& _body) noexcept
   {
-    const Encoding::Change change{.signer = signer,
-                                  .place = {.number = chainEnd.number + 1, .previous = chainEnd.hash},
+    const Encoding::Change change{.signer = _chain.signer,
+                                  .place = {.number = _chain.end.number + 1, .previous = _chain.end.hash},
                                   .position = position,
                                   .delegation = std::nullopt,
                                   .intent = std::nullopt,
-                                  .body = _creation};
+                                  .body = _body};
     const std::vector<std::uint8_t> bytes = builder.Take(Encoding::WriteChange(change));
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
-    chainEnd = {.number = change.place.number, .hash = Encoding::LinkOf(signer.device, change.place, name)};
+    _chain.end = {.number = change.place.number, .hash = Encoding::LinkOf(_chain.signer.device, change.place, name)};
     // A signature on an item with a place is made over its link (ADR-043).
     builder.Commit(
-      both, {Encoding::ChangeEntry{.change = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(centerWorking, chainEnd.hash)}});
+      both, {Encoding::ChangeEntry{.change = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(_chain.key, _chain.end.hash)}});
     return name;
   };
+  const auto create = [&](const Encoding::CreateObject& _creation) noexcept { return append(centerChain, _creation); };
 
   const Encoding::DecidedByOneDevice decidedByCenter{.device = names.centerDevice};
   names.task = create({.mode = decidedByCenter, .objectType = OBJECT_TYPE_TASK, .owningTask = std::nullopt, .binding = std::nullopt});
+  names.app =
+    create({.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = names.task, .binding = std::nullopt});
+
+  // Its one version, whose signature by the central machine is yours (ADR-096).
+  Chain& publisher = _input.flaw == AppFlaw::SignedByTheNode ? edgeChain : centerChain;
+  Encoding::Manifest version{.object = names.app,
+                             .device = publisher.signer.device,
+                             .number = publisher.end.number + 1,
+                             .objectType = Encoding::APP_OBJECT_TYPE,
+                             .contentVersion = Encoding::APP_CONTENT_VERSION,
+                             .chunks = {}};
+  for (const std::vector<std::uint8_t>& content : *contents)
+  {
+    version.chunks.push_back({.address = builder.Item(both, Encoding::ItemKind::Chunk, RuntimeServiceCore::SealContent(content)),
+                              .epoch = Encoding::StubEpochOf(names.app),
+                              .writer = publisher.signer.device});
+  }
+  const Crypto::Hash256 manifest = builder.Item(both, Encoding::ItemKind::Manifest, builder.Take(Encoding::WriteManifest(version)));
+  (void)append(publisher, Encoding::WriteObject{.object = names.app, .follows = {names.app}, .manifest = manifest});
+
   names.mergeObject =
     create({.mode = Encoding::MergeMode{},
             .objectType = OBJECT_TYPE_COUNTER,
             .owningTask = names.task,
-            .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.mergeComponent),
+            .binding = Encoding::ActiveBinding{.app = names.app,
+                                               .component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.mergeComponent),
                                                .exportedInterface = *mergeInterface}});
   names.centralObject =
     create({.mode = decidedByCenter,
             .objectType = OBJECT_TYPE_CENTRAL,
             .owningTask = names.task,
-            .binding = Encoding::ActiveBinding{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
+            .binding = Encoding::ActiveBinding{.app = names.app,
+                                               .component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
                                                .exportedInterface = *centralInterface}});
 
   // ── Who may host, decided by the task's deciding device ──
@@ -337,6 +421,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     (void)addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
                         builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
   };
+  host(names.app, names.centerDevice);
+  host(names.app, names.edgeDevice);
   host(names.mergeObject, names.centerDevice);
   host(names.mergeObject, names.edgeDevice);
   host(names.centralObject, names.centerDevice);
@@ -365,17 +451,17 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
 
   if (!_input.callerComponent.empty())
   {
+    names.callerComponent = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent);
     auto imports = CallerImports(_input.callerComponent, names, *mergeInterface);
     if (!imports)
     {
       return std::unexpected(imports.error());
     }
-    const Encoding::StartedPrograms programs{
-      .programs = {{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent),
-                    .storedFor = names.mergeObject,
-                    .holder = {.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice},
-                    .arguments = {},
-                    .imports = std::move(*imports)}}};
+    const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
+                                                           .app = names.app,
+                                                           .holder = {.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice},
+                                                           .arguments = {},
+                                                           .imports = std::move(*imports)}}};
     builder.Commit({&edge}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
                                                       .name = Encoding::STARTED_PROGRAMS_NAME,
                                                       .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});

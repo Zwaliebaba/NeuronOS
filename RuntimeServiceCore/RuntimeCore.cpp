@@ -8,6 +8,7 @@
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/Token.h"
 #include "Ipc/Frame.h"
+#include "RuntimeServiceCore/AppLinks.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "Rules/Intent.h"
 
@@ -189,6 +190,20 @@ template <class Results, class Answer>
   return _outcome == PCode::Outcome::Unreachable;
 }
 
+/// What the change that created `_object` says, or nothing for any other change. An object is named by that change's
+/// hash, so which component an object runs is not the store's word.
+[[nodiscard]] std::optional<Encoding::CreateObject> ReadCreation(const Crypto::Hash256& _object,
+                                                                 std::span<const std::uint8_t> _change) noexcept
+{
+  if (Crypto::HashOf(Crypto::HashKind::Change, _change) != _object)
+  {
+    return std::nullopt;
+  }
+  auto change = Encoding::ReadChange(_change);
+  auto* const created = change ? std::get_if<Encoding::CreateObject>(&change->body) : nullptr;
+  return created == nullptr ? std::nullopt : std::optional(*created);
+}
+
 } // namespace
 
 ProvidedInterfaces StandardInterfaces() noexcept
@@ -200,6 +215,11 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6"),
           .watch = HashFromHex("e0af5de01c36f1bfb8a373ad9732e454f22508c7562f06239aba7314be4fcd12"),
           .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
+}
+
+std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept
+{
+  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -578,7 +598,7 @@ void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _
   serving.id = ++m_lastServing;
   serving.programNumber = _number;
   serving.deadlineNanoseconds = Ipc::NO_DEADLINE; // each of its calls out states its own
-  serving.object = _program.storedFor;
+  serving.binding.app = _program.app;
   serving.binding.component = _program.component;
   serving.intent = ProgramIntent(_program, _number);
   serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.programEndNanoseconds);
@@ -751,11 +771,10 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  AskFor(_serving, Neighbor::Store,
-         Encoding::WriteRuntimeToStore(
-           Encoding::ReadItem{.kind = Encoding::StoredItemKind::Component, .name = _serving.binding.component, .object = _serving.object}),
-         What::Component);
+  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces));
+  // Before the app is asked about, which may end the serving.
   Launch(_serving);
+  ContinueApp(_serving);
 }
 
 void RuntimeCore::Launch(Serving& _serving) noexcept
@@ -765,157 +784,281 @@ void RuntimeCore::Launch(Serving& _serving) noexcept
   AskFor(_serving, Neighbor::Launcher, Encoding::WriteLauncherCall(Encoding::LaunchInstance{.instance = _serving.instance}), What::Launch);
 }
 
-bool RuntimeCore::BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
+// ── The app, and what its links lead to ──
+
+void RuntimeCore::ContinueApp(Serving& _serving) noexcept
 {
-  if (!_serving.program)
+  if (!_serving.app)
+  {
+    return;
+  }
+  if (const auto ask = _serving.app->Next())
+  {
+    if (const auto* store = std::get_if<Encoding::RuntimeToStore>(&*ask))
+    {
+      AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(*store), What::App);
+    }
+    else if (const auto* broker = std::get_if<Encoding::RuntimeToBroker>(&*ask))
+    {
+      AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(*broker), What::App);
+    }
+    return;
+  }
+  if (const std::optional<AppRefusal>& refusal = _serving.app->Refusal())
+  {
+    FinishNone(_serving, refusal->outcome, DetailNumber(refusal->detail));
+    return;
+  }
+  if (const LoadedApp* const app = _serving.app->Loaded())
+  {
+    ListTargets(_serving, *app);
+    ReadNextTarget(_serving);
+  }
+}
+
+void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
+{
+  // Only what an import can lead to is looked at, and most components have no such import.
+  bool hasRemote = false;
+  for (const std::uint32_t member : FusedGroupOf(_app.manifest, _app.entry))
+  {
+    hasRemote = hasRemote || std::ranges::any_of(_app.shapes[member].interfaces,
+                                                 [this](const InterfaceShape& _entry)
+                                                 {
+                                                   return _entry.role == PCode::InterfaceRole::Imported &&
+                                                          _entry.linkKind == PCode::LinkKind::Splittable &&
+                                                          _entry.hash != m_settings.interfaces.watch;
+                                                 });
+  }
+  if (!hasRemote)
+  {
+    return;
+  }
+  const auto add = [&_serving](const Crypto::Hash256& _object)
+  {
+    if (!std::ranges::contains(_serving.targets, _object))
+    {
+      _serving.targets.push_back(_object);
+    }
+  };
+  if (_serving.program)
+  {
+    for (const Encoding::ProgramImport& import : _serving.program->imports)
+    {
+      if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import))
+      {
+        add(object->capability.object);
+      }
+    }
+    return;
+  }
+  for (const Encoding::GrantedCapability& granted : _serving.granted)
+  {
+    if ((granted.rights & Encoding::RIGHT_INVOKE) != 0 && granted.capability.object != _serving.object)
+    {
+      add(granted.capability.object);
+    }
+  }
+}
+
+void RuntimeCore::ReadNextTarget(Serving& _serving) noexcept
+{
+  if (_serving.nextTarget < _serving.targets.size())
+  {
+    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _serving.targets[_serving.nextTarget]}),
+           What::Target);
+    return;
+  }
+  StartInstanceIfReady(_serving);
+}
+
+bool RuntimeCore::LeadsTo(const Serving& _serving, const LoadedApp& _app, const Encoding::AppLink* _link, const Crypto::Hash256& _object,
+                          const Crypto::Hash256& _interfaceHash) noexcept
+{
+  const auto found = _serving.targetBindings.find(_object);
+  if (found == _serving.targetBindings.end() || found->second.exportedInterface != _interfaceHash)
   {
     return false;
   }
-  const std::vector<Encoding::ProgramImport>& imports = _serving.program->imports;
-  Encoding::InstanceMember member;
-  bool hasExport = false;
-  std::size_t nextImport = 0;
-  for (std::size_t index = 0; index < _shape.interfaces.size(); ++index)
+  if (_link == nullptr)
   {
-    const InterfaceShape& entry = _shape.interfaces[index];
-    if (entry.role == PCode::InterfaceRole::Exported && entry.hash == m_settings.interfaces.program && !hasExport)
-    {
-      _serving.exportIndex = static_cast<std::uint32_t>(index);
-      hasExport = true;
-    }
-    if (entry.role != PCode::InterfaceRole::Imported)
-    {
-      continue;
-    }
-    // The record says what each import is, in the component's order. Whether it fits is checked here.
-    if (nextImport == imports.size())
-    {
-      return false;
-    }
-    const Encoding::ProgramImport& import = imports[nextImport++];
-    Binding binding;
-    if (std::holds_alternative<Encoding::ConsoleImport>(import) && entry.hash == m_settings.interfaces.console)
-    {
-      binding = ConsoleBinding{};
-    }
-    else if (const auto* watch = std::get_if<Encoding::WatchImport>(&import);
-             watch != nullptr && entry.hash == m_settings.interfaces.watch && entry.linkKind == PCode::LinkKind::Splittable)
-    {
-      binding = WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
-    }
-    else if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import);
-             object != nullptr && entry.hash == object->interfaceHash && entry.linkKind == PCode::LinkKind::Splittable)
-    {
-      binding = RemoteBinding{.capability = object->capability, .interfaceHash = entry.hash, .operations = entry.operations};
-    }
-    else
-    {
-      return false;
-    }
-    _serving.handles.push_back(std::move(binding));
-    member.imports.emplace_back(
-      Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()), .handle = _serving.handles.size()});
-    _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
+    return true; // out of the app, to whatever it was handed that has the interface
   }
-  member.component = std::move(_serving.component);
-  _outStart.members.push_back(std::move(member));
-  _outStart.memoryBytesMax = _shape.memoryBytes;
-  _outStart.frameSlotCountMax = _shape.frameSlotCount;
-  return hasExport && nextImport == imports.size();
+  const std::vector<Encoding::ComponentBuild>& builds = _app.manifest.components[_link->exporter].builds;
+  return found->second.app == _serving.binding.app &&
+         std::ranges::contains(builds, found->second.component, &Encoding::ComponentBuild::component);
 }
 
-bool RuntimeCore::BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept
+std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImport(const Serving& _serving, const LoadedApp& _app,
+                                                                                  std::uint32_t _component, const InterfaceShape& _import,
+                                                                                  const Encoding::ProgramImport& _handed) const noexcept
 {
-  if (_serving.program)
+  // The record says what each import is. Whether it fits is checked here.
+  if (std::holds_alternative<Encoding::ConsoleImport>(_handed) && _import.hash == m_settings.interfaces.console)
   {
-    return BindProgram(_serving, _shape, _outStart);
+    return ConsoleBinding{};
   }
-  const Crypto::Hash256 wanted = _serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface;
-  const bool isMerge = std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode);
-  const bool isDecided = std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode);
-  Encoding::InstanceMember member;
-  bool hasExport = false;
-  std::size_t nextGranted = 0;
-  for (std::size_t index = 0; index < _shape.interfaces.size(); ++index)
+  if (const auto* watch = std::get_if<Encoding::WatchImport>(&_handed);
+      watch != nullptr && _import.hash == m_settings.interfaces.watch && _import.linkKind == PCode::LinkKind::Splittable)
   {
-    const InterfaceShape& entry = _shape.interfaces[index];
-    if (entry.role == PCode::InterfaceRole::Exported && entry.hash == wanted && !hasExport)
-    {
-      // A call that says it is a read enters no operation that may write (AGENTS.md R22).
-      if (_serving.call.operation >= entry.operations.size() ||
-          (!_serving.intent && entry.operations[_serving.call.operation] != PCode::OperationKind::Read))
-      {
-        return false;
-      }
-      _serving.exportIndex = static_cast<std::uint32_t>(index);
-      hasExport = true;
-    }
-    if (entry.role != PCode::InterfaceRole::Imported)
-    {
-      continue;
-    }
-    Binding binding;
-    if (entry.hash == m_settings.interfaces.console)
-    {
-      binding = ConsoleBinding{};
-    }
-    else if (entry.hash == m_settings.interfaces.counter && isMerge)
-    {
-      binding = CounterBinding{};
-    }
-    else if (entry.hash == m_settings.interfaces.value && isDecided)
-    {
-      binding = ValueBinding{};
-    }
-    else if (entry.hash == m_settings.interfaces.keeper)
-    {
-      binding = KeeperBinding{};
-    }
-    else if (entry.linkKind == PCode::LinkKind::Splittable && entry.hash != m_settings.interfaces.watch)
-    {
-      // A watch is only for a program the installation starts. Any other import of this kind takes the next thing the
-      // object was delegated that it may call, in the order the broker holds them (ADR-061).
-      while (nextGranted < _serving.granted.size() && ((_serving.granted[nextGranted].rights & Encoding::RIGHT_INVOKE) == 0 ||
-                                                       _serving.granted[nextGranted].capability.object == _serving.object))
-      {
-        ++nextGranted;
-      }
-      if (nextGranted == _serving.granted.size())
-      {
-        return false;
-      }
-      binding = RemoteBinding{
-        .capability = _serving.granted[nextGranted++].capability, .interfaceHash = entry.hash, .operations = entry.operations};
-    }
-    else
-    {
-      return false;
-    }
-    _serving.handles.push_back(std::move(binding));
-    member.imports.emplace_back(
-      Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()), .handle = _serving.handles.size()});
-    _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
+    return WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
   }
-  member.component = std::move(_serving.component);
-  _outStart.members.push_back(std::move(member));
-  _outStart.memoryBytesMax = _shape.memoryBytes;
-  _outStart.frameSlotCountMax = _shape.frameSlotCount;
-  return hasExport;
+  const auto* object = std::get_if<Encoding::ActiveObjectImport>(&_handed);
+  if (object == nullptr || _import.hash != object->interfaceHash || _import.linkKind != PCode::LinkKind::Splittable)
+  {
+    return std::unexpected(PCode::Detail::WrongInterface);
+  }
+  if (!LeadsTo(_serving, _app, FindLink(_app.manifest, _component, _import.hash), object->capability.object, _import.hash))
+  {
+    return std::unexpected(PCode::Detail::LinkMismatch);
+  }
+  return RemoteBinding{.capability = object->capability, .interfaceHash = _import.hash, .operations = _import.operations};
+}
+
+std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const Serving& _serving, const LoadedApp& _app,
+                                                                           std::uint32_t _component, const InterfaceShape& _import,
+                                                                           std::size_t& _nextGranted) const noexcept
+{
+  const Encoding::AppLink* const link = FindLink(_app.manifest, _component, _import.hash);
+  if (link == nullptr && _import.hash == m_settings.interfaces.console)
+  {
+    return ConsoleBinding{};
+  }
+  if (link == nullptr && _import.hash == m_settings.interfaces.counter &&
+      std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode))
+  {
+    return CounterBinding{};
+  }
+  if (link == nullptr && _import.hash == m_settings.interfaces.value &&
+      std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
+  {
+    return ValueBinding{};
+  }
+  if (link == nullptr && _import.hash == m_settings.interfaces.keeper)
+  {
+    return KeeperBinding{};
+  }
+  // A watch is only for a program the installation starts.
+  if (_import.linkKind != PCode::LinkKind::Splittable || _import.hash == m_settings.interfaces.watch)
+  {
+    return std::unexpected(PCode::Detail::WrongInterface);
+  }
+  // The next thing the object was delegated that it may call and that the link can lead to, in the order the broker holds
+  // them. Where two imports ask for the same interface, the second gets the next one.
+  for (; _nextGranted < _serving.granted.size(); ++_nextGranted)
+  {
+    const Encoding::GrantedCapability& granted = _serving.granted[_nextGranted];
+    if ((granted.rights & Encoding::RIGHT_INVOKE) != 0 && granted.capability.object != _serving.object &&
+        LeadsTo(_serving, _app, link, granted.capability.object, _import.hash))
+    {
+      ++_nextGranted;
+      return RemoteBinding{.capability = granted.capability, .interfaceHash = _import.hash, .operations = _import.operations};
+    }
+  }
+  return std::unexpected(link != nullptr ? PCode::Detail::LinkMismatch : PCode::Detail::WrongInterface);
+}
+
+PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _entry) noexcept
+{
+  const Crypto::Hash256 wanted = _serving.program ? m_settings.interfaces.program
+                                                  : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
+  const auto exported = FindInterface(_entry, PCode::InterfaceRole::Exported, wanted);
+  if (!exported)
+  {
+    return PCode::Detail::WrongInterface;
+  }
+  const std::vector<PCode::OperationKind>& operations = _entry.interfaces[*exported].operations;
+  // A call that says it is a read enters no operation that may write (AGENTS.md R22).
+  if (!_serving.program && (_serving.call.operation >= operations.size() ||
+                            (!_serving.intent && operations[_serving.call.operation] != PCode::OperationKind::Read)))
+  {
+    return PCode::Detail::WrongInterface;
+  }
+  _serving.exportIndex = *exported;
+  return PCode::Detail::None;
+}
+
+PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept
+{
+  if (const PCode::Detail detail = FindExport(_serving, _app.shapes[_app.entry]); detail != PCode::Detail::None)
+  {
+    return detail;
+  }
+  const std::vector<std::uint32_t> group = FusedGroupOf(_app.manifest, _app.entry);
+  if (group.size() > Encoding::INSTANCE_MEMBERS_MAX)
+  {
+    return PCode::Detail::TooLarge;
+  }
+  std::map<Crypto::Hash256, std::size_t> nextGranted; // for each interface, where to look on among what was granted
+  std::size_t nextHanded = 0;
+  for (const std::uint32_t component : group)
+  {
+    const ComponentShape& shape = _app.shapes[component];
+    Encoding::InstanceMember member;
+    for (const InterfaceShape& entry : shape.interfaces)
+    {
+      if (entry.role != PCode::InterfaceRole::Imported)
+      {
+        continue;
+      }
+      const Encoding::AppLink* const link = FindLink(_app.manifest, component, entry.hash);
+      if (link != nullptr && link->kind == PCode::LinkKind::Fused)
+      {
+        // Both are there: the group holds whatever a fused link leads to, and the links were checked.
+        const auto place = static_cast<std::uint32_t>(std::ranges::find(group, link->exporter) - group.begin());
+        const auto exported = FindInterface(_app.shapes[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
+        if (!exported)
+        {
+          return PCode::Detail::LinkMismatch;
+        }
+        member.imports.emplace_back(Encoding::MemberImport{.memberIndex = place, .interfaceIndex = *exported});
+        continue;
+      }
+      std::expected<Binding, PCode::Detail> binding = std::unexpected(PCode::Detail::WrongInterface);
+      if (!_serving.program)
+      {
+        binding = BindImport(_serving, _app, component, entry, nextGranted[entry.hash]);
+      }
+      else if (nextHanded < _serving.program->imports.size())
+      {
+        binding = BindProgramImport(_serving, _app, component, entry, _serving.program->imports[nextHanded++]);
+      }
+      if (!binding)
+      {
+        return binding.error();
+      }
+      _serving.handles.push_back(std::move(*binding));
+      member.imports.emplace_back(Encoding::ProvidedImport{.providedIndex = static_cast<std::uint32_t>(_outStart.provided.size()),
+                                                           .handle = _serving.handles.size()});
+      _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
+    }
+    member.component = _app.components[component];
+    _outStart.members.push_back(std::move(member));
+    // Every component has a memory of its own, and frame slots of its own that the instance holds to one ceiling.
+    _outStart.memoryBytesMax = shape.memoryBytes > std::numeric_limits<std::uint64_t>::max() - _outStart.memoryBytesMax
+                                 ? std::numeric_limits<std::uint64_t>::max()
+                                 : _outStart.memoryBytesMax + shape.memoryBytes;
+    _outStart.frameSlotCountMax = std::max(_outStart.frameSlotCountMax, shape.frameSlotCount);
+  }
+  // A record that hands more than the program asks for was made for another program.
+  return _serving.program && nextHanded != _serving.program->imports.size() ? PCode::Detail::WrongInterface : PCode::Detail::None;
 }
 
 void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
 {
-  if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || _serving.component.empty())
+  const LoadedApp* const app = _serving.app ? _serving.app->Loaded() : nullptr;
+  if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || app == nullptr ||
+      _serving.nextTarget < _serving.targets.size())
   {
     return;
   }
-  const auto shape = m_settings.readShape(_serving.component);
   Encoding::StartInstance start;
-  if (!shape || !BindHandles(_serving, *shape, start))
+  if (const PCode::Detail detail = BindInstance(_serving, *app, start); detail != PCode::Detail::None)
   {
-    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::WrongInterface));
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(detail));
     return;
   }
+  _serving.app.reset(); // the files are on their way, and nothing else is read of them
   _serving.stage = Stage::Starting;
   AskFor(_serving, Neighbor::Instance, Encoding::WriteRuntimeToInstance(start), What::InstanceStart);
 }
@@ -1303,13 +1446,12 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   {
     const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
     const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
-    const auto creation = read != std::nullopt ? Encoding::ReadChange(read->creation) : std::unexpected(Encoding::EncodingFault::Truncated);
-    const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
-    if (created == nullptr || !created->binding)
+    const auto created = read != std::nullopt ? ReadCreation(_serving.object, read->creation) : std::nullopt;
+    if (created == std::nullopt || !created->binding)
     {
       const bool isNone = answer && answer->outcome != PCode::Outcome::Done && PCode::EffectOf(answer->outcome) == PCode::Effect::None;
       FinishNone(_serving, _end || !answer ? PCode::Outcome::Busy : (isNone ? answer->outcome : PCode::Outcome::Rejected),
-                 created != nullptr ? DetailNumber(PCode::Detail::WrongInterface) : 0);
+                 created != std::nullopt ? DetailNumber(PCode::Detail::WrongInterface) : 0);
       return;
     }
     _serving.creation = *created;
@@ -1332,17 +1474,38 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     _serving.granted = found->capabilities;
     break;
   }
-  case What::Component:
+  case What::App:
+    if (_serving.app)
+    {
+      if (_end)
+      {
+        _serving.app->TakeEnd();
+      }
+      else
+      {
+        _serving.app->Take(_record);
+      }
+      ContinueApp(_serving);
+    }
+    return;
+  case What::Target:
   {
     const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
-    const auto item = DoneResultsOf<Encoding::ItemRead>(answer);
-    if (item == std::nullopt || item->bytes.empty())
+    if (_end || !answer)
     {
-      FinishNone(_serving, _end || !answer ? PCode::Outcome::Busy : PCode::Outcome::NotAvailableOffline);
+      FinishNone(_serving, PCode::Outcome::Busy);
       return;
     }
-    _serving.component = item->bytes;
-    StartInstanceIfReady(_serving);
+    // One the store does not have is one no link can lead to.
+    const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
+    const Crypto::Hash256& target = _serving.targets[_serving.nextTarget];
+    const auto created = read != std::nullopt ? ReadCreation(target, read->creation) : std::nullopt;
+    if (created != std::nullopt && created->binding)
+    {
+      _serving.targetBindings.insert_or_assign(target, *created->binding);
+    }
+    ++_serving.nextTarget;
+    ReadNextTarget(_serving);
     return;
   }
   case What::Launch:
