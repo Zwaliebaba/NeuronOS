@@ -62,7 +62,9 @@ of them, and the other documents point here.
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
-**services**.
+**services**. Which of them share a channel, what each is started with and how an installation stops are in
+[ADR-056](ADR/ADR-056-what-the-launcher-starts-and-grants.md), and what is started again when one ends in
+[ADR-057](ADR/ADR-057-what-is-started-again.md).
 
 - **The identity broker is two programs** *(owner's decision, 2026-12-19)*: the service in the
   table, which holds the keys, and the **network gate**, which holds the sockets

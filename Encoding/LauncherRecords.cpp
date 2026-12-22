@@ -6,6 +6,17 @@
 namespace Neuron::Encoding
 {
 
+namespace
+{
+
+/// An answer as a record: its one number.
+struct AnswerNumber
+{
+  LauncherAnswer answer = LauncherAnswer::Done;
+};
+
+} // namespace
+
 template <> struct LastNumber<InstallationProcess>
 {
   static constexpr InstallationProcess VALUE = InstallationProcess::Placement;
@@ -38,7 +49,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 {
                   _archive.Enumerated(_other);
                   const std::uint32_t bit = 1u << (static_cast<std::uint32_t>(_other) & 31u);
-                  _archive.Require(isFirst == (_other == InstallationProcess::Launcher) && (named & bit) == 0, EncodingFault::Contradiction);
+                  _archive.Require(isFirst == (_other == InstallationProcess::Launcher) && (named & bit) == 0,
+                                   EncodingFault::Contradiction);
                   named |= bit;
                   isFirst = false;
                 });
@@ -54,17 +66,17 @@ template <class Archive> void DescribeInstance(Archive& _archive, typename Archi
   _archive.Require(_instance >= 1 && _instance <= INSTANCE_NUMBER_MAX, EncodingFault::UnknownNumber);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StartInstance>& _start) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LaunchInstance>& _start) noexcept
 {
   DescribeInstance(_archive, _start.instance);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StopInstance>& _stop) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EndInstance>& _stop) noexcept
 {
   DescribeInstance(_archive, _stop.instance);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<InstanceEnded>& _ended) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<InstanceProcessEnded>& _ended) noexcept
 {
   DescribeInstance(_archive, _ended.instance);
   _archive.U32(_ended.exitStatus);
@@ -75,9 +87,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _call);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LauncherAnswer>& _answer) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AnswerNumber>& _number) noexcept
 {
-  _archive.Enumerated(_answer);
+  _archive.Enumerated(_number.answer);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServiceCall>& _call) noexcept
@@ -107,12 +119,13 @@ std::expected<LauncherCall, EncodingFault> ReadLauncherCall(std::span<const std:
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteLauncherAnswer(LauncherAnswer _answer) noexcept
 {
-  return WriteRecord(_answer, LAUNCHER_ANSWER_VERSION, LAUNCHER_RECORD_BYTES_MAX);
+  return WriteRecord(AnswerNumber{_answer}, LAUNCHER_ANSWER_VERSION, LAUNCHER_RECORD_BYTES_MAX);
 }
 
 std::expected<LauncherAnswer, EncodingFault> ReadLauncherAnswer(std::span<const std::uint8_t> _bytes) noexcept
 {
-  return ReadRecord<LauncherAnswer>(_bytes, LAUNCHER_ANSWER_VERSION, LAUNCHER_RECORD_BYTES_MAX);
+  return ReadRecord<AnswerNumber>(_bytes, LAUNCHER_ANSWER_VERSION, LAUNCHER_RECORD_BYTES_MAX)
+    .transform([](const AnswerNumber& _number) { return _number.answer; });
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteServiceCall(const ServiceCall& _call) noexcept

@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -36,9 +37,9 @@ namespace Neuron::LauncherCore
 {
 
 /// How the launcher ends.
-inline constexpr std::uint32_t EXIT_STOPPED = 0;       // every service ended when it was asked
-inline constexpr std::uint32_t EXIT_NOT_STARTED = 1;   // the installation could not be started
-inline constexpr std::uint32_t EXIT_NOT_UNDERSTOOD = 2; // the command line
+inline constexpr std::uint32_t EXIT_STOPPED = 0;         // every service ended when it was asked
+inline constexpr std::uint32_t EXIT_NOT_STARTED = 1;     // the installation could not be started
+inline constexpr std::uint32_t EXIT_NOT_UNDERSTOOD = 2;  // the command line
 inline constexpr std::uint32_t EXIT_STOPPED_ROUGHLY = 3; // a service had to be ended, or ended with something wrong
 
 /// Instances that run at once, those that are ending or not yet reported included (AGENTS.md R16).
@@ -113,8 +114,8 @@ private:
   bool TakeCallEvents() noexcept;
   void OnCallEvent(std::size_t _index, const Ipc::CallEvent& _event) noexcept;
   void OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept;
-  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::StartInstance& _start) noexcept;
-  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::StopInstance& _stop) noexcept;
+  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::LaunchInstance& _start) noexcept;
+  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::EndInstance& _stop) noexcept;
   void ReportEndedInstances() noexcept;
 
   // ── Stopping ──
@@ -123,7 +124,8 @@ private:
 
   /// Does what is due, sends what waits, and says when the launcher wants to be woken.
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
-  void Say(std::string_view _line) noexcept;
+  /// A line for the person, made of these parts after the launcher's name.
+  void Say(std::initializer_list<std::string_view> _parts) noexcept;
 
   [[nodiscard]] std::size_t IndexOf(InstallationProcess _service) const noexcept;
   [[nodiscard]] bool NothingRuns() const noexcept;
@@ -141,7 +143,7 @@ private:
   RestartDelay m_allDelay;
 
   std::map<Platform::ProcessId, Instance> m_instances;
-  std::deque<Encoding::InstanceEnded> m_endedInstances; // not yet reported
+  std::deque<Encoding::InstanceProcessEnded> m_endedInstances; // not yet reported
 
   std::uint64_t m_stopDeadlineNanoseconds = 0;
   std::size_t m_stillToStop = 0; // the services before this one in the plan, which stop later

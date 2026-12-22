@@ -77,7 +77,7 @@ struct ServiceStart
 
 // ── The numbers on a channel that is handed over later ──
 
-/// The runtime numbers its instances from 1 to this. A number is free again once InstanceEnded has named it.
+/// The runtime numbers its instances from 1 to this. A number is free again once InstanceProcessEnded has named it.
 inline constexpr std::uint64_t INSTANCE_NUMBER_MAX = (std::uint64_t{1} << 63u) - 1;
 
 /// The label of a new channel to a service that was replaced. An instance's channel has the instance's number for its
@@ -95,33 +95,33 @@ inline constexpr std::size_t LAUNCHER_ANSWER_BYTES = 3;
 
 /// Start an instance and hand over its channel, labelled with this number. The channel may arrive before the answer or
 /// after it, and only an answer of Done promises one.
-struct StartInstance
+struct LaunchInstance
 {
   std::uint64_t instance = 0;
 
-  bool operator==(const StartInstance&) const = default;
+  bool operator==(const LaunchInstance&) const = default;
 };
 
-/// End an instance at once. InstanceEnded follows, as it does whenever an instance ends.
-struct StopInstance
+/// End an instance at once. InstanceProcessEnded follows, as it does whenever an instance ends.
+struct EndInstance
 {
   std::uint64_t instance = 0;
 
-  bool operator==(const StopInstance&) const = default;
+  bool operator==(const EndInstance&) const = default;
 };
 
-using LauncherCall = std::variant<StartInstance, StopInstance>;
+using LauncherCall = std::variant<LaunchInstance, EndInstance>;
 
 enum class LauncherAnswer : std::uint8_t
 {
   Done = 1,
-  /// An instance has this number, or had it and InstanceEnded has not been sent yet.
+  /// An instance has this number, or had it and InstanceProcessEnded has not been sent yet.
   NumberInUse = 2,
   /// As many instances run as the launcher starts.
   TooMany = 3,
   /// The platform did not start it. Nothing is left of it.
   NotStarted = 4,
-  /// No instance has this number. If one had, InstanceEnded is on its way.
+  /// No instance has this number. If one had, InstanceProcessEnded is on its way.
   NoSuchInstance = 5
 };
 
@@ -143,15 +143,15 @@ struct StopService
 
 /// An instance has ended, with the low 32 bits of its exit status. Only the runtime is told, once for each instance
 /// whose start was answered Done.
-struct InstanceEnded
+struct InstanceProcessEnded
 {
   std::uint64_t instance = 0;
   std::uint32_t exitStatus = 0;
 
-  bool operator==(const InstanceEnded&) const = default;
+  bool operator==(const InstanceProcessEnded&) const = default;
 };
 
-using ServiceCall = std::variant<StopService, InstanceEnded>;
+using ServiceCall = std::variant<StopService, InstanceProcessEnded>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteServiceCall(const ServiceCall& _call) noexcept;
 [[nodiscard]] std::expected<ServiceCall, EncodingFault> ReadServiceCall(std::span<const std::uint8_t> _bytes) noexcept;

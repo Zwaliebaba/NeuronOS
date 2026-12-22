@@ -163,6 +163,7 @@
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="RuntimeBrokerCalls.cpp" />
@@ -192,6 +193,7 @@
     <ClInclude Include="KeptCalls.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />
+    <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
     <ClInclude Include="PeerAddress.h" />

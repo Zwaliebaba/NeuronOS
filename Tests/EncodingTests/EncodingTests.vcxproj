@@ -147,6 +147,7 @@
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
+    <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="PieceAssemblyTests.cpp" />
     <ClCompile Include="RuntimeBrokerCallsTests.cpp" />
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />

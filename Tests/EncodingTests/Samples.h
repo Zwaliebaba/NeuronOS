@@ -474,10 +474,10 @@ inline constexpr std::string_view SAMPLE_START_BROKER_WITH_PEER =
 inline constexpr std::string_view SAMPLE_START_PLACEMENT =
   "01000602000000010500";
 
-inline constexpr std::string_view SAMPLE_START_INSTANCE =
+inline constexpr std::string_view SAMPLE_LAUNCH_INSTANCE =
   "0100010100000000000000";
 
-inline constexpr std::string_view SAMPLE_STOP_INSTANCE =
+inline constexpr std::string_view SAMPLE_END_INSTANCE =
   "010002ffffffffffffff7f";
 
 inline constexpr std::string_view SAMPLE_NUMBER_IN_USE =
@@ -486,7 +486,7 @@ inline constexpr std::string_view SAMPLE_NUMBER_IN_USE =
 inline constexpr std::string_view SAMPLE_STOP_SERVICE =
   "010001";
 
-inline constexpr std::string_view SAMPLE_INSTANCE_ENDED =
+inline constexpr std::string_view SAMPLE_INSTANCE_PROCESS_ENDED =
   "0100020700000000000000050000c0";
 
 inline constexpr std::string_view SAMPLE_PAIR_NAME =
