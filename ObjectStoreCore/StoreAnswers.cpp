@@ -282,8 +282,12 @@ private:
     const std::uint64_t held = chain->line.size();
     const std::uint64_t start = std::min(_request.after, held);
     const std::uint64_t end = std::min(held, start + Encoding::SERVICE_LIST_MAX);
-    const auto from = chain->line.begin() + static_cast<std::ptrdiff_t>(start);
-    result.entries.assign(from, chain->line.begin() + static_cast<std::ptrdiff_t>(end));
+    // An entry names the link before it, and nothing follows the last one yet.
+    result.stretch.start = start == held ? chain->end : Encoding::ItemLink{.number = start, .hash = chain->line[start].previous};
+    for (std::uint64_t index = start; index < end; ++index)
+    {
+      result.stretch.items.push_back(chain->line[index].item);
+    }
     result.isLast = end == held;
     for (const auto& [keyGroup, latest] : chain->latestSigned)
     {
@@ -307,6 +311,16 @@ private:
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListKeptValues& _request) noexcept
 {
   return List<BrokerToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Broker, _request);
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadCreation& _request) noexcept
+{
+  const HeldChange* creation = _storage.Index().FindChange(_request.object);
+  if (_storage.Index().FindObject(_request.object) == nullptr || creation == nullptr)
+  {
+    return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
+  }
+  return Done<BrokerToStoreAnswer>(Encoding::CreationRead{creation->bytes});
 }
 
 /// This build does not sync yet, and says so to the other device as a version that does not know the message would.

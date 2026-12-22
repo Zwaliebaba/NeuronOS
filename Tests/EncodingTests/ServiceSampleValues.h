@@ -57,9 +57,14 @@ inline constexpr std::uint64_t LATER_NANOSECONDS = START_NANOSECONDS + HOUR_NANO
     .intent = Name(0x72), .caller = ThisDevice(), .fingerprint = Name(0x78), .endsAtNanoseconds = LATER_NANOSECONDS, .reply = {0x0b, 0x0c}};
 }
 
-[[nodiscard]] inline std::vector<Encoding::ChainEntry> TwoChainEntries()
+[[nodiscard]] inline Encoding::ChainEntry SomeChainEntry()
 {
-  return {{.number = 8, .item = Name(0x48), .previous = Name(0x47)}, {.number = 9, .item = Name(0x49), .previous = Name(0x48)}};
+  return {.number = 8, .item = Name(0x48), .previous = Name(0x47)};
+}
+
+[[nodiscard]] inline Encoding::ChainStretch SomeStretch()
+{
+  return {.start = Link(7, 0x47), .items = {Name(0x48), Name(0x49)}};
 }
 
 [[nodiscard]] inline Encoding::SignedRecord SignedEvent()

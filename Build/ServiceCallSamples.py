@@ -27,7 +27,7 @@ DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "Brok
 
 # PCode/Outcome.h and Encoding/ServiceAnswer.h.
 DONE, CONFLICT, REJECTED = 1, 7, 10
-CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 195, 196, 197
+NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
 CAPABILITY_REVOKED = 13
 
 NO = u8(0)
@@ -45,7 +45,7 @@ KEPT = listed([name(0x01) + sized(b"\x0a"), name(0x02) + sized(b"")])
 SERVED = name(0x72) + DEVICE + name(0x78) + u64(START + HOUR) + sized(b"\x0b\x0c")
 NOT_REFUSED = listed([]) + NO + NO
 ENTRY_EIGHT = u64(8) + name(0x48) + name(0x47)
-ENTRY_NINE = u64(9) + name(0x49) + name(0x48)
+STRETCH = link(7, 0x47) + listed([name(0x48), name(0x49)])
 SIGNED = sized(b"\x21\x22") + sized(b"\x23")
 ADDRESS = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4433)
 HOSTS = [name(0x11) + u8(1) + YES + YES, name(0x14) + u8(3) + u8(2) + NO + NO]
@@ -180,6 +180,7 @@ def broker_and_store():
       "BrokerReadsKeptValue": request(5, name(0x05)),
       "BrokerListsKeptValues": request(6, bytes(32)),
       "ServeSync": request(7, name(0x14) + sized(b"\x51")),
+      "ReadCreation": request(8, name(0x68)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -187,15 +188,17 @@ def broker_and_store():
       "ChainHadMoved": refused(REJECTED, CHAIN_MOVED, u8(1) + listed([]) + NO + optional(link(9, 0x49))),
       "KeyEventsRead": done(2, listed([SIGNED]) + YES),
       "StoredCredentialsRead": done(3, sized(b"\x24") + u64(3) + NO),
-      "ChainRead": done(4, listed([ENTRY_EIGHT, ENTRY_NINE]) + signatures + YES),
+      "ChainRead": done(4, STRETCH + signatures + YES),
       "NoKeptValueRead": done(5, NO),
       "BrokerKeptValuesListed": done(6, listed([]) + YES),
       "SyncServed": done(7, sync),
+      "CreationRead": done(8, sized(b"\x31")),
+      "NoCreationRead": refused(REJECTED, NOT_HERE),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),
       "TakeCredentials": request(2, sized(b"\x24")),
-      "TakeChain": request(3, name(0x14) + listed([ENTRY_EIGHT, ENTRY_NINE]) + signatures),
+      "TakeChain": request(3, name(0x14) + STRETCH + signatures),
       "CarrySync": request(4, name(0x14) + sync),
     },
     ("StoreToBroker", True): {

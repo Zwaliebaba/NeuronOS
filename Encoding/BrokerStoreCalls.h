@@ -124,7 +124,7 @@ struct ReadStoredCredentials
 struct ReadChain
 {
   Crypto::Hash256 device{};
-  std::uint64_t after = 0; // the entries above this number
+  std::uint64_t after = 0; // the items above this number
 
   bool operator==(const ReadChain&) const = default;
 };
@@ -138,8 +138,17 @@ struct ServeSync
   bool operator==(const ServeSync&) const = default;
 };
 
+/// The change that created an object. The broker reads from it whose task the object is of and which device decides it,
+/// before it gives a change to that object a number. *Rejected* with NotHere where the store does not hold it.
+struct ReadCreation
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const ReadCreation&) const = default;
+};
+
 using BrokerToStore =
-  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync>;
+  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation>;
 
 struct EntriesCommitted
 {
@@ -167,7 +176,7 @@ struct StoredCredentialsRead
 
 struct ChainRead
 {
-  std::vector<ChainEntry> entries;
+  ChainStretch stretch;
   std::vector<std::vector<std::uint8_t>> signatures; // SignatureRecords: the latest held for each working key
   bool isLast = false;
 
@@ -183,8 +192,15 @@ struct SyncServed
   bool operator==(const SyncServed&) const = default;
 };
 
-using BrokerToStoreAnswer = ServiceAnswer<
-  std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed>>;
+struct CreationRead
+{
+  std::vector<std::uint8_t> change; // a Change record, whose hash is the object's name
+
+  bool operator==(const CreationRead&) const = default;
+};
+
+using BrokerToStoreAnswer = ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead,
+                                                       KeptValuesListed, SyncServed, CreationRead>>;
 
 // ── The store asks the broker ──
 
@@ -206,7 +222,7 @@ struct TakeCredentials
 struct TakeChain
 {
   Crypto::Hash256 device{};
-  std::vector<ChainEntry> entries;
+  ChainStretch stretch;
   std::vector<std::vector<std::uint8_t>> signatures; // SignatureRecords over links of it
 
   bool operator==(const TakeChain&) const = default;

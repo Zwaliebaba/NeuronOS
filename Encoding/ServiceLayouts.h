@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <span>
 #include <type_traits>
 #include <variant>
@@ -72,21 +73,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_entry.number != 0 && (_entry.number == 1) == IsZero(_entry.previous), EncodingFault::BadLink);
 }
 
-/// A stretch of one chain, by its numbers. Whether each entry names the link before it is for whoever knows the device
-/// (Encoding/SigningChain.h, LinkOf).
-template <class Archive>
-void DescribeChainEntries(Archive& _archive, typename Archive::template Field<std::vector<ChainEntry>>& _entries) noexcept
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainStretch>& _stretch) noexcept
 {
-  std::uint64_t lastNumber = 0;
-  _archive.List(_entries, 0, SERVICE_LIST_MAX,
-                [&_archive, &lastNumber](auto& _entry)
-                {
-                  Describe(_archive, _entry);
-                  // No entry has number zero, so that is the first of the list, which follows nothing here.
-                  const bool isFirst = lastNumber == 0;
-                  _archive.Require(isFirst || _entry.number - 1 == lastNumber, EncodingFault::BadLink);
-                  lastNumber = _entry.number;
-                });
+  Describe(_archive, _stretch.start);
+  // A list of names and not a set: they are in the order of the chain.
+  _archive.List(_stretch.items, 0, SERVICE_LIST_MAX, [&_archive](auto& _item) { DescribeName(_archive, _item); });
+  const std::uint64_t room = std::numeric_limits<std::uint64_t>::max() - _stretch.start.number;
+  _archive.Require(_stretch.items.size() <= room, EncodingFault::BadLink);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeptValue>& _value) noexcept

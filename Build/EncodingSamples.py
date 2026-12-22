@@ -169,22 +169,20 @@ def calls():
   delegated = name(0x74) + optional(name(0x75) + optional(name(0x76)))
   remote = POSITION + name(0x77) + u64(START) + u64(5_000_000_000) + u32(65536)
   return {
-    "ChannelRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(1) + u64(1) + listed([]) + values,
-    "ChannelWrite": VERSION + interface + u32(0) + u8(2) + intent + u8(3) + u8(1) + u64(2) + listed([u64(9), u64(4)]) + sized(b""),
-    "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + u8(2) + SIGNER + remote + plain + listed([]) + values,
-    "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + u8(2) + SIGNER + link_place(8, 0x61) + remote
+    "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + SIGNER + remote + plain + listed([]) + values,
+    "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + SIGNER + link_place(8, 0x61) + remote
                         + delegated + listed([plain]) + values,
-    "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + u8(2) + SIGNER + remote + delegated + listed([plain])
+    "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + SIGNER + remote + delegated + listed([plain])
                     + values,
   }
 
 
 def answers():
   return {
-    "AnswerDone": VERSION + u8(1) + u8(2) + u32(0) + u8(0) + u8(1) + listed([u64(5)]) + sized(b"\x01\x02\x03"),
-    "AnswerOwed": VERSION + u8(1) + u8(2) + u32(256) + u8(1) + u8(2) + listed([name(0x73) + u8(0)]) + sized(b""),
-    "AnswerRejected": VERSION + u8(10) + u8(1) + u32(4) + u8(0) + u8(1) + listed([]) + sized(b""),
-    "AnswerNeedsChecking": VERSION + u8(14) + u8(3) + u32(0) + u8(0) + u8(2) + listed([]) + sized(b""),
+    "AnswerDone": VERSION + u8(1) + u8(2) + u32(0) + u8(0) + listed([name(0x73) + u8(0)]) + sized(b"\x01\x02\x03"),
+    "AnswerOwed": VERSION + u8(1) + u8(2) + u32(256) + u8(1) + listed([name(0x73) + u8(0)]) + sized(b""),
+    "AnswerRejected": VERSION + u8(10) + u8(1) + u32(4) + u8(0) + listed([]) + sized(b""),
+    "AnswerNeedsChecking": VERSION + u8(14) + u8(3) + u32(0) + u8(0) + listed([]) + sized(b""),
   }
 
 
@@ -224,8 +222,8 @@ def launcher_records():
     ("StartGate", "ServiceStart", VERSION + u8(2) + listed([u8(1), u8(3)]) + ipv4 + u8(0)),
     ("StartBrokerWithPeer", "ServiceStart", VERSION + u8(3) + listed([u8(1), u8(2), u8(4), u8(5)]) + optional(ipv6)),
     ("StartPlacement", "ServiceStart", VERSION + u8(6) + listed([u8(1), u8(5)]) + u8(0)),
-    ("StartInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
-    ("StopInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
+    ("LauncherStartsInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
+    ("LauncherStopsInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
     ("StopService", "ServiceCall", VERSION + u8(1)),
     ("InstanceEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),

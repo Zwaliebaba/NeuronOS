@@ -218,7 +218,7 @@ struct EntryFinder
     {
       if (const auto* read = std::get_if<Encoding::ChainRead>(&*answer.results))
       {
-        longest = std::max(longest, read->entries.size());
+        longest = std::max(longest, read->stretch.items.size());
       }
     }
   }

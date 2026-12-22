@@ -11,12 +11,6 @@
 namespace Neuron::Encoding
 {
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChannelRoute>& _route) noexcept
-{
-  DescribeHandle(_archive, _route.handle);
-  DescribeHandles(_archive, _route.passedHandles);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CallRecord>& _call) noexcept
 {
   DescribeName(_archive, _call.interfaceHash);
@@ -24,25 +18,18 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _call.purpose);
   _archive.Enumerated(_call.evidence);
 
-  _archive.ChoiceNumber(_call.route);
-  if (auto* channel = std::get_if<ChannelRoute>(&_call.route); channel != nullptr)
-  {
-    Describe(_archive, *channel);
-  }
-  else if (auto* machine = std::get_if<MachineRoute>(&_call.route); machine != nullptr)
-  {
-    Describe(_archive, machine->signer);
-    const bool isFirstSend = std::holds_alternative<FirstSend>(_call.purpose);
-    _archive.Implied(machine->place, isFirstSend, [&_archive](auto& _place) { Describe(_archive, _place); });
-    DescribeLogPosition(_archive, machine->position);
-    DescribeName(_archive, machine->receiver);
-    DescribeTime(_archive, machine->signedAtNanoseconds);
-    // The time left has the bounds of a time: it is not zero, and a clock can add it up.
-    DescribeTime(_archive, machine->timeLeftNanoseconds);
-    _archive.U32(machine->answerBytesMax);
-    Describe(_archive, machine->capability);
-    DescribeCapabilities(_archive, machine->passedHandles);
-  }
+  auto& route = _call.route;
+  Describe(_archive, route.signer);
+  const bool isFirstSend = std::holds_alternative<FirstSend>(_call.purpose);
+  _archive.Implied(route.place, isFirstSend, [&_archive](auto& _place) { Describe(_archive, _place); });
+  DescribeLogPosition(_archive, route.position);
+  DescribeName(_archive, route.receiver);
+  DescribeTime(_archive, route.signedAtNanoseconds);
+  // The time left has the bounds of a time: it is not zero, and a clock can add it up.
+  DescribeTime(_archive, route.timeLeftNanoseconds);
+  _archive.U32(route.answerBytesMax);
+  Describe(_archive, route.capability);
+  DescribeCapabilities(_archive, route.passedHandles);
   _archive.Bytes(_call.values, 0, CALL_RECORD_BYTES_MAX);
 }
 
@@ -58,18 +45,13 @@ std::expected<CallRecord, EncodingFault> ReadCallRecord(std::span<const std::uin
 
 std::expected<Crypto::Hash256, EncodingFault> FingerprintOf(const CallRecord& _call) noexcept
 {
-  const auto* route = std::get_if<MachineRoute>(&_call.route);
-  if (route == nullptr)
-  {
-    return std::unexpected(EncodingFault::Contradiction);
-  }
   LayoutWriter writer(CALL_RECORD_BYTES_MAX);
   DescribeVersion(writer, REQUEST_VERSION);
   DescribeName(writer, _call.interfaceHash);
   writer.U32(_call.operation);
   writer.Enumerated(_call.evidence);
-  DescribeName(writer, route->capability.object);
-  writer.List(route->passedHandles, 0, CALL_HANDLES_MAX,
+  DescribeName(writer, _call.route.capability.object);
+  writer.List(_call.route.passedHandles, 0, CALL_HANDLES_MAX,
               [&writer](const RemoteCapability& _handle) { DescribeName(writer, _handle.object); });
   writer.Bytes(_call.values, 0, CALL_RECORD_BYTES_MAX);
   const auto bytes = writer.Finish();

@@ -55,9 +55,9 @@ public:
 
   TEST_METHOD(CallsAndAnswers)
   {
-    RequireSample(SAMPLE_START_INSTANCE, Encoding::LauncherCall{Encoding::StartInstance{1}}, Encoding::WriteLauncherCall,
+    RequireSample(SAMPLE_LAUNCHER_STARTS_INSTANCE, Encoding::LauncherCall{Encoding::StartInstance{1}}, Encoding::WriteLauncherCall,
                   Encoding::ReadLauncherCall);
-    RequireSample(SAMPLE_STOP_INSTANCE, Encoding::LauncherCall{Encoding::StopInstance{Encoding::INSTANCE_NUMBER_MAX}},
+    RequireSample(SAMPLE_LAUNCHER_STOPS_INSTANCE, Encoding::LauncherCall{Encoding::StopInstance{Encoding::INSTANCE_NUMBER_MAX}},
                   Encoding::WriteLauncherCall, Encoding::ReadLauncherCall);
     RequireSample(SAMPLE_NUMBER_IN_USE, Encoding::LauncherAnswer::NumberInUse, Encoding::WriteLauncherAnswer,
                   Encoding::ReadLauncherAnswer);
@@ -117,8 +117,8 @@ public:
 
   TEST_METHOD(ACallToTheLauncherIsAlwaysAsLong)
   {
-    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_START_INSTANCE).size());
-    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_STOP_INSTANCE).size());
+    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCHER_STARTS_INSTANCE).size());
+    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCHER_STOPS_INSTANCE).size());
     Assert::AreEqual(Encoding::LAUNCHER_ANSWER_BYTES, BytesOf(SAMPLE_NUMBER_IN_USE).size());
     RequireFault(EncodingFault::TooLarge, Encoding::ReadLauncherCall(std::vector<std::uint8_t>(Encoding::LAUNCHER_RECORD_BYTES_MAX + 1)));
   }
