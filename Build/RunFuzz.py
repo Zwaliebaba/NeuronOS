@@ -17,6 +17,9 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
 
+  StoreFuzz       the seeds are byte stores, framed here as ADR-025 says: whole, torn, damaged and barely begun. It
+                  needs neither ncc nor Pasm.
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, a block and a counted array with runs of several kinds, splittable links and protocols over several states.
 Without it no seed of DescriptionFuzz names another interface, and a minute of mutation does not make one.
@@ -251,12 +254,50 @@ def ipc_scripts(_arguments, seeds):
   return True
 
 
+def crc32c(data):
+  """CRC-32C (Castagnoli), a bit at a time: the seeds are small. Platform/Crc32c.cpp is checked against the published
+  answers, and a seed whose CRC it did not agree with would be a store with no record in it."""
+  remainder = 0xFFFFFFFF
+  for byte in data:
+    remainder ^= byte
+    for _ in range(8):
+      remainder = (remainder >> 1) ^ (0x82F63B78 if remainder & 1 else 0)
+  return remainder ^ 0xFFFFFFFF
+
+
+def write_stores(_arguments, seeds):
+  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one."""
+  def framed(record):
+    length = len(record).to_bytes(4, "little")
+    return length + crc32c(length + record).to_bytes(4, "little") + record
+
+  header = b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4)
+  records = [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))]
+  whole = header + b"".join(framed(record) for record in records)
+  stores = {
+    "Empty": header,
+    "One": header + framed(b"one"),
+    "Whole": whole,
+    "Torn": whole[:-3],
+    "TornHeader": whole + framed(b"next")[:5],
+    "Zeros": whole + bytes(32),
+    "Damaged": whole[:40] + bytes([whole[40] ^ 1]) + whole[41:],
+    "BarelyBegun": header[:7],
+    "LaterVersion": header[:8] + b"\2" + whole[9:],
+  }
+  for name, store in stores.items():
+    (seeds / f"{name}.store").write_bytes(store)
+  print(f"RunFuzz: {len(stores)} stores written")
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
   "EncodingFuzz": write_encoding_samples,
   "IpcFuzz": ipc_scripts,
+  "StoreFuzz": write_stores,
 }
 
 
