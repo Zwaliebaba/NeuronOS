@@ -241,6 +241,12 @@ Not yet built by MSVC.
   the broker answers that it is refused as the log stands, and sync asks again for it only after the log has
   changed. A device that makes its own suspensions push each other out leaves one name for each, which the limit on
   events of one signer in a period keeps small. Sync's thread owns how this is written into ADR-062.
+- A dropped event can count again, when what voided it is voided in turn. Its name is still listed, so no peer
+  offers it by itself. So whenever a holder's key-event log changes, it asks its peers again for the bodies of the
+  names it has dropped, and shows the broker what it gets. That is the holder the harness models, which is offered
+  everything again until nothing changes. Key events are rare, and a peer that has dropped a body answers nothing,
+  so the cost is one round of asking for each change. A dropped suspension keeps its entry on its signer's chain,
+  so it costs about a hundred bytes on disk and not thirty-two.
 - A removal by omission is not a removal: a replacement that leaves a device's addition unnamed voids it, and while
   a contest lasts that is kept, but a switch that names the addition brings the device back. The broker removes a
   device with a removal.
