@@ -212,10 +212,10 @@ public:
         switch (choose(13))
         {
         case 0:
-          queue.PressKey(KEYS[choose(KEYS.size())]);
+          queue.PressKey(KEYS[choose(static_cast<std::uint32_t>(KEYS.size()))]);
           break;
         case 1:
-          queue.ReleaseKey(KEYS[choose(KEYS.size())]);
+          queue.ReleaseKey(KEYS[choose(static_cast<std::uint32_t>(KEYS.size()))]);
           break;
         case 2:
           queue.PressButton(button, place, place);
