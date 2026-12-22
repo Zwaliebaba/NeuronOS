@@ -75,7 +75,7 @@ package's row in [Status.md](Status.md).
 | UDP in the Windows port | Opus 5.6 | 037 | P09, P19 |
 | Storage in the Windows port | Opus 5.6 | 035–036 | P11, P17, P19 |
 | The signature scheme | Opus 5.6 | 030–031 | P08, P17 |
-| Key wrapping, key derivation, the authenticated cipher and the session's handshake | Opus 5.6 | 038–040 | P20, P21 |
+| Key wrapping, key derivation, the authenticated cipher and the session's handshake; then the epoch record, a wrap handed out later, and the chunk format | Opus 5.6 | 038–040, 049 | P20, P21, P24 |
 
 Number 041 was set aside for this plan and stays unused: a plan is not an engineering decision.
 
@@ -84,7 +84,7 @@ Number 041 was set aside for this plan and stays unused: a plan is not an engine
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
 | **P01** | Empty projects and registries | The new directories above; `NeuronCore.slnx`, `.clang-tidy`, `CheckProjectFiles.py`, AGENTS.md §2 | — | Sonnet 5.6 | Every project above builds empty on both processors, each suite has its `SuiteSmoke`, and the checker holds the graph. A project still empty at M3 is removed |
-| **P02** | Canonical encodings: key events, working-key certificates, tokens, hosting decisions, changes, chain links, manifests, epoch records, intents, call records and their answers, sync messages, the datagram's header | `Encoding`, `Crypto/HashKind.h` | P01 | Opus 5.6 | Each record has one spelling, a round-trip test, known bytes written out by hand, a refusal for each rule, and a fuzz target. Every hash kind the design will need is numbered here at once. Keys and signatures carry an algorithm and a length (AGENTS.md R28) |
+| **P02** | Canonical encodings: key events, working-key certificates, tokens, hosting decisions, changes, chain links, manifests, intents, call records and their answers, sync messages, the datagram's header | `Encoding`, `Crypto/HashKind.h` | P01 | Opus 5.6 | Each record has one spelling, a round-trip test, known bytes written out by hand, a refusal for each rule, and a fuzz target. Every hash kind the design will need is numbered here at once. Keys and signatures carry an algorithm and a length (AGENTS.md R28) |
 | **P03** | IPC: which message goes on which channel, matching a reply to its request, cancelling, backpressure, splitting above the channel's ceiling, a peer that restarts | `Ipc` | P01, P02 for the call record | Opus 5.6 | Every pair of processes in [Platform.md](Platform.md#what-neuroncore-is-on-a-machine) has its messages listed. Launcher requests have a fixed shape. No queue is without a bound |
 | **P04** | The simulated port: many installations in one process, from one seed, with links that cut, processes that stop, clocks that skew and writes that fail | `Tools/SimulatedPlatform` | P01 | Opus 5.6 | It passes the parts of `PlatformTests` that are not about confinement. One seed always gives one run. A crash keeps exactly what `StoreDurable` counted, and may keep more |
 | **P05** | Splittable links in the runtime: deadlines, outcomes whose effect is unknown, `retryi`, handles as values | `Runtime` | — | Opus 5.6 | `SplittableNotBuilt`, `HandleValuesNotBuilt` and `UnknownNotBuilt` are gone, each with tests in `.pasm`, and `ComponentFuzz` still runs clean |
@@ -122,7 +122,7 @@ before it in the same directory.
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
-| **P20** | Encrypted objects: key epochs, a subkey for each writer, wraps for devices and the recovery key; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
+| **P20** | Encrypted objects, using the formats of ADR-049 in the services: starting an epoch, wrapping for devices and the recovery key, handing out a wrap; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
 | **P21** | The real session: the handshake, new keys at intervals, the replay window, a changed address | `Session`, `GateCore` | P19, the encryption thread | Opus 5.6 | A replayed, altered or reordered datagram changes nothing, and both ends are devices the log names |
 | **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested* | `BrokerCore` | P19, rules; after P20 | Opus 5.6 | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included |
 | **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
@@ -164,7 +164,7 @@ number that is not used stays unused.
 | Package | ADRs | Package | ADRs |
 |---|---|---|---|
 | P01 | 042 | P07 | 048, 053 |
-| P02 | 043 | P08 | 049, 050 |
+| P02 | 043 | P08 | 050, 110 |
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
