@@ -15,6 +15,7 @@
     <ClCompile Include="PreprocessorTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="ProtocolCheckTests.cpp" />
+    <ClCompile Include="SplittableCallTests.cpp" />
     <ClCompile Include="TypeTableTests.cpp" />
     <ClCompile Include="WarningTests.cpp" />
   </ItemGroup>

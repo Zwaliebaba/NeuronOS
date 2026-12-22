@@ -3,9 +3,8 @@
 **Status:** in force in the code. Fourteen points are the owner's decisions of 2026-12-19 and are
 marked *(owner)*; five of them changed what was first built — three answering the independent
 review, two answering what this ADR first left open — and each says so. Everything else was
-settled while building, from [Components.md](../Components.md#interfaces), and is for the owner
-to confirm. This is the least
-reviewed part of the design, so the list is long on purpose.
+settled while building, from [Components.md](../Components.md#interfaces), and was
+confirmed by the owner, as written, on 2026-12-22.
 
 ## Context
 
@@ -293,11 +292,14 @@ settled (AGENTS.md §3).
 ## Open, for the owner
 
 - **An outcome whose effect is unknown**, from a provided interface or from an exported
-  function, waits for `retryi`.
+  function, waits for `retryi`. *Settled for splittable links by
+  [ADR-046](ADR-046-splittable-links-in-the-runtime.md), which also starts an instance whose
+  interfaces are splittable or pass handles.*
 - *(owner)* **On a splittable interface the slot after the handle is the time to wait**, as the
   design says, and the decoder reads the first parameter there. Nothing reaches that today, since
   an instance with a splittable interface is not started. The design stays, and the first
-  splittable link moves the parameters up by one. The independent review found it.
+  splittable link moves the parameters up by one. The independent review found it. *Done in
+  ADR-046.*
 - **A call from outside is not held to a ceiling of its own**: its bytes are already in memory
   when it arrives. The port will need one where they come off a channel.
 - **Points 6 and 7 could be the other way round.** A call with a bad address made to a component

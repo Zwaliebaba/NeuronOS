@@ -127,7 +127,6 @@ void Type(std::vector<SequenceOperation>& _operations, std::uint64_t _height, st
   }
 }
 
-const Merge::HeldChanges NOTHING_HELD;
 } // namespace
 
 TEST_CLASS(SequenceTests)
@@ -136,7 +135,7 @@ public:
   TEST_METHOD(AnEmptySequenceShowsNothing)
   {
     const Merge::Sequence target;
-    Assert::IsTrue(target.Elements(NOTHING_HELD).empty());
+    Assert::IsTrue(target.Elements(Merge::HeldChanges{}).empty());
     Assert::AreEqual<std::size_t>(0u, target.OperationCount());
   }
 
@@ -149,8 +148,8 @@ public:
     {
       Assert::IsTrue(ApplyTo(target, operation) == Merge::ApplyResult::Applied);
     }
-    Assert::IsTrue(Read(target, NOTHING_HELD) == "hello");
-    const std::vector<Merge::SequenceElement> elements = target.Elements(NOTHING_HELD);
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == "hello");
+    const std::vector<Merge::SequenceElement> elements = target.Elements(Merge::HeldChanges{});
     Assert::IsTrue(elements[1].id == MakeId(1, 1, 0, 1));
   }
 
@@ -161,10 +160,10 @@ public:
     Assert::IsTrue(target.Apply(Insert(MakeId(1, 9), Merge::SEQUENCE_START, 'a')) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Insert(MakeId(2, 9, 1), MakeId(1, 9), 'c')) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Insert(MakeId(3, 1), MakeId(1, 9), 'b')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == "abc");
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == "abc");
     // And at the front.
     Assert::IsTrue(target.Apply(Insert(MakeId(4, 1, 1), Merge::SEQUENCE_START, '>')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == ">abc");
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == ">abc");
   }
 
   TEST_METHOD(RunsTypedAtOnePlaceOnTwoDevicesDoNotMix)
@@ -178,7 +177,7 @@ public:
                     [&](const std::vector<std::size_t>& _order)
                     {
                       // Device 3's change has the greater id of the two at height 2, so its run comes first.
-                      Assert::IsTrue(Read(Deliver(operations, _order), NOTHING_HELD) == "[twoone]");
+                      Assert::IsTrue(Read(Deliver(operations, _order), Merge::HeldChanges{}) == "[twoone]");
                     });
   }
 
@@ -191,7 +190,7 @@ public:
     // Device 1 removes "b" while device 2 inserts "x" after it.
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(2, 1, 1), {MakeId(1, 1, 0, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Insert(MakeId(2, 2), MakeId(1, 1, 0, 1), 'x')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == "axc");
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == "axc");
     Assert::AreEqual<std::size_t>(5u, target.OperationCount());
   }
 
@@ -228,12 +227,12 @@ public:
   {
     Merge::Sequence target;
     Assert::IsTrue(target.Apply(Insert(MakeId(1, 1, 0, 2), MakeId(1, 1, 0, 1), 'c')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
     Assert::IsTrue(target.Apply(Insert(MakeId(1, 1, 0, 1), MakeId(1, 1, 0, 0), 'b')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(2, 1, 1), {MakeId(1, 1, 0, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Insert(MakeId(1, 1, 0, 0), Merge::SEQUENCE_START, 'a')) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == "ac");
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == "ac");
   }
 
   TEST_METHOD(AnOperationThatComesTwiceChangesNothing)
@@ -244,7 +243,7 @@ public:
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(2, 1, 1), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(2, 1, 1), {MakeId(1, 1)}}) == Merge::ApplyResult::AlreadyApplied);
     Assert::AreEqual<std::size_t>(2u, target.OperationCount());
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
   }
 
   TEST_METHOD(AnIdWithOtherContentIsAMismatchAndTheFirstStays)
@@ -258,7 +257,7 @@ public:
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(3, 3), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SequenceRemove{MakeId(3, 3), {MakeId(2, 2)}}) == Merge::ApplyResult::Mismatch);
     Assert::IsTrue(target.Apply(Insert(MakeId(3, 3), Merge::SEQUENCE_START, 'z')) == Merge::ApplyResult::Mismatch);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == "b");
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == "b");
   }
 
   TEST_METHOD(WhatBreaksARuleIsRefused)
@@ -291,7 +290,7 @@ public:
       Assert::IsTrue(target.Apply(Insert(id, after, 'a')) == Merge::ApplyResult::Applied);
       after = id;
     }
-    Assert::AreEqual<std::size_t>(LETTER_COUNT, target.Elements(NOTHING_HELD).size());
+    Assert::AreEqual<std::size_t>(LETTER_COUNT, target.Elements(Merge::HeldChanges{}).size());
   }
 
   TEST_METHOD(EveryOrderOfSevenOperationsReadsTheSameUnderEachChoiceOfHeldDevices)
@@ -358,7 +357,7 @@ public:
           heights[device] = std::max(heights[device], heights[other]);
           continue;
         }
-        const std::vector<Merge::SequenceElement> shown = devices[device].Elements(NOTHING_HELD);
+        const std::vector<Merge::SequenceElement> shown = devices[device].Elements(Merge::HeldChanges{});
         heights[device] += 1;
         const Merge::OperationId id = MakeId(heights[device], static_cast<std::uint8_t>(device + 1), step);
         if (action == 1 && !shown.empty())
@@ -374,7 +373,7 @@ public:
           // Where the device put it is where the device then sees it.
           Assert::IsTrue(ApplyTo(devices[device], operations.back()) == Merge::ApplyResult::Applied);
           heldOperations[device].push_back(operations.size() - 1);
-          const std::vector<Merge::SequenceElement> afterwards = devices[device].Elements(NOTHING_HELD);
+          const std::vector<Merge::SequenceElement> afterwards = devices[device].Elements(Merge::HeldChanges{});
           Assert::IsTrue(afterwards[place].id == id);
           continue;
         }

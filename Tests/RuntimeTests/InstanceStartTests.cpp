@@ -252,22 +252,34 @@ public:
     }
   }
 
-  TEST_METHOD(ASplittableLinkIsNotCarriedYet)
+  TEST_METHOD(ASplittableLinkLeavesTheInstance)
   {
-    Expect(StartFault::SplittableNotBuilt, {{SPLITTABLE_IMPORT, {Group::ToProvided(0)}}},
+    // Either side of one starts: the embedding program is the way across.
+    Expect(StartFault::None, {{SPLITTABLE_IMPORT, {Group::ToProvided(0)}}}, {Group::Provides{.part = 0, .interfaceIndex = 0}});
+    Expect(StartFault::None, {{SPLITTABLE_EXPORT, {}}});
+    // Both in one instance, joined to each other, do not: each side is placed on its own.
+    Expect(StartFault::SplittableInside, {{SPLITTABLE_IMPORT, {Group::ToComponent(1, 0)}}, {SPLITTABLE_EXPORT, {}}});
+    // The two may share an instance when the link between them goes out of it.
+    Expect(StartFault::None, {{SPLITTABLE_IMPORT, {Group::ToProvided(0)}}, {SPLITTABLE_EXPORT, {}}},
            {Group::Provides{.part = 0, .interfaceIndex = 0}});
-    Expect(StartFault::SplittableNotBuilt, {{SPLITTABLE_EXPORT, {}}});
-    // Whichever side it is on, and though both sides hold the same interface.
-    Expect(StartFault::SplittableNotBuilt, {{SPLITTABLE_IMPORT, {Group::ToComponent(1, 0)}}, {SPLITTABLE_EXPORT, {}}});
-    Expect(StartFault::SplittableNotBuilt, {{STRANGER, {}}, {SPLITTABLE_EXPORT, {}}});
   }
 
-  TEST_METHOD(AnInterfaceThatPassesHandlesIsVerifiedAndNotStartedYet)
+  TEST_METHOD(WhatAnInterfaceMayNotSayOfItsHandles)
   {
-    // Both of these verify: the helper fails the test otherwise.
-    Expect(StartFault::HandleValuesNotBuilt, {{PASSES_A_HANDLE, {}}});
-    Expect(StartFault::HandleValuesNotBuilt, {{PASSES_ITSELF, {}}});
-    Expect(StartFault::HandleValuesNotBuilt, {{STRANGER, {}}, {PASSES_ITSELF, {}}});
+    // Each of these verifies: the helper fails the test otherwise.
+    Expect(StartFault::None, {{PASSES_A_HANDLE, {}}});
+    // A handle that comes back is given: there is no call left for it to be lent for.
+    Expect(StartFault::LentResult, {{PASSES_ITSELF, {}}});
+    Expect(StartFault::LentResult, {{STRANGER, {}}, {PASSES_ITSELF, {}}});
+    // A call on a fused handle takes no deadline, so such a handle does not cross to where it would need one.
+    std::string text(PASSES_A_HANDLE);
+    text.replace(text.find("Store fused"), std::string_view("Store fused").size(), "Store splittable");
+    Expect(StartFault::FusedAcrossSplittable, {{text, {}}});
+    text.replace(text.find("Reader fused"), std::string_view("Reader fused").size(), "Reader splittable");
+    Expect(StartFault::None, {{text, {}}});
+    // The other way round is no such thing: a splittable handle is as good across a fused link.
+    text.replace(text.find("Store splittable"), std::string_view("Store splittable").size(), "Store fused");
+    Expect(StartFault::None, {{text, {}}});
   }
 };
 

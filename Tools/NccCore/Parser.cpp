@@ -20,7 +20,7 @@ constexpr std::array KEYWORDS = std::to_array<std::string_view>(
    "return",   "short",      "signed",    "sizeof",         "static",        "static_assert", "struct",      "switch",     "thread_local",
    "true",     "typedef",    "typeof",    "typeof_unqual",  "union",         "unsigned",      "void",        "volatile",   "while",
    "_Alignas", "_Alignof",   "_Atomic",   "_BitInt",        "_Bool",         "_Complex",      "_Decimal128", "_Decimal32", "_Decimal64",
-   "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local", "__nc_import"});
+   "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local", "__nc_import",   "__nc_retry"});
 
 constexpr std::array TYPE_START_WORDS = std::to_array<std::string_view>(
   {"alignas", "bool",    "char",   "const",    "double",        "enum",       "float",      "int",       "long",     "restrict",

@@ -1,8 +1,9 @@
 # ADR-007 — What the interpreter decides where the design is silent
 
 **Status:** in force in the code. Settled while writing the interpreter, from
-[Components.md](../Components.md); for the owner to confirm, but for the one point marked
-*(owner)*. Nothing here was measured: where a choice is about speed, it says so.
+[Components.md](../Components.md); the one point marked *(owner)* was decided by the owner, who
+confirmed the rest, as written, on 2026-12-22. Nothing here was measured: where a choice is about
+speed, it says so.
 
 ## Context
 

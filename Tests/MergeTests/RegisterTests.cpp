@@ -102,7 +102,6 @@ using Shown = std::vector<std::pair<Merge::OperationId, Merge::Value>>;
   return shown;
 }
 
-const Merge::HeldChanges NOTHING_HELD;
 } // namespace
 
 TEST_CLASS(RegisterTests)
@@ -111,7 +110,7 @@ public:
   TEST_METHOD(AnEmptyRegisterShowsNothing)
   {
     const Merge::Register target;
-    Assert::IsTrue(target.Values(NOTHING_HELD).empty());
+    Assert::IsTrue(target.Values(Merge::HeldChanges{}).empty());
     Assert::IsTrue(target.Unreplaced().empty());
   }
 
@@ -120,7 +119,7 @@ public:
     Merge::Register target;
     Assert::IsTrue(target.Apply({MakeId(1, 1), MakeValue("first"), {}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("second"), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(2, 2), MakeValue("second")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(2, 2), MakeValue("second")}});
     Assert::IsTrue(target.Unreplaced() == std::vector<Merge::OperationId>{MakeId(2, 2)});
     Assert::AreEqual<std::size_t>(2u, target.OperationCount());
   }
@@ -132,11 +131,11 @@ public:
     Assert::IsTrue(target.Apply({MakeId(2, 3), MakeValue("three"), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("two"), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     // In the order of the ids, whatever order they came in.
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(2, 2), MakeValue("two")}, {MakeId(2, 3), MakeValue("three")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(2, 2), MakeValue("two")}, {MakeId(2, 3), MakeValue("three")}});
     Assert::IsTrue(target.Unreplaced() == std::vector<Merge::OperationId>{MakeId(2, 2), MakeId(2, 3)});
 
     Assert::IsTrue(target.Apply({MakeId(3, 1, 1), MakeValue("chosen"), target.Unreplaced()}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(3, 1, 1), MakeValue("chosen")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(3, 1, 1), MakeValue("chosen")}});
   }
 
   TEST_METHOD(AWriteReplacesEverythingInItsPastHeldOrNot)
@@ -187,10 +186,10 @@ public:
   {
     Merge::Register target;
     Assert::IsTrue(target.Apply({MakeId(3, 3), MakeValue("last"), {MakeId(2, 2)}}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(3, 3), MakeValue("last")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(3, 3), MakeValue("last")}});
     Assert::IsTrue(target.Apply({MakeId(1, 1), MakeValue("first"), {}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("middle"), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(3, 3), MakeValue("last")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(3, 3), MakeValue("last")}});
   }
 
   TEST_METHOD(AnOperationThatComesTwiceChangesNothing)
@@ -209,7 +208,7 @@ public:
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("second"), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("other"), {MakeId(1, 1)}}) == Merge::ApplyResult::Mismatch);
     Assert::IsTrue(target.Apply({MakeId(2, 2), MakeValue("second"), {}}) == Merge::ApplyResult::Mismatch);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(2, 2), MakeValue("second")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(2, 2), MakeValue("second")}});
   }
 
   TEST_METHOD(ANameMustPointBackwards)
@@ -224,7 +223,7 @@ public:
     // An earlier operation of its own change is behind it.
     Assert::IsTrue(target.Apply({MakeId(2, 1, 0, 0), MakeValue("x"), {}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply({MakeId(2, 1, 0, 1), MakeValue("y"), {MakeId(2, 1, 0, 0)}}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Shown{{MakeId(2, 1, 0, 1), MakeValue("y")}});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Shown{{MakeId(2, 1, 0, 1), MakeValue("y")}});
   }
 
   TEST_METHOD(AListOfNamesIsAscendingWithNoneTwiceAndNotTooLong)

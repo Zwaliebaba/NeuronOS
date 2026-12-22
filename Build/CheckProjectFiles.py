@@ -90,6 +90,16 @@ PROJECTS = {
   "PCode": "PCode",
   "Runtime": "Runtime",
   "Platform": "Platform",
+  "Session": "Session",
+  "Sync": "Sync",
+  "LauncherCore": "LauncherCore",
+  "GateCore": "GateCore",
+  "PlacementCore": "PlacementCore",
+  "BrokerCore": "BrokerCore",
+  "ObjectStoreCore": "ObjectStoreCore",
+  "RuntimeServiceCore": "RuntimeServiceCore",
+  "InstanceCore": "InstanceCore",
+  "FixtureCore": "Tools/FixtureCore",
   "Encoding": "Encoding",
   "Ipc": "Ipc",
   "Merge": "Merge",
@@ -99,6 +109,14 @@ PROJECTS = {
   "Pasm": "Tools/Pasm",
   "NccCore": "Tools/NccCore",
   "Ncc": "Tools/Ncc",
+  "Launcher": "Launcher",
+  "Gate": "Gate",
+  "Placement": "Placement",
+  "Broker": "Broker",
+  "ObjectStore": "ObjectStore",
+  "RuntimeService": "RuntimeService",
+  "Instance": "Instance",
+  "Fixture": "Tools/Fixture",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
@@ -112,6 +130,16 @@ PROJECTS = {
   "IpcTests": "Tests/IpcTests",
   "MergeTests": "Tests/MergeTests",
   "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
+  "SessionTests": "Tests/SessionTests",
+  "SyncTests": "Tests/SyncTests",
+  "LauncherCoreTests": "Tests/LauncherCoreTests",
+  "GateCoreTests": "Tests/GateCoreTests",
+  "PlacementCoreTests": "Tests/PlacementCoreTests",
+  "BrokerCoreTests": "Tests/BrokerCoreTests",
+  "ObjectStoreCoreTests": "Tests/ObjectStoreCoreTests",
+  "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
+  "InstanceCoreTests": "Tests/InstanceCoreTests",
+  "FixtureCoreTests": "Tests/FixtureCoreTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "Hello": "Apps/Hello",
@@ -123,7 +151,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -137,7 +165,7 @@ FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
-TOOL_FRONT_PROJECTS = {"Pasm", "Ncc"}
+TOOL_FRONT_PROJECTS = {"Pasm", "Ncc", "Fixture"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
@@ -181,6 +209,35 @@ ALLOWED_DEPENDENCIES = {
   "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
   "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  # The services, their programs and the rest of ADR-042.
+  "Session": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "SessionTests": {"Session", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "Sync": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "LauncherCoreTests": {"LauncherCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "GateCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCore": {"Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStoreCore": {"Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCore": {"Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCoreTests": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Broker": {"BrokerCore", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStore": {"ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
 }
