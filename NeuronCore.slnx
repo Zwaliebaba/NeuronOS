@@ -156,7 +156,34 @@
     <Build Solution="Fuzz|*" Project="false" />
   </Project>
   <Folder Name="/Apps/">
+    <Project Path="Apps/Caller/Caller.vcxproj" Id="0f260908-b4ed-5be3-a05e-8d3e19ae7a98">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Apps/Hello/Hello.vcxproj" Id="1868f668-fdca-4132-81fa-54c03842b3e8">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Apps/Ledger/Ledger.vcxproj" Id="fad87a5a-85ea-50e8-a626-7187cac203e8">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Apps/Tally/Tally.vcxproj" Id="4804dafb-6537-53b3-a5d1-522e2d738ce9">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Asan|*" Project="Debug" />
       <BuildType Solution="Fuzz|*" Project="Debug" />
