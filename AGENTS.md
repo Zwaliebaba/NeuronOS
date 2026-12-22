@@ -215,7 +215,7 @@ Tools/                  ← development tools and what only they and the tests u
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
 │   NccCoreTests and one <Library>Tests for every library above
-│                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+│                       ← one suite per library; RuntimeTests and InstanceCoreTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and the suites
 │                         of Ipc, Session, Sync and the services SimulatedPlatform
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)

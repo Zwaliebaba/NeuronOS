@@ -1,10 +1,19 @@
 // Instance/Main.cpp
 //
-// A placeholder for the program. It calls InstanceCore's placeholder, so that the build proves it links its library.
+// The process an instance runs in: it opens its port and runs InstanceCore's program on it (ADR-058).
 #include "pch.h"
-#include "InstanceCore/InstanceCoreSmoke.h"
+
+#include "InstanceCore/InstanceProgram.h"
+#include "Platform/OpenPort.h"
+#include "Platform/Program.h"
 
 int main()
 {
-  return Neuron::InstanceCore::InstanceCoreSmokeValue() == 1 ? 0 : 1;
+  const auto port = Neuron::Platform::OpenPort();
+  if (!port)
+  {
+    return static_cast<int>(Neuron::InstanceCore::InstanceExit::ChannelFailed);
+  }
+  Neuron::InstanceCore::InstanceProgram program(**port);
+  return static_cast<int>(Neuron::Platform::RunProgram(**port, program));
 }
