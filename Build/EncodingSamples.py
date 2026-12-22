@@ -25,7 +25,8 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
 
 # The kinds of a hash (Design/Objects.md, "What an object is").
 KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
-KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST = range(9, 16)
+KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST, \
+  KIND_CHAIN_LINK = range(9, 17)
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
@@ -235,14 +236,24 @@ def samples():
   return found
 
 
+def follow_chain(device, items):
+  """The link after the last of `items`, the names of the first items on the chain of `device`."""
+  previous = ZEROS
+  for number, item in enumerate(items, start=1):
+    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + item)
+  return previous
+
+
 def named_values():
-  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, and what a
-  wrap is bound to."""
+  """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, a chain's
+  links, and what a wrap is bound to."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
     "DerivedIntent": hash_of(KIND_INTENT, name(0x72) + u64(3)),
     "RequestFingerprint": hash_of(KIND_REQUEST, request),
+    "FirstLink": follow_chain(name(0x11), [name(0xB1)]),
+    "ThirdLink": follow_chain(name(0x11), [name(0xB1), name(0xB2), name(0xB3)]),
     "EpochContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_EPOCH) + epoch_head()),
     "GrantContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_KEY_GRANT) + grant_head()),
   }

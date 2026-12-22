@@ -1,15 +1,15 @@
 # The compiler
 
-**Status:** a draft for the owner's review, written 2026-12-19 and brought up to date with `main`
-the same day, after the tools moved to `Tools/`. Stage 1 is built the same day, and
-[ADR-012](ADR/ADR-012-ncc-stage-one.md) records what was built, what it took from this draft, and
-what it chose where this draft was silent; nothing in it has been measured. The owner's
-decisions are marked *(owner)*: five of that day, and later the reference compiler, the split of
-stage 2 and the shape of the allocator. Everything else is
-proposed here, and the points that needed the owner are gathered in
-[Open, for the owner](#open-for-the-owner); the owner confirmed their proposals the same day. It builds on [Components.md](Components.md), which says
-what the compiler accepts and what it writes, and on
-[ADR-004](ADR/ADR-004-what-the-verifier-refuses.md),
+**Status:** accepted by the owner, 2026-12-22. It was written as a draft on 2026-12-19 and brought
+up to date with `main` the same day, after the tools moved to `Tools/`. All of [the
+stages](#the-stages), 1 to 3c, are built, as of 2026-12-20. [ADR-012](ADR/ADR-012-ncc-stage-one.md)
+records stage 1: what was built, what it took from this draft, and what it chose where this draft
+was silent. The later stages have ADRs of their own, linked where each stage is described. The
+owner's decisions are marked *(owner)*: five of that day, and later the reference compiler, the
+split of stage 2 and the shape of the allocator. Everything else was proposed here, and the points
+that needed the owner are gathered in [Open, for the owner](#open-for-the-owner); the owner
+confirmed their proposals the same day. It builds on [Components.md](Components.md), which says what
+the compiler accepts and what it writes, and on [ADR-004](ADR/ADR-004-what-the-verifier-refuses.md),
 [ADR-009](ADR/ADR-009-calls-across-an-interface.md),
 [ADR-010](ADR/ADR-010-one-writer-of-a-component.md) and
 [ADR-011](ADR/ADR-011-development-tools-live-in-tools.md).
@@ -525,7 +525,7 @@ Each construct becomes its instruction, and gets whatever that instruction does.
 ## What the compiler knows beyond a header
 
 Components.md has each such addition be an ADR, and defers the attributes the macros expand to.
-This is the draft for that ADR.
+This section stands in for that ADR.
 
 - **Each marker expands to a C23 attribute with the prefix `nc`**: `[[nc::interface(fused)]]`,
   `[[nc::states(Type)]]`, `[[nc::read]]`, `[[nc::write]]`, `[[nc::protocol(from, done, none)]]`,
@@ -551,9 +551,10 @@ This is the draft for that ADR.
   | The handle of an import | Its number |
   | Where the heap begins and ends: `__nc_heap_begin`, `__nc_heap_end` | Two addresses the compiler knows ([ADR-017](ADR/ADR-017-the-allocator.md)) |
 
-- **`retryi` has no spelling yet.** No splittable link is started
-  ([ADR-009](ADR/ADR-009-calls-across-an-interface.md)), and how an app asks for a retry is
-  settled with them.
+- **`retryi` is spelled `NC_RETRY(call)`**, which `Nc.h` makes `__nc_retry(call)`: the call, made as a
+  retry of the write that is unresolved on its handle. The call is of a write on a splittable
+  interface this component imports, and anything else is an error
+  ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)).
 
 ## The stages
 
@@ -683,7 +684,7 @@ The owner confirmed each proposal below on 2026-12-19, with what was chosen whil
    not include. Proposed: the compiler works out as little as C requires and a test holds the two
    together. Moving that header into `PCode` would give one definition and no test to keep.
 5. **The attributes, the macro that names this compiler, and the built-in functions**
-   ([above](#what-the-compiler-knows-beyond-a-header)). Their spellings are drafts.
+   ([above](#what-the-compiler-knows-beyond-a-header)). Their spellings are the ones above.
 6. **Components.md says nothing stops the core from being compiled to P-code later.** That was
    written before NeuronCore's own code moved to C++. The core is C++23 with the standard
    library, and the compiler in this tree compiles C. Either the sentence goes, or the compiler
@@ -706,7 +707,6 @@ Decided later. Not to be read as decided by omission.
   ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **A function of more than 65,536 slots.**
 - **The names-and-lines object's format**, with Components.md.
-- **How an app asks for a retry**, and everything else a splittable link needs from C.
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.
