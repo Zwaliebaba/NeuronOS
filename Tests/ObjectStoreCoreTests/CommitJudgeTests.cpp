@@ -297,6 +297,34 @@ public:
     Assert::IsNotNull(bench.index.FindSignatures(KeyEventName(parent)));
   }
 
+  TEST_METHOD(ASuspensionKeepsItsSignatureWhenLaterLinksAreSigned)
+  {
+    DeviceChain device(0x11);
+    const Bytes root = Inception();
+    const Bytes event =
+      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+                                       .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
+                                                                       .place = {.number = 1, .previous = {}},
+                                                                       .device = Name(0x22),
+                                                                       .cut = {}}}));
+    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 1, .previous = {}}, KeyEventName(event));
+    const Encoding::ChainEntry next{.number = 2, .item = Name(0x42), .previous = link};
+    const Hash256 nextLink = ObjectStoreCore::LinkOf(device.Device(), next);
+    // Read as the store reads its records at a start.
+    StoreIndex index;
+    for (const Encoding::StoreCommit& commit :
+         {KeyEventAlone(root),
+          Encoding::StoreCommit{.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}},
+          Encoding::StoreCommit{.entries = {Encoding::ChainLinkEntry{.device = device.Device(), .link = next},
+                                            Encoding::SignatureEntry{SignaturesOver(nextLink)}}}})
+    {
+      Assert::IsTrue(index.TakeRecord(Written(Encoding::WriteStoreRecord(commit))).has_value());
+    }
+    Assert::IsTrue(index.FindChain(device.Device())->latestSigned.at(Name(0x31)).number == 2);
+    const Bytes* held = index.FindSignatures(index.KeyEvents().back().subject);
+    Assert::IsTrue(held != nullptr && *held == SignaturesOver(link));
+  }
+
   TEST_METHOD(ADroppedSuspensionLeavesItsLink)
   {
     Bench bench;
@@ -327,11 +355,16 @@ public:
     Assert::IsNull(bench.index.FindSignatures(link));
     Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
 
-    // The event may come back without a signature: its link is here, and only this event has that link.
-    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}}}, {}, ObjectStoreCore::CommitOrigin::Settled));
+    // The event may come back to the place its link has kept, but not without its signature: the broker checks every event
+    // again at its next start.
+    RequireRefused(StoreFault::Unsigned,
+                   bench.Put({.entries = {Encoding::KeyEventEntry{event}}}, {}, ObjectStoreCore::CommitOrigin::Settled));
+    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}, {},
+                           ObjectStoreCore::CommitOrigin::Settled));
+    Assert::IsNotNull(bench.index.FindSignatures(link));
     Assert::IsTrue(bench.index.HoldsRecord(KeyEventName(event)));
     Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
-    // Another suspension at that place has another link, and is as unsigned as it looks.
+    // The signature over that link says nothing of another suspension at the same place.
     const Bytes other =
       Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
                                        .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
