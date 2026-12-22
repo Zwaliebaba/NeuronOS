@@ -4,7 +4,8 @@
 // ADR-097): which publication counts, that you signed it, that each component is the one it names and verifies, and that
 // every link holds. It is asked for each activation, so a publication that no longer counts stops the next one.
 //
-// It touches nothing itself. It gives one question at a time, to the store or to the broker, and takes the answer.
+// It takes the store's word for nothing that runs: what the store hands over is followed by hash from the app's name and
+// the changes you signed to every byte. It touches nothing itself. It gives one question at a time, to the store or to the broker, and takes the answer.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -14,6 +15,7 @@
 #include "Encoding/RuntimeStoreCalls.h"
 #include "PCode/Outcome.h"
 #include "RuntimeServiceCore/AppPublication.h"
+#include "RuntimeServiceCore/AppVersions.h"
 #include "RuntimeServiceCore/ComponentShape.h"
 
 #include <cstddef>
@@ -81,9 +83,10 @@ private:
 
   struct Version
   {
-    std::vector<std::size_t> follows; // earlier ones among these, and none twice
-    bool isAdmitted = false;
-    std::uint32_t contentVersion = 0;
+    AppVersion place;                 // what it is and what it follows
+    bool isOfThisApp = false;         // the change writes this app and no other object
+    bool isAsSigned = false;          // and the manifest beside it is the one it names
+    std::uint32_t contentVersion = 0; // zero where this build can't read the manifest
     std::vector<Encoding::ManifestChunk> chunks;
   };
 
@@ -92,7 +95,6 @@ private:
   void TakeVerdicts(std::span<const std::uint8_t> _record) noexcept;
   void TakePublication(std::span<const std::uint8_t> _content) noexcept;
   void TakePiece(std::span<const std::uint8_t> _content) noexcept;
-  void ChooseVersions() noexcept;
   void NextVersion() noexcept;
   void Finish() noexcept;
   void Refuse(PCode::Outcome _outcome, PCode::Detail _detail = PCode::Detail::None) noexcept;
@@ -113,6 +115,7 @@ private:
   std::vector<std::size_t> m_line; // the versions that may be chosen, the newest last
   CheckedPublication m_publication;
   std::vector<BuildPlace> m_wanted; // the builds to read, one for each component
+  Crypto::Hash256 m_asked{};        // the chunk that is asked for
   std::size_t m_nextPiece = 0;      // of the build being read
   LoadedApp m_loaded;
   std::optional<AppRefusal> m_refusal;

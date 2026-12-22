@@ -67,8 +67,13 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
       return Refuse(Refusal::Invalid);
     }
     // Nobody publishes an app for you, so a token on one never gives the right to write it.
-    const std::uint32_t rights = IsApp(_capability.object) ? (*token)->rights & ~Encoding::RIGHT_WRITE : (*token)->rights;
-    return Encoding::GrantedCapability{.capability = _capability, .rights = rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
+    const auto rights = WithoutPublishing(_capability.object, (*token)->rights);
+    if (!rights)
+    {
+      return Refuse(rights.error());
+    }
+    return Encoding::GrantedCapability{
+      .capability = _capability, .rights = *rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
   }
 
   // A device's own authority is its membership, and nobody but the device has it.
@@ -89,9 +94,14 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
     own.rights = Encoding::RIGHT_READ | Encoding::RIGHT_WRITE;
     own.expiresAtNanoseconds = m_credentials.FindHostingDecision(*hosting)->expiresAtNanoseconds;
   }
-  if (IsApp(_capability.object) && !MayPublish(_device))
+  if (!MayPublish(_device))
   {
-    own.rights &= ~Encoding::RIGHT_WRITE;
+    const auto rights = WithoutPublishing(_capability.object, own.rights);
+    if (!rights)
+    {
+      return Refuse(rights.error());
+    }
+    own.rights = *rights;
   }
   return own;
 }
@@ -404,10 +414,20 @@ std::expected<void, Refusal> Authority::CheckSigner(const Encoding::SigningDevic
   return {};
 }
 
-bool Authority::IsApp(const Crypto::Hash256& _object) const noexcept
+std::expected<std::uint32_t, Refusal> Authority::WithoutPublishing(const Crypto::Hash256& _object, std::uint32_t _rights) const noexcept
 {
+  if ((_rights & Encoding::RIGHT_WRITE) == 0)
+  {
+    return _rights;
+  }
   const Encoding::CreateObject* creation = m_creations.Find(_object);
-  return creation != nullptr && creation->objectType == Encoding::APP_OBJECT_TYPE;
+  if (creation == nullptr && !m_creations.IsAbsent(_object))
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  // One that is not on this device can't be written here. What else the holder may do with it stands: call it, say.
+  const bool mayBeWritten = creation != nullptr && creation->objectType != Encoding::APP_OBJECT_TYPE;
+  return mayBeWritten ? _rights : _rights & ~Encoding::RIGHT_WRITE;
 }
 
 bool Authority::MayPublish(const Crypto::Hash256& _device) const noexcept
@@ -455,6 +475,30 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
     return ChangeVerdict::Refused;
   }
   const Crypto::Hash256& device = change->signer.device;
+  const auto* write = std::get_if<Encoding::WriteObject>(&change->body);
+  const Encoding::CreateObject* object = write != nullptr ? m_creations.Find(write->object) : nullptr;
+  if (write != nullptr && object == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  // Who may publish an app goes by how the device was added, which never changes, and nobody can hand it on. So it is
+  // looked at before all that a device may not have yet, to say the same everywhere, and before anything that grows
+  // with the signer's chain, because whoever hosts an app can make as many of these as the store takes.
+  if (object != nullptr && object->objectType == Encoding::APP_OBJECT_TYPE)
+  {
+    if (change->delegation)
+    {
+      return ChangeVerdict::Refused;
+    }
+    if (m_log.FindDevice(device) == nullptr)
+    {
+      return ChangeVerdict::NotYet;
+    }
+    if (!MayPublish(device))
+    {
+      return ChangeVerdict::Refused;
+    }
+  }
   const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(change->signer.certificate);
   const std::optional<Crypto::Hash256> held = m_chains.LinkAt(device, change->place.number);
   if (certificate == nullptr || !held)
@@ -489,17 +533,6 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
   }
 
   // What is written, and by whose authority. An object is created by a device alone, for now.
-  const auto* write = std::get_if<Encoding::WriteObject>(&change->body);
-  const Encoding::CreateObject* object = write != nullptr ? m_creations.Find(write->object) : nullptr;
-  if (write != nullptr && object == nullptr)
-  {
-    return Refuse(Refusal::CreationMissing);
-  }
-  // Nobody can hand publishing an app on, so a delegation of any kind is refused before it is looked at.
-  if (write != nullptr && object->objectType == Encoding::APP_OBJECT_TYPE && (!MayPublish(device) || change->delegation))
-  {
-    return ChangeVerdict::Refused;
-  }
   if (write != nullptr && DeciderOf(*object) != nullptr && !IsInDecidingLine(*DeciderOf(*object), device))
   {
     return ChangeVerdict::Refused;

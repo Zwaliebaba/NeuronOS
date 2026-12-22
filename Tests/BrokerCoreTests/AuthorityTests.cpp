@@ -647,6 +647,59 @@ public:
     Assert::IsTrue(verdict.has_value() && *verdict == ChangeVerdict::Held);
   }
 
+  TEST_METHOD(TheRightToWriteWaitsUntilItIsKnownWhatTheObjectIs)
+  {
+    Household house;
+    const Hash256 unknown = Filled(0x66);
+    const std::uint32_t rights = RIGHT_READ | RIGHT_WRITE | Encoding::RIGHT_INVOKE;
+    const Credential token = house.Token(CENTER, DevicePrincipal(house.devices[LAPTOP].name), unknown, rights);
+    const Credential call = house.Token(CENTER, DevicePrincipal(house.devices[LAPTOP].name), unknown, Encoding::RIGHT_INVOKE);
+    const Hash256& laptop = house.devices[LAPTOP].name;
+    const auto find = [&laptop, &unknown](const Books& _books, const Credential& _token)
+    {
+      const Encoding::Delegation delegation{Encoding::NameOf(_token), {}};
+      return _books.identity->authority.FindGrant(DevicePrincipal(laptop), laptop, {unknown, delegation});
+    };
+    Books books(house);
+    books.Hold(token);
+    books.Hold(call);
+    Refused(find(books, token), Refusal::CreationMissing);
+    Assert::IsTrue(find(books, call).has_value(), L"a right to call does not depend on what the object is");
+    // The store does not have it, as for an object that another machine hosts. Calling it goes on working.
+    books.identity->creations.AddAbsent(unknown);
+    const auto granted = find(books, token);
+    Assert::IsTrue(granted.has_value());
+    Assert::AreEqual(rights & ~RIGHT_WRITE, granted->rights);
+  }
+
+  TEST_METHOD(ACachesOwnRightToWriteWaitsAsWell)
+  {
+    Household house;
+    ReplaceLaptop(house, Encoding::DeviceRole::Cache, true);
+    const Books books(house);
+    const Hash256 unknown = Filled(0x66);
+    const Hash256& cache = house.devices[LAPTOP].name;
+    Refused(books.identity->authority.FindGrant(DevicePrincipal(cache), cache, {unknown, {}}), Refusal::CreationMissing);
+    books.identity->creations.AddAbsent(unknown);
+    const auto granted = books.identity->authority.FindGrant(DevicePrincipal(cache), cache, {unknown, {}});
+    Assert::IsTrue(granted.has_value());
+    Assert::AreEqual(Encoding::RIGHTS_ALL & ~RIGHT_WRITE, granted->rights);
+  }
+
+  TEST_METHOD(ANodesVersionIsRefusedAlsoWhereItsCertificateIsNotHere)
+  {
+    // Two devices with one log say the same, whatever else one of them still has to be brought.
+    Household house;
+    const Hash256 app = MakeApp(house);
+    const Books books(house);
+    house.Certify(house.devices[EDGE], WALL_START - DAY, WALL_START + 300 * DAY);
+    house.Certify(house.devices[LAPTOP], WALL_START - DAY, WALL_START + 300 * DAY);
+    const auto refused = books.identity->authority.JudgeChange(Write(house, EDGE, app));
+    Assert::IsTrue(refused.has_value() && *refused == ChangeVerdict::Refused);
+    const auto waits = books.identity->authority.JudgeChange(Write(house, LAPTOP, app));
+    Assert::IsTrue(waits.has_value() && *waits == ChangeVerdict::NotYet);
+  }
+
   TEST_METHOD(AWriteToAnObjectThatIsNotHere)
   {
     Household house;

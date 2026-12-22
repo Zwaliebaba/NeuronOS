@@ -104,7 +104,10 @@ private:
   [[nodiscard]] std::expected<void, Refusal> CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
                                                          std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,
                                                          Basis _basis) const noexcept;
-  [[nodiscard]] bool IsApp(const Crypto::Hash256& _object) const noexcept;
+  /// These rights over an object for somebody who may not publish: without the right to write where the object is an app
+  /// or is not on this device. The creation is missing where that can't be said yet.
+  [[nodiscard]] std::expected<std::uint32_t, Refusal> WithoutPublishing(const Crypto::Hash256& _object,
+                                                                        std::uint32_t _rights) const noexcept;
   /// Whether a device may publish an app: a home device that you use yourself. What an app consists of runs on every
   /// machine of yours, so publishing is for you to do, and not for a node, a cache or a server (ADR-096). It goes by how
   /// the log added the device, which every device reads alike.

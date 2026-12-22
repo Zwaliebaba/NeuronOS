@@ -23,12 +23,20 @@ a node and decided on by the same rules as everything else, and nothing new deci
 ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)). There is no second signature by you to
 make, to check or to get out of step with the log.
 
+**The runtime follows that signature to every byte.** The store is one process among others, and may be
+taken over. So the runtime holds the app's creation against the app's name, each change against the app
+it writes, the version's manifest against the hash in the change, each chunk against its address, and
+each component against its hash in the app's manifest. The creation of the object that is called is
+held against the object's name too, since that is what says which app and which component.
+
 **Only a home device you sit at may publish.** The broker refuses a write to an app that is not by a
 device your log added as a home device and as interactive, and refuses every write to one that cites
 a token. This only takes away: it is on top of all that a change is held to already. A node runs what
 it is given, so a node that could write an app could choose what your other devices run. A server in
 your home that nobody sits at is refused for the same reason. A certificate that was signed above the
-device's cut is held, as for any object.
+device's cut is held, as for any object. The rule goes by how the log added the device and by nothing
+else, and it is applied first. So devices that hold the same log refuse the same versions, and a long
+chain of refused ones is cheap to refuse.
 
 **What runs is the newest version that stands in one line with every other.** For each two versions
 that count, one has to follow the other, perhaps through versions that count for nothing. Two that
@@ -44,6 +52,12 @@ chooses the same one.
   last version that has it.
 - **A version that is refused or held changes nothing**, wherever it stands. One that can't be judged
   yet makes the app *not available offline*, but only where no other version may run.
+
+**A new version follows your versions, and never the store's heads.** It follows every admitted version
+that no other admitted one follows, by name, or the app's creation where there is none
+(`RuntimeServiceCore::WhatToFollow`). A device that hosts the app can forge any number of heads, and a
+change names at most 256 of them. Whoever took those could miss the version before, and then neither
+the old one nor the new one would run. Every tool that publishes has to use that function.
 
 **The manifest** (hash kind 23, at most 256 KiB) names the publisher's key group where it is somebody
 else, the publisher's number for the version, the components, each with a build for each version of
@@ -91,7 +105,9 @@ None of these starts a component, and nothing is written or sent.
 - **There is no tool that publishes** into an installation that runs, and none that countersigns. The
   library for both is here. The fixture tool publishes the demonstrator, and the workspace (P27, P37)
   is where a person will do it.
-- **A stolen device at which you sat can publish until it is suspended.** That holds for all it may do.
+- **A stolen device at which you sat can publish until it is suspended.** It can also stop an app, with
+  a version that follows only the creation: nothing stands in one line with it until the device is
+  suspended with a cut below that version, or until you publish one that follows both.
 - **Reading the app again for each activation costs a read of every component of it.** Nothing has
   been measured. What may be kept is a component that was verified, by its hash, and never the
   judgment.
@@ -99,10 +115,11 @@ None of these starts a component, and nothing is written or sent.
 ## How it is tested
 
 `EncodingTests` holds both records to one spelling, and `EncodingFuzz` reads them. `BrokerCoreTests`
-publishes as each kind of device, with a token and above a cut, and shows that a node that hosts an
+publishes as each kind of device, with a token, above a cut and without the certificate at hand, and shows that a node that hosts an
 app can read it and not write it. `RuntimeServiceCoreTests` gives the runtime versions that are
 refused, held, not yet judged, published apart, unreadable, incomplete and from a later build, builds
-that are not the ones named, and a publisher's signature that is missing, somebody else's, or over
+that are not the ones named, a store that hands over parts of another version, more forged versions than a
+change can follow, and a publisher's signature that is missing, somebody else's, or over
 another manifest. `SystemTests` starts two installations whose app only the node signed: nothing of
 it runs on either.
 

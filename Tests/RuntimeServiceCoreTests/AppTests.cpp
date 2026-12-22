@@ -9,6 +9,7 @@
 #include "PCode/ComponentFile.h"
 #include "RuntimeServiceCore/AppLinks.h"
 #include "RuntimeServiceCore/AppPublication.h"
+#include "RuntimeServiceCore/AppVersions.h"
 #include "Tests/RuntimeServiceCoreTests/Scenario.h"
 
 #include <algorithm>
@@ -324,6 +325,108 @@ public:
     app.manifest.components[PlaceOf(app, VAULT_COMPONENT)].builds[0].pcodeVersion = PCode::PCODE_VERSION + 1;
     world.Publish(app);
     ExpectTallyRefused(world, PCode::Outcome::UnsupportedVersion, PCode::Detail::None, L"the app has no build of it for this one");
+  }
+
+  // ── A store that hands over something else ──
+
+  TEST_METHOD(AManifestOrAChunkThatIsNotTheOneNamedIsRefused)
+  {
+    // The first version runs. The second is the same but for one link, and the store shows a part of the first in its
+    // place, so that everything it shows fits together and would run.
+    for (const bool isManifest : {true, false})
+    {
+      World world;
+      const Encoding::StoredVersion first = world.objects[APP].versions.back();
+      AppToPublish other = MakeApp(EveryComponent(), 2);
+      LinkOf(other, TALLY_COMPONENT, LEDGER_INTERFACE).exporter = PlaceOf(other, VAULT_COMPONENT);
+      world.Publish(other);
+      Encoding::StoredVersion& second = world.objects[APP].versions.back();
+      const auto before = Encoding::ReadManifest(first.manifest);
+      const auto after = Encoding::ReadManifest(second.manifest);
+      Assert::IsTrue(before.has_value() && after.has_value());
+      if (isManifest)
+      {
+        second.manifest = first.manifest;
+      }
+      else if (before && after)
+      {
+        world.chunks[after->chunks[0].address] = world.chunks[before->chunks[0].address];
+      }
+      ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::NotPublished, L"your signature is on something else");
+    }
+  }
+
+  TEST_METHOD(AWriteToAnotherObjectIsNoVersionOfTheApp)
+  {
+    // A node may write the tally, and the broker admits that. Shown as a version of the app it would run what the node
+    // chose.
+    World world;
+    Encoding::StoredVersion version = world.objects[APP].versions.back();
+    auto change = Encoding::ReadChange(version.change);
+    auto* const write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+    Assert::IsTrue(write != nullptr);
+    if (write != nullptr)
+    {
+      write->object = TALLY;
+      version.change = Encoding::WriteChange(*change).value_or(std::vector<std::uint8_t>{});
+    }
+    world.Unpublish();
+    world.objects[APP].versions.push_back(version);
+    world.objects[APP].versionIntents.emplace_back();
+    ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::NotPublished, L"it writes something else");
+  }
+
+  TEST_METHOD(ACreationThatIsNotTheObjectsIsRefused)
+  {
+    World world;
+    world.objects[TALLY].creation = FRONT_CREATION.change;
+    ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::None, L"what the tally runs is in its own creation");
+
+    World other;
+    other.objects[APP].creation = CreationOf(9, APP_CREATION.created).change;
+    ExpectTallyRefused(other, PCode::Outcome::Rejected, PCode::Detail::NotPublished, L"and that it is an app is in the app's");
+  }
+
+  // ── What the next version follows ──
+
+  TEST_METHOD(ForgedVersionsDoNotStopTheNextOne)
+  {
+    // One forged version follows yours, so yours is a head no more, and more others than a change may name are heads.
+    World world;
+    const Crypto::Hash256 yours = world.objects[APP].heads.front();
+    std::vector<RuntimeServiceCore::AppVersion> versions{{.change = yours, .follows = {}, .isAdmitted = true}};
+    const auto forge = [&world, &versions](const Crypto::Hash256& _follows, std::vector<std::size_t> _places)
+    {
+      const Crypto::Hash256 forged = world.Publish(MakeApp({{VAULT_COMPONENT}}, versions.size() + 1), {_follows});
+      world.verdicts[forged] = Encoding::ChangeVerdict::Refused;
+      versions.push_back({.change = forged, .follows = std::move(_places), .isAdmitted = false});
+    };
+    forge(yours, {0});
+    for (std::size_t count = 0; count <= Encoding::FOLLOWED_CHANGES_MAX; ++count)
+    {
+      forge(APP, {});
+    }
+    Assert::IsFalse(std::ranges::contains(world.objects[APP].heads, yours));
+    const std::vector<Crypto::Hash256> follows = RuntimeServiceCore::WhatToFollow(APP, versions);
+    Assert::IsTrue(follows == std::vector{yours}, L"what you published last, and nothing that is forged");
+    AppToPublish broken = MakeApp(EveryComponent(), 2);
+    LinkOf(broken, TALLY_COMPONENT, LEDGER_INTERFACE).exporter = PlaceOf(broken, VAULT_COMPONENT);
+    world.Publish(broken, follows);
+    ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::LinkMismatch, L"the new one is the newest, and it is the one read");
+  }
+
+  TEST_METHOD(TheNextVersionFollowsAllThatNoOtherOfYoursFollows)
+  {
+    const auto name = [](std::uint8_t _number) { return NameOf(30, _number); };
+    using RuntimeServiceCore::WhatToFollow;
+    Assert::IsTrue(WhatToFollow(APP, {}) == std::vector{APP}, L"the first follows the creation");
+    // 0 and 1 were published apart; 2 is forged and follows 1; 3 is yours and follows 2, and so comes after 1.
+    const std::vector<RuntimeServiceCore::AppVersion> versions{{.change = name(9), .follows = {}, .isAdmitted = true},
+                                                               {.change = name(2), .follows = {}, .isAdmitted = true},
+                                                               {.change = name(3), .follows = {1}, .isAdmitted = false},
+                                                               {.change = name(4), .follows = {2}, .isAdmitted = true}};
+    Assert::IsTrue(WhatToFollow(APP, versions) == std::vector{name(4), name(9)}, L"in the order of their names");
+    Assert::IsTrue(RuntimeServiceCore::VersionsInLine(versions).empty(), L"and until then none of the three runs");
   }
 
   // ── Links ──

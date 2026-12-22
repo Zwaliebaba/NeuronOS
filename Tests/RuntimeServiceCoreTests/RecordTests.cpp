@@ -42,20 +42,21 @@ using RuntimeServiceCore::StoredAnswer;
 
 [[nodiscard]] KeptIntentRecord SampleKept() noexcept
 {
-  return {.object = TALLY,
-          .intent = NameOf(10, 2),
-          .token = 7,
-          .attemptNanoseconds = 2'000'000'000,
-          .capability = {.object = LEDGER, .delegation = Encoding::Delegation{.token = NameOf(9, 1), .hostingDecision = NameOf(9, 2)}},
-          .interfaceHash = LEDGER_INTERFACE,
-          .operation = 1,
-          .values = {5, 0, 0, 0, 0, 0, 0, 0},
-          .receiver = CENTRAL,
-          .wasSent = true,
-          .endsAtNanoseconds = 1'800'000'000'000'000'000,
-          .state = RuntimeServiceCore::KeptState::Resolved,
-          .outcome = PCode::Outcome::NeedsChecking,
-          .detail = 14};
+  return {
+    .object = NameOf(2, 1),
+    .intent = NameOf(10, 2),
+    .token = 7,
+    .attemptNanoseconds = 2'000'000'000,
+    .capability = {.object = NameOf(2, 2), .delegation = Encoding::Delegation{.token = NameOf(9, 1), .hostingDecision = NameOf(9, 2)}},
+    .interfaceHash = LEDGER_INTERFACE,
+    .operation = 1,
+    .values = {5, 0, 0, 0, 0, 0, 0, 0},
+    .receiver = CENTRAL,
+    .wasSent = true,
+    .endsAtNanoseconds = 1'800'000'000'000'000'000,
+    .state = RuntimeServiceCore::KeptState::Resolved,
+    .outcome = PCode::Outcome::NeedsChecking,
+    .detail = 14};
 }
 
 [[nodiscard]] std::string HexOf(std::span<const std::uint8_t> _bytes)

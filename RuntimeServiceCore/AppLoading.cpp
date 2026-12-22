@@ -63,8 +63,8 @@ std::optional<AppAsk> AppLoading::Next() noexcept
   m_isWaiting = true;
   const auto readChunk = [this](std::size_t _index)
   {
-    return AppAsk{Encoding::RuntimeToStore{Encoding::ReadItem{
-      .kind = Encoding::StoredItemKind::Chunk, .name = m_versions[m_line.back()].chunks[_index].address, .object = m_app}}};
+    m_asked = m_versions[m_line.back()].chunks[_index].address;
+    return AppAsk{Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = m_asked, .object = m_app}}};
   };
   switch (m_step)
   {
@@ -108,6 +108,11 @@ void AppLoading::Take(std::span<const std::uint8_t> _record) noexcept
   case Step::Builds:
   {
     const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
+    if (item != std::nullopt && Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) != m_asked)
+    {
+      Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
+      return;
+    }
     const auto content = item != std::nullopt ? OpenContent(item->bytes) : std::nullopt;
     if (!content)
     {
@@ -140,7 +145,8 @@ void AppLoading::TakeCreation(std::span<const std::uint8_t> _record) noexcept
   }
   const auto creation = Encoding::ReadChange(read->creation);
   const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
-  if (created == nullptr || created->objectType != Encoding::APP_OBJECT_TYPE || created->binding || read->changeCount == 0 ||
+  if (created == nullptr || Crypto::HashOf(Crypto::HashKind::Change, read->creation) != m_app ||
+      created->objectType != Encoding::APP_OBJECT_TYPE || created->binding || read->changeCount == 0 ||
       read->changeCount > APP_VERSIONS_MAX)
   {
     Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
@@ -166,16 +172,19 @@ void AppLoading::TakeChanges(std::span<const std::uint8_t> _record) noexcept
       break; // it came after this began, and is for the next activation
     }
     Version version;
+    version.place.change = Crypto::HashOf(Crypto::HashKind::Change, stored.change);
     if (const auto change = Encoding::ReadChange(stored.change))
     {
-      if (const auto* write = std::get_if<Encoding::WriteObject>(&change->body))
+      if (const auto* write = std::get_if<Encoding::WriteObject>(&change->body); write != nullptr && write->object == m_app)
       {
+        version.isOfThisApp = true;
+        version.isAsSigned = Crypto::HashOf(Crypto::HashKind::Manifest, stored.manifest) == write->manifest;
         for (const Crypto::Hash256& followed : write->follows)
         {
           // One that is not among them is the creation.
           if (const auto place = m_places.find(followed); place != m_places.end())
           {
-            version.follows.push_back(place->second);
+            version.place.follows.push_back(place->second);
           }
         }
       }
@@ -185,7 +194,7 @@ void AppLoading::TakeChanges(std::span<const std::uint8_t> _record) noexcept
       version.contentVersion = manifest->contentVersion;
       version.chunks = std::move(manifest->chunks);
     }
-    m_places.emplace(Crypto::HashOf(Crypto::HashKind::Change, stored.change), m_versions.size());
+    m_places.emplace(version.place.change, m_versions.size());
     m_versions.push_back(std::move(version));
     m_toJudge.push_back(stored.change);
   }
@@ -203,7 +212,8 @@ void AppLoading::TakeVerdicts(std::span<const std::uint8_t> _record) noexcept
   const std::size_t first = m_versions.size() - m_toJudge.size();
   for (std::size_t index = 0; index < judged->verdicts.size(); ++index)
   {
-    m_versions[first + index].isAdmitted = judged->verdicts[index] == Encoding::ChangeVerdict::Admitted;
+    m_versions[first + index].place.isAdmitted =
+      judged->verdicts[index] == Encoding::ChangeVerdict::Admitted && m_versions[first + index].isOfThisApp;
     m_isUndecided = m_isUndecided || judged->verdicts[index] == Encoding::ChangeVerdict::NotYet;
   }
   m_toJudge.clear();
@@ -212,56 +222,14 @@ void AppLoading::TakeVerdicts(std::span<const std::uint8_t> _record) noexcept
     m_step = Step::Changes;
     return;
   }
-  ChooseVersions();
+  std::vector<AppVersion> places;
+  places.reserve(m_versions.size());
+  for (const Version& version : m_versions)
+  {
+    places.push_back(version.place);
+  }
+  m_line = VersionsInLine(places);
   NextVersion();
-}
-
-void AppLoading::ChooseVersions() noexcept
-{
-  // A version may run once it stands in one line with every other one you published: each of them came before it or after
-  // it. Two that were published apart are in no line, and neither runs until one is published that follows both. This
-  // goes by what follows what and not by the store's order or by the manifest's number, so every device chooses the same
-  // one (ADR-096). What a version follows is followed through those that count for nothing.
-  const std::size_t count = m_versions.size();
-  constexpr std::size_t WORD_BITS = 64;
-  const std::size_t wordCount = (count + WORD_BITS - 1) / WORD_BITS;
-  // For each version, one bit for every one that came before it.
-  std::vector<std::vector<std::uint64_t>> before(count, std::vector<std::uint64_t>(wordCount, 0));
-  const auto isBefore = [&before](std::size_t _earlier, std::size_t _later)
-  { return ((before[_later][_earlier / WORD_BITS] >> (_earlier % WORD_BITS)) & 1u) != 0; };
-  std::vector<std::size_t> related(count, 0);
-  std::size_t admittedCount = 0;
-  for (std::size_t index = 0; index < count; ++index)
-  {
-    for (const std::size_t followed : m_versions[index].follows)
-    {
-      before[index][followed / WORD_BITS] |= std::uint64_t{1} << (followed % WORD_BITS);
-      for (std::size_t word = 0; word < wordCount; ++word)
-      {
-        before[index][word] |= before[followed][word];
-      }
-    }
-    if (!m_versions[index].isAdmitted)
-    {
-      continue;
-    }
-    ++admittedCount;
-    for (std::size_t earlier = 0; earlier < index; ++earlier)
-    {
-      if (isBefore(earlier, index) && m_versions[earlier].isAdmitted)
-      {
-        ++related[index];
-        ++related[earlier];
-      }
-    }
-  }
-  for (std::size_t index = 0; index < count; ++index)
-  {
-    if (m_versions[index].isAdmitted && related[index] == admittedCount - 1)
-    {
-      m_line.push_back(index);
-    }
-  }
 }
 
 void AppLoading::NextVersion() noexcept
@@ -274,6 +242,11 @@ void AppLoading::NextVersion() noexcept
     return;
   }
   const Version& version = m_versions[m_line.back()];
+  if (!version.isAsSigned)
+  {
+    Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
+    return;
+  }
   if (version.contentVersion != Encoding::APP_CONTENT_VERSION)
   {
     Refuse(PCode::Outcome::UnsupportedVersion);

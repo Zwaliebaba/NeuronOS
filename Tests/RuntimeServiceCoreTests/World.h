@@ -48,12 +48,6 @@ namespace Neuron::RuntimeServiceCoreTests
 
 inline const Crypto::Hash256 EDGE = NameOf(1, 1);    // this device
 inline const Crypto::Hash256 CENTRAL = NameOf(1, 2); // the other machine
-inline const Crypto::Hash256 TALLY = NameOf(2, 1);   // a merge active object hosted here
-inline const Crypto::Hash256 LEDGER = NameOf(2, 2);  // an object the other machine decides
-inline const Crypto::Hash256 VAULT = NameOf(2, 3);   // an active object this device decides
-inline const Crypto::Hash256 APP = NameOf(2, 4);     // the app they all run, which this world publishes
-inline const Crypto::Hash256 FRONT = NameOf(2, 5);   // a merge active object whose component has a helper beside it
-inline const Crypto::Hash256 DECOY = NameOf(2, 6);   // it has the ledger's interface, and is none of the app's
 inline const Crypto::Hash256 TALLY_INTERFACE = NameOf(3, 1);
 inline const Crypto::Hash256 LEDGER_INTERFACE = NameOf(3, 2);
 inline const Crypto::Hash256 VAULT_INTERFACE = NameOf(3, 3);
@@ -104,6 +98,63 @@ inline constexpr std::uint64_t HELPER_LEDGER_HANDLE = 3;
 {
   return Crypto::HashOf(Crypto::HashKind::Component, {&_component, 1});
 }
+
+/// A change that creates an object, and the object's name, which is its hash. The objects of this world were created by
+/// the other machine, so none of them is on this device's chain.
+struct Creation
+{
+  Encoding::CreateObject created;
+  std::vector<std::uint8_t> change;
+  Crypto::Hash256 name{};
+};
+
+[[nodiscard]] inline Creation CreationOf(std::uint8_t _number, const Encoding::CreateObject& _created) noexcept
+{
+  Creation creation{.created = _created, .change = {}, .name = {}};
+  creation.change = Encoding::WriteChange({.signer = {.device = CENTRAL, .certificate = NameOf(7, 2)},
+                                           .place = {.number = std::uint64_t{_number} + 1, .previous = NameOf(20, _number)},
+                                           .position = {NameOf(8, 1)},
+                                           .delegation = std::nullopt,
+                                           .intent = std::nullopt,
+                                           .body = _created})
+                      .value_or(std::vector<std::uint8_t>{});
+  creation.name = Crypto::HashOf(Crypto::HashKind::Change, creation.change);
+  return creation;
+}
+
+/// The app they all run, which this world publishes.
+inline const Creation APP_CREATION = CreationOf(
+  1, {.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = std::nullopt, .binding = std::nullopt});
+inline const Crypto::Hash256 APP = APP_CREATION.name;
+
+inline constexpr std::uint32_t COUNTER_TYPE = 7;
+
+[[nodiscard]] inline Creation ActiveObject(std::uint8_t _number, const Encoding::ConsistencyMode& _mode,
+                                           const Crypto::Hash256& _interfaceHash, std::uint8_t _component) noexcept
+{
+  return CreationOf(
+    _number, {.mode = _mode,
+              .objectType = COUNTER_TYPE,
+              .owningTask = std::nullopt,
+              .binding = Encoding::ActiveBinding{.app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}});
+}
+
+/// A merge active object hosted here.
+inline const Creation TALLY_CREATION = ActiveObject(2, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT);
+inline const Crypto::Hash256 TALLY = TALLY_CREATION.name;
+/// An active object this device decides.
+inline const Creation VAULT_CREATION = ActiveObject(3, Encoding::DecidedByOneDevice{.device = EDGE}, VAULT_INTERFACE, VAULT_COMPONENT);
+inline const Crypto::Hash256 VAULT = VAULT_CREATION.name;
+/// A merge active object whose component has a helper beside it.
+inline const Creation FRONT_CREATION = ActiveObject(4, Encoding::MergeMode{}, FRONT_INTERFACE, FRONT_COMPONENT);
+inline const Crypto::Hash256 FRONT = FRONT_CREATION.name;
+/// An object the other machine decides.
+inline const Creation LEDGER_CREATION =
+  ActiveObject(5, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, LEDGER_COMPONENT);
+inline const Crypto::Hash256 LEDGER = LEDGER_CREATION.name;
+/// It has the ledger's interface, and is none of the app's.
+inline const Creation DECOY_CREATION = ActiveObject(6, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
+inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
 
 /// Stands in for Runtime::Component::Verify.
 [[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
@@ -354,9 +405,7 @@ public:
   [[nodiscard]] std::int64_t CounterValue(const Crypto::Hash256& _object) const noexcept;
 
 private:
-  void AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
-                 std::uint8_t _component) noexcept;
-  void AddCreation(const Crypto::Hash256& _object, StoredObject _stored) noexcept;
+  void AddObject(const Creation& _creation, std::uint8_t _component = 0) noexcept;
   [[nodiscard]] std::vector<std::uint8_t> ServeStore(const Encoding::RuntimeToStore& _request) noexcept;
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> ServeBroker(const Encoding::RuntimeToBroker& _request) noexcept;
   [[nodiscard]] Encoding::RuntimeToBrokerAnswer Commit(const Encoding::CommitVersion& _commit) noexcept;

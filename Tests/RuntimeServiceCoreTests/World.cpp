@@ -15,7 +15,6 @@ namespace Neuron::RuntimeServiceCoreTests
 namespace
 {
 
-constexpr std::uint32_t COUNTER_TYPE = 7;
 constexpr std::uint32_t LEDGER_POST = 0;
 
 template <class Answer> [[nodiscard]] Answer Refused(PCode::Outcome _outcome, Encoding::ServiceDetail _detail) noexcept
@@ -45,16 +44,13 @@ AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::
 
 World::World() noexcept
 {
-  StoredObject app;
-  app.created = {
-    .mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = std::nullopt, .binding = std::nullopt};
-  AddCreation(APP, std::move(app));
+  AddObject(APP_CREATION);
   Publish(MakeApp(EveryComponent()));
-  AddObject(TALLY, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT);
-  AddObject(VAULT, Encoding::DecidedByOneDevice{.device = EDGE}, VAULT_INTERFACE, VAULT_COMPONENT);
-  AddObject(FRONT, Encoding::MergeMode{}, FRONT_INTERFACE, FRONT_COMPONENT);
-  AddObject(LEDGER, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, LEDGER_COMPONENT);
-  AddObject(DECOY, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
+  AddObject(TALLY_CREATION, TALLY_COMPONENT);
+  AddObject(VAULT_CREATION, VAULT_COMPONENT);
+  AddObject(FRONT_CREATION, FRONT_COMPONENT);
+  AddObject(LEDGER_CREATION, LEDGER_COMPONENT);
+  AddObject(DECOY_CREATION, WRONG_COMPONENT);
 }
 
 void World::Restart() noexcept
@@ -105,33 +101,14 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   return call;
 }
 
-void World::AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
-                      std::uint8_t _component) noexcept
+void World::AddObject(const Creation& _creation, std::uint8_t _component) noexcept
 {
   StoredObject stored;
-  stored.created = {.mode = _mode,
-                    .objectType = COUNTER_TYPE,
-                    .owningTask = std::nullopt,
-                    .binding =
-                      Encoding::ActiveBinding{.app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}};
+  stored.creation = _creation.change;
+  stored.created = _creation.created;
   stored.component = _component;
-  AddCreation(_object, std::move(stored));
-}
-
-void World::AddCreation(const Crypto::Hash256& _object, StoredObject _stored) noexcept
-{
-  const Encoding::Change change{.signer = {.device = EDGE, .certificate = NameOf(7, 1)},
-                                .place = {.number = ++chainNumber, .previous = chainEnd},
-                                .position = {NameOf(8, 1)},
-                                .delegation = std::nullopt,
-                                .intent = std::nullopt,
-                                .body = _stored.created};
-  _stored.creation = Encoding::WriteChange(change).value_or(std::vector<std::uint8_t>{});
-  // The model names an object as the tests do, and not by its creation, so that a test can state the name.
-  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, _stored.creation);
-  chainEnd = Encoding::LinkOf(EDGE, change.place, name);
-  _stored.heads = {name};
-  objects[_object] = std::move(_stored);
+  stored.heads = {_creation.name};
+  objects[_creation.name] = std::move(stored);
 }
 
 Crypto::Hash256 World::Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows)
@@ -174,7 +151,7 @@ void World::Unpublish() noexcept
   StoredObject& app = objects[APP];
   app.versions.clear();
   app.versionIntents.clear();
-  app.heads = {Crypto::HashOf(Crypto::HashKind::Change, app.creation)};
+  app.heads = {APP};
 }
 
 InstanceMove World::NextMove(FakeInstance& _instance) noexcept

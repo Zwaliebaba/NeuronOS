@@ -190,6 +190,20 @@ template <class Results, class Answer>
   return _outcome == PCode::Outcome::Unreachable;
 }
 
+/// What the change that created `_object` says, or nothing for any other change. An object is named by that change's
+/// hash, so which component an object runs is not the store's word.
+[[nodiscard]] std::optional<Encoding::CreateObject> ReadCreation(const Crypto::Hash256& _object,
+                                                                 std::span<const std::uint8_t> _change) noexcept
+{
+  if (Crypto::HashOf(Crypto::HashKind::Change, _change) != _object)
+  {
+    return std::nullopt;
+  }
+  auto change = Encoding::ReadChange(_change);
+  auto* const created = change ? std::get_if<Encoding::CreateObject>(&change->body) : nullptr;
+  return created == nullptr ? std::nullopt : std::optional(*created);
+}
+
 } // namespace
 
 ProvidedInterfaces StandardInterfaces() noexcept
@@ -1432,13 +1446,12 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   {
     const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
     const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
-    const auto creation = read != std::nullopt ? Encoding::ReadChange(read->creation) : std::unexpected(Encoding::EncodingFault::Truncated);
-    const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
-    if (created == nullptr || !created->binding)
+    const auto created = read != std::nullopt ? ReadCreation(_serving.object, read->creation) : std::nullopt;
+    if (created == std::nullopt || !created->binding)
     {
       const bool isNone = answer && answer->outcome != PCode::Outcome::Done && PCode::EffectOf(answer->outcome) == PCode::Effect::None;
       FinishNone(_serving, _end || !answer ? PCode::Outcome::Busy : (isNone ? answer->outcome : PCode::Outcome::Rejected),
-                 created != nullptr ? DetailNumber(PCode::Detail::WrongInterface) : 0);
+                 created != std::nullopt ? DetailNumber(PCode::Detail::WrongInterface) : 0);
       return;
     }
     _serving.creation = *created;
@@ -1485,11 +1498,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     }
     // One the store does not have is one no link can lead to.
     const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
-    const auto creation = read != std::nullopt ? Encoding::ReadChange(read->creation) : std::unexpected(Encoding::EncodingFault::Truncated);
-    const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
-    if (created != nullptr && created->binding)
+    const Crypto::Hash256& target = _serving.targets[_serving.nextTarget];
+    const auto created = read != std::nullopt ? ReadCreation(target, read->creation) : std::nullopt;
+    if (created != std::nullopt && created->binding)
     {
-      _serving.targetBindings.insert_or_assign(_serving.targets[_serving.nextTarget], *created->binding);
+      _serving.targetBindings.insert_or_assign(target, *created->binding);
     }
     ++_serving.nextTarget;
     ReadNextTarget(_serving);
