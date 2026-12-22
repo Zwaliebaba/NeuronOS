@@ -5,8 +5,11 @@
     <ClCompile Include="Blake2bTests.cpp" />
     <ClCompile Include="ConstantTimeTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
+    <ClCompile Include="SecureWipeTests.cpp" />
+    <ClCompile Include="FieldElement25519Tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="HexBytes.h" />
   </ItemGroup>
 </Project>
