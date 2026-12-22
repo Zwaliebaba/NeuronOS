@@ -56,8 +56,10 @@ The fifteen rules, in the order they run:
   PlatformHeaders Outside a port's platform directory, a test suite and a program a suite starts, no Windows SDK
                   header (R12); outside those and a tool front (TOOL_FRONT_PROJECTS), none of the standard headers
                   that reach the platform (R13).
-  OneHash         R28: the bare hash, "Crypto/Blake2b.h", is included only by a .cpp of Crypto and by CryptoTests.
-                  Every other project takes a hash through "Crypto/HashKind.h", which wants the kind of the thing.
+  OneHash         R28: what hashes or signs bare bytes, "Crypto/Blake2b.h", "Crypto/Sha512.h" and "Crypto/Ed25519.h",
+                  is included only by a .cpp of Crypto and by CryptoTests. Every other project takes a hash through
+                  "Crypto/HashKind.h", which wants the kind of the thing, and signs and checks such a hash through
+                  "Crypto/SigningKey.h" and "Crypto/Signature.h".
   HeaderFilter    .clang-tidy's HeaderFilterRegex names every project that is not a test suite or an app, by its
                   directory, and matches a header directly inside every such project directory.
   Solution        NeuronCore.slnx lists exactly the projects of PROJECTS with their ProjectGuids, only the x64 and
@@ -103,6 +105,7 @@ PROJECTS = {
   "Encoding": "Encoding",
   "Ipc": "Ipc",
   "Merge": "Merge",
+  "Rules": "Rules",
   "SimulatedPlatform": "Tools/SimulatedPlatform",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
@@ -129,6 +132,7 @@ PROJECTS = {
   "EncodingTests": "Tests/EncodingTests",
   "IpcTests": "Tests/IpcTests",
   "MergeTests": "Tests/MergeTests",
+  "RulesTests": "Tests/RulesTests",
   "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
   "SessionTests": "Tests/SessionTests",
   "SyncTests": "Tests/SyncTests",
@@ -143,6 +147,9 @@ PROJECTS = {
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "StoreFuzz": "Fuzz/StoreFuzz",
+  "IpcFuzz": "Fuzz/IpcFuzz",
+  "EncodingFuzz": "Fuzz/EncodingFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
   "Ledger": "Apps/Ledger",
@@ -206,13 +213,22 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
+  "StoreFuzz": {"Platform"},
+  # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
+  "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
-  "Ipc": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "IpcTests": {"Ipc", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of every reader in Encoding (ADR-043).
+  "EncodingFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # A call's record is bytes to Ipc, so it meets no Encoding; PCode is for the outcome of a call without an answer (ADR-044).
+  "Ipc": {"Platform", "PCode", "CoreLibrary"},
+  "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},
   "Merge": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "Rules": {"Crypto", "CoreLibrary"},
+  "RulesTests": {"Rules", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
   "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
   # The services, their programs and the rest of ADR-042.
@@ -226,12 +242,12 @@ ALLOWED_DEPENDENCIES = {
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCore": {"Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "ObjectStoreCore": {"Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCore": {"Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCore": {"Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCore": {"Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -239,9 +255,9 @@ ALLOWED_DEPENDENCIES = {
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Broker": {"BrokerCore", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "ObjectStore": {"ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Broker": {"BrokerCore", "Session", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
@@ -375,13 +391,17 @@ PLATFORM_STANDARD_HEADERS = {
   "threads.h", "chrono", "ctime", "time.h", "random", "locale", "clocale", "locale.h",
 }
 
-# R28: nothing is hashed as bare bytes. The primitive's header is for the project that holds it and for the suite
-# that runs its known answers; everything else reaches a hash through the function that takes the kind. A header of
-# Crypto never includes it either, or it would arrive in every project behind that header's back.
-BARE_HASH_HEADER = "Crypto/Blake2b.h"
-BARE_HASH_PROJECT = "Crypto"
-BARE_HASH_SUITE = "CryptoTests"
-KINDED_HASH_HEADER = "Crypto/HashKind.h"
+# R28: nothing is hashed or signed as bare bytes. A primitive's header is for the project that holds it and for the
+# suite that runs its known answers; everything else goes through the header beside it here, which wants the kind, or
+# the hash that has it. A header of Crypto never includes one either, or it would arrive in every project behind that
+# header's back.
+BARE_BYTES_HEADERS = {
+  "Crypto/Blake2b.h": "Crypto/HashKind.h",
+  "Crypto/Sha512.h": "Crypto/HashKind.h",
+  "Crypto/Ed25519.h": "Crypto/SigningKey.h or Crypto/Signature.h",
+}
+BARE_BYTES_PROJECT = "Crypto"
+BARE_BYTES_SUITE = "CryptoTests"
 
 QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', re.MULTILINE)
 ANGLE_INCLUDE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+<([^>]+)>", re.MULTILINE)
@@ -1052,16 +1072,16 @@ def check_includes_and_edges(projects, findings):
           findings.add("Edges", location,
                        f'includes "{include}" from {owner}; {project.name} may include only from {sorted(allowed)} '
                        "(§2)", line)
-        if include == BARE_HASH_HEADER and not bare_hash_allowed(project, path):
+        if include in BARE_BYTES_HEADERS and not bare_bytes_allowed(project, path):
           findings.add("OneHash", location,
-                       f'includes "{BARE_HASH_HEADER}", the hash of bare bytes; take a hash through '
-                       f'"{KINDED_HASH_HEADER}", which wants its kind (R28)', line)
+                       f'includes "{include}", which hashes or signs bare bytes; go through '
+                       f"{BARE_BYTES_HEADERS[include]}, which wants a kind or the hash that has one (R28)", line)
 
 
-def bare_hash_allowed(project, path):
-  if project.name == BARE_HASH_SUITE:
+def bare_bytes_allowed(project, path):
+  if project.name == BARE_BYTES_SUITE:
     return True
-  return project.name == BARE_HASH_PROJECT and path.suffix == ".cpp"
+  return project.name == BARE_BYTES_PROJECT and path.suffix == ".cpp"
 
 
 def check_angle_include(project, path, include, location, line, findings):
