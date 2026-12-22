@@ -596,7 +596,8 @@ void Launcher::StopForStore(std::uint32_t _exitStatus) noexcept
 {
   Say({_exitStatus == Encoding::STATUS_STORE_DAMAGED ? "what the object store keeps is damaged"
                                                      : "what the object store keeps was not written by this version",
-       ", and nothing of it was changed. Starting again will not help: put back a copy of the store, or remove it."});
+       ", and nothing of it was changed. Starting again will not help: put back a copy of the store, or remove it and lose what only "
+       "this device has."});
   m_isStoreRefused = true;
   BeginStop();
 }
