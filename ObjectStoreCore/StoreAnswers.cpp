@@ -230,7 +230,7 @@ public:
                        .previous = grant->head.place.previous}};
       keyRecords.emplace_back(Encoding::ItemKind::KeyGrant, std::move(_entry.record));
     }
-    Add(std::move(link));
+    Add(link);
   }
   void Take(Encoding::DropKeyEvents& _entry) noexcept
   {

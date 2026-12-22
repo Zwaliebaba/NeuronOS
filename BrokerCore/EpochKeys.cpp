@@ -81,25 +81,33 @@ void EpochKeys::Say(Ipc::IncomingCallId _call, Failure _failure) noexcept
 
 void EpochKeys::SayFound(Ipc::IncomingCallId _call, const Crypto::Hash256& _epoch, const Known& _known) noexcept
 {
-  Encoding::EpochFound found{.epoch = _epoch, .writer = m_parts.identity.Self(), .key = {}};
-  std::ranges::copy(_known.key.View(), found.key.begin());
-  Encoding::RuntimeToBrokerAnswer answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)};
-  Crypto::SecureWipeObject(found.key);
+  Encoding::RuntimeToBrokerAnswer answer{.outcome = PCode::Outcome::Done,
+                                         .detail = 0,
+                                         .results = Encoding::EpochFound{.epoch = _epoch, .writer = m_parts.identity.Self(), .key = {}}};
+  Encoding::EpochFound* found = answer.results ? std::get_if<Encoding::EpochFound>(&*answer.results) : nullptr;
+  if (found == nullptr)
+  {
+    return;
+  }
+  std::ranges::copy(_known.key.View(), found->key.begin());
   Answer(m_parts.runtime, _call, answer);
   // The record that went into the channel is not wiped: that is the channel's, and a limit this build has (ADR-072).
-  Crypto::SecureWipeObject(std::get<Encoding::EpochFound>(*answer.results).key);
+  Crypto::SecureWipeObject(found->key);
 }
 
 // ── What the runtime asks ──
 
 void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindKeepingKey&) noexcept
 {
-  Encoding::KeepingKeyFound found{};
-  std::ranges::copy(m_parts.identity.unwrapper->KeepingKey().View(), found.key.begin());
-  Encoding::RuntimeToBrokerAnswer answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = found};
-  Crypto::SecureWipeObject(found.key);
+  Encoding::RuntimeToBrokerAnswer answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::KeepingKeyFound{}};
+  Encoding::KeepingKeyFound* found = answer.results ? std::get_if<Encoding::KeepingKeyFound>(&*answer.results) : nullptr;
+  if (found == nullptr)
+  {
+    return;
+  }
+  std::ranges::copy(m_parts.identity.unwrapper->KeepingKey().View(), found->key.begin());
   Answer(m_parts.runtime, _call, answer);
-  Crypto::SecureWipeObject(std::get<Encoding::KeepingKeyFound>(*answer.results).key);
+  Crypto::SecureWipeObject(found->key);
 }
 
 void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question, std::uint64_t _deadlineNanoseconds) noexcept
@@ -190,7 +198,7 @@ std::optional<Encoding::EpochKey> EpochKeys::OpenGrant(const Encoding::EpochReco
   return context ? Encoding::OpenEpochKey(*context, _record.head.keyCommitment, unwrapper.Key(), grant->reader) : std::nullopt;
 }
 
-void EpochKeys::Open(std::shared_ptr<Opening> _opening) noexcept
+void EpochKeys::Open(const std::shared_ptr<Opening>& _opening) noexcept
 {
   if (const auto known = m_known.find(_opening->epoch); known != m_known.end())
   {
@@ -239,7 +247,9 @@ void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::E
   }
   if (key)
   {
-    const Known* known = Keep(_opening->epoch, Known{.object = _opening->object, .record = std::move(*record), .key = std::move(*key)});
+    const Known* known = Keep(
+      _opening->epoch,
+      Known{.object = _opening->object, .record = std::move(*record), .readers = {}, .areReadersKnown = false, .key = std::move(*key)});
     _opening->onOpened(&_opening->epoch, known, {});
     return;
   }
@@ -308,8 +318,10 @@ void EpochKeys::TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<
     AskNextPeer(_opening);
     return;
   }
-  static_cast<void>(
-    Keep(_opening->epoch, Known{.object = _opening->object, .record = std::move(_opening->record), .key = std::move(*key)}));
+  static_cast<void>(Keep(
+    _opening->epoch,
+    Known{
+      .object = _opening->object, .record = std::move(_opening->record), .readers = {}, .areReadersKnown = false, .key = std::move(*key)}));
   // The store keeps it, so that it is asked for once. Where that fails it is asked for again another time.
   AskStore<Encoding::KeyGrantKept>(Encoding::KeepKeyGrant{std::move(_grant)},
                                    [this, _opening](const Encoding::KeyGrantKept*, Failure)
@@ -627,7 +639,7 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
   {
     return refuse(PCode::Outcome::Rejected, DetailOf(PCode::Detail::TooLarge)); // the position names more than a record holds
   }
-  Known made{.object = _writing.object, .record = {}, .key = {}};
+  Known made{.object = _writing.object, .record = {}, .readers = {}, .areReadersKnown = false, .key = {}};
   {
     std::array<std::uint8_t, Crypto::CONTENT_KEY_BYTES> fresh{};
     if (!m_parts.port.FillRandom(fresh))

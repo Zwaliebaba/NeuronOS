@@ -121,7 +121,7 @@ private:
 
   template <class Result, class Request, class Fn> void AskStore(const Request& _request, Fn&& _goOn) noexcept;
 
-  void Open(std::shared_ptr<Opening> _opening) noexcept;
+  void Open(const std::shared_ptr<Opening>& _opening) noexcept;
   void Take(const std::shared_ptr<Opening>& _opening, const Encoding::EpochRead& _read) noexcept;
   void AskNextPeer(const std::shared_ptr<Opening>& _opening) noexcept;
   void TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<std::uint8_t>&& _grant) noexcept;

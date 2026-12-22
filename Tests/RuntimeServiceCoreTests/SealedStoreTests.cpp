@@ -39,7 +39,13 @@ namespace
 }
 
 /// What the vault is given to keep: long enough that it is found nowhere by chance.
-const std::vector<std::uint8_t> SECRET{16, 0, 0, 0, 'n', 'o', 't', ' ', 'f', 'o', 'r', ' ', 't', 'h', 'e', ' ', 's', 't', 'o', 'r'};
+constexpr std::array<std::uint8_t, 20> SECRET_BYTES{16,  0,   0,   0,   'n', 'o', 't', ' ', 'f', 'o',
+                                                    'r', ' ', 't', 'h', 'e', ' ', 's', 't', 'o', 'r'};
+
+[[nodiscard]] std::vector<std::uint8_t> Secret()
+{
+  return {SECRET_BYTES.begin(), SECRET_BYTES.end()};
+}
 
 } // namespace
 
@@ -51,8 +57,8 @@ public:
     World world;
     world.vaultApp = VaultApp;
     Rig rig(world);
-    Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), SECRET)).outcome == PCode::Outcome::Done, L"written");
-    const std::span<const std::uint8_t> words = std::span{SECRET}.subspan(4);
+    Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), Secret())).outcome == PCode::Outcome::Done, L"written");
+    const std::span<const std::uint8_t> words = std::span{SECRET_BYTES}.subspan(4);
     std::size_t opened = 0;
     for (const auto& [name, chunk] : world.chunks)
     {
@@ -113,7 +119,7 @@ public:
       }
       else
       {
-        world.kept[keptName].back() ^= 1;
+        world.kept[keptName].back() = static_cast<std::uint8_t>(world.kept[keptName].back() ^ 1U);
       }
       world.isLinkUp = true;
       rig.Crash();
@@ -129,7 +135,8 @@ public:
     Rig rig(world);
     const Encoding::ServeCall call = CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5));
     Assert::IsTrue(Ask(rig, call).outcome == PCode::Outcome::Done, L"done");
-    world.served[INTENT].reply.back() ^= 1; // as another device's runtime would have written it
+    world.served[INTENT].reply.back() =
+      static_cast<std::uint8_t>(world.served[INTENT].reply.back() ^ 1U); // as another device's runtime would have written it
     Encoding::ServeCall again = call;
     again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
     const CallerAnswer second = Ask(rig, again);
@@ -156,7 +163,7 @@ public:
       world.vaultApp = VaultApp;
       world.epochEndedCount = 1;
       Rig rig(world);
-      Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), SECRET)).outcome == PCode::Outcome::Done,
+      Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), Secret())).outcome == PCode::Outcome::Done,
                      L"the write is sealed again and committed");
       Assert::IsTrue(world.commitCount == 2 && world.VersionCount(VAULT) == 1, L"one version, at the second commit");
     }
@@ -165,7 +172,7 @@ public:
       world.vaultApp = VaultApp;
       world.epochEndedCount = 2;
       Rig rig(world);
-      const CallerAnswer answer = Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), SECRET));
+      const CallerAnswer answer = Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), Secret()));
       Assert::IsTrue(answer.outcome == PCode::Outcome::NotCommitted, L"twice in a row, and the caller is told that nothing was written");
       Assert::IsTrue(world.commitCount == 2 && world.VersionCount(VAULT) == 0, L"and the runtime does not go on asking");
     }
@@ -176,7 +183,7 @@ public:
     World world;
     world.vaultApp = VaultApp;
     Rig rig(world);
-    Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), SECRET)).outcome == PCode::Outcome::Done, L"written");
+    Assert::IsTrue(Ask(rig, CallFor(VAULT, VAULT_INTERFACE, RECORD, First(rig), Secret())).outcome == PCode::Outcome::Done, L"written");
     // A runtime that starts has no key in hand, and asks its broker for the one the version names.
     rig.Crash();
     world.isReadKeyRefused = true;
@@ -185,7 +192,7 @@ public:
     Assert::IsTrue(world.readKeyAskCount != 0, L"the broker was asked for the key of that epoch");
     world.isReadKeyRefused = false;
     const CallerAnswer read = Ask(rig, CallFor(VAULT, VAULT_INTERFACE, READ, Encoding::ReadPurpose{}, {}));
-    Assert::IsTrue(read.outcome == PCode::Outcome::Done && read.values == SECRET, L"with the key it is read");
+    Assert::IsTrue(read.outcome == PCode::Outcome::Done && read.values == Secret(), L"with the key it is read");
     // The app's own content is in the same epoch here, so one key serves both.
     const std::uint64_t asked = world.readKeyAskCount;
     const CallerAnswer again = Ask(rig, CallFor(VAULT, VAULT_INTERFACE, READ, Encoding::ReadPurpose{}, {}));
@@ -199,6 +206,10 @@ public:
     const std::vector<std::uint8_t> content{1, 2, 3};
     const auto chunk = RuntimeServiceCore::SealContent(key, EPOCH, EDGE, content);
     Assert::IsTrue(chunk.has_value(), L"sealed");
+    if (!chunk)
+    {
+      return;
+    }
     Assert::IsTrue(RuntimeServiceCore::OpenContent(key, EPOCH, EDGE, *chunk) == content, L"and opened");
     Assert::IsFalse(RuntimeServiceCore::OpenContent(key, EPOCH, CENTRAL, *chunk).has_value(), L"another writer's key opens it");
     Assert::IsFalse(RuntimeServiceCore::OpenContent(key, NameOf(4, 9), EDGE, *chunk).has_value(), L"another epoch's key opens it");

@@ -174,14 +174,16 @@ struct MadeEpoch
                                         .keyCommitment = Crypto::CommitToEpochKey(key)},
                                .recovery = {},
                                .readers = {}};
-  const Hash256 context = *Encoding::WrapContextOf(record.head);
+  const Hash256 context = Encoding::WrapContextOf(record.head).value_or(Hash256{});
   std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> random{};
   random.fill(0x52);
-  record.recovery = *Encoding::WrapEpochKey(context, Household::Wrapping(Household::RECOVERY_KEY), key, random);
+  record.recovery =
+    Encoding::WrapEpochKey(context, Household::Wrapping(Household::RECOVERY_KEY), key, random).value_or(Encoding::WrappedKey{});
   for (const std::size_t reader : _readers)
   {
     random.fill(static_cast<std::uint8_t>(0x60 + reader));
-    record.readers.push_back(*Encoding::WrapEpochKey(context, Household::Wrapping(Household::UnwrappingNumber(reader)), key, random));
+    record.readers.push_back(Encoding::WrapEpochKey(context, Household::Wrapping(Household::UnwrappingNumber(reader)), key, random)
+                               .value_or(Encoding::WrappedKey{}));
   }
   std::ranges::sort(record.readers, {}, &Encoding::WrappedKey::keyGroup);
   MadeEpoch made{.record = *Encoding::WriteEpochRecord(record), .name = {}, .key = KeyBytes(key)};

@@ -92,7 +92,7 @@ struct FixtureEpoch
 [[nodiscard]] inline FixtureEpoch EpochOf(const Hash256& _object)
 {
   Hash256 signer = _object;
-  signer[0] ^= 0xEE;
+  signer[0] = static_cast<std::uint8_t>(signer[0] ^ 0xEEU);
   const Encoding::WrappedKey wrap{.keyGroup = {}, .algorithm = 257, .bytes = Bytes(16, 0x54)};
   Encoding::EpochRecord record{.head = {.object = _object,
                                         .signer = {.device = signer, .certificate = Name(0x12)},
