@@ -296,9 +296,11 @@ public:
   TEST_METHOD(ARecordThatDoesNotReadIsRefused)
   {
     Bench bench;
-    RequireRefused(StoreFault::Unreadable, bench.Put({.entries = {Encoding::ChangeEntry{TextBytes("no change")}}}));
     DeviceChain device(0x11);
     MadeChange creation = device.Create(Encoding::MergeMode{});
+    MadeChange cut = creation;
+    cut.entry.change.pop_back();
+    RequireRefused(StoreFault::Unreadable, bench.Put({cut}));
     creation.entry.change[0] = 0xFF; // its version
     RequireRefused(StoreFault::UnsupportedVersion, bench.Put({creation}));
   }

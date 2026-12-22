@@ -41,7 +41,7 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
 [[nodiscard]] inline Hash256 Name(std::uint8_t _byte)
 {
   Hash256 name{};
-  std::ranges::fill(name, _byte);
+  name.fill(_byte);
   return name;
 }
 
