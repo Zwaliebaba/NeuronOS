@@ -90,6 +90,10 @@ PROJECTS = {
   "PCode": "PCode",
   "Runtime": "Runtime",
   "Platform": "Platform",
+  "Encoding": "Encoding",
+  "Ipc": "Ipc",
+  "Merge": "Merge",
+  "SimulatedPlatform": "Tools/SimulatedPlatform",
   "ComponentWriter": "Tools/ComponentWriter",
   "Assembler": "Tools/Assembler",
   "Pasm": "Tools/Pasm",
@@ -104,6 +108,10 @@ PROJECTS = {
   "AssemblerTests": "Tests/AssemblerTests",
   "ComponentWriterTests": "Tests/ComponentWriterTests",
   "NccCoreTests": "Tests/NccCoreTests",
+  "EncodingTests": "Tests/EncodingTests",
+  "IpcTests": "Tests/IpcTests",
+  "MergeTests": "Tests/MergeTests",
+  "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
@@ -167,6 +175,15 @@ ALLOWED_DEPENDENCIES = {
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
+  # The libraries the services are built from, and their suites (ADR-042).
+  "Encoding": {"PCode", "Crypto", "CoreLibrary"},
+  "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "Ipc": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "IpcTests": {"Ipc", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Merge": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "SimulatedPlatform": {"Platform", "CoreLibrary"},
+  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
 }
