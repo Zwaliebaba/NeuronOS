@@ -20,7 +20,6 @@ namespace Neuron::MergeTests
 
 namespace
 {
-const Merge::HeldChanges NOTHING_HELD;
 
 [[nodiscard]] Merge::MapOperation Put(const Merge::OperationId& _map, const Merge::OperationId& _id, std::string_view _key,
                                       Merge::MapContent _content, std::vector<Merge::OperationId> _replaces = {})
@@ -117,7 +116,7 @@ const Merge::HeldChanges NOTHING_HELD;
   return text + "}";
 }
 
-[[nodiscard]] std::string Render(const Merge::Map& _map, const Merge::HeldChanges& _held = NOTHING_HELD)
+[[nodiscard]] std::string Render(const Merge::Map& _map, const Merge::HeldChanges& _held = Merge::HeldChanges{})
 {
   return Render(_map, Merge::MAP_ROOT, _held);
 }
@@ -242,7 +241,7 @@ public:
   {
     const Merge::Map target;
     Assert::IsTrue(Render(target) == "{}");
-    Assert::IsTrue(target.IsShown(Merge::MAP_ROOT, NOTHING_HELD));
+    Assert::IsTrue(target.IsShown(Merge::MAP_ROOT, Merge::HeldChanges{}));
     Assert::AreEqual<std::size_t>(0u, target.OperationCount());
   }
 
@@ -277,7 +276,7 @@ public:
     Assert::IsTrue(target.Apply(Put(Merge::MAP_ROOT, MakeId(2, 1, 1), "k", std::monostate{}, {MakeId(1, 1)})) ==
                    Merge::ApplyResult::Applied);
     Assert::IsTrue(Render(target) == "{}");
-    Assert::IsTrue(target.Entries(Merge::MAP_ROOT, MakeValue("k"), NOTHING_HELD).empty());
+    Assert::IsTrue(target.Entries(Merge::MAP_ROOT, MakeValue("k"), Merge::HeldChanges{}).empty());
     // Another device wrote the key without seeing the removal.
     Assert::IsTrue(target.Apply(Put(Merge::MAP_ROOT, MakeId(2, 2), "k", MakeValue("two"), {MakeId(1, 1)})) == Merge::ApplyResult::Applied);
     Assert::IsTrue(Render(target) == "{k=['two',],}");
@@ -314,12 +313,12 @@ public:
                    "{c=[1.1.0.0:7,],m=[1.1.0.4:{deep=['d',],},],r=[1.1.0.1:<v|>,],s=[1.1.0.2:(f|),],t=[1.1.0.3:\"y\",],}");
     Assert::AreEqual<std::size_t>(14u, target.OperationCount());
     // An object answers only as the kind it is.
-    Assert::IsTrue(target.FindCounter(reg, NOTHING_HELD) == nullptr);
-    Assert::IsTrue(target.FindRegister(counter, NOTHING_HELD) == nullptr);
-    Assert::IsTrue(target.FindSet(counter, NOTHING_HELD) == nullptr);
-    Assert::IsTrue(target.FindSequence(counter, NOTHING_HELD) == nullptr);
-    Assert::IsTrue(target.Keys(counter, NOTHING_HELD).empty());
-    Assert::IsTrue(target.FindCounter(MakeId(9, 9), NOTHING_HELD) == nullptr);
+    Assert::IsTrue(target.FindCounter(reg, Merge::HeldChanges{}) == nullptr);
+    Assert::IsTrue(target.FindRegister(counter, Merge::HeldChanges{}) == nullptr);
+    Assert::IsTrue(target.FindSet(counter, Merge::HeldChanges{}) == nullptr);
+    Assert::IsTrue(target.FindSequence(counter, Merge::HeldChanges{}) == nullptr);
+    Assert::IsTrue(target.Keys(counter, Merge::HeldChanges{}).empty());
+    Assert::IsTrue(target.FindCounter(MakeId(9, 9), Merge::HeldChanges{}) == nullptr);
   }
 
   TEST_METHOD(TwoDevicesThatEachCreateACounterUnderOneKeyMakeTwo)
@@ -368,7 +367,7 @@ public:
     Assert::IsTrue(target.Apply(Put(Merge::MAP_ROOT, MakeId(2, 1, 1), "c", std::monostate{}, {counter})) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Add(counter, MakeId(2, 2), 4)) == Merge::ApplyResult::Applied);
     Assert::IsTrue(Render(target) == "{}");
-    Assert::IsTrue(target.FindCounter(counter, NOTHING_HELD) == nullptr);
+    Assert::IsTrue(target.FindCounter(counter, Merge::HeldChanges{}) == nullptr);
     // The removal held: the counter is back, with what was added.
     Merge::HeldChanges held;
     held.Hold(MakeChange(1, 1));
@@ -475,8 +474,8 @@ public:
     Assert::IsTrue(target.Apply(operations[0]) == Merge::ApplyResult::Applied);
     Assert::AreEqual<std::size_t>(0u, target.WaitingCount());
     Assert::AreEqual<std::size_t>(DEPTH, target.OperationCount());
-    Assert::IsTrue(target.IsShown(MakeId(1, 1, 0, 200), NOTHING_HELD));
-    Assert::AreEqual<std::size_t>(1u, target.Keys(MakeId(1, 1, 0, 200), NOTHING_HELD).size());
+    Assert::IsTrue(target.IsShown(MakeId(1, 1, 0, 200), Merge::HeldChanges{}));
+    Assert::AreEqual<std::size_t>(1u, target.Keys(MakeId(1, 1, 0, 200), Merge::HeldChanges{}).size());
   }
 
   TEST_METHOD(EveryOrderOfSevenOperationsShowsTheSameUnderEachChoiceOfHeldDevices)

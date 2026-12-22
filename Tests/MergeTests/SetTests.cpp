@@ -93,7 +93,6 @@ using Elements = std::vector<Merge::Value>;
   return Elements(elements.begin(), elements.end());
 }
 
-const Merge::HeldChanges NOTHING_HELD;
 } // namespace
 
 TEST_CLASS(SetTests)
@@ -102,8 +101,8 @@ public:
   TEST_METHOD(AnEmptySetHoldsNothing)
   {
     const Merge::Set target;
-    Assert::IsTrue(target.Elements(NOTHING_HELD).empty());
-    Assert::IsFalse(target.Contains(MakeValue("a"), NOTHING_HELD));
+    Assert::IsTrue(target.Elements(Merge::HeldChanges{}).empty());
+    Assert::IsFalse(target.Contains(MakeValue("a"), Merge::HeldChanges{}));
     Assert::IsTrue(target.AddsOf(MakeValue("a")).empty());
   }
 
@@ -115,7 +114,7 @@ public:
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(2, 1, 1), MakeValue("pear")}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(2, 2, 1), MakeValue("")}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(3, 2, 2), MakeValue("app")}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Elements{MakeValue(""), MakeValue("app"), MakeValue("apple"), MakeValue("pear")});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Elements{MakeValue(""), MakeValue("app"), MakeValue("apple"), MakeValue("pear")});
     Assert::AreEqual<std::size_t>(5u, target.OperationCount());
   }
 
@@ -127,8 +126,8 @@ public:
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(1, 3), MakeValue("b")}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.AddsOf(MakeValue("a")) == std::vector<Merge::OperationId>{MakeId(1, 1), MakeId(1, 2)});
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(2, 1, 1), target.AddsOf(MakeValue("a"))}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Elements{MakeValue("b")});
-    Assert::IsFalse(target.Contains(MakeValue("a"), NOTHING_HELD));
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Elements{MakeValue("b")});
+    Assert::IsFalse(target.Contains(MakeValue("a"), Merge::HeldChanges{}));
   }
 
   TEST_METHOD(ARemoveOnlyRemovesWhatItSaw)
@@ -138,12 +137,12 @@ public:
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(1, 1), MakeValue("a")}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(2, 1, 1), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(2, 2), MakeValue("a")}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Elements{MakeValue("a")});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Elements{MakeValue("a")});
     // An element can be put back after it was removed.
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(3, 1, 2), {MakeId(1, 1), MakeId(2, 2)}}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(4, 1, 3), MakeValue("a")}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD) == Elements{MakeValue("a")});
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}) == Elements{MakeValue("a")});
   }
 
   TEST_METHOD(AHeldAddIsNotInTheSet)
@@ -193,7 +192,7 @@ public:
     Merge::Set target;
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(2, 2), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(1, 1), MakeValue("a")}) == Merge::ApplyResult::Applied);
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
   }
 
   TEST_METHOD(AnOperationThatComesTwiceChangesNothing)
@@ -215,7 +214,7 @@ public:
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(2, 2), {MakeId(1, 1)}}) == Merge::ApplyResult::Applied);
     Assert::IsTrue(target.Apply(Merge::SetRemove{MakeId(2, 2), {}}) == Merge::ApplyResult::Mismatch);
     Assert::IsTrue(target.Apply(Merge::SetAdd{MakeId(2, 2), MakeValue("a")}) == Merge::ApplyResult::Mismatch);
-    Assert::IsTrue(Read(target, NOTHING_HELD).empty());
+    Assert::IsTrue(Read(target, Merge::HeldChanges{}).empty());
   }
 
   TEST_METHOD(WhatBreaksARuleIsRefused)
