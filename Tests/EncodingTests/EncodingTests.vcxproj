@@ -154,6 +154,7 @@
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="StoreRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
+    <ClCompile Include="StartedProgramsTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>
   <ItemGroup>

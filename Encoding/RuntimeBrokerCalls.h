@@ -115,7 +115,17 @@ struct AwaitDevice
   bool operator==(const AwaitDevice&) const = default;
 };
 
-using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice>;
+/// What the runtime names beside each chunk it encrypts for this object. A chunk that a new version keeps from an older
+/// one keeps the epoch and the writer it had.
+struct FindEpoch
+{
+  Crypto::Hash256 object{};
+
+  bool operator==(const FindEpoch&) const = default;
+};
+
+using RuntimeToBroker =
+  std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice, FindEpoch>;
 
 struct HostsFound
 {
@@ -180,8 +190,16 @@ struct DeviceReached
   bool operator==(const DeviceReached&) const = default;
 };
 
+struct EpochFound
+{
+  Crypto::Hash256 epoch{};  // the object's newest, by the name of its record
+  Crypto::Hash256 writer{}; // this device
+
+  bool operator==(const EpochFound&) const = default;
+};
+
 using RuntimeToBrokerAnswer = ServiceAnswer<
-  std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached>>;
+  std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached, EpochFound>>;
 
 // ── The broker asks the runtime ──
 

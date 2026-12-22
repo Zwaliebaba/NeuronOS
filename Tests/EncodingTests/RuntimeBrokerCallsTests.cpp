@@ -88,6 +88,7 @@ public:
     RequireRequest(SAMPLE_COMMIT_VERSION, version);
     RequireRequest(SAMPLE_JUDGE_CHANGES, Encoding::JudgeChanges{.changes = {{0x31}, {0x32, 0x33}}});
     RequireRequest(SAMPLE_AWAIT_DEVICE, Encoding::AwaitDevice{.device = Name(0x14)});
+    RequireRequest(SAMPLE_FIND_EPOCH, Encoding::FindEpoch{.object = Name(0x68)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -110,6 +111,7 @@ public:
                   Done<Answer>(Encoding::ChangesJudged{
                     .view = 6, .verdicts = {ChangeVerdict::Admitted, ChangeVerdict::Held, ChangeVerdict::Refused, ChangeVerdict::NotYet}}));
     RequireAnswer(SAMPLE_DEVICE_REACHED, Done<Answer>(Encoding::DeviceReached{}));
+    RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11)}));
   }
 
   TEST_METHOD(WhatTheBrokerAsksIsTheKnownBytes)
