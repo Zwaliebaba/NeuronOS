@@ -34,9 +34,13 @@ struct OperationId
 };
 
 /// Whether the operation `_naming` may name `_named`: a name points backwards, at a lower height or at an earlier
-/// operation of the same change. Two changes of one height did not see each other.
+/// operation of the same change. Two changes of one height did not see each other, and no operation has height 0.
 [[nodiscard]] constexpr bool MayName(const OperationId& _naming, const OperationId& _named) noexcept
 {
+  if (_named.height == 0)
+  {
+    return false;
+  }
   if (_named.height != _naming.height)
   {
     return _named.height < _naming.height;
