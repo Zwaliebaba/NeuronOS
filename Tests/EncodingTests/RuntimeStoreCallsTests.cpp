@@ -51,6 +51,7 @@ public:
     RequireRequest(SAMPLE_READ_SERVED_INTENT, Encoding::ReadServedIntent{.intent = Name(0x72)});
     RequireRequest(SAMPLE_RUNTIME_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x01)});
     RequireRequest(SAMPLE_RUNTIME_LISTS_KEPT_VALUES, Encoding::ListKeptValues{.after = Name(0x01)});
+    RequireRequest(SAMPLE_READ_SYNC_STATE, Encoding::ReadSyncState{.object = Name(0x68), .devices = {Name(0x14), Name(0x11)}});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -67,6 +68,7 @@ public:
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{.bytes = std::vector<std::uint8_t>{0x0a}}));
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUES_LISTED,
                   Done<Answer>(Encoding::KeptValuesListed{.names = {Name(0x01), Name(0x02)}, .isLast = true}));
+    RequireAnswer(SAMPLE_SYNC_STATE_READ, Done<Answer>(Encoding::SyncStateRead{.changeCount = 5, .missingCounts = {2, 0}}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -75,6 +77,22 @@ public:
                   Encoding::WriteStoreToRuntime, Encoding::ReadStoreToRuntime);
     RequireSample(SAMPLE_OBJECT_CHANGE_TAKEN, Done<Encoding::StoreToRuntimeAnswer>(Encoding::ObjectChangeTaken{}),
                   Encoding::WriteStoreToRuntimeAnswer, Encoding::ReadStoreToRuntimeAnswer);
+  }
+
+  TEST_METHOD(TheChangeOfASyncStateIsTheKnownBytes)
+  {
+    RequireSample(SAMPLE_SYNC_STATE_CHANGED, Encoding::StoreToRuntime{Encoding::SyncStateChanged{.object = Name(0x68)}},
+                  Encoding::WriteStoreToRuntime, Encoding::ReadStoreToRuntime);
+    RequireSample(SAMPLE_SYNC_STATE_CHANGE_TAKEN, Done<Encoding::StoreToRuntimeAnswer>(Encoding::SyncStateChangeTaken{}),
+                  Encoding::WriteStoreToRuntimeAnswer, Encoding::ReadStoreToRuntimeAnswer);
+  }
+
+  TEST_METHOD(ASyncStateIsOfSomeDeviceAndLacksNoMoreThanThereIs)
+  {
+    RequireFault(EncodingFault::CountOutOfRange,
+                 Encoding::WriteRuntimeToStore(Encoding::ReadSyncState{.object = Name(0x68), .devices = {}}));
+    RequireFault(EncodingFault::Contradiction,
+                 Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(Encoding::SyncStateRead{.changeCount = 5, .missingCounts = {5, 6}})));
   }
 
   TEST_METHOD(NoValueIsSetAndForgottenAtOnce)
