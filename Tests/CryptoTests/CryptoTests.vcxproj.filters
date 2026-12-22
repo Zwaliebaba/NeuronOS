@@ -8,8 +8,12 @@
     <ClCompile Include="ContentCipherTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
     <ClCompile Include="HkdfTests.cpp" />
+    <ClCompile Include="KeccakTests.cpp" />
+    <ClCompile Include="KeyWrapTests.cpp" />
+    <ClCompile Include="MlKem768Tests.cpp" />
     <ClCompile Include="SecureWipeTests.cpp" />
     <ClCompile Include="FieldElement25519Tests.cpp" />
+    <ClCompile Include="X25519Tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
