@@ -554,8 +554,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
   each sign only with the schemes, and over the formats, that they were built for. What every
   choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
-  Still open there: the scheme of the fallback key, the scheme of a working key, and the list of
-  algorithms the first key-event log accepts.
+  A working key signs with Ed25519, and so does a software key that stands in for a device's
+  hardware key ([ADR-030](ADR/ADR-030-ed25519.md)). Still open there: the scheme of the fallback
+  key, the schemes of the hardware keys, and the list of algorithms the first key-event log
+  accepts.
 - **Working keys.** How long one lives, and what a device does with the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
   exactly which pairs of events count as contradictory; two removals of one device do not. Until
