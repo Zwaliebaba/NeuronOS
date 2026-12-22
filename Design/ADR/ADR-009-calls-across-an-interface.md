@@ -286,8 +286,8 @@ which no call is refused with any more (1); and a saturating sum at exactly its 
   taken changes neither the state nor the step count, and a pending call always takes an answer
   of no effect and no bytes.
 
-Neither target is in the tree: where a fuzz project goes, and how CI runs one, is still to be
-settled (AGENTS.md §3).
+Neither of those two is in the tree. The decoder has a target of its own there since, written anew:
+`Fuzz/CallValuesFuzz` ([ADR-022](ADR-022-fuzzing-the-component-reader.md)). The instance has none.
 
 ## Open, for the owner
 

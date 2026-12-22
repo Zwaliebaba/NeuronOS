@@ -226,6 +226,7 @@ Tests/
                           a simulation and starts as an installation of real processes (ADR-056)
 
 Fuzz/
+├── CallValuesFuzz      ← references Runtime, PCode, Crypto, CoreLibrary: on a call's values, both ways (ADR-022)
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
