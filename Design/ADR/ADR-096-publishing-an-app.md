@@ -2,8 +2,8 @@
 
 **Status:** in force in the code. The owner asked on 2026-12-22 for the whole design to be built
 without stopping for each choice, so what is settled here beyond the design was decided while
-building and can be challenged. Which of your devices may publish has been put to the owner, who has
-not answered yet.
+building and can be challenged. The owner chose on 2026-12-22 that only a home device you sit at may
+publish or countersign.
 
 ## Context
 
@@ -29,7 +29,7 @@ it writes, the version's manifest against the hash in the change, each chunk aga
 each component against its hash in the app's manifest. The creation of the object that is called is
 held against the object's name too, since that is what says which app and which component.
 
-**Only a home device you sit at may publish.** The broker refuses a write to an app that is not by a
+**Only a home device you sit at may publish** *(owner's decision, 2026-12-22)*. The broker refuses a write to an app that is not by a
 device your log added as a home device and as interactive, and refuses every write to one that cites
 a token. This only takes away: it is on top of all that a change is held to already. A node runs what
 it is given, so a node that could write an app could choose what your other devices run. A server in
