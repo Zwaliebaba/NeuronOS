@@ -103,6 +103,41 @@ What is still open: whether point 4's ordering can be turned by a signer that fo
 layer 2, where a list of hashes is still needed and may be long, and how many void events that honest events did
 cite a device has to keep. The harness has to answer these before the rule is fixed.
 
+## Second revision: split by what an event rests on
+
+The encodings' review (`ADR-033-answer-from-encodings.md` beside this file in the project's files) showed that a
+frontier limited to its own layer still strands honest events: an honest suspension signed during a flood of
+suspensions cites the flood, and is never judged once the flood is deleted. It proposed a different split, and
+after trying to break it the rules take it. **This section replaces the two lists of the Decision above.**
+
+- **Rests on**: the events the signer's authority comes from, and nothing else. For a device, the event that added
+  it. For a root key, the inception, switch or replacement that made it one, and for a switch also the event that
+  committed to the fallback key. At most 16 names. An event is judged once these are held, and by rule 4 it is void
+  if one of them is.
+- **Had seen**: everything else the signer says it had seen, by name, at most 2,048. It reaches nothing further:
+  having seen an event is not having seen what that event had seen. A name that is not held is not there.
+
+What follows from it, each to be shown by the harness:
+
+1. **Only something an event's authority rests on can leave it waiting**, and if that is void the event is void.
+   So leaving out what is void strands nothing that is live, and a flood is never in a first list, because no honest
+   authority rests on it.
+2. **An event's past is what it names, not what those reach.** Its authority is judged from the events it rests on
+   and the events it had seen, as a log of their own. Leaving an event out of the list is the same as not having seen
+   it, which is what a back-dated event could always claim, so nothing is gained by it.
+3. **Whoever acts on something names what is to survive.** A removal, a replacement of a root key and a switch void
+   what they do not name, of the device or key they act against. A lift and an acceptance of held work change only
+   the cuts they name. The four layers stay as the order of judging and for the ceilings: 512 live events in each of
+   layers 1 to 3, and a full layer takes no more of its own.
+4. **A position** in a change, certificate, token, hosting decision, call or epoch record is a list of names of the
+   same two kinds: the addition its signer's membership rests on, and what the rule that reads it needs. Admission
+   needs the lift a device resumes after and nothing else. An epoch record names the withdrawals it had seen. No
+   position names a suspension.
+5. **The price** is that seeing is no longer passed on: an event that is to count as having seen many events names
+   them all, so a log can grow with the square of its length, 8 MiB for a full layer at worst.
+
+Points 2, 4 and 5 of the first revision stand. Its points 1 and 3 are replaced by 4 and 3 here.
+
 ## What this asks of others
 
 - **Encodings (ADR-043):** a key event carries the second list, and the frontier rule is part of a valid event.
