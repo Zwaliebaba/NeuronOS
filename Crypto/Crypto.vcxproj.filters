@@ -15,7 +15,11 @@
     <ClCompile Include="MlKem768.cpp" />
     <ClCompile Include="Poly1305.cpp" />
     <ClCompile Include="SecureWipe.cpp" />
+    <ClCompile Include="Sha512.cpp" />
     <ClCompile Include="FieldElement25519.cpp" />
+    <ClCompile Include="Ed25519.cpp" />
+    <ClCompile Include="Signature.cpp" />
+    <ClCompile Include="SigningKey.cpp" />
     <ClCompile Include="SessionCipher.cpp" />
     <ClCompile Include="X25519.cpp" />
     <ClCompile Include="XWing.cpp" />
@@ -37,7 +41,12 @@
     <ClInclude Include="Poly1305.h" />
     <ClInclude Include="SecretBytes.h" />
     <ClInclude Include="SecureWipe.h" />
+    <ClInclude Include="Sha512.h" />
     <ClInclude Include="FieldElement25519.h" />
+    <ClInclude Include="Ed25519Secret.h" />
+    <ClInclude Include="Ed25519.h" />
+    <ClInclude Include="Signature.h" />
+    <ClInclude Include="SigningKey.h" />
     <ClInclude Include="SessionCipher.h" />
     <ClInclude Include="X25519.h" />
     <ClInclude Include="XWing.h" />

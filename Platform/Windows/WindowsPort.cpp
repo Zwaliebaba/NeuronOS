@@ -1,12 +1,13 @@
 // Platform/Windows/WindowsPort.cpp
 //
 // The platform contract on Windows (ADR-025): waiting, the clocks, randomness, memory, channels, the start-up, processes
-// and their confinement, the console and the request to stop.
+// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), byte stores, the console and the request to stop.
 #include "pch.h"
 
 #include "Platform/Windows/WindowsPort.h"
 
 #include "Platform/OpenPort.h"
+#include "Platform/Windows/ExclusiveLock.h"
 
 #include <aclapi.h>
 #include <bcrypt.h>
@@ -42,7 +43,10 @@ enum class CompletionKey : ULONG_PTR
   ConsoleWritable = 2,
   Channel = 3,       // a channel's read or write finished: the platform's own completion
   ChannelBroken = 4, // a channel's read could not even start: posted by the port, for the end's read
-  ProcessEnded = 5   // a process this one started has ended: posted by the platform's wait, with its number
+  ProcessEnded = 5,  // a process this one started has ended: posted by the platform's wait, with its number
+  Store = 6,         // a store has an event: posted by its thread, with its number
+  StoreEnded = 7,    // a store that was closed has let go of its file: posted by its thread, with its number
+  Socket = 8         // a socket's receive or send finished: the platform's own completion
 };
 
 constexpr std::uint64_t NANOSECONDS_PER_INTERRUPT_UNIT = 100;
@@ -65,11 +69,15 @@ constexpr std::wstring_view PIPE_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCore-";
 // The installation is named by a folder's path, as UTF-8, of at most this many bytes.
 constexpr std::size_t INSTALLATION_BYTES_MAX = 1024;
 // The start-up record: its version, whether the process receives channels, how many it was handed and how many start-up
-// bytes follow, each a little-endian u32; then each channel's handle value, as a u32; then the bytes. Windows keeps a
-// handle's value in 32 bits so that two processes of different widths can share it, so a u32 holds every one.
-constexpr std::uint32_t STARTUP_RECORD_VERSION = 1;
-constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 16;
-constexpr std::size_t STARTUP_RECORD_BYTES_MAX = STARTUP_RECORD_HEADER_BYTES + (4 * STARTUP_CHANNEL_COUNT_MAX) + STARTUP_BYTES_MAX;
+// bytes follow, and how many bytes name the store directory, each a little-endian u32; then each channel's handle
+// value, as a u32; then the start-up bytes; then the store directory's path as UTF-8, empty for a process not granted
+// storage. Windows keeps a handle's value in 32 bits so that two processes of different widths can share it, so a u32
+// holds every one.
+constexpr std::uint32_t STARTUP_RECORD_VERSION = 2;
+constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 20;
+constexpr std::size_t STORE_DIRECTORY_BYTES_MAX = 4096;
+constexpr std::size_t STARTUP_RECORD_BYTES_MAX =
+  STARTUP_RECORD_HEADER_BYTES + (4 * STARTUP_CHANNEL_COUNT_MAX) + STARTUP_BYTES_MAX + STORE_DIRECTORY_BYTES_MAX;
 constexpr std::uint32_t STARTUP_RECEIVES_CHANNELS = 1;
 // A channel handed in later: its handle value as a u32, a zero u32, and the label as a u64, little-endian.
 constexpr std::size_t HANDED_CHANNEL_BYTES = 16;
@@ -85,32 +93,16 @@ constexpr UINT STOP_EXIT_STATUS = 1;
 // A program's own access to its executable: what loading and running it needs, and nothing more.
 constexpr ACCESS_MASK PROGRAM_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 
+// Where an installation keeps its byte stores, and what a process granted storage may do there: list the folder, make
+// a file in it, and read and write the files. It may not delete one, nor change who may reach it.
+constexpr std::wstring_view STORE_DIRECTORY = L"\\Stores";
+constexpr ACCESS_MASK STORE_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
+
 // The request to stop arrives on a thread of the platform's, which reaches the open port only through these. They are
 // written by Open and by the destructor, and read by the handler, always under g_stopLock.
 SRWLOCK g_stopLock = SRWLOCK_INIT;
 HANDLE g_stopPort = nullptr;
 bool g_portOpen = false;
-
-class ExclusiveLock
-{
-public:
-  explicit ExclusiveLock(SRWLOCK& _lock) noexcept
-    : m_lock(_lock)
-  {
-    AcquireSRWLockExclusive(&m_lock);
-  }
-  ~ExclusiveLock()
-  {
-    ReleaseSRWLockExclusive(&m_lock);
-  }
-  ExclusiveLock(const ExclusiveLock&) = delete;
-  ExclusiveLock& operator=(const ExclusiveLock&) = delete;
-  ExclusiveLock(ExclusiveLock&&) = delete;
-  ExclusiveLock& operator=(ExclusiveLock&&) = delete;
-
-private:
-  SRWLOCK& m_lock;
-};
 
 BOOL WINAPI StopHandler(DWORD /*_controlType*/) noexcept
 {
@@ -199,11 +191,6 @@ private:
   SECURITY_ATTRIBUTES m_attributes{};
 };
 
-std::expected<void, PortFault> NotYet() noexcept
-{
-  return std::unexpected(PortFault::Failed);
-}
-
 /// What a platform's error says, as the contract says it.
 PortFault FaultOf(DWORD _error) noexcept
 {
@@ -258,10 +245,10 @@ std::uint64_t GetU64(std::span<const std::uint8_t> _bytes, std::size_t _offset) 
   return GetU32(_bytes, _offset) | (static_cast<std::uint64_t>(GetU32(_bytes, _offset + 4)) << 32u);
 }
 
-/// 1 to PROGRAM_NAME_BYTES_MAX ASCII letters and digits, so that a name never says anything to a path.
-bool IsProgramName(std::string_view _name) noexcept
+/// 1 to _bytesMax ASCII letters and digits, so that the name of a program or a store never says anything to a path.
+bool IsName(std::string_view _name, std::size_t _bytesMax) noexcept
 {
-  return !_name.empty() && _name.size() <= PROGRAM_NAME_BYTES_MAX &&
+  return !_name.empty() && _name.size() <= _bytesMax &&
          std::ranges::all_of(_name,
                              [](char _character)
                              {
@@ -281,6 +268,55 @@ std::optional<std::wstring> Widen(std::string_view _text)
   std::wstring wide(static_cast<std::size_t>(units), L'\0');
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, _text.data(), static_cast<int>(_text.size()), wide.data(), units);
   return wide;
+}
+
+std::string Narrow(std::wstring_view _text)
+{
+  if (_text.empty())
+    return {};
+  const int bytes = WideCharToMultiByte(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), nullptr, 0, nullptr, nullptr);
+  std::string narrow(static_cast<std::size_t>(std::max(bytes, 0)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, _text.data(), static_cast<int>(_text.size()), narrow.data(), bytes, nullptr, nullptr);
+  return narrow;
+}
+
+/// The whole path of a folder, from the platform's own root and with every link followed, so that it means the same
+/// to a process with another working directory and may be as long as it is.
+std::optional<std::wstring> WholePath(const std::wstring& _folder)
+{
+  const HANDLE folder = CreateFileW(_folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (folder == INVALID_HANDLE_VALUE)
+    return std::nullopt;
+  std::wstring path(MAX_PATH, L'\0');
+  DWORD length = GetFinalPathNameByHandleW(folder, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED);
+  if (length > path.size())
+  {
+    path.resize(length);
+    length = GetFinalPathNameByHandleW(folder, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED);
+  }
+  CloseHandle(folder);
+  if (length == 0 || length >= path.size())
+    return std::nullopt;
+  path.resize(length);
+  if (path.back() == L'\\')
+    path.pop_back(); // a disk's root, which alone ends in one
+  return path;
+}
+
+/// The file of a store: a prefix, because Windows keeps some names, such as NUL, for devices whatever follows them; and
+/// each capital as an underscore and its small letter, because Windows takes two names that differ only in case for one.
+std::wstring StoreFileName(std::string_view _name)
+{
+  std::wstring file = L"\\store-";
+  for (const char character : _name)
+  {
+    const bool isCapital = character >= 'A' && character <= 'Z';
+    if (isCapital)
+      file.push_back(L'_');
+    file.push_back(static_cast<wchar_t>(isCapital ? character - 'A' + 'a' : character));
+  }
+  return file + L".ncstore";
 }
 
 /// An installation's name for the AppContainers of its programs: 64-bit FNV-1a of the bytes it was named by. It keeps
@@ -367,6 +403,45 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
   return written;
 }
 
+/// Gives a program's AppContainer the store directory and what is in it, or takes it away (ADR-035). An entry is the
+/// program's and not one process's, so a program that was once granted storage has to lose it when it is started
+/// without. An entry that is already as it should be is left alone, because writing one visits every store's file.
+bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted) noexcept
+{
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (GetNamedSecurityInfoW(_directory.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) !=
+      ERROR_SUCCESS)
+    return false;
+  bool isPresent = false;
+  for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount && !isPresent; ++index)
+  {
+    void* entry = nullptr;
+    if (GetAce(dacl, index, &entry) != FALSE && static_cast<const ACE_HEADER*>(entry)->AceType == ACCESS_ALLOWED_ACE_TYPE)
+      isPresent = EqualSid(&static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart, _container) != FALSE;
+  }
+  bool isDone = isPresent == _isGranted;
+  if (!isDone)
+  {
+    EXPLICIT_ACCESS_W access{};
+    access.grfAccessPermissions = STORE_ACCESS;
+    access.grfAccessMode = _isGranted ? GRANT_ACCESS : REVOKE_ACCESS;
+    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    PACL updated = nullptr;
+    if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
+    {
+      isDone = SetNamedSecurityInfoW(_directory.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr) ==
+               ERROR_SUCCESS;
+      LocalFree(updated);
+    }
+  }
+  LocalFree(descriptor);
+  return isDone;
+}
+
 /// The functions of userenv.dll and combase.dll that only a launcher calls, found when it starts a process. Linking
 /// them would load both, and what they load, into every confined process this port is in, which needs none of it
 /// (ADR-025). The libraries stay loaded while this lives.
@@ -446,6 +521,67 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
   }
   return true;
 }
+
+/// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
+/// network, and to read what the registry gives every less privileged AppContainer with that capability, without which
+/// the platform's socket library does not start.
+class NetworkCapabilities
+{
+public:
+  NetworkCapabilities() noexcept = default;
+  NetworkCapabilities(const NetworkCapabilities&) = delete;
+  NetworkCapabilities& operator=(const NetworkCapabilities&) = delete;
+  NetworkCapabilities(NetworkCapabilities&&) = delete;
+  NetworkCapabilities& operator=(NetworkCapabilities&&) = delete;
+  ~NetworkCapabilities()
+  {
+    for (DWORD index = 0; index < m_groupCount; ++index)
+      LocalFree(m_groups[index]);
+    for (DWORD index = 0; index < m_namedCount; ++index)
+      LocalFree(m_named[index]);
+    LocalFree(static_cast<void*>(m_groups));
+    LocalFree(static_cast<void*>(m_named));
+  }
+
+  [[nodiscard]] bool Build() noexcept
+  {
+    // Found when a launcher needs it, as the profile functions are.
+    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
+    if (kernelBase == nullptr)
+      return false;
+    const auto derive =
+      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
+    if (derive == nullptr || derive(L"registryRead", &m_groups, &m_groupCount, &m_named, &m_namedCount) == FALSE || m_namedCount == 0)
+      return false;
+
+    DWORD internetBytes = static_cast<DWORD>(m_internet.size());
+    DWORD privateBytes = static_cast<DWORD>(m_private.size());
+    if (CreateWellKnownSid(WinCapabilityInternetClientServerSid, nullptr, m_internet.data(), &internetBytes) == FALSE ||
+        CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid, nullptr, m_private.data(), &privateBytes) == FALSE)
+      return false;
+    m_capabilities = {SID_AND_ATTRIBUTES{m_internet.data(), SE_GROUP_ENABLED}, SID_AND_ATTRIBUTES{m_private.data(), SE_GROUP_ENABLED},
+                      SID_AND_ATTRIBUTES{m_named[0], SE_GROUP_ENABLED}};
+    return true;
+  }
+
+  [[nodiscard]] SID_AND_ATTRIBUTES* Data() noexcept
+  {
+    return m_capabilities.data();
+  }
+  [[nodiscard]] DWORD Count() const noexcept
+  {
+    return static_cast<DWORD>(m_capabilities.size());
+  }
+
+private:
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_internet{};
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_private{};
+  PSID* m_groups = nullptr;
+  PSID* m_named = nullptr;
+  DWORD m_groupCount = 0;
+  DWORD m_namedCount = 0;
+  std::array<SID_AND_ATTRIBUTES, 3> m_capabilities{};
+};
 
 /// The two ends of a new pipe: the first made it, and the second opened it at once. Neither is inheritable, and
 /// neither is tied to a completion port yet.
@@ -666,7 +802,10 @@ WindowsPort::~WindowsPort()
   }
 
   EndProcesses();
-  DrainChannels();
+  EndStores();
+  Drain();
+  if (m_socketsStarted)
+    WSACleanup();
   for (const auto& [number, region] : m_regions)
     VirtualFree(region.base, 0, MEM_RELEASE);
   CloseHandle(m_completionPort);
@@ -680,6 +819,9 @@ WindowsPort::~WindowsPort()
 Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
 {
   ResumeDelivered();
+  ResumeSockets();
+  if (const auto store = m_stores.find(std::exchange(m_deliveredStore, 0)); store != m_stores.end())
+    store->second->Resume();
   StartFreshReads();
   for (;;)
   {
@@ -698,9 +840,15 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
     OVERLAPPED* overlapped = nullptr;
     const BOOL dequeued = GetQueuedCompletionStatus(m_completionPort, &transferred, &key, &overlapped, timeoutMilliseconds);
     const DWORD error = dequeued != FALSE ? ERROR_SUCCESS : GetLastError();
+    if (overlapped != nullptr && static_cast<CompletionKey>(key) == CompletionKey::Socket)
+    {
+      if (auto event = OnSocketCompleted(*overlapped, transferred, error))
+        return *event;
+      continue;
+    }
     if (overlapped != nullptr)
     {
-      // A completion of an operation, successful or not: only a channel's are posted with one.
+      // A completion of an operation, successful or not: a channel's, as a socket's are handled above.
       auto& operation = static_cast<ChannelOperation&>(*overlapped);
       const DWORD outcome = static_cast<CompletionKey>(key) == CompletionKey::ChannelBroken ? ERROR_BROKEN_PIPE : error;
       if (auto event = OnChannelCompleted(operation, transferred, outcome))
@@ -719,8 +867,17 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
         if (auto event = OnProcessEnded(transferred))
           return *event;
         break;
+      case CompletionKey::Store:
+        if (auto event = OnStore(transferred))
+          return *event;
+        break;
+      case CompletionKey::StoreEnded:
+        std::erase_if(m_closingStores,
+                      [&](const std::unique_ptr<WindowsStore>& _store) { return static_cast<std::uint32_t>(_store->Id()) == transferred; });
+        break;
       case CompletionKey::Channel:
       case CompletionKey::ChannelBroken:
+      case CompletionKey::Socket:
         break;
       }
       continue;
@@ -885,6 +1042,10 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
   const DWORD attributes = GetFileAttributesW(path->c_str());
   if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
     return std::unexpected(PortFault::Invalid);
+  auto whole = WholePath(*path);
+  if (!whole)
+    return std::unexpected(PortFault::Failed);
+  m_installationPath = std::move(*whole);
   m_installationTag = InstallationTag(_installation);
   m_installationOpen = true;
   return {};
@@ -892,11 +1053,9 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
 
 std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart& _start) noexcept
 {
-  if (!m_installationOpen || !IsProgramName(_start.program) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
+  if (!m_installationOpen || !IsName(_start.program, PROGRAM_NAME_BYTES_MAX) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
       _start.startupBytes.size() > STARTUP_BYTES_MAX)
     return std::unexpected(PortFault::Invalid);
-  if (_start.grants.network || _start.grants.storage)
-    return std::unexpected(PortFault::Failed); // the rows that grant them are not written yet
   if (m_lastProcess == std::numeric_limits<std::uint32_t>::max() || m_lastChannel == std::numeric_limits<std::uint32_t>::max())
     return std::unexpected(PortFault::Exhausted);
 
@@ -937,6 +1096,20 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (!CloseProfileFolder(profiles, container.Get()) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
+  // The installation's stores are reached by a program started with the storage grant, and by no other.
+  std::string storeDirectory;
+  if (_start.grants.storage)
+  {
+    if (const auto found = FindStoreDirectory(); !found)
+      return std::unexpected(found.error());
+    storeDirectory = Narrow(m_storeDirectory);
+    if (storeDirectory.size() > STORE_DIRECTORY_BYTES_MAX)
+      return std::unexpected(PortFault::Failed);
+  }
+  std::wstring stores = m_installationPath + std::wstring(STORE_DIRECTORY);
+  if (GetFileAttributesW(stores.c_str()) != INVALID_FILE_ATTRIBUTES && !SetStoreAccess(stores, container.Get(), _start.grants.storage))
+    return std::unexpected(PortFault::Failed);
+
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.
   const auto startupPipes = CreatePipePair();
   if (!startupPipes)
@@ -975,6 +1148,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   PutU32(record, _start.grants.receivesChannels ? STARTUP_RECEIVES_CHANNELS : 0u);
   PutU32(record, static_cast<std::uint32_t>(handed.size()));
   PutU32(record, static_cast<std::uint32_t>(_start.startupBytes.size()));
+  PutU32(record, static_cast<std::uint32_t>(storeDirectory.size()));
   bool inheritedAll = childStartup != nullptr;
   for (const std::uint32_t number : handed)
   {
@@ -983,6 +1157,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     PutU32(record, HandleToULong(copy));
   }
   record.insert(record.end(), _start.startupBytes.begin(), _start.startupBytes.end());
+  record.insert(record.end(), storeDirectory.begin(), storeDirectory.end());
   // The launcher's console output, if it has one, is every process's (ADR-025).
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE childOutput = output == nullptr || output == INVALID_HANDLE_VALUE ? nullptr : inherit(output);
@@ -1013,7 +1188,15 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
 
   // Confinement: a less privileged AppContainer, its job, no child process of its own, and only the handles listed.
+  // It holds no capability unless it was granted the network.
   SECURITY_CAPABILITIES capabilities{container.Get(), nullptr, 0, 0};
+  NetworkCapabilities network;
+  const bool networkBuilt = !_start.grants.network || network.Build();
+  if (_start.grants.network && networkBuilt)
+  {
+    capabilities.Capabilities = network.Data();
+    capabilities.CapabilityCount = network.Count();
+  }
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
   HANDLE jobs = job;
@@ -1021,7 +1204,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
   const bool prepared =
-    inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
+    networkBuilt && inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
@@ -1099,39 +1282,175 @@ void WindowsPort::StopProcess(ProcessId _process) noexcept
     TerminateJobObject(found->second->job, STOP_EXIT_STATUS);
 }
 
-// ── Network: not yet ──
+// ── Network ──
 
-std::expected<SocketId, PortFault> WindowsPort::OpenUdp(const UdpAddress& /*_bind*/) noexcept
+std::expected<SocketId, PortFault> WindowsPort::OpenUdp(const UdpAddress& _bind) noexcept
 {
-  return std::unexpected(PortFault::Failed);
+  if (m_lastSocket == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  if (const auto started = StartSockets(); !started)
+    return std::unexpected(started.error());
+  auto socket = UdpSocket::Open(SocketId{m_lastSocket + 1}, _bind, m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Socket));
+  if (!socket)
+    return std::unexpected(socket.error());
+  ++m_lastSocket;
+  m_sockets.emplace(m_lastSocket, std::move(*socket));
+  return SocketId{m_lastSocket};
 }
 
-std::expected<void, PortFault> WindowsPort::SendDatagram(SocketId /*_socket*/, const UdpAddress& /*_to*/,
-                                                         std::span<const std::uint8_t> /*_bytes*/) noexcept
+std::expected<void, PortFault> WindowsPort::SendDatagram(SocketId _socket, const UdpAddress& _to,
+                                                         std::span<const std::uint8_t> _bytes) noexcept
 {
-  return NotYet();
+  const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));
+  if (found == m_sockets.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Send(_to, _bytes);
 }
 
-void WindowsPort::CloseSocket(SocketId /*_socket*/) noexcept {}
-
-// ── Storage: not yet ──
-
-std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view /*_name*/) noexcept
+void WindowsPort::CloseSocket(SocketId _socket) noexcept
 {
-  return std::unexpected(PortFault::Failed);
+  const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));
+  if (found == m_sockets.end())
+    return;
+  // It is kept until the next Wait at least, so that a datagram's bytes stay as they were until then.
+  found->second->Close();
+  m_closingSockets.push_back(std::move(found->second));
+  m_sockets.erase(found);
 }
 
-std::expected<void, PortFault> WindowsPort::Append(StoreId /*_store*/, std::span<const std::uint8_t> /*_bytes*/) noexcept
+std::expected<void, PortFault> WindowsPort::StartSockets() noexcept
 {
-  return NotYet();
+  if (m_socketsStarted)
+    return {};
+  WSADATA data{};
+  // In an AppContainer that was not granted the network, the platform's socket library does not start: confinement
+  // doing its job. A process a person started has no such excuse.
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+    return std::unexpected(m_startedByPort ? PortFault::Denied : PortFault::Failed);
+  m_socketsStarted = true;
+  return {};
 }
 
-std::expected<void, PortFault> WindowsPort::Flush(StoreId /*_store*/) noexcept
+void WindowsPort::ResumeSockets() noexcept
 {
-  return NotYet();
+  std::erase_if(m_closingSockets, [](const std::unique_ptr<UdpSocket>& _socket) { return _socket->Idle(); });
+  for (const auto& [number, socket] : m_sockets)
+    socket->PostReceives();
 }
 
-void WindowsPort::CloseStore(StoreId /*_store*/) noexcept {}
+UdpSocket* WindowsPort::SocketOfOperation(const OVERLAPPED& _overlapped) noexcept
+{
+  for (const auto& [number, socket] : m_sockets)
+    if (socket->Owns(_overlapped))
+      return socket.get();
+  for (const auto& socket : m_closingSockets)
+    if (socket->Owns(_overlapped))
+      return socket.get();
+  return nullptr;
+}
+
+std::optional<Event> WindowsPort::OnSocketCompleted(OVERLAPPED& _overlapped, DWORD _transferredBytes, DWORD _error) noexcept
+{
+  UdpSocket* const socket = SocketOfOperation(_overlapped);
+  if (socket == nullptr)
+    return std::nullopt;
+  return socket->OnCompleted(_overlapped, _transferredBytes, _error);
+}
+
+// ── Storage ──
+
+std::expected<StoreId, PortFault> WindowsPort::OpenStore(std::string_view _name) noexcept
+{
+  if (!IsName(_name, STORE_NAME_BYTES_MAX))
+    return std::unexpected(PortFault::Invalid);
+  if (const auto found = FindStoreDirectory(); !found)
+    return std::unexpected(found.error());
+  std::wstring path = m_storeDirectory + StoreFileName(_name);
+  if (std::ranges::any_of(m_stores, [&](const auto& _entry) { return _entry.second->Path() == path; }))
+    return std::unexpected(PortFault::Invalid);
+  // A closed store counts until it has let go of its file: it still holds what it was writing.
+  if (m_stores.size() + m_closingStores.size() >= STORE_COUNT_MAX || m_lastStore == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+
+  const WindowsStore* before = nullptr;
+  for (const auto& closing : m_closingStores)
+  {
+    if (closing->Path() == path)
+      before = closing.get(); // the last of them, which itself waits for any before it
+  }
+  const StoreAnnouncement announcement{m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Store),
+                                       static_cast<ULONG_PTR>(CompletionKey::StoreEnded)};
+  auto store = WindowsStore::Start(StoreId{m_lastStore + 1}, std::move(path), announcement, before);
+  if (!store)
+    return std::unexpected(store.error());
+  ++m_lastStore;
+  m_stores.emplace(m_lastStore, std::move(*store));
+  return StoreId{m_lastStore};
+}
+
+std::expected<void, PortFault> WindowsPort::Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Append(_bytes);
+}
+
+std::expected<void, PortFault> WindowsPort::Flush(StoreId _store) noexcept
+{
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Flush();
+}
+
+void WindowsPort::CloseStore(StoreId _store) noexcept
+{
+  const auto found = m_stores.find(static_cast<std::uint32_t>(_store));
+  if (found == m_stores.end())
+    return;
+  m_closingStores.push_back(std::move(found->second));
+  m_stores.erase(found);
+  m_closingStores.back()->Close();
+}
+
+/// Learns where the stores are, the first time it is needed, and makes the folder if the installation has none yet.
+std::expected<void, PortFault> WindowsPort::FindStoreDirectory() noexcept
+{
+  if (!m_storeDirectory.empty())
+    return {};
+  if (m_startedByPort)
+    return std::unexpected(PortFault::Denied);
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  std::wstring directory = m_installationPath + std::wstring(STORE_DIRECTORY);
+  if (CreateDirectoryW(directory.c_str(), nullptr) == FALSE && GetLastError() != ERROR_ALREADY_EXISTS)
+    return std::unexpected(FaultOf(GetLastError()));
+  m_storeDirectory = std::move(directory);
+  return {};
+}
+
+std::optional<Event> WindowsPort::OnStore(std::uint32_t _store) noexcept
+{
+  const auto found = m_stores.find(_store);
+  if (found == m_stores.end())
+    return std::nullopt; // closed since
+  auto event = found->second->Next();
+  if (event && std::holds_alternative<RecordRead>(*event))
+    m_deliveredStore = _store;
+  else if (event && std::holds_alternative<StoreFailed>(*event))
+    m_stores.erase(found);
+  return event;
+}
+
+void WindowsPort::EndStores() noexcept
+{
+  // All are told before any is waited for. What was appended is written, and not flushed: nobody is left to be told.
+  for (const auto& [number, store] : m_stores)
+    store->Close();
+  m_stores.clear();
+  m_closingStores.clear();
+}
 
 // ── IPC, inside the port ──
 
@@ -1371,6 +1690,7 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
     m_startupBytes = std::move(*arguments);
     return {};
   }
+  m_startedByPort = true;
   // Read once: a port opened again in this process is started by nothing.
   SetEnvironmentVariableW(STARTUP_VARIABLE, nullptr);
   std::uint32_t number = 0;
@@ -1406,9 +1726,10 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   const std::span<const std::uint8_t> bytes(record);
   const std::uint32_t channelCount = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 8) : 0;
   const std::uint32_t startupBytes = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 12) : 0;
+  const std::uint32_t storeDirectoryBytes = bytes.size() >= STARTUP_RECORD_HEADER_BYTES ? GetU32(bytes, 16) : 0;
   if (bytes.size() < STARTUP_RECORD_HEADER_BYTES || GetU32(bytes, 0) != STARTUP_RECORD_VERSION ||
-      channelCount > STARTUP_CHANNEL_COUNT_MAX || startupBytes > STARTUP_BYTES_MAX ||
-      bytes.size() != STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount) + startupBytes)
+      channelCount > STARTUP_CHANNEL_COUNT_MAX || startupBytes > STARTUP_BYTES_MAX || storeDirectoryBytes > STORE_DIRECTORY_BYTES_MAX ||
+      bytes.size() != STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount) + startupBytes + storeDirectoryBytes)
   {
     CloseHandle(pipe);
     return std::unexpected(PortFault::Failed);
@@ -1425,7 +1746,10 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
     m_startupChannels.push_back(end->id);
   }
   const auto startup = bytes.subspan(STARTUP_RECORD_HEADER_BYTES + (std::size_t{4} * channelCount));
-  m_startupBytes.assign(startup.begin(), startup.end());
+  m_startupBytes.assign(startup.begin(), startup.begin() + startupBytes);
+  const auto storeDirectory = startup.subspan(startupBytes);
+  if (auto directory = Widen({reinterpret_cast<const char*>(storeDirectory.data()), storeDirectory.size()}))
+    m_storeDirectory = std::move(*directory);
   if ((GetU32(bytes, 4) & STARTUP_RECEIVES_CHANNELS) != 0)
   {
     if (AddEnd(pipe, EndRole::StartupFromLauncher) == nullptr)
@@ -1522,7 +1846,7 @@ void WindowsPort::FinishIfDone(ChannelEnd& _end) noexcept
     m_closingChannels.erase(found);
 }
 
-void WindowsPort::DrainChannels() noexcept
+void WindowsPort::Drain() noexcept
 {
   // Every operation still in flight is canceled, and its completion waited for, before any end is freed: until it
   // arrives, the platform may still write into the end.
@@ -1530,12 +1854,16 @@ void WindowsPort::DrainChannels() noexcept
   {
     const auto inFlight = [](const ChannelEnd& _end) { return _end.reading || _end.writing; };
     return std::ranges::any_of(m_channels, [&](const auto& _entry) { return inFlight(*_entry.second); }) ||
-           std::ranges::any_of(m_closingChannels, [&](const auto& _end) { return inFlight(*_end); });
+           std::ranges::any_of(m_closingChannels, [&](const auto& _end) { return inFlight(*_end); }) ||
+           std::ranges::any_of(m_sockets, [](const auto& _entry) { return !_entry.second->Idle(); }) ||
+           std::ranges::any_of(m_closingSockets, [](const auto& _socket) { return !_socket->Idle(); });
   };
   for (const auto& [number, end] : m_channels)
     CancelIoEx(end->pipe, nullptr);
   for (const auto& end : m_closingChannels)
     CancelIoEx(end->pipe, nullptr);
+  for (const auto& [number, socket] : m_sockets)
+    socket->Close();
   const std::uint64_t deadline = MonotonicNanoseconds() + CHANNEL_DRAIN_NANOSECONDS_MAX;
   while (busy())
   {
@@ -1551,6 +1879,12 @@ void WindowsPort::DrainChannels() noexcept
         std::abort();
       continue;
     }
+    if (static_cast<CompletionKey>(key) == CompletionKey::Socket)
+    {
+      if (UdpSocket* const socket = SocketOfOperation(*overlapped); socket != nullptr)
+        socket->Retire(*overlapped);
+      continue;
+    }
     auto& operation = static_cast<ChannelOperation&>(*overlapped);
     (operation.kind == OperationKind::Read ? operation.end->reading : operation.end->writing) = false;
   }
@@ -1560,6 +1894,8 @@ void WindowsPort::DrainChannels() noexcept
     CloseHandle(end->pipe);
   m_channels.clear();
   m_closingChannels.clear();
+  m_sockets.clear();
+  m_closingSockets.clear();
 }
 
 // ── Console ──

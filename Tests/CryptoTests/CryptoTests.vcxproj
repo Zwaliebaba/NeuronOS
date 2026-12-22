@@ -148,13 +148,17 @@
     <ClCompile Include="KeyWrapTests.cpp" />
     <ClCompile Include="MlKem768Tests.cpp" />
     <ClCompile Include="SecureWipeTests.cpp" />
+    <ClCompile Include="Sha512Tests.cpp" />
     <ClCompile Include="FieldElement25519Tests.cpp" />
+    <ClCompile Include="Ed25519Tests.cpp" />
+    <ClCompile Include="SignatureTests.cpp" />
     <ClCompile Include="SessionCipherTests.cpp" />
     <ClCompile Include="X25519Tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="HexBytes.h" />
+    <ClInclude Include="WycheproofEd25519.h" />
     <ClInclude Include="TestBytes.h" />
     <ClInclude Include="MlKem768Vectors.h" />
     <ClInclude Include="WycheproofAead.h" />

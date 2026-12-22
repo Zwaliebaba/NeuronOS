@@ -7,24 +7,50 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="Crc32c.cpp" />
     <ClCompile Include="Port.cpp" />
+    <ClCompile Include="StoreLog.cpp" />
+    <ClCompile Include="Windows\UdpSocket.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
     <ClCompile Include="Windows\WindowsPort.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="Windows\WindowsStore.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="Windows\WindowsStoreFile.cpp">
       <Filter>Windows</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Crc32c.h" />
     <ClInclude Include="Event.h" />
     <ClInclude Include="Identifiers.h" />
     <ClInclude Include="OpenPort.h" />
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
+    <ClInclude Include="StoreFile.h" />
+    <ClInclude Include="StoreLog.h" />
     <ClInclude Include="UdpAddress.h" />
+    <ClInclude Include="Windows\ExclusiveLock.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\UdpSocket.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
     <ClInclude Include="Windows\WindowsPort.h">
       <Filter>Windows</Filter>
     </ClInclude>
     <ClInclude Include="Windows\WindowsSdk.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\WindowsStore.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\WindowsStoreFile.h">
       <Filter>Windows</Filter>
     </ClInclude>
   </ItemGroup>
