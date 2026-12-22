@@ -10,6 +10,8 @@
 #include "Encoding/EpochKey.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/PeerMessages.h"
+#include "BrokerCore/EpochKeys.h"
+#include "Crypto/SecretBytes.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
@@ -525,6 +527,32 @@ public:
         Assert::IsTrue(seen.insert(encapsulation(wrap)).second, L"two wraps were made with the same randomness");
       }
     }
+  }
+
+  TEST_METHOD(AStoreThatWasPutBackGivesNoKeyAgainToOtherReaders)
+  {
+    // A machine put back to an earlier state starts the next epoch at a place of its chain that held another one, and its
+    // generator may give the bytes it gave then. The key is then the same only if every reader is: a device that was
+    // removed in between holds nothing that opens what is written afterwards.
+    const std::array<std::uint8_t, Crypto::CONTENT_KEY_BYTES> fresh = Filled(0x41);
+    Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES> hedging;
+    std::ranges::copy(Filled(0x42), hedging.Fill().begin());
+    const Hash256 draft = Filled(0x43);
+    const Hash256 recovery = Filled(0x44);
+    const std::vector<Hash256> both{Filled(0x45), Filled(0x46)};
+    const auto key = [&](const Hash256& _draft, const Hash256& _recovery, const std::vector<Hash256>& _readers)
+    {
+      Encoding::EpochKey made;
+      BrokerCore::EpochKeys::DeriveEpochKey(fresh, hedging, _draft, _recovery, _readers, made);
+      return Bytes(made.View().begin(), made.View().end());
+    };
+    const Bytes first = key(draft, recovery, both);
+    Assert::IsTrue(key(draft, recovery, both) == first, L"the same bytes, place and readers give the same key, which shows nothing new");
+    Assert::IsTrue(key(draft, recovery, {both[0]}) != first, L"a reader fewer, and the key is the one that reader has");
+    Assert::IsTrue(key(draft, recovery, {both[0], both[1], Filled(0x47)}) != first, L"a reader more");
+    Assert::IsTrue(key(draft, Filled(0x48), both) != first, L"another recovery key");
+    Assert::IsTrue(key(Filled(0x49), recovery, both) != first, L"another object, signer, place, position or hosting set");
+    Assert::IsTrue(key(draft, both[0], {recovery, both[1]}) != first, L"the recovery key is not one of the readers");
   }
 
   TEST_METHOD(ThePowerFailsWhileAnEpochStarts)

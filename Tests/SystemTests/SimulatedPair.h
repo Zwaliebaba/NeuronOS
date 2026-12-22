@@ -219,6 +219,12 @@ public:
     return writes;
   }
 
+  /// Every record a machine's object store holds, as its file has them.
+  [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
+  {
+    return m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+  }
+
   /// Whether what the caller asked for is there once, and everywhere it belongs: one write to the merge object at both,
   /// the same one, and one to the central object at the center.
   [[nodiscard]] bool IsReconciled() const

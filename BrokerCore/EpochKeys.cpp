@@ -496,6 +496,25 @@ void EpochKeys::Start(const std::shared_ptr<Writing>& _writing) noexcept
                            });
 }
 
+void EpochKeys::DeriveEpochKey(std::span<const std::uint8_t, Crypto::CONTENT_KEY_BYTES> _fresh,
+                               const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& _hedgingKey, const Crypto::Hash256& _draft,
+                               const Crypto::Hash256& _recoveryGroup, std::span<const Crypto::Hash256> _readerGroups,
+                               Encoding::EpochKey& _outKey) noexcept
+{
+  Crypto::SecretBytes<Crypto::HMAC_BYTES> gathered;
+  Crypto::HkdfExtract(_fresh, _hedgingKey.View(), gathered);
+  // Every part has one length but the last, which is as many names as are left.
+  std::vector<std::uint8_t> info(EPOCH_KEY_LABEL.begin(), EPOCH_KEY_LABEL.end());
+  info.reserve(info.size() + (2 + _readerGroups.size()) * Crypto::HASH256_BYTES);
+  info.insert(info.end(), _draft.begin(), _draft.end());
+  info.insert(info.end(), _recoveryGroup.begin(), _recoveryGroup.end());
+  for (const Crypto::Hash256& group : _readerGroups)
+  {
+    info.insert(info.end(), group.begin(), group.end());
+  }
+  static_cast<void>(Crypto::HkdfExpand(gathered.View(), info, _outKey.Fill())); // one block, which HKDF always gives
+}
+
 bool EpochKeys::FillWrapRandom(const Crypto::Hash256& _context, const Crypto::Hash256& _reader, const Encoding::EpochKey& _key,
                                std::span<std::uint8_t, Crypto::XWING_RANDOM_BYTES> _outRandom) noexcept
 {
@@ -586,9 +605,31 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
     return refuse(PCode::Outcome::Rejected, DetailOf(PCode::Detail::TooLarge));
   }
 
-  // The key: from the port's generator, and bound to this device's own secret and to the place the record takes, which
-  // no two records share. A generator that repeats itself, as after a machine was put back to an earlier state, then
-  // still gives a key that no other epoch has.
+  // The key: from the port's generator, and bound to this device's own secret, to the place the record takes, which no
+  // two records share, and to who reads. A generator that repeats itself, as after a machine was put back to an earlier
+  // state, then still gives a key that no other epoch has: also not the epoch that the same place held before, unless
+  // it had the very same readers.
+  const auto recoveryGroup = Encoding::NameOf(*recovery);
+  std::vector<Crypto::Hash256> readerGroups;
+  for (const Crypto::Hash256& device : readers)
+  {
+    const Encoding::AddDevice* added = identity.log.FindDevice(device);
+    const auto group = added != nullptr ? Encoding::NameOf(added->unwrappingKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+    if (!group)
+    {
+      return refuse(PCode::Outcome::Rejected, DetailOf(ServiceDetail::NoWrap));
+    }
+    readerGroups.push_back(*group);
+  }
+  std::ranges::sort(readerGroups);
+  // The head as it is before its key is known. No name is all zeros, so the commitment's place holds ones.
+  Encoding::EpochHead draftHead = head;
+  draftHead.keyCommitment.fill(0xFF);
+  const auto draft = Encoding::WrapContextOf(draftHead);
+  if (!recoveryGroup || !draft)
+  {
+    return refuse(PCode::Outcome::Rejected, DetailOf(PCode::Detail::TooLarge)); // the position names more than a record holds
+  }
   Known made{.object = _writing.object, .record = {}, .key = {}};
   {
     std::array<std::uint8_t, Crypto::CONTENT_KEY_BYTES> fresh{};
@@ -596,16 +637,8 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
     {
       return refuse(PCode::Outcome::Rejected, DetailOf(PCode::Detail::Faulted));
     }
-    Crypto::SecretBytes<Crypto::HMAC_BYTES> gathered;
-    Crypto::HkdfExtract(fresh, identity.unwrapper->HedgingKey().View(), gathered);
+    DeriveEpochKey(fresh, identity.unwrapper->HedgingKey(), *draft, *recoveryGroup, readerGroups, made.key);
     Crypto::SecureWipeObject(fresh);
-    std::array<std::uint8_t, EPOCH_KEY_LABEL.size() + 3 * Crypto::HASH256_BYTES + 8> info{};
-    auto next = std::ranges::copy(EPOCH_KEY_LABEL, info.begin()).out;
-    next = std::ranges::copy(_writing.object, next).out;
-    next = std::ranges::copy(self, next).out;
-    next = std::ranges::copy(_place.previous, next).out;
-    CoreLibrary::StoreLe64(&*next, _place.number);
-    static_cast<void>(Crypto::HkdfExpand(gathered.View(), info, made.key.Fill())); // one block, which HKDF always gives
   }
   head.keyCommitment = Crypto::CommitToEpochKey(made.key);
 

@@ -6,6 +6,7 @@
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="DemonstratorTests.cpp" />
     <ClCompile Include="RealInstallationsTests.cpp" />
+    <ClCompile Include="SealedStoreTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="DemonstratorComponents.h" />

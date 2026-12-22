@@ -1763,9 +1763,17 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
         return;
       }
       CallOutState& callOut = *_serving.callOut;
-      for (const Encoding::HostCandidate& host : found->hosts)
+      // Until placement has ranked them, and where it can't be asked, this device comes first if it hosts the object:
+      // a call that can be served here does not wait for a machine that may be out of reach.
+      for (const bool isHere : {true, false})
       {
-        callOut.candidates.push_back(host.device);
+        for (const Encoding::HostCandidate& host : found->hosts)
+        {
+          if (host.isThisDevice == isHere)
+          {
+            callOut.candidates.push_back(host.device);
+          }
+        }
       }
       ++_serving.waitingCount;
       Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = callOut.object, .hosts = found->hosts}),

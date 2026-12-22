@@ -60,6 +60,14 @@ public:
   /// long ago the runtime asked.
   [[nodiscard]] bool MayWriteUnder(const Crypto::Hash256& _object, std::span<const Encoding::ManifestChunk> _chunks) const noexcept;
 
+  /// The key of an epoch that is being started: from what the port's generator gave, this device's hedging key, the
+  /// record's head with ones where the key's commitment goes (WrapContextOf), and who reads, in ascending order.
+  /// Public for the tests, which can't make a generator repeat itself at will.
+  static void DeriveEpochKey(std::span<const std::uint8_t, Crypto::CONTENT_KEY_BYTES> _fresh,
+                             const Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>& _hedgingKey, const Crypto::Hash256& _draft,
+                             const Crypto::Hash256& _recoveryGroup, std::span<const Crypto::Hash256> _readerGroups,
+                             Encoding::EpochKey& _outKey) noexcept;
+
 private:
   struct Known
   {
