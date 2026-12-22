@@ -29,8 +29,8 @@ inline constexpr std::size_t CHECK_ROUNDS_MAX = 20;
 class CheckRunner
 {
 public:
-  /// Told that the attempt is the last, a check has to end: what is still missing then is not here.
-  using Check = std::function<CheckStep(bool _isLast)>;
+  /// Told with true that the attempt is the last, a check has to end: what is still missing then is not here.
+  using Check = std::function<CheckStep(bool)>;
 
   /// Both outlive the runner.
   CheckRunner(Neighbor& _store, Creations& _creations) noexcept;

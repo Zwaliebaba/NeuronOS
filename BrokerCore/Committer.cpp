@@ -71,9 +71,11 @@ void Committer::Turn() noexcept
 void Committer::Settle(CallResult&& _result, const std::optional<Encoding::ItemLink>& _link, const OnCommitted& _onCommitted) noexcept
 {
   m_isUnderWay = false;
-  if (const auto* end = std::get_if<Ipc::CallEnd>(&_result))
+  const auto* record = std::get_if<std::vector<std::uint8_t>>(&_result);
+  if (record == nullptr)
   {
-    if (*end == Ipc::CallEnd::NotStarted)
+    const auto* end = std::get_if<Ipc::CallEnd>(&_result);
+    if (end != nullptr && *end == Ipc::CallEnd::NotStarted)
     {
       _onCommitted({.outcome = PCode::Outcome::Busy, .detail = 0, .refusal = {}});
       return;
@@ -81,7 +83,7 @@ void Committer::Settle(CallResult&& _result, const std::optional<Encoding::ItemL
     m_isLost = true;
     return;
   }
-  auto answer = Encoding::ReadBrokerToStoreAnswer(std::get<std::vector<std::uint8_t>>(_result));
+  auto answer = Encoding::ReadBrokerToStoreAnswer(*record);
   const bool isOurs = answer && Encoding::AnswersRequest(*answer, Encoding::BrokerToStore{Encoding::CommitEntries{}});
   if (!isOurs || PCode::EffectOf(answer->outcome) == PCode::Effect::Unknown ||
       answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ChainMoved))
@@ -95,9 +97,9 @@ void Committer::Settle(CallResult&& _result, const std::optional<Encoding::ItemL
     m_chains.Append(m_signer.Name().device, m_signer.Name().certificate, *_link);
   }
   CommitEnd end{.outcome = answer->outcome, .detail = answer->detail, .refusal = {}};
-  if (answer->results)
+  if (auto* committed = answer->results ? std::get_if<Encoding::EntriesCommitted>(&*answer->results) : nullptr)
   {
-    end.refusal = std::move(std::get<Encoding::EntriesCommitted>(*answer->results).refusal);
+    end.refusal = std::move(committed->refusal);
   }
   _onCommitted(std::move(end));
 }

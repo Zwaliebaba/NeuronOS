@@ -135,7 +135,8 @@ public:
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override
   {
-    static_cast<void>(m_port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size()}));
+    static_cast<void>(
+      m_port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(INSTALLATION.data()), INSTALLATION.size()}).has_value());
     m_ends.resize(m_state.installations.size());
     for (std::size_t place = 0; place < m_ends.size(); ++place)
     {
@@ -144,6 +145,7 @@ public:
     if (m_state.stranger)
     {
       std::vector<Hash256> devices;
+      devices.reserve(m_state.household.devices.size());
       for (const Household::Device& device : m_state.household.devices)
       {
         devices.push_back(device.name);
@@ -268,10 +270,10 @@ private:
   {
     Installation& installation = *m_state.installations[_place];
     Ends& ends = m_ends[_place];
-    if (installation.strayLabel)
+    if (const auto label = std::exchange(installation.strayLabel, std::nullopt); label)
     {
       const auto pair = m_port.CreateChannelPair();
-      static_cast<void>(m_port.HandChannel(pair->second, ends.process, *std::exchange(installation.strayLabel, std::nullopt)));
+      static_cast<void>(m_port.HandChannel(pair->second, ends.process, *label).has_value());
       ends.stray = pair->first;
     }
     const auto change = std::exchange(installation.gateChange, Installation::GateChange::None);
@@ -284,7 +286,7 @@ private:
       ends.links[GATE]->Close();
     }
     const auto pair = m_port.CreateChannelPair();
-    static_cast<void>(m_port.HandChannel(pair->second, ends.process, Encoding::LabelOf(Encoding::InstallationProcess::Gate)));
+    static_cast<void>(m_port.HandChannel(pair->second, ends.process, Encoding::LabelOf(Encoding::InstallationProcess::Gate)).has_value());
     ends.links[GATE] = std::make_unique<Ipc::ChannelLink>(m_port, pair->first, WINDOW);
     ends.made[GATE].clear();
   }
@@ -300,7 +302,7 @@ private:
         {
           auto answer = Serve(_place, neighbor, arrived->record);
           m_state.isBroken = m_state.isBroken || !answer;
-          static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})));
+          static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})).has_value());
         }
         else if (const auto* answered = std::get_if<Ipc::AnswerArrived>(&*event))
         {
@@ -334,7 +336,7 @@ private:
         installation.viewsTold.push_back(view->view);
         return Encoding::WriteBrokerToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ViewTaken{}});
       }
-      installation.served.push_back(std::get<Encoding::ServeCall>(*request));
+      installation.served.push_back(*std::get_if<Encoding::ServeCall>(&*request));
       m_state.onLeft();
       return Encoding::WriteBrokerToRuntimeAnswer(installation.serve(installation.served.back()));
     }
@@ -345,7 +347,7 @@ private:
       {
         return std::unexpected(request.error());
       }
-      const auto& send = std::get<Encoding::SendDatagrams>(*request);
+      const auto& send = *std::get_if<Encoding::SendDatagrams>(&*request);
       for (const Bytes& datagram : send.datagrams)
       {
         m_onTheWay.push_back({.from = _place, .to = std::size_t{send.address.ipv6[15]} - 1, .bytes = datagram});
@@ -412,7 +414,7 @@ private:
 
   void TurnStranger() noexcept
   {
-    if (!m_endpoint)
+    if (!m_endpoint || !m_state.stranger)
     {
       return;
     }

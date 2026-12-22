@@ -219,9 +219,9 @@ std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token
     {
       return Refuse(Refusal::Invalid);
     }
-    if (!isDevice)
+    if (const auto& hosting = token->authority->hostingDecision; hosting)
     {
-      const Encoding::HostingDecision* decision = m_credentials.FindHostingDecision(*token->authority->hostingDecision);
+      const Encoding::HostingDecision* decision = m_credentials.FindHostingDecision(*hosting);
       if (decision == nullptr)
       {
         return Refuse(Refusal::NotHeld);

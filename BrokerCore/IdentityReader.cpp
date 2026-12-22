@@ -203,7 +203,7 @@ void IdentityReader::SettleLog() noexcept
   m_identity->clock.TakeLowering(m_identity->log.Judged());
 
   std::string_view reason;
-  m_identity->signer = Signer::Open(*m_keys, m_identity->log, reason);
+  m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;
   m_keys.reset();
   if (m_identity->signer == nullptr)
   {

@@ -78,9 +78,9 @@ public:
   Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request)
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
-    Stranger::Request& asked = around.stranger->requests.emplace_back(Stranger::Request{.to = _place, .bytes = std::move(_request)});
+    Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = std::move(_request)});
     Assert::IsTrue(RunUntil([&asked] { return asked.end.has_value(); }), L"the request did not end");
-    return *asked.end;
+    return Held(asked.end);
   }
 
   [[nodiscard]] SimulatedPlatform::Simulation& Simulation()

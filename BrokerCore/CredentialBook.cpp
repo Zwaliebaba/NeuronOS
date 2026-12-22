@@ -160,7 +160,7 @@ std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash2
   std::vector<Encoding::Delegation> waiting = _delegations;
   while (!waiting.empty())
   {
-    const Encoding::Delegation next = std::move(waiting.back());
+    const Encoding::Delegation next = waiting.back();
     waiting.pop_back();
     if (names.size() > Encoding::CREDENTIALS_MAX)
     {

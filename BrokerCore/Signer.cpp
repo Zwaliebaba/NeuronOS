@@ -64,7 +64,7 @@ std::unique_ptr<Signer> Signer::Open(const Encoding::DeviceKeys& _keys, const Ke
     return nullptr;
   }
   // R16: what is made here is one object, for as long as the process runs.
-  std::unique_ptr<Signer> signer(new Signer);
+  auto signer = std::make_unique<Signer>();
   signer->m_keys = Make(_keys.workingKeys);
   if (!Are(signer->m_keys, certificate->workingKeys) || !_log.AreAlgorithmsAccepted(certificate->workingKeys))
   {

@@ -339,7 +339,7 @@ public:
     const Hash256 token = scene.books.Hold(scene.StarterToken());
     const auto handed = pass(scene.house.counter, {token, {}});
     Assert::IsTrue(handed.has_value());
-    Assert::IsTrue(handed->capability.delegation->hostingDecision == scene.hosting);
+    Assert::IsTrue(Held(handed->capability.delegation).hostingDecision == scene.hosting);
     // Whoever hands it on does not say where it will be used.
     Refused(pass(scene.house.counter, {token, scene.hosting}), Refusal::Invalid);
 

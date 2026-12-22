@@ -5,6 +5,7 @@
 // test changes one thing and sees what the broker makes of it.
 #pragma once
 
+#include "CppUnitTest.h"
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
@@ -24,8 +25,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Neuron::BrokerCoreTests
@@ -94,6 +97,23 @@ private:
 [[nodiscard]] inline std::vector<Bytes> Only(const Bytes& _record)
 {
   return std::vector<Bytes>(1, _record);
+}
+
+/// What an optional holds. A test that finds nothing there fails.
+template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
+{
+  if (!_optional.has_value())
+  {
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
+    std::abort(); // Fail does not come back
+  }
+  return *_optional;
+}
+
+/// The results in an answer between two services, which are of this kind or the test fails.
+template <class Result, class Answer> [[nodiscard]] const Result& ResultOf(const Answer& _answer)
+{
+  return std::get<Result>(Held(_answer.results));
 }
 
 [[nodiscard]] inline Principal DevicePrincipal(const Hash256& _device)

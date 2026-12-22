@@ -42,7 +42,7 @@ public:
 
   [[nodiscard]] Encoding::BrokerToStoreAnswer Serve(const Encoding::BrokerToStore& _request)
   {
-    return std::visit([this](const auto& _asked) { return Answer(_asked); }, _request);
+    return Serve(_request, std::make_index_sequence<std::variant_size_v<Encoding::BrokerToStore>>{});
   }
 
   [[nodiscard]] std::uint64_t Number() const
@@ -71,6 +71,22 @@ public:
 private:
   using StoreAnswer = Encoding::BrokerToStoreAnswer;
   static constexpr std::size_t PAGE = 2; // small, so that every list takes several
+
+  // std::visit may throw, and the simulated process that asks may not.
+  template <std::size_t... Kinds>
+  [[nodiscard]] StoreAnswer Serve(const Encoding::BrokerToStore& _request, std::index_sequence<Kinds...> /*_kinds*/)
+  {
+    StoreAnswer answer;
+    const auto serve = [this, &answer](const auto* _asked)
+    {
+      if (_asked != nullptr)
+      {
+        answer = Answer(*_asked);
+      }
+    };
+    (serve(std::get_if<Kinds>(&_request)), ...);
+    return answer;
+  }
 
   template <class Result> [[nodiscard]] static StoreAnswer Done(Result _result)
   {
@@ -102,9 +118,9 @@ private:
       }
     }
     Household::Chain& chain = chains.at(self);
-    if (link && refusal)
+    if (auto refused = link ? std::exchange(refusal, std::nullopt) : std::nullopt; refused)
     {
-      return *std::exchange(refusal, std::nullopt);
+      return std::move(*refused);
     }
     if (link && (link->first.number != chain.end.number + 1 || link->first.previous != chain.end.hash))
     {

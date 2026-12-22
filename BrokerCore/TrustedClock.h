@@ -19,7 +19,7 @@ inline constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 
 /// How far ahead of this device's clock a signed time may be. Its value is still open (Design/Identity.md, "Deferred"):
 /// long compared with the skew between two clocks, and short compared with a delegation.
-inline constexpr std::uint64_t FRESHNESS_NANOSECONDS = 24 * 3600 * NANOSECONDS_PER_SECOND;
+inline constexpr std::uint64_t FRESHNESS_NANOSECONDS = NANOSECONDS_PER_SECOND * 3600 * 24;
 
 /// The floor is written again once it has moved by this much, so a crash loses no more of it.
 inline constexpr std::uint64_t FLOOR_STEP_NANOSECONDS = 60 * NANOSECONDS_PER_SECOND;

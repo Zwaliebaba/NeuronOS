@@ -97,7 +97,7 @@ Broker::~Broker() = default;
 void Broker::Say(std::string_view _line) noexcept
 {
   // A console that takes nothing loses the line, and the broker goes on.
-  static_cast<void>(m_port.WriteLine(_line));
+  static_cast<void>(m_port.WriteLine(_line).has_value());
 }
 
 Platform::NextTurn Broker::Start() noexcept
@@ -278,9 +278,10 @@ void Broker::TakeGateCall(const Ipc::CallArrived& _call) noexcept
 {
   // It is answered at once and whatever it holds, so the gate learns nothing from it but that there is room.
   const auto message = Encoding::ReadGateToBroker(_call.record);
-  if (message && m_service)
+  const auto* arrived = message ? std::get_if<Encoding::MessageArrived>(&*message) : nullptr;
+  if (arrived != nullptr && m_service)
   {
-    m_service->sessions.Receive(std::get<Encoding::MessageArrived>(*message));
+    m_service->sessions.Receive(*arrived);
   }
   auto answer = Encoding::WriteGateToBrokerAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::MessageTaken{}});
   if (!answer || !m_gate->Answer(_call.call, std::move(*answer)))

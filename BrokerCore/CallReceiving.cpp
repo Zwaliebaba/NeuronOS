@@ -111,7 +111,8 @@ std::expected<Encoding::CallRecord, CallReceiving::Refused> CallReceiving::Authe
   }
   if (!identity.clock.TakeSignedTime(route.signedAtNanoseconds))
   {
-    static_cast<void>(m_parts.port.WriteLine("The broker refused a call: the clock of the device that signed it is far ahead."));
+    static_cast<void>(
+      m_parts.port.WriteLine("The broker refused a call: the clock of the device that signed it is far ahead.").has_value());
     return refuse(DetailOf(PCode::Detail::BadValue));
   }
   return std::move(*call);
@@ -190,12 +191,12 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
     {
       return std::unexpected(handed.error());
     }
-    passed.push_back(std::move(*handed));
+    passed.push_back(*handed);
   }
 
   _received.serve.callerDevice = route.signer.device;
   _received.serve.caller = caller;
-  _received.serve.capability = std::move(*granted);
+  _received.serve.capability = *granted;
   _received.serve.passedHandles = std::move(passed);
   return {};
 }

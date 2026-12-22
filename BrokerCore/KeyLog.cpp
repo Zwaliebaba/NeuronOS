@@ -5,6 +5,7 @@
 #include "Crypto/HashKind.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -152,6 +153,20 @@ private:
   Rules::KeyEvent& m_event;
 };
 
+/// Writes the body whatever its kind is. std::visit may throw, and nothing here does.
+template <std::size_t... Kinds>
+void WriteBody(Rules::KeyEvent& _outEvent, const Encoding::KeyEventBody& _body, std::index_sequence<Kinds...> /*_kinds*/) noexcept
+{
+  const auto write = [&_outEvent](const auto* _kind)
+  {
+    if (_kind != nullptr)
+    {
+      RulesEventWriter{_outEvent}(*_kind);
+    }
+  };
+  (write(std::get_if<Kinds>(&_body)), ...);
+}
+
 [[nodiscard]] RecordVerdict ToRecord(SignatureVerdict _verdict) noexcept
 {
   switch (_verdict)
@@ -223,12 +238,12 @@ RecordVerdict KeyLog::TakeInception(const Crypto::Hash256& _name, const Encoding
   // Its bytes are the ones this device was told to trust, whatever the signature says. That a root key signed them is
   // asked all the same, so that nobody can found an identity on keys that are not theirs to use.
   auto event = Encoding::ReadKeyEvent(_event.record);
-  if (!event || !std::holds_alternative<Encoding::Inception>(event->body) || !HasTwoRootKeys(event->body) || _signatures.subject != _name ||
-      _signatures.groups.size() != 1)
+  const auto* inception = event ? std::get_if<Encoding::Inception>(&event->body) : nullptr;
+  if (inception == nullptr || !HasTwoRootKeys(event->body) || _signatures.subject != _name || _signatures.groups.size() != 1)
   {
     return RecordVerdict::Refused;
   }
-  const auto& rootKeys = std::get<Encoding::Inception>(event->body).rootKeys;
+  const auto& rootKeys = inception->rootKeys;
   const auto signer = std::ranges::find(rootKeys, _signatures.groups[0].keyGroup, NameOfRead);
   if (signer == rootKeys.end())
   {
@@ -349,7 +364,7 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
   held.rules.id = _name;
   held.rules.signer = _signer;
   held.rules.seen = held.event.seen;
-  std::visit(RulesEventWriter(held.rules), held.event.body);
+  WriteBody(held.rules, held.event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
 
   if (const auto* inception = std::get_if<Encoding::Inception>(&held.event.body))
   {
@@ -414,8 +429,11 @@ void KeyLog::Judge() noexcept
     }
     const Encoding::KeyEventBody& body = m_events.at(m_judged.events[statement].id).event.body;
     const auto* inception = std::get_if<Encoding::Inception>(&body);
-    m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing
-                                                        : std::get<Encoding::SetAlgorithms>(body).algorithms.signing);
+    const auto* setting = std::get_if<Encoding::SetAlgorithms>(&body);
+    if (inception != nullptr || setting != nullptr)
+    {
+      m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing : setting->algorithms.signing);
+    }
   }
 }
 

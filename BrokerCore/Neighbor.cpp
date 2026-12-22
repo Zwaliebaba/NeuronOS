@@ -55,7 +55,7 @@ bool Neighbor::Answer(Ipc::IncomingCallId _call, std::vector<std::uint8_t>&& _re
 void Neighbor::Refuse(Ipc::IncomingCallId _call) noexcept
 {
   m_hasAnswered = true;
-  static_cast<void>(m_link->Calls().Refuse(_call));
+  static_cast<void>(m_link->Calls().Refuse(_call).has_value());
 }
 
 void Neighbor::Handle(const Platform::Event& _event) noexcept

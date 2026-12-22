@@ -38,7 +38,7 @@ struct Scene
 
   Scene()
   {
-    machine.around.stranger->device = EDGE;
+    Held(machine.around.stranger).device = EDGE;
     machine.At(0).store.credentials.push_back(counterHosting);
   }
 
@@ -139,7 +139,7 @@ public:
   TEST_METHOD(ACallOnAHomeDevicesOwnAuthority)
   {
     Scene scene;
-    scene.machine.around.stranger->device = LAPTOP;
+    Held(scene.machine.around.stranger).device = LAPTOP;
     scene.signingKey = scene.house.devices[LAPTOP].workingKey;
     Encoding::CallRecord call = scene.Call();
     call.route.signer = scene.house.devices[LAPTOP].Signer();
@@ -301,7 +301,7 @@ public:
                                     .body = Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}}},
                                    scene.house.rootKeys[1]);
       const auto taken = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{event}});
-      Assert::IsTrue(std::get<Encoding::KeyEventsTaken>(*taken.results).verdicts == std::vector{Encoding::RecordVerdict::Taken});
+      Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{Encoding::RecordVerdict::Taken});
       // The session itself takes nothing from it any more, so the call ends without an answer.
       const auto end = scene.machine.AskAsStranger(0, *Encoding::WritePeerRequest(scene.Sign(scene.Call())));
       Assert::IsFalse(end.outcome == Session::RequestOutcome::Answered);
@@ -385,7 +385,7 @@ public:
     Assert::IsTrue(scene.Send(scene.Sign(call)).outcome == Outcome::Done);
     const auto& passed = scene.machine.At(0).served.front().passedHandles;
     Assert::AreEqual(std::size_t{1}, passed.size());
-    Assert::IsTrue(passed.front().capability.delegation->hostingDecision == Encoding::NameOf(scene.counterHosting));
+    Assert::IsTrue(Held(passed.front().capability.delegation).hostingDecision == Encoding::NameOf(scene.counterHosting));
   }
 
   // ── What comes back ──

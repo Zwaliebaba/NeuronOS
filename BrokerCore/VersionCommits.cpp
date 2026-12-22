@@ -118,9 +118,9 @@ std::optional<CommitPlan> VersionCommits::Build(Version& _version, const Encodin
     return std::nullopt;
   }
   // It may have waited behind other commits, and a suspension may have come in meanwhile.
-  if (const auto judged = Judge(_version.asked, true); !*judged)
+  if (const auto judged = Judge(_version.asked, true); !judged || !*judged)
   {
-    Reject(_version, judged->error());
+    Reject(_version, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
     return std::nullopt;
   }
 

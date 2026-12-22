@@ -101,7 +101,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
         }
         if (granted && found.capabilities.size() < Encoding::SERVICE_LIST_MAX)
         {
-          found.capabilities.push_back(std::move(*granted));
+          found.capabilities.push_back(*granted);
         }
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
@@ -120,7 +120,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::CheckCap
       {
         Say(_call, {.outcome = PCode::Outcome::Done,
                     .detail = 0,
-                    .results = Encoding::CapabilityChecked{.view = m_parts.view.Number(), .granted = std::move(*granted)}});
+                    .results = Encoding::CapabilityChecked{.view = m_parts.view.Number(), .granted = *granted}});
         return CheckStep::Done;
       }
       if (granted.error() == Refusal::CreationMissing && !_isLast)

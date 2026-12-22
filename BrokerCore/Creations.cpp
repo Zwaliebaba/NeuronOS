@@ -45,7 +45,7 @@ bool Creations::Add(const Crypto::Hash256& _object, std::span<const std::uint8_t
   {
     m_creations.erase(m_creations.begin());
   }
-  m_creations[_object] = std::move(*creation);
+  m_creations[_object] = *creation;
   return true;
 }
 

@@ -39,8 +39,8 @@ struct Scene
   explicit Scene(std::size_t _self = EDGE)
     : machine(house, {_self}, true)
   {
-    machine.around.stranger->device = _self == EDGE ? CENTER : EDGE;
-    machine.around.stranger->answer = [](const Session::RequestArrived& _request) { return Echo(_request); };
+    Held(machine.around.stranger).device = _self == EDGE ? CENTER : EDGE;
+    Held(machine.around.stranger).answer = [](const Session::RequestArrived& _request) { return Echo(_request); };
     for (const Credential& credential : {starterHosting, counterHosting, invoke})
     {
       Store().credentials.push_back(credential);
@@ -108,7 +108,7 @@ struct Scene
   }
   [[nodiscard]] std::vector<Session::RequestArrived>& Left()
   {
-    return machine.around.stranger->arrived;
+    return Held(machine.around.stranger).arrived;
   }
   [[nodiscard]] Encoding::PeerCall LastCall()
   {
@@ -138,7 +138,7 @@ public:
   {
     _scene.machine.Start();
     Assert::IsTrue(_scene.machine.RunUntil([&_scene] { return _scene.machine.At(0).exitStatus.has_value(); }), L"it did not end");
-    Assert::AreEqual(BrokerCore::EXIT_NOT_STARTED, *_scene.machine.At(0).exitStatus);
+    Assert::AreEqual(BrokerCore::EXIT_NOT_STARTED, Held(_scene.machine.At(0).exitStatus));
     Assert::IsTrue(_scene.machine.HasSaid(_words), L"it did not say why");
   }
 
@@ -216,7 +216,7 @@ public:
     scene.Start();
     scene.machine.At(0).isStopAsked = true;
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }));
-    Assert::AreEqual(BrokerCore::EXIT_STOPPED, *scene.machine.At(0).exitStatus);
+    Assert::AreEqual(BrokerCore::EXIT_STOPPED, Held(scene.machine.At(0).exitStatus));
   }
 
   TEST_METHOD(CallsThatComeBeforeItIsReadyWait)
@@ -264,7 +264,7 @@ public:
     scene.machine.SetWallClock(WALL_START + 5 * DAY);
     const auto isKept = [&values]
     { return Encoding::ReadTimeFloor(values.at(Encoding::KEPT_TIME_FLOOR))->timeNanoseconds >= WALL_START + 5 * DAY; };
-    Assert::IsTrue(scene.machine.RunUntil(isKept, 20 * 60 * SECOND));
+    Assert::IsTrue(scene.machine.RunUntil(isKept, SECOND * 60 * 20));
     // The clock goes back, and the machine is switched off: what had expired stays so.
     scene.machine.CutPower();
     scene.machine.SetWallClock(WALL_START);
@@ -272,7 +272,7 @@ public:
                                                           {.expiresAtNanoseconds = WALL_START + 4 * DAY}));
     scene.machine.Start();
     const auto found = scene.machine.Ask(0, Encoding::FindCapabilities{ObjectPrincipal(scene.house.starter)});
-    Assert::AreEqual(std::size_t{1}, std::get<Encoding::CapabilitiesFound>(*found.results).capabilities.size());
+    Assert::AreEqual(std::size_t{1}, ResultOf<Encoding::CapabilitiesFound>(found).capabilities.size());
   }
 };
 
@@ -288,7 +288,7 @@ public:
     {
       const auto answer = scene.machine.Ask(0, Encoding::FindHosts{_object});
       Assert::IsTrue(answer.outcome == Outcome::Done);
-      return std::get<Encoding::HostsFound>(*answer.results).hosts;
+      return ResultOf<Encoding::HostsFound>(answer).hosts;
     };
     Assert::IsTrue(
       scene.machine.RunUntil([&] { return std::ranges::all_of(find(scene.house.counter), &Encoding::HostCandidate::isReachable); }));
@@ -309,7 +309,7 @@ public:
     const auto find = [&scene](const Principal& _holder)
     {
       const auto answer = scene.machine.Ask(0, Encoding::FindCapabilities{_holder});
-      return std::get<Encoding::CapabilitiesFound>(*answer.results).capabilities;
+      return ResultOf<Encoding::CapabilitiesFound>(answer).capabilities;
     };
     const auto held = find(ObjectPrincipal(scene.house.starter));
     Assert::AreEqual(std::size_t{1}, held.size());
@@ -321,7 +321,7 @@ public:
     const Principal starter = ObjectPrincipal(scene.house.starter);
     Assert::IsTrue(scene.machine.Ask(0, Encoding::CheckCapability{starter, held.front().capability}).outcome == Outcome::Done);
     Encoding::RemoteCapability unknown = held.front().capability;
-    unknown.delegation->token = Filled(1);
+    Held(unknown.delegation).token = Filled(1);
     Refused(scene.machine.Ask(0, Encoding::CheckCapability{starter, unknown}), DetailOf(Detail::CapabilityInvalid));
     scene.machine.SetWallClock(WALL_START + 40 * DAY);
     Refused(scene.machine.Ask(0, Encoding::CheckCapability{starter, held.front().capability}), DetailOf(Detail::CapabilityExpired));
@@ -348,7 +348,7 @@ public:
     const auto judged =
       scene.machine.Ask(0, Encoding::JudgeChanges{{scene.house.creations[0].second, scene.house.creations[1].second, Bytes{1, 2}}});
     using Encoding::ChangeVerdict;
-    Assert::IsTrue(std::get<Encoding::ChangesJudged>(*judged.results).verdicts ==
+    Assert::IsTrue(ResultOf<Encoding::ChangesJudged>(judged).verdicts ==
                    std::vector{ChangeVerdict::Admitted, ChangeVerdict::Admitted, ChangeVerdict::Refused});
   }
 
@@ -357,7 +357,7 @@ public:
     Scene scene;
     scene.Start();
     const auto epoch = scene.machine.Ask(0, Encoding::FindEpoch{scene.house.starter});
-    const auto& found = std::get<Encoding::EpochFound>(*epoch.results);
+    const auto& found = ResultOf<Encoding::EpochFound>(epoch);
     Assert::IsTrue(found.epoch == Encoding::StubEpochOf(scene.house.starter) && found.writer == scene.house.devices[EDGE].name);
     // The counter is not hosted on this node.
     Refused(scene.machine.Ask(0, Encoding::FindEpoch{scene.house.counter}), DetailOf(ServiceDetail::NotAHost));
@@ -401,9 +401,9 @@ public:
     const auto answer = scene.machine.Ask(0, version);
     Assert::IsTrue(answer.outcome == Outcome::Done);
     const StoreStandIn& store = scene.Store();
-    const auto change = std::get<Encoding::VersionCommitted>(*answer.results).change;
-    Assert::IsTrue(change.has_value() && change->number == before + 1);
-    Assert::IsTrue(change->hash == Crypto::HashOf(Crypto::HashKind::Change, store.changes.back()));
+    const auto change = Held(ResultOf<Encoding::VersionCommitted>(answer).change);
+    Assert::AreEqual(before + 1, change.number);
+    Assert::IsTrue(change.hash == Crypto::HashOf(Crypto::HashKind::Change, store.changes.back()));
     Assert::IsFalse(store.isBroken);
 
     const auto written = Encoding::ReadChange(store.changes.back());
@@ -416,7 +416,7 @@ public:
     Assert::IsTrue(store.runtimeValues.contains(Filled(1)));
     // It counts at once, by this broker's own judgment.
     const auto judged = scene.machine.Ask(0, Encoding::JudgeChanges{Only(store.changes.back())});
-    Assert::IsTrue(std::get<Encoding::ChangesJudged>(*judged.results).verdicts == std::vector{Encoding::ChangeVerdict::Admitted});
+    Assert::IsTrue(ResultOf<Encoding::ChangesJudged>(judged).verdicts == std::vector{Encoding::ChangeVerdict::Admitted});
   }
 
   TEST_METHOD(ManyVersionsAtOnceFollowEachOther)
@@ -475,7 +475,7 @@ public:
     Encoding::CommitVersion version = scene.Version(scene.house.counter, 2);
     version.delegation = Encoding::Delegation{Encoding::NameOf(scene.invoke), Encoding::NameOf(scene.starterHosting)};
     Refused(scene.machine.Ask(0, version), DetailOf(Detail::CapabilityInvalid));
-    version.delegation->token = Encoding::NameOf(write);
+    Held(version.delegation).token = Encoding::NameOf(write);
     Assert::IsTrue(scene.machine.Ask(0, version).outcome == Outcome::Done);
     Assert::IsTrue(Encoding::ReadChange(scene.Store().changes.back())->delegation == version.delegation);
   }
@@ -499,9 +499,9 @@ public:
       .results = Encoding::EntriesCommitted{.refusal = {.heads = {Filled(4)}, .knownIntent = {}, .chainEnd = {}}}};
     const auto refused = scene.machine.Ask(0, scene.Version(scene.house.counter, 2));
     Refused(refused, DetailOf(ServiceDetail::HeadsMoved), Outcome::Conflict);
-    Assert::IsTrue(std::get<Encoding::VersionCommitted>(*refused.results).refusal.heads == std::vector{Filled(4)});
+    Assert::IsTrue(ResultOf<Encoding::VersionCommitted>(refused).refusal.heads == std::vector{Filled(4)});
     const auto answer = scene.machine.Ask(0, scene.Version(scene.house.counter, 2));
-    Assert::AreEqual(before + 1, std::get<Encoding::VersionCommitted>(*answer.results).change->number);
+    Assert::AreEqual(before + 1, Held(ResultOf<Encoding::VersionCommitted>(answer).change).number);
   }
 
   TEST_METHOD(ABrokerThatLostItsPlaceEnds)
@@ -515,7 +515,7 @@ public:
       scene.Store().refusal = answer;
       scene.machine.At(0).runtimeAsked.push_back({.request = scene.Version(scene.house.counter, 2), .timeLeftNanoseconds = 20 * SECOND});
       Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }));
-      Assert::AreEqual(BrokerCore::EXIT_LOST, *scene.machine.At(0).exitStatus);
+      Assert::AreEqual(BrokerCore::EXIT_LOST, Held(scene.machine.At(0).exitStatus));
     }
   }
 };
@@ -530,7 +530,7 @@ public:
     const std::uint64_t before = scene.Store().Number();
     const auto answer = scene.machine.Ask(0, scene.Send());
     Assert::IsTrue(answer.outcome == Outcome::Done);
-    Assert::IsTrue(std::get<Encoding::CallAnswered>(*answer.results).values == Bytes{1, 2, 3});
+    Assert::IsTrue(ResultOf<Encoding::CallAnswered>(answer).values == Bytes{1, 2, 3});
     const Encoding::PeerCall sent = scene.LastCall();
     Assert::IsFalse(sent.place.has_value());
     Assert::AreEqual(before, scene.Store().Number()); // a read has no number
@@ -583,7 +583,7 @@ public:
   TEST_METHOD(ACallWithoutAnAnswerTimesOut)
   {
     Scene scene;
-    scene.machine.around.stranger->answer = [](const Session::RequestArrived&) { return std::optional<Bytes>(); };
+    Held(scene.machine.around.stranger).answer = [](const Session::RequestArrived&) { return std::optional<Bytes>(); };
     scene.Start();
     RuntimeAsked& asked =
       scene.machine.At(0).runtimeAsked.emplace_back(RuntimeAsked{.request = scene.FirstSend(), .timeLeftNanoseconds = 3 * SECOND});
@@ -597,7 +597,7 @@ public:
   TEST_METHOD(AnAnswerThatDoesNotRead)
   {
     Scene scene;
-    scene.machine.around.stranger->answer = [](const Session::RequestArrived&) { return std::optional(Bytes{1, 2, 3}); };
+    Held(scene.machine.around.stranger).answer = [](const Session::RequestArrived&) { return std::optional(Bytes{1, 2, 3}); };
     scene.Start();
     Refused(scene.machine.Ask(0, scene.Send()), DetailOf(Detail::Faulted), Outcome::NeedsChecking);
   }
@@ -607,7 +607,7 @@ public:
     Scene scene;
     const Credential handed = scene.house.Token(CENTER, ObjectPrincipal(scene.house.starter), scene.house.ledger, RIGHT_INVOKE);
     Encoding::RemoteCapability handle{scene.house.ledger, Encoding::Delegation{Encoding::NameOf(handed), {}}};
-    scene.machine.around.stranger->answer = [&handed, &handle](const Session::RequestArrived&)
+    Held(scene.machine.around.stranger).answer = [&handed, &handle](const Session::RequestArrived&)
     {
       return std::optional(*Encoding::WritePeerAnswer(Encoding::PeerCallAnswer{
         .answer =
@@ -617,7 +617,7 @@ public:
     scene.Start();
     const auto good = scene.machine.Ask(0, scene.Send());
     Assert::IsTrue(good.outcome == Outcome::Done);
-    const auto& handles = std::get<Encoding::CallAnswered>(*good.results).handles;
+    const auto& handles = ResultOf<Encoding::CallAnswered>(good).handles;
     Assert::IsTrue(handles.size() == 1 && handles.front().rights == RIGHT_INVOKE);
     handle.object = scene.house.counter;
     Refused(scene.machine.Ask(0, scene.Send()), DetailOf(Detail::CapabilityInvalid));
@@ -673,7 +673,7 @@ public:
     Scene scene;
     scene.Start();
     Encoding::SendCall send = scene.FirstSend();
-    send.capability.delegation->token = Filled(1);
+    Held(send.capability.delegation).token = Filled(1);
     scene.RefusesToSend(send, DetailOf(ServiceDetail::TooFarBehind));
     send = scene.FirstSend();
     send.caller = ObjectPrincipal(scene.house.counter);
@@ -711,7 +711,7 @@ public:
     send.capability.delegation.reset();
     const auto answer = scene.machine.Ask(0, send);
     Assert::IsTrue(answer.outcome == Outcome::Done);
-    Assert::IsTrue(std::get<Encoding::CallAnswered>(*answer.results).values == send.values);
+    Assert::IsTrue(ResultOf<Encoding::CallAnswered>(answer).values == send.values);
     Assert::AreEqual(std::size_t{1}, scene.machine.At(0).served.size());
     Assert::IsTrue(scene.Left().empty());
     Assert::AreEqual(before + 1, scene.Store().Number());
@@ -750,7 +750,7 @@ public:
     { return scene.machine.AskAsStore(0, Encoding::CarrySync{_device, std::move(_objects), {5, 6}}, _timeLeft); };
     const auto answer = carry(edge, {scene.house.starter});
     Assert::IsTrue(answer.outcome == Outcome::Done);
-    Assert::IsTrue(std::get<Encoding::SyncCarried>(*answer.results).message == Bytes{5, 6});
+    Assert::IsTrue(ResultOf<Encoding::SyncCarried>(answer).message == Bytes{5, 6});
     Assert::AreEqual(std::size_t{1}, scene.Left().size());
 
     Refused(carry(edge, {scene.house.ledger}), DetailOf(ServiceDetail::EgressRefused));
@@ -772,8 +772,8 @@ public:
       return scene.machine.AskAsStore(
         0, Encoding::TakeChain{.device = _device, .stretch = {.start = {}, .items = {Filled(1)}}, .signatures = Only(_signatures)});
     };
-    Assert::AreEqual(before, std::get<Encoding::ChainTaken>(*take(laptop, scene.house.chains[CENTER].signatures).results).signedUpTo);
-    Assert::AreEqual(before + 1, std::get<Encoding::ChainTaken>(*take(laptop, scene.house.chains[LAPTOP].signatures).results).signedUpTo);
+    Assert::AreEqual(before, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[CENTER].signatures)).signedUpTo);
+    Assert::AreEqual(before + 1, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[LAPTOP].signatures)).signedUpTo);
     // More of its own chain than it made itself can only come from a copy of it.
     Refused(take(scene.house.devices[CENTER].name, scene.house.chains[CENTER].signatures), DetailOf(Detail::BadValue));
   }
@@ -789,7 +789,7 @@ public:
     {
       const auto answer =
         scene.machine.AskAsStore(0, Encoding::TakeCredentials{*Encoding::WriteCredentials(Household::Together({_credential}))});
-      return std::get<Encoding::CredentialsTaken>(*answer.results).verdicts.front();
+      return ResultOf<Encoding::CredentialsTaken>(answer).verdicts.front();
     };
     Assert::IsFalse(take(forged) == Encoding::RecordVerdict::Taken);
     Assert::IsTrue(take(sound) == Encoding::RecordVerdict::Taken);

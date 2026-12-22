@@ -156,9 +156,9 @@ bool CallSending::Sign(Sending& _sending, const std::optional<Encoding::ChainPla
     return false;
   }
   // It may have waited for the other machine or behind other commits, and a suspension may have come in meanwhile.
-  if (const auto judged = Judge(_sending.asked, true); !*judged)
+  if (const auto judged = Judge(_sending.asked, true); !judged || !*judged)
   {
-    End(_sending, PCode::Outcome::Rejected, judged->error());
+    End(_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
     return false;
   }
 
@@ -319,7 +319,7 @@ void CallSending::Finish(const std::shared_ptr<Sending>& _sending, const Encodin
           End(*_sending, isRead ? PCode::Outcome::Rejected : PCode::Outcome::NeedsChecking, DetailOf(handed.error()));
           return CheckStep::Done;
         }
-        answered.handles.push_back(std::move(*handed));
+        answered.handles.push_back(*handed);
       }
       Say(*_sending, {.outcome = answer.outcome, .detail = answer.detail, .results = std::move(answered)});
       return CheckStep::Done;

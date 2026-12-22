@@ -34,8 +34,6 @@ public:
   [[nodiscard]] std::vector<std::uint8_t> Sign(const Crypto::Hash256& _subject) const noexcept;
 
 private:
-  Signer() = default;
-
   Encoding::SigningDevice m_name;
   std::uint64_t m_expiresAtNanoseconds = 0;
   Crypto::Hash256 m_group{};
