@@ -86,7 +86,7 @@ class Link:
       ends = [(self._open(side.peer_port), (LOOPBACK, side.own_port)) for side in (center, edge)]
     except OSError as error:
       self._close_sockets()
-      raise Failure(f"the link's port numbers can't be used, try another --first-port: {error}") from error
+      raise Failure(f"another program uses a port number the link needs: try --first-port 5100. The system says: {error}") from error
     for index, (own, _) in enumerate(ends):
       self._selector.register(own, selectors.EVENT_READ, ends[1 - index])
     self._thread = threading.Thread(target=self._run, daemon=True)
@@ -171,14 +171,16 @@ def exempt_gates(sides):
   missing = [sid for sid in map(gate_sid, sides) if not is_exempt(sid)]
   if missing and not ctypes.WinDLL("shell32").IsUserAnAdmin():
     commands = "\n".join("  " + " ".join(exemption_command("-a", sid)) for sid in missing)
-    raise Failure("the two gates may not send over loopback until an administrator exempts them. Run this script from an elevated"
-                  f" PowerShell, or run these there once:\n{commands}")
+    raise Failure("this needs an administrator once. Windows does not let a confined program send to its own machine, and only an\n"
+                  "administrator can allow it. Right-click PowerShell in the Start menu, choose 'Run as administrator', go to this\n"
+                  "folder and run this script again. Or run only these two lines there, and then this script here as you did now:\n"
+                  f"{commands}")
   added = []
   for sid in missing:
     subprocess.run(exemption_command("-a", sid), capture_output=True, check=False)
     if not is_exempt(sid):
       remove_exemptions(added)
-      raise Failure(f"CheckNetIsolation did not exempt {sid}")
+      raise Failure(f"Windows did not allow a gate to use the loopback interface ({sid}). A company's policy may forbid it")
     added.append(sid)
   return added
 
@@ -255,17 +257,19 @@ def write_installations(center, edge, programs):
       try:
         shutil.rmtree(side.folder)
       except OSError as error:
-        raise Failure(f"can't empty {side.folder}. Is a launcher still running? {error}") from error
+        raise Failure(f"can't empty {side.folder}: {error}\n"
+                      "If a Launcher.exe is still running, end it in Task Manager and try again") from error
     side.folder.mkdir(parents=True)
   if subprocess.run([str(programs / "Fixture.exe"), *fixture_arguments(center, edge, programs)], check=False).returncode != 0:
-    raise Failure("the fixture tool did not write the two installations")
+    raise Failure("the two installations could not be written. The line above that begins with Fixture says why")
 
 
 def start(side, programs):
   installation = Installation(side, programs)
   if not installation.wait_for(RUNNING, START_SECONDS_MAX):
     installation.stop()
-    raise Failure(f"the {side.name} did not start")
+    raise Failure(f"the {side.name} did not start. The lines above that begin with \"{side.name}\" say why.\n"
+                  "If the network gate can't take its address, another program uses that port number: try --first-port 5100")
   return installation
 
 
@@ -408,7 +412,12 @@ def main():
     programs = ROOT / "x64" / arguments.configuration
     missing = [name for name in PROGRAMS + COMPONENTS if not (programs / name).exists()]
     if missing:
-      raise Failure(f"not built in {programs}: {', '.join(missing)}. Build the whole solution first (Design/Demonstrator.md)")
+      raise Failure(f"these are not built yet in {programs}: {', '.join(missing)}.\n"
+                    "Open 'Developer PowerShell for VS 2026' from the Start menu, go to this folder and build the whole solution:\n"
+                    f"  cd \"{ROOT}\"\n"
+                    f"  msbuild NeuronCore.slnx /p:Configuration={arguments.configuration} /p:Platform=x64 /m /v:minimal /nologo\n"
+                    "If msbuild is not found there, or says that toolset v145 is missing, open the Visual Studio Installer and add\n"
+                    "'Desktop development with C++'.")
     if arguments.commands:
       return print_commands(center, edge, programs, port)
     return run_demonstrator(center, edge, programs, arguments.unattended)

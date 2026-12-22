@@ -37,7 +37,8 @@ without an administrator's rights, it fails with the two commands that exempt th
 installations' folders are always the same, so the AppContainers are too. It does not skip.
 
 **In `Asan` the real test is marked as ignored**, because no program or app is built there. vstest then
-reports it as skipped. A test that returns early would be counted as passed.
+reports it as skipped. A test that returns early would be counted as passed. The tests of other suites that need a program
+Asan does not build are marked the same way.
 
 **A hang is a failure.** Everything the real test waits for counts against one limit of 240 seconds.
 Whatever still runs when the test ends is ended with its launcher. A simulated run has limits in

@@ -11,13 +11,16 @@ every change to the code. Nobody has yet run it with a keyboard, on Windows 11, 
 ## What you need
 
 - Windows on x64, with Visual Studio 2026, toolset `v145` and the Windows SDK (AGENTS.md §3).
-- Python 3. The script needs no packages.
+- Python 3. The script needs no packages. If PowerShell says that `python` is not found, or opens the
+  Microsoft Store, install it from python.org or with `winget install Python.Python.3.12`, and open a
+  new window.
 - An administrator's rights, for one Windows setting: a confined program may not send to its own
   machine until an administrator allows it ([ADR-037](ADR/ADR-037-udp-on-windows.md)).
 
 ## Build
 
-In a Developer PowerShell, from the folder you cloned into:
+In *Developer PowerShell for VS 2026*, from the Start menu. An ordinary PowerShell does not find
+`msbuild`.
 
 ```powershell
 git clone https://github.com/Zwaliebaba/NeuronOS.git
@@ -55,7 +58,7 @@ line begins with the installation that wrote it. The link starts cut.
 - `cut` cuts the link again. The caller has only one write to make, so nothing new happens after step 4.
 - What you see reconcile is the edge's write reaching the center. The other direction is not built.
 
-Each run starts from nothing. If something does not come, `python Build\RunDemonstrator.py --unattended`
+When something is missing, the script says what to do. Each run starts from nothing. If something does not come, `python Build\RunDemonstrator.py --unattended`
 does the same with a check on every step and says which one failed.
 
 ## Clean up
