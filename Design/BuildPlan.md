@@ -198,8 +198,8 @@ the owner can overturn.
 |---|---|---|---|
 | **D1** | May published test vectors be added, with their licence texts? | [Vision.md](Vision.md#open-topics) and AGENTS.md R14 say so | **Answered 2026-12-22:** yes, for those of NIST, of the IETF's RFCs and of Google's Wycheproof. Any other source is asked for |
 | **D2** | Does CI build and test Release for `Crypto` and `CryptoTests` alone? | It narrows the decision of 2026-12-19 | **Answered 2026-12-22:** yes, for `Crypto` and `CryptoTests` alone |
-| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | P37 waits. Everything else goes on. Recommended: draw it, because one code base fits a second port, at the price of weak accessibility and text input at first |
-| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | Nothing waits: fixture keys only |
+| **D3** | Does NeuronCore draw everything itself, or use the platform's controls? | [Workspace.md](Workspace.md#deferred) leaves it open, and it changes what the product is | **Answered 2026-12-22:** NeuronCore draws everything itself, on a surface the port provides. Accessibility and text input are weak at first |
+| **D4** | Does "everything written here" hold for ML-KEM and ML-DSA once secrets are real? | AGENTS.md R14 is the owner's rule | **Answered 2026-12-22:** yes. The product uses none of Windows's own cryptography, and R14 stands without an exception. Working assumption, not put to the owner with this question: the review that R15 and H4 ask for still comes before any real secret |
 
 ## What only the owner can provide
 
