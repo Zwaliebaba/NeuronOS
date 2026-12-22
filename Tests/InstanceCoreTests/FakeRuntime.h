@@ -11,6 +11,7 @@
 #include "Platform/Program.h"
 #include "Tools/Assembler/Assembler.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -37,6 +38,10 @@ inline constexpr std::uint32_t QUIT = 2;
 inline constexpr std::uint32_t COUNT_DOWN = 3;
 inline constexpr std::uint32_t SPIN = 4;
 inline constexpr std::uint32_t BOOK = 5;
+constexpr std::uint32_t LEND = 6;
+
+/// The number of a token the runtime lends to the test component.
+inline constexpr std::uint64_t TOKEN_HANDLE = 555;
 
 // The component: it imports a console and a journal across a splittable link, and exports `Program`, with one
 // operation for each thing a test looks at.
@@ -65,6 +70,12 @@ inline constexpr std::string_view APP_TEXT = R"pasm(
     .export Spin
   .operation Book write
     .export Book
+  .operation Lend write
+    .param value handle lend Token
+    .export Lend
+.end
+.interface Token fused named
+  .operation Use write
 .end
 .rodata
 hello: .bytes "hello"
@@ -100,7 +111,12 @@ top:
     const32 s4, hello
     const32 s5, 5
     calli   s1, Journal.Note
-    ret     s1
+    end     s1
+.end
+.function Lend returns params 2 slots 4
+    mov     s3, s1
+    calli   s2, Token.Use
+    ret     s2
 .end
 )pasm";
 
@@ -121,7 +137,7 @@ struct Script
   std::vector<std::variant<Encoding::RuntimeToInstanceAnswer, Ipc::CallEnd>> answers; // in the order they came
   std::vector<Encoding::CallOut> calls;
   std::optional<std::uint32_t> instanceExit;
-  bool hasTimedOut = false;
+  bool hasTimedOut = false; // or could not answer
 };
 
 class FakeRuntime final : public Platform::Program
@@ -235,17 +251,24 @@ private:
       {
         return;
       }
-      const auto& out = std::get<Encoding::CallOut>(*request);
-      m_script.calls.push_back(out);
+      const auto* out = std::get_if<Encoding::CallOut>(&*request);
+      if (out == nullptr)
+      {
+        return;
+      }
+      m_script.calls.push_back(*out);
       if (!m_script.serve)
       {
         return;
       }
-      if (const auto answer = m_script.serve(out))
+      if (const auto answer = m_script.serve(*out))
       {
         if (auto record = Encoding::WriteInstanceToRuntimeAnswer(*answer))
         {
-          static_cast<void>(m_link->Calls().Answer(call->call, std::move(*record)));
+          if (!m_link->Calls().Answer(call->call, std::move(*record)))
+          {
+            m_script.hasTimedOut = true; // the run has gone wrong, and the test fails
+          }
         }
       }
     }

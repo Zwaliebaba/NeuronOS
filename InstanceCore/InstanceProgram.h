@@ -55,18 +55,12 @@ public:
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
 
 private:
-  /// The call of the runtime's that is not answered yet.
-  struct Served
-  {
-    Ipc::IncomingCallId call;
-  };
-
   void Take(Ipc::CallEvent& _event) noexcept;
   void TakeCall(const Ipc::CallArrived& _call) noexcept;
   void TakeAnswer(const Ipc::AnswerArrived& _answer) noexcept;
   void TakeCallEnd(const Ipc::CallEnded& _ended) noexcept;
 
-  void StartInstance(const Ipc::CallArrived& _call, const Encoding::StartInstance& _start) noexcept;
+  void StartMembers(const Encoding::StartInstance& _start) noexcept;
   void Enter(const Ipc::CallArrived& _call, const Encoding::EnterInstance& _entry) noexcept;
 
   /// Runs the instance for one turn's budget, and sends what it came to.
@@ -85,8 +79,8 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_link;
   std::vector<Runtime::Component> m_components; // the instance points into these, and into the port's regions
   std::unique_ptr<Runtime::Instance> m_instance;
-  bool m_wasStarted = false; // StartInstance is taken once, however it ends
-  std::optional<Served> m_served;
+  bool m_wasStarted = false;                   // StartInstance is taken once, however it ends
+  std::optional<Ipc::IncomingCallId> m_served; // the runtime's call that is not answered yet
   std::optional<Ipc::OutgoingCallId> m_callOut;
   bool m_isRunnable = false;    // a call is in the instance, and it is waiting for nothing
   bool m_isCallWaiting = false; // the pending call has not been taken by the channel's window yet

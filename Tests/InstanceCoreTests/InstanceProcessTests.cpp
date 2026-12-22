@@ -48,7 +48,7 @@ public:
     Assert::AreEqual(std::size_t{1}, script.calls.size());
     Assert::AreEqual(std::size_t{2}, script.answers.size());
     Assert::IsTrue(script.instanceExit.has_value());
-    Assert::AreEqual(static_cast<std::uint32_t>(InstanceCore::InstanceExit::Closed), *script.instanceExit);
+    Assert::AreEqual(static_cast<std::uint32_t>(InstanceCore::InstanceExit::Closed), script.instanceExit.value_or(UINT32_MAX));
 #endif
   }
 };

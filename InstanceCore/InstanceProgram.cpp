@@ -159,7 +159,10 @@ void InstanceProgram::TakeCall(const Ipc::CallArrived& _call) noexcept
   if (m_served || (_call.deadlineNanoseconds != Ipc::NO_DEADLINE && _call.deadlineNanoseconds <= m_port.MonotonicNanoseconds()))
   {
     // Busy, or too late to start (AGENTS.md R22).
-    static_cast<void>(calls.Refuse(_call.call));
+    if (!calls.Refuse(_call.call))
+    {
+      Break(); // a call that has just arrived can be refused unless the connection is closed
+    }
     return;
   }
   const auto request = Encoding::ReadRuntimeToInstance(_call.record);
@@ -168,18 +171,18 @@ void InstanceProgram::TakeCall(const Ipc::CallArrived& _call) noexcept
     Break();
     return;
   }
-  m_served = Served{.call = _call.call};
+  m_served = _call.call;
   if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
   {
-    StartInstance(_call, *start);
+    StartMembers(*start);
   }
-  else
+  else if (const auto* entry = std::get_if<Encoding::EnterInstance>(&*request))
   {
-    Enter(_call, std::get<Encoding::EnterInstance>(*request));
+    Enter(_call, *entry);
   }
 }
 
-void InstanceProgram::StartInstance(const Ipc::CallArrived&, const Encoding::StartInstance& _start) noexcept
+void InstanceProgram::StartMembers(const Encoding::StartInstance& _start) noexcept
 {
   if (m_wasStarted)
   {
@@ -222,11 +225,10 @@ void InstanceProgram::StartInstance(const Ipc::CallArrived&, const Encoding::Sta
         imports[index].push_back(
           {.target = Runtime::ImportTarget::Component, .index = member->memberIndex, .interfaceIndex = member->interfaceIndex});
       }
-      else
+      else if (const auto* outside = std::get_if<Encoding::ProvidedImport>(&entry))
       {
-        const auto& outside = std::get<Encoding::ProvidedImport>(entry);
         imports[index].push_back(
-          {.target = Runtime::ImportTarget::Provided, .index = outside.providedIndex, .interfaceIndex = 0, .tag = outside.handle});
+          {.target = Runtime::ImportTarget::Provided, .index = outside->providedIndex, .interfaceIndex = 0, .tag = outside->handle});
       }
     }
     // The port's region is zero, and is this component's own for as long as the process lives (AGENTS.md R16).
@@ -407,9 +409,15 @@ void InstanceProgram::TakeAnswer(const Ipc::AnswerArrived& _answer) noexcept
   std::span<const std::uint8_t> values;
   if (answer->results)
   {
-    const auto& results = std::get<Encoding::CallOutResults>(*answer->results);
-    handles = FromRuntime(results.handles);
-    values = results.values;
+    // The one kind of results there is, for the one kind of call.
+    const auto* results = std::get_if<Encoding::CallOutResults>(&*answer->results);
+    if (results == nullptr)
+    {
+      Break();
+      return;
+    }
+    handles = FromRuntime(results->handles);
+    values = results->values;
   }
   if (m_instance->AnswerPending(answer->outcome, answer->detail, values, handles) != Runtime::AnswerStatus::Delivered)
   {
@@ -462,7 +470,7 @@ void InstanceProgram::AnswerServed(const Encoding::RuntimeToInstanceAnswer& _ans
   {
     return;
   }
-  const Ipc::IncomingCallId call = m_served->call;
+  const Ipc::IncomingCallId call = *m_served;
   Ipc::Connection& calls = m_link->Calls();
   auto record = Encoding::WriteRuntimeToInstanceAnswer(_answer);
   if (record)

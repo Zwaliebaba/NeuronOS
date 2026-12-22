@@ -25,7 +25,8 @@ inline Encoding::StartInstance StartRequest()
   Assert::IsTrue(component.has_value(), L"the test component must verify");
   for (const Runtime::ComponentInterface& entry : component->Interfaces())
   {
-    if (entry.role == PCode::InterfaceRole::Imported)
+    // The two imports, and then the token the component only ever receives.
+    if (entry.role != PCode::InterfaceRole::Exported)
     {
       start.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = 65536});
     }
@@ -35,6 +36,7 @@ inline Encoding::StartInstance StartRequest()
                                        Encoding::ProvidedImport{.providedIndex = 1, .handle = JOURNAL_HANDLE}}});
   start.memoryBytesMax = 1024;
   start.frameSlotCountMax = 32;
+  start.receivedHandleCountMax = 1;
   return start;
 }
 

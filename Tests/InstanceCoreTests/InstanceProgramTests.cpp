@@ -60,9 +60,9 @@ const RuntimeToInstanceAnswer& Answer(const Script& _script, std::size_t _index)
 template <typename T> const T& Ending(const Script& _script, std::size_t _index)
 {
   const RuntimeToInstanceAnswer& answer = Answer(_script, _index);
-  Assert::IsTrue(answer.outcome == Outcome::Done && answer.results.has_value(), L"the operation was not entered");
-  const auto* entered = std::get_if<Encoding::InstanceEntered>(&*answer.results);
-  Assert::IsNotNull(entered);
+  Assert::IsTrue(answer.outcome == Outcome::Done, L"the operation was not entered");
+  const auto* entered = std::get_if<Encoding::InstanceEntered>(answer.results ? &*answer.results : nullptr);
+  Assert::IsNotNull(entered, L"the answer has no results");
   const auto* end = std::get_if<T>(&entered->end);
   Assert::IsNotNull(end, L"the operation ended another way");
   return *end;
@@ -70,7 +70,7 @@ template <typename T> const T& Ending(const Script& _script, std::size_t _index)
 
 void ExpectExit(InstanceCore::InstanceExit _expected, const Script& _script)
 {
-  Assert::AreEqual(static_cast<std::uint32_t>(_expected), *_script.instanceExit);
+  Assert::AreEqual(static_cast<std::uint32_t>(_expected), _script.instanceExit.value_or(UINT32_MAX));
 }
 
 } // namespace
@@ -156,7 +156,7 @@ public:
     const auto machine = simulation.AddMachine(addresses);
     simulation.AddInstallation(machine, "home");
     static_cast<void>(simulation.Launch(machine, "Runtime", ""));
-    Assert::IsTrue(simulation.RunUntil([&] { return !script.answers.empty() && script.answers.size() >= 2; }, SIMULATED_WAIT_NANOSECONDS),
+    Assert::IsTrue(simulation.RunUntil([&] { return script.answers.size() >= 2; }, SIMULATED_WAIT_NANOSECONDS),
                    L"the second call was not turned away");
     const auto* ended = std::get_if<Ipc::CallEnd>(&script.answers[1]);
     Assert::IsNotNull(ended);
@@ -173,7 +173,23 @@ public:
     Assert::AreEqual(std::size_t{1}, script.calls.size());
     Assert::IsTrue(script.calls.front().handle == JOURNAL_HANDLE);
     Assert::IsTrue(script.calls.front().entryNumber == 1 && script.calls.front().callNumber == 0);
-    Assert::IsTrue(Ending<Encoding::OperationReturned>(script, 1).outcome == Outcome::TimedOut);
+    // The app ends with the low half of what the call left it: the outcome.
+    Assert::IsTrue(Ending<Encoding::InstanceEnded>(script, 1).number == static_cast<std::uint64_t>(Outcome::TimedOut));
+  }
+
+  TEST_METHOD(ALentHandleIsCalledByTheRuntimesNumber)
+  {
+    Script script;
+    script.steps = {
+      Step(StartRequest()),
+      Step(Encoding::EnterInstance{
+        .memberIndex = 0, .interfaceIndex = 2, .operation = LEND, .handles = {{.providedIndex = 2, .handle = TOKEN_HANDLE}}})};
+    script.serve = [](const Encoding::CallOut&) { return std::optional(Done()); };
+    Simulate(script);
+
+    Assert::AreEqual(std::size_t{1}, script.calls.size());
+    Assert::IsTrue(script.calls.front().handle == TOKEN_HANDLE);
+    Assert::IsTrue(Ending<Encoding::OperationReturned>(script, 1).outcome == Outcome::Done);
   }
 
   TEST_METHOD(WhatCannotStartIsRejectedAndTakesNoSecondStart)
