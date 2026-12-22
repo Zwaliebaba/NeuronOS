@@ -36,7 +36,8 @@ public:
   TEST_METHOD(TheRecordTheFixtureToolWrites)
   {
     RequireSample(SAMPLE_KEYS_OF_DEVICE, KeysOfDevice(), Encoding::WriteDeviceKeys, Encoding::ReadDeviceKeys);
-    RequireSample(SAMPLE_FLOOR, Encoding::TimeFloor{START_NANOSECONDS}, Encoding::WriteTimeFloor, Encoding::ReadTimeFloor);
+    const Encoding::TimeFloor floor{.timeNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS, .loweredToNanoseconds = START_NANOSECONDS};
+    RequireSample(SAMPLE_FLOOR, floor, Encoding::WriteTimeFloor, Encoding::ReadTimeFloor);
   }
 
   TEST_METHOD(EverySealingButTheOpenOneIsRefused)

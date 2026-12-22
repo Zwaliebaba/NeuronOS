@@ -1,0 +1,486 @@
+// BrokerCore/Authority.cpp
+#include "pch.h"
+#include "BrokerCore/Authority.h"
+#include "Crypto/HashKind.h"
+#include "Rules/Admission.h"
+#include "Rules/DecidedOrder.h"
+#include "Rules/Freshness.h"
+#include "Rules/KeyEventLog.h"
+
+#include <algorithm>
+#include <optional>
+#include <variant>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+using Encoding::ChangeVerdict;
+using Encoding::DeviceRole;
+using Encoding::PrincipalKind;
+
+[[nodiscard]] std::unexpected<Refusal> Refuse(Refusal _refusal) noexcept
+{
+  return std::unexpected(_refusal);
+}
+
+} // namespace
+
+const Crypto::Hash256* DeciderOf(const Encoding::CreateObject& _creation) noexcept
+{
+  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_creation.mode))
+  {
+    return &decided->device;
+  }
+  const auto* written = std::get_if<Encoding::SingleWriter>(&_creation.mode);
+  return written == nullptr ? nullptr : &written->device;
+}
+
+Authority::Authority(const KeyLog& _log, const CredentialBook& _credentials, Creations& _creations, const ChainBook& _chains,
+                     const TrustedClock& _clock) noexcept
+  : m_log(_log),
+    m_credentials(_credentials),
+    m_creations(_creations),
+    m_chains(_chains),
+    m_clock(_clock)
+{
+}
+
+std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const Encoding::Principal& _holder, const Crypto::Hash256& _device,
+                                                                         const Encoding::RemoteCapability& _capability) const noexcept
+{
+  if (!m_log.IsAccepted(_device))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  if (_capability.delegation)
+  {
+    const auto token = CheckDelegation(_holder, _device, *_capability.delegation, Basis::Now);
+    if (!token)
+    {
+      return Refuse(token.error());
+    }
+    if ((*token)->target != Encoding::TokenTarget{Encoding::TargetKind::Object, _capability.object})
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    return Encoding::GrantedCapability{
+      .capability = _capability, .rights = (*token)->rights, .expiresAtNanoseconds = (*token)->expiresAtNanoseconds};
+  }
+
+  // A device's own authority is its membership, and nobody but the device has it.
+  if (_holder.kind != PrincipalKind::Device || _holder.name != _device)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  Encoding::GrantedCapability own{.capability = _capability, .rights = Encoding::RIGHTS_ALL, .expiresAtNanoseconds = {}};
+  if (m_log.FindDevice(_device)->role == DeviceRole::Node)
+  {
+    // A node is cleared for what is placed on it and for nothing else (Design/ActiveObjects.md, "Nodes"). To call
+    // something it takes a token, as an agent does.
+    const auto hosting = FindHosting(_capability.object, _device);
+    if (!hosting)
+    {
+      return Refuse(hosting.error() == Refusal::CreationMissing ? Refusal::CreationMissing : Refusal::Invalid);
+    }
+    own.rights = Encoding::RIGHT_READ | Encoding::RIGHT_WRITE;
+    own.expiresAtNanoseconds = m_credentials.FindHostingDecision(*hosting)->expiresAtNanoseconds;
+  }
+  return own;
+}
+
+std::expected<Encoding::GrantedCapability, Refusal> Authority::FindPassedGrant(const Encoding::Principal& _receiver,
+                                                                               const Crypto::Hash256& _device,
+                                                                               const Encoding::RemoteCapability& _capability,
+                                                                               const Crypto::Hash256& _callee) const noexcept
+{
+  const Encoding::CreateObject* passed = m_creations.Find(_capability.object);
+  const Encoding::CreateObject* callee = m_creations.Find(_callee);
+  if (passed == nullptr || callee == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  if (!passed->owningTask || passed->owningTask != callee->owningTask)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  Encoding::RemoteCapability held = _capability;
+  if (held.delegation && _receiver.kind == PrincipalKind::ActiveObject)
+  {
+    if (held.delegation->hostingDecision)
+    {
+      return Refuse(Refusal::Invalid); // whoever hands it on can't say which machine it will be used on
+    }
+    const auto hosting = FindHosting(_receiver.name, _device);
+    if (!hosting)
+    {
+      return Refuse(hosting.error());
+    }
+    held.delegation->hostingDecision = *hosting;
+  }
+  return FindGrant(_receiver, _device, held);
+}
+
+std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const Encoding::Principal& _holder,
+                                                                          const Crypto::Hash256& _device,
+                                                                          const Encoding::Delegation& _delegation,
+                                                                          Basis _basis) const noexcept
+{
+  const Encoding::Token* token = m_credentials.FindToken(_delegation.token);
+  if (token == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (token->holder != _holder)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  switch (_holder.kind)
+  {
+  case PrincipalKind::Device:
+    if (_holder.name != _device || _delegation.hostingDecision)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    break;
+  case PrincipalKind::ActiveObject:
+  {
+    if (!_delegation.hostingDecision)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    const Encoding::HostingDecision* decision = m_credentials.FindHostingDecision(*_delegation.hostingDecision);
+    if (decision == nullptr)
+    {
+      return Refuse(Refusal::NotHeld);
+    }
+    if (decision->object != _holder.name || decision->host != _device)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    if (const auto hosting = CheckHosting(*decision, _basis); !hosting)
+    {
+      return Refuse(hosting.error());
+    }
+    break;
+  }
+  case PrincipalKind::Agent:
+    // Nothing says yet on which device an agent runs, so any device could speak for it.
+    return Refuse(Refusal::Invalid);
+  }
+  if (const auto held = CheckToken(*token, _basis); !held)
+  {
+    return Refuse(held.error());
+  }
+  return token;
+}
+
+std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token, Basis _basis) const noexcept
+{
+  // From the token back to the device whose own authority it is. A token names what it was made from by hash, so there is
+  // no way round in a circle, and the depth is bounded all the same.
+  const Encoding::Token* token = &_token;
+  for (std::size_t depth = 0; depth < DELEGATION_DEPTH_MAX; ++depth)
+  {
+    if (!token->caveats.empty())
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    if (const auto issued =
+          CheckIssued(token->signer, token->position, token->issuedAtNanoseconds, token->expiresAtNanoseconds, _basis);
+        !issued)
+    {
+      return issued;
+    }
+    const Crypto::Hash256& signer = token->signer.device;
+    if (!token->authority)
+    {
+      // Handed on by a device by its own authority. A node has none that it could hand on.
+      const bool isOwn = token->issuer == Encoding::Principal{PrincipalKind::Device, signer};
+      const bool isNode = m_log.FindDevice(signer) == nullptr || m_log.FindDevice(signer)->role == DeviceRole::Node;
+      return isOwn && !isNode ? std::expected<void, Refusal>{} : Refuse(Refusal::Invalid);
+    }
+
+    const Encoding::Token* parent = m_credentials.FindToken(token->authority->token);
+    if (parent == nullptr)
+    {
+      return Refuse(Refusal::NotHeld);
+    }
+    // Only ever narrower (Design/Identity.md, "Capabilities").
+    if (parent->target != token->target || (token->rights & ~parent->rights) != 0 ||
+        token->expiresAtNanoseconds > parent->expiresAtNanoseconds || token->issuedAtNanoseconds < parent->issuedAtNanoseconds ||
+        parent->holder != token->issuer)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    const bool isDevice = token->issuer.kind == PrincipalKind::Device;
+    if (isDevice ? token->issuer.name != signer || token->authority->hostingDecision.has_value()
+                 : token->issuer.kind != PrincipalKind::ActiveObject || !token->authority->hostingDecision.has_value())
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    if (!isDevice)
+    {
+      const Encoding::HostingDecision* decision = m_credentials.FindHostingDecision(*token->authority->hostingDecision);
+      if (decision == nullptr)
+      {
+        return Refuse(Refusal::NotHeld);
+      }
+      if (decision->object != token->issuer.name || decision->host != signer)
+      {
+        return Refuse(Refusal::Invalid);
+      }
+      if (const auto hosting = CheckHosting(*decision, _basis); !hosting)
+      {
+        return hosting;
+      }
+    }
+    token = parent;
+  }
+  return Refuse(Refusal::Invalid);
+}
+
+std::expected<void, Refusal> Authority::CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
+                                                    std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,
+                                                    Basis _basis) const noexcept
+{
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
+  if (certificate == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (certificate->device != _signer.device || _issuedAtNanoseconds < certificate->issuedAtNanoseconds ||
+      _issuedAtNanoseconds >= certificate->expiresAtNanoseconds)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  for (const std::span<const Crypto::Hash256> position : {_position, std::span<const Crypto::Hash256>(certificate->position)})
+  {
+    switch (m_log.MembershipAt(_signer.device, position))
+    {
+    case KeyLog::Membership::Member:
+      break;
+    case KeyLog::Membership::NotAMember:
+      return Refuse(Refusal::Invalid);
+    case KeyLog::Membership::NotHeld:
+      return Refuse(Refusal::NotHeld);
+    }
+  }
+  if (_basis == Basis::LogAlone)
+  {
+    return {};
+  }
+  if (!m_log.IsAccepted(_signer.device) || !m_log.AreAlgorithmsAccepted(certificate->workingKeys))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  if (m_clock.IsTooFarAhead(_issuedAtNanoseconds))
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  if (m_clock.HasPassed(_expiresAtNanoseconds))
+  {
+    return Refuse(Refusal::Expired);
+  }
+  return {};
+}
+
+std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
+{
+  if (const auto issued = CheckIssued(_decision.signer, _decision.position, _decision.issuedAtNanoseconds,
+                                      _decision.expiresAtNanoseconds, _basis);
+      !issued)
+  {
+    return issued;
+  }
+  if (_basis == Basis::Now && !m_log.IsAccepted(_decision.host))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  // Whose decision it is to make: the object names its task, and the task names the device that decides it.
+  const Encoding::CreateObject* object = m_creations.Find(_decision.object);
+  const Encoding::CreateObject* task = m_creations.Find(_decision.task);
+  if (object == nullptr || task == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&task->mode);
+  if (object->owningTask != _decision.task || decided == nullptr)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  const auto decides = [this, _basis](const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device)
+  {
+    bool isFrozen = false;
+    return _basis == Basis::LogAlone ? IsInDecidingLine(_firstDecider, _device)
+                                     : Rules::DecidingDevice(m_log.Judged(), _firstDecider, isFrozen) == _device && !isFrozen;
+  };
+  // An object that one device decides has one place, and that is there.
+  const Crypto::Hash256* onePlace = DeciderOf(*object);
+  if (!decides(decided->device, _decision.signer.device) || (onePlace != nullptr && !decides(*onePlace, _decision.host)))
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  return {};
+}
+
+std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Hash256& _object, const Crypto::Hash256& _device) const noexcept
+{
+  Refusal refusal = Refusal::NotAHost;
+  std::optional<Crypto::Hash256> longest;
+  std::uint64_t longestNanoseconds = 0;
+  for (const auto& [name, decision] : m_credentials.HostingDecisions())
+  {
+    if (decision.object != _object || decision.host != _device)
+    {
+      continue;
+    }
+    const auto checked = CheckHosting(decision, Basis::Now);
+    if (checked && decision.expiresAtNanoseconds > longestNanoseconds)
+    {
+      longest = name;
+      longestNanoseconds = decision.expiresAtNanoseconds;
+    }
+    if (!checked && checked.error() == Refusal::CreationMissing)
+    {
+      refusal = Refusal::CreationMissing;
+    }
+  }
+  return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
+}
+
+std::expected<void, Refusal> Authority::CheckSigner(const Encoding::SigningDevice& _signer) const noexcept
+{
+  if (!Rules::IsCallerAccepted(m_log.Judged(), _signer.device, Rules::CallKind::Ordinary, false))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
+  if (certificate == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (certificate->device != _signer.device || !m_log.AreAlgorithmsAccepted(certificate->workingKeys) ||
+      m_log.MembershipAt(_signer.device, certificate->position) != KeyLog::Membership::Member ||
+      m_clock.IsTooFarAhead(certificate->issuedAtNanoseconds))
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  if (m_clock.HasPassed(certificate->expiresAtNanoseconds))
+  {
+    return Refuse(Refusal::Expired);
+  }
+  return {};
+}
+
+bool Authority::MayDecide(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device) const noexcept
+{
+  const Crypto::Hash256* decider = DeciderOf(_creation);
+  bool isFrozen = false;
+  return decider == nullptr || (Rules::DecidingDevice(m_log.Judged(), *decider, isFrozen) == _device && !isFrozen);
+}
+
+bool Authority::IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept
+{
+  // Heirs follow each other at most once each, and the log has at most this many events that could name one.
+  Crypto::Hash256 device = _firstDecider;
+  for (std::size_t step = 0; step <= Rules::KEY_EVENT_CEILING; ++step)
+  {
+    if (device == _device)
+    {
+      return true;
+    }
+    const Rules::Heir heir = Rules::HeirOf(m_log.Judged(), device);
+    if (!heir.isNamed)
+    {
+      return false;
+    }
+    device = heir.device;
+  }
+  return false;
+}
+
+std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std::uint8_t> _change) const noexcept
+{
+  // The bytes came from this device's own store, by way of the runtime, and were signed before they got there. They
+  // are read first here, because only they say on which chain to look.
+  const auto change = _change.size() <= Encoding::CHANGE_BYTES_MAX
+                        ? Encoding::ReadChange(_change)
+                        : std::expected<Encoding::Change, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::TooLarge));
+  if (!change)
+  {
+    return ChangeVerdict::Refused;
+  }
+  const Crypto::Hash256& device = change->signer.device;
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(change->signer.certificate);
+  const std::optional<Crypto::Hash256> held = m_chains.LinkAt(device, change->place.number);
+  if (certificate == nullptr || !held)
+  {
+    return ChangeVerdict::NotYet;
+  }
+  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, _change);
+  if (certificate->device != device || *held != Encoding::LinkOf(device, change->place, name))
+  {
+    return ChangeVerdict::Refused;
+  }
+  // A signature covers the links behind it that were made under the same working key (Design/Identity.md, "What a
+  // signature covers"), so another key's later signature does not vouch for this one's.
+  if (m_chains.SignedUpTo(device, change->signer.certificate) < change->place.number)
+  {
+    return ChangeVerdict::NotYet;
+  }
+
+  const std::vector<Rules::ChainItem> chain = m_chains.ItemsOf(device);
+  const Rules::SignedItem item{.device = device,
+                               .link = {.number = change->place.number, .hash = *held},
+                               .cites = change->position,
+                               .keyCertifiedAt = certificate->position};
+  const Rules::Admission admission = Rules::Admit(m_log.Judged(), chain, item);
+  if (admission == Rules::Admission::Refused)
+  {
+    return ChangeVerdict::Refused;
+  }
+  if (admission == Rules::Admission::Undecided)
+  {
+    return ChangeVerdict::NotYet;
+  }
+
+  // What is written, and by whose authority. An object is created by a device alone, for now.
+  const auto* write = std::get_if<Encoding::WriteObject>(&change->body);
+  const Encoding::CreateObject* object = write != nullptr ? m_creations.Find(write->object) : nullptr;
+  if (write != nullptr && object == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  if (write != nullptr && DeciderOf(*object) != nullptr && !IsInDecidingLine(*DeciderOf(*object), device))
+  {
+    return ChangeVerdict::Refused;
+  }
+  if (change->delegation)
+  {
+    const Encoding::Token* token = m_credentials.FindToken(change->delegation->token);
+    if (token == nullptr || write == nullptr)
+    {
+      return ChangeVerdict::NotYet;
+    }
+    const auto delegated = CheckDelegation(token->holder, device, *change->delegation, Basis::LogAlone);
+    if (!delegated && delegated.error() == Refusal::CreationMissing)
+    {
+      return Refuse(Refusal::CreationMissing);
+    }
+    if (!delegated && delegated.error() == Refusal::NotHeld)
+    {
+      return ChangeVerdict::NotYet;
+    }
+    const bool isAllowed = delegated && (token->rights & Encoding::RIGHT_WRITE) != 0 &&
+                           token->target == Encoding::TokenTarget{Encoding::TargetKind::Object, write->object};
+    if (!isAllowed)
+    {
+      return ChangeVerdict::Refused;
+    }
+  }
+  return admission == Rules::Admission::Held ? ChangeVerdict::Held : ChangeVerdict::Admitted;
+}
+
+} // namespace Neuron::BrokerCore

@@ -63,6 +63,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TimeFloor>& _floor) noexcept
 {
   DescribeTime(_archive, _floor.timeNanoseconds);
+  _archive.U64(_floor.loweredToNanoseconds);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDeviceKeys(const DeviceKeys& _keys) noexcept

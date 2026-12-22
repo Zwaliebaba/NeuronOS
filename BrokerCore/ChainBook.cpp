@@ -1,0 +1,201 @@
+// BrokerCore/ChainBook.cpp
+#include "pch.h"
+#include "BrokerCore/ChainBook.h"
+#include "BrokerCore/SignatureCheck.h"
+#include "Encoding/Keys.h"
+#include "Encoding/WorkingKeyCertificate.h"
+
+#include <algorithm>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+/// The number of a link among these, the first of which has `_firstNumber`.
+[[nodiscard]] std::optional<std::uint64_t> NumberIn(const std::vector<Crypto::Hash256>& _links, std::uint64_t _firstNumber,
+                                                    const Crypto::Hash256& _link) noexcept
+{
+  const auto found = std::ranges::find(_links, _link);
+  if (found == _links.end())
+  {
+    return std::nullopt;
+  }
+  return _firstNumber + static_cast<std::uint64_t>(found - _links.begin());
+}
+
+} // namespace
+
+ChainBook::ChainBook(const KeyLog& _log) noexcept
+  : m_log(_log)
+{
+}
+
+std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::ChainStretch& _stretch,
+                              std::span<const std::vector<std::uint8_t>> _signatures) noexcept
+{
+  const auto signedNumber = [this, &_device]
+  {
+    std::uint64_t highest = 0;
+    const auto chain = m_chains.find(_device);
+    if (chain != m_chains.end())
+    {
+      for (const auto& [certificate, number] : chain->second.signedUpTo)
+      {
+        highest = std::max(highest, number);
+      }
+    }
+    return highest;
+  };
+
+  const Encoding::ItemLink held = EndOf(_device);
+  const std::uint64_t startNumber = _stretch.start.number;
+  const bool isStartHeld = startNumber == 0 ? _stretch.start.hash == Crypto::Hash256{}
+                                            : LinkAt(_device, startNumber) == std::optional(_stretch.start.hash);
+  if (m_log.FindDevice(_device) == nullptr || !isStartHeld)
+  {
+    return signedNumber();
+  }
+
+  // The links are worked out, never taken from whoever sent them.
+  std::vector<Crypto::Hash256> links;
+  links.reserve(_stretch.items.size());
+  Encoding::ItemLink last = _stretch.start;
+  for (const Crypto::Hash256& item : _stretch.items)
+  {
+    last = {.number = last.number + 1, .hash = Encoding::LinkOf(_device, {.number = last.number + 1, .previous = last.hash}, item)};
+    if (last.number <= held.number && LinkAt(_device, last.number) != std::optional(last.hash))
+    {
+      return signedNumber(); // a fork: what is held stays
+    }
+    links.push_back(last.hash);
+  }
+
+  struct SignedLink
+  {
+    std::uint64_t number;
+    Crypto::Hash256 certificate;
+  };
+  std::vector<SignedLink> signedLinks;
+  for (const std::vector<std::uint8_t>& bytes : _signatures)
+  {
+    const auto signatures = Encoding::ReadSignatureRecord(bytes);
+    if (!signatures || signatures->groups.size() != 1)
+    {
+      continue;
+    }
+    std::optional<std::uint64_t> number = NumberIn(links, startNumber + 1, signatures->subject);
+    if (!number)
+    {
+      // The latest signature of an older working key may lie on a link that was held before.
+      const auto chain = m_chains.find(_device);
+      number = chain == m_chains.end() ? std::nullopt : NumberIn(chain->second.links, 1, signatures->subject);
+    }
+    if (!number)
+    {
+      continue;
+    }
+    const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(signatures->groups[0].keyGroup);
+    if (workingKeys == nullptr || CheckGroup(*workingKeys, signatures->subject, signatures->groups[0]) != SignatureVerdict::Holds)
+    {
+      continue;
+    }
+    for (const Crypto::Hash256& certificate : m_log.CertificatesOf(_device, *workingKeys))
+    {
+      signedLinks.push_back({.number = *number, .certificate = certificate});
+    }
+  }
+
+  std::uint64_t highest = 0;
+  for (const SignedLink& link : signedLinks)
+  {
+    highest = std::max(highest, link.number);
+  }
+  if (highest == 0 || (highest > held.number && highest - held.number > CHAIN_LINKS_MAX - m_linkCount))
+  {
+    return signedNumber();
+  }
+  Chain& chain = m_chains[_device];
+  for (std::uint64_t number = held.number + 1; number <= highest; ++number)
+  {
+    chain.links.push_back(links[number - startNumber - 1]);
+    ++m_linkCount;
+  }
+  for (const SignedLink& link : signedLinks)
+  {
+    std::uint64_t& signedUpTo = chain.signedUpTo[link.certificate];
+    signedUpTo = std::max(signedUpTo, link.number);
+  }
+  return signedNumber();
+}
+
+void ChainBook::Append(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate, const Encoding::ItemLink& _link) noexcept
+{
+  Chain& chain = m_chains[_device];
+  if (_link.number != chain.links.size() + 1 || m_linkCount >= CHAIN_LINKS_MAX)
+  {
+    return;
+  }
+  chain.links.push_back(_link.hash);
+  ++m_linkCount;
+  chain.signedUpTo[_certificate] = _link.number;
+}
+
+Encoding::ItemLink ChainBook::EndOf(const Crypto::Hash256& _device) const noexcept
+{
+  const auto chain = m_chains.find(_device);
+  if (chain == m_chains.end() || chain->second.links.empty())
+  {
+    return {};
+  }
+  return {.number = chain->second.links.size(), .hash = chain->second.links.back()};
+}
+
+std::optional<Crypto::Hash256> ChainBook::LinkAt(const Crypto::Hash256& _device, std::uint64_t _number) const noexcept
+{
+  const auto chain = m_chains.find(_device);
+  if (chain == m_chains.end() || _number == 0 || _number > chain->second.links.size())
+  {
+    return std::nullopt;
+  }
+  return chain->second.links[_number - 1];
+}
+
+std::uint64_t ChainBook::SignedUpTo(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept
+{
+  const auto chain = m_chains.find(_device);
+  if (chain == m_chains.end())
+  {
+    return 0;
+  }
+  const auto number = chain->second.signedUpTo.find(_certificate);
+  return number == chain->second.signedUpTo.end() ? 0 : number->second;
+}
+
+std::vector<Rules::ChainItem> ChainBook::ItemsOf(const Crypto::Hash256& _device) const noexcept
+{
+  std::vector<Rules::ChainItem> items;
+  const Rules::JudgedLog& log = m_log.Judged();
+  bool hasCut = false;
+  for (std::size_t index = 0; index < log.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = log.events[index];
+    hasCut = hasCut || (log.standings[index] == Rules::EventStanding::Counts && event.subject == _device &&
+                        (event.kind == Rules::KeyEventKind::Suspend || event.kind == Rules::KeyEventKind::Remove));
+  }
+  const auto chain = m_chains.find(_device);
+  if (!hasCut || chain == m_chains.end())
+  {
+    return items;
+  }
+  items.reserve(chain->second.links.size());
+  Crypto::Hash256 previous{};
+  for (const Crypto::Hash256& link : chain->second.links)
+  {
+    items.push_back({.number = items.size() + 1, .hash = link, .previous = previous});
+    previous = link;
+  }
+  return items;
+}
+
+} // namespace Neuron::BrokerCore

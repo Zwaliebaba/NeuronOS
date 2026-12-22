@@ -231,7 +231,7 @@ def broker_records():
   chain = u8(1) + link_place(8, 0x61)
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)])),
-    ("Floor", "TimeFloor", VERSION + u64(START)),
+    ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),

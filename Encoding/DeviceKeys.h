@@ -31,7 +31,7 @@ inline constexpr Crypto::Hash256 KEPT_TIME_FLOOR{2};
 inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 1;
 inline constexpr std::size_t DEVICE_KEYS_BYTES_MAX = 4096;
 inline constexpr std::uint16_t TIME_FLOOR_VERSION = 1;
-inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 16;
+inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 32;
 
 /// The largest secret a signing key is made from: SLH-DSA's has 128 bytes, and Ed25519's 32.
 inline constexpr std::size_t SIGNING_SECRET_BYTES_MAX = 128;
@@ -84,6 +84,9 @@ struct DeviceKeys
 struct TimeFloor
 {
   std::uint64_t timeNanoseconds = 0; // since 1970-01-01 00:00 UTC, never zero
+  /// The time a root key last lowered the floor to, or zero. A lowering is done once: done again at every start, it
+  /// would undo whatever raised the floor since.
+  std::uint64_t loweredToNanoseconds = 0;
 
   bool operator==(const TimeFloor&) const = default;
 };

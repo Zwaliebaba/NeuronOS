@@ -2,10 +2,24 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="BrokerCoreSmoke.cpp" />
+    <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="ChainBook.cpp" />
+    <ClCompile Include="Creations.cpp" />
+    <ClCompile Include="CredentialBook.cpp" />
+    <ClCompile Include="KeyLog.cpp" />
+    <ClCompile Include="SignatureCheck.cpp" />
+    <ClCompile Include="Signer.cpp" />
+    <ClCompile Include="TrustedClock.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
-    <ClInclude Include="BrokerCoreSmoke.h" />
+    <ClInclude Include="Authority.h" />
+    <ClInclude Include="ChainBook.h" />
+    <ClInclude Include="Creations.h" />
+    <ClInclude Include="CredentialBook.h" />
+    <ClInclude Include="KeyLog.h" />
+    <ClInclude Include="SignatureCheck.h" />
+    <ClInclude Include="Signer.h" />
+    <ClInclude Include="TrustedClock.h" />
   </ItemGroup>
 </Project>

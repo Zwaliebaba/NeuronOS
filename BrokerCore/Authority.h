@@ -1,0 +1,113 @@
+// BrokerCore/Authority.h
+//
+// Who may do what (Design/Identity.md, "Capabilities"; Design/ActiveObjects.md, "Authority"; ADR-050). Each check goes
+// from a capability back to a device of yours, through every token and hosting decision between, and refuses what it
+// can't check: a caveat of any kind, an agent, a token for a component.
+//
+// Two questions look alike and are not. Whether a call may be made now goes by the clock and by every suspension that is
+// known. Whether a change counts is judged alike on every device and at any time, so it goes by the position the change
+// cites and by nothing else (AGENTS.md R25).
+#pragma once
+
+#include "BrokerCore/ChainBook.h"
+#include "BrokerCore/CredentialBook.h"
+#include "BrokerCore/Creations.h"
+#include "BrokerCore/KeyLog.h"
+#include "BrokerCore/TrustedClock.h"
+#include "Crypto/Hash256.h"
+#include "Encoding/CallRecord.h"
+#include "Encoding/Change.h"
+#include "Encoding/HostingDecision.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Encoding/ServiceParts.h"
+#include "Encoding/Token.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace Neuron::BrokerCore
+{
+
+/// How many times a capability may have been handed on (AGENTS.md R16).
+inline constexpr std::size_t DELEGATION_DEPTH_MAX = 16;
+
+/// Why a check refused. The first two are not final: more of the log, the chains or the store settles them.
+enum class Refusal : std::uint8_t
+{
+  CreationMissing, // Creations::TakeMissing says which
+  NotHeld,         // something that is cited is not here
+  Invalid,
+  Expired,
+  Revoked, // what it rests on was given by a device that is suspended or removed
+  NotAHost
+};
+
+class Authority
+{
+public:
+  /// What it looks at outlives it.
+  Authority(const KeyLog& _log, const CredentialBook& _credentials, Creations& _creations, const ChainBook& _chains,
+            const TrustedClock& _clock) noexcept;
+
+  /// Whether a holder that acts on `_device` has a capability now, and with which rights.
+  [[nodiscard]] std::expected<Encoding::GrantedCapability, Refusal>
+  FindGrant(const Encoding::Principal& _holder, const Crypto::Hash256& _device, const Encoding::RemoteCapability& _capability) const noexcept;
+
+  /// A capability that is handed to an active object, or back to a caller, on `_device`. It names a token whose holder is
+  /// already the one it is handed to. The hosting decision is that device's own, and is filled in. An object of another task than
+  /// `_callee` is refused (Design/Execution.md, "Egress").
+  [[nodiscard]] std::expected<Encoding::GrantedCapability, Refusal> FindPassedGrant(const Encoding::Principal& _receiver,
+                                                                                    const Crypto::Hash256& _device,
+                                                                                    const Encoding::RemoteCapability& _capability,
+                                                                                    const Crypto::Hash256& _callee) const noexcept;
+
+  /// The name of a hosting decision by which a device may act for an object now: of several, the one that lasts longest.
+  [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindHosting(const Crypto::Hash256& _object,
+                                                                    const Crypto::Hash256& _device) const noexcept;
+
+  /// Whether what a device signs now under a certificate is taken: it is yours, not removed and not suspended, and the
+  /// certificate is its own, is in force and is of accepted algorithms.
+  [[nodiscard]] std::expected<void, Refusal> CheckSigner(const Encoding::SigningDevice& _signer) const noexcept;
+
+  /// Whether the device decides an object that one device decides or writes, or the object is of neither kind.
+  [[nodiscard]] bool MayDecide(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device) const noexcept;
+
+  /// Whether a change counts, as every device that holds the same log and the same chains will say.
+  [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeChange(std::span<const std::uint8_t> _change) const noexcept;
+
+private:
+  /// By what a delegation is judged: the clock, or no more than the log as it stood.
+  enum class Basis : std::uint8_t
+  {
+    Now,
+    LogAlone
+  };
+
+  [[nodiscard]] std::expected<void, Refusal> CheckToken(const Encoding::Token& _token, Basis _basis) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> CheckHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
+  /// The delegation of a principal that acts on a device: its token, and for an active object the device's hosting decision.
+  [[nodiscard]] std::expected<const Encoding::Token*, Refusal> CheckDelegation(const Encoding::Principal& _holder,
+                                                                               const Crypto::Hash256& _device,
+                                                                               const Encoding::Delegation& _delegation,
+                                                                               Basis _basis) const noexcept;
+  /// What a token and a hosting decision have in common: who signed, where the log stood, and from when until when.
+  [[nodiscard]] std::expected<void, Refusal> CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
+                                                         std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,
+                                                         Basis _basis) const noexcept;
+  /// Whether a device is in the line that decides, at any time, for whoever decided first.
+  [[nodiscard]] bool IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept;
+
+  const KeyLog& m_log;
+  const CredentialBook& m_credentials;
+  Creations& m_creations;
+  const ChainBook& m_chains;
+  const TrustedClock& m_clock;
+};
+
+/// The one device that decides an object or writes it, or none for a merge object.
+[[nodiscard]] const Crypto::Hash256* DeciderOf(const Encoding::CreateObject& _creation) noexcept;
+
+} // namespace Neuron::BrokerCore

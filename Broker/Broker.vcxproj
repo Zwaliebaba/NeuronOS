@@ -124,6 +124,9 @@
     <ProjectReference Include="..\BrokerCore\BrokerCore.vcxproj">
       <Project>{B675DB1F-EA08-4CDD-98EF-20F62EC61B45}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Session\Session.vcxproj">
       <Project>{4DCF62AF-0232-4CC4-A56A-3F0E1508C184}</Project>
     </ProjectReference>
