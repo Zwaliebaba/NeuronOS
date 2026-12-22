@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)).
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, which are still empty ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -186,10 +186,11 @@ CoreLibrary             ← routines that know no layer
 ├── PCode               ← references CoreLibrary: what P-code is, as data
 │   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
 
-Platform                ← the platform contract: headers that name no platform (ADR-025)
+Platform                ← the platform contract: headers that name no platform (ADR-025), and what a process runs (ADR-045)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
-Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043)
+Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
+│                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
@@ -204,7 +205,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
-├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
+├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references Encoding, Platform, PCode, Crypto, CoreLibrary: test fixtures' core
 │   └── Fixture         ← its front, an executable
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
@@ -227,7 +228,9 @@ Fuzz/
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
 ├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
-└── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
+└── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
+                          (ADR-111)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project

@@ -1,13 +1,16 @@
 // Encoding/SharedLayouts.h
 //
-// The layouts of what several records are made of: names, times, links and keys. Like Encoding/Layout.h, this header
-// is for the .cpp files of Encoding.
+// The layouts of what several records are made of: names, times, links, keys, principals and chunks.
+// Like Encoding/Layout.h, this header is for the .cpp files of Encoding.
 #pragma once
 
 #include "Crypto/HashKind.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -122,6 +125,34 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   DescribeAlgorithm(_archive, _key.algorithm, previous);
                   _archive.Bytes(_key.bytes, 1, PUBLIC_KEY_BYTES_MAX);
                 });
+}
+
+template <> struct LastNumber<DeviceRole>
+{
+  static constexpr DeviceRole VALUE = DeviceRole::Node;
+};
+
+template <> struct LastNumber<NodePlace>
+{
+  static constexpr NodePlace VALUE = NodePlace::Rented;
+};
+
+template <> struct LastNumber<PrincipalKind>
+{
+  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
+{
+  _archive.Enumerated(_principal.kind);
+  DescribeName(_archive, _principal.name);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ManifestChunk>& _chunk) noexcept
+{
+  DescribeName(_archive, _chunk.address);
+  DescribeName(_archive, _chunk.epoch);
+  DescribeName(_archive, _chunk.writer);
 }
 
 } // namespace Neuron::Encoding

@@ -1,7 +1,8 @@
 // Encoding/CallLayouts.h
 //
-// What a call and its answer have in common: the handles that travel beside the values. Like Encoding/Layout.h, this
-// header is for the .cpp files of Encoding.
+// What a call has in common with its answer, and with the calls between NeuronCore's own processes that carry one: the
+// purpose, and the handles that travel beside the values. Like Encoding/Layout.h, this header is for the .cpp files of
+// Encoding.
 #pragma once
 
 #include "Encoding/CallRecord.h"
@@ -12,6 +13,23 @@
 
 namespace Neuron::Encoding
 {
+
+template <> struct LastNumber<EvidencePolicy>
+{
+  static constexpr EvidencePolicy VALUE = EvidencePolicy::Signed;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FirstSend>& _purpose) noexcept
+{
+  DescribeName(_archive, _purpose.intent);
+  DescribeTime(_archive, _purpose.endsAtNanoseconds);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Retry>& _purpose) noexcept
+{
+  DescribeName(_archive, _purpose.intent);
+  DescribeTime(_archive, _purpose.endsAtNanoseconds);
+}
 
 template <class Archive> void DescribeHandle(Archive& _archive, typename Archive::template Field<std::uint64_t>& _handle) noexcept
 {

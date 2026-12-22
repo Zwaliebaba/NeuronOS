@@ -91,7 +91,9 @@ The identity broker, the object store, the runtime and the placement scheduler a
   Its messages are the same on every platform, and what a call carries is the same on a channel as
   in a datagram ([Components.md](Components.md#what-a-call-carries)). Everything on it is a call
   that is answered, each end states how much it takes on at once, and a cancel is a request that
-  the answer still follows ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)).
+  the answer still follows ([ADR-044](ADR/ADR-044-the-ipc-between-the-processes.md)). Which process
+  asks which, and for what, is one list
+  ([ADR-111](ADR/ADR-111-the-calls-between-the-services.md)).
 - **A device is one installation** *(follows)*: NeuronCore installed under one account on one
   machine, with its own device key ([Identity.md](Identity.md#principals)). Two accounts on one
   machine are two devices. Copying an installation's files to another machine does not copy the
@@ -136,9 +138,14 @@ ADR-025 says how the Windows port provides each one, with ADR-035 for storage.
 - **A service never waits inside the port, and keeps no state in static storage.** A port call
   that can't finish at once returns, and its completion arrives later as an event. A process is one
   thread, which takes the events one at a time from one call that waits up to a deadline, and it is
-  handed its port as an object rather than finding it in a global (ADR-025). Both are decided
-  now because they are costly to change later, and they are what keeps a
-  [simulated platform](#deferred) possible: installations that run in one process, from one seed.
+  handed its port as an object rather than finding it in a global (ADR-025). Its code is a program
+  that is handed each event and says when it next wants to be woken (ADR-045). Both are decided
+  now because they are costly to change later, and they are what a simulated platform needs.
+- **Whole installations also run in one process, from one seed**, on a simulated platform that cuts
+  links, stops processes, skews clocks and fails writes (ADR-045). It is for tests, and it is not a
+  port, because it confines nothing. The rules for authority and commitment do not need it: they
+  keep no state, and a harness runs them with no port at all
+  ([Identity.md](Identity.md#concurrent-identity-events)).
 
 ## Confinement
 
@@ -292,14 +299,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   tied to a secret from sign-in that the TPM itself guards against guessing.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
-- **Display and input**: whether NeuronCore draws everything itself on a surface, or uses each
-  platform's own controls. The first is one code base and is weak on accessibility and text input;
-  the second is one interface per platform.
-- **A simulated platform**: a port for tests that cuts links, stops processes, skews clocks and
-  fails writes, so that whole installations can be run against every ordering in one process. The
-  rules for authority and commitment do not wait for it: they keep no state, and a harness runs
-  them with no port at all ([Identity.md](Identity.md#concurrent-identity-events)). Whether it is
-  built is to be decided. It could not be a port in the full sense, because it confines nothing.
+- **Display and input**: the surface, the keys and the pointer as the contract states them. NeuronCore
+  draws everything itself on that surface, and uses no controls of the platform *(owner's decision,
+  2026-12-22)*. That is one code base for every platform, and is weak on accessibility and text input
+  at first.
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
   (ADR-025, ADR-035). Also open: removing a store, and whether damage in the middle of one should
@@ -317,7 +320,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   is taken up. What a platform offers is part of the question: on Windows, running the services
   under an account of their own, and the platform's own ways of closing a process's memory to
   others.
-- **The network gate in detail**: what the calls between the gate and the broker hold (that they are
-  calls is settled, ADR-044); how much the gate holds for one sender and for all of them; and whether a
-  session's keys should sit in a third process, so that the process holding the device's keys
+- **The network gate in detail**: how much the gate holds for one sender and for all of them; and
+  whether a session's keys should sit in a third process, so that the process holding the device's keys
   opens no datagram at all.

@@ -1,0 +1,83 @@
+// Encoding/ServiceAnswer.h
+//
+// What every call between two of NeuronCore's own processes has in common (ADR-111). For each pair that shares a
+// channel there is one header, which lists the calls either end serves:
+//
+//   Encoding/RuntimeInstanceCalls.h    the runtime and an instance
+//   Encoding/RuntimeBrokerCalls.h      the runtime and the identity broker
+//   Encoding/RuntimeStoreCalls.h       the runtime and the object store
+//   Encoding/RuntimePlacementCalls.h   the runtime and the placement scheduler
+//   Encoding/BrokerStoreCalls.h        the identity broker and the object store
+//   Encoding/BrokerGateCalls.h         the identity broker and the network gate
+//
+// The launcher's are its own (Encoding/LauncherRecords.h).
+//
+// What one end asks of the other is a std::variant with one alternative for each call, and its answer has a variant
+// with one alternative for each call too, in the same order. The deadline and the room for the answer are not in
+// these records: the IPC carries both beside every call (ADR-044), and a call without an answer ends as Ipc/CallEvent.h
+// says.
+//
+// Both ends are always of one build, and none of these records is stored or leaves the machine. So a layout here may
+// change with any build, unlike the records of ADR-043, except for the parts that Encoding/ServiceParts.h names. A
+// record of ADR-043 that travels in one is carried as its own bytes and read by its own reader.
+#pragma once
+
+#include "Encoding/CallRecord.h"
+#include "PCode/Outcome.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+namespace Neuron::Encoding
+{
+
+inline constexpr std::uint16_t SERVICE_CALLS_VERSION = 1;
+
+/// The largest record the IPC carries, which Ipc/Frame.h states for itself as RECORD_BYTES_MAX.
+inline constexpr std::size_t SERVICE_RECORD_BYTES_MAX = std::size_t{16} * 1024 * 1024;
+
+/// How many elements a list in one of these records may have, where nothing else sets it. A longer list is asked for
+/// in parts.
+inline constexpr std::size_t SERVICE_LIST_MAX = 1024;
+
+/// Why a service did not do what another asked, where the outcome alone does not say. They stay between the services:
+/// what an app is told is a PCode::Detail, and these numbers are outside that list's own.
+enum class ServiceDetail : std::uint32_t
+{
+  None = 0,
+  NotHere = 192,         // the answerer holds nothing by that name
+  ChunkMissing = 193,    // a manifest names a chunk that is not stored
+  ManifestMissing = 194, // a change names a manifest that neither came with it nor is stored
+  ChainMoved = 195,      // the item does not follow the end of this device's chain
+  HeadsMoved = 196,      // on an object one device decides: the change does not follow its head. The outcome is Conflict
+  IntentKnown = 197,     // the intent has been served before, and its record comes with the answer
+  NotDecidedHere = 198,  // another device decides the object, or is the only one that writes it
+  NotAHost = 199,        // this device holds no hosting decision for the object that is in force
+  DeviceUnknown = 200,   // no such device in the key-event log, or no address for it
+  EgressRefused = 201,   // the egress check refused what was to be sent
+  TooFarBehind = 202,    // the key-event log here lacks an event that the item cites
+  NoRoom = 203           // the store holds as much as it may. The outcome is NotCommitted
+};
+
+/// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
+/// (Design/Failure.md, "Outcomes"). Where its effect is done the results are there. Where it is anything else they are
+/// there only if they say more about why, as the present heads do with Conflict.
+template <class Results> struct ServiceAnswer
+{
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  std::uint32_t detail = 0; // a ServiceDetail, or a PCode::Detail that is meant for the app
+  std::optional<Results> results;
+
+  bool operator==(const ServiceAnswer&) const = default;
+};
+
+/// Whether an answer's results are those of the call it is taken for. An answer for which this is false comes from an
+/// end that broke the contract.
+template <class Request, class Results>
+[[nodiscard]] constexpr bool AnswersRequest(const ServiceAnswer<Results>& _answer, const Request& _request) noexcept
+{
+  return !_answer.results.has_value() || _answer.results->index() == _request.index();
+}
+
+} // namespace Neuron::Encoding
