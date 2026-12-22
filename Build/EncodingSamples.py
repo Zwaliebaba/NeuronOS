@@ -30,7 +30,8 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
-           "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk"]
+           "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk",
+           "Datagram"]
 
 
 def u8(value):
@@ -207,6 +208,20 @@ def signature_record(subject):
   return VERSION + subject + listed(groups)
 
 
+def datagrams():
+  """What two machines send, from the tables in ADR-052. A datagram has at most 1,200 bytes."""
+  starter, answerer, cookie = u64(0x0102030405060708), u64(0x1112131415161718), b"\xB1" * 32
+  return {
+    "Knock": VERSION + u8(1) + starter + bytes(1189),
+    "Cookie": VERSION + u8(2) + starter + cookie,
+    "HelloFirstPiece": VERSION + u8(3) + starter + cookie + u8(0) + u8(2) + b"\xB2" * 1155,
+    "HelloLastPiece": VERSION + u8(3) + starter + cookie + u8(1) + u8(2) + b"\xB3" * 61,
+    "ReplyPiece": VERSION + u8(4) + starter + answerer + u8(0) + u8(1) + b"\xB4" * 5,
+    "FinishPiece": VERSION + u8(5) + answerer + u8(1) + u8(3) + b"\xB5" * 1187,
+    "Sealed": VERSION + u8(6) + answerer + u8(9) + u64(0x2122232425262728) + b"\xB6" * 17,
+  }
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -226,6 +241,8 @@ def samples():
   found.append(("ManifestOfNothing", "Manifest", KIND_MANIFEST, head + listed([])))
   found += [(sample, "CallRecord", KIND_CALL, data) for sample, data in calls().items()]
   found += [(sample, "AnswerRecord", None, data) for sample, data in answers().items()]
+
+  found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
   items.sort(key=lambda item: hash_of(item[1], item[2]))

@@ -155,12 +155,14 @@
     <ClCompile Include="Change.cpp" />
     <ClCompile Include="Chunk.cpp" />
     <ClCompile Include="Credentials.cpp" />
+    <ClCompile Include="Datagram.cpp" />
     <ClCompile Include="EpochKey.cpp" />
     <ClCompile Include="EpochRecord.cpp" />
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
     <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
@@ -173,6 +175,7 @@
     <ClInclude Include="Change.h" />
     <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
+    <ClInclude Include="Datagram.h" />
     <ClInclude Include="EncodingFault.h" />
     <ClInclude Include="EpochKey.h" />
     <ClInclude Include="EpochRecord.h" />
@@ -181,6 +184,7 @@
     <ClInclude Include="Keys.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
+    <ClInclude Include="PieceAssembly.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="Token.h" />

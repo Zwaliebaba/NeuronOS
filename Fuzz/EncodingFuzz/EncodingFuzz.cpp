@@ -13,6 +13,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/Datagram.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -66,7 +67,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 13> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 14> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -78,7 +79,8 @@ constexpr std::array<Check, 13> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadSignatureRecord, Encoding::WriteSignatureRecord>,
                                        CheckRecord<Encoding::ReadEpochRecord, Encoding::WriteEpochRecord>,
                                        CheckRecord<Encoding::ReadKeyGrant, Encoding::WriteKeyGrant>,
-                                       CheckRecord<Encoding::ReadChunk, Encoding::WriteChunk>};
+                                       CheckRecord<Encoding::ReadChunk, Encoding::WriteChunk>,
+                                       CheckRecord<Encoding::ReadDatagram, Encoding::WriteDatagram>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz
