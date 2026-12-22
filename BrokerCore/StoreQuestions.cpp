@@ -38,12 +38,7 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeKeyEve
 {
   LocalIdentity& identity = m_parts.identity;
   const Encoding::LogPosition before = identity.log.Position();
-  Encoding::KeyEventsTaken taken;
-  for (const Encoding::SignedRecord& event : _question.events)
-  {
-    taken.verdicts.push_back(identity.log.TakeEvent(event));
-  }
-  identity.log.Judge();
+  Encoding::KeyEventsTaken taken{.verdicts = identity.log.TakeEvents(_question.events)};
   if (identity.log.Position() != before)
   {
     // At once, and before anything else is served: from here on a suspended device is refused.

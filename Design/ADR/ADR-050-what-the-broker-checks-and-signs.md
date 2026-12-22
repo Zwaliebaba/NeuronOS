@@ -80,6 +80,12 @@ it hosts by a decision in force: a call to it, and a sync message whose objects 
 passed only within one task. The same check is made for a call to an object on this device, which takes the same path
 without the network gate.
 
+### What gets into the log
+
+An event is refused, and not stored, when its own past gives its signer no authority. That can never change. What cites
+such an event is refused with it. **A void event is kept**, because a later one can change that, and a device that had
+thrown it away would judge the log differently from the others.
+
 ### What the first stage refuses
 
 Each of these is refused and never ignored, so that a later version can give it a meaning:
@@ -125,6 +131,9 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
 - **A thief with an unlocked device can fill the log.** Any interactive device can suspend another, each suspension is
   an event, and the rules judge at most 512. Then nothing more is taken, a removal included. ADR-032
   has it as an open limit, with the change to the rules that would close it.
+- **A suspended device can't learn that its suspension was lifted.** The broker speaks with no device that is suspended,
+  and it can't tell a sync message that holds only key events from any other, because it reads none of them. The store
+  would have to say so, on both sides (P22).
 - **Secrets pass through the IPC's buffers, which are not wiped** (R15). It is the device's own keys, once at each
   start.
 - **The answer to a call is not signed.** Until the session has its cipher, whoever is on the network can forge one.

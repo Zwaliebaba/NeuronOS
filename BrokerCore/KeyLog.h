@@ -47,6 +47,10 @@ public:
   [[nodiscard]] Encoding::RecordVerdict TakeEvent(const Encoding::SignedRecord& _event) noexcept;
   void Judge() noexcept;
 
+  /// Checks events and judges the log with them. One that its own past gives no authority is refused, since that never
+  /// changes, and so is what cites it. So nobody fills the log with what never had an effect.
+  [[nodiscard]] std::vector<Encoding::RecordVerdict> TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept;
+
   [[nodiscard]] Encoding::RecordVerdict TakeCertificate(std::span<const std::uint8_t> _item,
                                                         std::span<const std::uint8_t> _signatures) noexcept;
 
@@ -99,6 +103,8 @@ private:
                                                        const Encoding::SignatureRecord& _signatures) noexcept;
   [[nodiscard]] bool HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept;
   void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept;
+  /// Remembers the keys that an event names, which later signatures are checked with.
+  void Learn(const Encoding::KeyEvent& _event) noexcept;
   void Know(const Encoding::KeyGroup& _rootKey) noexcept;
 
   Crypto::Hash256 m_identity;

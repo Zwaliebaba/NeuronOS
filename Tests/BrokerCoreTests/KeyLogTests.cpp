@@ -90,6 +90,31 @@ public:
     }
   }
 
+  TEST_METHOD(AnEventWithoutAuthorityIsNotKept)
+  {
+    Household house;
+    // One that did not know of the removal has authority by its own past. It is void, which can change, so it is kept.
+    const Encoding::SignedRecord unaware = house.Suspension(LAPTOP, CENTER, {});
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}});
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+    const Encoding::LogPosition before = log->Position();
+
+    // The removed laptop goes on, and a root event cites what it made. A sound event comes with them.
+    const Encoding::SignedRecord junk = house.Suspension(LAPTOP, EDGE, {});
+    const Encoding::KeyEvent onJunk{.seen = {Crypto::HashOf(Crypto::HashKind::KeyEvent, junk.record)},
+                                    .body = Encoding::LowerTimeFloor{WALL_START}};
+    const std::vector events{junk, house.RootSigned(onJunk, house.rootKeys[0]), unaware};
+    const std::vector expected{RecordVerdict::Refused, RecordVerdict::Refused, RecordVerdict::Taken};
+    Assert::IsTrue(log->TakeEvents(events) == expected);
+    Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
+    Assert::AreEqual(before.size() + 1, log->Position().size());
+    Assert::IsTrue(log->IsAccepted(house.devices[CENTER].name) && log->IsAccepted(house.devices[EDGE].name));
+    // Nor does it hold when it is offered again, by itself.
+    Assert::IsTrue(log->TakeEvents(std::span(events).first(1)) == std::vector{RecordVerdict::Refused});
+    Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
+  }
+
   TEST_METHOD(ASignatureOfAnotherEventIsRefused)
   {
     const Household house;

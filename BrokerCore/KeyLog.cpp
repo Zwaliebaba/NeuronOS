@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <set>
 #include <utility>
 #include <variant>
 
@@ -232,6 +233,68 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
   return TakeSuspension(name, _event, *signatures);
 }
 
+std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept
+{
+  std::set<Crypto::Hash256> added;
+  std::vector<Crypto::Hash256> names;
+  std::vector<RecordVerdict> verdicts;
+  names.reserve(_events.size());
+  verdicts.reserve(_events.size());
+  for (const Encoding::SignedRecord& event : _events)
+  {
+    const std::size_t before = m_events.size();
+    names.push_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record));
+    verdicts.push_back(TakeEvent(event));
+    if (m_events.size() > before)
+    {
+      added.insert(names.back());
+    }
+  }
+  Judge();
+
+  std::set<Crypto::Hash256> dropped;
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (m_judged.standings[index] == Rules::EventStanding::NotAuthorized && added.contains(m_judged.events[index].id))
+    {
+      dropped.insert(m_judged.events[index].id);
+    }
+  }
+  if (dropped.empty())
+  {
+    return verdicts;
+  }
+  // What cites one of them was taken in this same call too, because it could not be taken before what it cites.
+  for (std::size_t count = 0; count != dropped.size();)
+  {
+    count = dropped.size();
+    for (const Crypto::Hash256& name : added)
+    {
+      if (std::ranges::any_of(m_events.at(name).event.seen, [&dropped](const Crypto::Hash256& _seen) { return dropped.contains(_seen); }))
+      {
+        dropped.insert(name);
+      }
+    }
+  }
+  std::erase_if(m_events, [&dropped](const auto& _held) { return dropped.contains(_held.first); });
+  // Nor may the keys stay that only they had named.
+  m_rootKeys.clear();
+  m_deviceKeys.clear();
+  for (const auto& [name, held] : m_events)
+  {
+    Learn(held.event);
+  }
+  Judge();
+  for (std::size_t index = 0; index < names.size(); ++index)
+  {
+    if (dropped.contains(names[index]))
+    {
+      verdicts[index] = RecordVerdict::Refused;
+    }
+  }
+  return verdicts;
+}
+
 RecordVerdict KeyLog::TakeInception(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
                                     const Encoding::SignatureRecord& _signatures) noexcept
 {
@@ -365,20 +428,24 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
   held.rules.signer = _signer;
   held.rules.seen = held.event.seen;
   WriteBody(held.rules, held.event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
+  Learn(held.event);
+}
 
-  if (const auto* inception = std::get_if<Encoding::Inception>(&held.event.body))
+void KeyLog::Learn(const Encoding::KeyEvent& _event) noexcept
+{
+  if (const auto* inception = std::get_if<Encoding::Inception>(&_event.body))
   {
     std::ranges::for_each(inception->rootKeys, [this](const Encoding::KeyGroup& _key) { Know(_key); });
   }
-  else if (const auto* change = std::get_if<Encoding::SwitchRootKeys>(&held.event.body))
+  else if (const auto* change = std::get_if<Encoding::SwitchRootKeys>(&_event.body))
   {
     std::ranges::for_each(change->rootKeys, [this](const Encoding::KeyGroup& _key) { Know(_key); });
   }
-  else if (const auto* replacement = std::get_if<Encoding::ReplaceRootKey>(&held.event.body))
+  else if (const auto* replacement = std::get_if<Encoding::ReplaceRootKey>(&_event.body))
   {
     Know(replacement->addedKey);
   }
-  else if (const auto* added = std::get_if<Encoding::AddDevice>(&held.event.body))
+  else if (const auto* added = std::get_if<Encoding::AddDevice>(&_event.body))
   {
     m_deviceKeys[NameOfRead(added->signingKeys)] = added->signingKeys;
   }
