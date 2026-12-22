@@ -217,8 +217,8 @@ Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
 │   NccCoreTests and one <Library>Tests for every library above
 │                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and the suites
-│                         of Ipc, Session, Sync and the services SimulatedPlatform; IpcTests also the real port
+│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites
+│                         of Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests also the real port
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/

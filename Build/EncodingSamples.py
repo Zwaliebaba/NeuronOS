@@ -31,7 +31,9 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "EpochRecord", "KeyGrant", "Chunk",
-           "Datagram"]
+           "Datagram",
+           "AnswerRecord", "Credentials", "SignatureRecord", "ServiceStart", "LauncherCall", "LauncherAnswer",
+           "ServiceCall"]
 
 
 def u8(value):
@@ -222,6 +224,22 @@ def datagrams():
   }
 
 
+def launcher_records():
+  """What the launcher and the services tell each other (ADR-056)."""
+  ipv4 = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4100)
+  ipv6 = bytes([0x20, 0x01, 0x0D, 0xB8]) + bytes(11) + b"\x01" + u16(4200)
+  return [
+    ("StartGate", "ServiceStart", VERSION + u8(2) + listed([u8(1), u8(3)]) + ipv4 + u8(0)),
+    ("StartBrokerWithPeer", "ServiceStart", VERSION + u8(3) + listed([u8(1), u8(2), u8(4), u8(5)]) + optional(ipv6)),
+    ("StartPlacement", "ServiceStart", VERSION + u8(6) + listed([u8(1), u8(5)]) + u8(0)),
+    ("StartInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
+    ("StopInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
+    ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
+    ("StopService", "ServiceCall", VERSION + u8(1)),
+    ("InstanceEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -249,6 +267,7 @@ def samples():
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
   found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
+  found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   return found
 
 

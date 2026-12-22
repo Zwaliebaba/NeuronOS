@@ -12,6 +12,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -61,6 +62,10 @@ constexpr RoundTrip ANSWER = ReadAndWrite<Encoding::ReadAnswerRecord, Encoding::
 constexpr RoundTrip CHANGE = ReadAndWrite<Encoding::ReadChange, Encoding::WriteChange>;
 constexpr RoundTrip TOKEN = ReadAndWrite<Encoding::ReadToken, Encoding::WriteToken>;
 
+constexpr RoundTrip SERVICE_START = ReadAndWrite<Encoding::ReadServiceStart, Encoding::WriteServiceStart>;
+constexpr RoundTrip LAUNCHER_CALL = ReadAndWrite<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>;
+constexpr RoundTrip SERVICE_CALL = ReadAndWrite<Encoding::ReadServiceCall, Encoding::WriteServiceCall>;
+
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
   Sample{SAMPLE_ADD_HOME_DEVICE, KEY_EVENT},
@@ -93,6 +98,14 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_EPOCH, ReadAndWrite<Encoding::ReadEpochRecord, Encoding::WriteEpochRecord>},
   Sample{SAMPLE_GRANT, ReadAndWrite<Encoding::ReadKeyGrant, Encoding::WriteKeyGrant>},
   Sample{SAMPLE_CHUNK, ReadAndWrite<Encoding::ReadChunk, Encoding::WriteChunk>},
+  Sample{SAMPLE_START_GATE, SERVICE_START},
+  Sample{SAMPLE_START_BROKER_WITH_PEER, SERVICE_START},
+  Sample{SAMPLE_START_PLACEMENT, SERVICE_START},
+  Sample{SAMPLE_START_INSTANCE, LAUNCHER_CALL},
+  Sample{SAMPLE_STOP_INSTANCE, LAUNCHER_CALL},
+  Sample{SAMPLE_NUMBER_IN_USE, ReadAndWrite<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>},
+  Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
+  Sample{SAMPLE_INSTANCE_ENDED, SERVICE_CALL},
 };
 
 } // namespace
