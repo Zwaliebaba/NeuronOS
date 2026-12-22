@@ -120,7 +120,8 @@ two processes make of each other, and the services can't be written apart until 
 ### Wave 4: from a demonstrator to the design
 
 P20, P22, P24 and P41 change `ObjectStoreCore` in the same places, and P20 and P22 `BrokerCore` too. So
-they run one after another, in that order. P40 is in directories of its own and can run beside them.
+they run one after another, in that order. P40 is in directories of its own and can run beside them, and so can P42 once
+P20 is in.
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
@@ -130,7 +131,8 @@ they run one after another, in that order. P40 is in directories of its own and 
 | **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
 | **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P22, P40 | Opus 5.6 | A store larger than memory opens and reads. A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
 | **P40** | Two rows of the platform contract: reading a stored record back by its place, and removing a store. Today the port hands records over only while a store opens, so the object store keeps everything in memory, 1 GiB at most | `Platform`, `Tools/SimulatedPlatform` | Storage, P04 | Opus 5.6 | Both ports pass the same tests, a damaged record is refused when it is read back, and a crash while a store is removed leaves it whole or gone |
-| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | Opus 5.6 | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store |
+| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | Opus 5.6 | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store. Records are kept long enough after an intent's end for P42 to find them |
+| **P42** | Looking an outcome up after *needs checking*: how a component asks, what the receiver answers, and the handle freed once the answer is known. Until then such a handle stays unresolved, and every call on it is refused ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)) | `Runtime`, `RuntimeServiceCore`, `Encoding`, `Tools/NccCore`, `Apps/Nc` | P19, P20 | Opus 5.6 | A lookup never starts the work, and needs the same authority as a retry. It answers *it happened*, with the reply; *it did not and never will*, only from the receiver the intent was first sent to, after the intent's end on that receiver's clock and with nothing forgotten that could hold it; or *still unknown*, as from an heir with no record. Tested through every crash and lost reply up to a stated bound |
 | **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24 | Opus 5.6 | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
 | **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
 
@@ -143,7 +145,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P27** | The workspace: petname maps, tasks, sensitivity, the task's deciding device, single-writer objects | P20, P07 | Opus 5.6 | An object has one task and one sensitivity, and a sensitive task is refused a rented node |
 | **P28** | Egress in full, export decisions, the effects journal, approvals, budgets | P27 | Opus 5.6 | No path sends without a decision, and two siblings can't cause one effect twice, on every simulated order up to a bound |
 | **P29** | Agents as principals, revokers, and the audit trail | P28 | Opus 5.6 | An agent reaches its task and nothing else, a revoker ends it at once, and the trail shows its gaps |
-| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, and a re-run causes no effect |
+| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, an outcome is looked up in the way the mock's interface declares, and a re-run causes no effect |
 | **P31** | Placement in full: the description of your machines, the constraints, the ranking, the explanation, overrides | P27 | Opus 5.6 | Each constraint of [Execution.md](Execution.md#placement) has a test, and every placement explains itself |
 | **P32** | The app's manifest, publishing, countersigning, fused and splittable links between components | P14 | Opus 5.6 | An app of several components starts only if every link matches, and an unsigned one is refused |
 | **P33** | Names and source lines beside a component, and faults reported with them | P06 | Sonnet 5.6 | A fault prints a function, a file and a line, and the component's bytes are the same with and without |
@@ -172,7 +174,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115 |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117 |
 
 **Merging, for every thread**
 
