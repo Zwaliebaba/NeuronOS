@@ -148,8 +148,27 @@ struct DropKeyEvents
   bool operator==(const DropKeyEvents&) const = default;
 };
 
+/// Which record carries a key to its readers (Encoding/EpochRecord.h).
+enum class KeyRecordKind : std::uint8_t
+{
+  Epoch = 1,
+  Grant = 2
+};
+
+/// An epoch's record or a key grant that this device has made (ADR-072). It is an item of this device's chain at the place
+/// the record itself states, and the store keeps it whole: it writes the record down before the commit, as it does a
+/// manifest, and puts the link on the chain with the commit. The signature over that link follows in the same commit.
+/// A grant is *rejected* with NotHere where the store does not hold the epoch it names.
+struct CommitKeyRecord
+{
+  KeyRecordKind kind = KeyRecordKind::Epoch;
+  std::vector<std::uint8_t> record;
+
+  bool operator==(const CommitKeyRecord&) const = default;
+};
+
 using CommitEntry = std::variant<CommitChange, CommitKeyEvent, CommitCredentials, CommitSignatures, CommitLink, CommitServedIntent,
-                                 CommitKeptValue, ForgetKeptValue, DropKeyEvents>;
+                                 CommitKeptValue, ForgetKeptValue, DropKeyEvents, CommitKeyRecord>;
 
 /// All of it, or none. The store writes a commit as one record of its file, which is what makes it so, and a record
 /// holds 4 MiB. Manifests do not count, since they are stored before it. A commit that is larger is *rejected* with
@@ -203,8 +222,37 @@ struct ReadCreation
   bool operator==(const ReadCreation&) const = default;
 };
 
-using BrokerToStore =
-  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation>;
+/// A key grant that another device made for this one. It is on that device's chain, which sync brings, so nothing of it
+/// is committed here: the store keeps it beside the epoch it names, and holds nothing by it. *Rejected* with NotHere where
+/// the store does not hold that epoch.
+struct KeepKeyGrant
+{
+  std::vector<std::uint8_t> grant;
+
+  bool operator==(const KeepKeyGrant&) const = default;
+};
+
+/// The epochs of an object that are held, the one that came last first. That order is this store's own.
+struct ListEpochs
+{
+  Crypto::Hash256 object{};
+  std::uint64_t start = 0; // how many to pass over
+
+  bool operator==(const ListEpochs&) const = default;
+};
+
+/// An epoch's record, and a grant of its key to a key group where one is held. *Rejected* with NotHere where the record
+/// is not held.
+struct ReadEpoch
+{
+  Crypto::Hash256 epoch{};
+  Crypto::Hash256 keyGroup{}; // whose grant is wanted: this device's unwrapping group
+
+  bool operator==(const ReadEpoch&) const = default;
+};
+
+using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues,
+                                   ServeSync, ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch>;
 
 struct EntriesCommitted
 {
@@ -256,8 +304,30 @@ struct CreationRead
   bool operator==(const CreationRead&) const = default;
 };
 
-using BrokerToStoreAnswer = ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead,
-                                                       KeptValuesListed, SyncServed, CreationRead>>;
+struct KeyGrantKept
+{
+  bool operator==(const KeyGrantKept&) const = default;
+};
+
+struct EpochsListed
+{
+  std::vector<Crypto::Hash256> epochs; // the names of their records
+  bool isLast = false;
+
+  bool operator==(const EpochsListed&) const = default;
+};
+
+struct EpochRead
+{
+  std::vector<std::uint8_t> record; // an EpochRecord
+  std::vector<std::uint8_t> grant;  // a KeyGrant for the key group that was named, or empty where none is held
+
+  bool operator==(const EpochRead&) const = default;
+};
+
+using BrokerToStoreAnswer =
+  ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed,
+                             CreationRead, KeyGrantKept, EpochsListed, EpochRead>>;
 
 // ── The store asks the broker ──
 

@@ -57,7 +57,8 @@ enum class ServiceDetail : std::uint32_t
   DeviceUnknown = 200,   // no such device in the key-event log, or no address for it
   EgressRefused = 201,   // the egress check refused what was to be sent
   TooFarBehind = 202,    // the key-event log here lacks an event that the item cites
-  NoRoom = 203           // the store holds as much as it may. The outcome is NotCommitted
+  NoRoom = 203,          // the store holds as much as it may. The outcome is NotCommitted
+  EpochMissing = 204     // a manifest names an epoch whose record is not stored, or is another object's
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

@@ -29,14 +29,20 @@ void RequireFault(StoreFault _fault, StoreIndex& _index, const Bytes& _record)
 }
 
 /// An item of three pieces, the last of one byte.
-[[nodiscard]] Bytes LargeChunk(std::uint8_t _byte)
+/// The index reads nothing of a component, so its tests of pieces use one: a chunk is never this large (ADR-049).
+[[nodiscard]] Hash256 ComponentName(const Bytes& _item)
+{
+  return Encoding::NameOfItem(Encoding::ItemKind::Component, _item);
+}
+
+[[nodiscard]] Bytes LargeItem(std::uint8_t _byte)
 {
   return Bytes((2 * Encoding::ITEM_PIECE_BYTES_MAX) + 1, _byte);
 }
 
-[[nodiscard]] std::vector<Bytes> Pieces(const Bytes& _chunk)
+[[nodiscard]] std::vector<Bytes> Pieces(const Bytes& _item)
 {
-  const auto pieces = Encoding::WriteItem(Encoding::ItemKind::Chunk, _chunk);
+  const auto pieces = Encoding::WriteItem(Encoding::ItemKind::Component, _item);
   Assert::IsTrue(pieces.has_value() && !pieces->empty());
   return *pieces;
 }
@@ -55,25 +61,25 @@ public:
   TEST_METHOD(AnItemIsHereOnceItsLastPieceIs)
   {
     StoreIndex index;
-    const Bytes chunk = LargeChunk(0x5A);
-    const auto pieces = Pieces(chunk);
+    const Bytes item = LargeItem(0x5A);
+    const auto pieces = Pieces(item);
     Assert::AreEqual(std::size_t{3}, pieces.size());
     RequireTaken(index, pieces[0]);
     RequireTaken(index, pieces[1]);
-    Assert::IsNull(index.FindItem(Encoding::ItemKind::Chunk, ChunkName(chunk)));
+    Assert::IsNull(index.FindItem(Encoding::ItemKind::Component, ComponentName(item)));
     RequireTaken(index, pieces[2]);
-    Assert::IsTrue(*index.FindItem(Encoding::ItemKind::Chunk, ChunkName(chunk)) == chunk);
-    Assert::IsNull(index.FindItem(Encoding::ItemKind::Manifest, ChunkName(chunk)));
+    Assert::IsTrue(*index.FindItem(Encoding::ItemKind::Component, ComponentName(item)) == item);
+    Assert::IsNull(index.FindItem(Encoding::ItemKind::Manifest, ComponentName(item)));
   }
 
   TEST_METHOD(AnItemThatACrashCutOffIsNotHere)
   {
     StoreIndex index;
-    const Bytes cutOff = LargeChunk(0x5A);
+    const Bytes cutOff = LargeItem(0x5A);
     const Bytes next = TextBytes("next");
     RequireTaken(index, Pieces(cutOff)[0]);
     RequireTaken(index, Pieces(next)[0]);
-    Assert::IsNotNull(index.FindItem(Encoding::ItemKind::Chunk, ChunkName(next)));
+    Assert::IsNotNull(index.FindItem(Encoding::ItemKind::Component, ComponentName(next)));
     RequireTaken(index, Pieces(cutOff)[0]);
     RequireTaken(index, KeptValueRecord(0x01, Bytes{1}));
     // Its next piece can only have been written by the process that wrote the first, right after it.
@@ -83,7 +89,7 @@ public:
   TEST_METHOD(APieceOfAnotherItemDoesNotFollow)
   {
     StoreIndex index;
-    const auto pieces = Pieces(LargeChunk(0x5A));
+    const auto pieces = Pieces(LargeItem(0x5A));
     RequireTaken(index, pieces[0]);
     RequireFault(StoreFault::PieceOutOfPlace, index, pieces[2]);
   }

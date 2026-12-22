@@ -3,6 +3,7 @@
 #include "ObjectStoreCore/StoreAnswers.h"
 
 #include "Encoding/Credentials.h"
+#include "Encoding/EpochRecord.h"
 #include "ObjectStoreCore/Choice.h"
 #include "PCode/Outcome.h"
 
@@ -65,6 +66,8 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
     return Say(Outcome::Rejected, ServiceDetail::NotDecidedHere);
   case StoreFault::IntentKnown:
     return Say(Outcome::Rejected, ServiceDetail::IntentKnown);
+  case StoreFault::EpochMissing:
+    return Say(Outcome::Rejected, ServiceDetail::EpochMissing);
   case StoreFault::Unreadable:
   case StoreFault::PieceOutOfPlace:
   case StoreFault::ManifestDiffers:
@@ -194,6 +197,41 @@ public:
   {
     Add(Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = _entry.name, .value = std::nullopt});
   }
+  void Take(Encoding::CommitKeyRecord& _entry) noexcept
+  {
+    // The record says where on this device's chain it stands, so the link is made from it and from nothing else.
+    Encoding::ChainLinkEntry link;
+    if (_entry.kind == Encoding::KeyRecordKind::Epoch)
+    {
+      const auto record = Encoding::ReadEpochRecord(_entry.record);
+      if (!record)
+      {
+        isReadable = false;
+        return;
+      }
+      link = {.device = record->head.signer.device,
+              .link = {.number = record->head.place.number,
+                       .item = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, _entry.record),
+                       .previous = record->head.place.previous}};
+      keyRecords.emplace_back(Encoding::ItemKind::EpochRecord, std::move(_entry.record));
+    }
+    else
+    {
+      const auto grant = Encoding::ReadKeyGrant(_entry.record);
+      if (!grant)
+      {
+        isReadable = false;
+        return;
+      }
+      grantedEpochs.push_back(grant->head.epoch);
+      link = {.device = grant->head.signer.device,
+              .link = {.number = grant->head.place.number,
+                       .item = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, _entry.record),
+                       .previous = grant->head.place.previous}};
+      keyRecords.emplace_back(Encoding::ItemKind::KeyGrant, std::move(_entry.record));
+    }
+    Add(std::move(link));
+  }
   void Take(Encoding::DropKeyEvents& _entry) noexcept
   {
     after = std::move(_entry.after);
@@ -206,6 +244,8 @@ public:
   Encoding::StoreCommit commit;
   std::vector<std::vector<std::uint8_t>> manifests;
   std::vector<Crypto::Hash256> after; // what has to be here first
+  std::vector<KeyRecord> keyRecords;
+  std::vector<Crypto::Hash256> grantedEpochs; // whose records have to be here first
   bool isReadable = true;
 
 private:
@@ -230,7 +270,13 @@ private:
   {
     return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
   }
-  auto committed = _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own);
+  if (!std::ranges::all_of(translation.grantedEpochs,
+                           [&_storage](const Crypto::Hash256& _epoch) { return _storage.Index().FindEpochObject(_epoch) != nullptr; }))
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
+  }
+  auto committed =
+    _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own, std::move(translation.keyRecords));
   if (!committed)
   {
     auto answer = NotDone<BrokerToStoreAnswer>(OutcomeOf(committed.error().fault));
@@ -337,6 +383,53 @@ private:
     return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
   }
   return Done<BrokerToStoreAnswer>(Encoding::CreationRead{creation->bytes});
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, Encoding::KeepKeyGrant& _request) noexcept
+{
+  const auto grant = Encoding::ReadKeyGrant(_request.grant);
+  if (!grant)
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::Unreadable));
+  }
+  if (_storage.Index().FindEpochObject(grant->head.epoch) == nullptr)
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
+  }
+  const auto name = _storage.KeepItem(Encoding::ItemKind::KeyGrant, std::move(_request.grant));
+  return name ? Done<BrokerToStoreAnswer>(Encoding::KeyGrantKept{}) : NotDone<BrokerToStoreAnswer>(OutcomeOf(name.error().fault));
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListEpochs& _request) noexcept
+{
+  Encoding::EpochsListed result;
+  result.isLast = true;
+  if (const std::vector<Crypto::Hash256>* epochs = _storage.Index().EpochsOf(_request.object))
+  {
+    // The one that came last first: it is the likeliest to be one that may still be written under.
+    const std::size_t passed = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, epochs->size()));
+    const std::size_t count = std::min(epochs->size() - passed, Encoding::SERVICE_LIST_MAX);
+    result.epochs.assign(epochs->rbegin() + static_cast<std::ptrdiff_t>(passed),
+                         epochs->rbegin() + static_cast<std::ptrdiff_t>(passed + count));
+    result.isLast = passed + count == epochs->size();
+  }
+  return Done<BrokerToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadEpoch& _request) noexcept
+{
+  const StoreIndex& index = _storage.Index();
+  const std::vector<std::uint8_t>* record = index.FindItem(Encoding::ItemKind::EpochRecord, _request.epoch);
+  if (record == nullptr)
+  {
+    return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
+  }
+  Encoding::EpochRead result{.record = *record, .grant = {}};
+  if (const Crypto::Hash256* grant = index.FindGrant(_request.epoch, _request.keyGroup))
+  {
+    result.grant = CopyOrEmpty(index.FindItem(Encoding::ItemKind::KeyGrant, *grant));
+  }
+  return Done<BrokerToStoreAnswer>(std::move(result));
 }
 
 // ── The runtime ──

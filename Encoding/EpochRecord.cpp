@@ -42,7 +42,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _head.object);
   Describe(_archive, _head.signer);
   Describe(_archive, _head.place);
-  DescribeLogPosition(_archive, _head.position);
+  DescribeNames(_archive, _head.position, 1, EPOCH_POSITION_EVENTS_MAX);
   DescribeNames(_archive, _head.hostingDecisions, 0, EPOCH_HOSTING_DECISIONS_MAX);
   DescribeName(_archive, _head.keyCommitment);
 }

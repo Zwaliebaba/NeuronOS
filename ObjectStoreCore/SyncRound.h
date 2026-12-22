@@ -159,6 +159,7 @@ private:
     Crypto::Hash256 object{};
     bool isManifestRead = false;
     std::vector<Crypto::Hash256> lackingChunks;
+    std::vector<Crypto::Hash256> lackingEpochs; // the records of the epochs its manifest names
     bool isUndeliverable = false; // the other store did not give what it leads to
   };
 
@@ -192,6 +193,8 @@ private:
   void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
   void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
+  /// Whether an item that is whole, and is what its name says, is one this store keeps for the change it was asked for.
+  [[nodiscard]] bool IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept;
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
   void ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept;
   void CutBatchAtUndeliverable() noexcept;

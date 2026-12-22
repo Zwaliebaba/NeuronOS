@@ -70,6 +70,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FindEpoch>& _find) noexcept
 {
   DescribeName(_archive, _find.object);
+  _archive.Optional(_find.epoch, [&_archive](auto& _epoch) { DescribeName(_archive, _epoch); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HostsFound>& _found) noexcept
@@ -112,6 +113,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _found.epoch);
   DescribeName(_archive, _found.writer);
+  _archive.Hash(_found.key);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeepingKeyFound>& _found) noexcept
+{
+  _archive.Hash(_found.key);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeCall>& _call) noexcept

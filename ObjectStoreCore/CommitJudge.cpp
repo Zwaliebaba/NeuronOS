@@ -326,7 +326,19 @@ private:
     }
     const bool isWhole = std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
                                              { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
-    return isWhole ? Verdict{} : Refuse(StoreFault::ChunkMissing);
+    if (!isWhole)
+    {
+      return Refuse(StoreFault::ChunkMissing);
+    }
+    // A version is here only with the record of every epoch it names, so that whoever is sent the version can be sent the
+    // way to its key, and an epoch of another object opens nothing of this one (ADR-072).
+    const bool hasEpochs = std::ranges::all_of(manifest->chunks,
+                                               [this, &_write](const Encoding::ManifestChunk& _chunk)
+                                               {
+                                                 const Crypto::Hash256* object = m_index.FindEpochObject(_chunk.epoch);
+                                                 return object != nullptr && *object == _write.object;
+                                               });
+    return hasEpochs ? Verdict{} : Refuse(StoreFault::EpochMissing);
   }
 
   // ── What is here once the parts judged so far are taken ──

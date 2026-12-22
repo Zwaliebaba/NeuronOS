@@ -211,11 +211,15 @@ public:
     // this is a device that is not what it says.
     Author& author = world.AuthorOf(1);
     const MadeChange creation = author.Create(Encoding::MergeMode{});
-    const Bytes chunk = TextBytes("content");
+    const Bytes chunk = ChunkOf("content");
     SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = creation.name, .chunk = chunk}}));
-    const MadeChange write = author.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const FixtureEpoch epoch = author.Epoch(creation.name);
+    SyncWorld::Require(
+      1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                        {creation.entry, Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Epoch, .record = epoch.record}}}}));
+    const MadeChange write = author.Write(creation.name, {creation.name}, {ChunkName(chunk)}, epoch.name);
     SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
-                                         {creation.entry, write.entry, Encoding::CommitSignatures{ForgedSignaturesOver(write.link)}}}}));
+                                         {write.entry, Encoding::CommitSignatures{ForgedSignaturesOver(write.link)}}}}));
     world.Cut(0, 1, false);
     world.RunFor(5 * MINUTE);
     {
@@ -232,12 +236,13 @@ public:
   TEST_METHOD(OnlyWhatTheBrokerVouchesForIsKept)
   {
     Pair pair(16);
-    pair.world.NodeAt(0).signedUpTo = [](const Encoding::TakeChain&, std::uint64_t _honest) { return std::min<std::uint64_t>(_honest, 2); };
+    pair.world.NodeAt(0).signedUpTo = [](const Encoding::TakeChain&, std::uint64_t _honest) { return std::min<std::uint64_t>(_honest, 3); };
     pair.Meet();
     pair.world.RunFor(5 * MINUTE);
     const auto index = pair.world.Index(0);
     const ObjectStoreCore::HeldChain* chain = index->FindChain(pair.world.NodeAt(1).device);
-    Assert::IsTrue(chain != nullptr && chain->entries.size() == 2, L"not exactly the two items the broker vouched for were kept");
+    // The creation, the record of the epoch and the first write.
+    Assert::IsTrue(chain != nullptr && chain->entries.size() == 3, L"not exactly the three items the broker vouched for were kept");
     Assert::AreEqual(std::size_t{1}, index->FindObject(pair.object)->writes.size());
     pair.RequireUp();
     pair.RequireSameOnceHonest();
@@ -450,6 +455,8 @@ public:
     world.StartAll();
     const Hash256 first = world.MustCreate(0);
     const Hash256 second = world.MustCreate(0);
+    // Two writes, with the record of their epoch between: a chain of five items, of which a store states the first.
+    Assert::IsTrue(world.Write(0, first));
     Assert::IsTrue(world.Write(0, first));
     world.NodeAt(1).rewriteAnswer = Without(second);
     world.Cut(0, 1, false);
@@ -457,14 +464,14 @@ public:
     {
       const auto index = world.Index(1);
       const ObjectStoreCore::HeldChain* chain = index->FindChain(world.NodeAt(0).device);
-      Assert::IsTrue(chain != nullptr && chain->line.size() == 3, L"the second device did not take the chain");
+      Assert::IsTrue(chain != nullptr && chain->line.size() == 5, L"the second device did not take the chain");
       Assert::IsTrue(index->FindChange(second) == nullptr);
-      Assert::IsTrue(index->FindObject(first) != nullptr && index->FindObject(first)->writes.size() == 1);
+      Assert::IsTrue(index->FindObject(first) != nullptr && index->FindObject(first)->writes.size() == 2);
     }
     // Its chain is as long as the writer's, and it still lacks the object whose creation it was not given.
     Assert::IsTrue(world.MissingAt(0, second, 1) == std::uint64_t{1}, L"a device was counted as holding a change it has only the link of");
     // What stands above the gap is not counted either: too high is the side a count may err on.
-    Assert::IsTrue(world.MissingAt(0, first, 1) == std::uint64_t{1});
+    Assert::IsTrue(world.MissingAt(0, first, 1) == std::uint64_t{2});
     // Once it is told what the item is, it takes it.
     world.NodeAt(1).rewriteAnswer = nullptr;
     Assert::IsTrue(world.RunUntilSame(10 * MINUTE), world.Difference().c_str());

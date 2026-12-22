@@ -10,8 +10,10 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
+#include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
@@ -25,6 +27,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -62,10 +65,81 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
   return Encoding::NameOfItem(Encoding::ItemKind::Chunk, _chunk);
 }
 
+/// A chunk as the store takes one: the form of ADR-049, with these bytes where the ciphertext is. The store can't tell
+/// the difference, and has no key to try.
+[[nodiscard]] inline Bytes ChunkOf(std::span<const std::uint8_t> _content)
+{
+  Encoding::Chunk chunk{.sealed = Bytes(Crypto::CONTENT_TAG_BYTES, 0xC0)};
+  chunk.sealed.insert(chunk.sealed.end(), _content.begin(), _content.end());
+  return Written(Encoding::WriteChunk(chunk));
+}
+
+[[nodiscard]] inline Bytes ChunkOf(std::string_view _text)
+{
+  const Bytes text = TextBytes(_text);
+  return ChunkOf(std::span<const std::uint8_t>(text));
+}
+
+/// The record of the one epoch these tests give an object. It has the form of one and wraps nothing. It is the first item
+/// of a chain that is this epoch's alone, so that the chains of the devices in a test keep the numbers the test gives them.
+struct FixtureEpoch
+{
+  Bytes record;
+  Hash256 name{};
+  Encoding::ChainLinkEntry link;
+};
+
+[[nodiscard]] inline FixtureEpoch EpochOf(const Hash256& _object)
+{
+  Hash256 signer = _object;
+  signer[0] ^= 0xEE;
+  const Encoding::WrappedKey wrap{.keyGroup = {}, .algorithm = 257, .bytes = Bytes(16, 0x54)};
+  Encoding::EpochRecord record{.head = {.object = _object,
+                                        .signer = {.device = signer, .certificate = Name(0x12)},
+                                        .place = {.number = 1, .previous = {}},
+                                        .position = {Name(0x61)},
+                                        .hostingDecisions = {},
+                                        .keyCommitment = Name(0x52)},
+                               .recovery = wrap,
+                               .readers = {wrap}};
+  record.recovery.keyGroup.fill(0x53);
+  record.readers.front().keyGroup.fill(0x55);
+  FixtureEpoch epoch{.record = Written(Encoding::WriteEpochRecord(record)), .name = {}, .link = {}};
+  epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
+  epoch.link = {.device = signer, .link = {.number = 1, .item = epoch.name, .previous = {}}};
+  return epoch;
+}
+
 [[nodiscard]] inline Bytes SignaturesOver(const Hash256& _subject, std::uint8_t _keyGroup = 0x31)
 {
   return Written(Encoding::WriteSignatureRecord(
     {.subject = _subject, .groups = {{.keyGroup = Name(_keyGroup), .signatures = {{.algorithm = 1, .bytes = Bytes(64, 0x81)}}}}}));
+}
+
+/// A grant of an epoch's key to the reader with this key group, as the next item of the chain the epoch's record began.
+[[nodiscard]] inline FixtureEpoch GrantOf(const FixtureEpoch& _epoch, const Hash256& _keyGroup)
+{
+  const Encoding::ChainPlace place{.number = 2, .previous = ObjectStoreCore::LinkOf(_epoch.link.device, _epoch.link.link)};
+  FixtureEpoch grant{.record = Written(Encoding::WriteKeyGrant(
+                       {.head = {.epoch = _epoch.name,
+                                 .signer = {.device = _epoch.link.device, .certificate = Name(0x12)},
+                                 .place = place,
+                                 .position = {Name(0x61)},
+                                 .hostingDecision = std::nullopt},
+                        .reader = {.keyGroup = _keyGroup, .algorithm = 257, .bytes = Bytes(16, 0x56)}})),
+                     .name = {},
+                     .link = {}};
+  grant.name = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, grant.record);
+  grant.link = {.device = _epoch.link.device, .link = {.number = 2, .item = grant.name, .previous = place.previous}};
+  return grant;
+}
+
+/// What the broker commits to start an object's epoch in these tests.
+[[nodiscard]] inline std::vector<Encoding::CommitEntry> EpochEntries(const Hash256& _object)
+{
+  const FixtureEpoch epoch = EpochOf(_object);
+  return {Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Epoch, .record = epoch.record},
+          Encoding::CommitSignatures{SignaturesOver(ObjectStoreCore::LinkOf(epoch.link.device, epoch.link.link))}};
 }
 
 [[nodiscard]] inline Encoding::KeyGroup SomeKeys(std::uint8_t _byte)
@@ -155,14 +229,16 @@ public:
     return Next(Encoding::CreateObject{.mode = _mode, .objectType = OBJECT_TYPE, .owningTask = {}, .binding = {}}, {}, {});
   }
 
+  /// The chunks are under the object's epoch of these tests, or under the one that is named.
   [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks,
-                                 std::optional<Hash256> _intent = {})
+                                 std::optional<Hash256> _intent = {}, std::optional<Hash256> _epoch = {})
   {
+    const Hash256 epoch = _epoch ? *_epoch : EpochOf(_object).name;
     Encoding::Manifest manifest{
       .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = OBJECT_TYPE, .contentVersion = 1, .chunks = {}};
     for (const Hash256& chunk : _chunks)
     {
-      manifest.chunks.push_back({.address = chunk, .epoch = Name(0x51), .writer = m_device});
+      manifest.chunks.push_back({.address = chunk, .epoch = epoch, .writer = m_device});
     }
     Bytes bytes = Written(Encoding::WriteManifest(manifest));
     const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::Manifest, bytes);
