@@ -754,7 +754,8 @@ enum class Settled : std::uint8_t
       suspensions.push_back(index);
     }
   }
-  std::stable_sort(suspensions.begin(), suspensions.end(), [&](std::size_t _left, std::size_t _right)
+  std::stable_sort(suspensions.begin(), suspensions.end(),
+                   [&](std::size_t _left, std::size_t _right)
                    {
                      const KeyEvent& left = _log.events[_left];
                      const KeyEvent& right = _log.events[_right];
