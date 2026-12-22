@@ -189,10 +189,10 @@ Platform                ← the platform contract: headers that name no platform
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042)
-├── Ipc                 ← references Encoding, Platform, PCode, Crypto, CoreLibrary: the IPC between the processes
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
+Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
 
 <Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
@@ -216,14 +216,15 @@ Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
 │   NccCoreTests and one <Library>Tests for every library above
 │                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
-│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and the suites
-│                         of Ipc, Session, Sync and the services SimulatedPlatform
+│                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
+│                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests the real port too
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 
 Fuzz/
 ├── ComponentFuzz       ← references Runtime, PCode, Crypto, CoreLibrary: libFuzzer on the component reader (ADR-022)
 ├── DescriptionFuzz     ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the description reader, and back
-└── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
+├── StoreFuzz           ← references Platform: on the reader of a byte store's file (ADR-035)
+└── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project

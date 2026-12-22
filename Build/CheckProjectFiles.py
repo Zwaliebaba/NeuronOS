@@ -143,6 +143,7 @@ PROJECTS = {
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
+  "IpcFuzz": "Fuzz/IpcFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -203,11 +204,14 @@ ALLOWED_DEPENDENCIES = {
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
+  # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
+  "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
-  "Ipc": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "IpcTests": {"Ipc", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # A call's record is bytes to Ipc, so it meets no Encoding; PCode is for the outcome of a call without an answer (ADR-044).
+  "Ipc": {"Platform", "PCode", "CoreLibrary"},
+  "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},
   "Merge": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
