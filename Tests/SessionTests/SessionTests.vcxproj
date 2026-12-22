@@ -140,10 +140,14 @@
     <ClCompile Include="ConnectionPartsTests.cpp" />
     <ClCompile Include="EndpointTests.cpp" />
     <ClCompile Include="HostileInputTests.cpp" />
+    <ClCompile Include="InterferenceTests.cpp" />
+    <ClCompile Include="KeyAgreementTests.cpp" />
     <ClCompile Include="LossPatternTests.cpp" />
+    <ClCompile Include="NewKeysTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SessionObserver.h" />
     <ClInclude Include="SimulatedLink.h" />
   </ItemGroup>
   <ItemGroup>

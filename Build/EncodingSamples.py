@@ -27,13 +27,13 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "Samples.h"
 KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
 KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST, \
   KIND_CHAIN_LINK = range(9, 17)
-KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT = 2, 6, 20, 21
+KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "StartedPrograms", "EpochRecord", "KeyGrant", "Chunk",
            "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
-           "Datagram", "SessionContent", "SessionGreeting",
+           "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer"]
 
 
@@ -311,7 +311,12 @@ def samples():
 
   found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
   found += [(sample, "SessionContent", None, data) for sample, data in session_contents().items()]
-  found.append(("Greeting", "SessionGreeting", None, VERSION + name(0x11)))
+  session = VERSION + SIGNER + name(0xA7) + LIFETIME
+  proof = VERSION + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + \
+    sized(session) + sized(signature_record(hash_of(KIND_SESSION, session)))
+  found.append(("SessionCertificate", "SessionCertificate", KIND_SESSION, session))
+  found.append(("SessionProof", "SessionProof", None, proof))
+  found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
   items.sort(key=lambda item: hash_of(item[1], item[2]))

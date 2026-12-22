@@ -27,8 +27,8 @@ public:
   {
     m_machine = m_simulation.AddMachine({});
     m_simulation.AddProgram("ByHand", {});
-    Platform::Port& port = m_simulation.PortOf(m_simulation.Launch(m_machine, "ByHand", {}));
-    identity = std::make_unique<BrokerCore::LocalIdentity>(port, _household.identity, _floor);
+    port = &m_simulation.PortOf(m_simulation.Launch(m_machine, "ByHand", {}));
+    identity = std::make_unique<BrokerCore::LocalIdentity>(*port, _household.identity, _floor);
     for (const Encoding::SignedRecord& event : _household.events)
     {
       Expect(identity->log.TakeEvent(event) == Encoding::RecordVerdict::Taken);
@@ -77,6 +77,12 @@ public:
     m_simulation.SetWallClock(m_machine, static_cast<std::int64_t>(_nanoseconds));
   }
 
+  void Run(std::uint64_t _nanoseconds)
+  {
+    static_cast<void>(m_simulation.RunUntil([] { return false; }, _nanoseconds));
+  }
+
+  Platform::Port* port = nullptr;
   std::unique_ptr<BrokerCore::LocalIdentity> identity;
 
 private:

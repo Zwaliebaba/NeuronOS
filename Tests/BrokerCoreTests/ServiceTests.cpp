@@ -162,7 +162,7 @@ public:
     Scene scene;
     scene.Start();
     Assert::IsTrue(scene.machine.HasSaid("fixture keys"));
-    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("nothing between machines is encrypted"); }));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("what is stored is not encrypted"); }));
   }
 
   TEST_METHOD(AStoreWithoutKeys)

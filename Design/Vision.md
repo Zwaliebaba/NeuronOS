@@ -161,8 +161,14 @@ another notation may be added beside it, and is not required.
   remember for recovery. So is the clock: the platform sets it from outside, in a way NeuronCore
   does not control, and expiry and freshness rest on it.
 
-  From a review of the designs (2026-12-19). None of it is decided; it is written down so that the
-  topic starts from it:
+  Decided and built since: the datagrams and the session
+  ([ADR-052](ADR/ADR-052-datagrams-and-the-session.md)), the handshake
+  ([ADR-040](ADR/ADR-040-the-session-handshake.md)), who is at each end
+  ([ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md)), and new keys and changed addresses
+  ([ADR-075](ADR/ADR-075-new-keys-and-a-new-address.md)). Relays, NAT, finding a device and the clock
+  are still open.
+
+  From a review of the designs (2026-12-19), before any of that was decided:
 
   - **QUIC is out for two reasons, and the second matters more.** Its handshake is TLS 1.3, which
     would have to be written here (AGENTS.md R14) or taken from the platform (R24). And it is built

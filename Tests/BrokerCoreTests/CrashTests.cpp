@@ -203,6 +203,36 @@ public:
     }
   }
 
+  TEST_METHOD(TwoBrokersTalkForDays)
+  {
+    // Each of them draws a new session key every day and signs for it, and the other one takes it (ADR-074). Only the wall
+    // clock moves by days. The rest of the time is what it takes to forget an idle connection.
+    const Setting setting;
+    TwoBrokers brokers(setting, 1);
+    brokers.machine.around.onLeft = [] {};
+    brokers.machine.Start();
+    for (std::uint64_t day = 0; day < 3; ++day)
+    {
+      const auto answer = brokers.machine.Ask(
+        SENDER, Encoding::SendCall{.caller = ObjectPrincipal(setting.house.starter),
+                                   .receiver = setting.house.devices[CENTER].name,
+                                   .capability = {.object = setting.house.counter,
+                                                  .delegation = Encoding::Delegation{Encoding::NameOf(setting.invoke),
+                                                                                     Encoding::NameOf(setting.starterHosting)}},
+                                   .interfaceHash = Filled(0x52),
+                                   .operation = 3,
+                                   .purpose = Encoding::ReadPurpose{},
+                                   .evidence = Encoding::EvidencePolicy::Yours,
+                                   .passedHandles = {},
+                                   .values = {1},
+                                   .kept = {}});
+      Assert::IsTrue(answer.outcome == Outcome::Done, L"no session after a day");
+      brokers.machine.SetWallClock(WALL_START + (day + 1) * 30 * HOUR);
+      static_cast<void>(brokers.machine.RunUntil([] { return false; }, 360 * SECOND));
+    }
+    brokers.CheckStores();
+  }
+
   TEST_METHOD(TheGateIsReplacedWhileTheyTalk)
   {
     // Whatever moment it comes at, everything ends as if it had not, and nothing is served twice.

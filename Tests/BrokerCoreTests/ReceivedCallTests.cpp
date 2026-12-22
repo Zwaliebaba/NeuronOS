@@ -297,7 +297,9 @@ public:
   TEST_METHOD(ACallAfterItsSignersCertificateRanOut)
   {
     Scene scene;
-    scene.StartOnce();
+    // The session is made while the certificate counts: with the clock ahead there would be none.
+    Assert::IsTrue(scene.Send(scene.Sign(scene.Call())).outcome == Outcome::Done);
+    scene.machine.At(0).served.clear();
     scene.machine.SetWallClock(WALL_START + 366 * DAY);
     scene.Refuses(scene.Call(), DetailOf(Detail::CapabilityExpired));
   }

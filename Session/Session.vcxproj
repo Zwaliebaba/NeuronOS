@@ -153,7 +153,8 @@
     <ClCompile Include="ArrivalLog.cpp" />
     <ClCompile Include="Connection.cpp" />
     <ClCompile Include="Endpoint.cpp" />
-    <ClCompile Include="NullCipher.cpp" />
+    <ClCompile Include="HandshakeBudget.cpp" />
+    <ClCompile Include="KeyAgreement.cpp" />
     <ClCompile Include="OutgoingMessage.cpp" />
     <ClCompile Include="PathEstimate.cpp" />
     <ClCompile Include="RequestWindow.cpp" />
@@ -163,12 +164,14 @@
     <ClInclude Include="ArrivalLog.h" />
     <ClInclude Include="Connection.h" />
     <ClInclude Include="Endpoint.h" />
-    <ClInclude Include="NullCipher.h" />
+    <ClInclude Include="HandshakeBudget.h" />
+    <ClInclude Include="KeyAgreement.h" />
     <ClInclude Include="OutgoingMessage.h" />
     <ClInclude Include="PathEstimate.h" />
     <ClInclude Include="Randomness.h" />
     <ClInclude Include="RequestWindow.h" />
     <ClInclude Include="SessionEvent.h" />
+    <ClInclude Include="SessionIdentity.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Encoding\Encoding.vcxproj">
