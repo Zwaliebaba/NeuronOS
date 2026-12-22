@@ -570,8 +570,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   choice has to fit is under [Keys, signatures and algorithms](#keys-signatures-and-algorithms).
   A working key signs with Ed25519, and so does a software key that stands in for a device's
   hardware key ([ADR-030](ADR/ADR-030-ed25519.md)). The fallback key signs with SLH-DSA
-  ([ADR-031](ADR/ADR-031-the-fallback-keys-signature.md)). Still open there: the schemes of the
-  hardware keys, and the list of algorithms the first key-event log accepts.
+  ([ADR-031](ADR/ADR-031-the-fallback-keys-signature.md)). A TPM's ECDSA on P-256 is checked, and
+  how a hardware key's output is written is fixed ([ADR-102](ADR/ADR-102-checking-ecdsa-on-p-256.md),
+  [ADR-103](ADR/ADR-103-how-a-p-256-key-and-signature-are-written.md)). Still open there: what a
+  security key's signature carries, and the list of algorithms the first key-event log accepts.
 - **Working keys.** How long one lives, and what a device does with the old one.
 - **Leaving a contested identity.** What you do when your two root keys have conflicted, and
   exactly which pairs of events count as contradictory; two removals of one device do not. Until

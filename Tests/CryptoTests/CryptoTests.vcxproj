@@ -156,6 +156,7 @@
     <ClCompile Include="X25519Tests.cpp" />
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
+    <ClCompile Include="EcdsaP256Tests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
     <ClCompile Include="PlatformComparisonTests.cpp" />
     <ClCompile Include="PlatformCrypto.cpp" />
@@ -179,6 +180,8 @@
     <ClInclude Include="SecretOperations.h" />
     <ClInclude Include="StepObserver.h" />
     <ClInclude Include="StepRecorder.h" />
+    <ClInclude Include="NistEcdsaP256.h" />
+    <ClInclude Include="WycheproofEcdsaP256.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
