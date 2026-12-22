@@ -67,8 +67,9 @@ struct GroupSignature
   bool operator==(const GroupSignature&) const = default;
 };
 
-/// The signatures over one thing. They lie beside it and never inside it, so its name depends on none of them. For a
-/// link of a signing chain, they cover the links behind it that were made under the same working key.
+/// The signatures over one thing. They lie beside it and never inside it, so its name depends on none of them. What
+/// has a place on a signing chain is signed over its link (LinkOf, Encoding/SigningChain.h), and the signature then
+/// covers the links behind it that were made under the same working key. Anything else is signed over its name.
 struct SignatureRecord
 {
   Crypto::Hash256 subject{};          // the hash that is signed, taken with its kind (Crypto/HashKind.h)
