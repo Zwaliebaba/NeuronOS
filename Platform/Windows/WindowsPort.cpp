@@ -1,7 +1,7 @@
 // Platform/Windows/WindowsPort.cpp
 //
 // The platform contract on Windows (ADR-025): waiting, the clocks, randomness, memory, channels, the start-up, processes
-// and their confinement, the console and the request to stop.
+// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), the console and the request to stop.
 #include "pch.h"
 
 #include "Platform/Windows/WindowsPort.h"
@@ -42,7 +42,8 @@ enum class CompletionKey : ULONG_PTR
   ConsoleWritable = 2,
   Channel = 3,       // a channel's read or write finished: the platform's own completion
   ChannelBroken = 4, // a channel's read could not even start: posted by the port, for the end's read
-  ProcessEnded = 5   // a process this one started has ended: posted by the platform's wait, with its number
+  ProcessEnded = 5,  // a process this one started has ended: posted by the platform's wait, with its number
+  Socket = 6         // a socket's receive or send finished: the platform's own completion
 };
 
 constexpr std::uint64_t NANOSECONDS_PER_INTERRUPT_UNIT = 100;
@@ -447,6 +448,67 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
   return true;
 }
 
+/// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
+/// network, and to read what the registry gives every less privileged AppContainer with that capability, without which
+/// the platform's socket library does not start.
+class NetworkCapabilities
+{
+public:
+  NetworkCapabilities() noexcept = default;
+  NetworkCapabilities(const NetworkCapabilities&) = delete;
+  NetworkCapabilities& operator=(const NetworkCapabilities&) = delete;
+  NetworkCapabilities(NetworkCapabilities&&) = delete;
+  NetworkCapabilities& operator=(NetworkCapabilities&&) = delete;
+  ~NetworkCapabilities()
+  {
+    for (DWORD index = 0; index < m_groupCount; ++index)
+      LocalFree(m_groups[index]);
+    for (DWORD index = 0; index < m_namedCount; ++index)
+      LocalFree(m_named[index]);
+    LocalFree(static_cast<void*>(m_groups));
+    LocalFree(static_cast<void*>(m_named));
+  }
+
+  [[nodiscard]] bool Build() noexcept
+  {
+    // Found when a launcher needs it, as the profile functions are.
+    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
+    if (kernelBase == nullptr)
+      return false;
+    const auto derive =
+      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
+    if (derive == nullptr || derive(L"registryRead", &m_groups, &m_groupCount, &m_named, &m_namedCount) == FALSE || m_namedCount == 0)
+      return false;
+
+    DWORD internetBytes = static_cast<DWORD>(m_internet.size());
+    DWORD privateBytes = static_cast<DWORD>(m_private.size());
+    if (CreateWellKnownSid(WinCapabilityInternetClientServerSid, nullptr, m_internet.data(), &internetBytes) == FALSE ||
+        CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid, nullptr, m_private.data(), &privateBytes) == FALSE)
+      return false;
+    m_capabilities = {SID_AND_ATTRIBUTES{m_internet.data(), SE_GROUP_ENABLED}, SID_AND_ATTRIBUTES{m_private.data(), SE_GROUP_ENABLED},
+                      SID_AND_ATTRIBUTES{m_named[0], SE_GROUP_ENABLED}};
+    return true;
+  }
+
+  [[nodiscard]] SID_AND_ATTRIBUTES* Data() noexcept
+  {
+    return m_capabilities.data();
+  }
+  [[nodiscard]] DWORD Count() const noexcept
+  {
+    return static_cast<DWORD>(m_capabilities.size());
+  }
+
+private:
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_internet{};
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_private{};
+  PSID* m_groups = nullptr;
+  PSID* m_named = nullptr;
+  DWORD m_groupCount = 0;
+  DWORD m_namedCount = 0;
+  std::array<SID_AND_ATTRIBUTES, 3> m_capabilities{};
+};
+
 /// The two ends of a new pipe: the first made it, and the second opened it at once. Neither is inheritable, and
 /// neither is tied to a completion port yet.
 std::expected<std::pair<HANDLE, HANDLE>, PortFault> CreatePipePair() noexcept
@@ -666,7 +728,9 @@ WindowsPort::~WindowsPort()
   }
 
   EndProcesses();
-  DrainChannels();
+  Drain();
+  if (m_socketsStarted)
+    WSACleanup();
   for (const auto& [number, region] : m_regions)
     VirtualFree(region.base, 0, MEM_RELEASE);
   CloseHandle(m_completionPort);
@@ -680,6 +744,7 @@ WindowsPort::~WindowsPort()
 Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
 {
   ResumeDelivered();
+  ResumeSockets();
   StartFreshReads();
   for (;;)
   {
@@ -698,9 +763,15 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
     OVERLAPPED* overlapped = nullptr;
     const BOOL dequeued = GetQueuedCompletionStatus(m_completionPort, &transferred, &key, &overlapped, timeoutMilliseconds);
     const DWORD error = dequeued != FALSE ? ERROR_SUCCESS : GetLastError();
+    if (overlapped != nullptr && static_cast<CompletionKey>(key) == CompletionKey::Socket)
+    {
+      if (auto event = OnSocketCompleted(*overlapped, transferred, error))
+        return *event;
+      continue;
+    }
     if (overlapped != nullptr)
     {
-      // A completion of an operation, successful or not: only a channel's are posted with one.
+      // A completion of an operation, successful or not: a channel's, as a socket's are handled above.
       auto& operation = static_cast<ChannelOperation&>(*overlapped);
       const DWORD outcome = static_cast<CompletionKey>(key) == CompletionKey::ChannelBroken ? ERROR_BROKEN_PIPE : error;
       if (auto event = OnChannelCompleted(operation, transferred, outcome))
@@ -721,6 +792,7 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
         break;
       case CompletionKey::Channel:
       case CompletionKey::ChannelBroken:
+      case CompletionKey::Socket:
         break;
       }
       continue;
@@ -895,8 +967,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (!m_installationOpen || !IsProgramName(_start.program) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
       _start.startupBytes.size() > STARTUP_BYTES_MAX)
     return std::unexpected(PortFault::Invalid);
-  if (_start.grants.network || _start.grants.storage)
-    return std::unexpected(PortFault::Failed); // the rows that grant them are not written yet
+  if (_start.grants.storage)
+    return std::unexpected(PortFault::Failed); // the row that grants it is not written yet
   if (m_lastProcess == std::numeric_limits<std::uint32_t>::max() || m_lastChannel == std::numeric_limits<std::uint32_t>::max())
     return std::unexpected(PortFault::Exhausted);
 
@@ -1013,7 +1085,15 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
 
   // Confinement: a less privileged AppContainer, its job, no child process of its own, and only the handles listed.
+  // It holds no capability unless it was granted the network.
   SECURITY_CAPABILITIES capabilities{container.Get(), nullptr, 0, 0};
+  NetworkCapabilities network;
+  const bool networkBuilt = !_start.grants.network || network.Build();
+  if (_start.grants.network && networkBuilt)
+  {
+    capabilities.Capabilities = network.Data();
+    capabilities.CapabilityCount = network.Count();
+  }
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
   HANDLE jobs = job;
@@ -1021,7 +1101,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
   const bool prepared =
-    inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
+    networkBuilt && inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
@@ -1099,20 +1179,80 @@ void WindowsPort::StopProcess(ProcessId _process) noexcept
     TerminateJobObject(found->second->job, STOP_EXIT_STATUS);
 }
 
-// ── Network: not yet ──
+// ── Network ──
 
-std::expected<SocketId, PortFault> WindowsPort::OpenUdp(const UdpAddress& /*_bind*/) noexcept
+std::expected<SocketId, PortFault> WindowsPort::OpenUdp(const UdpAddress& _bind) noexcept
 {
-  return std::unexpected(PortFault::Failed);
+  if (m_lastSocket == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  if (const auto started = StartSockets(); !started)
+    return std::unexpected(started.error());
+  auto socket = UdpSocket::Open(SocketId{m_lastSocket + 1}, _bind, m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Socket));
+  if (!socket)
+    return std::unexpected(socket.error());
+  ++m_lastSocket;
+  m_sockets.emplace(m_lastSocket, std::move(*socket));
+  return SocketId{m_lastSocket};
 }
 
-std::expected<void, PortFault> WindowsPort::SendDatagram(SocketId /*_socket*/, const UdpAddress& /*_to*/,
-                                                         std::span<const std::uint8_t> /*_bytes*/) noexcept
+std::expected<void, PortFault> WindowsPort::SendDatagram(SocketId _socket, const UdpAddress& _to,
+                                                         std::span<const std::uint8_t> _bytes) noexcept
 {
-  return NotYet();
+  const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));
+  if (found == m_sockets.end())
+    return std::unexpected(PortFault::Invalid);
+  return found->second->Send(_to, _bytes);
 }
 
-void WindowsPort::CloseSocket(SocketId /*_socket*/) noexcept {}
+void WindowsPort::CloseSocket(SocketId _socket) noexcept
+{
+  const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));
+  if (found == m_sockets.end())
+    return;
+  // It is kept until the next Wait at least, so that a datagram's bytes stay as they were until then.
+  found->second->Close();
+  m_closingSockets.push_back(std::move(found->second));
+  m_sockets.erase(found);
+}
+
+std::expected<void, PortFault> WindowsPort::StartSockets() noexcept
+{
+  if (m_socketsStarted)
+    return {};
+  WSADATA data{};
+  // In an AppContainer that was not granted the network, the platform's socket library does not start: confinement
+  // doing its job. A process a person started has no such excuse.
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+    return std::unexpected(m_startedByPort ? PortFault::Denied : PortFault::Failed);
+  m_socketsStarted = true;
+  return {};
+}
+
+void WindowsPort::ResumeSockets() noexcept
+{
+  std::erase_if(m_closingSockets, [](const std::unique_ptr<UdpSocket>& _socket) { return _socket->Idle(); });
+  for (const auto& [number, socket] : m_sockets)
+    socket->PostReceives();
+}
+
+UdpSocket* WindowsPort::SocketOfOperation(const OVERLAPPED& _overlapped) noexcept
+{
+  for (const auto& [number, socket] : m_sockets)
+    if (socket->Owns(_overlapped))
+      return socket.get();
+  for (const auto& socket : m_closingSockets)
+    if (socket->Owns(_overlapped))
+      return socket.get();
+  return nullptr;
+}
+
+std::optional<Event> WindowsPort::OnSocketCompleted(OVERLAPPED& _overlapped, DWORD _transferredBytes, DWORD _error) noexcept
+{
+  UdpSocket* const socket = SocketOfOperation(_overlapped);
+  if (socket == nullptr)
+    return std::nullopt;
+  return socket->OnCompleted(_overlapped, _transferredBytes, _error);
+}
 
 // ── Storage: not yet ──
 
@@ -1371,6 +1511,7 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
     m_startupBytes = std::move(*arguments);
     return {};
   }
+  m_startedByPort = true;
   // Read once: a port opened again in this process is started by nothing.
   SetEnvironmentVariableW(STARTUP_VARIABLE, nullptr);
   std::uint32_t number = 0;
@@ -1522,7 +1663,7 @@ void WindowsPort::FinishIfDone(ChannelEnd& _end) noexcept
     m_closingChannels.erase(found);
 }
 
-void WindowsPort::DrainChannels() noexcept
+void WindowsPort::Drain() noexcept
 {
   // Every operation still in flight is canceled, and its completion waited for, before any end is freed: until it
   // arrives, the platform may still write into the end.
@@ -1530,12 +1671,16 @@ void WindowsPort::DrainChannels() noexcept
   {
     const auto inFlight = [](const ChannelEnd& _end) { return _end.reading || _end.writing; };
     return std::ranges::any_of(m_channels, [&](const auto& _entry) { return inFlight(*_entry.second); }) ||
-           std::ranges::any_of(m_closingChannels, [&](const auto& _end) { return inFlight(*_end); });
+           std::ranges::any_of(m_closingChannels, [&](const auto& _end) { return inFlight(*_end); }) ||
+           std::ranges::any_of(m_sockets, [](const auto& _entry) { return !_entry.second->Idle(); }) ||
+           std::ranges::any_of(m_closingSockets, [](const auto& _socket) { return !_socket->Idle(); });
   };
   for (const auto& [number, end] : m_channels)
     CancelIoEx(end->pipe, nullptr);
   for (const auto& end : m_closingChannels)
     CancelIoEx(end->pipe, nullptr);
+  for (const auto& [number, socket] : m_sockets)
+    socket->Close();
   const std::uint64_t deadline = MonotonicNanoseconds() + CHANNEL_DRAIN_NANOSECONDS_MAX;
   while (busy())
   {
@@ -1551,6 +1696,12 @@ void WindowsPort::DrainChannels() noexcept
         std::abort();
       continue;
     }
+    if (static_cast<CompletionKey>(key) == CompletionKey::Socket)
+    {
+      if (UdpSocket* const socket = SocketOfOperation(*overlapped); socket != nullptr)
+        socket->Retire(*overlapped);
+      continue;
+    }
     auto& operation = static_cast<ChannelOperation&>(*overlapped);
     (operation.kind == OperationKind::Read ? operation.end->reading : operation.end->writing) = false;
   }
@@ -1560,6 +1711,8 @@ void WindowsPort::DrainChannels() noexcept
     CloseHandle(end->pipe);
   m_channels.clear();
   m_closingChannels.clear();
+  m_sockets.clear();
+  m_closingSockets.clear();
 }
 
 // ── Console ──

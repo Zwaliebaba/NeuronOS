@@ -103,13 +103,14 @@ Platform::ChannelPair CreatePair(Platform::Port& _port)
 }
 
 Platform::ProcessId StartProbe(Platform::Port& _port, std::string_view _startup, std::span<const Platform::ChannelId> _channels,
-                               bool _receivesChannels = false)
+                               bool _receivesChannels = false, bool _network = false)
 {
   Platform::ProcessStart start{};
   start.program = PROBE;
   start.channels = _channels;
   start.startupBytes = Bytes(_startup);
   start.grants.receivesChannels = _receivesChannels;
+  start.grants.network = _network;
   const auto started = _port.StartProcess(start);
   if (!started)
     Assert::Fail(std::format(L"StartProcess failed with fault {}", static_cast<std::uint32_t>(started.error())).c_str());
@@ -189,10 +190,10 @@ public:
       Assert::IsTrue(refused.error() == Platform::PortFault::Invalid);
     }
     start.program = PROBE;
-    start.grants.network = true;
-    const auto network = port->StartProcess(start);
-    Assert::IsFalse(network.has_value());
-    Assert::IsTrue(network.error() == Platform::PortFault::Failed);
+    start.grants.storage = true;
+    const auto storage = port->StartProcess(start);
+    Assert::IsFalse(storage.has_value());
+    Assert::IsTrue(storage.error() == Platform::PortFault::Failed);
   }
 
   TEST_METHOD(AProcessGetsItsStartupBytesAndChannelsInOrder)
@@ -294,6 +295,62 @@ public:
     WaitUntil(*port, heard, [&] { return heard.ended.contains(receiver) && heard.ended.contains(other); });
   }
 
+  TEST_METHOD(AProcessGrantedTheNetworkOpensASocketAndSends)
+  {
+    if (!ProbeIsBuilt())
+      return;
+    auto port = OpenLauncher();
+    const auto pair = CreatePair(*port);
+    const std::array handed{pair.second};
+    const auto process = StartProbe(*port, "network", handed, false, true);
+    Heard heard;
+    WaitUntil(*port, heard, [&] { return heard.messages[pair.first].size() >= 2 || heard.ended.contains(process); });
+    port->CloseChannel(pair.first);
+    WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
+
+    const auto& reports = heard.messages[pair.first];
+    for (const std::string& report : reports)
+      Logger::WriteMessage(("PortProbe: " + report + "\n").c_str());
+    Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
+    Assert::AreEqual<std::size_t>(2, reports.size());
+    Assert::AreEqual(std::string("open done"), reports[0]);
+    // A machine with no route at all answers Failed (6), which says nothing about confinement.
+    Assert::IsTrue(reports[1] == "send done" || reports[1] == "send 6", std::wstring(reports[1].begin(), reports[1].end()).c_str());
+  }
+
+  TEST_METHOD(LoopbackExperimentTemporary)
+  {
+    if (!ProbeIsBuilt())
+      return;
+    auto port = OpenLauncher();
+    const auto mine = port->OpenUdp(Platform::Ipv4Address({127, 0, 0, 1}, 47001));
+    Assert::IsTrue(mine.has_value());
+    const auto pair = CreatePair(*port);
+    const std::array handed{pair.second};
+    const auto process = StartProbe(*port, "loopback\n47001\n47002", handed, false, true);
+    bool sentToProbe = false;
+    bool done = false;
+    const std::uint64_t deadline = port->MonotonicNanoseconds() + PROCESS_WAIT_NANOSECONDS;
+    while (!done)
+    {
+      const Platform::Event event = port->Wait(deadline);
+      if (std::holds_alternative<Platform::TimedOut>(event) || std::holds_alternative<Platform::ProcessEnded>(event))
+        break;
+      if (std::holds_alternative<Platform::DatagramArrived>(event))
+        Logger::WriteMessage("EXPERIMENT launcher received from probe\n");
+      if (const auto* message = std::get_if<Platform::MessageArrived>(&event))
+      {
+        const std::string text(reinterpret_cast<const char*>(message->bytes.data()), message->bytes.size());
+        Logger::WriteMessage(("EXPERIMENT probe: " + text + "\n").c_str());
+        if (text == "ready")
+          sentToProbe = port->SendDatagram(*mine, Platform::Ipv4Address({127, 0, 0, 1}, 47002), Bytes("hi")).has_value();
+        done = text == "done";
+      }
+    }
+    Logger::WriteMessage(sentToProbe ? "EXPERIMENT launcher sent\n" : "EXPERIMENT launcher did not send\n");
+    port->StopProcess(process);
+  }
+
   TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)
   {
     if (!ProbeIsBuilt())
@@ -332,6 +389,8 @@ public:
     }
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
     Assert::IsTrue(std::filesystem::is_directory(ProbeProfileFolder()), L"the probe's AppContainer has a profile folder");
+    // Through the port, a process not granted the network is told Denied.
+    Assert::AreEqual(std::string("denied"), outcomes["port"]);
     for (const char* what : {"file", "profile", "folder", "storage", "registry", "parent", "process", "socket"})
     {
       const std::wstring name(what, what + std::char_traits<char>::length(what));
