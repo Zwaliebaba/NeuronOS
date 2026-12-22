@@ -33,7 +33,7 @@ There is no central authority, and none is needed to create, check or change an 
   together without asking anyone.
 - **Every later change is an event in the identity's key-event log**: adding a device, suspending
   one, removing one, replacing a root key. Each event is signed and names, by hash, the events its
-  signer had seen, so it can't be rewritten or dropped without showing.
+  authority rests on, so it can't be rewritten or dropped without showing.
 - **The log is an object**, synced across the owner's devices. With one person there is nobody else
   to agree with, so no ledger is involved, but the log has its own merge rule
   ([Concurrent identity events](#concurrent-identity-events)).
@@ -175,8 +175,8 @@ each device, from the moment that device learns of it** — it then refuses the 
 calls and holds its work above the cut. What happens before that depends on the kind of authority:
 
 - **A device's own work rests on membership, not on a clock.** A change or a call signed by a device
-  is judged from your key-event log alone: was the signer a device of yours at the log position it
-  cites, and is the item on its signer's chain at or below any cut. A device's own authority does
+  is judged from your key-event log alone: is the signer, which the item names by the event that
+  added it, a device of yours, and is the item on its signer's chain at or below any cut. A device's own authority does
   not expire, so a laptop that was offline for three weeks comes back with valid work.
 - **Delegated authority expires.** A delegation to an agent or to an active object, a hosting
   decision and an export decision are tokens with an expiry
@@ -255,9 +255,10 @@ merged nor dropped: your devices hold them aside and show them to you to accept 
 - **A lift says what it accepts.** Either everything the device signed while it was suspended, for
   a device that never left your hands, or its work up to a link at or above the suspension's cut;
   the safe answer, which is to accept nothing, is the one you get by not choosing. The device's
-  work counts again from the first item that cites a log position containing the lift and is signed
-  under a working key certified after it, so a working key copied while the device was away signs
-  nothing that counts. What lies between stays held, to be accepted by a later root-key event or
+  work counts again under a working key whose certificate names the lift
+  ([ADR-033](ADR/ADR-033-frontiers-in-layers.md)): that key was certified after the lift, and so
+  was everything signed under it, so a working key copied while the device was away signs nothing
+  that counts. What lies between stays held, to be accepted by a later root-key event or
   left.
 - **Your decision is an event too** *(follows)*. Accepting held work raises the cut to a link you
   choose, and takes a root key, because it gives back authority that a suspension or a removal took
@@ -288,39 +289,60 @@ one object whose consistency is none of the modes in [Objects.md](Objects.md#con
 its own rules, and **every device that holds the same events derives the same result from them**
 (AGENTS.md R21).
 
-1. **Authority comes from the past.** Each event names the events its signer had seen. Who was a
-   member, and with which rights, is worked out from those events only.
-2. **An event counts** if its signers had the authority to sign it, according to that past, and it
-   hasn't been voided.
-3. **A removal voids.** When a device or a root key is removed, every key event it signed that
-   the removal had not seen is void. That needs no number, because every key event names what its
-   signer had seen. An honest event that a key signed while apart, and that its removal had not
-   seen, is void with the rest and is signed again. **A cut never holds a key event**: a suspension
-   takes nothing from the suspended device's own key events, and only a removal voids them.
+1. **Authority comes from what an event rests on.** Each event names, by hash, the few events its
+   authority rests on: the one that made its signing key a root key, the additions of the devices
+   it names, and for a switch the event that committed to the fallback key. A suspension rests on
+   the additions of the device that signs it and of the device it suspends. Who was a member, and
+   with which rights, is worked out from those events and what they rest on, and from nothing
+   else. An event is not judged until what it rests on is held.
+2. **An event counts** if its signers had the authority to sign it, according to what it rests on,
+   and it hasn't been voided.
+3. **A removal voids what it does not name.** Beside what it rests on, an event signed by a root
+   key names the other events its signer had seen. That reaches no further: having seen an event
+   is not having seen what that event had seen. A name of an event that is not held is not there.
+   When a root key is removed, every key event it signed that the removal does not name is void.
+   When a device is removed, every suspension it signed is void, except those the removal says
+   it keeps. An honest event that a key signed while apart, and that its removal does not name,
+   is void with the rest and is signed again. **A cut never holds a key event**: a suspension
+   takes nothing from the suspended device's own key events, and only a removal voids them. A
+   device is removed with a removal, and never by leaving its addition unnamed.
 4. **Void spreads to what depends on it.** An event whose authority came from a void event is void
    too: a device added by a void event, and everything that device signed. An event that merely
-   *saw* a void event is unaffected.
-5. **A lift ends only the suspensions it had seen** *(follows)*. A suspension signed on another
-   branch, which the root key had not seen when it lifted, still stands.
+   *names* a void event is unaffected.
+5. **A lift ends only the suspensions it reaches.** A suspension carries its signer's count of
+   what it has signed, and a lift says, for each device, up to which count it reaches. A
+   suspension signed on another branch, after the ones the root key had seen when it lifted,
+   still stands.
 6. **The two root keys can conflict.** If they sign contradictory events concurrently — each
    removing the other, say — **both events are void, and your identity is shown as *contested***.
    Nothing that needs root authority proceeds while it is contested; ordinary work on your devices
    carries on. Two equal keys mean the protocol cannot decide between them, and that is the accepted
    cost of choosing them. It only arises if someone else has a root key and its PIN. That includes a
-   root key that was removed long ago: whoever holds it can sign a removal of the other key and
-   state that it had seen only an old past, and the log cannot tell that from two keys signing
-   while apart ([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md), finding 1). So a
+   root key that was removed long ago: whoever holds it can sign a removal of the other key that
+   rests on an old past, and the log cannot tell that from two keys signing while apart
+   ([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md), finding 1). So a
    removed security key is destroyed, not put away. While your identity is contested, nothing that
-   rests on root authority counts unless both contradictory events had seen it, with one
-   exception: a removal of a device stays in force, so that contesting your identity does not
-   bring a removed device back. Such a removal names no heir while it is only kept. The switch to
-   the fallback key ends the contest and what was only kept, and you then remove again what is to
-   stay removed. Two removals of one device are not contradictory
-   ([Device lifecycle](#device-lifecycle)).
-7. **A switch voids what it had not seen** *(with [The fallback key](#the-fallback-key))*.
-   Every event that rests on root authority and is not in the past the switch names is void, as in
-   rule 3, and void spreads as in rule 4. Two switches that had not seen each other are
-   contradictory, as in rule 6.
+   rests on root authority counts unless both contradictory events name it, with one
+   exception: a removal of a device or of a root key stays in force for what it voids, so that
+   contesting your identity brings nothing back. Such a removal names no heir and changes no root
+   key while it is only kept. The switch to the fallback key ends the contest and what was only
+   kept, and you then remove again what is to stay removed. Two removals of one device are not
+   contradictory ([Device lifecycle](#device-lifecycle)). Of two replacements of one root key, the
+   one that names the other is void, and of two that do not name each other the one with the
+   lower hash stands.
+7. **A switch voids what it does not name** *(with [The fallback key](#the-fallback-key))*.
+   Every event that rests on root authority, that the switch does not name and that does not rest
+   on the switch, is void, as in rule 3, and void spreads as in rule 4. Naming a switch is not
+   being after it, since anyone who has seen a switch can name it: only resting on it is. Two
+   switches of which neither names the other or rests on it are contradictory, as in rule 6.
+8. **No flood blocks the event that ends it**
+   ([ADR-033](ADR/ADR-033-frontiers-in-layers.md)). Key events are judged in four layers, each
+   with its own ceiling: the inception and the switches; the replacements of root keys;
+   everything else a root key signs; the suspensions. A layer that is over its ceiling is not
+   judged, and the layers above it are, so the removal of a device is judged whatever that device
+   has signed, the replacement of a root key whatever that key has signed, and the switch
+   whatever either root key has signed. One device has at most 64 suspensions in force. What is
+   void for good can be dropped, and every device that drops it ends with the same events.
 
 These rules are written as C functions that keep no state: who counts, what is void, who is a
 member, where a cut and an heir's start are, what is admitted and what is held are each computed
@@ -488,7 +510,7 @@ rights or gain caveats, never the reverse.
 | Right | How it is held | How it is checked | How it is revoked |
 |---|---|---|---|
 | **Read** an object | For a device, the object's key for an epoch, wrapped for that device. An agent or an active object has no key: it reads through a handle, on a machine that holds the wrapped key. | Without the key there is nothing to read | For a device, a new epoch whose key is not wrapped for it. For an agent or an active object, expiry or a revoker. |
-| **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, is a link on its signer's chain, and cites the log position its signer knew. Replicas admit it if the signer had the authority there and the change is on the chain at or below any cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
+| **Write** an object | For a device, membership in your key-event log. For an agent or an active object, a signed delegation that expires. | Every change is signed, is a link on its signer's chain, and names its signer by the event that added it. Replicas admit it if the signer is a device of yours and the change is on the chain at or below any cut. | A suspension or a removal, by its cut. For a delegation, also expiry or a revoker. |
 | **Invoke** a service or run a component | Across machines, a signed token naming issuer, holder, target, rights, caveats, expiry and the chain it was delegated through. On one machine, a handle: an entry in a table the runtime keeps for one instance, reachable only over the one channel that instance was handed ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)). | The identity broker checks the chain, and the runtime turns it into a local handle | Expiry without renewal, suspension of the holder, or switching off a *revoker* object in the chain |
 
 **A token is bound to its holder.** It names the holder — a device, or an agent or active object

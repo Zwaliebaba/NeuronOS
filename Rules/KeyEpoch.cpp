@@ -7,20 +7,37 @@
 namespace Neuron::Rules
 {
 
+namespace
+{
+
+[[nodiscard]] bool IsWithdrawalInForce(const JudgedLog& _view, std::size_t _index) noexcept
+{
+  const KeyEventKind kind = _view.events[_index].kind;
+  const bool isWithdrawal = kind == KeyEventKind::Remove || kind == KeyEventKind::ReplaceRootKey || kind == KeyEventKind::RotateRecoveryKey;
+  return isWithdrawal && (_view.standings[_index] == EventStanding::Counts || IsRemovalInForce(_view, _index));
+}
+
+} // namespace
+
+std::vector<Crypto::Hash256> WithdrawalsSeen(const JudgedLog& _view)
+{
+  std::vector<Crypto::Hash256> names;
+  for (std::size_t index = 0; index < _view.events.size(); ++index)
+  {
+    if (IsWithdrawalInForce(_view, index))
+    {
+      names.push_back(_view.events[index].id);
+    }
+  }
+  return names;
+}
+
 bool CitesEveryWithdrawal(const JudgedLog& _view, const EpochRecord& _epoch, std::span<const Crypto::Hash256> _knownHostingExits) noexcept
 {
   const LogPosition cited = PositionOf(_view, _epoch.cites);
-  if (!cited.isKnown)
-  {
-    return false;
-  }
   for (std::size_t index = 0; index < _view.events.size(); ++index)
   {
-    const KeyEventKind kind = _view.events[index].kind;
-    const bool isWithdrawal =
-      kind == KeyEventKind::Remove || kind == KeyEventKind::ReplaceRootKey || kind == KeyEventKind::RotateRecoveryKey;
-    const bool isInForce = _view.standings[index] == EventStanding::Counts || IsRemovalInForce(_view, index);
-    if (isWithdrawal && isInForce && !Contains(cited, index))
+    if (IsWithdrawalInForce(_view, index) && !Contains(cited, index))
     {
       return false;
     }

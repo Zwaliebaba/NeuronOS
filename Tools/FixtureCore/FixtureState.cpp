@@ -129,11 +129,6 @@ private:
   return {.keys = {{.algorithm = _algorithm, .bytes = {bytes.begin(), bytes.end()}}}};
 }
 
-[[nodiscard]] Encoding::LogPosition After(const Crypto::Hash256& _event) noexcept
-{
-  return {_event};
-}
-
 [[nodiscard]] std::vector<std::uint8_t> DeviceKeysRecord(Builder& _builder, const Crypto::Hash256& _identity,
                                                          const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
                                                          const SignerKey& _deviceKey, const SignerKey& _workingKey) noexcept
@@ -235,23 +230,26 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     return name;
   };
 
-  names.identity = addEvent({.seen = {}, .body = inception});
+  // What a root key signs rests on the event that made it a root key, and names what else its signer had seen (ADR-033).
+  names.identity = addEvent({.restsOn = {}, .hadSeen = {}, .body = inception});
   names.centerDevice =
-    addEvent({.seen = After(names.identity),
+    addEvent({.restsOn = {names.identity},
+              .hadSeen = {},
               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
                                           .nodePlace = std::nullopt,
                                           .isInteractive = true,
                                           .signingKeys = centerKey.group,
                                           .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "center unwrapping key")}});
   names.edgeDevice =
-    addEvent({.seen = After(names.centerDevice),
+    addEvent({.restsOn = {names.identity},
+              .hadSeen = {names.centerDevice},
               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
                                           .nodePlace = Encoding::NodePlace::OnPremises,
                                           .isInteractive = false,
                                           .signingKeys = edgeKey.group,
                                           .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "edge unwrapping key")}});
-  // Everything after the log cites its last event, which has seen the others.
-  const Encoding::LogPosition position = After(names.edgeDevice);
+  // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.
+  const Encoding::LogPosition position;
 
   // ── One working-key certificate each, signed by the device's own key ──
 
@@ -347,7 +345,6 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   {
     const Encoding::Token record{.issuer = {.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice},
                                  .signer = signer,
-                                 .position = position,
                                  .authority = std::nullopt,
                                  .holder = _holder,
                                  .target = {.kind = Encoding::TargetKind::Object, .name = _object},

@@ -7,6 +7,7 @@
     <ClCompile Include="Freshness.cpp" />
     <ClCompile Include="Intent.cpp" />
     <ClCompile Include="KeyEpoch.cpp" />
+    <ClCompile Include="KeyEventLists.cpp" />
     <ClCompile Include="KeyEventLog.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -16,6 +17,7 @@
     <ClInclude Include="Freshness.h" />
     <ClInclude Include="Intent.h" />
     <ClInclude Include="KeyEpoch.h" />
+    <ClInclude Include="KeyEventLists.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="KeyEventLog.h" />
   </ItemGroup>

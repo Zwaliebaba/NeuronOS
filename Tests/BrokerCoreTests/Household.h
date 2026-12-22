@@ -5,6 +5,7 @@
 // test changes one thing and sees what the broker makes of it.
 #pragma once
 
+#include "BrokerCore/KeyLog.h"
 #include "CppUnitTest.h"
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
@@ -26,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -171,10 +173,23 @@ public:
 
   // ── Key events ──
 
+  /// An event that a root key signs, as a device that holds every event of the household writes it (ADR-033). It is not
+  /// added.
+  [[nodiscard]] Encoding::SignedRecord RootEvent(const Encoding::KeyEventBody& _body, std::size_t _rootKey = 0) const
+  {
+    return RootSigned(author->WithLists({.restsOn = {}, .hadSeen = {}, .body = _body}, rootKeys[_rootKey].Name()), rootKeys[_rootKey]);
+  }
+
   /// Adds an event that a root key signs, on top of all that there are.
   Hash256 AddRootEvent(const Encoding::KeyEventBody& _body, std::size_t _rootKey = 0)
   {
-    return AddEvent({.seen = position, .body = _body}, rootKeys[_rootKey]);
+    return AddEvent(author->WithLists({.restsOn = {}, .hadSeen = {}, .body = _body}, rootKeys[_rootKey].Name()), rootKeys[_rootKey]);
+  }
+
+  /// Has the household's own view of its log take an event that was made apart from it, such as a suspension.
+  void Show(const Encoding::SignedRecord& _event) const
+  {
+    static_cast<void>(author->TakeEvents({&_event, 1}));
   }
 
   /// A suspension, which is a link of its signer's chain.
@@ -183,7 +198,8 @@ public:
     const Chain& chain = chains[_signer];
     const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
     Bytes record =
-      *Encoding::WriteKeyEvent({.seen = position,
+      *Encoding::WriteKeyEvent({.restsOn = {},
+                                .hadSeen = {},
                                 .body = Encoding::SuspendDevice{
                                   .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record);
@@ -217,6 +233,7 @@ public:
                                                                         .expiresAtNanoseconds = _expiresAtNanoseconds}),
                                  _device.deviceKey);
     _device.certificateName = Encoding::NameOf(_device.certificate);
+    static_cast<void>(author->TakeCertificate(_device.certificate.item, _device.certificate.signatures));
   }
 
   [[nodiscard]] Credential Token(std::size_t _signer, const Principal& _holder, const Hash256& _object, std::uint32_t _rights,
@@ -226,7 +243,6 @@ public:
     return Signed(Encoding::CredentialKind::Token,
                   *Encoding::WriteToken({.issuer = _terms.issuer.value_or(DevicePrincipal(signer.name)),
                                          .signer = signer.Signer(),
-                                         .position = position,
                                          .authority = _terms.authority,
                                          .holder = _holder,
                                          .target = {.kind = Encoding::TargetKind::Object, .name = _object},
@@ -313,7 +329,10 @@ public:
   TestKey strangeKey{99};
   Hash256 identity{};
   std::vector<Encoding::SignedRecord> events;
+  /// What an item of a device cites. A device that is no heir and that resumes after no lift has nothing to name.
   Encoding::LogPosition position;
+  /// The log as a device that holds every event of the household judges it, by which the next event is written.
+  std::shared_ptr<BrokerCore::KeyLog> author;
   std::array<Device, DEVICE_COUNT> devices;
   std::array<Chain, DEVICE_COUNT> chains;
   std::vector<std::pair<Hash256, Bytes>> creations;
@@ -331,12 +350,14 @@ private:
     std::vector<Encoding::KeyGroup> groups{rootKeys[0].Group(), rootKeys[1].Group()};
     std::ranges::sort(groups, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
     const std::uint32_t signing = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
-    identity = AddEvent({.seen = {},
-                         .body = Encoding::Inception{.rootKeys = std::move(groups),
-                                                     .fallbackCommitment = TestKey(3).Name(),
-                                                     .recoveryKey = Wrapping(4),
-                                                     .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}},
-                        rootKeys[0]);
+    const Encoding::KeyEvent inception{.restsOn = {},
+                                       .hadSeen = {},
+                                       .body = Encoding::Inception{.rootKeys = std::move(groups),
+                                                                   .fallbackCommitment = TestKey(3).Name(),
+                                                                   .recoveryKey = Wrapping(4),
+                                                                   .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}};
+    author = std::make_shared<BrokerCore::KeyLog>(Crypto::HashOf(Crypto::HashKind::KeyEvent, *Encoding::WriteKeyEvent(inception)));
+    identity = AddEvent(inception, rootKeys[0]);
     for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
     {
       const auto number = static_cast<std::uint8_t>(index);
@@ -371,9 +392,8 @@ private:
   Hash256 AddEvent(const Encoding::KeyEvent& _event, const TestKey& _key)
   {
     events.push_back(RootSigned(_event, _key));
-    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
-    position = {name};
-    return name;
+    Show(events.back());
+    return Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
   }
 
   static constexpr std::uint32_t WRAPPING = 257;

@@ -88,11 +88,7 @@ struct Line
   {
     // An heir decides only once it knows that it is the heir: its item cites the event that names it.
     const LogPosition cited = PositionOf(_log, _entry.item.cites);
-    if (!cited.isKnown)
-    {
-      standing = Worse(standing, EntryStanding::Undecided);
-    }
-    else if (!Contains(cited, _line.heirs[_place - 1].namedBy))
+    if (!Contains(cited, _line.heirs[_place - 1].namedBy))
     {
       standing = EntryStanding::Refused;
     }

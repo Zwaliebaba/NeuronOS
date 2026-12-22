@@ -1,10 +1,11 @@
 // Tests/RulesTests/LogHarnessTests.cpp
 //
 // The harness Design/Vision.md asks for: the authority rules run against every ordering. It builds every log that is
-// the household plus up to LOG_HARNESS_DEPTH more events from a menu, where each new event had seen any set of the
-// earlier ones that is closed under "had seen", and was signed either after the household or with only the inception
-// in view, which is what a back-dated event looks like. For each log it checks what must hold whatever the ordering
-// (ADR-032, "What the harness checks"). A failure prints the ordering.
+// the household plus up to LOG_HARNESS_DEPTH more events from a menu, where each new event names any set of the
+// earlier ones, closed under nothing (ADR-033), and names either the household or only the inception, which is what
+// a back-dated event looks like. For each log it checks what must hold whatever the ordering (ADR-032, "What the
+// harness checks"), and that holders who drop what can be left out end with the same events whatever order they were
+// offered them in (ADR-033). A failure prints the ordering.
 #include "pch.h"
 #include "Tests/RulesTests/LogWorld.h"
 #include "Rules/DecidedOrder.h"
@@ -33,6 +34,23 @@ constexpr std::size_t LOG_HARNESS_DEPTH = NEURON_LOG_HARNESS_DEPTH;
 constexpr std::size_t LOG_HARNESS_DEPTH = 2;
 #else
 constexpr std::size_t LOG_HARNESS_DEPTH = 3;
+#endif
+
+// Up to how many added events the holders are checked. It costs some sixty judgments a log, so the build server stops
+// one event short of the depth, and a run by hand sets it.
+#if defined(NEURON_LOG_HARNESS_HOLDERS_DEPTH)
+constexpr std::size_t HOLDERS_DEPTH = NEURON_LOG_HARNESS_HOLDERS_DEPTH;
+#else
+constexpr std::size_t HOLDERS_DEPTH = LOG_HARNESS_DEPTH - 1;
+#endif
+
+// A device rests an event on what made its key a root key as it judges what it has seen. A run by hand with this
+// defined rests every event on everything that says it made the key one, void or not: what a made-up event may do.
+// Such an event has no right to count, so that one check is left out.
+#if defined(NEURON_LOG_HARNESS_RESTS_ON_EVERY_MAKER)
+constexpr bool RESTS_ON_EVERY_MAKER = true;
+#else
+constexpr bool RESTS_ON_EVERY_MAKER = false;
 #endif
 
 using Rules::EventStanding;
@@ -117,7 +135,7 @@ struct Explorer
   std::size_t depth = 0;
 
   World world = Household();
-  // For each added event: the added events in its past, itself included, as bits.
+  // For each added event: the added events it names, and itself, as bits.
   std::vector<std::uint32_t> pasts;
   std::vector<std::uint8_t> hasSeenHousehold;
   std::vector<const char*> names;
@@ -150,7 +168,7 @@ struct Explorer
     for (std::size_t slot = 0; slot < AddedCount(); ++slot)
     {
       failure += "\n      " + std::to_string(slot) + ": " + names[slot];
-      failure += hasSeenHousehold[slot] != 0 ? ", had seen the household" : ", had seen only the inception";
+      failure += hasSeenHousehold[slot] != 0 ? ", names the household" : ", names only the inception";
       for (std::size_t other = 0; other < slot; ++other)
       {
         if ((pasts[slot] >> other & 1u) != 0)
@@ -335,7 +353,8 @@ struct Explorer
     {
       if (_log.standings[index] == EventStanding::Kept)
       {
-        Expect(_log.isContested && _log.events[index].kind == KeyEventKind::Remove,
+        Expect(_log.isContested &&
+                 (_log.events[index].kind == KeyEventKind::Remove || _log.events[index].kind == KeyEventKind::ReplaceRootKey),
                "something other than a removal is kept, or without a contest");
       }
       if (_log.standings[index] != EventStanding::Counts)
@@ -413,7 +432,7 @@ struct Explorer
   // committed fallback key and a root key counts even while contested, which is what ends a contest.
   void CheckItTakesEffect(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after, const Rules::KeyEvent& _last)
   {
-    if (pasts.back() + 1 != 1u << AddedCount() || hasSeenHousehold.back() == 0)
+    if (pasts.back() + 1 != 1u << AddedCount() || hasSeenHousehold.back() == 0 || RESTS_ON_EVERY_MAKER)
     {
       return;
     }
@@ -464,6 +483,217 @@ struct Explorer
     if (_last.kind == KeyEventKind::Suspend && isDue)
     {
       Expect(Rules::StandingOf(_after, _last.subject).isSuspended, "a suspension counts and the device is not suspended");
+    }
+    if (_last.kind == KeyEventKind::Lift && isDue)
+    {
+      Expect(!Rules::StandingOf(_after, _last.subject).isSuspended,
+             "a lift that reaches every suspension counts and the device is suspended");
+    }
+  }
+
+  [[nodiscard]] static Rules::JudgedLog JudgeHeld(const std::vector<Rules::KeyEvent>& _all, std::uint32_t _held)
+  {
+    std::vector<Rules::KeyEvent> events;
+    for (std::size_t place = 0; place < _all.size(); ++place)
+    {
+      if ((_held >> place & 1u) != 0)
+      {
+        events.push_back(_all[place]);
+      }
+    }
+    return Rules::JudgeLog(events, INCEPTION);
+  }
+
+  // What a holder is left with: it judges what it holds and drops what the judgment says can be left out, until
+  // nothing can. An event that waits for what it rests on is kept waiting.
+  [[nodiscard]] static std::uint32_t Drop(const std::vector<Rules::KeyEvent>& _all, std::uint32_t _held)
+  {
+    for (;;)
+    {
+      const Rules::JudgedLog judged = JudgeHeld(_all, _held);
+      std::uint32_t kept = _held;
+      for (std::size_t place = 0; place < _all.size(); ++place)
+      {
+        const std::size_t index = Rules::FindEvent(judged, _all[place].id);
+        if (index != Rules::NO_EVENT && judged.isSpent[index] != 0)
+        {
+          kept &= ~(1u << place);
+        }
+      }
+      if (kept == _held)
+      {
+        return _held;
+      }
+      _held = kept;
+    }
+  }
+
+  // The events of `_held` that are judged: not the ones that wait.
+  [[nodiscard]] static std::uint32_t Judged(const std::vector<Rules::KeyEvent>& _all, std::uint32_t _held)
+  {
+    const Rules::JudgedLog judged = JudgeHeld(_all, _held);
+    for (std::size_t place = 0; place < _all.size(); ++place)
+    {
+      const std::size_t index = Rules::FindEvent(judged, _all[place].id);
+      if (index != Rules::NO_EVENT && judged.standings[index] == EventStanding::Incomplete)
+      {
+        _held &= ~(1u << place);
+      }
+    }
+    return _held;
+  }
+
+  // A holder that is offered the events in this order, again and again. It takes each one, and drops what can then be
+  // left out, the new one among them. An event that waits may be taken and dropped for ever, when what it waits for is
+  // itself dropped; so the holder is at rest when a whole round of offers ends as the round before it ended, and the
+  // judged events it then holds are the answer. NEVER when it does not come to rest.
+  static constexpr std::uint32_t NEVER = UINT32_MAX;
+  [[nodiscard]] static std::uint32_t Settle(const std::vector<Rules::KeyEvent>& _all, const std::vector<std::size_t>& _order)
+  {
+    std::uint32_t held = 0;
+    std::uint32_t heldBefore = NEVER;
+    for (int round = 0; round < 12; ++round)
+    {
+      for (const std::size_t place : _order)
+      {
+        if ((held >> place & 1u) == 0)
+        {
+          held = Drop(_all, held | 1u << place);
+        }
+      }
+      if (held == heldBefore)
+      {
+        return Judged(_all, held);
+      }
+      heldBefore = held;
+    }
+    return NEVER;
+  }
+
+  // The holder as it is built. It is offered each event as it arrives. What it has judged and dropped it remembers,
+  // and is not offered again until it newly takes an event a root key signed: a suspension brings nothing back, and
+  // if each one of a flood set off a round of offers the work would grow with the square of the flood. And when an
+  // event it is offered has to wait, it asks once more for what that event rests on, remembered or not: an event
+  // that was dropped stays when something that stays rests on it.
+  struct Holder
+  {
+    const std::vector<Rules::KeyEvent>& all;
+    std::uint32_t held = 0;
+    std::uint32_t remembered = 0;
+    bool hasTakenRootEvent = false;
+
+    [[nodiscard]] std::uint32_t PlaceOf(const Crypto::Hash256& _id) const noexcept
+    {
+      std::uint32_t place = 0;
+      while (place < all.size() && all[place].id != _id)
+      {
+        ++place;
+      }
+      return place;
+    }
+
+    void Offer(std::size_t _place, bool _isAskedFor)
+    {
+      const std::uint32_t bit = 1u << _place;
+      if ((held & bit) != 0 || ((remembered & bit) != 0 && !_isAskedFor))
+      {
+        return;
+      }
+      const std::uint32_t before = held | bit;
+      held = Drop(all, before);
+      remembered |= before & ~held;
+      const std::uint32_t judged = Judged(all, held);
+      const Rules::KeyEvent& event = all[_place];
+      if ((judged & bit) != 0)
+      {
+        hasTakenRootEvent = hasTakenRootEvent || event.kind != KeyEventKind::Suspend;
+      }
+      else if ((held & bit) != 0 && !_isAskedFor)
+      {
+        // It waits. A suspension rests on the two devices it names.
+        const std::array<Crypto::Hash256, 2> devices{event.signer, event.subject};
+        const std::span<const Crypto::Hash256> rests =
+          event.kind == KeyEventKind::Suspend ? std::span<const Crypto::Hash256>(devices) : event.restsOn;
+        for (const Crypto::Hash256& rested : rests)
+        {
+          const std::uint32_t place = PlaceOf(rested);
+          if (place < all.size())
+          {
+            Offer(place, true);
+          }
+        }
+      }
+    }
+  };
+
+  [[nodiscard]] static std::uint32_t SettleOnRootEvents(const std::vector<Rules::KeyEvent>& _all, const std::vector<std::size_t>& _order)
+  {
+    Holder holder{_all};
+    for (int round = 0; round < 12; ++round)
+    {
+      holder.hasTakenRootEvent = false;
+      for (const std::size_t place : _order)
+      {
+        holder.Offer(place, false);
+      }
+      if (!holder.hasTakenRootEvent)
+      {
+        return Judged(_all, holder.held);
+      }
+      holder.remembered = 0;
+    }
+    return NEVER;
+  }
+
+  // ADR-033: holders that were offered the same events end with the same events, whatever the order, and what they
+  // end with says the same about every device as the whole log does.
+  void CheckHolders(const Rules::JudgedLog& _log)
+  {
+    const std::vector<Rules::KeyEvent> all = world.Events();
+    std::vector<std::size_t> order(all.size());
+    for (std::size_t place = 0; place < order.size(); ++place)
+    {
+      order[place] = place;
+    }
+    const std::uint32_t first = Settle(all, order);
+    Expect(first == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
+    std::reverse(order.begin(), order.end());
+    const std::uint32_t second = Settle(all, order);
+    Expect(second == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
+    std::rotate(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(order.size() / 2), order.end());
+    const std::uint32_t third = Settle(all, order);
+    Expect(third == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
+    Expect(first != NEVER && second != NEVER && third != NEVER, "a holder that drops what can be left out never comes to rest");
+    Expect(first == second && first == third, "two holders that were offered the same events end with different ones");
+    Expect(first == Judged(all, Drop(all, (1u << all.size()) - 1u)), "a holder that is offered everything at once ends with other events");
+    if (first == NEVER)
+    {
+      return;
+    }
+
+    std::vector<Rules::KeyEvent> held;
+    for (std::size_t place = 0; place < all.size(); ++place)
+    {
+      if ((first >> place & 1u) != 0)
+      {
+        held.push_back(all[place]);
+      }
+    }
+    const Rules::JudgedLog left = Rules::JudgeLog(held, INCEPTION);
+    Expect(left.isContested == _log.isContested && left.rootKeys == _log.rootKeys && left.fallbackCommitment == _log.fallbackCommitment &&
+             Rules::LoweredTimeFloor(left) == Rules::LoweredTimeFloor(_log) && Rules::MemberCount(left) == Rules::MemberCount(_log),
+           "what a holder is left with says something else about the identity than the whole log");
+    for (const Crypto::Hash256& device : {LAPTOP, PHONE, NODE})
+    {
+      const Rules::DeviceStanding whole = Rules::StandingOf(_log, device);
+      const Rules::DeviceStanding kept = Rules::StandingOf(left, device);
+      Expect(whole.isYours == kept.isYours && whole.isRemoved == kept.isRemoved && whole.isSuspended == kept.isSuspended,
+             "what a holder is left with says something else about a device than the whole log");
+      const Rules::Heir wholeHeir = Rules::HeirOf(_log, device);
+      const Rules::Heir keptHeir = Rules::HeirOf(left, device);
+      Expect(wholeHeir.isNamed == keptHeir.isNamed && wholeHeir.device == keptHeir.device &&
+               wholeHeir.start.number == keptHeir.start.number,
+             "what a holder is left with names another heir than the whole log");
     }
   }
 
@@ -594,36 +824,22 @@ struct Explorer
     {
       for (std::uint32_t mask = 0; mask < maskCount; ++mask)
       {
-        // What an event had seen is closed: it had seen what the events it had seen had seen.
-        std::uint32_t closed = 0;
-        bool hasHouseholdBelow = false;
-        for (std::size_t other = 0; other < slot; ++other)
-        {
-          if ((mask >> other & 1u) != 0)
-          {
-            closed |= pasts[other];
-            hasHouseholdBelow = hasHouseholdBelow || hasSeenHousehold[other] != 0;
-          }
-        }
-        if (closed != mask)
-        {
-          continue;
-        }
         for (const bool seesHousehold : {true, false})
         {
-          if (!seesHousehold && hasHouseholdBelow)
+          // What an event named is closed under nothing: it may name an event and not what that event named.
+          std::vector<Crypto::Hash256> named{INCEPTION};
+          if (seesHousehold)
           {
-            continue;
+            named.insert(named.end(), {LAPTOP, PHONE, NODE});
           }
-          std::vector<Crypto::Hash256> seen{seesHousehold ? NODE : INCEPTION};
           for (std::size_t other = 0; other < slot; ++other)
           {
             if ((mask >> other & 1u) != 0)
             {
-              seen.push_back(AddedId(other));
+              named.push_back(AddedId(other));
             }
           }
-          world.Add(item.make(AddedId(slot)), std::move(seen));
+          world.AddNaming(item.make(AddedId(slot)), named);
           pasts.push_back(mask | 1u << slot);
           hasSeenHousehold.push_back(seesHousehold ? 1 : 0);
           names.push_back(item.name);
@@ -633,6 +849,10 @@ struct Explorer
           CheckArrival(judged);
           CheckStructure(judged);
           CheckLastEvent(_parent, judged);
+          if (slot < HOLDERS_DEPTH)
+          {
+            CheckHolders(judged);
+          }
           if (failure.empty() && slot + 1 < depth)
           {
             Explore(judged);
@@ -657,6 +877,7 @@ void Run(std::span<const MenuItem> _menu)
   Explorer explorer;
   explorer.menu = _menu;
   explorer.depth = LOG_HARNESS_DEPTH;
+  explorer.world.restsOnEveryMaker = RESTS_ON_EVERY_MAKER;
   explorer.Explore(explorer.world.Judge());
   const std::string summary = std::to_string(explorer.logCount) + " logs judged at depth " + std::to_string(LOG_HARNESS_DEPTH);
   Logger::WriteMessage(summary.c_str());

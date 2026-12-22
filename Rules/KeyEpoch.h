@@ -9,6 +9,7 @@
 #include "Rules/KeyEventLog.h"
 
 #include <span>
+#include <vector>
 
 namespace Neuron::Rules
 {
@@ -16,7 +17,7 @@ namespace Neuron::Rules
 /// What an epoch's record says, as far as the rule reads it.
 struct EpochRecord
 {
-  /// The position in the key-event log its readers were worked out from, as a frontier.
+  /// The position in the key-event log its readers were worked out from: the withdrawals it had seen, by name.
   std::span<const Crypto::Hash256> cites;
   /// The devices its key is wrapped for.
   std::span<const Crypto::Hash256> readers;
@@ -29,6 +30,10 @@ struct EpochRecord
 /// the hosting set in `_knownHostingExits`.
 [[nodiscard]] bool CitesEveryWithdrawal(const JudgedLog& _view, const EpochRecord& _epoch,
                                         std::span<const Crypto::Hash256> _knownHostingExits) noexcept;
+
+/// The position a device whose view is `_view` writes into a new epoch's record: the name of every withdrawal in force,
+/// and nothing else (ADR-033). A record with this position cites every withdrawal in that view.
+[[nodiscard]] std::vector<Crypto::Hash256> WithdrawalsSeen(const JudgedLog& _view);
 
 /// What that rule is for: every device the key is wrapped for is still a device of yours in `_view`, and not removed.
 /// A device whose adding was voided is no removal, and the first rule alone does not see it (ADR-032).

@@ -22,7 +22,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, route.signer);
   const bool isFirstSend = std::holds_alternative<FirstSend>(_call.purpose);
   _archive.Implied(route.place, isFirstSend, [&_archive](auto& _place) { Describe(_archive, _place); });
-  DescribeLogPosition(_archive, route.position);
   DescribeName(_archive, route.receiver);
   DescribeTime(_archive, route.signedAtNanoseconds);
   // The time left has the bounds of a time: it is not zero, and a clock can add it up.

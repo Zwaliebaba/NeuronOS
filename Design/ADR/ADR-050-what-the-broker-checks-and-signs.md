@@ -153,9 +153,10 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
 
 ## Known limits
 
-- **A thief with an unlocked device can fill the log.** Any interactive device can suspend another, each suspension is
-  an event, and the rules judge at most 512. Then nothing more is taken, a removal included. ADR-032
-  has it as an open limit, with the change to the rules that would close it.
+- **A thief with an unlocked device could fill the log.** Closed by
+  [ADR-033](ADR-033-frontiers-in-layers.md): the log is held in four layers, each with its own ceiling, one device has
+  at most 64 suspensions in force, and what the rules leave out is not kept. The removal of a device is taken whatever
+  that device has signed.
 - **A suspended device can't learn that its suspension was lifted.** The broker speaks with no device that is suspended,
   and it can't tell a sync message that holds only key events from any other, because it reads none of them. The store
   would have to say so, on both sides (P22).

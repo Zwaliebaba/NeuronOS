@@ -25,7 +25,6 @@ using PCode::Outcome;
 {
   return {.signer = Signer(),
           .place = {},
-          .position = Position(),
           .receiver = Name(0x77),
           .signedAtNanoseconds = START_NANOSECONDS,
           .timeLeftNanoseconds = 5'000'000'000u,
@@ -142,7 +141,6 @@ public:
     CallRecord retry = MachineRetry();
     Encoding::MachineRoute& route = retry.route;
     route.signer.certificate = Name(0x13);
-    route.position = {Name(0x23)};
     route.signedAtNanoseconds += 1;
     route.timeLeftNanoseconds -= 1;
     route.capability.delegation = Encoding::Delegation{.token = Name(0x78), .hostingDecision = Name(0x76)};

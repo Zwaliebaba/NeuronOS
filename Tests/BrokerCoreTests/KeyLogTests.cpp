@@ -52,7 +52,7 @@ public:
     const auto log = LogOf(house);
     Assert::IsTrue(log->Judged().hasInception);
     Assert::AreEqual(DEVICE_COUNT, log->Members().size());
-    Assert::IsTrue(log->Position() == house.position);
+    Assert::IsTrue(log->PositionOf(house.devices[CENTER].name).empty(), L"a device that is no heir has nothing to name");
     Assert::IsTrue(log->FindDevice(house.devices[EDGE].name)->role == Encoding::DeviceRole::Node);
     Assert::IsFalse(log->IsAccepted(Filled(1)));
   }
@@ -70,8 +70,11 @@ public:
   {
     const Household house;
     const auto log = LogOf(house);
-    const Encoding::KeyEvent removal{.seen = house.position,
-                                     .body = Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}}};
+    const Encoding::KeyEvent removal =
+      log->WithLists({.restsOn = {},
+                      .hadSeen = {},
+                      .body = Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}}},
+                     house.rootKeys[0].Name());
     Assert::IsFalse(log->TakeEvent(house.RootSigned(removal, house.strangeKey)) == RecordVerdict::Taken);
     Assert::IsFalse(log->TakeEvent(house.RootSigned(removal, house.devices[CENTER].deviceKey)) == RecordVerdict::Taken);
     log->Judge();
@@ -90,29 +93,90 @@ public:
     }
   }
 
-  TEST_METHOD(AnEventWithoutAuthorityIsNotKept)
+  TEST_METHOD(AnEventTheRulesLeaveOutIsNotKept)
   {
     Household house;
-    // One that did not know of the removal has authority by its own past. It is void, which can change, so it is kept.
-    const Encoding::SignedRecord unaware = house.Suspension(LAPTOP, CENTER, {});
-    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}});
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    const Hash256 replacement =
+      house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
     const Books books(house);
     KeyLog* const log = &books.identity->log;
-    const Encoding::LogPosition before = log->Position();
+    const std::uint64_t before = log->Revision();
 
-    // The removed laptop goes on, and a root event cites what it made. A sound event comes with them.
+    // The removed laptop goes on. What it signs is void while the removal stands, which can change, so it is spent and
+    // not refused. The replaced root key signs an event that rests on its own replacement: by what it rests on it is no
+    // root key, and that never changes.
     const Encoding::SignedRecord junk = house.Suspension(LAPTOP, EDGE, {});
-    const Encoding::KeyEvent onJunk{.seen = {Crypto::HashOf(Crypto::HashKind::KeyEvent, junk.record)},
-                                    .body = Encoding::LowerTimeFloor{WALL_START}};
-    const std::vector events{junk, house.RootSigned(onJunk, house.rootKeys[0]), unaware};
-    const std::vector expected{RecordVerdict::Refused, RecordVerdict::Refused, RecordVerdict::Taken};
+    const Encoding::KeyEvent baseless{.restsOn = {replacement}, .hadSeen = {}, .body = Encoding::LowerTimeFloor{WALL_START}};
+    const Encoding::SignedRecord sound = house.RootEvent(Encoding::LowerTimeFloor{WALL_START - SECOND});
+    const std::vector events{junk, house.RootSigned(baseless, house.rootKeys[1]), sound};
+    const std::vector expected{RecordVerdict::Spent, RecordVerdict::Refused, RecordVerdict::Taken};
     Assert::IsTrue(log->TakeEvents(events) == expected);
     Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
-    Assert::AreEqual(before.size() + 1, log->Position().size());
+    Assert::IsTrue(log->Revision() > before);
     Assert::IsTrue(log->IsAccepted(house.devices[CENTER].name) && log->IsAccepted(house.devices[EDGE].name));
+    // The store never held them, so there is nothing to have it drop.
+    Assert::IsFalse(log->HasSpentEvents());
     // Nor does it hold when it is offered again, by itself.
-    Assert::IsTrue(log->TakeEvents(std::span(events).first(1)) == std::vector{RecordVerdict::Refused});
+    Assert::IsTrue(log->TakeEvents(std::span(events).first(1)) == std::vector{RecordVerdict::Spent});
     Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
+  }
+
+  TEST_METHOD(AnEventThatALaterOneMakesSpentIsNamedToTheStore)
+  {
+    Household house;
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+    const Encoding::SignedRecord suspension = house.Suspension(LAPTOP, EDGE, {});
+    const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
+    Assert::IsTrue(log->TakeEvents({&suspension, 1}) == std::vector{RecordVerdict::Taken});
+    Assert::IsFalse(log->IsAccepted(house.devices[EDGE].name));
+    Assert::IsFalse(log->HasSpentEvents());
+
+    // The laptop is removed, and the removal keeps none of what it signed.
+    const Encoding::SignedRecord removal =
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    const Hash256 removalName = Crypto::HashOf(Crypto::HashKind::KeyEvent, removal.record);
+    Assert::IsTrue(log->TakeEvents({&removal, 1}) == std::vector{RecordVerdict::Taken});
+    Assert::IsTrue(log->IsAccepted(house.devices[EDGE].name));
+    Assert::IsTrue(Rules::FindEvent(log->Judged(), suspensionName) == Rules::NO_EVENT);
+
+    // The store drops it once it holds the removal, and is told again if it did not.
+    Assert::IsTrue(log->HasSpentEvents());
+    KeyLog::SpentEvents spent = log->TakeSpentEvents(1024);
+    Assert::IsTrue(spent.names == std::vector{suspensionName});
+    Assert::IsTrue(std::ranges::contains(spent.after, removalName));
+    Assert::IsFalse(log->HasSpentEvents());
+    log->ReturnSpentEvents(std::move(spent));
+    Assert::IsTrue(log->HasSpentEvents());
+    spent = log->TakeSpentEvents(1024);
+    Assert::IsTrue(spent.names == std::vector{suspensionName} && std::ranges::contains(spent.after, removalName));
+  }
+
+  TEST_METHOD(AStolenDeviceCannotFillTheLogWithSuspensions)
+  {
+    Household house;
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+    // More suspensions than one device may have in force, each of its own cut.
+    std::vector<Encoding::SignedRecord> flood;
+    for (std::uint8_t number = 1; number <= Rules::SUSPENSIONS_PER_DEVICE_CEILING + 16; ++number)
+    {
+      flood.push_back(house.Suspension(LAPTOP, EDGE, {.number = number, .hash = Filled(number)}));
+    }
+    const std::vector<RecordVerdict> verdicts = log->TakeEvents(flood);
+    Assert::AreEqual(static_cast<std::ptrdiff_t>(Rules::SUSPENSIONS_PER_DEVICE_CEILING),
+                     std::ranges::count(verdicts, RecordVerdict::Taken));
+    Assert::AreEqual(std::ptrdiff_t{16}, std::ranges::count(verdicts, RecordVerdict::Spent));
+    Assert::AreEqual(house.events.size() + Rules::SUSPENSIONS_PER_DEVICE_CEILING, log->Judged().events.size());
+
+    // The removal of the device is taken whatever it has signed, and nothing of the flood stays.
+    const Encoding::SignedRecord removal =
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    Assert::IsTrue(log->TakeEvents({&removal, 1}) == std::vector{RecordVerdict::Taken});
+    Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
+    Assert::IsTrue(log->IsAccepted(house.devices[EDGE].name));
+    Assert::AreEqual(Rules::SUSPENSIONS_PER_DEVICE_CEILING, log->TakeSpentEvents(1024).names.size());
   }
 
   TEST_METHOD(ASignatureOfAnotherEventIsRefused)
@@ -125,9 +189,11 @@ public:
     AreEqual(RecordVerdict::Refused, log->TakeEvent({.record = house.events.back().record, .signatures = Bytes(100, 0xFF)}));
   }
 
-  TEST_METHOD(AnEventThatCitesWhatIsNotHereWaits)
+  TEST_METHOD(AnEventWaitsForWhatItRestsOn)
   {
-    const Household house;
+    // The removal of the laptop rests on the event that added it, which was added last.
+    Household house;
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
     const auto log = LogOf(house, 2);
     AreEqual(RecordVerdict::NotYet, log->TakeEvent(house.events[house.events.size() - 1]));
     AreEqual(RecordVerdict::Taken, log->TakeEvent(house.events[house.events.size() - 2]));
@@ -135,6 +201,18 @@ public:
     AreEqual(RecordVerdict::Taken, log->TakeEvent(house.events[house.events.size() - 1])); // and again changes nothing
     log->Judge();
     Assert::AreEqual(house.events.size(), log->Judged().events.size());
+    Assert::IsFalse(log->IsAccepted(house.devices[LAPTOP].name));
+  }
+
+  TEST_METHOD(AnEventDoesNotWaitForWhatItOnlySaysItHadSeen)
+  {
+    // The event that added the laptop names the others as seen and rests on the inception alone.
+    const Household house;
+    KeyLog log(house.identity);
+    AreEqual(RecordVerdict::Taken, log.TakeEvent(house.events.front()));
+    AreEqual(RecordVerdict::Taken, log.TakeEvent(house.events.back()));
+    log.Judge();
+    Assert::IsTrue(log.IsAccepted(house.devices[LAPTOP].name));
   }
 
   TEST_METHOD(ASuspensionNeedsTheCertificateOfWhoSignedIt)
@@ -177,15 +255,69 @@ public:
     AreEqual(RecordVerdict::Refused, log->TakeEvent(house.Suspension(CENTER, EDGE, {})));
   }
 
-  TEST_METHOD(ALogAtItsCeilingTakesNoMore)
+  TEST_METHOD(AFullLayerTakesNoMoreAndLeavesRoomForTheLayerAboveIt)
   {
+    // Whoever holds a root key fills the layer of what a root key signs.
     Household house;
-    while (house.events.size() <= Rules::KEY_EVENT_CEILING)
+    const std::size_t ceiling = Rules::KEY_EVENT_LAYER_CEILINGS[Rules::LayerOf(Rules::KeyEventKind::LowerTimeFloor)];
+    std::vector<Encoding::SignedRecord> flood;
+    for (std::uint64_t number = 0; number != ceiling; ++number)
     {
-      house.AddRootEvent(Encoding::LowerTimeFloor{WALL_START});
+      flood.push_back(house.RootEvent(Encoding::LowerTimeFloor{WALL_START + number * SECOND}, 1));
     }
-    const auto log = LogOf(house, 1);
-    Assert::IsFalse(log->TakeEvent(house.events.back()) == RecordVerdict::Taken);
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+    const std::vector<RecordVerdict> verdicts = log->TakeEvents(flood);
+    Assert::AreEqual(static_cast<std::ptrdiff_t>(ceiling - DEVICE_COUNT), std::ranges::count(verdicts, RecordVerdict::Taken));
+    Assert::AreEqual(static_cast<std::ptrdiff_t>(DEVICE_COUNT), std::ranges::count(verdicts, RecordVerdict::NotYet));
+
+    // The replacement of that key is of the layer above, and what the key signed without knowing of it is void.
+    const Encoding::SignedRecord replacement =
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()});
+    Assert::IsTrue(log->TakeEvents({&replacement, 1}) == std::vector{RecordVerdict::Taken});
+    Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
+    Assert::AreEqual(ceiling - DEVICE_COUNT, log->TakeSpentEvents(1024).names.size());
+  }
+
+  TEST_METHOD(ARemovedRootKeyContestsTheIdentityAndAddsNothingElse)
+  {
+    // Whoever kept a root key that was replaced signs with it as if it had not been. What it signs in the layer of what
+    // a root key signs is void by the replacement and is never kept. Its own replacements of the other key are kept and
+    // contest the identity, which is the cost of two equal keys (Identity.md, rule 6); their layer bounds them, as the
+    // test of a full layer shows. Each event that is kept has every device ask again for what it dropped, so that is
+    // bounded with them.
+    Household house;
+    constexpr std::uint64_t FLOOD = 24;
+    std::vector<Encoding::SignedRecord> lowered;
+    std::vector<Encoding::SignedRecord> rivals;
+    for (std::uint64_t number = 0; number != FLOOD; ++number)
+    {
+      lowered.push_back(house.RootEvent(Encoding::LowerTimeFloor{WALL_START + number * SECOND}, 1));
+      Bytes key(32, 0x77);
+      key[0] = static_cast<std::uint8_t>(number);
+      key[1] = static_cast<std::uint8_t>(number >> 8u);
+      rivals.push_back(house.RootEvent(
+        Encoding::ReplaceRootKey{
+          .removedKey = house.rootKeys[0].Name(),
+          .addedKey = {.keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = std::move(key)}}}},
+        1));
+    }
+    house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()});
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+
+    const std::uint64_t revision = log->Revision();
+    const std::vector<RecordVerdict> spent = log->TakeEvents(lowered);
+    Assert::IsTrue(std::ranges::all_of(spent, [](RecordVerdict _verdict) { return _verdict == RecordVerdict::Spent; }));
+    Assert::AreEqual(revision, log->Revision(), L"an event that was never kept changed the log");
+    Assert::IsFalse(log->HasSpentEvents());
+
+    // In one call: each call judges the log, and under the sanitizer a call for each would take minutes.
+    const std::vector<RecordVerdict> kept = log->TakeEvents(rivals);
+    const auto keptCount = static_cast<std::size_t>(std::ranges::count(kept, RecordVerdict::Taken));
+    Assert::AreEqual(static_cast<std::size_t>(FLOOD), keptCount);
+    Assert::IsFalse(log->HasSpentEvents());
+    Assert::IsTrue(log->Judged().isContested);
   }
 
   // ── Credentials ──

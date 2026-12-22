@@ -22,10 +22,13 @@
 namespace Neuron::Encoding
 {
 
-/// A log position is the newest events of each branch, so it is as long as the log has branches.
+/// More than a signer has a reason to name.
 inline constexpr std::size_t LOG_POSITION_EVENTS_MAX = 256;
 
-/// The newest key events a signer knew: those no other event it knew has seen. In ascending order, compared as bytes.
+/// The key events that a signer says it had seen and that whoever judges its item looks for: a lift, the removal of the
+/// signer, the event that made it an heir, or the withdrawals behind a new epoch (ADR-033). It names each by itself and
+/// nothing that those had seen, and may be empty. It never names the event that added the signer, which is the
+/// signer's own name, nor a suspension. In ascending order, compared as bytes.
 using LogPosition = std::vector<Crypto::Hash256>;
 
 /// A link of a device's signing chain, as a cut or a start names it: the item's number and the link's hash, which is

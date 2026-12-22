@@ -90,8 +90,7 @@ using Caveat = std::variant<RevokerCaveat, BudgetCaveat, NotSensitiveCaveat>;
 struct Token
 {
   Principal issuer;
-  SigningDevice signer; // the issuer itself where that is a device, and else the device that signs for it
-  LogPosition position;
+  SigningDevice signer;                // the issuer itself where that is a device, and else the device that signs for it
   std::optional<Delegation> authority; // what the issuer held; none for a device that hands on its own authority
   Principal holder;
   TokenTarget target;

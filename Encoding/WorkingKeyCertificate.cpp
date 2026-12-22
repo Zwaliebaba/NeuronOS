@@ -9,7 +9,7 @@ namespace Neuron::Encoding
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WorkingKeyCertificate>& _certificate) noexcept
 {
   DescribeName(_archive, _certificate.device);
-  DescribeLogPosition(_archive, _certificate.position);
+  DescribeLogPosition(_archive, _certificate.position, _certificate.device);
   Describe(_archive, _certificate.workingKeys);
   DescribeLifetime(_archive, _certificate.issuedAtNanoseconds, _certificate.expiresAtNanoseconds);
 }

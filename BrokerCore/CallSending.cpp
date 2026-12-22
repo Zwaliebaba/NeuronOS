@@ -170,7 +170,6 @@ bool CallSending::Sign(Sending& _sending, const std::optional<Encoding::ChainPla
                                          .evidence = asked.evidence,
                                          .route = {.signer = identity.signer->Name(),
                                                    .place = _place,
-                                                   .position = identity.log.Position(),
                                                    .receiver = asked.receiver,
                                                    .signedAtNanoseconds = identity.clock.NowNanoseconds(),
                                                    .timeLeftNanoseconds = _sending.deadlineNanoseconds - now,
