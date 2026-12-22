@@ -145,16 +145,20 @@ PROJECTS = {
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
   "InstanceCoreTests": "Tests/InstanceCoreTests",
   "FixtureCoreTests": "Tests/FixtureCoreTests",
+  "SystemTests": "Tests/SystemTests",
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "InstanceFuzz": "Fuzz/InstanceFuzz",
+  "NamesFuzz": "Fuzz/NamesFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "MergeFuzz": "Fuzz/MergeFuzz",
+  "RuntimeRecordsFuzz": "Fuzz/RuntimeRecordsFuzz",
+  "SyncFuzz": "Fuzz/SyncFuzz",
   "Hello": "Apps/Hello",
   "Caller": "Apps/Caller",
   "Ledger": "Apps/Ledger",
@@ -220,6 +224,8 @@ ALLOWED_DEPENDENCIES = {
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The fuzz target of a running instance: Runtime::Instance on made-up code, calls and answers (ADR-022).
   "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
+  # The names object's: PCode::ReadNameObject, and what it reads written back by the writer (ADR-098).
+  "NamesFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).
@@ -227,6 +233,7 @@ ALLOWED_DEPENDENCIES = {
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeRecordsFuzz": {"RuntimeServiceCore", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
@@ -243,12 +250,15 @@ ALLOWED_DEPENDENCIES = {
   "Rules": {"Crypto", "CoreLibrary"},
   "RulesTests": {"Rules", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
-  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  # Tests/PlatformTests/StoreContract.h holds what both ports are held to (ADR-113).
+  "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary", "PlatformTests"},
   # The services, their programs and the rest of ADR-042.
   "Session": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SessionTests": {"Session", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "Sync": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of the two readers of what object stores say to each other (ADR-062).
+  "SyncFuzz": {"Sync", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The stand-in for every service is also run in the suite's own process, on the simulated platform (ADR-056).
   "LauncherProbe": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -266,7 +276,9 @@ ALLOWED_DEPENDENCIES = {
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "FixtureCoreTests": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The suite holds what the tool writes against what reads it: the rules, the object store's index and judge, and the
+  # simulated platform; it makes its components with the assembler (ADR-066).
+  "FixtureCoreTests": {"FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -280,6 +292,8 @@ ALLOWED_DEPENDENCIES = {
   "Caller": {APP_COMPILER},
   "Ledger": {APP_COMPILER},
   "Tally": {APP_COMPILER},
+  # Two whole installations, simulated in one process, so every service is linked here and nowhere else (ADR-070).
+  "SystemTests": {"LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ObjectStoreCore", "RuntimeServiceCore", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

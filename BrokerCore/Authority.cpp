@@ -270,7 +270,9 @@ std::expected<void, Refusal> Authority::CheckIssued(const Encoding::SigningDevic
   {
     return {};
   }
-  if (!m_log.IsAccepted(_signer.device) || !m_log.AreAlgorithmsAccepted(certificate->workingKeys))
+  // Nothing tells a token that a thief made with a copied key from one made before, so after a lift it is given anew.
+  if (!m_log.IsAccepted(_signer.device) || !m_log.AreAlgorithmsAccepted(certificate->workingKeys) ||
+      !m_log.IsCertifiedAfterLifts(_signer.device, certificate->position))
   {
     return Refuse(Refusal::Revoked);
   }
@@ -384,6 +386,10 @@ std::expected<void, Refusal> Authority::CheckSigner(const Encoding::SigningDevic
       m_clock.IsTooFarAhead(certificate->issuedAtNanoseconds))
   {
     return Refuse(Refusal::Invalid);
+  }
+  if (!m_log.IsCertifiedAfterLifts(_signer.device, certificate->position))
+  {
+    return Refuse(Refusal::Revoked);
   }
   if (m_clock.HasPassed(certificate->expiresAtNanoseconds))
   {

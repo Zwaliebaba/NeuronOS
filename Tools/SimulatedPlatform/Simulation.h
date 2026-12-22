@@ -179,6 +179,10 @@ public:
   /// Every line written on any machine, in the order it was.
   [[nodiscard]] const std::vector<ConsoleLine>& ConsoleLines() const noexcept;
 
+  /// Damages a record a store holds, by its number from 0, as a failing disk might. If it was durable the store does not
+  /// open again; if it was not, it ends the store as a crash would. Read back, it is refused.
+  void DamageRecord(MachineNumber _machine, std::string_view _installation, std::string_view _store, std::uint64_t _record) noexcept;
+
   /// The records a store holds now, durable or not.
   [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecords(MachineNumber _machine, std::string_view _installation,
                                                                     std::string_view _store) const noexcept;

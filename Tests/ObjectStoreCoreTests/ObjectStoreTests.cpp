@@ -121,6 +121,26 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::ChainRead>(1) == Encoding::ChainRead{.stretch = {}, .signatures = {}, .isLast = true});
   }
 
+  TEST_METHOD(KeyEventsAreDroppedOnceTheirCauseIsHere)
+  {
+    const Bytes inception = Inception();
+    const Bytes spent = KeyEventAfter({KeyEventName(inception)}, 1'000);
+    const Bytes cause = KeyEventAfter({KeyEventName(inception)}, 2'000);
+    const auto commitEvent = [](const Bytes& _event)
+    { return Commit({Encoding::CommitKeyEvent{_event}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(_event))}}); };
+    const auto drop = Commit({Encoding::DropKeyEvents{.after = {KeyEventName(cause)}, .names = {KeyEventName(spent)}}});
+    const Conversation talk({commitEvent(inception), commitEvent(spent), drop, commitEvent(cause), drop, drop,
+                             Commit({Encoding::DropKeyEvents{.after = {}, .names = {KeyEventName(inception)}}}),
+                             BrokerToStore{Encoding::ReadKeyEvents{.start = 0}}});
+    const auto& answers = talk.machine.Told().brokerAnswers;
+    RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, answers.at(2));
+    Assert::IsTrue(answers.at(4).outcome == Outcome::Done && answers.at(5).outcome == Outcome::Done);
+    RequireAnswered(Outcome::Rejected, PCode::Detail::BadValue, answers.at(6));
+    const auto& read = talk.Broker<Encoding::KeyEventsRead>(7);
+    Assert::AreEqual(std::size_t{2}, read.events.size());
+    Assert::IsTrue(read.events[0].record == inception && read.events[1].record == cause);
+  }
+
   TEST_METHOD(ADeviceThatSaidNothingLacksEverything)
   {
     DeviceChain device(0x11);
@@ -245,8 +265,24 @@ public:
     const Records before = machine.Stored();
     machine.Start({Keep(TextBytes("one"))});
     Assert::IsTrue(machine.RunUntilAnswered());
-    Assert::AreEqual(ObjectStoreCore::EXIT_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
+    Assert::AreEqual(Encoding::STATUS_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
     Assert::IsTrue(machine.Stored() == before);
+    Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
+  }
+
+  TEST_METHOD(ADamagedStoreIsRefusedAndLeftAsItIs)
+  {
+    Machine machine(1);
+    machine.Start({Keep(TextBytes("one")), Keep(TextBytes("two")), Keep(TextBytes("three"))});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    machine.SwitchOff();
+    const Records before = machine.Stored();
+    machine.Simulation().DamageRecord(machine.Number(), ObjectStoreCoreTests::INSTALLATION, Encoding::OBJECT_STORE_NAME, 0);
+    machine.Start({Keep(TextBytes("four"))});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    Assert::AreEqual(Encoding::STATUS_STORE_DAMAGED, machine.Told().storeExitStatus.value_or(0));
+    Assert::AreEqual(std::size_t{0}, machine.Told().AnsweredCount(), L"it answered from a damaged store");
+    Assert::AreEqual(before.size(), machine.Stored().size());
     Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
   }
 

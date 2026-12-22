@@ -61,6 +61,8 @@ public:
   {
     RequireSample(SAMPLE_ITEM_PIECE, Encoding::StoreRecord(SamplePiece()), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
     RequireSample(SAMPLE_COMMIT_OF_EACH_KIND, Encoding::StoreRecord(SampleCommit()), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
+    const Encoding::StoreCommit drop{.entries = {Encoding::DropKeyEventsEntry{.names = {Name(0x42), Name(0x43)}}}};
+    RequireSample(SAMPLE_COMMIT_OF_A_DROP, Encoding::StoreRecord(drop), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
   }
 
   TEST_METHOD(APieceCarriesExactlyWhatItsPlaceSays)
@@ -123,6 +125,14 @@ public:
     Assert::IsTrue(Encoding::WriteStoreRecord(commit).has_value());
     commit.entries.emplace_back(kept);
     RequireRefused(EncodingFault::CountOutOfRange, commit);
+  }
+
+  TEST_METHOD(ADropGoesAlone)
+  {
+    const Encoding::KeptValueEntry kept{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = {}};
+    const Encoding::DropKeyEventsEntry drop{.names = {Name(0x42)}};
+    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {kept, drop}});
+    RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{.entries = {Encoding::DropKeyEventsEntry{}}});
   }
 
   TEST_METHOD(ACommitThatWouldNotFitInOneRecordIsRefused)

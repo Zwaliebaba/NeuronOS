@@ -1,12 +1,14 @@
 // Tests/PlatformTests/StoreTests.cpp
 //
-// Byte stores through the platform contract, in real files on the machine the suite runs on (ADR-025, ADR-035). What a
+// Byte stores through the platform contract, in real files on the machine the suite runs on (ADR-025, ADR-035, ADR-112,
+// ADR-113). What every port does alike of reading back and removing is in StoreContract.h. What a
 // loss of power does is in StoreLogTests.cpp, on a simulated disk. What the end of a process does is here:
 // Tests/PortProbe writes a store, confined, and is stopped in the middle of it.
 #include "pch.h"
 
 #include "Platform/OpenPort.h"
 #include "Platform/Port.h"
+#include "Tests/PlatformTests/StoreContract.h"
 
 #include <windows.h>
 
@@ -207,11 +209,95 @@ void EndProbe(Platform::Port& _port, const Probe& _probe)
   }
 }
 
+/// The machine this runs on, for StoreContract.h.
+class RealWorld
+{
+public:
+  explicit RealWorld(std::wstring_view _test)
+    : m_installation(EmptyInstallation(_test)),
+      m_port(OpenIn(m_installation))
+  {
+  }
+
+  [[nodiscard]] Platform::Port& Port() const
+  {
+    return *m_port;
+  }
+
+  void StartAgain()
+  {
+    m_port.reset();
+    m_port = OpenIn(m_installation);
+  }
+
+  /// The port lets nobody else write to an open store, so this writes through the port's own handle to the file, which
+  /// it looks for among this process's.
+  void Damage(std::wstring_view _name, Platform::RecordPlace _place) const
+  {
+    const std::filesystem::path path = StorePath(m_installation, _name);
+    constexpr ULONG HANDLE_VALUE_MAX = 0x10000;
+    constexpr ULONG HANDLE_STEP = 4;
+    bool isDone = false;
+    for (ULONG value = HANDLE_STEP; value < HANDLE_VALUE_MAX && !isDone; value += HANDLE_STEP)
+    {
+      const HANDLE file = ULongToHandle(value);
+      std::array<wchar_t, 1024> name{};
+      if (GetFileType(file) != FILE_TYPE_DISK || GetFinalPathNameByHandleW(file, name.data(), static_cast<DWORD>(name.size()), 0) == 0 ||
+          !std::wstring_view(name.data()).ends_with(path.filename().native()))
+        continue;
+      OVERLAPPED at{};
+      at.Offset = static_cast<DWORD>(static_cast<std::uint64_t>(_place) + 8); // the first of the record's own bytes
+      constexpr char OTHER = '#';
+      DWORD written = 0;
+      isDone = WriteFile(file, &OTHER, 1, &written, &at) != FALSE;
+    }
+    Assert::IsTrue(isDone, L"the port's file was not found");
+  }
+  void Damage(std::string_view _name, std::uint64_t /*_number*/, Platform::RecordPlace _place) const
+  {
+    Damage(std::wstring(_name.begin(), _name.end()), _place);
+  }
+
+private:
+  std::filesystem::path m_installation;
+  std::unique_ptr<Platform::Port> m_port;
+};
+
 } // namespace
 
 TEST_CLASS(StoreTests)
 {
 public:
+  TEST_METHOD(RecordsAreReadBackByTheirPlaces)
+  {
+    RealWorld world(L"Places");
+    StoreContract::RecordsAreReadBackByTheirPlaces(world);
+  }
+
+  TEST_METHOD(OnlyAPlaceInAnOpenStoreIsRead)
+  {
+    RealWorld world(L"OnlyPlaces");
+    StoreContract::OnlyAPlaceInAnOpenStoreIsRead(world);
+  }
+
+  TEST_METHOD(ADamagedRecordIsRefusedAndSoIsItsStore)
+  {
+    RealWorld world(L"Damaged");
+    StoreContract::ADamagedRecordIsRefusedAndSoIsItsStore(world);
+  }
+
+  TEST_METHOD(ARemovedStoreIsGoneAndItsNameIsFree)
+  {
+    RealWorld world(L"Removed");
+    StoreContract::ARemovedStoreIsGoneAndItsNameIsFree(world);
+  }
+
+  TEST_METHOD(ARemovalNobodyWaitsForLeavesTheStoreWholeOrGone)
+  {
+    RealWorld world(L"RemovedUnheard");
+    StoreContract::ARemovalNobodyWaitsForLeavesTheStoreWholeOrGone(world);
+  }
+
   TEST_METHOD(AStoreGivesBackWhatWasMadeDurableInOrder)
   {
     const auto installation = EmptyInstallation(L"InOrder");
@@ -339,20 +425,42 @@ public:
     FlushAll(*port, store, 3);
     port.reset();
 
+    // Half a record after them, as a process leaves that is stopped while it writes: a length of 8, and 3 bytes of it.
     const auto path = StorePath(installation, L"chunks");
     const auto wholeBytes = std::filesystem::file_size(path);
-    std::filesystem::resize_file(path, wholeBytes - 1);
+    // Text mode would change a line end, and there is none in it.
+    std::ofstream(path, std::ios::app) << std::string("\x08\0\0\0crc!abc", 11);
     port = OpenIn(installation);
     store = OpenWhole(*port, "chunks");
-    Assert::IsTrue(std::vector<std::string>{"one", "two"} == store.records);
-    Assert::AreEqual<std::uint64_t>(8 + 4, store.cutBytes);
-    Assert::AreEqual<std::uint64_t>(wholeBytes - 13, std::filesystem::file_size(path));
+    Assert::IsTrue(std::vector<std::string>{"one", "two", "three"} == store.records);
+    Assert::AreEqual<std::uint64_t>(11, store.cutBytes);
+    Assert::AreEqual<std::uint64_t>(wholeBytes, std::filesystem::file_size(path));
     Assert::IsTrue(port->Append(store.id, Bytes("four")).has_value());
-    FlushAll(*port, store, 3);
+    FlushAll(*port, store, 4);
     port->CloseStore(store.id);
     store = OpenWhole(*port, "chunks");
-    Assert::IsTrue(std::vector<std::string>{"one", "two", "four"} == store.records);
+    Assert::IsTrue(std::vector<std::string>{"one", "two", "three", "four"} == store.records);
     Assert::AreEqual<std::uint64_t>(0u, store.cutBytes);
+  }
+
+  TEST_METHOD(AStoreThatMissesADurableByteIsLeftAsItIs)
+  {
+    const auto installation = EmptyInstallation(L"Shorter");
+    auto port = OpenIn(installation);
+    const Store store = OpenWhole(*port, "chunks");
+    for (const std::string_view record : {std::string_view("one"), std::string_view("two")})
+      Assert::IsTrue(port->Append(store.id, Bytes(record)).has_value());
+    FlushAll(*port, store, 2);
+    port.reset();
+
+    const auto path = StorePath(installation, L"chunks");
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
+    const std::string before = ReadFile(path);
+    port = OpenIn(installation);
+    StartOpening(*port, "chunks");
+    Assert::IsTrue(Expect<Platform::StoreFailed>(*port).fault == Platform::PortFault::Damaged);
+    port.reset();
+    Assert::IsTrue(before == ReadFile(path));
   }
 
   TEST_METHOD(AFileThatIsNoStoreFailsAndIsLeftAsItIs)
@@ -365,7 +473,7 @@ public:
     auto port = OpenIn(installation);
     const auto id = StartOpening(*port, "chunks");
     const auto failed = Expect<Platform::StoreFailed>(*port);
-    Assert::IsTrue(failed.store == id && failed.fault == Platform::PortFault::Failed);
+    Assert::IsTrue(failed.store == id && failed.fault == Platform::PortFault::Damaged);
     Assert::AreEqual(text, ReadFile(path));
     // It is closed: its number names nothing, and its name can be opened again.
     Assert::IsTrue(IsFault(port->Append(id, Bytes("x")), Platform::PortFault::Invalid));

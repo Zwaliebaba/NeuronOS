@@ -28,9 +28,13 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// How much the index holds before it takes nothing more (AGENTS.md R16). The port gives a store's records only when it
-/// is opened, so all that is stored is in memory. ADR-054 says what has to change before large blobs.
+/// How much the index holds before it takes nothing more (AGENTS.md R16). All that is stored is in memory,
+/// and ADR-054 says what has to change before large blobs.
 inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
+
+/// What a link of a chain counts for. The item it was made with may be dropped while the link stays, so it is counted by
+/// itself, at about what the maps need for it.
+inline constexpr std::uint64_t LINK_BYTES = 512;
 
 enum class StoreFault : std::uint32_t
 {
@@ -51,7 +55,8 @@ enum class StoreFault : std::uint32_t
   ChainMoved,         // an item of this device's that does not follow the end of its chain
   HeadsMoved,         // a write by the deciding device that does not follow the object's one head
   NotDecidedHere,     // a write of this device's to an object another device decides or writes
-  IntentKnown         // an intent that has a record already
+  IntentKnown,        // an intent that has a record already
+  RestedOn            // a key event that would be dropped, and that one which stays rests on
 };
 
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
@@ -84,7 +89,8 @@ struct HeldCredential
 struct HeldKeyEvent
 {
   Crypto::Hash256 name{};
-  Crypto::Hash256 subject{}; // of its signatures: its link if it has a place on a chain, and otherwise its name
+  Crypto::Hash256 subject{};            // of its signatures: its link if it has a place on a chain, and otherwise its name
+  std::vector<Crypto::Hash256> restsOn; // the key events that have to be here for as long as this one is
   std::vector<std::uint8_t> bytes;
 };
 
@@ -121,8 +127,13 @@ struct NewSignatures
   std::vector<std::uint8_t> bytes;
 };
 
+struct DroppedKeyEvents
+{
+  std::set<Crypto::Hash256> names; // each of an event that is here
+};
+
 using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
-                                Encoding::KeptValueEntry>;
+                                Encoding::KeptValueEntry, DroppedKeyEvents>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.
@@ -157,8 +168,12 @@ public:
   [[nodiscard]] const std::vector<std::uint8_t>* FindKeptValue(Encoding::KeepingService _service,
                                                                const Crypto::Hash256& _name) const noexcept;
 
-  /// In the order they came, which never changes.
+  /// In the order they came, so each after those it rests on. One that is dropped leaves the list, and one that comes again
+  /// is at the end.
   [[nodiscard]] const std::vector<HeldKeyEvent>& KeyEvents() const noexcept;
+  /// Rises whenever key events were dropped. While it is the same, the list has only grown at its end.
+  [[nodiscard]] std::uint64_t KeyEventDropCount() const noexcept;
+  /// In the order they came, which never changes.
   [[nodiscard]] const std::vector<HeldCredential>& CredentialsHeld() const noexcept;
 
   /// A service's kept values by name, in ascending order.
@@ -168,6 +183,11 @@ public:
   [[nodiscard]] bool HoldsRecord(const Crypto::Hash256& _name) const noexcept;
   /// Whether a link is on a chain that is here, its item here or not.
   [[nodiscard]] bool HoldsLink(const Crypto::Hash256& _link) const noexcept;
+  /// Where a link that is here stands: its device's name and its number.
+  [[nodiscard]] const std::pair<Crypto::Hash256, std::uint64_t>* FindLink(const Crypto::Hash256& _link) const noexcept;
+
+  /// What is here of every device's signing chain, by the devices' names.
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldChain>& Chains() const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
 
@@ -192,6 +212,11 @@ private:
   void TakePart(Encoding::ChainLinkEntry& _part) noexcept;
   void TakePart(Encoding::ServedIntent& _part) noexcept;
   void TakePart(Encoding::KeptValueEntry& _part) noexcept;
+  void TakePart(DroppedKeyEvents& _part) noexcept;
+
+  /// Whether this is over the last link of a chain that some key group signed, and so vouches for all before it.
+  [[nodiscard]] bool IsLatestSigned(const Crypto::Hash256& _link) const noexcept;
+  void DropSignatures(const Crypto::Hash256& _subject) noexcept;
 
   /// Puts an entry on its device's chain, and makes the chain's line as long as it now goes.
   void TakeLink(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
@@ -208,6 +233,9 @@ private:
   std::map<Crypto::Hash256, std::pair<Crypto::Hash256, std::uint64_t>> m_links;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_signatures;
   std::vector<HeldKeyEvent> m_keyEvents;
+  std::uint64_t m_keyEventDropCount = 0;
+  /// Links of dropped key events whose signatures are still needed for the chain.
+  std::set<Crypto::Hash256> m_signedForTheChain;
   std::vector<HeldCredential> m_credentials;
   /// The key events and the credentials, for asking whether one is here.
   std::set<Crypto::Hash256> m_names;

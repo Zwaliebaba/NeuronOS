@@ -20,14 +20,20 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   IpcFuzz         the seeds are scripts of what happens to one end of a connection, in the target's own steps
                   (Fuzz/IpcFuzz/IpcFuzz.cpp), made by ipc_scripts below.
 
+  NamesFuzz       the seeds are the objects of names and source lines that ncc writes beside those components.
+
   StoreFuzz       the seeds are byte stores, framed here as ADR-025 says: whole, torn, damaged and barely begun. It
                   needs neither ncc nor Pasm.
 
   EncodingFuzz    the seeds are Build/EncodingSamples.py's: every record of the canonical encodings, as that script's
                   own writer has it, behind the byte that says which record it is (ADR-043).
 
+  RuntimeRecordsFuzz the seeds are the runtime service's stored records, held here as bytes that
+                  Tests/RuntimeServiceCoreTests/RecordTests.cpp pins to the writer (ADR-060). It needs neither ncc nor Pasm.
   ServiceCallsFuzz the seeds are Build/ServiceCallSamples.py's: every call between the services and every answer,
                   behind the byte that says which reader it is for (ADR-111).
+  SyncFuzz        the seeds are Build/SyncSamples.py's: every question and every answer between object stores, behind
+                  the byte that says which of the two readers it is for (ADR-062).
 
   MergeFuzz       the seeds are the contents of changes to merge objects, written here as ADR-053 says: one of each
                   kind of operation, on the object itself and on a nested one, naming this change and another.
@@ -62,6 +68,7 @@ import sys
 
 import EncodingSamples
 import ServiceCallSamples
+import SyncSamples
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 APPS = ROOT / "Apps"
@@ -510,6 +517,18 @@ def copy_components(arguments, seeds):
   return True
 
 
+def copy_names(arguments, seeds):
+  """The objects of names and source lines that ncc wrote beside the seed components."""
+  components = compiled_components(arguments)
+  if components is None:
+    return False
+  written = [path for path in (component.with_suffix(".names") for component in components) if path.is_file()]
+  for names in written:
+    shutil.copy(names, seeds / names.name)
+  print(f"RunFuzz: {len(written)} objects of names and source lines written by ncc")
+  return bool(written)
+
+
 def descriptions_in(component):
   """The descriptions in a component's interface section, by its framing alone: a count and a zero, then for each
   interface its role, the size of its description and the description, filled up with zeros to 8 bytes."""
@@ -600,6 +619,52 @@ def write_service_call_samples(_, seeds):
   return True
 
 
+def write_sync_samples(_, seeds):
+  if SyncSamples.OUTPUT.read_text(encoding="utf-8") != SyncSamples.header():
+    print("RunFuzz: the known answers of sync are out of date; run Build/SyncSamples.py", file=sys.stderr)
+    return False
+  samples = SyncSamples.samples()
+  for sample, is_answer, data in samples:
+    (seeds / f"{sample}.message").write_bytes(SyncSamples.fuzz_seed(is_answer, data))
+  print(f"RunFuzz: {len(samples)} samples of what object stores say to each other written")
+  return True
+
+
+def write_runtime_records(_arguments, seeds):
+  """The runtime service's stored records, as RuntimeServiceCore/RuntimeRecords.cpp writes them.
+
+  Tests/RuntimeServiceCoreTests/RecordTests.cpp holds the same bytes and fails when the writer makes others, so these
+  can't fall behind the layout unseen. The first byte says which reader a seed is for.
+  """
+  records = {
+    "Activation": b"\0" + bytes.fromhex(
+    "0100010a010000000000000000000000000000000000000000000000000000000000010b0100000000000000000000000000"
+    "00000000000000000000000000000000010300000000000000020000000c0100000000000000000000000000000000000000"
+    "00000000000000000000010c0200000000000000000000000000000000000000000000000000000000000102000000000000"
+    "00000000000d0100000000000000000000000000000000000000000000000000000000000101020000000000000000000000"
+    "0000000000000000000000000000000000000102000000000000000d02000000000000000000000000000000000000000000"
+    "0000000000000000010101000000000000000000000000000000000000000000000000000000000001010100000000010300"
+    "0000010203"
+    ),
+    "KeptIntent": b"\0" + bytes.fromhex(
+    "01000202010000000000000000000000000000000000000000000000000000000000010a0200000000000000000000000000"
+    "0000000000000000000000000000000001070000000000000000943577000000000202000000000000000000000000000000"
+    "0000000000000000000000000000010109010000000000000000000000000000000000000000000000000000000000010109"
+    "0200000000000000000000000000000000000000000000000000000000000103020000000000000000000000000000000000"
+    "0000000000000000000000000101000000080000000500000000000000010102000000000000000000000000000000000000"
+    "000000000000000000000001010000b49376e2fa18020e0e000000"
+    ),
+    "Answer": b"\1" + bytes.fromhex(
+    "010001000000000103000000010203"
+    ),
+  }
+  for name, record in records.items():
+    (seeds / f"{name}.record").write_bytes(record)
+    (seeds / f"{name}Cut.record").write_bytes(record[: len(record) // 2])
+  print(f"RunFuzz: {2 * len(records)} runtime records written")
+  return True
+
+
 def u16(value):
   return value.to_bytes(2, "little")
 
@@ -643,24 +708,33 @@ def crc32c(data):
 
 
 def write_stores(_arguments, seeds):
-  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one."""
+  """Byte stores as Platform/StoreLog.h frames them, and what a crash or a bad disk makes of one. The first byte of each
+  says what its first pages are (Fuzz/StoreFuzz/StoreFuzz.cpp)."""
   def framed(record):
     length = len(record).to_bytes(4, "little")
     return length + crc32c(length + record).to_bytes(4, "little") + record
 
-  header = b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4)
-  records = [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))]
-  whole = header + b"".join(framed(record) for record in records)
+  def mark(end, count):
+    said = end.to_bytes(8, "little") + count.to_bytes(8, "little")
+    return said + crc32c(said).to_bytes(4, "little")
+
+  as_it_is, with_pages, with_mark, with_true_mark, with_removal = (bytes([asked]) for asked in (0, 1, 3, 5, 9))
+  records = b"".join(framed(record) for record in [b"", b"a", b"a record of some length", bytes(64), bytes(range(256))])
+  start = 4 * 4096
   stores = {
-    "Empty": header,
-    "One": header + framed(b"one"),
-    "Whole": whole,
-    "Torn": whole[:-3],
-    "TornHeader": whole + framed(b"next")[:5],
-    "Zeros": whole + bytes(32),
-    "Damaged": whole[:40] + bytes([whole[40] ^ 1]) + whole[41:],
-    "BarelyBegun": header[:7],
-    "LaterVersion": header[:8] + b"\2" + whole[9:],
+    "Empty": with_pages,
+    "One": with_pages + framed(b"one"),
+    "OneDurable": with_true_mark + framed(b"one"),
+    "OneDurableDamaged": with_true_mark + framed(b"one")[:-1] + b"x",
+    "Whole": with_pages + records,
+    "WholeDurable": with_mark + mark(start + len(records), 5) + records,
+    "DurableTooFar": with_mark + mark(start + len(records) + 1, 5) + records,
+    "Torn": with_pages + records[:-3],
+    "TornHeader": with_pages + records + framed(b"next")[:5],
+    "Zeros": with_pages + records + bytes(32),
+    "Removed": with_removal + records,
+    "BarelyBegun": as_it_is + b"NCSTORE",
+    "OtherVersion": as_it_is + b"NCSTORE\0" + (1).to_bytes(4, "little") + bytes(4) + records,
   }
   for name, store in stores.items():
     (seeds / f"{name}.store").write_bytes(store)
@@ -762,13 +836,16 @@ SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
+  "NamesFuzz": copy_names,
   "StoreFuzz": write_stores,
   "GateFuzz": gate_scripts,
   "IpcFuzz": ipc_scripts,
   "EncodingFuzz": write_encoding_samples,
   "ServiceCallsFuzz": write_service_call_samples,
+  "SyncFuzz": write_sync_samples,
   "MergeFuzz": write_merge_contents,
   "InstanceFuzz": make_programs,
+  "RuntimeRecordsFuzz": write_runtime_records,
 }
 
 

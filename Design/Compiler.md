@@ -467,9 +467,9 @@ NcResult result = NcConsoleWrite(NC_IMPORT(NcConsole), NcConsoleStreamOutput, TE
 
 - **The generator notes the function, the file and the line of every word it writes, from the
   first version.** Adding that later would mean going back through every place a word is made.
-- **The core returns those notes as data beside the component.** How they are written as an
-  object is still deferred ([Components.md](Components.md#deferred)), and until it is settled
-  the front writes nothing of them.
+- **The core writes those notes as the object beside the component**
+  ([ADR-098](ADR/ADR-098-names-and-source-lines.md)), and the front writes it to a file: the
+  component's name with `.component` replaced by `.names`.
 
 ## What C means here
 
@@ -706,7 +706,6 @@ Decided later. Not to be read as decided by omission.
 - **Going on after an error in a directive.** One ends its translation unit
   ([ADR-028](ADR/ADR-028-several-errors-from-one-compile.md)).
 - **A function of more than 65,536 slots.**
-- **The names-and-lines object's format**, with Components.md.
 - **The library itself**: which of the standard's headers it has, stage by stage.
 - **A component that imports the same interface more than once.**
 - **Debugging**, with Components.md.

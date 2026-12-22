@@ -28,6 +28,8 @@ public:
   /// Opens the file, making it empty if there is none, and keeps every other process from writing to it. Failed if
   /// another has it open.
   [[nodiscard]] static std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> Open(const std::wstring& _path) noexcept;
+  /// The same, or nothing if there is no such file.
+  [[nodiscard]] static std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> OpenPresent(const std::wstring& _path) noexcept;
 
   WindowsStoreFile(std::wstring _path, HANDLE _file) noexcept;
   ~WindowsStoreFile() override;
@@ -44,12 +46,14 @@ public:
   [[nodiscard]] std::expected<void, PortFault> Flush() noexcept override;
 
 private:
-  [[nodiscard]] std::expected<void, PortFault> ReadBlock(std::uint64_t _blockOffset) noexcept;
-  void StopReading() noexcept;
+  [[nodiscard]] static std::expected<std::unique_ptr<WindowsStoreFile>, PortFault> OpenAs(const std::wstring& _path,
+                                                                                          DWORD _disposition) noexcept;
+  [[nodiscard]] std::expected<void, PortFault> ReadBlock(std::uint64_t _offset) noexcept;
 
   std::wstring m_path;
   HANDLE m_file;
-  // While the store is read: a second handle that goes around the cache, and the one block read last.
+  // Once anything has been read: a second handle that goes around the cache, and the block read last, which is forgotten
+  // when anything is written.
   HANDLE m_reading = INVALID_HANDLE_VALUE;
   std::uint8_t* m_block = nullptr;
   std::uint64_t m_blockOffset = 0;

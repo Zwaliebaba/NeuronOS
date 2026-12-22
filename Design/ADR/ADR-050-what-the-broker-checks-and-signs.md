@@ -67,6 +67,9 @@ framing of a message and of its credentials is read from whoever sent it. Those 
 ### What is judged by the clock and what is not
 
 - **Whether a call may be made now** goes by the clock and by every suspension the broker knows of.
+- **After a suspension is lifted a device needs a new certificate**, unless the lift accepts everything it signed. A
+  working key that was copied while the device was away gives no call and no token again. Tokens the device issued
+  before are given anew, because nothing tells them from those a thief made.
 - **Whether a change counts** goes by the position it cites and by nothing else, since every device has to come to the
   same answer (AGENTS.md R25). A change above its signer's cut is held and not dropped.
 - **The clock is never earlier than the time floor.** The floor moves up with every signed time that is taken, and is

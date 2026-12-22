@@ -24,7 +24,10 @@ enum class PortFault : std::uint32_t
   /// The platform has no more of something: memory, processes, handles, room on the disk.
   Exhausted = 5,
   /// The platform failed in a way the port cannot place among the kinds above.
-  Failed = 6
+  Failed = 6,
+  /// What was stored is not there as it was stored, or is not what this build stores. Asking again gives the same
+  /// answer, and nothing was changed: it takes a person, or another copy.
+  Damaged = 7
 };
 
 } // namespace Neuron::Platform

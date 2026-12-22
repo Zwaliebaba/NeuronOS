@@ -379,6 +379,44 @@ public:
     Refused(scene.Rules().CheckSigner(scene.house.devices[EDGE].Signer()), Refusal::Revoked);
   }
 
+  TEST_METHOD(ALiftedDeviceNeedsANewWorkingKeyCertificate)
+  {
+    const auto check = [](const auto& _accepted, bool _isRenewed, const std::optional<Refusal>& _expected)
+    {
+      Household house;
+      const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, {});
+      const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
+      Books books(house);
+      const Hash256 token = books.Hold(house.Token(LAPTOP, ObjectPrincipal(house.starter), house.counter, RIGHT_INVOKE));
+      const Hash256 hosting = books.Hold(house.Hosting(CENTER, house.starter, EDGE, house.task));
+      books.TakeEvent(suspension);
+      house.position = {name};
+      house.AddRootEvent(Encoding::LiftSuspension{.device = house.devices[LAPTOP].name, .accepted = _accepted});
+      books.TakeEvent(house.events.back());
+      Assert::IsTrue(books.identity->log.IsAccepted(house.devices[LAPTOP].name), L"the lift did not count");
+      if (_isRenewed)
+      {
+        house.position.push_back(Filled(0xEE)); // an event that is not here
+        Assert::IsTrue(books.identity->log.IsCertifiedAfterLifts(house.devices[LAPTOP].name, house.position));
+        house.position.pop_back();
+        house.Certify(house.devices[LAPTOP], WALL_START - DAY, WALL_START + 365 * DAY);
+        books.Hold(house.devices[LAPTOP].certificate);
+      }
+      const auto signer = books.identity->authority.CheckSigner(house.devices[LAPTOP].Signer());
+      Assert::IsTrue(_expected ? !signer && signer.error() == *_expected : signer.has_value());
+      // A token of before the lift stays under the old certificate, however the device goes on.
+      const auto grant = books.identity->authority.FindGrant(ObjectPrincipal(house.starter), house.devices[EDGE].name,
+                                                             {.object = house.counter, .delegation = Encoding::Delegation{token, hosting}});
+      Assert::AreEqual(std::holds_alternative<Encoding::AcceptEverything>(
+                         std::variant<Encoding::AcceptNothing, Encoding::AcceptEverything, Encoding::AcceptUpTo>(_accepted)),
+                       grant.has_value());
+    };
+    check(Encoding::AcceptNothing{}, false, Refusal::Revoked);
+    check(Encoding::AcceptNothing{}, true, {});
+    check(Encoding::AcceptUpTo{.last = {.number = 1, .hash = Filled(3)}}, false, Refusal::Revoked);
+    check(Encoding::AcceptEverything{}, false, {});
+  }
+
   TEST_METHOD(ARemovedSigner)
   {
     Household house;

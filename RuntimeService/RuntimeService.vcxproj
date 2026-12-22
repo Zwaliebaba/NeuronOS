@@ -124,6 +124,9 @@
     <ProjectReference Include="..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\Rules\Rules.vcxproj">
+      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Runtime\Runtime.vcxproj">
       <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
     </ProjectReference>

@@ -76,6 +76,11 @@ public:
   /// Whether a device was one of yours at a position.
   [[nodiscard]] Membership MembershipAt(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
+  /// Whether a certificate that cites this position was made after every lift that asks for a new working key. A lift that
+  /// accepts everything asks for none: the device never left your hands. An event the position names and that is not here
+  /// is passed over, because a lift that this device knows of is here.
+  [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
+
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;

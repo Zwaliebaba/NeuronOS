@@ -9,8 +9,8 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Crc32c.cpp" />
     <ClCompile Include="Port.cpp" />
-    <ClCompile Include="Program.cpp" />
     <ClCompile Include="StoreLog.cpp" />
+    <ClCompile Include="Program.cpp" />
     <ClCompile Include="Windows\UdpSocket.cpp">
       <Filter>Windows</Filter>
     </ClCompile>
@@ -33,9 +33,9 @@
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
-    <ClInclude Include="Program.h" />
     <ClInclude Include="StoreFile.h" />
     <ClInclude Include="StoreLog.h" />
+    <ClInclude Include="Program.h" />
     <ClInclude Include="UdpAddress.h" />
     <ClInclude Include="Windows\ExclusiveLock.h">
       <Filter>Windows</Filter>

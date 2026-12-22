@@ -153,12 +153,14 @@
     <ClCompile Include="ComponentParts.cpp" />
     <ClCompile Include="ConstantPool.cpp" />
     <ClCompile Include="InterfaceParts.cpp" />
+    <ClCompile Include="NameWriter.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="ComponentParts.h" />
     <ClInclude Include="ConstantPool.h" />
     <ClInclude Include="InterfaceParts.h" />
+    <ClInclude Include="NameWriter.h" />
     <ClInclude Include="WriteFault.h" />
   </ItemGroup>
   <ItemGroup>

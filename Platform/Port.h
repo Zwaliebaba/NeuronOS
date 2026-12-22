@@ -42,7 +42,9 @@ inline constexpr std::size_t UDP_BYTES_IN_FLIGHT_MAX = std::size_t{1} << 20u;
 inline constexpr std::size_t STORE_NAME_BYTES_MAX = 32;
 inline constexpr std::size_t STORE_RECORD_BYTES_MAX = std::size_t{4} << 20u;
 inline constexpr std::size_t STORE_BYTES_IN_FLIGHT_MAX = std::size_t{16} << 20u;
-/// The stores one process may have open at a time. One more is Exhausted.
+/// The records of one store that may be asked for and not yet given. One more is Full, until the next arrives.
+inline constexpr std::size_t STORE_READ_COUNT_MAX = 64;
+/// The stores one process may have open or be removing at a time. One more is Exhausted.
 inline constexpr std::size_t STORE_COUNT_MAX = 16;
 
 /// One line of text, without its end, and how much may wait to be written.
@@ -161,14 +163,21 @@ public:
   /// Opens one of the installation's byte stores by name, making it empty if there is none. Its records arrive as
   /// RecordRead, then StoreOpened, and only then does it take appends: before that Append and Flush are Invalid. Names
   /// that differ only in case are different stores. A name this process has open already is Invalid; one that another
-  /// process has open ends in StoreFailed. A process that was not granted storage is Denied, and one that belongs to
-  /// no installation is Invalid.
+  /// process has open ends in StoreFailed, and so does one in which a durable record is damaged. A process that was not
+  /// granted storage is Denied, and one that belongs to no installation is Invalid.
   [[nodiscard]] virtual std::expected<StoreId, PortFault> OpenStore(std::string_view _name) noexcept = 0;
 
   /// Appends one record of at most STORE_RECORD_BYTES_MAX, which may be empty. Full if too much is waiting to be
   /// written, and then StoreWritable says when to try again; Closed if the store has failed and StoreFailed is still
-  /// to come. An appended record is durable only once StoreDurable has counted it. The bytes are copied.
-  [[nodiscard]] virtual std::expected<void, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept = 0;
+  /// to come. An appended record is durable only once StoreDurable has counted it. The bytes are copied. The place is the
+  /// one to read the record back by.
+  [[nodiscard]] virtual std::expected<RecordPlace, PortFault> Append(StoreId _store, std::span<const std::uint8_t> _bytes) noexcept = 0;
+
+  /// Asks for a record of an open store again, by the place that came with it. RecordRead follows, or RecordRefused. A
+  /// record can be read back before it is durable, and reading it says nothing about that. Full if STORE_READ_COUNT_MAX
+  /// are being read; Invalid for a place no record of this store can have, and Closed as for Append. A place that is
+  /// another store's, or was a record's that a crash took, may give any record or none.
+  [[nodiscard]] virtual std::expected<void, PortFault> ReadRecord(StoreId _store, RecordPlace _place) noexcept = 0;
 
   /// Asks for every record appended so far to be made durable. A StoreDurable that counts them all follows, also when
   /// they already were, or StoreFailed says that they may not be. One StoreDurable may answer several calls.
@@ -177,6 +186,13 @@ public:
   /// Closes a store, and nothing more is heard of it. What StoreDurable had not counted may be there when it is opened
   /// again, up to some record and none after it, or may be gone.
   virtual void CloseStore(StoreId _store) noexcept = 0;
+
+  /// Removes a store with every record in it: StoreRemoved follows, or StoreFailed. A store that does not exist is
+  /// removed at once. A crash before StoreRemoved leaves the store whole or gone, and if it is gone its space may only be
+  /// freed when it is opened or removed again. The name can be used again after StoreRemoved. A name this process has
+  /// open is Invalid; one that another process has open ends in StoreFailed. Otherwise the answers are OpenStore's. If the
+  /// number is closed first, nothing more is heard of it, and the store is whole or gone.
+  [[nodiscard]] virtual std::expected<StoreId, PortFault> RemoveStore(std::string_view _name) noexcept = 0;
 
   // ── Console ──
 

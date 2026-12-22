@@ -8,8 +8,10 @@
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "ObjectStoreCore/StoreSync.h"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace Neuron::ObjectStoreCore
 {
@@ -18,7 +20,10 @@ namespace Neuron::ObjectStoreCore
 inline constexpr std::size_t ANSWER_PART_BYTES_MAX = std::size_t{1} << 20u;
 
 /// What a request brings to be stored is taken out of it.
-[[nodiscard]] Encoding::BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, Encoding::BrokerToStore& _request) noexcept;
-[[nodiscard]] Encoding::RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, Encoding::RuntimeToStore& _request) noexcept;
+/// What is about the other devices' stores is sync's to answer, and sync is told of a commit they are to hear of.
+[[nodiscard]] Encoding::BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Encoding::BrokerToStore& _request,
+                                                         std::uint64_t _nowNanoseconds) noexcept;
+[[nodiscard]] Encoding::RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, const StoreSync& _sync,
+                                                           Encoding::RuntimeToStore& _request) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

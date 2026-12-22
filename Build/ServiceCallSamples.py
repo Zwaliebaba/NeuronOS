@@ -182,6 +182,7 @@ def broker_and_store():
     ("BrokerToStore", False): {
       "CommitEntries": request(1, listed(entries)),
       "CommitCreation": request(1, listed([u8(1) + sized(b"\x31") + sized(b"")])),
+      "CommitDrop": request(1, listed([u8(9) + listed([name(0x41)]) + listed([name(0x42), name(0x43)])])),
       "ReadKeyEvents": request(2, u64(2)),
       "ReadStoredCredentials": request(3, u64(2)),
       "ReadChain": request(4, name(0x14) + u64(7)),
@@ -212,7 +213,7 @@ def broker_and_store():
       "ReadSyncScope": request(5, name(0x14)),
     },
     ("StoreToBroker", True): {
-      "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3)])),
+      "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),
       "CredentialsTaken": done(2, listed([u8(3)])),
       "ChainTaken": done(3, u64(8)),
       "SyncCarried": done(4, sized(b"\x51")),

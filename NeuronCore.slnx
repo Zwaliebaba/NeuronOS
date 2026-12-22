@@ -400,6 +400,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/SystemTests/SystemTests.vcxproj" Id="6d0e4b52-93a7-4c1f-8e35-2a7c51f09b64">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/Fuzz/">
     <Project Path="Fuzz/CallValuesFuzz/CallValuesFuzz.vcxproj" Id="236198f7-523b-40b8-a092-d365337eade8">
@@ -472,7 +478,27 @@
       <Build Solution="Asan|*" Project="false" />
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
+    <Project Path="Fuzz/NamesFuzz/NamesFuzz.vcxproj" Id="7c0e2b4a-91d3-4e5f-a6b8-2d4f8e1c9a37">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
     <Project Path="Fuzz/ServiceCallsFuzz/ServiceCallsFuzz.vcxproj" Id="e3b6f0c2-5d18-4a97-8c41-0f2a9b7d6e35">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/SyncFuzz/SyncFuzz.vcxproj" Id="7c4d2e9a-3b1f-4e86-a5d0-9f2c6b8e1a47">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Debug|*" Project="Fuzz" />
       <BuildType Solution="Release|*" Project="Fuzz" />
@@ -493,6 +519,16 @@
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Fuzz/InstanceFuzz/InstanceFuzz.vcxproj" Id="58ab1ec2-447a-4faa-91a8-9f6aa0b80114">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/RuntimeRecordsFuzz/RuntimeRecordsFuzz.vcxproj" Id="7c2e9a41-3b6d-4f58-a1c7-5e0d8b93f2a6">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Debug|*" Project="Fuzz" />
       <BuildType Solution="Release|*" Project="Fuzz" />
