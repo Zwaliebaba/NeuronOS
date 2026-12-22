@@ -95,12 +95,14 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncStateRead>& _read) noexcept
 {
-  _archive.U64(_read.changeCount);
+  _archive.U64(_read.heldCount);
+  // An object that is here has its creation at the least.
+  _archive.Require(_read.heldCount != 0, EncodingFault::Contradiction);
   _archive.List(_read.missingCounts, 1, SERVICE_LIST_MAX,
                 [&_archive, &_read](auto& _count)
                 {
                   _archive.U64(_count);
-                  _archive.Require(_count <= _read.changeCount, EncodingFault::Contradiction);
+                  _archive.Require(_count <= _read.heldCount, EncodingFault::Contradiction);
                 });
 }
 

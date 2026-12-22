@@ -67,6 +67,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _await.device);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FindEpoch>& _find) noexcept
+{
+  DescribeName(_archive, _find.object);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HostsFound>& _found) noexcept
 {
   _archive.List(_found.hosts, 0, HOSTS_MAX, [&_archive](auto& _host) { Describe(_archive, _host); });
@@ -101,6 +106,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.U64(_judged.view);
   _archive.List(_judged.verdicts, 1, SERVICE_LIST_MAX, [&_archive](auto& _verdict) { _archive.Enumerated(_verdict); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochFound>& _found) noexcept
+{
+  DescribeName(_archive, _found.epoch);
+  DescribeName(_archive, _found.writer);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeCall>& _call) noexcept
