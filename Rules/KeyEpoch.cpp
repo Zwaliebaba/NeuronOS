@@ -19,7 +19,8 @@ bool CitesEveryWithdrawal(const JudgedLog& _view, const EpochRecord& _epoch, std
     const KeyEventKind kind = _view.events[index].kind;
     const bool isWithdrawal =
       kind == KeyEventKind::Remove || kind == KeyEventKind::ReplaceRootKey || kind == KeyEventKind::RotateRecoveryKey;
-    if (isWithdrawal && _view.standings[index] == EventStanding::Counts && !Contains(cited, index))
+    const bool isInForce = _view.standings[index] == EventStanding::Counts || IsRemovalInForce(_view, index);
+    if (isWithdrawal && isInForce && !Contains(cited, index))
     {
       return false;
     }

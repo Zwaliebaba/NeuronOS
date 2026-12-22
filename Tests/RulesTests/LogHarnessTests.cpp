@@ -333,6 +333,11 @@ struct Explorer
     const std::size_t count = _log.events.size();
     for (std::size_t index = 0; index < count; ++index)
     {
+      if (_log.standings[index] == EventStanding::Kept)
+      {
+        Expect(_log.isContested && _log.events[index].kind == KeyEventKind::Remove,
+               "something other than a removal is kept, or without a contest");
+      }
       if (_log.standings[index] != EventStanding::Counts)
       {
         continue;
@@ -453,6 +458,13 @@ struct Explorer
         }
       }
       return;
+    }
+
+    if (last.kind == KeyEventKind::Switch && StandingOfEvent(_after, last.id) == EventStanding::Counts &&
+        pasts.back() + 1 == 1u << AddedCount() && hasSeenHousehold.back() != 0)
+    {
+      // Rule 6: contested until the fallback key is used. A switch that had seen everything ends every contest.
+      Expect(!_after.isContested, "the identity is contested after a switch that had seen everything");
     }
 
     const bool isSignedByRootKey = last.signer == _before.rootKeys[0] || last.signer == _before.rootKeys[1];

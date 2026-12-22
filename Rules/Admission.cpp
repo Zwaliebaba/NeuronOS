@@ -79,12 +79,13 @@ Admission Admit(const JudgedLog& _log, std::span<const ChainItem> _chain, const 
   {
     const KeyEvent& source = _log.events[index];
     const bool isCut = source.kind == KeyEventKind::Suspend || source.kind == KeyEventKind::Remove;
-    if (!isCut || _log.standings[index] != EventStanding::Counts || source.subject != _item.device)
+    const bool isInForce = _log.standings[index] == EventStanding::Counts || IsRemovalInForce(_log, index);
+    if (!isCut || !isInForce || source.subject != _item.device)
     {
       continue;
     }
     // A device that cites its own removal knew it was no longer yours.
-    if (source.kind == KeyEventKind::Remove && Contains(cited, index))
+    if (source.kind == KeyEventKind::Remove && _log.standings[index] == EventStanding::Counts && Contains(cited, index))
     {
       return Admission::Refused;
     }

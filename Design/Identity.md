@@ -109,7 +109,7 @@ on. Everything else takes a root key.
 | **Lift a suspension** | A root key. The event says what it accepts. | On each device as soon as it learns of it |
 | **Add a device** | A root key. The event says what kind of device it is. | On each device as soon as it learns of it |
 | **Remove a device** (lost, stolen, retired) | A root key. The event states a cut, and names an heir and where it starts. | On each device as soon as it learns of it |
-| **Name an heir** (for a device removed without one) | A root key. The event names the heir and where it starts. | On each device as soon as it learns of it |
+| **Name an heir** (for a removed device that has no heir, or whose line of heirs ends at a removed device or in a circle) | A root key. The event names the heir and where it starts. | On each device as soon as it learns of it |
 | **Replace a root key** | The other root key, which removes the old key and adds the new one | On each device as soon as it learns of it |
 | **Switch** (root signatures can be forged, or the fallback key was copied) | The fallback key and a root key, together | See [The fallback key](#the-fallback-key) |
 | **Lower the time floor** | A root key. The event states a time. | See [When a suspension bites](#when-a-suspension-bites) |
@@ -300,9 +300,16 @@ its own rules, and **every device that holds the same events derives the same re
    removing the other, say — **both events are void, and your identity is shown as *contested***.
    Nothing that needs root authority proceeds while it is contested; ordinary work on your devices
    carries on. Two equal keys mean the protocol cannot decide between them, and that is the accepted
-   cost of choosing them. It only arises if someone else has a root key and its PIN. A root key
-   that has been removed can't cause it afterwards: by rule 3, whatever it signs that its removal
-   had not seen is void. Two removals of one device are not contradictory
+   cost of choosing them. It only arises if someone else has a root key and its PIN. That includes a
+   root key that was removed long ago: whoever holds it can sign a removal of the other key and
+   state that it had seen only an old past, and the log cannot tell that from two keys signing
+   while apart ([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md), finding 1). So a
+   removed security key is destroyed, not put away. While your identity is contested, nothing that
+   rests on root authority counts unless both contradictory events had seen it, with one
+   exception: a removal of a device stays in force, so that contesting your identity does not
+   bring a removed device back. Such a removal names no heir while it is only kept. The switch to
+   the fallback key ends the contest and what was only kept, and you then remove again what is to
+   stay removed. Two removals of one device are not contradictory
    ([Device lifecycle](#device-lifecycle)).
 7. **A switch voids what it had not seen** *(draft, with [The fallback key](#the-fallback-key))*.
    Every event that rests on root authority and is not in the past the switch names is void, as in

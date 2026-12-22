@@ -373,8 +373,13 @@ If a deciding device is lost:
    entries. Raising the cut alone would admit the old decision at a position the heir has already
    used, and one lock would have two holders.
 
-**A *done* from a removed deciding device, above its heir's start, is the one *done* that can be
-taken back.** It is shown as *held for review* on the object until the heir has decided. And a
+**A *done* can be taken back in three cases**
+([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md), finding 3). From a removed
+deciding device, above its heir's start. From a deciding device whose store was put back to an
+earlier state, by a backup or a copied disk, and which then decided one place a second time: both
+entries are held until a cut names one branch. And from the losing one of two heirs that were
+named while apart, for what it decided as heir. Each is shown as *held for review* on the object
+until it is decided. And a
 *done* from a deciding device that is then lost, for a write no other device holds, is lost with
 it.
 
