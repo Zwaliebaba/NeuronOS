@@ -1,0 +1,573 @@
+// Tests/RulesTests/LogHarnessTests.cpp
+//
+// The harness Design/Vision.md asks for: the authority rules run against every ordering. It builds every log that is
+// the household plus up to LOG_HARNESS_DEPTH more events from a menu, where each new event had seen any set of the
+// earlier ones that is closed under "had seen", and was signed either after the household or with only the inception
+// in view, which is what a back-dated event looks like. For each log it checks what must hold whatever the ordering
+// (ADR-032, "What the harness checks"). A failure prints the ordering.
+#include "pch.h"
+#include "Tests/RulesTests/LogWorld.h"
+#include "Rules/DecidedOrder.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::RulesTests
+{
+
+namespace
+{
+
+// How many events are added to the household. The build server runs depth 3 on every change, and depth 2 under the
+// address sanitizer, where depth 3 takes minutes. A deeper run is made by hand with NEURON_LOG_HARNESS_DEPTH defined,
+// and ADR-032 gives the figures of the last one.
+#if defined(NEURON_LOG_HARNESS_DEPTH)
+constexpr std::size_t LOG_HARNESS_DEPTH = NEURON_LOG_HARNESS_DEPTH;
+#elif defined(__SANITIZE_ADDRESS__)
+constexpr std::size_t LOG_HARNESS_DEPTH = 2;
+#else
+constexpr std::size_t LOG_HARNESS_DEPTH = 3;
+#endif
+
+using Rules::EventStanding;
+using Rules::KeyEventKind;
+
+struct MenuItem
+{
+  const char* name;
+  Rules::KeyEvent (*make)(const Crypto::Hash256&);
+};
+
+// Devices: suspensions, lifts, removals, heirs and held work, by both root keys and by the devices themselves.
+const std::array DEVICE_MENU{
+  MenuItem{"phone suspends laptop at 1", [](const Crypto::Hash256& _id) { return MakeSuspend(_id, PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)); }},
+  MenuItem{"laptop suspends phone at 1", [](const Crypto::Hash256& _id) { return MakeSuspend(_id, LAPTOP, PHONE, LinkAt(PHONE_TAG, 1)); }},
+  MenuItem{"node suspends laptop at 2", [](const Crypto::Hash256& _id) { return MakeSuspend(_id, NODE, LAPTOP, LinkAt(LAPTOP_TAG, 2)); }},
+  MenuItem{"key 1 lifts laptop, accepts nothing",
+           [](const Crypto::Hash256& _id) { return MakeLift(_id, FIRST_KEY, LAPTOP, Rules::LiftAccepts::Nothing); }},
+  MenuItem{"key 2 lifts laptop, accepts everything",
+           [](const Crypto::Hash256& _id) { return MakeLift(_id, SECOND_KEY, LAPTOP, Rules::LiftAccepts::Everything); }},
+  MenuItem{"key 1 removes laptop at 2",
+           [](const Crypto::Hash256& _id) { return MakeRemove(_id, FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2)); }},
+  MenuItem{"key 2 removes laptop at 2, heir phone from 1", [](const Crypto::Hash256& _id)
+           { return MakeRemoveWithHeir(_id, SECOND_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 2), PHONE, LinkAt(LAPTOP_TAG, 1)); }},
+  MenuItem{"key 1 removes phone at 1, heir laptop from 1", [](const Crypto::Hash256& _id)
+           { return MakeRemoveWithHeir(_id, FIRST_KEY, PHONE, LinkAt(PHONE_TAG, 1), LAPTOP, LinkAt(PHONE_TAG, 1)); }},
+  MenuItem{"key 2 removes node at 1", [](const Crypto::Hash256& _id) { return MakeRemove(_id, SECOND_KEY, NODE, LinkAt(NODE_TAG, 1)); }},
+  MenuItem{"key 1 names node heir of laptop from 1",
+           [](const Crypto::Hash256& _id) { return MakeNameHeir(_id, FIRST_KEY, LAPTOP, NODE, LinkAt(LAPTOP_TAG, 1)); }},
+  MenuItem{"key 1 accepts laptop's held work to 3",
+           [](const Crypto::Hash256& _id) { return MakeAcceptHeld(_id, FIRST_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 3)); }},
+  MenuItem{"key 2 adds a device",
+           [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, SECOND_KEY, Rules::DeviceRole::Cache, true); }},
+};
+
+// Root keys: replacements by current and by removed keys, switches, and what those do to ordinary root-key work.
+const std::array ROOT_MENU{
+  MenuItem{"key 1 replaces key 2 by key 3",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, FIRST_KEY, SECOND_KEY, THIRD_KEY); }},
+  MenuItem{"key 2 replaces key 1 by key 4",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, SECOND_KEY, FIRST_KEY, FOURTH_KEY); }},
+  MenuItem{"key 1 replaces key 2 by key 5",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, FIRST_KEY, SECOND_KEY, FIFTH_KEY); }},
+  MenuItem{"key 3 replaces key 1 by key 5",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, THIRD_KEY, FIRST_KEY, FIFTH_KEY); }},
+  MenuItem{"key 1 switches to keys 3 and 4",
+           [](const Crypto::Hash256& _id) { return MakeSwitch(_id, FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY); }},
+  MenuItem{"key 2 switches to keys 1 and 5",
+           [](const Crypto::Hash256& _id) { return MakeSwitch(_id, SECOND_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY); }},
+  MenuItem{"key 1 adds a device", [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, FIRST_KEY, Rules::DeviceRole::Home, true); }},
+  MenuItem{"key 2 adds a device",
+           [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, SECOND_KEY, Rules::DeviceRole::Cache, true); }},
+  MenuItem{"key 3 adds a device", [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, THIRD_KEY, Rules::DeviceRole::Node, false); }},
+  MenuItem{"key 2 removes laptop at 1",
+           [](const Crypto::Hash256& _id) { return MakeRemove(_id, SECOND_KEY, LAPTOP, LinkAt(LAPTOP_TAG, 1)); }},
+  MenuItem{"key 3 removes phone at 1", [](const Crypto::Hash256& _id) { return MakeRemove(_id, THIRD_KEY, PHONE, LinkAt(PHONE_TAG, 1)); }},
+  MenuItem{"phone suspends laptop at 1", [](const Crypto::Hash256& _id) { return MakeSuspend(_id, PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)); }},
+  MenuItem{"key 2 lifts laptop, accepts everything",
+           [](const Crypto::Hash256& _id) { return MakeLift(_id, SECOND_KEY, LAPTOP, Rules::LiftAccepts::Everything); }},
+  MenuItem{"key 1 lowers the time floor", [](const Crypto::Hash256& _id) { return MakeLowerTimeFloor(_id, FIRST_KEY, 50); }},
+};
+
+[[nodiscard]] bool RestsOnRootAuthority(KeyEventKind _kind) noexcept
+{
+  return _kind != KeyEventKind::Inception && _kind != KeyEventKind::Suspend;
+}
+
+// What one view of the household says about everything the harness asks of it.
+struct Reading
+{
+  std::vector<Rules::DeviceStanding> devices;
+  std::vector<Rules::Admission> admissions;
+  std::vector<Rules::EntryStanding> entries;
+  std::array<Rules::Heir, 3> heirs{};
+  Crypto::Hash256 decider{};
+  bool isFrozen = false;
+};
+
+struct Explorer
+{
+  std::span<const MenuItem> menu;
+  std::size_t depth = 0;
+
+  World world = Household();
+  // For each added event: the added events in its past, itself included, as bits.
+  std::vector<std::uint32_t> pasts;
+  std::vector<std::uint8_t> hasSeenHousehold;
+  std::vector<const char*> names;
+  std::uint64_t logCount = 0;
+  std::string failure;
+
+  const std::vector<Rules::ChainItem> laptopChain = ChainOf(LAPTOP_TAG, 4);
+  const std::vector<Rules::ChainItem> phoneChain = ChainOf(PHONE_TAG, 4);
+  const std::vector<Rules::ChainItem> nodeChain = ChainOf(NODE_TAG, 4);
+  const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+
+  [[nodiscard]] static Crypto::Hash256 AddedId(std::size_t _slot) noexcept
+  {
+    return Id(100 + static_cast<std::uint32_t>(_slot));
+  }
+
+  [[nodiscard]] std::size_t AddedCount() const noexcept
+  {
+    return pasts.size();
+  }
+
+  void Fail(const char* _what)
+  {
+    if (!failure.empty())
+    {
+      return;
+    }
+    failure = _what;
+    failure += ". The ordering, after the household:";
+    for (std::size_t slot = 0; slot < AddedCount(); ++slot)
+    {
+      failure += "\n      " + std::to_string(slot) + ": " + names[slot];
+      failure += hasSeenHousehold[slot] != 0 ? ", had seen the household" : ", had seen only the inception";
+      for (std::size_t other = 0; other < slot; ++other)
+      {
+        if ((pasts[slot] >> other & 1u) != 0)
+        {
+          failure += " and " + std::to_string(other);
+        }
+      }
+    }
+  }
+
+  void Expect(bool _holds, const char* _what)
+  {
+    if (!_holds)
+    {
+      Fail(_what);
+    }
+  }
+
+  [[nodiscard]] std::span<const Rules::ChainItem> ChainFor(const Crypto::Hash256& _device) const noexcept
+  {
+    return _device == LAPTOP ? laptopChain : _device == PHONE ? phoneChain : nodeChain;
+  }
+
+  // Reads `_log`, which holds the first `_count` added events. What the items and entries cite is the same whatever
+  // `_count` is: the household, or every added event but the last of the whole log.
+  [[nodiscard]] Reading Read(const Rules::JudgedLog& _log, const std::vector<Crypto::Hash256>& _late)
+  {
+    Reading reading;
+    for (const Draft& draft : world.drafts)
+    {
+      if (draft.event.kind == KeyEventKind::AddDevice)
+      {
+        reading.devices.push_back(Rules::StandingOf(_log, draft.event.id));
+      }
+    }
+
+    const std::array<Crypto::Hash256, 3> devices{LAPTOP, PHONE, NODE};
+    const std::array<std::uint32_t, 3> tags{LAPTOP_TAG, PHONE_TAG, NODE_TAG};
+    for (std::size_t device = 0; device < devices.size(); ++device)
+    {
+      reading.heirs[device] = Rules::HeirOf(_log, devices[device]);
+      for (std::uint64_t number = 1; number <= 3; ++number)
+      {
+        for (const std::vector<Crypto::Hash256>* cites : {&household, &_late})
+        {
+          Rules::SignedItem item;
+          item.device = devices[device];
+          item.link = LinkAt(tags[device], number);
+          item.cites = *cites;
+          item.keyCertifiedAt = *cites;
+          reading.admissions.push_back(Rules::Admit(_log, ChainFor(devices[device]), item));
+        }
+      }
+    }
+
+    reading.decider = Rules::DecidingDevice(_log, LAPTOP, reading.isFrozen);
+    const std::vector<Rules::OrderEntry> entries = Entries(_late);
+    const std::vector<Rules::DeviceChain> chains{{LAPTOP, laptopChain}, {PHONE, phoneChain}, {NODE, nodeChain}};
+    const Rules::OrderJudgment judgment = Rules::JudgeOrder(_log, LAPTOP, chains, entries);
+    reading.entries = judgment.standings;
+    CheckOrder(_log, entries, judgment, chains);
+    return reading;
+  }
+
+  // The order of an object the laptop decides: three entries by the laptop, and entries by the phone and by the node
+  // that only count where one of them is the heir.
+  [[nodiscard]] std::vector<Rules::OrderEntry> Entries(const std::vector<Crypto::Hash256>& _late) const
+  {
+    struct Plan
+    {
+      std::uint32_t id;
+      std::uint32_t follows;
+      Crypto::Hash256 device;
+      std::uint32_t tag;
+      std::uint64_t number;
+      bool isLate;
+    };
+    const std::array plans{
+      Plan{501, 0, LAPTOP, LAPTOP_TAG, 1, false}, Plan{502, 501, LAPTOP, LAPTOP_TAG, 2, false}, Plan{503, 502, LAPTOP, LAPTOP_TAG, 3, true},
+      Plan{511, 501, PHONE, PHONE_TAG, 1, true},  Plan{512, 511, PHONE, PHONE_TAG, 2, true},    Plan{513, 502, PHONE, PHONE_TAG, 3, true},
+      Plan{521, 501, NODE, NODE_TAG, 1, true},    Plan{522, 511, NODE, NODE_TAG, 2, true},
+    };
+    std::vector<Rules::OrderEntry> entries;
+    for (const Plan& plan : plans)
+    {
+      Rules::OrderEntry entry;
+      entry.id = Id(plan.id);
+      entry.follows = plan.follows == 0 ? Crypto::Hash256{} : Id(plan.follows);
+      entry.item.device = plan.device;
+      entry.item.link = LinkAt(plan.tag, plan.number);
+      entry.item.cites = plan.isLate ? _late : household;
+      entry.item.keyCertifiedAt = entry.item.cites;
+      entries.push_back(entry);
+    }
+    return entries;
+  }
+
+  void CheckOrder(const Rules::JudgedLog& _log, const std::vector<Rules::OrderEntry>& _entries, const Rules::OrderJudgment& _judgment,
+                  const std::vector<Rules::DeviceChain>& _chains)
+  {
+    // The devices that have decided this object, one after the other.
+    std::vector<Crypto::Hash256> line{LAPTOP};
+    for (;;)
+    {
+      const Rules::Heir heir = Rules::HeirOf(_log, line.back());
+      if (!heir.isNamed || std::find(line.begin(), line.end(), heir.device) != line.end())
+      {
+        break;
+      }
+      line.push_back(heir.device);
+    }
+
+    std::size_t inOrderCount = 0;
+    for (std::size_t index = 0; index < _entries.size(); ++index)
+    {
+      if (_judgment.standings[index] != Rules::EntryStanding::InOrder)
+      {
+        continue;
+      }
+      ++inOrderCount;
+      const Rules::OrderEntry& entry = _entries[index];
+      Expect(std::find(line.begin(), line.end(), entry.item.device) != line.end(),
+             "an entry is in order by a device that never decided the object");
+      Expect(Rules::Admit(_log, ChainFor(entry.item.device), entry.item) == Rules::Admission::Admitted,
+             "an entry is in order although its item is not admitted");
+      const Rules::Heir heir = Rules::HeirOf(_log, entry.item.device);
+      if (heir.isNamed)
+      {
+        Expect(Rules::IsAtOrBelow(ChainFor(entry.item.device), entry.item.link, heir.start) == Rules::Below::Yes,
+               "a decision above the heir's start is in order");
+      }
+      for (std::size_t other = 0; other < _entries.size(); ++other)
+      {
+        const bool isOtherInOrder = _judgment.standings[other] == Rules::EntryStanding::InOrder;
+        Expect(other == index || !isOtherInOrder || _entries[other].follows != entry.follows, "two entries are in order at one place");
+        if (_entries[other].id == entry.follows)
+        {
+          Expect(isOtherInOrder, "an entry is in order after one that is not");
+        }
+      }
+    }
+    Expect(_judgment.hasHead == (inOrderCount != 0), "the order has entries and no head, or a head and no entries");
+
+    // The answer does not depend on the order the entries are handed over in.
+    std::vector<Rules::OrderEntry> reversed(_entries.rbegin(), _entries.rend());
+    const Rules::OrderJudgment again = Rules::JudgeOrder(_log, LAPTOP, _chains, reversed);
+    const std::vector<Rules::EntryStanding> turned(again.standings.rbegin(), again.standings.rend());
+    Expect(turned == _judgment.standings && again.hasHead == _judgment.hasHead && again.head == _judgment.head,
+           "the order depends on how the entries were handed over");
+  }
+
+  // Rule 1: the answer is a function of the set of events, not of the order they arrived in.
+  void CheckArrival(const Rules::JudgedLog& _log)
+  {
+    std::vector<Rules::KeyEvent> events = world.Events();
+    for (int turn = 0; turn < 2; ++turn)
+    {
+      if (turn == 0)
+      {
+        std::reverse(events.begin(), events.end());
+      }
+      else
+      {
+        std::rotate(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(events.size() / 2), events.end());
+      }
+      const Rules::JudgedLog again = Rules::JudgeLog(events, INCEPTION);
+      Expect(again.standings == _log.standings && again.isContested == _log.isContested && again.rootKeys == _log.rootKeys &&
+               again.fallbackCommitment == _log.fallbackCommitment,
+             "the judgment depends on the order the events arrived in");
+    }
+  }
+
+  // Rules 2, 3, 4 and 7, read off the result: what counts was signed with authority that counts and that it had seen,
+  // and nothing counts that an event that counts voids.
+  void CheckStructure(const Rules::JudgedLog& _log)
+  {
+    Expect(_log.fault == Rules::LogFault::None && _log.hasInception, "the log is refused");
+    Expect(_log.rootKeys[0] != _log.rootKeys[1] && _log.rootKeys[0] != Crypto::Hash256{} && _log.rootKeys[1] != Crypto::Hash256{},
+           "there are not exactly two root keys");
+    const std::size_t count = _log.events.size();
+    for (std::size_t index = 0; index < count; ++index)
+    {
+      if (_log.standings[index] != EventStanding::Counts)
+      {
+        continue;
+      }
+      const Rules::KeyEvent& event = _log.events[index];
+      if (event.kind == KeyEventKind::Suspend)
+      {
+        const std::size_t added = Rules::FindEvent(_log, event.signer);
+        Expect(added != Rules::NO_EVENT && _log.standings[added] == EventStanding::Counts && Rules::HasSeen(_log, index, added),
+               "a suspension counts that no device of yours signed");
+        Expect(added == Rules::NO_EVENT || _log.events[added].isInteractive, "a suspension counts that a headless device signed");
+      }
+      else if (event.kind != KeyEventKind::Inception)
+      {
+        bool hasAuthority = false;
+        for (std::size_t source = 0; source < count; ++source)
+        {
+          const Rules::KeyEvent& from = _log.events[source];
+          const bool makesRootKey = ((from.kind == KeyEventKind::Inception || from.kind == KeyEventKind::Switch) &&
+                                     (from.rootKeys[0] == event.signer || from.rootKeys[1] == event.signer)) ||
+                                    (from.kind == KeyEventKind::ReplaceRootKey && from.addedKey == event.signer);
+          hasAuthority =
+            hasAuthority || (makesRootKey && _log.standings[source] == EventStanding::Counts && Rules::HasSeen(_log, index, source));
+        }
+        Expect(hasAuthority, "an event counts that no root key signed");
+      }
+
+      for (std::size_t other = 0; other < count; ++other)
+      {
+        if (other == index || _log.standings[other] != EventStanding::Counts)
+        {
+          continue;
+        }
+        const Rules::KeyEvent& against = _log.events[other];
+        const bool hadSeen = Rules::HasSeen(_log, index, other);
+        const bool areApart = !hadSeen && !Rules::HasSeen(_log, other, index);
+        if (event.kind == KeyEventKind::ReplaceRootKey && RestsOnRootAuthority(against.kind) && against.kind != KeyEventKind::Switch &&
+            against.signer == event.subject)
+        {
+          Expect(hadSeen, "an event counts that a removed root key signed and its removal had not seen");
+        }
+        if (event.kind == KeyEventKind::Remove && against.kind == KeyEventKind::Suspend && against.signer == event.subject)
+        {
+          Expect(hadSeen, "an event counts that a removed device signed and its removal had not seen");
+        }
+        if (event.kind == KeyEventKind::Suspend && against.kind == KeyEventKind::Remove && against.subject == event.signer)
+        {
+          Expect(!hadSeen, "a suspension counts that a device signed after it had seen its own removal");
+        }
+        if (event.kind == KeyEventKind::Switch && RestsOnRootAuthority(against.kind))
+        {
+          Expect(!areApart, "an event counts that a switch had not seen");
+        }
+        if (event.kind == KeyEventKind::ReplaceRootKey && against.kind == KeyEventKind::ReplaceRootKey)
+        {
+          Expect(!areApart, "two replacements of a root key count that had not seen each other");
+        }
+      }
+    }
+  }
+
+  // What the last event may and may not have done, against the same log without it.
+  void CheckLastEvent(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after)
+  {
+    const Rules::KeyEvent& last = world.drafts.back().event;
+    std::vector<Crypto::Hash256> late = household;
+    for (std::size_t slot = 0; slot + 1 < AddedCount(); ++slot)
+    {
+      late.push_back(AddedId(slot));
+    }
+    const Reading before = Read(_before, late);
+    const Reading after = Read(_after, late);
+
+    bool areOthersUnchanged = _before.isContested == _after.isContested && _before.rootKeys == _after.rootKeys;
+    for (std::size_t index = 0; index < _before.events.size(); ++index)
+    {
+      areOthersUnchanged = areOthersUnchanged && StandingOfEvent(_after, _before.events[index].id) == _before.standings[index];
+    }
+
+    if (last.kind == KeyEventKind::Suspend)
+    {
+      // One device cannot give itself or anything else more than it had: it can only take away, and only what a
+      // suspension takes.
+      Expect(areOthersUnchanged, "a device-signed event changed the standing of another event");
+      for (std::size_t device = 0; device < before.devices.size(); ++device)
+      {
+        Expect(before.devices[device].isYours == after.devices[device].isYours &&
+                 before.devices[device].isRemoved == after.devices[device].isRemoved &&
+                 (!before.devices[device].isSuspended || after.devices[device].isSuspended),
+               "a device-signed event added, removed or resumed a device");
+      }
+      for (std::size_t item = 0; item < before.admissions.size(); ++item)
+      {
+        Expect(after.admissions[item] != Rules::Admission::Admitted || before.admissions[item] == Rules::Admission::Admitted,
+               "a device-signed event admitted work that was not admitted");
+      }
+      for (std::size_t entry = 0; entry < before.entries.size(); ++entry)
+      {
+        Expect(after.entries[entry] != Rules::EntryStanding::InOrder || before.entries[entry] == Rules::EntryStanding::InOrder,
+               "a device-signed event put an entry in order");
+      }
+      for (std::size_t device = 0; device < before.heirs.size(); ++device)
+      {
+        Expect(before.heirs[device].isNamed == after.heirs[device].isNamed && before.heirs[device].device == after.heirs[device].device,
+               "a device-signed event changed an heir");
+      }
+      Expect(before.decider == after.decider && before.isFrozen == after.isFrozen, "a device-signed event changed who decides");
+
+      if (Rules::StandingOf(_before, last.signer).isRemoved)
+      {
+        // Rule 3 and its reason: a device that has been removed changes nothing at all, whatever it claims to have seen.
+        Expect(StandingOfEvent(_after, last.id) != EventStanding::Counts, "an event by a removed device counts");
+        Expect(before.admissions == after.admissions && before.entries == after.entries,
+               "an event by a removed device changed what is admitted");
+        for (std::size_t device = 0; device < before.devices.size(); ++device)
+        {
+          Expect(before.devices[device].isSuspended == after.devices[device].isSuspended, "a removed device suspended a device");
+        }
+      }
+      return;
+    }
+
+    const bool isSignedByRootKey = last.signer == _before.rootKeys[0] || last.signer == _before.rootKeys[1];
+    if (last.kind != KeyEventKind::Switch && !isSignedByRootKey)
+    {
+      // A key that is not a root key, a removed root key among them, makes no device yours. It can still contest the
+      // identity by back-dating a removal of the other key: ADR-032 reports that, and what follows from it.
+      for (std::size_t device = 0; device < before.devices.size(); ++device)
+      {
+        Expect(!after.devices[device].isYours || before.devices[device].isYours, "a key that is not a root key made a device yours");
+      }
+      Expect(!Rules::StandingOf(_after, last.id).isYours, "a key that is not a root key added a device");
+      if (!_after.isContested)
+      {
+        Expect(areOthersUnchanged && before.admissions == after.admissions && before.entries == after.entries,
+               "a key that is not a root key changed something without contesting the identity");
+      }
+    }
+  }
+
+  void Explore(const Rules::JudgedLog& _parent)
+  {
+    const std::size_t slot = AddedCount();
+    const std::uint32_t maskCount = 1u << slot;
+    for (const MenuItem& item : menu)
+    {
+      for (std::uint32_t mask = 0; mask < maskCount; ++mask)
+      {
+        // What an event had seen is closed: it had seen what the events it had seen had seen.
+        std::uint32_t closed = 0;
+        bool hasHouseholdBelow = false;
+        for (std::size_t other = 0; other < slot; ++other)
+        {
+          if ((mask >> other & 1u) != 0)
+          {
+            closed |= pasts[other];
+            hasHouseholdBelow = hasHouseholdBelow || hasSeenHousehold[other] != 0;
+          }
+        }
+        if (closed != mask)
+        {
+          continue;
+        }
+        for (const bool seesHousehold : {true, false})
+        {
+          if (!seesHousehold && hasHouseholdBelow)
+          {
+            continue;
+          }
+          std::vector<Crypto::Hash256> seen{seesHousehold ? NODE : INCEPTION};
+          for (std::size_t other = 0; other < slot; ++other)
+          {
+            if ((mask >> other & 1u) != 0)
+            {
+              seen.push_back(AddedId(other));
+            }
+          }
+          world.Add(item.make(AddedId(slot)), std::move(seen));
+          pasts.push_back(mask | 1u << slot);
+          hasSeenHousehold.push_back(seesHousehold ? 1 : 0);
+          names.push_back(item.name);
+
+          const Rules::JudgedLog judged = world.Judge();
+          ++logCount;
+          CheckArrival(judged);
+          CheckStructure(judged);
+          CheckLastEvent(_parent, judged);
+          if (failure.empty() && slot + 1 < depth)
+          {
+            Explore(judged);
+          }
+
+          world.drafts.pop_back();
+          pasts.pop_back();
+          hasSeenHousehold.pop_back();
+          names.pop_back();
+          if (!failure.empty())
+          {
+            return;
+          }
+        }
+      }
+    }
+  }
+};
+
+void Run(std::span<const MenuItem> _menu)
+{
+  Explorer explorer;
+  explorer.menu = _menu;
+  explorer.depth = LOG_HARNESS_DEPTH;
+  explorer.Explore(explorer.world.Judge());
+  const std::string summary = std::to_string(explorer.logCount) + " logs judged at depth " + std::to_string(LOG_HARNESS_DEPTH);
+  Logger::WriteMessage(summary.c_str());
+  if (!explorer.failure.empty())
+  {
+    Logger::WriteMessage(explorer.failure.c_str());
+    Assert::Fail(L"The rules broke an invariant: the ordering is in the test's output.");
+  }
+}
+
+} // namespace
+
+TEST_CLASS(LogHarnessTests)
+{
+public:
+  TEST_METHOD(EveryOrderingOfDeviceEvents)
+  {
+    Run(DEVICE_MENU);
+  }
+
+  TEST_METHOD(EveryOrderingOfRootKeyEvents)
+  {
+    Run(ROOT_MENU);
+  }
+};
+
+} // namespace Neuron::RulesTests

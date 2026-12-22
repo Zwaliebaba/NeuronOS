@@ -150,12 +150,18 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Crc32c.cpp" />
     <ClCompile Include="Port.cpp" />
     <ClCompile Include="Program.cpp" />
+    <ClCompile Include="StoreLog.cpp" />
+    <ClCompile Include="Windows\UdpSocket.cpp" />
     <ClCompile Include="Windows\WindowsPort.cpp" />
+    <ClCompile Include="Windows\WindowsStore.cpp" />
+    <ClCompile Include="Windows\WindowsStoreFile.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Crc32c.h" />
     <ClInclude Include="Event.h" />
     <ClInclude Include="Identifiers.h" />
     <ClInclude Include="OpenPort.h" />
@@ -163,9 +169,15 @@
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
     <ClInclude Include="Program.h" />
+    <ClInclude Include="StoreFile.h" />
+    <ClInclude Include="StoreLog.h" />
     <ClInclude Include="UdpAddress.h" />
+    <ClInclude Include="Windows\ExclusiveLock.h" />
+    <ClInclude Include="Windows\UdpSocket.h" />
     <ClInclude Include="Windows\WindowsPort.h" />
     <ClInclude Include="Windows\WindowsSdk.h" />
+    <ClInclude Include="Windows\WindowsStore.h" />
+    <ClInclude Include="Windows\WindowsStoreFile.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

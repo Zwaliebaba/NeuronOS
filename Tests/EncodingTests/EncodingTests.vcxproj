@@ -137,10 +137,18 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="CallRecordTests.cpp" />
+    <ClCompile Include="ChangeTests.cpp" />
+    <ClCompile Include="EveryRecordTests.cpp" />
+    <ClCompile Include="KeyEventTests.cpp" />
+    <ClCompile Include="SignatureRecordTests.cpp" />
+    <ClCompile Include="SigningChainTests.cpp" />
+    <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SampleValues.h" />
+    <ClInclude Include="Samples.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">
