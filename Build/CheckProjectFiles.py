@@ -116,6 +116,7 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
+  "ServiceCallsFuzz": "Fuzz/ServiceCallsFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -176,6 +177,7 @@ ALLOWED_DEPENDENCIES = {
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
+  "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The libraries the services are built from, and their suites (ADR-042).
   "Encoding": {"PCode", "Crypto", "CoreLibrary"},
   "EncodingTests": {"Encoding", "PCode", "Crypto", "CoreLibrary"},

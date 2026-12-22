@@ -40,6 +40,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitLink>& _entry) noexcept
 {
+  DescribeName(_archive, _entry.device);
   Describe(_archive, _entry.entry);
 }
 

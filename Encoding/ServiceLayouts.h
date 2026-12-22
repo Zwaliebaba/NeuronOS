@@ -1,7 +1,7 @@
 // Encoding/ServiceLayouts.h
 //
-// The layouts of Encoding/ServiceParts.h and Encoding/KeptCalls.h, and how a request and an answer between two services are written and read.
-// Like Encoding/Layout.h, this header is for the .cpp files of Encoding.
+// The layouts of Encoding/ServiceParts.h and Encoding/KeptCalls.h, and how a request and an answer between two services
+// are written and read. Like Encoding/Layout.h, this header is for the .cpp files of Encoding.
 #pragma once
 
 #include "Encoding/CallLayouts.h"
@@ -34,13 +34,6 @@ template <class Archive> void DescribeOutcome(Archive& _archive, typename Archiv
   {
     _outcome = static_cast<PCode::Outcome>(number);
   }
-}
-
-/// Names that are a list and not a set: in the order they were given, and a name may come twice.
-template <class Archive>
-void DescribeNameList(Archive& _archive, typename Archive::template Field<std::vector<Crypto::Hash256>>& _names) noexcept
-{
-  _archive.List(_names, 0, SERVICE_LIST_MAX, [&_archive](auto& _name) { DescribeName(_archive, _name); });
 }
 
 /// A record of ADR-043 inside one of these, as its bytes.
