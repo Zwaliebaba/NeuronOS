@@ -26,10 +26,6 @@ inline constexpr std::uint32_t OBJECT_TYPE_COUNTER = 1; // the merge object
 inline constexpr std::uint32_t OBJECT_TYPE_CENTRAL = 2; // the object the central machine decides
 inline constexpr std::uint32_t OBJECT_TYPE_TASK = 3;
 
-/// Where an algorithm is wanted for unwrapping and there is none yet: the first stage encrypts nothing, so it says
-/// that it is a stub (Design/ActiveObjects.md). It is far from any number of a wrap, which start at 256 (ADR-039).
-inline constexpr std::uint32_t WRAPPING_ALGORITHM_NONE = 0xFFFF'FFFFu;
-
 /// The fallback key's scheme is not built. Its group is committed to and can never be shown, so a fixture identity
 /// can't switch its root keys.
 inline constexpr std::uint32_t FALLBACK_ALGORITHM_STUB = 2;

@@ -5,17 +5,20 @@
 #include "pch.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Crypto/HashKind.h"
+#include "Crypto/KeyWrap.h"
 #include "Crypto/SigningKey.h"
+#include "Crypto/XWing.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/EpochKey.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StartedPrograms.h"
-#include "Encoding/StubEpoch.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "RuntimeServiceCore/AppLinks.h"
@@ -26,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -139,6 +143,24 @@ private:
   return {.keys = {{.algorithm = _algorithm, .bytes = {bytes.begin(), bytes.end()}}}};
 }
 
+/// A key that object keys are wrapped for (ADR-039), made from the seed like every key of a fixture. Whoever has the
+/// seed has it, so a fixture's installation holds nothing that is secret.
+struct UnwrappingKey
+{
+  explicit UnwrappingKey(const Crypto::Hash256& _seed) noexcept
+    : seed(_seed),
+      key(seed)
+  {
+    const auto publicKey = key.PublicKey();
+    group = {.keys = {{.algorithm = Crypto::WRAP_ALGORITHM_XWING, .bytes = {publicKey.begin(), publicKey.end()}}}};
+  }
+
+  Crypto::Hash256 seed;
+  Crypto::XWingPrivateKey key;
+  Encoding::KeyGroup group;
+};
+static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
+
 [[nodiscard]] Encoding::LogPosition After(const Crypto::Hash256& _event) noexcept
 {
   return {_event};
@@ -146,7 +168,8 @@ private:
 
 [[nodiscard]] std::vector<std::uint8_t> DeviceKeysRecord(Builder& _builder, const Crypto::Hash256& _identity,
                                                          const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
-                                                         const SignerKey& _deviceKey, const SignerKey& _workingKey) noexcept
+                                                         const SignerKey& _deviceKey, const SignerKey& _workingKey,
+                                                         const UnwrappingKey& _unwrappingKey) noexcept
 {
   Encoding::DeviceKeys keys;
   keys.identity = _identity;
@@ -154,6 +177,7 @@ private:
   keys.certificate = _certificate;
   keys.deviceKeys.emplace_back(ED25519, _deviceKey.secret);
   keys.workingKeys.emplace_back(ED25519, _workingKey.secret);
+  keys.unwrappingKeys.emplace_back(Crypto::WRAP_ALGORITHM_XWING, _unwrappingKey.seed);
   return _builder.Take(Encoding::WriteDeviceKeys(keys));
 }
 
@@ -276,6 +300,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   const SignerKey centerWorking(FixtureSecret(_input.seed, "center working key"));
   const SignerKey edgeKey(FixtureSecret(_input.seed, "edge device key"));
   const SignerKey edgeWorking(FixtureSecret(_input.seed, "edge working key"));
+  const UnwrappingKey centerUnwrapping(FixtureSecret(_input.seed, "center unwrapping key"));
+  const UnwrappingKey edgeUnwrapping(FixtureSecret(_input.seed, "edge unwrapping key"));
+  // The key that opens every object's key when all devices are lost. Nothing in a fixture keeps its secret half.
+  const UnwrappingKey recovery(FixtureSecret(_input.seed, "recovery key"));
 
   // ── The key-event log: the inception, the central machine as a home device, the edge as a node on your premises ──
 
@@ -287,8 +315,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   Encoding::Inception inception;
   inception.rootKeys = {root.group, otherRoot.group};
   inception.fallbackCommitment = builder.GroupName(StubGroup(_input.seed, FALLBACK_ALGORITHM_STUB, "fallback key"));
-  inception.recoveryKey = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "recovery key");
-  inception.algorithms = {.signing = {ED25519}, .wrapping = {WRAPPING_ALGORITHM_NONE}};
+  inception.recoveryKey = recovery.group;
+  inception.algorithms = {.signing = {ED25519}, .wrapping = {Crypto::WRAP_ALGORITHM_XWING}};
 
   const auto addEvent = [&](const Encoding::KeyEvent& _event) noexcept
   {
@@ -305,14 +333,14 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                           .nodePlace = std::nullopt,
                                           .isInteractive = true,
                                           .signingKeys = centerKey.group,
-                                          .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "center unwrapping key")}});
+                                          .unwrappingKeys = centerUnwrapping.group}});
   names.edgeDevice =
     addEvent({.seen = After(names.centerDevice),
               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
                                           .nodePlace = Encoding::NodePlace::OnPremises,
                                           .isInteractive = false,
                                           .signingKeys = edgeKey.group,
-                                          .unwrappingKeys = StubGroup(_input.seed, WRAPPING_ALGORITHM_NONE, "edge unwrapping key")}});
+                                          .unwrappingKeys = edgeUnwrapping.group}});
   // Everything after the log cites its last event, which has seen the others.
   const Encoding::LogPosition position = After(names.edgeDevice);
 
@@ -375,8 +403,65 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.app =
     create({.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = names.task, .binding = std::nullopt});
 
+  // Who may host, decided by the task's deciding device.
+
+  const auto host = [&](const Crypto::Hash256& _object, const Crypto::Hash256& _device) noexcept
+  {
+    const Encoding::HostingDecision decision{.object = _object,
+                                             .host = _device,
+                                             .task = names.task,
+                                             .signer = signer,
+                                             .position = position,
+                                             .issuedAtNanoseconds = issuedAt,
+                                             .expiresAtNanoseconds = expiresAt};
+    return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
+                        builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
+  };
+
   // Its one version, whose signature by the central machine is yours (ADR-096).
   Chain& publisher = _input.flaw == AppFlaw::SignedByTheNode ? edgeChain : centerChain;
+
+  // The epoch the version is written in (ADR-049, ADR-072): its key is wrapped for both machines, which host the app,
+  // and for the recovery key. A broker does the same when a device writes; here the key and what a wrap draws come from
+  // the seed, so that the same seed gives the same installation.
+  std::vector<Crypto::Hash256> appHosting{host(names.app, names.centerDevice), host(names.app, names.edgeDevice)};
+  std::ranges::sort(appHosting);
+  Encoding::EpochKey appKey;
+  std::ranges::copy(FixtureSecret(_input.seed, "app epoch key"), appKey.Fill().begin());
+  Encoding::EpochRecord epoch{.head = {.object = names.app,
+                                       .signer = publisher.signer,
+                                       .place = {.number = publisher.end.number + 1, .previous = publisher.end.hash},
+                                       .position = position,
+                                       .hostingDecisions = std::move(appHosting),
+                                       .keyCommitment = Crypto::CommitToEpochKey(appKey)},
+                              .recovery = {},
+                              .readers = {}};
+  const auto wrapContext = Encoding::WrapContextOf(epoch.head);
+  const auto wrapFor = [&](const Encoding::KeyGroup& _reader, std::string_view _purpose) noexcept
+  {
+    std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> drawn{};
+    const Crypto::Hash256 first = FixtureSecret(_input.seed, std::string(_purpose) + ", one");
+    const Crypto::Hash256 second = FixtureSecret(_input.seed, std::string(_purpose) + ", two");
+    std::ranges::copy(second, std::ranges::copy(first, drawn.begin()).out);
+    auto wrap = wrapContext ? Encoding::WrapEpochKey(*wrapContext, _reader, appKey, drawn) : std::nullopt;
+    if (!wrap)
+    {
+      return builder.Take(std::unexpected(Encoding::EncodingFault::Truncated)), Encoding::WrappedKey{};
+    }
+    return std::move(*wrap);
+  };
+  epoch.recovery = wrapFor(recovery.group, "app epoch wrap for the recovery key");
+  epoch.readers = {wrapFor(centerUnwrapping.group, "app epoch wrap for the center"),
+                   wrapFor(edgeUnwrapping.group, "app epoch wrap for the edge")};
+  std::ranges::sort(epoch.readers, {}, &Encoding::WrappedKey::keyGroup);
+  const std::vector<std::uint8_t> epochBytes = builder.Take(Encoding::WriteEpochRecord(epoch));
+  const Crypto::Hash256 epochName = builder.Item(both, Encoding::ItemKind::EpochRecord, epochBytes);
+  // The record is an item of its signer's chain, as a change is: the store holds its link and the signature over it.
+  const Encoding::ChainLinkEntry epochLink{
+    .device = publisher.signer.device,
+    .link = {.number = epoch.head.place.number, .item = epochName, .previous = epoch.head.place.previous}};
+  publisher.end = {.number = epoch.head.place.number, .hash = Encoding::LinkOf(publisher.signer.device, epoch.head.place, epochName)};
+  builder.Commit(both, {epochLink, Encoding::SignatureEntry{.signatures = builder.Sign(publisher.key, publisher.end.hash)}});
   Encoding::Manifest version{.object = names.app,
                              .device = publisher.signer.device,
                              .number = publisher.end.number + 1,
@@ -385,9 +470,13 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                              .chunks = {}};
   for (const std::vector<std::uint8_t>& content : *contents)
   {
-    version.chunks.push_back({.address = builder.Item(both, Encoding::ItemKind::Chunk, RuntimeServiceCore::SealContent(content)),
-                              .epoch = Encoding::StubEpochOf(names.app),
-                              .writer = publisher.signer.device});
+    const auto chunk = RuntimeServiceCore::SealContent(appKey, epochName, publisher.signer.device, content);
+    if (!chunk)
+    {
+      return std::unexpected(FixtureFault::NotEncoded);
+    }
+    version.chunks.push_back(
+      {.address = builder.Item(both, Encoding::ItemKind::Chunk, *chunk), .epoch = epochName, .writer = publisher.signer.device});
   }
   const Crypto::Hash256 manifest = builder.Item(both, Encoding::ItemKind::Manifest, builder.Take(Encoding::WriteManifest(version)));
   (void)append(publisher, Encoding::WriteObject{.object = names.app, .follows = {names.app}, .manifest = manifest});
@@ -407,25 +496,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                .component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
                                                .exportedInterface = *centralInterface}});
 
-  // ── Who may host, decided by the task's deciding device ──
+  // ── Who may host the two objects, decided by the task's deciding device ──
 
-  const auto host = [&](const Crypto::Hash256& _object, const Crypto::Hash256& _device) noexcept
-  {
-    const Encoding::HostingDecision decision{.object = _object,
-                                             .host = _device,
-                                             .task = names.task,
-                                             .signer = signer,
-                                             .position = position,
-                                             .issuedAtNanoseconds = issuedAt,
-                                             .expiresAtNanoseconds = expiresAt};
-    (void)addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
-                        builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
-  };
-  host(names.app, names.centerDevice);
-  host(names.app, names.edgeDevice);
-  host(names.mergeObject, names.centerDevice);
-  host(names.mergeObject, names.edgeDevice);
-  host(names.centralObject, names.centerDevice);
+  (void)host(names.mergeObject, names.centerDevice);
+  (void)host(names.mergeObject, names.edgeDevice);
+  (void)host(names.centralObject, names.centerDevice);
 
   // ── The two capabilities that are used: the caller's, and the merge object's on the central one ──
 
@@ -470,15 +545,15 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   // ── Each device's keys, which only its broker is shown ──
 
   const auto keepKeys = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
-                            const SignerKey& _deviceKey, const SignerKey& _workingKey) noexcept
+                            const SignerKey& _deviceKey, const SignerKey& _workingKey, const UnwrappingKey& _unwrappingKey) noexcept
   {
     builder.Commit({&_store}, {Encoding::KeptValueEntry{
                                 .service = Encoding::KeepingService::Broker,
                                 .name = Encoding::KEPT_DEVICE_KEYS,
-                                .value = DeviceKeysRecord(builder, names.identity, _device, _certificate, _deviceKey, _workingKey)}});
+                                .value = DeviceKeysRecord(builder, names.identity, _device, _certificate, _deviceKey, _workingKey, _unwrappingKey)}});
   };
-  keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking);
-  keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking);
+  keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping);
+  keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);
 
   if (builder.HasFailed())
   {

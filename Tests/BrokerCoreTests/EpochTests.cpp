@@ -248,7 +248,7 @@ public:
     Assert::IsTrue(own.writer == edge.house.devices[EDGE].name);
     Assert::IsTrue(ReadersOf(RecordOf(edge.Store(), own.epoch)) == ReadersOf(record));
     Refused(edge.Ask(edge.house.counter), ServiceDetail::NotAHost);
-    Assert::IsTrue(edge.machine.Ask(0, edge.Version(edge.house.starter, 4, own)).outcome == Outcome::Done);
+    Assert::IsTrue(edge.machine.Ask(0, edge.Version(edge.house.starter, 6, own)).outcome == Outcome::Done);
   }
 
   TEST_METHOD(ARemovedDeviceIsNotInTheNextEpoch)
