@@ -406,7 +406,7 @@ public:
                                      driven.Simulation().InjectDatagram(JOURNAL_ADDRESS, Platform::Ipv4Address({10, 0, 0, 1}, 49152),
                                                                         answer);
                                      answered = true;
-                                     return std::make_unique<Client>(_port, 1);
+                                     return std::make_unique<Client>(_port, std::uint8_t{1});
                                    });
     driven.Simulation().Launch(driven.Machine(), "Answerer", {});
     Assert::AreEqual<std::uint32_t>(0, Platform::RunProgram(driven.Launcher(), client));

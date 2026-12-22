@@ -80,13 +80,13 @@ const std::array EVERY_DIRECTION{
 };
 
 /// Tries something on every sample there is.
-template <class Fn> void ForEverySample(const Fn& _try)
+template <class Fn> void ForEverySample(const Fn& _check)
 {
   for (const Direction& direction : EVERY_DIRECTION)
   {
     for (const std::string_view hex : direction.samples)
     {
-      _try(BytesOf(hex), direction.roundTrip);
+      _check(BytesOf(hex), direction.roundTrip);
     }
   }
 }
