@@ -115,6 +115,7 @@ PROJECTS = {
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
+  "StoreFuzz": "Fuzz/StoreFuzz",
   "Hello": "Apps/Hello",
 }
 APPS_DIRECTORY = "Apps"
@@ -184,6 +185,8 @@ ALLOWED_DEPENDENCIES = {
   "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
   "SimulatedPlatformTests": {"SimulatedPlatform", "Platform", "CoreLibrary"},
+  # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
+  "StoreFuzz": {"Platform"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
 }
