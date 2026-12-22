@@ -20,7 +20,7 @@ build plan need the same list before any of them can be written.
 | Pair | Header in `Encoding` | Asked by the first | Asked by the second |
 |---|---|---|---|
 | Runtime, instance | `RuntimeInstanceCalls.h` | start, enter an operation | call out |
-| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device | serve a call, the view changed |
+| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch | serve a call, the view changed |
 | Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; keep a chunk; commit kept values | an object changed, its sync state changed |
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
 | Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync |
@@ -146,6 +146,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
+| 8 Find an epoch | object, name | the object's newest epoch, name; this device, name |
 
 **Broker to runtime**
 
@@ -221,7 +222,7 @@ Neither has results.
 
 ## How it was tested
 
-- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 90 samples, at least
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 92 samples, at least
   one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
 - **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
   changes of every byte. The rules a call has beyond that are broken one at a time.
@@ -239,7 +240,7 @@ Neither has results.
 
 ## What is left open
 
-- **Epoch keys, and any other call that carries a secret.** The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
+- **Epoch keys, and any other call that carries a secret.** *Find an epoch* gives its name and not its key. The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
   secret. That is settled with the calls themselves.
 - **Creating an object from an app, and minting a token** for a handle that is passed to another machine.
 - **Suspending an instance.**

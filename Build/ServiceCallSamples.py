@@ -107,6 +107,7 @@ def runtime_and_broker():
       "CommitPlainVersion": request(5, version + NO + NO + u32(1) + u32(2) + listed([]) + NO + listed([])),
       "JudgeChanges": request(6, listed([sized(b"\x31"), sized(b"\x32\x33")])),
       "AwaitDevice": request(7, name(0x14)),
+      "FindEpoch": request(8, name(0x68)),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -118,6 +119,7 @@ def runtime_and_broker():
       "VersionConflicted": refused(CONFLICT, HEADS_MOVED, u8(5) + NO + listed([name(0x61), name(0x63)]) + NO + NO),
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
+      "EpochFound": done(8, name(0xA2) + name(0x11)),
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + listed([GRANTED]) + VALUES),
