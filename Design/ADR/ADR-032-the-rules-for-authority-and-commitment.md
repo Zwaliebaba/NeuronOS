@@ -78,7 +78,7 @@ position its working key's certificate cites.
 
 ### What the harness checks
 
-The harness is five tests in `LogHarnessTests` and `IntentHarnessTests`, beside 67 known-answer tests.
+The harness is six tests in `LogHarnessTests` and `IntentHarnessTests`, beside 69 known-answer tests.
 
 **Key-event logs.** Every log that is a household (two root keys, a laptop, a phone, a headless node) plus up to *n*
 more events from a menu, where each new event had seen any closed set of the earlier ones and was signed either after
@@ -125,9 +125,16 @@ need the owner's review before the identity broker is built on them.
 
 Each has a test that fails if the behaviour changes. Where the finding still stands the test is named `Finding…`.
 
-One more fault was in the rules themselves and not in the design: as first merged, a switch did not end a contest,
-because an event whose past is contested was never authorized and the switch was not excepted. `ASwitchEndsAContest`
-covers it, and the harness now checks it for every ordering.
+Two more faults were in the rules themselves and not in the design. As first merged, a switch did not end a contest,
+because an event whose past is contested was never authorized and the switch was not excepted
+(`ASwitchEndsAContest`). And a key that a switch names again after its removal signed nothing that counted, because
+the old removal still voided it (`ASwitchThatNamesARemovedKeyGivesItBack`).
+
+The harness had missed both for one reason: every check it made said what must *not* happen, and rules that let
+nothing count pass all of those. It now also checks what must happen, for every ordering: an event that had seen
+everything and has every right to count does count and has its effect, a switch with the committed fallback key
+counts even while contested and ends the contest, work of a device that no event is aimed at is admitted and in
+order, and for intents the plain outcomes are reachable. The second fault was found by those checks.
 
 **1. A removed root key can still contest the identity.** Identity.md, rule 6: "A root key that has been removed
 can't cause it afterwards: by rule 3, whatever it signs that its removal had not seen is void." The ordering:

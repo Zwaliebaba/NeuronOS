@@ -719,6 +719,12 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
     std::size_t source = NO_EVENT;
     workings.isAuthorized[index] = IsAuthorized(judged, workings, index, pastStandings, isPastContested, _identity, source) ? 1 : 0;
     workings.source[index] = source;
+    // A removal that the event's own authority had seen is answered already: a switch that names a key again after
+    // its removal gives it back, and what the key signs from then on is not what the removal voids.
+    if (source != NO_EVENT)
+    {
+      std::erase_if(workings.challengers[index], [&](std::size_t _challenger) { return TestBit(PastOf(judged, source), _challenger); });
+    }
   }
 
   within.assign(judged.wordCount, 0);

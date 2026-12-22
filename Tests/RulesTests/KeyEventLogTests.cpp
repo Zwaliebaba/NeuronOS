@@ -397,6 +397,21 @@ public:
     Assert::IsTrue(Rules::MemberCount(judged) == 3);
   }
 
+  TEST_METHOD(ASwitchThatNamesARemovedKeyGivesItBack)
+  {
+    // The first key is removed, and a later switch names it as a root key again. What it signs after the switch
+    // counts: rule 3 voids what the removal had not seen, and the switch, which had seen the removal, answers it.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, FOURTH_KEY));
+    world.AddAfterAll(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY));
+    world.AddAfterAll(MakeAddDevice(Id(22), FIRST_KEY, Rules::DeviceRole::Home, true));
+    // From a past before the switch the removal still holds.
+    world.Add(MakeAddDevice(Id(23), FIRST_KEY, Rules::DeviceRole::Home, true), HouseholdFrontier());
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(22), EventStanding::Counts);
+    Expect(judged, Id(23), EventStanding::Void);
+  }
+
   TEST_METHOD(TwoSwitchesThatHadNotSeenEachOtherAreContradictory)
   {
     World world = Household();
