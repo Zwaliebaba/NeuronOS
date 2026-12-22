@@ -155,8 +155,12 @@
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
     <ClCompile Include="Change.cpp" />
+    <ClCompile Include="Chunk.cpp" />
     <ClCompile Include="Credentials.cpp" />
     <ClCompile Include="DeviceKeys.cpp" />
+    <ClCompile Include="Datagram.cpp" />
+    <ClCompile Include="EpochKey.cpp" />
+    <ClCompile Include="EpochRecord.cpp" />
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
@@ -167,6 +171,8 @@
     <ClCompile Include="RuntimeInstanceCalls.cpp" />
     <ClCompile Include="RuntimePlacementCalls.cpp" />
     <ClCompile Include="RuntimeStoreCalls.cpp" />
+    <ClCompile Include="PieceAssembly.cpp" />
+    <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
@@ -179,9 +185,13 @@
     <ClInclude Include="CallLayouts.h" />
     <ClInclude Include="CallRecord.h" />
     <ClInclude Include="Change.h" />
+    <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
     <ClInclude Include="DeviceKeys.h" />
+    <ClInclude Include="Datagram.h" />
     <ClInclude Include="EncodingFault.h" />
+    <ClInclude Include="EpochKey.h" />
+    <ClInclude Include="EpochRecord.h" />
     <ClInclude Include="HostingDecision.h" />
     <ClInclude Include="KeptCalls.h" />
     <ClInclude Include="KeyEvent.h" />
@@ -198,6 +208,8 @@
     <ClInclude Include="ServiceAnswer.h" />
     <ClInclude Include="ServiceLayouts.h" />
     <ClInclude Include="ServiceParts.h" />
+    <ClInclude Include="PieceAssembly.h" />
+    <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="Token.h" />

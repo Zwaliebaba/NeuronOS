@@ -2,9 +2,13 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
-    <ClCompile Include="SuiteSmoke.cpp" />
+    <ClCompile Include="ConnectionPartsTests.cpp" />
+    <ClCompile Include="EndpointTests.cpp" />
+    <ClCompile Include="HostileInputTests.cpp" />
+    <ClCompile Include="LossPatternTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="SimulatedLink.h" />
   </ItemGroup>
 </Project>

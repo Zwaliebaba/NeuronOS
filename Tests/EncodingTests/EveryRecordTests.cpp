@@ -6,8 +6,10 @@
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
+#include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
@@ -113,6 +115,9 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_PEER_STORE_ANSWERED, PEER_ANSWER},
   Sample{SAMPLE_PEER_STORE_REFUSED, PEER_ANSWER},
   Sample{SAMPLE_INSTANCE_PROCESS_ENDED, SERVICE_CALL},
+  Sample{SAMPLE_EPOCH, ReadAndWrite<Encoding::ReadEpochRecord, Encoding::WriteEpochRecord>},
+  Sample{SAMPLE_GRANT, ReadAndWrite<Encoding::ReadKeyGrant, Encoding::WriteKeyGrant>},
+  Sample{SAMPLE_CHUNK, ReadAndWrite<Encoding::ReadChunk, Encoding::WriteChunk>},
 };
 
 } // namespace

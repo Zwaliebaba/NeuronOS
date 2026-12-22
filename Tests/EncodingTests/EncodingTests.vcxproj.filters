@@ -7,6 +7,9 @@
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
     <ClCompile Include="DeviceKeysTests.cpp" />
+    <ClCompile Include="ChunkTests.cpp" />
+    <ClCompile Include="DatagramTests.cpp" />
+    <ClCompile Include="EpochRecordTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
@@ -16,6 +19,8 @@
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />
     <ClCompile Include="RuntimeStoreCallsTests.cpp" />
     <ClCompile Include="LauncherRecordsTests.cpp" />
+    <ClCompile Include="PieceAssemblyTests.cpp" />
+    <ClCompile Include="SessionContentTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />

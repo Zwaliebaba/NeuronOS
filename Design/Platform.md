@@ -196,7 +196,9 @@ before the IPC and the first port are written, because it changes what the launc
 - **Coming in, the gate checks what can be checked without a key** *(follows)*: that a datagram is
   well-formed as far as its header, that its sender has answered from the address it claims
   ([Vision.md](Vision.md#open-topics)), and that the pieces of a split message stay inside a stated
-  bound (AGENTS.md R16). It passes on whole messages and nothing else.
+  bound (AGENTS.md R16). It passes on whole messages and nothing else. A sealed datagram is a whole
+  message to the gate: what it is a piece of shows only after the broker has opened it
+  ([ADR-052](ADR/ADR-052-datagrams-and-the-session.md)).
 - **The broker authenticates before it parses** *(follows)*. Of what the gate passes on, the broker
   reads the fixed-size fields a handshake needs, and beyond those only what it has first checked
   under a session's key. Nothing of varying shape that a stranger wrote is parsed in the process
