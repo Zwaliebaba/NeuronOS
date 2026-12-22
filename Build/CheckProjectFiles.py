@@ -147,6 +147,7 @@ PROJECTS = {
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
+  "InstanceFuzz": "Fuzz/InstanceFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
   "EncodingFuzz": "Fuzz/EncodingFuzz",
@@ -214,6 +215,8 @@ ALLOWED_DEPENDENCIES = {
   "ComponentFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The description reader's fuzz target: PCode::ReadInterfaceDescription, and what it reads written back by the writer.
   "DescriptionFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The fuzz target of a running instance: Runtime::Instance on made-up code, calls and answers (ADR-022).
+  "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
