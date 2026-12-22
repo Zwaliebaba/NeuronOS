@@ -7,6 +7,7 @@
 //   exit <n>     end at once with status n
 //   wait         wait until asked to stop
 //   handed       wait for a channel to be handed in, and send its label back on it
+//   network      open a UDP socket through the port and send one datagram, and report both
 //   store <name> open the store, report "opened <count>", then append and flush without end, reporting "durable <count>"
 //                each time, until something stops it; or report "refused <fault>" if the port would not open it
 //   reach <path> try to read and to write in the folder, and report each answer
@@ -165,6 +166,23 @@ int AwaitHanded(Port& _port)
       return AwaitClose(_port, handed->channel);
     }
   }
+}
+
+/// What a process granted the network does with it. The address is one set aside for documentation (RFC 5737): nothing
+/// answers there, and nothing is sent to anyone.
+int Network(Port& _port)
+{
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto socket = _port.OpenUdp(Neuron::Platform::UdpAddress{});
+  if (!socket)
+  {
+    Report(_port, report, "open " + std::to_string(static_cast<std::uint32_t>(socket.error())));
+    return AwaitClose(_port, report);
+  }
+  Report(_port, report, "open done");
+  const auto sent = _port.SendDatagram(*socket, Neuron::Platform::Ipv4Address({192, 0, 2, 1}, 9), Bytes("probe"));
+  Report(_port, report, sent ? std::string("send done") : "send " + std::to_string(static_cast<std::uint32_t>(sent.error())));
+  return AwaitClose(_port, report);
 }
 
 /// A record of a store, which says which one it is: StoreTests knows what each is to be.
@@ -351,6 +369,12 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
     Report(_port, report, "socket " + Outcome(sent, socketError));
   }
 
+  const auto udp = _port.OpenUdp(Neuron::Platform::UdpAddress{});
+  Report(_port, report,
+         !udp && udp.error() == Neuron::Platform::PortFault::Denied
+           ? std::string("port denied")
+           : "port " + std::to_string(udp ? 0u : static_cast<std::uint32_t>(udp.error())));
+
   const auto line = _port.WriteLine("PortProbe: a line from a confined process");
   Report(_port, report, line ? "console written" : "console " + std::to_string(static_cast<std::uint32_t>(line.error())));
   Report(_port, report, "done");
@@ -380,6 +404,8 @@ int Run()
     return AwaitHanded(port);
   if (mode == "echo" && hasChannel)
     return Echo(port);
+  if (mode == "network" && hasChannel)
+    return Network(port);
   if (mode == "store" && hasChannel && lines.size() > 1)
     return WriteStore(port, lines[1]);
   if (mode == "reach" && hasChannel && lines.size() > 1)
