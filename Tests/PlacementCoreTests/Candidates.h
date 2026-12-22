@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
-#include <utility>
 #include <vector>
 
 namespace Neuron::PlacementCoreTests
@@ -28,8 +27,15 @@ inline Encoding::HostCandidate Candidate(std::uint8_t _number, bool _isThisDevic
   return {.device = Name(_number), .isThisDevice = _isThisDevice, .isReachable = _isReachable};
 }
 
-inline void ExpectRanked(const std::vector<Encoding::RankedHost>& _ranked,
-                         std::initializer_list<std::pair<std::uint8_t, Encoding::PlacementReason>> _expected)
+/// One line of an expected ranking. Not a std::pair, whose constructor takes a literal as an int and then narrows it,
+/// which MSVC refuses.
+struct Expected
+{
+  std::uint8_t number;
+  Encoding::PlacementReason reason;
+};
+
+inline void ExpectRanked(const std::vector<Encoding::RankedHost>& _ranked, std::initializer_list<Expected> _expected)
 {
   using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
   Assert::AreEqual(_expected.size(), _ranked.size());
