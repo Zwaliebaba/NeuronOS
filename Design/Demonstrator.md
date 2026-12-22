@@ -56,7 +56,8 @@ line begins with the installation that wrote it. The link starts cut.
 - After two minutes without a change the caller gives up watching: `caller: gave up waiting for a
   change`, and `program 1 ended with status 1`. Start the script again.
 - `cut` cuts the link again. The caller has only one write to make, so nothing new happens after step 4.
-- What you see reconcile is the edge's write reaching the center. The other direction is not built.
+- What you see reconcile is the edge's write reaching the center. The code for the other direction is there, but no test
+  has yet shown it between two whole installations.
 
 When something is missing, the script says what to do. Each run starts from nothing. If something does not come, `python Build\RunDemonstrator.py --unattended`
 does the same with a check on every step and says which one failed.
