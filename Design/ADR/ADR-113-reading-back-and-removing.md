@@ -80,5 +80,5 @@ other suite and links nothing of it.
   what had been there, and a removal mark written past the end of a file that was too short for it.
 - **The shared tests** pass on both ports. On Windows the test harms a record through the port's own handle
   to the file, because the port lets nobody else write to it.
-- **The Windows port's tests ran under Wine so far**, cross-compiled, and not yet on Windows. What a confined
-  process may do is unchanged and was not run again.
+- **On Windows Server 2025**, on a CI runner, in Debug, the storage tests of ADR-112 and of this one pass, those with
+  a confined process included.

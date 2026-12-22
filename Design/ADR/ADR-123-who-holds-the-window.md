@@ -69,4 +69,7 @@ needs something that `Screen` can't do alone, such as a touch of a security key,
 ## How it was checked
 
 `Tests/PortProbe` is started with and without the grant. Without it, it asks the port, and then Windows
-itself, for a window and for a key. The simulated port checks the grant by code.
+itself, for a window and for a key, and gets neither. With it, it opens a window, shows a frame, and reads from
+its job that the limits above are there. It needs no capability of its AppContainer for that. Both pass on a CI
+runner's Windows Server 2025, and so does every test of a process without the display, the network gate's kind
+included. Windows 11, and a person at a real display, were not tried. The simulated port checks the grant by code.

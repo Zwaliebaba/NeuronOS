@@ -100,7 +100,7 @@ and the simulated one both use them, so the two can't differ there.
 ## How it was checked
 
 - **The shared tests pass on both ports**: on the simulated one in 20 simulated orders each, and on the
-  Windows one under Wine. On Windows the test sends the window the messages that Windows would. That
+  Windows one on a CI runner's Windows Server 2025, in Debug. There the test sends the window the messages that Windows would. That
   Windows does send them for a real keyboard was not tested.
 - **`InputQueueTests`** say 3,000 random things to a queue in each of 200 runs, and hold what comes out to the
   promises above.
