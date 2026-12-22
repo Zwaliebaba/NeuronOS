@@ -353,7 +353,7 @@ public:
     }
   }
 
-  TEST_METHOD(ARealServiceThatIsKilledIsReplacedAndReachedAgain)
+  TEST_METHOD(RealServicesThatAreKilledAreReplacedAndReachedAgain)
   {
     if (!ProbeIsBuilt())
     {
@@ -369,11 +369,15 @@ public:
                installation.CountOf("Placement: answered by RuntimeService") == 2;
       });
     installation.RequireLine("Launcher: the placement scheduler ended with status 7 and is started again.");
+    Kill("LauncherProbeGate");
+    installation.WaitUntil([&] { return installation.CountOf(": answered by ") == GREETING_COUNT + 4; });
+    installation.RequireLine("Gate: started with Launcher Broker, address 4100, network granted, storage denied", 2);
+    Assert::AreEqual<std::size_t>(1, installation.CountOf("Broker: started"));
     Assert::AreEqual<std::size_t>(1, installation.CountOf("RuntimeService: started"));
 
     Kill("LauncherProbeBroker");
-    installation.WaitUntil([&] { return installation.CountOf(": answered by ") == 2 * GREETING_COUNT + 2; });
-    for (const std::string_view service : {"ObjectStore: started", "Gate: started", "Broker: started", "RuntimeService: started"})
+    installation.WaitUntil([&] { return installation.CountOf(": answered by ") == 2 * GREETING_COUNT + 4; });
+    for (const std::string_view service : {"ObjectStore: started", "Broker: started", "RuntimeService: started"})
     {
       Assert::AreEqual<std::size_t>(2, installation.CountOf(service));
     }

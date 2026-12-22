@@ -24,6 +24,7 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionContent.h"
+#include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -70,7 +71,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 24> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 25> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -86,6 +87,7 @@ constexpr std::array<Check, 24> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadDatagram, Encoding::WriteDatagram>,
                                        CheckRecord<Encoding::ReadSessionContent, Encoding::WriteSessionContent>,
                                        CheckRecord<Encoding::ReadSessionGreeting, Encoding::WriteSessionGreeting>,
+                                       CheckRecord<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>,
                                        CheckRecord<Encoding::ReadServiceStart, Encoding::WriteServiceStart>,
                                        CheckRecord<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>,
                                        CheckRecord<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>,

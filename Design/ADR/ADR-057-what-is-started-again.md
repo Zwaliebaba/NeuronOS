@@ -1,7 +1,7 @@
 # ADR-057 — What is started again when a service ends
 
-**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22. One
-question is with the owner, below.
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22. That
+the gate is replaced alone is the owner's decision, of the same day.
 
 ## Context
 
@@ -16,9 +16,11 @@ starts, and the runtime is the one process that receives any later.
 
 - **The placement scheduler is replaced alone.** Its one neighbor is the runtime, which may receive a channel. The
   runtime gets the new one labelled with 2^63 and the scheduler's number, and its old one closes.
-- **When any other service ends, everything is ended and started again.** The broker, the gate and the object store each
-  have a neighbor that can't be given a new channel, and a runtime that is gone has taken the table of every handle with
-  it. All handles, sessions and instances go. What was durable is not affected.
+- **The network gate is replaced alone** *(owner's decision, 2026-12-22)*, in the same way: its one neighbor is the
+  broker, which from now on may receive a channel too.
+- **When any other service ends, everything is ended and started again.** The broker and the object store each have a
+  neighbor that can't be given a new channel, and a runtime that is gone has taken the table of every handle with it.
+  All handles, sessions and instances go. What was durable is not affected.
 - **Nothing is started before all that ran is gone.** Otherwise a new object store could open the stores while the old
   one still wrote, and the gate could find its port number taken.
 - **The wait before a start is 0.1 s, and doubles to at most a minute** while a service keeps ending. A run of a minute
@@ -30,16 +32,16 @@ starts, and the runtime is the one process that receives any later.
 The plan says for each service whether it is replaced alone. `CanBeCarriedOut` holds at compile time that each neighbor
 of one that is may receive a channel, so the plan can't promise what the port would refuse.
 
-## The question with the owner
+## The gate, and a second process that receives channels
 
-**The gate is the most exposed process, and today its crash costs everything.** It reads what strangers send. If a
-datagram can crash it, whoever sends that datagram ends every session, handle and running app on the machine, as often
-as the wait allows. If the broker, too, might receive a new channel after its start, the gate would be replaced alone,
-and only the datagrams under way would be lost.
+**The gate is the most exposed process.** It reads what strangers send. If its crash restarted everything, whoever could
+crash it with a datagram could also end every handle and running app on the machine, as often as the wait allows. Now
+such a crash costs the datagrams under way, and the sessions with other machines have to shake hands again, because the
+new gate knows none of the old connections. Work on the machine itself goes on.
 
-It costs a widening of the owner's rule: `receivesChannels` for the process that holds the keys. The channel would still
-come only from the launcher, and only for the gate. I recommend it. Until the owner decides, the rule stands and the
-gate's end restarts everything. The code and its tests cover both, and the change is two values in the plan.
+It widens the owner's rule of 2026-12-20 by one process, and that process holds the keys. What keeps it small: the
+channel comes only from the launcher, over the pipe the port keeps for it, and the launcher hands the broker one only
+for a gate it has started itself. The broker takes a channel whose label is the gate's, and no other.
 
 ## Alternatives
 
@@ -52,5 +54,5 @@ gate's end restarts everything. The code and its tests cover both, and the chang
 
 ## What this forecloses
 
-Nothing in a service may count on outliving a neighbor, apart from the runtime and the placement scheduler. A service
-that has to keep something over a restart keeps it in the object store.
+Nothing in a service may count on outliving a neighbor, apart from the broker with the gate, and the runtime with the
+placement scheduler. A service that has to keep something over a restart keeps it in the object store.

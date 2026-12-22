@@ -174,6 +174,7 @@
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
@@ -213,6 +214,7 @@
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="StubEpoch.h" />
+    <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="WorkingKeyCertificate.h" />
   </ItemGroup>

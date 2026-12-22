@@ -14,6 +14,7 @@
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
     <ClCompile Include="PeerMessagesTests.cpp" />
+    <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="RuntimeBrokerCallsTests.cpp" />
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />
@@ -23,6 +24,7 @@
     <ClCompile Include="SessionContentTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
+    <ClCompile Include="StartedProgramsTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
   </ItemGroup>
   <ItemGroup>

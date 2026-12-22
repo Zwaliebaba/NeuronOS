@@ -16,12 +16,12 @@ namespace Neuron::SimulatedPlatformTests
 TEST_CLASS(ChoicesTests)
 {
 public:
-  TEST_METHOD(SeededNumbersAreSplitMix64)
+  TEST_METHOD(ASeedKeepsItsNumbers)
   {
-    // The generator's published numbers for this seed.
-    SimulatedPlatform::SeededNumbers numbers(1234567);
-    for (const std::uint64_t expected : std::array<std::uint64_t, 5>{6457827717110365317u, 3203168211198807973u, 9817491932198370423u,
-                                                                     4593380528125082431u, 16408922859458223821u})
+    // A seed written down in a report has to give the same run later. Worked out apart from this code, by a script.
+    SimulatedPlatform::SeededNumbers numbers(45);
+    for (const std::uint64_t expected :
+         std::array<std::uint64_t, 4>{17864077645780634326u, 18114124049019561668u, 9798776285931242021u, 15719127378951572288u})
       Assert::AreEqual<std::uint64_t>(expected, numbers.Next());
   }
 

@@ -177,7 +177,7 @@ These went beyond what the design says, or chose where it left a choice:
 
 ## How it was tested
 
-- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 35 samples, at
+- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 37 samples, at
   least one of every record and every kind of key event, and the names of those that have one from Python's `hashlib`.
   It works out a chain's links too.
   `EncodingTests` builds the same values in C++ and gets the same bytes and names, both ways.
@@ -185,7 +185,7 @@ These went beyond what the design says, or chose where it left a choice:
   three changes of every byte are tried: whatever is still accepted is written back as the same bytes.
 - **A chain is forged** in `SigningChainTests`: an item is exchanged, left out, added, moved, or shown on another
   device's chain, and no such chain ends at the signed link.
-- **`Fuzz/EncodingFuzz` runs all ten readers**, chosen by an input's first byte, from the same samples.
+- **`Fuzz/EncodingFuzz` runs every reader**, chosen by an input's first byte, from the same samples.
 - **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, under g++ and
   clang 23.1.7 at `-O2`, and the target under clang's libFuzzer: 4.1 million inputs
   in 46 seconds from the 37 samples, clean.
