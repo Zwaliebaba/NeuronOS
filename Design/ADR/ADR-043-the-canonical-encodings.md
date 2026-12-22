@@ -135,15 +135,14 @@ caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a bu
 bytes; content version, four bytes; and the chunks in order, each as three names: its address, its epoch and its writer.
 
 **Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
-and its end, time; evidence: 1 yours, 2 attested, 3 signed; the route; the values.
-
-- 1, on a channel: the handle, eight bytes, and a list of the handles that are passed.
-- 2, to a machine: signer; for a first send, its place; position; receiver, name; signed, time; time left, eight bytes of
-  nanoseconds; the longest answer, four bytes; the capability, which is an object's name and optionally a delegation; and
-  a list of the capabilities that are passed.
+and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; position; receiver, name; signed, time;
+time left, eight bytes of nanoseconds; the longest answer, four bytes; the capability, which is an object's name and
+optionally a delegation; a list of the capabilities that are passed; the values. A call between two processes of one
+machine has other records ([ADR-111](ADR-111-the-calls-between-the-services.md)).
 
 **Answer**: outcome, one byte, as [Failure.md](../Failure.md#outcomes) numbers them; effect: 1 none, 2 done, 3 unknown;
-detail, four bytes; whether work is owed, flag; what is passed back, 1 on a channel or 2 from a machine; the values.
+detail, four bytes; whether work is owed, flag; a list of the capabilities that are
+passed back; the values.
 
 **Credentials**: a list, in the order of the items' names, of: 1 a certificate, 2 a token or 3 a hosting decision; the
 record, as bytes; its signature record, as bytes.
@@ -168,7 +167,7 @@ These went beyond what the design says, or chose where it left a choice:
 - **A token is named in a call by its hash and travels beside it**, in a credentials record, only when the receiver may
   not have it. This settles the question Identity.md left to the call's encoding. A receiver without it answers
   *rejected*, with nothing done, and the call is sent again with it.
-- **The time left is in the call between machines only.** On a channel it is in the IPC's framing, which fills it in
+- **The time left is in the call between machines.** Between two processes it is in the IPC's framing, which fills it in
   when it sends.
 - **An answer carries no evidence yet**, because the first stage runs nothing on untrusted compute. Evidence comes with
   version 2 of the answer.
@@ -186,7 +185,7 @@ These went beyond what the design says, or chose where it left a choice:
   three changes of every byte are tried: whatever is still accepted is written back as the same bytes.
 - **A chain is forged** in `SigningChainTests`: an item is exchanged, left out, added, moved, or shown on another
   device's chain, and no such chain ends at the signed link.
-- **`Fuzz/EncodingFuzz` runs all ten readers**, chosen by an input's first byte, from the same samples.
+- **`Fuzz/EncodingFuzz` runs every reader**, chosen by an input's first byte, from the same samples.
 - **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, under g++ and
   clang 23.1.7 at `-O2`, and the target under clang's libFuzzer: 4.1 million inputs
   in 46 seconds from the 37 samples, clean.

@@ -6,13 +6,6 @@
 namespace Neuron::Encoding
 {
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ManifestChunk>& _chunk) noexcept
-{
-  DescribeName(_archive, _chunk.address);
-  DescribeName(_archive, _chunk.epoch);
-  DescribeName(_archive, _chunk.writer);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Manifest>& _manifest) noexcept
 {
   DescribeName(_archive, _manifest.object);
