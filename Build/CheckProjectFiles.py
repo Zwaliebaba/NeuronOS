@@ -145,6 +145,7 @@ PROJECTS = {
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
   "InstanceCoreTests": "Tests/InstanceCoreTests",
   "FixtureCoreTests": "Tests/FixtureCoreTests",
+  "SystemTests": "Tests/SystemTests",
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
   "ComponentFuzz": "Fuzz/ComponentFuzz",
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
@@ -291,6 +292,8 @@ ALLOWED_DEPENDENCIES = {
   "Caller": {APP_COMPILER},
   "Ledger": {APP_COMPILER},
   "Tally": {APP_COMPILER},
+  # Two whole installations, simulated in one process, so every service is linked here and nowhere else (ADR-070).
+  "SystemTests": {"LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ObjectStoreCore", "RuntimeServiceCore", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

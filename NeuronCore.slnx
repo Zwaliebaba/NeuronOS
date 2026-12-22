@@ -400,6 +400,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/SystemTests/SystemTests.vcxproj" Id="6d0e4b52-93a7-4c1f-8e35-2a7c51f09b64">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/Fuzz/">
     <Project Path="Fuzz/CallValuesFuzz/CallValuesFuzz.vcxproj" Id="236198f7-523b-40b8-a092-d365337eade8">

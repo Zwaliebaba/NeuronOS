@@ -9,7 +9,7 @@ name: Build
 #
 # The solution and the three checker scripts are in the tree, so no step is guarded on its input
 # any more. A step whose input does not exist yet is guarded on that file and SKIPPED, never faked
-# and never `continue-on-error`: the next one to need that is the first system test.
+# and never `continue-on-error`.
 # Remove such a guard once its input is permanently there; never add one to get past a red build.
 #
 # ── What this builds ───────────────────────────────────────────────────────────────────────
@@ -188,6 +188,9 @@ jobs:
       # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
       # found" as a pass, so an empty result is turned into a failure here: a solution with no test
       # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      #
+      # SystemTests.dll is among them. It starts two real installations and exempts their two gates from loopback
+      # isolation, which takes an administrator: this runner's user is one (ADR-070).
       - name: Run the unit tests
         shell: pwsh
         run: |
