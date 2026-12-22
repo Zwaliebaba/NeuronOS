@@ -69,6 +69,8 @@ inline constexpr std::uint64_t VALUE_HANDLE = 1; // of the vault's component
 
 /// A component's file in these tests is one byte that says which it is.
 inline constexpr std::uint8_t TALLY_COMPONENT = 'T';
+inline constexpr std::uint32_t RECORD = 0; // of the tally's own interface, and of the vault's
+inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
 
 /// Stands in for Runtime::Component::Verify.
@@ -197,6 +199,7 @@ struct Ledger
   bool sawOtherContents = false;                   // one intent with two amounts
   bool sawRetryOfUnknown = false;                  // a marked retry of an intent never seen
   bool sawWrongReceiver = false;                   // a call for an object it does not host
+  bool sawPostDenied = false;                      // a component was told that a post the ledger has did not happen
 };
 
 class World
@@ -236,7 +239,7 @@ public:
                                                                std::span<const std::uint8_t> _record) noexcept;
 
   /// Runs the instance's app as far as its next call out or its end.
-  [[nodiscard]] InstanceMove NextMove(FakeInstance& _instance) const noexcept;
+  [[nodiscard]] InstanceMove NextMove(FakeInstance& _instance) noexcept;
 
   /// How many versions an object has beyond its creation, and how many of them belong to this intent.
   [[nodiscard]] std::size_t VersionCount(const Crypto::Hash256& _object) const noexcept;

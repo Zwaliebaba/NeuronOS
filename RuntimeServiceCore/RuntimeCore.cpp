@@ -160,6 +160,24 @@ template <class Results, class Answer>
   return _record ? std::move(*_record) : std::vector<std::uint8_t>{};
 }
 
+/// Whether the answer to a marked retry is the receiver's word on the intent, and not only on the attempt (ADR-046).
+[[nodiscard]] bool IsWordOnTheIntent(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  switch (_outcome)
+  {
+  case PCode::Outcome::Unreachable:
+  case PCode::Outcome::Busy:
+  case PCode::Outcome::WaitingForApproval:
+  case PCode::Outcome::UnsupportedVersion:
+    return false;
+  case PCode::Outcome::Rejected:
+    return _detail != DetailNumber(PCode::Detail::CapabilityInvalid) && _detail != DetailNumber(PCode::Detail::CapabilityExpired) &&
+           _detail != DetailNumber(PCode::Detail::CapabilityRevoked);
+  default:
+    return true;
+  }
+}
+
 [[nodiscard]] bool IsNotSent(PCode::Outcome _outcome, std::optional<Ipc::CallEnd> _end) noexcept
 {
   if (_end)
@@ -1824,6 +1842,14 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
     _serving.unsentCalls.erase(callNumber);
     // A write counts as sent whatever came back, except what promises that it was not (ADR-046).
     _serving.hasSentWrite = _serving.hasSentWrite || outcome != PCode::Outcome::WaitingForApproval;
+  }
+  if (callOut.isWrite && callOut.isRetrySend && !IsWordOnTheIntent(outcome, detail))
+  {
+    // An attempt that was not sent, or was turned away before the receiver looked for the intent, says nothing of the
+    // write: an earlier attempt may have run. The component is not told that nothing happened (ADR-046), also where it
+    // does not know that this is a retry because an earlier run of the activation made the first attempt.
+    outcome = PCode::Outcome::TimedOut;
+    values.clear();
   }
   if (callOut.isWrite)
   {

@@ -64,8 +64,16 @@ void World::AddObject(const Crypto::Hash256& _object, const Encoding::Consistenc
   objects[_object] = std::move(stored);
 }
 
-InstanceMove World::NextMove(FakeInstance& _instance) const noexcept
+InstanceMove World::NextMove(FakeInstance& _instance) noexcept
 {
+  // The first answer the merge object's write gets is the one to its post. Told that nothing happened while the ledger
+  // has the post, a component would be right to do the work some other way (ADR-046).
+  const bool isRecord = _instance.component == TALLY_COMPONENT && _instance.entered.interfaceIndex == TALLY_EXPORT &&
+                        _instance.entered.operation == RECORD;
+  if (isRecord && !_instance.replies.empty() && ledger.total != 0 && PCode::EffectOf(_instance.replies[0].outcome) == PCode::Effect::None)
+  {
+    ledger.sawPostDenied = true;
+  }
   const App& app = _instance.component == TALLY_COMPONENT ? tallyApp : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};

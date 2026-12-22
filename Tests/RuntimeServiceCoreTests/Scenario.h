@@ -12,9 +12,7 @@
 namespace Neuron::RuntimeServiceCoreTests
 {
 
-inline constexpr std::uint32_t RECORD = 0; // of the tally's own interface, and of the vault's
 inline constexpr std::uint32_t READ = 1;
-inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint32_t KEPT_EXPORT = 5;
 inline constexpr std::uint64_t KEEP_TOKEN = 7;
 inline constexpr std::int64_t RESOLVED_MARK = 1000; // what the tally adds when it is told what became of a kept intent
@@ -82,6 +80,17 @@ inline constexpr std::int64_t RESOLVED_MARK = 1000; // what the tally adds when 
     return add(Number64(_values));
   }
   return AppReturn{.outcome = PCode::Outcome::Done, .values = Bytes64(0)};
+}
+
+/// As TallyApp, but it keeps nothing: where the ledger did not say done, that is what it answers.
+[[nodiscard]] inline AppStep TallyWithoutKeeping(std::uint32_t _exportIndex, std::uint32_t _operation, std::span<const std::uint8_t> _values,
+                                                 const std::vector<AppReply>& _replies) noexcept
+{
+  if (_exportIndex == TALLY_EXPORT && _operation == RECORD && _replies.size() == 1 && _replies[0].outcome != PCode::Outcome::Done)
+  {
+    return AppReturn{.outcome = _replies[0].outcome, .values = {}};
+  }
+  return TallyApp(_exportIndex, _operation, _values, _replies);
 }
 
 /// As TallyApp, but it faults once the ledger has answered.
@@ -218,6 +227,7 @@ inline void Check(Result& _result, bool _holds, const wchar_t* _promise) noexcep
   Check(result, _world.ledger.posts.empty() || _world.ledger.posts.contains(derived), L"the write that was sent on has another ID");
   Check(result, _world.ledger.total == 0 || _world.ledger.total == AMOUNT, L"the ledger was posted to twice");
   Check(result, !_world.ledger.sawOtherContents && !_world.ledger.sawWrongReceiver, L"a retry differed from what was first sent");
+  Check(result, !_world.ledger.sawPostDenied, L"a component was told that its post did not happen, and the ledger has it");
   Check(result, _world.VersionCount(TALLY, delivery) <= 1, L"the object was told twice what became of a kept intent");
   Check(result, _world.instances.empty(), L"an instance was left running");
   Check(result, _settled.answer.has_value(), L"the caller was never given an answer it could stop at");

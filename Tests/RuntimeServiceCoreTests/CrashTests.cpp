@@ -138,6 +138,14 @@ public:
                  { Check(_result, _result.answer && _result.answer->outcome == PCode::Outcome::Done, L"the caller was not told done"); });
   }
 
+  TEST_METHOD(AnIntentTakesEffectOnceWhenTheComponentKeepsNothing)
+  {
+    // Whatever the faults, the component is never handed an answer that denies a post the ledger has.
+    TryEveryPair(TallyWithoutKeeping, true, [](Result& _result)
+                 { Check(_result, !_result.answer || PCode::EffectOf(_result.answer->outcome) != PCode::Effect::None || _result.ledgerTotal == 0,
+                         L"the caller was told that nothing happened although the post was made"); });
+  }
+
   TEST_METHOD(AFaultedActivationIsAnsweredByWhatItSentUnderAnyTwoFaults)
   {
     // The app faults once the ledger answered it. What it kept or staged is dropped, and the answer says whether a
