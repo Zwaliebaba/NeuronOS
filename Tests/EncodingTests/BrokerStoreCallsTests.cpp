@@ -1,0 +1,171 @@
+// Tests/EncodingTests/BrokerStoreCallsTests.cpp: the calls between the identity broker and the object store.
+#include "pch.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Tests/EncodingTests/ServiceSamples.h"
+#include "Tests/EncodingTests/ServiceSampleValues.h"
+
+#include <cstdint>
+#include <limits>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::EncodingTests
+{
+namespace
+{
+
+using Encoding::EncodingFault;
+using PCode::Outcome;
+
+using Answer = Encoding::BrokerToStoreAnswer;
+using Encoding::ServiceDetail;
+
+void RequireRequest(std::string_view _hex, const Encoding::BrokerToStore& _request)
+{
+  RequireSample(_hex, _request, Encoding::WriteBrokerToStore, Encoding::ReadBrokerToStore);
+}
+void RequireAnswer(std::string_view _hex, const Answer& _answer)
+{
+  RequireSample(_hex, _answer, Encoding::WriteBrokerToStoreAnswer, Encoding::ReadBrokerToStoreAnswer);
+}
+void RequireStoreRequest(std::string_view _hex, const Encoding::StoreToBroker& _request)
+{
+  RequireSample(_hex, _request, Encoding::WriteStoreToBroker, Encoding::ReadStoreToBroker);
+}
+void RequireStoreAnswer(std::string_view _hex, const Encoding::StoreToBrokerAnswer& _answer)
+{
+  RequireSample(_hex, _answer, Encoding::WriteStoreToBrokerAnswer, Encoding::ReadStoreToBrokerAnswer);
+}
+
+[[nodiscard]] Answer RefusedCommit(ServiceDetail _detail, const Encoding::CommitRefusal& _refusal)
+{
+  Answer answer = NotDone<Answer>(Outcome::Rejected, DetailNumber(_detail));
+  answer.results = Encoding::EntriesCommitted{.refusal = _refusal};
+  return answer;
+}
+
+[[nodiscard]] Encoding::TakeChain SampleChain()
+{
+  return {.device = Name(0x14), .stretch = SomeStretch(), .signatures = {{0x23}, {0x25, 0x26}}};
+}
+
+} // namespace
+
+TEST_CLASS(BrokerStoreCallsTests)
+{
+public:
+  TEST_METHOD(TheRequestsAreTheKnownBytes)
+  {
+    const Encoding::CommitEntries everyKind{
+      .entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {0x33}}, Encoding::CommitKeyEvent{.event = {0x21}},
+                  Encoding::CommitCredentials{.credentials = {0x24}}, Encoding::CommitSignatures{.signatures = {0x23}},
+                  Encoding::CommitLink{.device = Name(0x11), .entry = SomeChainEntry()}, Encoding::CommitServedIntent{.served = Served()},
+                  Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Runtime, .value = TwoKeptValues()[0]},
+                  Encoding::ForgetKeptValue{.name = Name(0x05)}}};
+    RequireRequest(SAMPLE_COMMIT_ENTRIES, everyKind);
+    RequireRequest(SAMPLE_COMMIT_CREATION, Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {}}}});
+    RequireRequest(SAMPLE_READ_KEY_EVENTS, Encoding::ReadKeyEvents{.start = 2});
+    RequireRequest(SAMPLE_READ_STORED_CREDENTIALS, Encoding::ReadStoredCredentials{.start = 2});
+    RequireRequest(SAMPLE_READ_CHAIN, Encoding::ReadChain{.device = Name(0x14), .after = 7});
+    RequireRequest(SAMPLE_BROKER_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x05)});
+    RequireRequest(SAMPLE_BROKER_LISTS_KEPT_VALUES, Encoding::ListKeptValues{});
+    RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}});
+    RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
+  }
+
+  TEST_METHOD(TheAnswersAreTheKnownBytes)
+  {
+    RequireAnswer(SAMPLE_ENTRIES_COMMITTED, Done<Answer>(Encoding::EntriesCommitted{}));
+    RequireAnswer(SAMPLE_INTENT_ALREADY_KNOWN,
+                  RefusedCommit(ServiceDetail::IntentKnown, {.heads = {}, .knownIntent = Served(), .chainEnd = {}}));
+    RequireAnswer(SAMPLE_CHAIN_HAD_MOVED,
+                  RefusedCommit(ServiceDetail::ChainMoved, {.heads = {}, .knownIntent = {}, .chainEnd = Link(9, 0x49)}));
+    RequireAnswer(SAMPLE_KEY_EVENTS_READ, Done<Answer>(Encoding::KeyEventsRead{.events = {SignedEvent()}, .isLast = true}));
+    RequireAnswer(SAMPLE_STORED_CREDENTIALS_READ,
+                  Done<Answer>(Encoding::StoredCredentialsRead{.credentials = {0x24}, .next = 3, .isLast = false}));
+    const Encoding::TakeChain chain = SampleChain();
+    RequireAnswer(SAMPLE_CHAIN_READ,
+                  Done<Answer>(Encoding::ChainRead{.stretch = chain.stretch, .signatures = chain.signatures, .isLast = true}));
+    RequireAnswer(SAMPLE_NO_KEPT_VALUE_READ, Done<Answer>(Encoding::KeptValueRead{}));
+    RequireAnswer(SAMPLE_BROKER_KEPT_VALUES_LISTED, Done<Answer>(Encoding::KeptValuesListed{.names = {}, .isLast = true}));
+    RequireAnswer(SAMPLE_SYNC_SERVED, Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .message = {0x51}}));
+    RequireAnswer(SAMPLE_CREATION_READ, Done<Answer>(Encoding::CreationRead{.change = {0x31}}));
+    RequireAnswer(SAMPLE_NO_CREATION_READ, NotDone<Answer>(Outcome::Rejected, DetailNumber(ServiceDetail::NotHere)));
+  }
+
+  TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
+  {
+    using StoreAnswer = Encoding::StoreToBrokerAnswer;
+    using Encoding::RecordVerdict;
+    RequireStoreRequest(SAMPLE_TAKE_KEY_EVENTS, Encoding::TakeKeyEvents{.events = {SignedEvent()}});
+    RequireStoreRequest(SAMPLE_TAKE_CREDENTIALS, Encoding::TakeCredentials{.credentials = {0x24}});
+    RequireStoreRequest(SAMPLE_TAKE_CHAIN, SampleChain());
+    RequireStoreRequest(SAMPLE_CARRY_SYNC,
+                        Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
+    RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN, Done<StoreAnswer>(Encoding::KeyEventsTaken{
+                                                  .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet}}));
+    RequireStoreAnswer(SAMPLE_CREDENTIALS_TAKEN, Done<StoreAnswer>(Encoding::CredentialsTaken{.verdicts = {RecordVerdict::NotYet}}));
+    RequireStoreAnswer(SAMPLE_CHAIN_TAKEN, Done<StoreAnswer>(Encoding::ChainTaken{.signedUpTo = 8}));
+    RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}}));
+  }
+
+  TEST_METHOD(ACommitHasOneToSixtyFourEntries)
+  {
+    Encoding::CommitEntries commit;
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteBrokerToStore(commit));
+    commit.entries.assign(Encoding::COMMIT_ENTRIES_MAX, Encoding::ForgetKeptValue{.name = Name(0x05)});
+    Assert::IsTrue(Encoding::WriteBrokerToStore(commit).has_value());
+    commit.entries.push_back(commit.entries[0]);
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteBrokerToStore(commit));
+  }
+
+  TEST_METHOD(ALinkSaysWhoseChainItIsOn)
+  {
+    const Encoding::CommitLink nobodys{.device = {}, .entry = SomeChainEntry()};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteBrokerToStore(Encoding::CommitEntries{.entries = {nobodys}}));
+  }
+
+  TEST_METHOD(OnlyTheFirstOfAChainFollowsNothing)
+  {
+    const auto writeEntry = [](const Encoding::ChainEntry& _entry)
+    {
+      return Encoding::WriteBrokerToStore(
+        Encoding::CommitEntries{.entries = {Encoding::CommitLink{.device = Name(0x11), .entry = _entry}}});
+    };
+    Assert::IsTrue(writeEntry({.number = 1, .item = Name(0x41), .previous = {}}).has_value());
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 1, .item = Name(0x41), .previous = Name(0x40)}));
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 2, .item = Name(0x42), .previous = {}}));
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 0, .item = Name(0x42), .previous = Name(0x41)}));
+  }
+
+  TEST_METHOD(AStretchStartsAtALinkAndNamesItsItems)
+  {
+    Encoding::TakeChain chain = SampleChain();
+    chain.stretch.start = {};
+    Assert::IsTrue(Encoding::WriteStoreToBroker(chain).has_value());
+    chain.stretch.start = {.number = 0, .hash = Name(0x47)};
+    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
+    chain = SampleChain();
+    chain.stretch.items[1] = {};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteStoreToBroker(chain));
+  }
+
+  TEST_METHOD(AStretchDoesNotRunPastTheLastNumber)
+  {
+    Encoding::TakeChain chain = SampleChain();
+    chain.stretch.start.number = std::numeric_limits<std::uint64_t>::max() - 2;
+    Assert::IsTrue(Encoding::WriteStoreToBroker(chain).has_value());
+    chain.stretch.start.number += 1;
+    RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
+  }
+
+  TEST_METHOD(ObjectsAreNamedInOrder)
+  {
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteStoreToBroker(Encoding::CarrySync{
+                                              .device = Name(0x14), .objects = {Name(0x73), Name(0x68)}, .message = {0x51}}));
+  }
+};
+
+} // namespace Neuron::EncodingTests

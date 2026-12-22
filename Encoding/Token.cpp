@@ -6,11 +6,6 @@
 namespace Neuron::Encoding
 {
 
-template <> struct LastNumber<PrincipalKind>
-{
-  static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
-};
-
 template <> struct LastNumber<TargetKind>
 {
   static constexpr TargetKind VALUE = TargetKind::Component;
@@ -32,12 +27,6 @@ namespace
 }
 
 } // namespace
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Principal>& _principal) noexcept
-{
-  _archive.Enumerated(_principal.kind);
-  DescribeName(_archive, _principal.name);
-}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TokenTarget>& _target) noexcept
 {
