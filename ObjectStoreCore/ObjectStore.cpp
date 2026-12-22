@@ -261,11 +261,17 @@ Platform::NextTurn ObjectStore::EndForFailure(const StorageFailure& _failure) no
   if (const auto* unread = std::get_if<StoreFault>(&_failure))
   {
     Say({"the byte store holds what this build can't take, fault ", std::to_string(static_cast<std::uint32_t>(*unread)),
-         ". Nothing was changed."});
-    return {.exitStatus = EXIT_STORE_UNREAD};
+         ". Starting again does not help. Nothing was changed."});
+    return {.exitStatus = Encoding::STATUS_STORE_UNREAD};
   }
   if (const auto* fault = std::get_if<Platform::PortFault>(&_failure))
   {
+    if (*fault == Platform::PortFault::Damaged)
+    {
+      Say({"the byte store \"", Encoding::OBJECT_STORE_NAME,
+           "\" is damaged, and starting again does not help. Put it back from a copy, or remove it. Nothing was changed."});
+      return {.exitStatus = Encoding::STATUS_STORE_DAMAGED};
+    }
     Say({"the byte store failed, port fault ", std::to_string(static_cast<std::uint32_t>(*fault)), "."});
   }
   return {.exitStatus = EXIT_STORE_FAILED};

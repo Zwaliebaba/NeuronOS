@@ -393,6 +393,23 @@ void SimulatedPort::CloseSocket(Platform::SocketId _socket) noexcept
 
 std::expected<Platform::StoreId, Platform::PortFault> SimulatedPort::OpenStore(std::string_view _name) noexcept
 {
+  const auto id = TakeStore(_name);
+  if (id)
+    Find(m_stores, static_cast<std::uint32_t>(*id))->store->Open();
+  return id;
+}
+
+std::expected<Platform::StoreId, Platform::PortFault> SimulatedPort::RemoveStore(std::string_view _name) noexcept
+{
+  const auto id = TakeStore(_name);
+  if (id)
+    Find(m_stores, static_cast<std::uint32_t>(*id))->store->Remove();
+  return id;
+}
+
+/// Gives a store that is to be opened or removed its number.
+std::expected<Platform::StoreId, Platform::PortFault> SimulatedPort::TakeStore(std::string_view _name) noexcept
+{
   if (m_confined && !m_grants.storage)
     return std::unexpected(Platform::PortFault::Denied);
   if (m_exitStatus || m_installation == nullptr || !IsName(_name, Platform::STORE_NAME_BYTES_MAX) ||
@@ -405,16 +422,24 @@ std::expected<Platform::StoreId, Platform::PortFault> SimulatedPort::OpenStore(s
   SimulatedStoreContents& contents = m_installation->stores[name];
   const auto store = std::make_shared<SimulatedStore>(m_simulation.m_schedule, m_simulation.m_settings.store, contents, *this, id);
   m_stores.emplace(m_lastStore, OpenedStore{std::move(name), store});
-  store->Open();
   return id;
 }
 
-std::expected<void, Platform::PortFault> SimulatedPort::Append(Platform::StoreId _store, std::span<const std::uint8_t> _bytes) noexcept
+std::expected<Platform::RecordPlace, Platform::PortFault> SimulatedPort::Append(Platform::StoreId _store,
+                                                                                std::span<const std::uint8_t> _bytes) noexcept
 {
   const OpenedStore* const opened = Find(m_stores, static_cast<std::uint32_t>(_store));
   if (opened == nullptr)
     return std::unexpected(Platform::PortFault::Invalid);
   return opened->store->Append(_bytes);
+}
+
+std::expected<void, Platform::PortFault> SimulatedPort::ReadRecord(Platform::StoreId _store, Platform::RecordPlace _place) noexcept
+{
+  const OpenedStore* const opened = Find(m_stores, static_cast<std::uint32_t>(_store));
+  if (opened == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  return opened->store->ReadRecord(_place);
 }
 
 std::expected<void, Platform::PortFault> SimulatedPort::Flush(Platform::StoreId _store) noexcept

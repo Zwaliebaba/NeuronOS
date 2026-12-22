@@ -34,17 +34,19 @@ path of every crash, and is tested as such.
 The callers see their channel close, which is *timed out* for a call that was sent: the effect may have happened, and the
 intent says so when it is asked again.
 
-**A record this build can't read or that does not fit stops the store before it writes anything.** The process
-says so on the console and ends with status 3. It guesses at nothing and repairs nothing, because the record may be a
-later version's. The launcher goes on starting the services, a minute apart in the end, and each time gets the same line:
-somebody has to look.
+**A store that no start can help stops the installation.** That is one the port finds damaged
+([ADR-112](ADR-112-a-damaged-store-is-refused.md)), or one with a record that this build can't read or that does not fit.
+The process answers nothing, writes nothing, says on the console what is wrong, and ends with a status that the launcher
+knows and does not start again for. It guesses at nothing and repairs nothing: a record may be a later version's, and a
+damaged store may still be put back from a copy.
 
-| Status | Why it ended |
-|---|---|
-| 0 | It was asked to stop, and everything accepted is durable |
-| 1 | It was not started as a service is |
-| 2 | The byte store failed |
-| 3 | A record in it is not one this build wrote |
+| Status | Why it ended | Started again |
+|---|---|---|
+| 0 | It was asked to stop, and everything accepted is durable | |
+| 1 | It was not started as a service is | yes |
+| 2 | The byte store failed in another way | yes |
+| 100 | The port says that the byte store is damaged | no |
+| 101 | A record in it is not one this build wrote | no |
 
 ### Before the store has been read
 
@@ -84,6 +86,6 @@ no test cut the power of a machine. Nothing was measured, the size of 64 MiB inc
 
 - **A read that is faster than a flush** while writes are under way. If that hurts, a read could wait only for what it saw.
 - **A failing disk that takes down one service.** It takes down the installation's services together, instances included.
-- **A store that repairs itself.** The port cuts a damaged record and everything after it when it opens a store (ADR-035),
-  and what is left reads as a whole, older store. **The object store does not notice that it went back.** The port's count
-  of what it cut tells a torn end from damage, and refusing the second is a change to the platform contract.
+- **A store that repairs itself.** A damaged one has to be put back from a copy or removed by somebody.
+- **Being certain that nothing was lost.** Damage to the last flushed records can look like a torn end, and the port then
+  cuts them (ADR-112). What is left reads as a whole, older store, and the object store does not notice.

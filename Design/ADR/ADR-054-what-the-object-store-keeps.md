@@ -7,7 +7,7 @@ The records are permanent from the first store that is kept.
 
 [Objects.md](../Objects.md#durability) asks that an effect and its intent are there together or not at all, and that no
 change refers to a chunk that isn't stored. The port keeps an order within one byte store and none between two, takes
-records of at most 4 MiB, and hands them back only when the store is opened
+records of at most 4 MiB, and handed them back only when the store is opened
 ([ADR-025](ADR-025-the-platform-contract.md), [ADR-035](ADR-035-byte-stores-on-windows.md)).
 
 ## Decision
@@ -58,10 +58,10 @@ deciding device and the head by its rules, in place of these two checks.
 
 ### All of it is in memory
 
-**The process holds the bytes of everything it stores, at most 1 GiB of it.** The port has no call that reads a record
-again. That is enough for the first stage, whose objects are a counter and a lock. **Large blobs (P24) can't be
-built on it.** They need a row in the platform contract that reads a stored record by its place, and then the index
-holds places and not bytes.
+**The process holds the bytes of everything it stores, at most 1 GiB of it.** That is enough for the first stage, whose
+objects are a counter and a lock. When this was built the port could not read a record back. It can now
+([ADR-113](ADR-113-reading-back-and-removing.md)), and before large blobs (P24) the index has to hold places and not
+bytes.
 
 A store that is full refuses with *not committed* and the detail *no room*, and goes on answering reads.
 
@@ -87,7 +87,7 @@ device that signs one suspension after another leaves a link in memory for each,
 ### Nothing else is thrown away
 
 - **The store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay.
-  Leaving them out means copying to a new store, and the port can't remove an old one.
+  Leaving them out means copying to a new store and removing the old one, which nothing here does yet.
 - **A served intent is never forgotten.** Its end is the broker's to judge, against a time the store does not have
   (`Rules/Intent.h`). Forgetting also needs the latest end that was forgotten kept durably. Neither is here.
 

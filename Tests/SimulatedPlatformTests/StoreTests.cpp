@@ -1,8 +1,10 @@
 // Tests/SimulatedPlatformTests/StoreTests.cpp
 //
-// Byte stores, and what is left of one when its process or its machine stops.
+// Byte stores, and what is left of one when its process or its machine stops. What every port does alike of reading back
+// and removing is in Tests/PlatformTests/StoreContract.h.
 #include "pch.h"
 
+#include "Tests/PlatformTests/StoreContract.h"
 #include "Tests/SimulatedPlatformTests/HandDriven.h"
 
 #include <cstdint>
@@ -46,11 +48,100 @@ OpenedStore Open(Platform::Port& _port, std::string_view _name)
   }
 }
 
+/// A simulated machine, for StoreContract.h.
+class SimulatedWorld
+{
+public:
+  explicit SimulatedWorld(std::uint64_t _seed)
+    : m_driven(_seed),
+      m_process(m_driven.LauncherNumber())
+  {
+  }
+
+  [[nodiscard]] Platform::Port& Port()
+  {
+    return m_driven.Simulation().PortOf(m_process);
+  }
+
+  void StartAgain()
+  {
+    m_driven.Simulation().Crash(m_process);
+    m_process = m_driven.OpenLauncher();
+  }
+
+  void Damage(std::string_view _name, std::uint64_t _number, Platform::RecordPlace /*_place*/)
+  {
+    m_driven.Simulation().DamageRecord(m_driven.Machine(), INSTALLATION, _name, _number);
+  }
+
+private:
+  HandDriven m_driven;
+  SimulatedPlatform::ProcessNumber m_process;
+};
+
+/// Runs a part of the contract in many simulated worlds, each of which orders things in its own way.
+template <typename Fn> void InManyWorlds(Fn _part)
+{
+  constexpr std::uint64_t WORLD_COUNT = 20;
+  for (std::uint64_t seed = 0; seed < WORLD_COUNT; ++seed)
+  {
+    SimulatedWorld world(seed);
+    _part(world);
+  }
+}
+
+namespace Contract = PlatformTests::StoreContract;
+
 } // namespace
 
 TEST_CLASS(StoreTests)
 {
 public:
+  TEST_METHOD(RecordsAreReadBackByTheirPlaces)
+  {
+    SimulatedWorld world(1); // one, because the largest record is slow to copy
+    Contract::RecordsAreReadBackByTheirPlaces(world);
+  }
+
+  TEST_METHOD(OnlyAPlaceInAnOpenStoreIsRead)
+  {
+    InManyWorlds([](SimulatedWorld& _world) { Contract::OnlyAPlaceInAnOpenStoreIsRead(_world); });
+  }
+
+  TEST_METHOD(ADamagedRecordIsRefusedAndSoIsItsStore)
+  {
+    InManyWorlds([](SimulatedWorld& _world) { Contract::ADamagedRecordIsRefusedAndSoIsItsStore(_world); });
+  }
+
+  TEST_METHOD(ARemovedStoreIsGoneAndItsNameIsFree)
+  {
+    InManyWorlds([](SimulatedWorld& _world) { Contract::ARemovedStoreIsGoneAndItsNameIsFree(_world); });
+  }
+
+  TEST_METHOD(ARemovalNobodyWaitsForLeavesTheStoreWholeOrGone)
+  {
+    InManyWorlds([](SimulatedWorld& _world) { Contract::ARemovalNobodyWaitsForLeavesTheStoreWholeOrGone(_world); });
+  }
+
+  TEST_METHOD(DamageToARecordThatWasNotDurableEndsTheStore)
+  {
+    std::uint64_t cutCount = 0;
+    for (std::uint64_t seed = 0; seed < 50; ++seed)
+    {
+      HandDriven driven(seed);
+      Platform::Port& port = driven.Launcher();
+      const OpenedStore opened = Open(port, "objects");
+      for (const std::string_view record : {"0", "1", "2", "3"})
+        Assert::IsTrue(port.Append(opened.store, Bytes(record)).has_value());
+      driven.Simulation().DamageRecord(driven.Machine(), INSTALLATION, "objects", 1);
+      driven.Simulation().Crash(driven.LauncherNumber());
+      const OpenedStore after = Open(driven.Simulation().PortOf(driven.OpenLauncher()), "objects");
+      Assert::IsTrue(after.records.size() <= 1);
+      cutCount += after.cutBytes != 0 ? 1u : 0u;
+    }
+    Assert::IsTrue(cutCount > 10);
+  }
+
   TEST_METHOD(WhatIsDurableIsReadBackInOrder)
   {
     HandDriven driven;

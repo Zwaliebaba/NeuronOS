@@ -265,8 +265,24 @@ public:
     const Records before = machine.Stored();
     machine.Start({Keep(TextBytes("one"))});
     Assert::IsTrue(machine.RunUntilAnswered());
-    Assert::AreEqual(ObjectStoreCore::EXIT_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
+    Assert::AreEqual(Encoding::STATUS_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
     Assert::IsTrue(machine.Stored() == before);
+    Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
+  }
+
+  TEST_METHOD(ADamagedStoreIsRefusedAndLeftAsItIs)
+  {
+    Machine machine(1);
+    machine.Start({Keep(TextBytes("one")), Keep(TextBytes("two")), Keep(TextBytes("three"))});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    machine.SwitchOff();
+    const Records before = machine.Stored();
+    machine.Simulation().DamageRecord(machine.Number(), ObjectStoreCoreTests::INSTALLATION, Encoding::OBJECT_STORE_NAME, 0);
+    machine.Start({Keep(TextBytes("four"))});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    Assert::AreEqual(Encoding::STATUS_STORE_DAMAGED, machine.Told().storeExitStatus.value_or(0));
+    Assert::AreEqual(std::size_t{0}, machine.Told().AnsweredCount(), L"it answered from a damaged store");
+    Assert::AreEqual(before.size(), machine.Stored().size());
     Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
   }
 

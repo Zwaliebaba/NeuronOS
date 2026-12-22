@@ -108,7 +108,7 @@ The identity broker, the object store, the runtime and the placement scheduler a
 ## The platform contract
 
 What a port provides. The interface is `Platform/Port.h`, for the first stage's rows, and
-ADR-025 says how the Windows port provides each one, with ADR-035 for storage.
+ADR-025 says how the Windows port provides each one, with ADR-035, ADR-112 and ADR-113 for storage.
 
 | Need | What the port provides |
 |---|---|
@@ -309,8 +309,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   at first.
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
-  (ADR-025, ADR-035). Also open: removing a store, and whether damage in the middle of one should
-  stop it from being opened rather than cut off what follows (ADR-035).
+  (ADR-025, ADR-035), and so are damage in a store, which stops it from being opened
+  ([ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md)), and removing one
+  ([ADR-113](ADR/ADR-113-reading-back-and-removing.md)). Repairing a damaged store is open.
 - **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
   background, whether a UDP datagram can be received there, and whether downloaded code may run at
   all. What a phone can do as a narrow client before its platform has a port is an open topic
