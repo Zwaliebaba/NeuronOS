@@ -151,10 +151,12 @@ public:
     }
     RequireRefused(EncodingFault::CountOutOfRange, app);
     app = OwnApp();
-    app.links.assign(Encoding::APP_LINKS_MAX + 1, app.links[0]);
+    const auto link = app.links[0];
+    app.links.assign(Encoding::APP_LINKS_MAX + 1, link);
     RequireRefused(EncodingFault::CountOutOfRange, app);
     app = ForeignApp();
-    app.components.assign(Encoding::APP_COMPONENTS_MAX + 1, app.components[0]);
+    const auto component = app.components[0];
+    app.components.assign(Encoding::APP_COMPONENTS_MAX + 1, component);
     RequireRefused(EncodingFault::CountOutOfRange, app);
 
     AppPublication publication = ForeignPublication();
