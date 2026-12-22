@@ -29,7 +29,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{FBE97D7B-1F4D-40BC-A532-7663CFDDD4BB}</ProjectGuid>
+    <ProjectGuid>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</ProjectGuid>
     <RootNamespace>Merge</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
@@ -158,7 +158,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Encoding\Encoding.vcxproj">
-      <Project>{1F98FA97-4A82-4DBF-9CB8-241CA46EFF78}</Project>
+      <Project>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\PCode\PCode.vcxproj">
+      <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>

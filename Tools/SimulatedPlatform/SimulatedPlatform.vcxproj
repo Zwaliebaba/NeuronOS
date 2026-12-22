@@ -29,7 +29,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{B56A1202-3441-4897-A560-691F19BE9CC4}</ProjectGuid>
+    <ProjectGuid>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</ProjectGuid>
     <RootNamespace>SimulatedPlatform</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
@@ -157,10 +157,10 @@
     <ClInclude Include="SimulatedPlatformSmoke.h" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Platform\Platform.vcxproj">
+    <ProjectReference Include="..\..\Platform\Platform.vcxproj">
       <Project>{DE7FF432-886D-4DAA-B880-F2DFBA477FF3}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\CoreLibrary\CoreLibrary.vcxproj">
+    <ProjectReference Include="..\..\CoreLibrary\CoreLibrary.vcxproj">
       <Project>{2A897A72-114B-4D8C-A457-1FE73485CD71}</Project>
     </ProjectReference>
   </ItemGroup>

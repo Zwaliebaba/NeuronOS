@@ -25,7 +25,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{6DECB9B5-CF50-4357-9E0D-29C9C6724984}</ProjectGuid>
+    <ProjectGuid>{275A4587-4E18-4686-831B-2D11255D171C}</ProjectGuid>
     <RootNamespace>EncodingTests</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <ProjectSubType>NativeUnitTestProject</ProjectSubType>
@@ -144,7 +144,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">
-      <Project>{1F98FA97-4A82-4DBF-9CB8-241CA46EFF78}</Project>
+      <Project>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\PCode\PCode.vcxproj">
+      <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>

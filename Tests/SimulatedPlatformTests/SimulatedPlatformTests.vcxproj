@@ -25,7 +25,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{2FEE0A9F-E999-4E52-AA5C-B992899178A5}</ProjectGuid>
+    <ProjectGuid>{86583338-B657-47BA-B670-B9704B3108CA}</ProjectGuid>
     <RootNamespace>SimulatedPlatformTests</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <ProjectSubType>NativeUnitTestProject</ProjectSubType>
@@ -143,8 +143,8 @@
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\SimulatedPlatform\SimulatedPlatform.vcxproj">
-      <Project>{B56A1202-3441-4897-A560-691F19BE9CC4}</Project>
+    <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
+      <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Platform\Platform.vcxproj">
       <Project>{DE7FF432-886D-4DAA-B880-F2DFBA477FF3}</Project>

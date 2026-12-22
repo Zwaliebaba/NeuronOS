@@ -4,7 +4,7 @@
 // test lands in SimulatedPlatformTests; delete it then, and never before (AGENTS.md §3). It calls SimulatedPlatform's placeholder, so that the
 // suite also proves it links the library it tests.
 #include "pch.h"
-#include "SimulatedPlatform/SimulatedPlatformSmoke.h"
+#include "Tools/SimulatedPlatform/SimulatedPlatformSmoke.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

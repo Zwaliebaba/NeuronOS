@@ -25,7 +25,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{36C891EA-E63B-475E-B6EE-07475955E1A8}</ProjectGuid>
+    <ProjectGuid>{835CD211-E6F2-4101-A451-9EDFE53A1168}</ProjectGuid>
     <RootNamespace>IpcTests</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
     <ProjectSubType>NativeUnitTestProject</ProjectSubType>
@@ -144,16 +144,19 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Ipc\Ipc.vcxproj">
-      <Project>{4FEA3DA8-2BE9-4355-ABE9-BBA71685BCCC}</Project>
+      <Project>{5F8C16F2-065C-4EBA-BBBF-E140E77DB358}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\..\SimulatedPlatform\SimulatedPlatform.vcxproj">
-      <Project>{B56A1202-3441-4897-A560-691F19BE9CC4}</Project>
+    <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
+      <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Encoding\Encoding.vcxproj">
-      <Project>{1F98FA97-4A82-4DBF-9CB8-241CA46EFF78}</Project>
+      <Project>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Platform\Platform.vcxproj">
       <Project>{DE7FF432-886D-4DAA-B880-F2DFBA477FF3}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\PCode\PCode.vcxproj">
+      <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>

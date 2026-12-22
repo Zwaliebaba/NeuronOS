@@ -1,6 +1,6 @@
-// SimulatedPlatform/SimulatedPlatformSmoke.cpp: the placeholder SimulatedPlatformSmoke.h describes.
+// Tools/SimulatedPlatform/SimulatedPlatformSmoke.cpp: the placeholder SimulatedPlatformSmoke.h describes.
 #include "pch.h"
-#include "SimulatedPlatform/SimulatedPlatformSmoke.h"
+#include "Tools/SimulatedPlatform/SimulatedPlatformSmoke.h"
 
 namespace Neuron::SimulatedPlatform
 {

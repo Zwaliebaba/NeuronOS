@@ -29,7 +29,7 @@
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{1F98FA97-4A82-4DBF-9CB8-241CA46EFF78}</ProjectGuid>
+    <ProjectGuid>{0584A7D2-863D-41B9-9E36-36D9A4F176E5}</ProjectGuid>
     <RootNamespace>Encoding</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
@@ -157,6 +157,9 @@
     <ClInclude Include="EncodingSmoke.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\PCode\PCode.vcxproj">
+      <Project>{B229E092-5DB4-480C-BAD2-203817F6EC7B}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Crypto\Crypto.vcxproj">
       <Project>{1CE40637-9A8C-41D2-B7E9-C6A9D31BDE50}</Project>
     </ProjectReference>

@@ -1,4 +1,4 @@
-// SimulatedPlatform/SimulatedPlatformSmoke.h
+// Tools/SimulatedPlatform/SimulatedPlatformSmoke.h
 //
 // A placeholder for the platform contract simulated in one process, and nothing else. It gives SimulatedPlatform.lib one public symbol, because lib.exe reports
 // LNK4221 for an archive whose objects define none and CI's /warnaserror makes that fatal, and it gives SimulatedPlatformTests'

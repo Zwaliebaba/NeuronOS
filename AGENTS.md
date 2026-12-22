@@ -188,12 +188,12 @@ CoreLibrary             ← routines that know no layer
 Platform                ← the platform contract: headers that name no platform (ADR-025)
 └── Windows/            ← the port for Windows: the one place a Windows SDK header is included
 
-Encoding                ← references Crypto, CoreLibrary: the canonical encodings (ADR-042)
-├── Ipc                 ← references Encoding, Platform, Crypto, CoreLibrary: the IPC between the processes
-└── Merge               ← references Encoding, Crypto, CoreLibrary: the merge types
-SimulatedPlatform       ← references Platform, CoreLibrary: the platform contract simulated in one process, for tests
+Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042)
+├── Ipc                 ← references Encoding, Platform, PCode, Crypto, CoreLibrary: the IPC between the processes
+└── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 
-Tools/                  ← what writes a component: development tools, which never ship
+Tools/                  ← development tools and what only they and the tests use, which never ship
+├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -202,8 +202,9 @@ Tools/                  ← what writes a component: development tools, which ne
 
 Tests/
 ├── CoreLibraryTests, CryptoTests, PCodeTests, RuntimeTests, PlatformTests, ComponentWriterTests, AssemblerTests,
-│   NccCoreTests, EncodingTests, IpcTests, SimulatedPlatformTests,
-│   MergeTests          ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
+│   NccCoreTests, EncodingTests, IpcTests, MergeTests,
+│   SimulatedPlatformTests
+│                       ← one suite per library; RuntimeTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, and IpcTests
 │                         SimulatedPlatform
 └── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
