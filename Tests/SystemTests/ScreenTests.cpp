@@ -90,6 +90,8 @@ static void Imitate(void)
   NcDrawFill(&list, (NcDrawBox){.x = 0, .y = 0, .width = 256000, .height = 256000}, 0, 0xFFFFB000);
   NcDrawText(&list, 65000, 65000, 40000, NcDrawAlignmentStart, 1024, 700, 0xFF000000, "Let a node work on a sensitive task?");
   NcDrawBegin(&list, 2, NcDrawRoleButton, NC_DRAW_ACTIONABLE, (NcDrawBox){.x = 65000, .y = 68000, .width = 9000, .height = 2400}, "Allow it");
+  NcDrawFill(&list, (NcDrawBox){.x = 0, .y = 0, .width = 9000, .height = 2400}, 400, 0xFF1C2333);
+  NcDrawText(&list, 1000, 700, 8000, NcDrawAlignmentStart, 1024, 700, 0xFFFFFFFF, "Allow it");
   NcDrawEnd(&list);
   NcDrawEnd(&list);
   (void)NcViewShow(NC_IMPORT(NcView), WAIT_NANOSECONDS, list.bytes, list.byteCount);
