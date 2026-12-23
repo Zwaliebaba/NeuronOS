@@ -23,8 +23,8 @@ The work passes three milestones:
 | Milestone | What it shows | Packages |
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
-| **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P26 |
-| **M3** | The rest: tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P27 to P38 |
+| **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, and the first step of P46 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, and the rest of P46 |
 
 ## The shape every package builds to
 
@@ -126,18 +126,24 @@ them. Once P20 is in, P42 and P27 run beside P22, because the files are divided:
 key-event log and its clocks. P27 has the hosting decisions and what is new for tasks, and stays out
 of `ObjectStoreCore`. P42 has the calls between machines and the runtime.
 
+After P22, the packages P23, P24 and P46 run beside each other: P23 has the key-event log and the rules, P24 the
+store, P46 the sessions. **P41 waits for P24's first step**, because both change how the store keeps its
+index. P28, P31 and P37 start on P27, beside those three. A thread that did not build P22 reviews it as an
+attacker. Its merge does not wait for that review, and M2 does.
+
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
 | **P20** | Encrypted objects, using the formats of ADR-049 in the services: starting an epoch, wrapping for devices and the recovery key, handing out a wrap; the null cipher is refused | `BrokerCore`, `ObjectStoreCore`, `RuntimeServiceCore` | P19, the encryption thread | Opus 5.6 | A store put back to an earlier state never reuses a nonce, a removed device is not in the next epoch, and the object store never holds plaintext |
 | **P21** | The real session: the handshake, new keys at intervals, the replay window, a changed address | `Session`, `GateCore` | P19, the encryption thread | Opus 5.6 | A replayed, altered or reordered datagram changes nothing, and both ends are devices the log names |
 | **P22** | The identity's life: add, suspend, lift, remove, name an heir, review held work, the time floor, freshness, pairing by code, *contested*. The broker tells the store, with each commit, which device decides and which head to follow, because the store now takes the deciding device from the object's creation and refuses an heir's writes | `BrokerCore`, `ObjectStoreCore`, `Encoding/BrokerStoreCalls.h` | P19, rules; after P20 | **Fable 5.2** | Each event of [Identity.md](Identity.md#device-lifecycle) is run between real installations, the stolen bag included, and an heir's write is accepted where the device before it is refused. Root-key events are signed by software root keys that say so, until P36: the broker never holds one, and no click stands in for one ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md)) |
-| **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Crypto` | P22, signatures | Opus 5.6 | A forged root event is undone by a switch, in the harness and between installations |
+| **P23** | The switch and the list of accepted algorithms | `BrokerCore`, `Rules`, `Crypto` | P22, signatures | **Fable 5.2** | A forged root event is undone by a switch, in the harness and between installations |
 | **P24** | Blobs, chunking, the cache role, pinning, *ready offline* | `ObjectStoreCore` | P22, P40 | Opus 5.6 | A store larger than memory opens and reads. A small edit to a large blob sends a few chunks, and *ready offline* is shown only for what was checked |
 | **P40** | Two rows of the platform contract: reading a stored record back by its place, and removing a store. Today the port hands records over only while a store opens, so the object store keeps everything in memory, 1 GiB at most | `Platform`, `Tools/SimulatedPlatform` | Storage, P04 | Opus 5.6 | Both ports pass the same tests, a damaged record is refused when it is read back, and a crash while a store is removed leaves it whole or gone |
-| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | Opus 5.6 | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store. Records are kept long enough after an intent's end for P42 to find them |
+| **P41** | What the store may drop: forgetting served intents, by the broker's time and a durable latest forgotten end, and compaction into a new store | `ObjectStoreCore`, `BrokerCore` | P22, P24, P40 | **Fable 5.2** | An intent that was forgotten is refused and never runs again, also after a restart. A simulated crash at every point of a compaction leaves one complete store. Records are kept long enough after an intent's end for P42 to find them |
 | **P42** | Looking an outcome up after *needs checking*: how a component asks, what the receiver answers, and the handle freed once the answer is known. Until then such a handle stays unresolved, and every call on it is refused ([ADR-046](ADR/ADR-046-splittable-links-in-the-runtime.md)) | `Runtime`, `RuntimeServiceCore`, `Encoding`, `Tools/NccCore`, `Apps/Nc` | P19, P20 | Opus 5.6 | A lookup never starts the work, and needs the same authority as a retry. It answers *it happened*, with the reply; *it did not and never will*, only from the receiver the intent was first sent to, after the intent's end on that receiver's clock and with nothing forgotten that could hold it, and made durable before it is said, so that a lowered time floor can't start the work after all; or *still unknown*, as from an heir with no record. Tested through every crash and lost reply up to a stated bound |
-| **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24 | Opus 5.6 | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
+| **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24, P46 | **Fable 5.2** | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only |
 | **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
+| **P46** | Sessions with a machine that is not an accepted device: one known only by its key, a broker that starts without an identity, the messages of pairing by code, and a lift that reaches a suspended device by itself | `Session`, `GateCore`, `BrokerCore` | P21, P22 | **Fable 5.2** | An empty machine joins by a code, and somebody in the middle fails to. A flood of strangers stops neither a pairing nor your devices. A suspended device is told of its lift, gets no other item and hands over none. Each kind of session takes a closed list of messages |
 
 ### Wave 5: the rest of the design
 
@@ -146,9 +152,9 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | # | Package | Needs | Model | Done when |
 |---|---|---|---|---|
 | **P27** | The workspace, in a library of its own (`WorkspaceCore`), and what the broker enforces of it: petname maps, tasks, sensitivity, the task's deciding device, single-writer objects | P20, P07 | Opus 5.6 | An object has one task and one sensitivity, and a sensitive task is refused a rented node. Marking a task not sensitive, and hosting a sensitive task's object on a node, have a place for a security key's signature. A renewed hosting decision names the approval it rests on, and is refused after that approval's end date or its withdrawal ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md)) |
-| **P28** | Egress in full, export decisions, the effects journal, approvals, budgets | P27 | Opus 5.6 | No path sends without a decision, and two siblings can't cause one effect twice, on every simulated order up to a bound. An approval's record has a place for a security key's signature, and a sensitive one without it is refused ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md)); a software key signs in tests until P36 |
+| **P28** | Egress in full, export decisions, the effects journal, approvals, budgets | P27 | **Fable 5.2** | No path sends without a decision, and two siblings can't cause one effect twice, on every simulated order up to a bound. An approval's record has a place for a security key's signature, and a sensitive one without it is refused ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md)); a software key signs in tests until P36 |
 | **P29** | Agents as principals, revokers, and the audit trail | P28 | Opus 5.6 | An agent reaches its task and nothing else, a revoker ends it at once, and the trail shows its gaps |
-| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, an outcome is looked up in the way the mock's interface declares, and a re-run causes no effect |
+| **P30** | Untrusted compute and outside systems as mocks: evidence, policies, running again to check | P28, P46 | Opus 5.6 | *Not trusted*, *not confirmed* and *needs checking* each come from a mock that caused it, an outcome is looked up in the way the mock's interface declares, and a re-run causes no effect |
 | **P31** | Placement in full: the description of your machines, the constraints, the ranking, the explanation, overrides | P27 | Opus 5.6 | Each constraint of [Execution.md](Execution.md#placement) has a test, and every placement explains itself |
 | **P32** | The app's manifest, publishing, countersigning, fused and splittable links between components | P14 | Opus 5.6 | An app of several components starts only if every link matches, and an unsigned one is refused |
 | **P33** | Names and source lines beside a component, and faults reported with them | P06 | Sonnet 5.6 | A fault prints a function, a file and a line, and the component's bytes are the same with and without |
@@ -179,7 +185,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 
