@@ -323,9 +323,19 @@ struct ServeNode
   bool operator==(const ServeNode&) const = default;
 };
 
+/// What a device's broker asks its store when it backs up (ADR-083): a BackupQuestion (Encoding/BackupReading.h), which
+/// this record carries and does not read. It changes nothing in the store.
+struct ReadForBackup
+{
+  std::vector<std::uint8_t> question;
+
+  bool operator==(const ReadForBackup&) const = default;
+};
+
 using BrokerToStore =
   std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
-               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode>;
+               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode,
+               ReadForBackup>;
 
 struct EntriesCommitted
 {
@@ -431,9 +441,17 @@ struct NodeServed
   bool operator==(const NodeServed&) const = default;
 };
 
+struct BackupRead
+{
+  std::vector<std::uint8_t> answer; // a BackupAnswer
+
+  bool operator==(const BackupRead&) const = default;
+};
+
 using BrokerToStoreAnswer = ServiceAnswer<
   std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
-               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed>>;
+               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed,
+               BackupRead>>;
 
 // ── The store asks the broker ──
 

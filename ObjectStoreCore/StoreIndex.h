@@ -264,6 +264,11 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChain>& Chains() const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
+  /// Every item that is here, for whoever lists them all (ObjectStoreCore/BackupReading.h).
+  [[nodiscard]] const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& Items() const noexcept
+  {
+    return m_items;
+  }
 
   /// Whether this is a cache device's store, which may hold a version and not its chunks (ADR-117).
   [[nodiscard]] bool IsCacheStore() const noexcept;

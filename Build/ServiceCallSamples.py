@@ -222,6 +222,7 @@ def broker_and_store():
       "StateHeirs": request(15, optional(name(0x11)) + listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
       "StateNoHeirs": request(15, NO + listed([])),
       "ServeNode": request(16, sized(b"\x61\x62")),
+      "ReadForBackup": request(17, sized(b"\x64\x65")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -245,6 +246,7 @@ def broker_and_store():
       "OrderHeadStated": done(14),
       "HeirsStated": done(15),
       "NodeServed": done(16, sized(b"\x63")),
+      "BackupRead": done(17, sized(b"\x66")),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

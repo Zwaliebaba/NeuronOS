@@ -1,6 +1,7 @@
 // ObjectStoreCore/StoreAnswers.cpp
 #include "pch.h"
 #include "ObjectStoreCore/StoreAnswers.h"
+#include "ObjectStoreCore/BackupReading.h"
 
 #include "Encoding/Credentials.h"
 #include "Encoding/EpochRecord.h"
@@ -425,6 +426,20 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::OrderHeadStated{});
 }
 
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadForBackup& _request, ItemReading& _reading) noexcept
+{
+  const auto question = Encoding::ReadBackupQuestion(_request.question);
+  if (!question)
+  {
+    return NotDone<BrokerToStoreAnswer>(question.error() == Encoding::EncodingFault::UnsupportedVersion
+                                          ? Say(PCode::Outcome::UnsupportedVersion, ServiceDetail::None)
+                                          : Say(PCode::Outcome::Rejected, PCode::Detail::BadValue));
+  }
+  auto answer = Encoding::WriteBackupAnswer(AnswerForBackup(_storage.Index(), *question, _reading));
+  return answer ? Done<BrokerToStoreAnswer>(Encoding::BackupRead{std::move(*answer)})
+                : NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, PCode::Detail::ResultTooLarge));
+}
+
 /// A node's store answers these (ObjectStoreCore/NodeKeeper.h), and the object store hands them to it before they come
 /// here.
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& /*_storage*/, const Encoding::ServeNode& /*_request*/) noexcept
@@ -655,7 +670,8 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
                                             {
                                               return _sync.Serve(_one, _reading, _nowNanoseconds);
                                             }
-                                            else if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadEpoch>)
+                                            else if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadEpoch> ||
+                                                               std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadForBackup>)
                                             {
                                               return ForBroker(_storage, _one, _reading);
                                             }
