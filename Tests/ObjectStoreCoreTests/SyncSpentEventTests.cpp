@@ -190,7 +190,8 @@ public:
     Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
     const auto index = pair.world.Index(0);
     Assert::IsFalse(index->HoldsRecord(suspension));
-    Assert::AreEqual(std::size_t{3}, index->FindChain(pair.world.NodeAt(1).device)->line.size());
+    // The creation, the suspension's link, the record of the epoch and the write.
+    Assert::AreEqual(std::size_t{4}, index->FindChain(pair.world.NodeAt(1).device)->line.size());
     Assert::AreEqual(std::uint64_t{0}, pair.ShownCount(suspension));
   }
 

@@ -10,6 +10,7 @@
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
+#include "Crypto/XWing.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -322,7 +323,33 @@ public:
             .device = device.name,
             .certificate = device.certificateName,
             .deviceKeys = {device.deviceKey.Secret()},
-            .workingKeys = {device.workingKey.Secret()}};
+            .workingKeys = {device.workingKey.Secret()},
+            .unwrappingKeys = {Encoding::SigningSecret(WRAPPING, UnwrappingSeed(UnwrappingNumber(_device)))}};
+  }
+
+  /// What an unwrapping key of the tests is made from, by a number: 4 is the recovery key's, and 30 and up the devices'.
+  [[nodiscard]] static std::array<std::uint8_t, Crypto::XWING_SEED_BYTES> UnwrappingSeed(std::uint8_t _number)
+  {
+    std::array<std::uint8_t, Crypto::XWING_SEED_BYTES> seed{};
+    seed.fill(_number);
+    return seed;
+  }
+  static constexpr std::uint8_t RECOVERY_KEY = 4;
+  static constexpr std::uint32_t WRAPPING = 257;
+  [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _number)
+  {
+    const Crypto::XWingPrivateKey key(UnwrappingSeed(_number));
+    const auto publicKey = key.PublicKey();
+    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(publicKey.begin(), publicKey.end())}}};
+  }
+  [[nodiscard]] static std::uint8_t UnwrappingNumber(std::size_t _device)
+  {
+    return static_cast<std::uint8_t>(30 + _device);
+  }
+  /// The name of the group a device unwraps with, as a wrap names its reader.
+  [[nodiscard]] static Hash256 UnwrappingGroup(std::size_t _device)
+  {
+    return *Encoding::NameOf(Wrapping(UnwrappingNumber(_device)));
   }
 
   std::array<TestKey, 2> rootKeys{TestKey(1), TestKey(2)};
@@ -354,7 +381,7 @@ private:
                                        .hadSeen = {},
                                        .body = Encoding::Inception{.rootKeys = std::move(groups),
                                                                    .fallbackCommitment = TestKey(3).Name(),
-                                                                   .recoveryKey = Wrapping(4),
+                                                                   .recoveryKey = Wrapping(RECOVERY_KEY),
                                                                    .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}};
     author = std::make_shared<BrokerCore::KeyLog>(Crypto::HashOf(Crypto::HashKind::KeyEvent, *Encoding::WriteKeyEvent(inception)));
     identity = AddEvent(inception, rootKeys[0]);
@@ -368,7 +395,7 @@ private:
                                 .nodePlace = {},
                                 .isInteractive = index != EDGE, // a suspension takes one that is
                                 .signingKeys = device.deviceKey.Group(),
-                                .unwrappingKeys = Wrapping(static_cast<std::uint8_t>(30 + number))};
+                                .unwrappingKeys = Wrapping(UnwrappingNumber(index))};
       if (index == EDGE)
       {
         added.nodePlace = Encoding::NodePlace::OnPremises;
@@ -379,12 +406,12 @@ private:
 
   void MakeObjects()
   {
-    const Encoding::ActiveBinding binding{.component = Filled(0x51), .exportedInterface = Filled(0x52)};
+    const Encoding::ActiveBinding binding{.app = Filled(0x50), .component = Filled(0x51), .exportedInterface = Filled(0x52)};
     const Encoding::DecidedByOneDevice byCenter{devices[CENTER].name};
     task = Create({.mode = byCenter, .objectType = 1, .owningTask = {}, .binding = {}});
     counter = Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = task, .binding = binding});
     ledger = Create({.mode = byCenter, .objectType = 3, .owningTask = task, .binding = binding});
-    starter = Create({.mode = Encoding::MergeMode{}, .objectType = 4, .owningTask = task, .binding = binding});
+    starter = Create({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = task, .binding = binding});
     otherTask = Create({.mode = byCenter, .objectType = 5, .owningTask = {}, .binding = {}});
     stranger = Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = otherTask, .binding = binding});
   }
@@ -394,13 +421,6 @@ private:
     events.push_back(RootSigned(_event, _key));
     Show(events.back());
     return Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
-  }
-
-  static constexpr std::uint32_t WRAPPING = 257;
-
-  [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _byte)
-  {
-    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(32, _byte)}}};
   }
 };
 

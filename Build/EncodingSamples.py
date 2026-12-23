@@ -28,13 +28,15 @@ KIND_CHANGE, KIND_MANIFEST, KIND_KEY_EVENT = 3, 4, 5
 KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTENT, KIND_REQUEST, \
   KIND_CHAIN_LINK = range(9, 17)
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
+KIND_APP_MANIFEST = 23
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
            "AnswerRecord", "Credentials", "SignatureRecord", "StartedPrograms", "EpochRecord", "KeyGrant", "Chunk",
            "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
-           "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer"]
+           "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
+           "AppManifest", "AppPublication"]
 
 
 def u8(value):
@@ -159,7 +161,7 @@ def changes():
   return {
     "CreateCounter": head + first + listed([]) + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
     "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
-                          + optional(name(0x63) + name(0x64)),
+                          + optional(name(0x6C) + name(0x63) + name(0x64)),
     "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
                           + u8(0),
     "Write": head + later + POSITION + optional(name(0x65) + optional(name(0x66))) + optional(name(0x67)) + u8(2) + name(0x68)
@@ -257,17 +259,20 @@ def launcher_records():
 def broker_records():
   """What the identity broker keeps (ADR-050), and what two brokers say to each other (ADR-110)."""
   secret = lambda algorithm, fill, count: u32(algorithm) + sized(bytes([fill]) * count)
-  keys = VERSION + u8(1) + name(0xC1) + name(0x11) + name(0x12) + listed([secret(1, 0xC2, 32)])
+  keys = u16(2) + u8(1) + name(0xC1) + name(0x11) + name(0x12) + listed([secret(1, 0xC2, 32)])
   chain = u8(1) + link_place(8, 0x61)
   return [
-    ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)])),
+    ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
+    ("PeerKeyAsk", "PeerRequest", VERSION + u8(3) + name(0x68) + name(0xA2)),
     ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),
     ("PeerStoreAnswered", "PeerAnswer", VERSION + u8(2) + u8(1) + u32(0) + sized(b"\x09")),
     ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
+    ("PeerKeyGranted", "PeerAnswer", VERSION + u8(3) + u8(1) + u32(0) + sized(b"\x0a\x0b")),
+    ("PeerKeyRefused", "PeerAnswer", VERSION + u8(3) + u8(10) + u32(206) + sized(b"")),
   ]
 
 
@@ -293,6 +298,16 @@ def session_contents():
     "ContentOfEachItem": listed([arrived, u8(2), u8(3) + answer + u32(1) + u32(2) + sized(b"\xB7" * 9), u8(4) + request]),
     "ContentOfAFullPiece": listed([u8(3) + request + u32(0) + u32(2) + sized(b"\xB8" * 1138)]),
   }
+
+
+def app_manifests():
+  """An app of yours of two components, one with a build for two versions of P-code, and one of somebody else's, from
+  ADR-096."""
+  components = [listed([u32(1) + name(0x81), u32(2) + name(0x80)]), listed([u32(1) + name(0x82)])]
+  links = [u32(0) + name(0x83) + u32(1) + u8(1), u32(0) + name(0x84) + u32(0) + u8(2), u32(1) + name(0x83) + u32(0) + u8(2)]
+  own = VERSION + optional(None) + u64(3) + listed(components) + listed(links)
+  foreign = VERSION + optional(group_name(PAIR)) + u64(1) + listed([listed([u32(1) + name(0x85)])]) + listed([])
+  return own, foreign
 
 
 def samples():
@@ -335,6 +350,13 @@ def samples():
   program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
   found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))
+  own, foreign = app_manifests()
+  found.append(("OwnApp", "AppManifest", KIND_APP_MANIFEST, own))
+  found.append(("ForeignApp", "AppManifest", KIND_APP_MANIFEST, foreign))
+  sizes = listed([u64(1), u64(0x100001), u64(0xF00000)])
+  signed = PAIR + sized(signature_record(hash_of(KIND_APP_MANIFEST, foreign)))
+  found.append(("OwnPublication", "AppPublication", None, VERSION + sized(own) + optional(None) + sizes))
+  found.append(("ForeignPublication", "AppPublication", None, VERSION + sized(foreign) + optional(signed) + listed([u64(9)])))
   found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]

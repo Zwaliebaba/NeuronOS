@@ -4,6 +4,7 @@
 // refused, and whatever is accepted is written back as the bytes it was read from.
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -67,6 +68,8 @@ constexpr RoundTrip ANSWER = ReadAndWrite<Encoding::ReadAnswerRecord, Encoding::
 constexpr RoundTrip CHANGE = ReadAndWrite<Encoding::ReadChange, Encoding::WriteChange>;
 constexpr RoundTrip TOKEN = ReadAndWrite<Encoding::ReadToken, Encoding::WriteToken>;
 
+constexpr RoundTrip APP = ReadAndWrite<Encoding::ReadAppManifest, Encoding::WriteAppManifest>;
+constexpr RoundTrip PUBLICATION = ReadAndWrite<Encoding::ReadAppPublication, Encoding::WriteAppPublication>;
 constexpr RoundTrip SERVICE_START = ReadAndWrite<Encoding::ReadServiceStart, Encoding::WriteServiceStart>;
 constexpr RoundTrip LAUNCHER_CALL = ReadAndWrite<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>;
 constexpr RoundTrip SERVICE_CALL = ReadAndWrite<Encoding::ReadServiceCall, Encoding::WriteServiceCall>;
@@ -129,6 +132,10 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_ITEM_PIECE, STORED},
   Sample{SAMPLE_COMMIT_OF_EACH_KIND, STORED},
   Sample{SAMPLE_COMMIT_OF_A_DROP, STORED},
+  Sample{SAMPLE_OWN_APP, APP},
+  Sample{SAMPLE_FOREIGN_APP, APP},
+  Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
+  Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
 };
 
 } // namespace
@@ -164,7 +171,9 @@ public:
   {
     for (const Sample& sample : EVERY_SAMPLE)
     {
-      for (const std::uint8_t version : {std::uint8_t{0}, std::uint8_t{2}})
+      // The version before the record's own and the one after it. Most records are at their first.
+      const std::uint8_t own = BytesOf(sample.hex)[0];
+      for (const std::uint8_t version : {static_cast<std::uint8_t>(own - 1), static_cast<std::uint8_t>(own + 1)})
       {
         Bytes bytes = BytesOf(sample.hex);
         bytes[0] = version;

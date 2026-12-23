@@ -227,7 +227,7 @@ Neither has results.
 bytes and a 1. The runtime starts each program in it once when it starts. The fixture tool writes it, so it is defined where
 both can read it, and it is stored, so it has a version of its own.
 
-**Started programs**: a list of at most 16, each: component, name; the object it is stored for, name; holder, principal;
+**Started programs**: a list of at most 16, each: component, name; the app it is of, name; holder, principal;
 arguments, at most 4,096 bytes; imports, a list of at most 64 in the component's order, each 1 the console; 2 an active
 object: capability, and interface, name; or 3 a watched object, name.
 
@@ -266,7 +266,8 @@ object: capability, and interface, name; or 3 a watched object, name.
 
 ## What is left open
 
-- **Epoch keys, and any other call that carries a secret.** *Find an epoch* gives its name and not its key. The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
+- **Wiping what carried a secret.** Since P20 *find an epoch* gives the key, and *find the keeping key* the device's own
+  ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)). The IPC's buffers are not wiped, which AGENTS.md R15 asks of a
   secret. That is settled with the calls themselves.
 - **Creating an object from an app, and minting a token** for a handle that is passed to another machine.
 - **Suspending an instance.**

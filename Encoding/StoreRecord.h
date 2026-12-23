@@ -4,8 +4,8 @@
 // and after a crash the store holds some number of them, in order, and none after one that is missing. So whatever a
 // record needs stands before it, and what has to be there together is one record.
 //
-// There are two kinds of record. An item is bytes that never change and are named by their hash: a chunk, a manifest
-// or a component, in one or more pieces. A commit is a list of entries that are all there after a crash or all
+// There are two kinds of record. An item is bytes that never change and are named by their hash: a chunk, a manifest,
+// a component, an epoch's record or a key grant, in one or more pieces. A commit is a list of entries that are all there after a crash or all
 // absent: a change with the signature over it and the intent it carries out, or anything else a service has to know
 // again after a restart.
 //
@@ -55,10 +55,16 @@ enum class ItemKind : std::uint8_t
 {
   Chunk = 1,
   Manifest = 2,
-  Component = 3
+  Component = 3,
+  EpochRecord = 4, // how an object's key reaches its readers (Encoding/EpochRecord.h, ADR-072)
+  KeyGrant = 5     // the same key for one more reader
 };
 
 [[nodiscard]] Crypto::HashKind HashKindOf(ItemKind _kind) noexcept;
+
+/// Whether these bytes are an item of the kind as its own reader takes it. Nothing is asked of a component here, which
+/// its verifier reads. A chunk of the first stage's null scheme is not a chunk (ADR-073).
+[[nodiscard]] bool IsItemWellFormed(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept;
 
 /// The hash an item is named by.
 [[nodiscard]] Crypto::Hash256 NameOfItem(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept;

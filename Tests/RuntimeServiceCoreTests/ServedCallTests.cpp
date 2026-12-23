@@ -61,9 +61,7 @@ public:
       if (_replies.size() == 1)
       {
         // The ledger has answered, so the call was sent: the record of the start and of the send is there.
-        const auto found = world.kept.find(RuntimeServiceCore::ActivationRecordName(INTENT));
-        const auto record =
-          found == world.kept.end() ? std::unexpected(Encoding::EncodingFault{}) : RuntimeServiceCore::ReadRuntimeRecord(found->second);
+        const auto record = OpenedRecord(world.kept, RuntimeServiceCore::ActivationRecordName(INTENT));
         const auto* activation = record ? std::get_if<RuntimeServiceCore::ActivationRecord>(&*record) : nullptr;
         wasStored = activation != nullptr && activation->sent.size() == 1 && activation->sent[0].receiver == CENTRAL;
       }

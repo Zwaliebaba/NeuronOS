@@ -89,6 +89,14 @@ struct EntryFinder
   {
     Assert::Fail(L"the script drops nothing");
   }
+  void operator()(const Encoding::CommitKeyRecord& _entry) const
+  {
+    // The record is written ahead of the commit, as a manifest is: the commit is the link that names it.
+    const Encoding::EpochHead head = Encoding::ReadEpochRecord(_entry.record)->head;
+    const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, _entry.record);
+    found.Count(index.HoldsLink(
+      ObjectStoreCore::LinkOf(head.signer.device, {.number = head.place.number, .item = name, .previous = head.place.previous})));
+  }
 };
 
 [[nodiscard]] Found Find(const StoreIndex& _index, const Step& _step)
@@ -174,8 +182,8 @@ struct EntryFinder
   { script.emplace_back(Encoding::BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}}); };
   const auto keepChunk = [&script](std::string_view _text)
   {
-    script.emplace_back(Encoding::RuntimeToStore{Encoding::KeepChunk{.object = Name(0x01), .chunk = TextBytes(_text)}});
-    return ChunkName(TextBytes(_text));
+    script.emplace_back(Encoding::RuntimeToStore{Encoding::KeepChunk{.object = Name(0x01), .chunk = ChunkOf(_text)}});
+    return ChunkName(ChunkOf(_text));
   };
   const auto signedChange = [](const MadeChange& _made) { return Encoding::CommitSignatures{SignaturesOver(_made.link)}; };
 
@@ -187,6 +195,7 @@ struct EntryFinder
   const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
   broker({creation.entry, signedChange(creation), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Broker, {Name(0x01), {1}}}});
   script.emplace_back(Encoding::RuntimeToStore{Encoding::CommitKeptValues{.set = {{Name(0x02), {2}}, {Name(0x03), {3}}}, .forget = {}}});
+  broker(EpochEntries(creation.name));
 
   const MadeChange first = device.Write(creation.name, {creation.name}, {one}, Name(0x71));
   broker({first.entry, signedChange(first), Encoding::CommitServedIntent{Served(0x71)}});

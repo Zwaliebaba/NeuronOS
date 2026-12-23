@@ -20,7 +20,10 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/StartedPrograms.h"
 #include "Ipc/CallEvent.h"
+#include "Ipc/Frame.h"
+#include "RuntimeServiceCore/AppLoading.h"
 #include "RuntimeServiceCore/ComponentShape.h"
+#include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 
 #include <cstddef>
@@ -70,6 +73,9 @@ struct ProvidedInterfaces
 
 /// The hashes of Apps/Nc's headers as ncc writes them.
 [[nodiscard]] ProvidedInterfaces StandardInterfaces() noexcept;
+
+/// Those a component may import without a link in its app's manifest.
+[[nodiscard]] std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept;
 
 /// R8: a public aggregate, so plain fields.
 struct RuntimeSettings
@@ -165,13 +171,15 @@ private:
     ActivationRecord,
     Object,
     Capabilities,
-    Component,
+    App,
+    Target,
     Launch,
     InstanceStart,
     Enter,
     Changes,
     Judge,
     Chunk,
+    ReadEpoch,
     RecordStart,
     Hosts,
     Rank,
@@ -181,6 +189,7 @@ private:
     Commit,
     CommitKept,
     Ignored,
+    KeepingKey,
     ListKept,
     ReadKept,
     KeptHosts,
@@ -206,7 +215,7 @@ private:
     Queued,
     Records,
     Object,
-    Preparing, // the component, the capabilities, the instance's process and its channel
+    Preparing, // the app and what its links lead to, the capabilities, the instance's process and its channel
     Starting,
     Entered,
     Sealing,
@@ -254,7 +263,7 @@ private:
   {
     std::uint64_t nextChange = 0;
     std::vector<Encoding::StoredVersion> versions; // those read and not yet judged or summed
-    std::vector<Crypto::Hash256> chunks;           // of admitted versions, still to read, in order
+    std::vector<Encoding::ManifestChunk> chunks;   // of admitted versions, still to read, in order
     std::size_t nextChunk = 0;
     bool isLast = false;
     StartContent base;
@@ -308,7 +317,10 @@ private:
     Encoding::CreateObject creation;
     Encoding::ActiveBinding binding; // the creation's, which an object that is served has
     std::vector<Encoding::GrantedCapability> granted;
-    std::vector<std::uint8_t> component;
+    std::optional<AppLoading> app;
+    std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
+    std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
+    std::size_t nextTarget = 0;
     std::uint64_t instance = 0;
     bool isLaunched = false;
     bool hasChannel = false;
@@ -330,7 +342,8 @@ private:
     std::optional<StartContent> base;
     std::optional<ContentReading> reading;
     StoredAnswer answer;
-    Encoding::EpochFound epoch;
+    Encoding::EpochFound epoch;  // the epoch and the writer the content was sealed under; never the key
+    bool hasSealedAgain = false; // the epoch ended once between the sealing and the commit
   };
 
   /// An intent an object has kept, as the runtime sends it.
@@ -359,24 +372,43 @@ private:
   void Handle(std::uint64_t _tag, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void HandleServing(Serving& _serving, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void HandleKept(Kept& _kept, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
-  void HandleStartup(What _what, std::span<const std::uint8_t> _record) noexcept;
+  void HandleStartup(What _what, const Crypto::Hash256& _name, std::span<const std::uint8_t> _record) noexcept;
+
+  // ── What the store holds of the runtime's own (ADR-073) ──
+  void AskKeepingKey() noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> SealedRecord(const Crypto::Hash256& _name, const RuntimeRecord& _record) const noexcept;
+  [[nodiscard]] std::optional<RuntimeRecord> OpenedRecord(const Crypto::Hash256& _name,
+                                                          std::span<const std::uint8_t> _sealed) const noexcept;
+  [[nodiscard]] std::vector<std::uint8_t> SealedReply(const Crypto::Hash256& _intent, const StoredAnswer& _answer) const noexcept;
 
   // ── Serving a call ──
   void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
-  [[nodiscard]] bool BindProgram(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
   void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
   void Enqueue(Serving _serving) noexcept;
+  void Admit(Serving& _serving) noexcept;
   void Begin(Serving& _serving) noexcept;
   void JudgeRecords(Serving& _serving) noexcept;
   void ReadObject(Serving& _serving) noexcept;
   void Prepare(Serving& _serving) noexcept;
   void Launch(Serving& _serving) noexcept;
   void StartInstanceIfReady(Serving& _serving) noexcept;
-  [[nodiscard]] bool BindHandles(Serving& _serving, const ComponentShape& _shape, Encoding::StartInstance& _outStart) noexcept;
+  void ContinueApp(Serving& _serving) noexcept;
+  void ListTargets(Serving& _serving, const LoadedApp& _app) noexcept;
+  void ReadNextTarget(Serving& _serving) noexcept;
+  [[nodiscard]] PCode::Detail BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept;
+  [[nodiscard]] PCode::Detail FindExport(Serving& _serving, const ComponentShape& _entry) noexcept;
+  [[nodiscard]] std::expected<Binding, PCode::Detail> BindImport(const Serving& _serving, const LoadedApp& _app, std::uint32_t _component,
+                                                                 const InterfaceShape& _import, std::size_t& _nextGranted) const noexcept;
+  [[nodiscard]] std::expected<Binding, PCode::Detail> BindProgramImport(const Serving& _serving, const LoadedApp& _app,
+                                                                        std::uint32_t _component, const InterfaceShape& _import,
+                                                                        const Encoding::ProgramImport& _handed) const noexcept;
+  [[nodiscard]] static bool LeadsTo(const Serving& _serving, const LoadedApp& _app, const Encoding::AppLink* _link,
+                                    const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash) noexcept;
   void Enter(Serving& _serving) noexcept;
   void OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void Stopped(Serving& _serving, bool _isFault) noexcept;
   void Commit(Serving& _serving) noexcept;
+  void Seal(Serving& _serving) noexcept;
   void CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept;
   void OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void AnswerFromStored(Serving& _serving, std::span<const std::uint8_t> _reply, const Crypto::Hash256& _fingerprint) noexcept;
@@ -433,6 +465,11 @@ private:
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
   std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
   bool m_isStopping = false;
+  std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
+  std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
+  EpochKeys m_epochKeys;
+  std::vector<std::uint64_t> m_early; // calls that came before the keeping key did
+  static constexpr std::size_t EARLY_CALLS_MAX = 64;
 };
 
 } // namespace Neuron::RuntimeServiceCore

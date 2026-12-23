@@ -42,7 +42,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _head.object);
   Describe(_archive, _head.signer);
   Describe(_archive, _head.place);
-  DescribeLogPosition(_archive, _head.position, _head.signer.device);
+  // More names than any other position may hold: every withdrawal in force can be among them (ADR-072).
+  DescribeNames(_archive, _head.position, 0, EPOCH_POSITION_EVENTS_MAX);
+  _archive.Require(!std::ranges::binary_search(_head.position, _head.signer.device), EncodingFault::Contradiction);
   DescribeNames(_archive, _head.hostingDecisions, 0, EPOCH_HOSTING_DECISIONS_MAX);
   DescribeName(_archive, _head.keyCommitment);
 }

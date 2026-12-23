@@ -73,6 +73,12 @@ std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece&
   m_unfinished->bytes.insert(m_unfinished->bytes.end(), _piece.bytes.begin(), _piece.bytes.end());
   if (m_unfinished->bytes.size() == m_unfinished->itemBytes)
   {
+    // Nothing is kept that its own reader refuses (ObjectStorage::KeepItem), so this is a store another build wrote: the
+    // first stage's, whose chunks were not encrypted (ADR-073).
+    if (!Encoding::IsItemWellFormed(_piece.kind, m_unfinished->bytes))
+    {
+      return std::unexpected(StoreFault::Unreadable);
+    }
     const Crypto::Hash256 name = Encoding::NameOfItem(_piece.kind, m_unfinished->bytes);
     TakeItem(_piece.kind, name, std::move(m_unfinished->bytes));
     m_unfinished.reset();
@@ -83,11 +89,44 @@ std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece&
 void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept
 {
   const auto [held, isNew] = m_items.try_emplace(std::pair(_kind, _name));
-  if (isNew)
+  if (!isNew)
   {
-    Hold(_item.size());
-    held->second = std::move(_item);
+    return;
   }
+  if (_kind == Encoding::ItemKind::EpochRecord)
+  {
+    if (const auto record = Encoding::ReadEpochRecord(_item))
+    {
+      m_epochObjects.try_emplace(_name, record->head.object);
+      m_epochs[record->head.object].push_back(_name);
+      Hold(LINK_BYTES);
+    }
+  }
+  else if (_kind == Encoding::ItemKind::KeyGrant)
+  {
+    if (const auto grant = Encoding::ReadKeyGrant(_item))
+    {
+      m_grants.insert_or_assign(std::pair(grant->head.epoch, grant->reader.keyGroup), _name);
+      Hold(LINK_BYTES);
+    }
+  }
+  Hold(_item.size());
+  held->second = std::move(_item);
+}
+
+const Crypto::Hash256* StoreIndex::FindEpochObject(const Crypto::Hash256& _epoch) const noexcept
+{
+  return Find(m_epochObjects, _epoch);
+}
+
+const std::vector<Crypto::Hash256>* StoreIndex::EpochsOf(const Crypto::Hash256& _object) const noexcept
+{
+  return Find(m_epochs, _object);
+}
+
+const Crypto::Hash256* StoreIndex::FindGrant(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) const noexcept
+{
+  return Find(m_grants, std::pair(_epoch, _keyGroup));
 }
 
 void StoreIndex::TakeCommit(JudgedCommit _commit) noexcept

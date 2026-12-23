@@ -5,13 +5,19 @@
 #include "pch.h"
 #include "Tests/FixtureCoreTests/FixtureWorld.h"
 #include "Crypto/HashKind.h"
+#include "Crypto/KeyWrap.h"
 #include "Crypto/Signature.h"
 #include "Crypto/SigningKey.h"
+#include "Crypto/XWing.h"
 #include "Encoding/Change.h"
+#include "Encoding/Chunk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/EpochKey.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
@@ -20,6 +26,7 @@
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
+#include "RuntimeServiceCore/ContentSeal.h"
 
 #include <algorithm>
 #include <map>
@@ -171,6 +178,8 @@ public:
     std::map<Crypto::Hash256, Crypto::Hash256> certifies;  // certificate to device
     Encoding::ItemLink chainEnd;
     std::size_t signedCount = 0;
+    std::size_t epochCount = 0;
+    std::map<Crypto::Hash256, Encoding::KeyGroup> unwrapping; // by device
     for (std::size_t index = 0; index < entries.size(); ++index)
     {
       if (const auto* logged = std::get_if<Encoding::KeyEventEntry>(&entries[index]))
@@ -190,6 +199,7 @@ public:
         {
           AddGroup(groups, added->signingKeys);
           signing[name] = added->signingKeys;
+          unwrapping[name] = added->unwrappingKeys;
         }
         (void)RequireSigned(groups, entries.at(index + 1), name);
         ++signedCount;
@@ -234,10 +244,25 @@ public:
         Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) == NameOfGroup(working.at(read->signer.certificate)));
         ++signedCount;
       }
+      else if (const auto* link = std::get_if<Encoding::ChainLinkEntry>(&entries[index]))
+      {
+        // The record of the app's epoch, which stands in its signer's chain as a change does (ADR-072).
+        Assert::IsTrue(link->link.number == chainEnd.number + 1 && link->link.previous == chainEnd.hash,
+                       L"the epoch's record follows the creations on the same chain");
+        Assert::IsTrue(link->device == state.names.centerDevice, L"the publisher starts the app's epoch");
+        chainEnd = {.number = link->link.number,
+                    .hash =
+                      Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.item)};
+        Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
+                       NameOfGroup(working.at(state.names.centerCertificate)));
+        ++signedCount;
+        ++epochCount;
+      }
     }
-    // Three events, two certificates, three hosting decisions, two tokens and three creations.
-    Assert::AreEqual(std::size_t{13}, signedCount);
-    Assert::AreEqual(std::uint64_t{3}, chainEnd.number);
+    // Three events, two certificates, five hosting decisions, two tokens, four creations, the app's epoch and its version.
+    Assert::AreEqual(std::size_t{18}, signedCount);
+    Assert::AreEqual(std::size_t{1}, epochCount);
+    Assert::AreEqual(std::uint64_t{6}, chainEnd.number);
 
     for (const auto& [records, device, certificate] :
          {std::tuple{&state.centerRecords, state.names.centerDevice, state.names.centerCertificate},
@@ -255,6 +280,13 @@ public:
           Assert::IsTrue(keys->identity == state.names.identity && keys->device == device && keys->certificate == certificate);
           Assert::IsTrue(Makes(keys->deviceKeys, signing.at(device)));
           Assert::IsTrue(Makes(keys->workingKeys, working.at(certificate)));
+          // The key that object keys are wrapped for: the X-Wing key the log names for the device (ADR-039).
+          Assert::IsTrue(keys->unwrappingKeys.size() == 1 && keys->unwrappingKeys[0].algorithm == Crypto::WRAP_ALGORITHM_XWING &&
+                         keys->unwrappingKeys[0].Bytes().size() == Crypto::XWING_SEED_BYTES);
+          const Crypto::XWingPrivateKey own(keys->unwrappingKeys[0].Bytes().first<Crypto::XWING_SEED_BYTES>());
+          const Encoding::KeyGroup& named = unwrapping.at(device);
+          Assert::IsTrue(named.keys.size() == 1 && named.keys[0].algorithm == Crypto::WRAP_ALGORITHM_XWING &&
+                         std::ranges::equal(named.keys[0].bytes, own.PublicKey()));
           ++keptCount;
         }
       }
@@ -296,12 +328,85 @@ public:
           Assert::IsTrue(judged.TakeRecord(bytes).has_value());
         }
       }
-      for (const Crypto::Hash256& object : {state.names.task, state.names.mergeObject, state.names.centralObject})
+      for (const Crypto::Hash256& object : {state.names.task, state.names.app, state.names.mergeObject, state.names.centralObject})
       {
         Assert::IsNotNull(replayed.FindObject(object));
       }
       const ObjectStoreCore::HeldChain* chain = judged.FindChain(state.names.centerDevice);
-      Assert::IsTrue(chain != nullptr && chain->end.number == 3);
+      Assert::IsTrue(chain != nullptr && chain->end.number == 6);
+    }
+  }
+
+  TEST_METHOD(TheAppIsSealedInAnEpochBothMachinesOpen)
+  {
+    const World world;
+    const auto state = world.Build();
+    for (const bool isCenter : {true, false})
+    {
+      const auto& records = isCenter ? state.centerRecords : state.edgeRecords;
+      ObjectStoreCore::StoreIndex store;
+      std::optional<Crypto::XWingPrivateKey> own;
+      for (const Bytes& bytes : records)
+      {
+        Assert::IsTrue(store.TakeRecord(bytes).has_value());
+        const auto record = Encoding::ReadStoreRecord(bytes);
+        const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+        for (const Encoding::StoreEntry& entry : commit != nullptr ? commit->entries : std::vector<Encoding::StoreEntry>{})
+        {
+          if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
+              kept != nullptr && kept->service == Encoding::KeepingService::Broker)
+          {
+            const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
+            Assert::IsTrue(keys.has_value() && keys->unwrappingKeys.size() == 1);
+            own.emplace(keys->unwrappingKeys[0].Bytes().first<Crypto::XWING_SEED_BYTES>());
+          }
+        }
+      }
+      Assert::IsTrue(own.has_value(), L"the device has its unwrapping key");
+      const ObjectStoreCore::HeldObject* app = store.FindObject(state.names.app);
+      Assert::IsNotNull(app);
+      // The app's one version: every chunk is sealed, in one epoch, whose key this machine's wrap gives.
+      std::size_t chunkCount = 0;
+      for (const Bytes& bytes : records)
+      {
+        const auto record = Encoding::ReadStoreRecord(bytes);
+        const auto* piece = record ? std::get_if<Encoding::ItemPiece>(&*record) : nullptr;
+        if (piece == nullptr || piece->kind != Encoding::ItemKind::Manifest || piece->offsetBytes != 0 ||
+            piece->itemBytes != piece->bytes.size())
+        {
+          continue;
+        }
+        const auto manifest = Encoding::ReadManifest(piece->bytes);
+        Assert::IsTrue(manifest.has_value() && manifest->object == state.names.app && !manifest->chunks.empty());
+        for (const Encoding::ManifestChunk& named : manifest->chunks)
+        {
+          const Bytes* epochBytes = store.FindItem(Encoding::ItemKind::EpochRecord, named.epoch);
+          Assert::IsNotNull(epochBytes, L"the epoch's record is in the store");
+          const auto epoch = Encoding::ReadEpochRecord(*epochBytes);
+          Assert::IsTrue(epoch.has_value() && epoch->head.object == state.names.app && epoch->readers.size() == 2 &&
+                         epoch->head.hostingDecisions.size() == 2);
+          const auto context = Encoding::WrapContextOf(epoch->head);
+          Assert::IsTrue(context.has_value());
+          std::optional<Encoding::EpochKey> key;
+          for (const Encoding::WrappedKey& wrap : epoch->readers)
+          {
+            if (auto opened = Encoding::OpenEpochKey(*context, epoch->head.keyCommitment, *own, wrap))
+            {
+              key = std::move(opened);
+            }
+          }
+          Assert::IsTrue(key.has_value(), L"one wrap opens for this machine");
+          Assert::IsFalse(Encoding::OpenEpochKey(*context, epoch->head.keyCommitment, *own, epoch->recovery).has_value(),
+                          L"the recovery key's wrap opens for a device");
+          const Bytes* chunk = store.FindItem(Encoding::ItemKind::Chunk, named.address);
+          Assert::IsNotNull(chunk, L"the chunk is in the store");
+          Assert::IsTrue(Encoding::ReadChunk(*chunk).has_value(), L"a chunk is one of ADR-049");
+          Assert::IsTrue(RuntimeServiceCore::OpenContent(*key, named.epoch, named.writer, *chunk).has_value(),
+                         L"the chunk opens with the epoch's key for its writer");
+          ++chunkCount;
+        }
+      }
+      Assert::IsTrue(chunkCount >= 3, L"the publication and a build of each component");
     }
   }
 
@@ -330,7 +435,7 @@ public:
     Assert::AreEqual(std::size_t{1}, started.size());
     Assert::AreEqual(std::size_t{1}, started.at(0).programs.size());
     const Encoding::StartedProgram& caller = started.at(0).programs.at(0);
-    Assert::IsTrue(state.names.callerComponent == caller.component && caller.storedFor == state.names.mergeObject);
+    Assert::IsTrue(state.names.callerComponent == caller.component && caller.app == state.names.app);
     Assert::IsTrue(caller.holder.kind == Encoding::PrincipalKind::Device && caller.holder.name == state.names.edgeDevice);
     Assert::AreEqual(std::size_t{3}, caller.imports.size());
     const auto* watch = std::get_if<Encoding::WatchImport>(&caller.imports.at(0));
@@ -352,7 +457,8 @@ public:
                                                   .issuedAtSeconds = ISSUED_AT_SECONDS,
                                                   .mergeComponent = world.merge,
                                                   .centralComponent = world.central,
-                                                  .callerComponent = other.value_or(Bytes{})});
+                                                  .callerComponent = other.value_or(Bytes{}),
+                                                  .helperComponents = {}});
     Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
   }
 
@@ -360,8 +466,12 @@ public:
   {
     const World world;
     const Bytes junk{1, 2, 3};
-    const auto state = FixtureCore::BuildFixture(
-      {.seed = 1, .issuedAtSeconds = ISSUED_AT_SECONDS, .mergeComponent = junk, .centralComponent = world.central, .callerComponent = {}});
+    const auto state = FixtureCore::BuildFixture({.seed = 1,
+                                                  .issuedAtSeconds = ISSUED_AT_SECONDS,
+                                                  .mergeComponent = junk,
+                                                  .centralComponent = world.central,
+                                                  .callerComponent = {},
+                                                  .helperComponents = {}});
     Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
   }
 };

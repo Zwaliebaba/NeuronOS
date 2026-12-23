@@ -137,6 +137,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="AppManifestTests.cpp" />
     <ClCompile Include="BrokerGateCallsTests.cpp" />
     <ClCompile Include="BrokerStoreCallsTests.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />

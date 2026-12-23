@@ -26,7 +26,7 @@ inline constexpr std::uint64_t ISSUED_AT_SECONDS = 1'800'000'000;
 /// that keeps writes does, one that the runtime calls.
 inline Bytes ComponentExporting(std::string_view _operation)
 {
-  const std::string text = ".version 1\n.interface Object fused export\n  .operation " + std::string(_operation) +
+  const std::string text = ".version 1\n.interface Object splittable export\n  .operation " + std::string(_operation) +
                            " write\n    .export Run\n.end\n.interface NcKept fused export\n  .operation Resolved write\n"
                            "    .export Run\n.end\n.function Run returns params 1 slots 1\n ret s0\n.end\n";
   const auto component = Assembler::Assemble(text);
@@ -40,8 +40,9 @@ inline Bytes CallerComponent()
 {
   const auto component = Assembler::Assemble(".version 1\n"
                                              ".interface NcWatch splittable import\n  .operation Next read\n.end\n"
-                                             ".interface Object fused import\n  .operation Add write\n.end\n"
-                                             ".interface NcConsole fused import\n  .operation Write write\n.end\n");
+                                             ".interface Object splittable import\n  .operation Add write\n.end\n"
+                                             ".interface NcConsole fused import\n  .operation NcConsoleWrite write\n"
+                                             "    .param value u32\n    .param array 1 { u8*1 @0 }\n.end\n");
   Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(component.has_value(), L"the test's caller must assemble");
   return component ? *component : Bytes{};
 }
@@ -59,7 +60,8 @@ struct World
                                                   .issuedAtSeconds = ISSUED_AT_SECONDS,
                                                   .mergeComponent = merge,
                                                   .centralComponent = central,
-                                                  .callerComponent = caller});
+                                                  .callerComponent = caller,
+                                                  .helperComponents = {}});
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(state.has_value(), L"the fixture must build");
     return state ? *state : FixtureCore::FixtureState{};
   }

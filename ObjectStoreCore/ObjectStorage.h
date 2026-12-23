@@ -33,6 +33,9 @@ namespace Neuron::ObjectStoreCore
 /// times over; what comes on top of it is told Busy.
 inline constexpr std::uint64_t WAITING_BYTES_MAX = std::uint64_t{64} << 20u;
 
+/// An epoch's record or a key grant, with which of the two it is.
+using KeyRecord = std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>;
+
 /// Why this can't go on: the port, or what a record that was read says.
 using StorageFailure = std::variant<Platform::PortFault, StoreFault>;
 
@@ -67,8 +70,11 @@ public:
   /// Stores the manifests and then the commit, or nothing. What this device makes now is Own. What another device made
   /// and sync brought is Settled: it may stand anywhere on its signer's chain, and whatever of it is here already is
   /// passed over.
+  ///
+  /// `_keyRecords` are epochs' records and key grants that the commit puts on this device's chain. They are stored before
+  /// it, as the manifests are, and each is one its reader takes.
   [[nodiscard]] std::expected<void, Refusal> Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
-                                                    CommitOrigin _origin) noexcept;
+                                                    CommitOrigin _origin, std::vector<KeyRecord> _keyRecords = {}) noexcept;
 
   // ── Answering ──
 

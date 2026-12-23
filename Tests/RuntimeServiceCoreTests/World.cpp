@@ -4,6 +4,8 @@
 #include "Tests/RuntimeServiceCoreTests/World.h"
 
 #include "Encoding/SigningChain.h"
+#include "RuntimeServiceCore/AppLinks.h"
+#include "RuntimeServiceCore/ContentSeal.h"
 
 #include <algorithm>
 
@@ -13,13 +15,7 @@ namespace Neuron::RuntimeServiceCoreTests
 namespace
 {
 
-constexpr std::uint32_t COUNTER_TYPE = 7;
 constexpr std::uint32_t LEDGER_POST = 0;
-
-[[nodiscard]] Crypto::Hash256 ComponentName(std::uint8_t _component) noexcept
-{
-  return NameOf(6, _component);
-}
 
 template <class Answer> [[nodiscard]] Answer Refused(PCode::Outcome _outcome, Encoding::ServiceDetail _detail) noexcept
 {
@@ -28,13 +24,40 @@ template <class Answer> [[nodiscard]] Answer Refused(PCode::Outcome _outcome, En
 
 } // namespace
 
+AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::uint64_t _version)
+{
+  std::vector<RuntimeServiceCore::ComponentToPublish> components;
+  components.reserve(_files.size());
+  for (const std::vector<std::uint8_t>& file : _files)
+  {
+    components.push_back({.file = file, .shape = ReadTestShape(file).value_or(RuntimeServiceCore::ComponentShape{})});
+  }
+  std::vector<std::size_t> order;
+  AppToPublish app;
+  app.manifest = RuntimeServiceCore::DescribeApp(_version, components, RuntimeServiceCore::ImportableInterfaces(TestInterfaces()), order);
+  for (const std::size_t place : order)
+  {
+    app.files.push_back(_files[place]);
+  }
+  return app;
+}
+
 World::World() noexcept
 {
-  components[ComponentName(TALLY_COMPONENT)] = {TALLY_COMPONENT};
-  components[ComponentName(VAULT_COMPONENT)] = {VAULT_COMPONENT};
-  components[ComponentName(CALLER_COMPONENT)] = {CALLER_COMPONENT};
-  AddObject(TALLY, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT);
-  AddObject(VAULT, Encoding::DecidedByOneDevice{.device = EDGE}, VAULT_INTERFACE, VAULT_COMPONENT);
+  // Publishing the app seals every component, and the searches make a world for each of many thousand runs.
+  static const World FIRST{Fresh{}};
+  *this = FIRST;
+}
+
+World::World(Fresh) noexcept
+{
+  AddObject(APP_CREATION);
+  Publish(MakeApp(EveryComponent()));
+  AddObject(TALLY_CREATION, TALLY_COMPONENT);
+  AddObject(VAULT_CREATION, VAULT_COMPONENT);
+  AddObject(FRONT_CREATION, FRONT_COMPONENT);
+  AddObject(LEDGER_CREATION, LEDGER_COMPONENT);
+  AddObject(DECOY_CREATION, WRONG_COMPONENT);
 }
 
 void World::Restart() noexcept
@@ -45,7 +68,7 @@ void World::Restart() noexcept
 void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
 {
   Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
-                                   .storedFor = TALLY,
+                                   .app = APP,
                                    .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
                                    .arguments = {'c', 0},
                                    .imports = std::move(_imports)};
@@ -85,27 +108,79 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   return call;
 }
 
-void World::AddObject(const Crypto::Hash256& _object, const Encoding::ConsistencyMode& _mode, const Crypto::Hash256& _interfaceHash,
-                      std::uint8_t _component) noexcept
+std::vector<std::uint8_t> SealedContent(std::span<const std::uint8_t> _content) noexcept
+{
+  RuntimeServiceCore::EpochKey key;
+  std::ranges::copy(EPOCH_KEY, key.Fill().begin());
+  return RuntimeServiceCore::SealContent(key, EPOCH, EDGE, _content).value_or(std::vector<std::uint8_t>{});
+}
+
+std::optional<std::vector<std::uint8_t>> OpenedContent(std::span<const std::uint8_t> _chunk) noexcept
+{
+  RuntimeServiceCore::EpochKey key;
+  std::ranges::copy(EPOCH_KEY, key.Fill().begin());
+  return RuntimeServiceCore::OpenContent(key, EPOCH, EDGE, _chunk);
+}
+
+std::expected<RuntimeServiceCore::RuntimeRecord, Encoding::EncodingFault>
+OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, const Crypto::Hash256& _name) noexcept
+{
+  const auto found = _kept.find(_name);
+  const auto opened = found != _kept.end() ? RuntimeServiceCore::KeepingSeal{KEEPING_KEY}.OpenRecord(_name, found->second) : std::nullopt;
+  return opened ? RuntimeServiceCore::ReadRuntimeRecord(*opened) : std::unexpected(Encoding::EncodingFault::Truncated);
+}
+
+void World::AddObject(const Creation& _creation, std::uint8_t _component) noexcept
 {
   StoredObject stored;
-  stored.created = {.mode = _mode,
-                    .objectType = COUNTER_TYPE,
-                    .owningTask = std::nullopt,
-                    .binding = Encoding::ActiveBinding{.component = ComponentName(_component), .exportedInterface = _interfaceHash}};
+  stored.creation = _creation.change;
+  stored.created = _creation.created;
   stored.component = _component;
-  const Encoding::Change change{.signer = {.device = EDGE, .certificate = NameOf(7, 1)},
-                                .place = {.number = ++chainNumber, .previous = chainEnd},
-                                .position = {NameOf(8, 1)},
-                                .delegation = std::nullopt,
-                                .intent = std::nullopt,
-                                .body = stored.created};
-  stored.creation = Encoding::WriteChange(change).value_or(std::vector<std::uint8_t>{});
-  // The model names an object as the tests do, and not by its creation, so that a test can state the name.
-  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, stored.creation);
-  chainEnd = Encoding::LinkOf(EDGE, change.place, name);
-  stored.heads = {name};
-  objects[_object] = std::move(stored);
+  stored.heads = {_creation.name};
+  objects[_creation.name] = std::move(stored);
+}
+
+Crypto::Hash256 World::Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows)
+{
+  Encoding::AppPublication publication{.manifest = Encoding::WriteAppManifest(_app.manifest).value_or(std::vector<std::uint8_t>{}),
+                                       .publisher = _app.publisher,
+                                       .buildSizes = {}};
+  std::vector<std::vector<std::uint8_t>> contents(1);
+  for (const std::vector<std::uint8_t>& file : _app.files)
+  {
+    publication.buildSizes.push_back(file.size());
+    contents.push_back(file);
+  }
+  contents[0] = Encoding::WriteAppPublication(publication).value_or(std::vector<std::uint8_t>{});
+  return PublishContents(contents, std::move(_follows));
+}
+
+Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows,
+                                       std::uint32_t _contentVersion)
+{
+  Encoding::CommitVersion commit;
+  commit.object = APP;
+  commit.follows = _follows.empty() ? objects[APP].heads : std::move(_follows);
+  commit.objectType = Encoding::APP_OBJECT_TYPE;
+  commit.contentVersion = _contentVersion;
+  for (const std::vector<std::uint8_t>& content : _contents)
+  {
+    const std::vector<std::uint8_t> chunk = SealedContent(content);
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Chunk, chunk);
+    chunks[name] = chunk;
+    commit.chunks.push_back({.address = name, .epoch = EPOCH, .writer = EDGE});
+  }
+  Disregard(Commit(commit));
+  --commitCount; // the tests count what the runtime commits
+  return Crypto::HashOf(Crypto::HashKind::Change, objects[APP].versions.back().change);
+}
+
+void World::Unpublish() noexcept
+{
+  StoredObject& app = objects[APP];
+  app.versions.clear();
+  app.versionIntents.clear();
+  app.heads = {APP};
 }
 
 InstanceMove World::NextMove(FakeInstance& _instance) noexcept
@@ -118,7 +193,10 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
   {
     ledger.sawPostDenied = true;
   }
-  const App& app = _instance.component == TALLY_COMPONENT ? tallyApp : (_instance.component == CALLER_COMPONENT ? callerApp : vaultApp);
+  const App& app = _instance.component == TALLY_COMPONENT    ? tallyApp
+                   : _instance.component == CALLER_COMPONENT ? callerApp
+                   : _instance.component == FRONT_COMPONENT  ? frontApp
+                                                             : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
@@ -177,9 +255,10 @@ std::int64_t World::CounterValue(const Crypto::Hash256& _object) const noexcept
       continue;
     }
     const auto chunk = chunks.find(manifest->chunks[0].address);
-    if (chunk != chunks.end() && chunk->second.size() == 10)
+    const auto content = chunk != chunks.end() ? OpenedContent(chunk->second) : std::nullopt;
+    if (content && content->size() == 8)
     {
-      sum += static_cast<std::int64_t>(Number64(chunk->second, 2));
+      sum += static_cast<std::int64_t>(Number64(*content, 0));
     }
   }
   return sum;
@@ -279,8 +358,7 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   }
   else if (const auto* item = std::get_if<Encoding::ReadItem>(&_request))
   {
-    const auto& from = item->kind == Encoding::StoredItemKind::Component ? components : chunks;
-    if (const auto found = from.find(item->name); found != from.end() && item->kind != Encoding::StoredItemKind::Manifest)
+    if (const auto found = chunks.find(item->name); found != chunks.end() && item->kind == Encoding::StoredItemKind::Chunk)
     {
       done(Encoding::ItemRead{.bytes = found->second});
     }
@@ -367,8 +445,8 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   }
   else if (const auto* capabilities = std::get_if<Encoding::FindCapabilities>(&_request))
   {
-    Encoding::CapabilitiesFound found{.view = 1, .capabilities = {}};
-    if (capabilities->holder.name == TALLY)
+    Encoding::CapabilitiesFound found{.view = 1, .capabilities = grantedFirst};
+    if (capabilities->holder.name == TALLY || capabilities->holder.name == FRONT)
     {
       // Its own object first, which no import of its component is to be handed.
       found.capabilities.push_back({.capability = {.object = TALLY, .delegation = std::nullopt},
@@ -401,7 +479,13 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   }
   else if (const auto* judge = std::get_if<Encoding::JudgeChanges>(&_request))
   {
-    done(Encoding::ChangesJudged{.view = 1, .verdicts = std::vector(judge->changes.size(), Encoding::ChangeVerdict::Admitted)});
+    Encoding::ChangesJudged judged{.view = 1, .verdicts = {}};
+    for (const std::vector<std::uint8_t>& change : judge->changes)
+    {
+      const auto found = verdicts.find(Crypto::HashOf(Crypto::HashKind::Change, change));
+      judged.verdicts.push_back(found == verdicts.end() ? Encoding::ChangeVerdict::Admitted : found->second);
+    }
+    done(std::move(judged));
   }
   else if (std::holds_alternative<Encoding::AwaitDevice>(_request))
   {
@@ -411,9 +495,21 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     }
     done(Encoding::DeviceReached{});
   }
-  else if (std::holds_alternative<Encoding::FindEpoch>(_request))
+  else if (const auto* find = std::get_if<Encoding::FindEpoch>(&_request))
   {
-    done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE});
+    readKeyAskCount += find->epoch ? 1 : 0;
+    if (find->epoch && (isReadKeyRefused || *find->epoch != EPOCH))
+    {
+      answer = Refused<Encoding::RuntimeToBrokerAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NoWrap);
+    }
+    else
+    {
+      done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+    }
+  }
+  else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))
+  {
+    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY});
   }
   return Encoding::WriteRuntimeToBrokerAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }
@@ -422,6 +518,11 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
 {
   using Answer = Encoding::RuntimeToBrokerAnswer;
   ++commitCount;
+  if (epochEndedCount != 0)
+  {
+    --epochEndedCount;
+    return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::EpochEnded);
+  }
   const auto found = objects.find(_commit.object);
   if (found == objects.end() || _commit.chunks.empty() || !chunks.contains(_commit.chunks[0].address))
   {

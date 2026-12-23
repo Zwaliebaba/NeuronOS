@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
+    <ClCompile Include="AppManifest.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
@@ -35,6 +36,7 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
+    <ClInclude Include="AppManifest.h" />
     <ClInclude Include="BrokerGateCalls.h" />
     <ClInclude Include="BrokerStoreCalls.h" />
     <ClInclude Include="CallLayouts.h" />
@@ -68,7 +70,6 @@
     <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
-    <ClInclude Include="StubEpoch.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />
     <ClInclude Include="Token.h" />

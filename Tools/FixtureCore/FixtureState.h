@@ -26,10 +26,6 @@ inline constexpr std::uint32_t OBJECT_TYPE_COUNTER = 1; // the merge object
 inline constexpr std::uint32_t OBJECT_TYPE_CENTRAL = 2; // the object the central machine decides
 inline constexpr std::uint32_t OBJECT_TYPE_TASK = 3;
 
-/// Where an algorithm is wanted for unwrapping and there is none yet: the first stage encrypts nothing, so it says
-/// that it is a stub (Design/ActiveObjects.md). It is far from any number of a wrap, which start at 256 (ADR-039).
-inline constexpr std::uint32_t WRAPPING_ALGORITHM_NONE = 0xFFFF'FFFFu;
-
 /// The fallback key's scheme is not built. Its group is committed to and can never be shown, so a fixture identity
 /// can't switch its root keys.
 inline constexpr std::uint32_t FALLBACK_ALGORITHM_STUB = 2;
@@ -37,13 +33,23 @@ inline constexpr std::uint32_t FALLBACK_ALGORITHM_STUB = 2;
 /// Certificates, tokens and hosting decisions all last this long from the time that is given.
 inline constexpr std::uint64_t LIFETIME_SECONDS = 365ull * 24 * 60 * 60;
 
+/// What is wrong with the published app, for a test that shows it is refused. The tool itself makes none of these.
+enum class AppFlaw : std::uint8_t
+{
+  None,
+  SignedByTheNode,       // the edge machine published it, which no node may
+  LinkToTheWrongExporter // a link leads to a component that does not export what it names
+};
+
 struct FixtureInput
 {
   FixtureSeed seed = 0;
   std::uint64_t issuedAtSeconds = 0; // since 1970-01-01 00:00 UTC; never zero
   std::span<const std::uint8_t> mergeComponent;
   std::span<const std::uint8_t> centralComponent;
-  std::span<const std::uint8_t> callerComponent; // empty: the edge gets none
+  std::span<const std::uint8_t> callerComponent;               // empty: the edge gets none
+  std::vector<std::span<const std::uint8_t>> helperComponents; // of the same app, which run beside one of the others
+  AppFlaw flaw = AppFlaw::None;
 };
 
 /// The names everything in a fixture goes by.
@@ -55,6 +61,7 @@ struct FixtureNames
   Crypto::Hash256 centerCertificate{};
   Crypto::Hash256 edgeCertificate{};
   Crypto::Hash256 task{};
+  Crypto::Hash256 app{}; // the object whose one version publishes every component given
   Crypto::Hash256 mergeObject{};
   Crypto::Hash256 centralObject{};
   Crypto::Hash256 callerToken{}; // the edge device's, to invoke the merge object

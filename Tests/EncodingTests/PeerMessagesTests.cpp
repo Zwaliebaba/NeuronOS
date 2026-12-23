@@ -30,6 +30,8 @@ public:
     RequireSample(SAMPLE_PEER_READ, Encoding::PeerRequest{call}, Encoding::WritePeerRequest, Encoding::ReadPeerRequest);
     RequireSample(SAMPLE_PEER_STORE_MESSAGE, Encoding::PeerRequest{Encoding::PeerSync{5'000'000'000, {7, 8}}}, Encoding::WritePeerRequest,
                   Encoding::ReadPeerRequest);
+    RequireSample(SAMPLE_PEER_KEY_ASK, Encoding::PeerRequest{Encoding::PeerKeyAsk{.object = Name(0x68), .epoch = Name(0xA2)}},
+                  Encoding::WritePeerRequest, Encoding::ReadPeerRequest);
   }
 
   TEST_METHOD(AnswersOfEachKind)
@@ -40,6 +42,15 @@ public:
                   Encoding::WritePeerAnswer, Encoding::ReadPeerAnswer);
     RequireSample(SAMPLE_PEER_STORE_REFUSED, Encoding::PeerAnswer{Encoding::PeerSyncAnswer{PCode::Outcome::Rejected, 202, {}}},
                   Encoding::WritePeerAnswer, Encoding::ReadPeerAnswer);
+    RequireSample(SAMPLE_PEER_KEY_GRANTED, Encoding::PeerAnswer{Encoding::PeerKeyAnswer{PCode::Outcome::Done, 0, {10, 11}}},
+                  Encoding::WritePeerAnswer, Encoding::ReadPeerAnswer);
+    RequireSample(SAMPLE_PEER_KEY_REFUSED, Encoding::PeerAnswer{Encoding::PeerKeyAnswer{PCode::Outcome::Rejected, 206, {}}},
+                  Encoding::WritePeerAnswer, Encoding::ReadPeerAnswer);
+    // A key is handed over with *done* and with nothing else.
+    RequireFault(Encoding::EncodingFault::Contradiction,
+                 Encoding::WritePeerAnswer(Encoding::PeerAnswer{Encoding::PeerKeyAnswer{PCode::Outcome::Done, 0, {}}}));
+    RequireFault(Encoding::EncodingFault::Contradiction,
+                 Encoding::WritePeerAnswer(Encoding::PeerAnswer{Encoding::PeerKeyAnswer{PCode::Outcome::Rejected, 206, {1}}}));
   }
 
   TEST_METHOD(ARequestThatAsksNothingIsRefused)

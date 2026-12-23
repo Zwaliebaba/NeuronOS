@@ -1,6 +1,8 @@
 // BrokerCore/VersionCommits.cpp
 #include "pch.h"
 #include "BrokerCore/VersionCommits.h"
+
+#include "BrokerCore/EpochKeys.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
@@ -74,6 +76,12 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
   if ((granted->rights & Encoding::RIGHT_WRITE) == 0)
   {
     return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
+  }
+  // Every chunk is under an epoch that may be written under now. One that was found before a removal came in is not,
+  // and the runtime finds one again and seals again.
+  if (!m_parts.epochs->MayWriteUnder(_version.object, _version.chunks))
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::EpochEnded));
   }
   return std::expected<void, std::uint32_t>{};
 }

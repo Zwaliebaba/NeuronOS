@@ -2,9 +2,12 @@
 #include "pch.h"
 #include "Encoding/StoreRecord.h"
 #include "Encoding/Change.h"
+#include "Encoding/Chunk.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -16,7 +19,7 @@ namespace Neuron::Encoding
 
 template <> struct LastNumber<ItemKind>
 {
-  static constexpr ItemKind VALUE = ItemKind::Component;
+  static constexpr ItemKind VALUE = ItemKind::KeyGrant;
 };
 
 template <> struct LastNumber<KeepingService>
@@ -108,10 +111,32 @@ Crypto::HashKind HashKindOf(ItemKind _kind) noexcept
     return Crypto::HashKind::Chunk;
   case ItemKind::Manifest:
     return Crypto::HashKind::Manifest;
+  case ItemKind::EpochRecord:
+    return Crypto::HashKind::EpochRecord;
+  case ItemKind::KeyGrant:
+    return Crypto::HashKind::KeyGrant;
   case ItemKind::Component:
     break;
   }
   return Crypto::HashKind::Component;
+}
+
+bool IsItemWellFormed(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept
+{
+  switch (_kind)
+  {
+  case ItemKind::Chunk:
+    return ReadChunk(_item).has_value();
+  case ItemKind::Manifest:
+    return ReadManifest(_item).has_value();
+  case ItemKind::EpochRecord:
+    return ReadEpochRecord(_item).has_value();
+  case ItemKind::KeyGrant:
+    return ReadKeyGrant(_item).has_value();
+  case ItemKind::Component:
+    break;
+  }
+  return true;
 }
 
 Crypto::Hash256 NameOfItem(ItemKind _kind, std::span<const std::uint8_t> _item) noexcept

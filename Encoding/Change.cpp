@@ -18,6 +18,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ActiveBinding>& _binding) noexcept
 {
+  DescribeName(_archive, _binding.app);
   DescribeName(_archive, _binding.component);
   DescribeName(_archive, _binding.exportedInterface);
 }

@@ -39,6 +39,8 @@ public:
   /// The store holds no such object at present. It holds until ForgetAbsent, since sync may bring it.
   void AddAbsent(const Crypto::Hash256& _object) noexcept;
   void ForgetAbsent() noexcept;
+  /// Whether the store has said that it holds none.
+  [[nodiscard]] bool IsAbsent(const Crypto::Hash256& _object) const noexcept;
 
 private:
   std::map<Crypto::Hash256, Encoding::CreateObject> m_creations;

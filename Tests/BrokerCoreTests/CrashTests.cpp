@@ -59,6 +59,15 @@ struct TwoBrokers
     ++servedCount[place->intent];
   }
 
+  /// The epoch the versions are written under, as the runtime finds it before it seals. The first time it is started,
+  /// and takes a number.
+  void FindEpoch()
+  {
+    const auto found = machine.Ask(SENDER, Encoding::FindEpoch{.object = house.starter, .epoch = {}});
+    epoch = ResultOf<Encoding::EpochFound>(found).epoch;
+    machine.At(SENDER).runtimeAsked.clear();
+  }
+
   /// Asks for two calls and two versions at once.
   void AskAll(std::uint8_t _first)
   {
@@ -79,16 +88,17 @@ struct TwoBrokers
                                        .values = {intent},
                                        .kept = {{.name = Filled(intent), .bytes = {intent}}}},
          .timeLeftNanoseconds = 20 * SECOND});
-      asked.push_back({.request = Encoding::CommitVersion{.object = house.starter,
-                                                          .follows = {house.starter},
-                                                          .delegation = {},
-                                                          .intent = {},
-                                                          .objectType = 4,
-                                                          .contentVersion = 1,
-                                                          .chunks = {{.address = Filled(intent), .epoch = Filled(2), .writer = Filled(3)}},
-                                                          .served = {},
-                                                          .kept = {}},
-                       .timeLeftNanoseconds = 20 * SECOND});
+      asked.push_back(
+        {.request = Encoding::CommitVersion{.object = house.starter,
+                                            .follows = {house.starter},
+                                            .delegation = {},
+                                            .intent = {},
+                                            .objectType = 6,
+                                            .contentVersion = 1,
+                                            .chunks = {{.address = Filled(intent), .epoch = epoch, .writer = house.devices[EDGE].name}},
+                                            .served = {},
+                                            .kept = {}},
+         .timeLeftNanoseconds = 20 * SECOND});
     }
   }
 
@@ -121,6 +131,7 @@ struct TwoBrokers
   [[nodiscard]] bool CrashAfter(std::size_t _stepCount)
   {
     machine.Start();
+    FindEpoch();
     AskAll(5);
     for (std::size_t step = 0; step < _stepCount; ++step)
     {
@@ -141,6 +152,7 @@ struct TwoBrokers
 
     asked.clear(); // the runtime went with the power, and with it what it had asked and what it still would
     machine.Start();
+    FindEpoch();
     AskAll(7);
     Assert::IsTrue(machine.RunUntil([this] { return HaveAllEnded(); }), L"it did not go on after the crash");
     CheckDone();
@@ -151,7 +163,8 @@ struct TwoBrokers
 
   const Setting& setting;
   const Household& house = setting.house;
-  std::uint64_t firstNumber = house.chains[EDGE].end.number;
+  std::uint64_t firstNumber = house.chains[EDGE].end.number + 1; // after the epoch's record
+  Hash256 epoch{};
   std::map<Hash256, std::size_t> servedCount;
   bool isWrong = false;
   Machine machine;
@@ -168,6 +181,7 @@ struct TwoBrokers
                       brokers.machine.At(RECEIVER).served.size()};
   };
   brokers.machine.Start();
+  brokers.FindEpoch();
   brokers.AskAll(5);
   std::vector<std::size_t> steps{0};
   auto before = lasting();
@@ -195,6 +209,7 @@ public:
     {
       TwoBrokers brokers(setting, seed);
       brokers.machine.Start();
+      brokers.FindEpoch();
       brokers.AskAll(5);
       Assert::IsTrue(brokers.machine.RunUntil([&brokers] { return brokers.HaveAllEnded(); }));
       brokers.CheckDone();
@@ -244,6 +259,7 @@ public:
     {
       TwoBrokers brokers(setting, step);
       brokers.machine.Start();
+      brokers.FindEpoch();
       brokers.AskAll(5);
       for (std::size_t count = 0; count < step; ++count)
       {

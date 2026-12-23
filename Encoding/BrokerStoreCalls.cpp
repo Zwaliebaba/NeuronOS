@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceLayouts.h"
 
 namespace Neuron::Encoding
@@ -10,6 +11,11 @@ namespace Neuron::Encoding
 template <> struct LastNumber<KeptValueOwner>
 {
   static constexpr KeptValueOwner VALUE = KeptValueOwner::Runtime;
+};
+
+template <> struct LastNumber<KeyRecordKind>
+{
+  static constexpr KeyRecordKind VALUE = KeyRecordKind::Grant;
 };
 
 template <> struct LastNumber<ScopeReach>
@@ -71,6 +77,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _entry.names, 0, DROPPED_KEY_EVENTS_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitKeyRecord>& _entry) noexcept
+{
+  _archive.Enumerated(_entry.kind);
+  DescribeRecordBytes(_archive, _entry.record, _entry.kind == KeyRecordKind::Epoch ? EPOCH_RECORD_BYTES_MAX : KEY_GRANT_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitEntries>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, COMMIT_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
@@ -120,6 +132,35 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadCreation>& _read) noexcept
 {
   DescribeName(_archive, _read.object);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeepKeyGrant>& _keep) noexcept
+{
+  DescribeRecordBytes(_archive, _keep.grant, KEY_GRANT_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ListEpochs>& _list) noexcept
+{
+  DescribeName(_archive, _list.object);
+  _archive.U64(_list.start);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadEpoch>& _read) noexcept
+{
+  DescribeName(_archive, _read.epoch);
+  DescribeName(_archive, _read.keyGroup);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochsListed>& _listed) noexcept
+{
+  _archive.List(_listed.epochs, 0, SERVICE_LIST_MAX, [&_archive](auto& _epoch) { DescribeName(_archive, _epoch); });
+  _archive.Flag(_listed.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochRead>& _read) noexcept
+{
+  DescribeRecordBytes(_archive, _read.record, EPOCH_RECORD_BYTES_MAX);
+  _archive.Bytes(_read.grant, 0, KEY_GRANT_BYTES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EntriesCommitted>& _committed) noexcept

@@ -22,7 +22,7 @@ OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
 NO = u8(0)
 YES = u8(1)
 KEY_EVENTS, CREDENTIALS = u8(1), u8(2)
-MANIFEST, CHUNK, COMPONENT = u8(1), u8(2), u8(3)
+MANIFEST, CHUNK, COMPONENT, EPOCH = u8(1), u8(2), u8(3), u8(4)
 A_CHANGE, A_KEY_EVENT, OTHER = u8(1), u8(2), u8(3)
 
 
@@ -50,7 +50,7 @@ def questions():
     "CompareChains": message(3, digest(3, 0x33) + digest(2, 0x32) + listed([chain, forked])),
     "FetchChanges": message(4, listed([name(0x62), name(0x61)])),
     "FetchItems": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(0), name(0x61) + CHUNK + name(0x81) + u32(4096),
-                                     name(0x63) + COMPONENT + name(0x91) + u32(0)])),
+                                     name(0x63) + COMPONENT + name(0x91) + u32(0), name(0x61) + EPOCH + name(0xA2) + u32(0)])),
   }
 
 

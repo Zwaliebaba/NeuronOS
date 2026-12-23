@@ -32,6 +32,14 @@ void Rig::StartCore()
   m_core = std::make_unique<RuntimeServiceCore::RuntimeCore>(m_settings);
   m_core->Start(Moment());
   Drain();
+  // The broker's answer with the keeping key is in before any call is: the tests count their steps from there. What a
+  // call that comes earlier meets has a test of its own.
+  for (std::uint32_t taken = 0; taken < 2 && m_world.isKeyGivenAtStart && !m_queue.empty(); ++taken)
+  {
+    Item item = std::move(m_queue.front());
+    m_queue.pop_front();
+    Take(std::move(item));
+  }
 }
 
 void Rig::Crash()
@@ -181,6 +189,7 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
   Instance& instance = m_instances[_call.instance];
   if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
   {
+    m_world.started.push_back(*start);
     instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
     m_queue.emplace_back(AnswerToCore{.tag = _call.tag,
                                       .record = Encoding::WriteRuntimeToInstanceAnswer(

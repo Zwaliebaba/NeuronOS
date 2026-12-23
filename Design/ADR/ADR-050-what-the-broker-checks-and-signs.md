@@ -73,6 +73,8 @@ taken over is one of yours too, so the readers are fuzzed, and step 2 is done as
   before are given anew, because nothing tells them from those a thief made.
 - **Whether a change counts** goes by the position it cites and by nothing else, since every device has to come to the
   same answer (AGENTS.md R25). A change above its signer's cut is held and not dropped.
+- **A version of an app counts only from a home device you sit at**, and never by a token
+  ([ADR-096](ADR-096-publishing-an-app.md)). Both facts are in the log, so this too is the same everywhere.
 - **The clock is never earlier than the time floor.** The floor moves up with every signed time that is taken, and is
   made durable at most a minute behind, so to set a clock back gives nothing back that expired. A signed time more than
   24 hours ahead is refused and moves nothing. The 24 hours are provisional.
@@ -136,10 +138,11 @@ ends, and nothing of it is carried over. **The sessions with other machines go o
 the gate, and the gate passes on the datagrams of connections it doesn't know (ADR-051). A handshake that was under way
 is begun again. A gate that is taken over gains nothing by this, because it never held a session's key.
 
-### Epochs are a stub
+### Epochs
 
-`FindEpoch` answers with a name that is made from the object's (`Encoding/StubEpoch.h`), for an object the device may
-write. Nothing is encrypted under it. P20 replaces it.
+The broker starts key epochs, opens their wraps and hands a key out later
+([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)). It signs no version under an epoch that it
+would not write under now.
 
 ## How it is tested
 

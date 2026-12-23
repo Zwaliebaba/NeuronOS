@@ -113,6 +113,12 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
   {
     return name;
   }
+  // The store can't tell ciphertext from anything else, but it keeps nothing that does not have the form of what it is
+  // said to be: so no chunk of the first stage's null scheme, which a reader of chunks refuses (ADR-073).
+  if (!Encoding::IsItemWellFormed(_kind, _item))
+  {
+    return std::unexpected(Refusal{.fault = StoreFault::Unreadable, .present = {}});
+  }
   auto records = Encoding::WriteItem(_kind, _item);
   if (!records)
   {
@@ -128,7 +134,7 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
 }
 
 std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
-                                                   CommitOrigin _origin) noexcept
+                                                   CommitOrigin _origin, std::vector<KeyRecord> _keyRecords) noexcept
 {
   ManifestsByName manifests;
   for (std::vector<std::uint8_t>& manifest : _manifests)
@@ -150,6 +156,17 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   }
 
   Records records;
+  std::erase_if(_keyRecords, [this](const KeyRecord& _record)
+                { return m_index.FindItem(_record.first, Encoding::NameOfItem(_record.first, _record.second)) != nullptr; });
+  for (const auto& [kind, keyRecord] : _keyRecords)
+  {
+    auto pieces = Encoding::WriteItem(kind, keyRecord);
+    if (!pieces)
+    {
+      return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
+    }
+    records.insert(records.end(), std::make_move_iterator(pieces->begin()), std::make_move_iterator(pieces->end()));
+  }
   for (const auto& [name, manifest] : manifests)
   {
     auto pieces = Encoding::WriteItem(Encoding::ItemKind::Manifest, manifest);
@@ -172,6 +189,11 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   }
 
   Queue(std::move(records));
+  for (auto& [kind, keyRecord] : _keyRecords)
+  {
+    const Crypto::Hash256 name = Encoding::NameOfItem(kind, keyRecord);
+    m_index.TakeItem(kind, name, std::move(keyRecord));
+  }
   for (auto& [name, manifest] : manifests)
   {
     m_index.TakeItem(Encoding::ItemKind::Manifest, name, std::move(manifest));

@@ -85,6 +85,16 @@ public:
     RequireRequest(SAMPLE_SERVE_SYNC_OF_EVERYTHING,
                    Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = Encoding::EveryObject{}});
     RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
+    using Encoding::KeyRecordKind;
+    RequireRequest(SAMPLE_COMMIT_KEY_RECORD,
+                   Encoding::CommitEntries{.entries = {Encoding::CommitKeyRecord{.kind = KeyRecordKind::Epoch, .record = {0x34}},
+                                                       Encoding::CommitSignatures{.signatures = {0x23}}}});
+    RequireRequest(SAMPLE_COMMIT_KEY_GRANT,
+                   Encoding::CommitEntries{.entries = {Encoding::CommitKeyRecord{.kind = KeyRecordKind::Grant, .record = {0x35}},
+                                                       Encoding::CommitSignatures{.signatures = {0x23}}}});
+    RequireRequest(SAMPLE_KEEP_KEY_GRANT, Encoding::KeepKeyGrant{.grant = {0x35}});
+    RequireRequest(SAMPLE_LIST_EPOCHS, Encoding::ListEpochs{.object = Name(0x68), .start = 3});
+    RequireRequest(SAMPLE_READ_EPOCH, Encoding::ReadEpoch{.epoch = Name(0xA2), .keyGroup = Name(0xC0)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -106,6 +116,10 @@ public:
                   Done<Answer>(Encoding::SyncServed{.objects = {Name(0x68), Name(0x73)}, .described = {Name(0x74)}, .message = {0x51}}));
     RequireAnswer(SAMPLE_CREATION_READ, Done<Answer>(Encoding::CreationRead{.change = {0x31}}));
     RequireAnswer(SAMPLE_NO_CREATION_READ, NotDone<Answer>(Outcome::Rejected, DetailNumber(ServiceDetail::NotHere)));
+    RequireAnswer(SAMPLE_KEY_GRANT_KEPT, Done<Answer>(Encoding::KeyGrantKept{}));
+    RequireAnswer(SAMPLE_EPOCHS_LISTED, Done<Answer>(Encoding::EpochsListed{.epochs = {Name(0xA2), Name(0xA4)}, .isLast = true}));
+    RequireAnswer(SAMPLE_EPOCH_READ, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {}}));
+    RequireAnswer(SAMPLE_EPOCH_READ_WITH_ITS_GRANT, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {0x35}}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)

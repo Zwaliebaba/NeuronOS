@@ -56,7 +56,17 @@ struct PeerSync
   bool operator==(const PeerSync&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync>;
+/// Asks a home device for the key of an epoch, wrapped for the asker (ADR-072; Design/Objects.md, "What the algorithms
+/// must give"). It says nothing of who asks: the session does, and the wrap opens for that device's key alone.
+struct PeerKeyAsk
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 epoch{};
+
+  bool operator==(const PeerKeyAsk&) const = default;
+};
+
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk>;
 
 struct PeerCallAnswer
 {
@@ -75,8 +85,17 @@ struct PeerSyncAnswer
   bool operator==(const PeerSyncAnswer&) const = default;
 };
 
-/// In the order of the requests: an answer of the other kind is no answer.
-using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer>;
+struct PeerKeyAnswer
+{
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  std::uint32_t detail = 0;        // a ServiceDetail or a PCode::Detail
+  std::vector<std::uint8_t> grant; // a KeyGrant; empty unless the outcome is Done
+
+  bool operator==(const PeerKeyAnswer&) const = default;
+};
+
+/// In the order of the requests: an answer of another kind is no answer.
+using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

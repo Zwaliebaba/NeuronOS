@@ -59,8 +59,8 @@ using ProgramImport = std::variant<ConsoleImport, ActiveObjectImport, WatchImpor
 struct StartedProgram
 {
   Crypto::Hash256 component{};
-  Crypto::Hash256 storedFor{}; // the object that ReadItem names to get the component
-  Principal holder;            // whose capabilities it acts with
+  Crypto::Hash256 app{}; // the app object whose publications hold the component
+  Principal holder;      // whose capabilities it acts with
   std::vector<std::uint8_t> arguments;
   std::vector<ProgramImport> imports; // one for each import, in the order the component lists them
 

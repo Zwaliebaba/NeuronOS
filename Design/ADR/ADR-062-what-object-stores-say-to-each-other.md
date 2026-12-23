@@ -34,7 +34,7 @@ A message is a version, two bytes, then which question or answer it is, one byte
 | 2 | **Fetch records**: which list; 1 to 64 names | those it holds, each with its kind, its bytes and its signatures |
 | 3 | **Compare chains**: a digest of the asker's key events and one of its credentials; a statement for each signing chain it holds | stretches of chains that the asker lacks; whether that was all |
 | 4 | **Fetch changes**: 1 to 128 names | those it holds, as change records |
-| 5 | **Fetch items**: 1 to 64 pieces, each the change that leads to it, whether it is a manifest, a chunk or a component, its name, and an offset | pieces of at most 2 MiB, each with the size of its whole item |
+| 5 | **Fetch items**: 1 to 64 pieces, each the change that leads to it, whether it is a manifest, a chunk, a component or an epoch's record (ADR-072), its name, and an offset | pieces of at most 2 MiB, each with the size of its whole item |
 
 An answerer fills an answer up to 4 MiB and stops. What is left out is asked for again.
 

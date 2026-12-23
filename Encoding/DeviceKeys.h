@@ -28,7 +28,7 @@ namespace Neuron::Encoding
 inline constexpr Crypto::Hash256 KEPT_DEVICE_KEYS{1};
 inline constexpr Crypto::Hash256 KEPT_TIME_FLOOR{2};
 
-inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 1;
+inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 2;
 inline constexpr std::size_t DEVICE_KEYS_BYTES_MAX = 4096;
 inline constexpr std::uint16_t TIME_FLOOR_VERSION = 1;
 inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 32;
@@ -73,6 +73,9 @@ struct DeviceKeys
   std::vector<SigningSecret> deviceKeys;
   /// One for each key of the group the certificate names, in the same order.
   std::vector<SigningSecret> workingKeys;
+  /// One for each key of the group the device unwraps with, in the same order: what the private key is made from
+  /// (ADR-072). The type's name is older than this use of it.
+  std::vector<SigningSecret> unwrappingKeys;
 
   bool operator==(const DeviceKeys&) const = default;
 };

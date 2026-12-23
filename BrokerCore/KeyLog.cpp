@@ -424,6 +424,7 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
     held.rules.reaches = held.reaches;
   }
   Learn(held.event);
+  LearnUnwrapping(_name, held.event);
   if (m_isTakingFromOutside)
   {
     // What is read from the store at a start is there already.
@@ -451,6 +452,22 @@ void KeyLog::Learn(const Encoding::KeyEvent& _event) noexcept
   else if (const auto* added = std::get_if<Encoding::AddDevice>(&_event.body))
   {
     m_deviceKeys[NameOfRead(added->signingKeys)] = added->signingKeys;
+  }
+}
+
+void KeyLog::LearnUnwrapping(const Crypto::Hash256& _name, const Encoding::KeyEvent& _event) noexcept
+{
+  const auto* added = std::get_if<Encoding::AddDevice>(&_event.body);
+  if (added == nullptr)
+  {
+    return;
+  }
+  // Of two devices that name one group, the one with the lowest name keeps it, in whatever order they came: a second
+  // device with the same key could read what was wrapped for the first anyway, and is never taken for it.
+  const auto [held, isNew] = m_unwrappingDevices.try_emplace(NameOfRead(added->unwrappingKeys), _name);
+  if (!isNew && _name < held->second)
+  {
+    held->second = _name;
   }
 }
 
@@ -531,11 +548,15 @@ void KeyLog::Judge() noexcept
     // Nor may the keys stay that only they had named.
     m_rootKeys.clear();
     m_deviceKeys.clear();
+    m_unwrappingDevices.clear();
     for (const auto& [name, held] : m_events)
     {
       Learn(held.event);
+      LearnUnwrapping(name, held.event);
     }
   }
+  // Last, because it points into the events that are left.
+  FindRecoveryKey();
   m_isJudged = true;
 
   // The lists of algorithms that count and that no other such event had seen. Of two that did not know each other an
@@ -551,6 +572,7 @@ void KeyLog::Judge() noexcept
     }
   }
   m_acceptedAlgorithms.clear();
+  m_acceptedWrapping.clear();
   for (const std::size_t statement : statements)
   {
     if (std::ranges::any_of(statements, [this, statement](std::size_t _later) { return Rules::HasSeen(m_judged, _later, statement); }))
@@ -563,6 +585,7 @@ void KeyLog::Judge() noexcept
     if (inception != nullptr || setting != nullptr)
     {
       m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing : setting->algorithms.signing);
+      m_acceptedWrapping.push_back(inception != nullptr ? inception->algorithms.wrapping : setting->algorithms.wrapping);
     }
   }
 }
@@ -804,10 +827,64 @@ std::vector<Crypto::Hash256> KeyLog::CertificatesOf(const Crypto::Hash256& _devi
   return names;
 }
 
+const Crypto::Hash256* KeyLog::FindUnwrappingDevice(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_unwrappingDevices.find(_group);
+  return found == m_unwrappingDevices.end() ? nullptr : &found->second;
+}
+
+const Encoding::KeyGroup* KeyLog::RecoveryKey() const noexcept
+{
+  return m_recoveryKey;
+}
+
+void KeyLog::FindRecoveryKey() noexcept
+{
+  m_recoveryKey = nullptr;
+  if (const auto inception = m_events.find(m_identity); inception != m_events.end() && m_judged.hasInception)
+  {
+    if (const auto* body = std::get_if<Encoding::Inception>(&inception->second.event.body))
+    {
+      m_recoveryKey = &body->recoveryKey;
+    }
+  }
+  // The events are in ascending order of their names, so the first rotation that no other had seen is the lowest.
+  const auto counts = [this](std::size_t _index)
+  {
+    return m_judged.events[_index].kind == Rules::KeyEventKind::RotateRecoveryKey &&
+           m_judged.standings[_index] == Rules::EventStanding::Counts;
+  };
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (!counts(index))
+    {
+      continue;
+    }
+    bool isLast = true;
+    for (std::size_t later = 0; later < m_judged.events.size() && isLast; ++later)
+    {
+      isLast = !(counts(later) && later != index && Rules::HasSeen(m_judged, later, index));
+    }
+    const auto held = m_events.find(m_judged.events[index].id);
+    const auto* body = isLast && held != m_events.end() ? std::get_if<Encoding::RotateRecoveryKey>(&held->second.event.body) : nullptr;
+    if (body != nullptr)
+    {
+      m_recoveryKey = &body->recoveryKey;
+      return;
+    }
+  }
+}
+
 bool KeyLog::IsAlgorithmAccepted(std::uint32_t _algorithm) const noexcept
 {
   return !m_acceptedAlgorithms.empty() && std::ranges::all_of(m_acceptedAlgorithms, [_algorithm](const std::vector<std::uint32_t>& _list)
                                                               { return std::ranges::contains(_list, _algorithm); });
+}
+
+bool KeyLog::IsWrappingAccepted(std::uint32_t _algorithm) const noexcept
+{
+  return !m_acceptedWrapping.empty() && std::ranges::all_of(m_acceptedWrapping, [_algorithm](const std::vector<std::uint32_t>& _list)
+                                                            { return std::ranges::contains(_list, _algorithm); });
 }
 
 bool KeyLog::AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept

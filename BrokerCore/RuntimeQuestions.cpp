@@ -1,7 +1,6 @@
 // BrokerCore/RuntimeQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/RuntimeQuestions.h"
-#include "Encoding/StubEpoch.h"
 
 #include <set>
 #include <utility>
@@ -83,6 +82,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
       {
         return CheckStep::NeedsCreations;
       }
+      bool isMissing = false;
       for (const auto& [name, token] : identity.credentials.Tokens())
       {
         if (!hosting || token.holder != holder || token.target.kind != Encoding::TargetKind::Object)
@@ -95,14 +95,18 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
           delegation.hostingDecision = *hosting;
         }
         auto granted = identity.authority.FindGrant(holder, identity.Self(), {.object = token.target.name, .delegation = delegation});
-        if (!granted && granted.error() == Refusal::CreationMissing && !_isLast)
+        if (!granted && granted.error() == Refusal::CreationMissing)
         {
-          return CheckStep::NeedsCreations;
+          isMissing = true;
         }
         if (granted && found.capabilities.size() < Encoding::SERVICE_LIST_MAX)
         {
           found.capabilities.push_back(*granted);
         }
+      }
+      if (isMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;
@@ -187,39 +191,6 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDev
                           Say(_call, {.outcome = PCode::Outcome::Unreachable, .detail = 0, .results = {}});
                         }
                       });
-}
-
-void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question) noexcept
-{
-  m_parts.checks.Run(
-    [this, _call, object = _question.object](bool _isLast)
-    {
-      LocalIdentity& identity = m_parts.identity;
-      if (identity.creations.Find(object) == nullptr)
-      {
-        if (!_isLast)
-        {
-          return CheckStep::NeedsCreations;
-        }
-        Reject(_call, DetailOf(Encoding::ServiceDetail::NotHere));
-        return CheckStep::Done;
-      }
-      // A node encrypts for nothing but what is placed on it.
-      const Crypto::Hash256 self = identity.Self();
-      if (const auto isAllowed = CheckEgress(identity, self, {&object, 1}); !isAllowed)
-      {
-        if (isAllowed.error() == Refusal::CreationMissing && !_isLast)
-        {
-          return CheckStep::NeedsCreations;
-        }
-        Reject(_call, DetailOf(isAllowed.error()));
-        return CheckStep::Done;
-      }
-      Say(_call, {.outcome = PCode::Outcome::Done,
-                  .detail = 0,
-                  .results = Encoding::EpochFound{.epoch = Encoding::StubEpochOf(object), .writer = self}});
-      return CheckStep::Done;
-    });
 }
 
 } // namespace Neuron::BrokerCore

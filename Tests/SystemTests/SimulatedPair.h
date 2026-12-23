@@ -60,7 +60,8 @@ inline const FixtureCore::FixtureState& Fixture()
                                                   .issuedAtSeconds = 1'800'000'000, // when a simulation's wall clock starts
                                                   .mergeComponent = components.tally,
                                                   .centralComponent = components.ledger,
-                                                  .callerComponent = components.caller});
+                                                  .callerComponent = components.caller,
+                                                  .helperComponents = {}});
     Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(built.has_value(), L"the fixture must build");
     return built ? *built : FixtureCore::FixtureState{};
   }();
@@ -72,8 +73,10 @@ class SimulatedPair
 public:
   using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
 
-  explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {})
-    : m_choices(_seed),
+  explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
+                         const FixtureCore::FixtureState& _fixture = Fixture())
+    : m_fixture(_fixture),
+      m_choices(_seed),
       m_simulation(m_choices, _settings)
   {
     m_simulation.AddProgram("Launcher",
@@ -216,13 +219,19 @@ public:
     return writes;
   }
 
+  /// Every record a machine's object store holds, as its file has them.
+  [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
+  {
+    return m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+  }
+
   /// Whether what the caller asked for is there once, and everywhere it belongs: one write to the merge object at both,
   /// the same one, and one to the central object at the center.
   [[nodiscard]] bool IsReconciled() const
   {
-    const auto atEdge = WritesOf(Side::Edge, Fixture().names.mergeObject);
-    return atEdge.size() == 1 && atEdge == WritesOf(Side::Center, Fixture().names.mergeObject) &&
-           WritesOf(Side::Center, Fixture().names.centralObject).size() == 1;
+    const auto atEdge = WritesOf(Side::Edge, m_fixture.names.mergeObject);
+    return atEdge.size() == 1 && atEdge == WritesOf(Side::Center, m_fixture.names.mergeObject) &&
+           WritesOf(Side::Center, m_fixture.names.centralObject).size() == 1;
   }
 
 private:
@@ -245,7 +254,7 @@ private:
     Platform::Port& port = m_simulation.PortOf(process);
     const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
     Assert::IsTrue(port.OpenInstallation(installation).has_value());
-    const auto& records = _side == Side::Center ? Fixture().centerRecords : Fixture().edgeRecords;
+    const auto& records = _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords;
     Assert::IsTrue(FixtureCore::WriteStore(port, records, 30 * SECOND).has_value(), L"the fixture must be written");
     m_simulation.Crash(process);
   }
@@ -259,6 +268,7 @@ private:
     return m_installations[static_cast<std::size_t>(_side)];
   }
 
+  const FixtureCore::FixtureState& m_fixture;
   SimulatedPlatform::SeededChoices m_choices;
   SimulatedPlatform::Simulation m_simulation;
   std::array<Installation, 2> m_installations;

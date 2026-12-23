@@ -21,15 +21,15 @@ principals, capabilities, intents and deadlines. What is missing is only a way t
 
 ## What an active object is
 
-- **An active object is a head bound to a component.** When it is created it names the component
-  that runs it, by hash, and the typed interface that component exports. Like its consistency mode,
+- **An active object is a head bound to a component.** When it is created it names the app it
+  belongs to, the component that runs it, by hash, and the typed interface that component exports. Like its consistency mode,
   the binding is declared at creation ([Objects.md](Objects.md#consistency)).
 - **Calling it means exercising a capability on the object.** A caller holds the *invoke* right over
   the object ([Identity.md](Identity.md#capabilities)) and never names a machine. Which machine
   answers is worked out from the object.
 - **It runs only while it is being called.** On a call, the runtime on a host starts an instance
   of the component — an **activation** — and stops it again when it is idle. There is no process
-  to keep alive and nothing to deploy beyond the object and its component, which sync like
+  to keep alive and nothing to deploy beyond the object and its app, which sync like
   everything else.
 - **It is also how one app's components reach each other across machines** *(follows)*. A component
   on the far side of a splittable link is an active object

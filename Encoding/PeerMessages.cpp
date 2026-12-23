@@ -1,6 +1,7 @@
 // Encoding/PeerMessages.cpp
 #include "pch.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
 
@@ -34,6 +35,20 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_answer.detail);
   _archive.Bytes(_answer.message, 0, SYNC_BYTES_MAX);
   _archive.Require(_answer.outcome == PCode::Outcome::Done || _answer.message.empty(), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerKeyAsk>& _ask) noexcept
+{
+  DescribeName(_archive, _ask.object);
+  DescribeName(_archive, _ask.epoch);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerKeyAnswer>& _answer) noexcept
+{
+  DescribeOutcome(_archive, _answer.outcome);
+  _archive.U32(_answer.detail);
+  _archive.Bytes(_answer.grant, 0, KEY_GRANT_BYTES_MAX);
+  _archive.Require((_answer.outcome == PCode::Outcome::Done) == !_answer.grant.empty(), EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept

@@ -275,10 +275,10 @@ ALLOWED_DEPENDENCIES = {
   "RuntimeServiceCoreTests": {"RuntimeServiceCore", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "FixtureCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCore": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The suite holds what the tool writes against what reads it: the rules, the object store's index and judge, and the
   # simulated platform; it makes its components with the assembler (ADR-066).
-  "FixtureCoreTests": {"FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCoreTests": {"FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -286,7 +286,7 @@ ALLOWED_DEPENDENCIES = {
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Fixture": {"FixtureCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Fixture": {"FixtureCore", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Caller": {APP_COMPILER},

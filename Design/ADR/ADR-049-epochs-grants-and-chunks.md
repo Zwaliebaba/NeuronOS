@@ -18,7 +18,7 @@ The words *name*, *signer*, *place* and *position* are those of ADR-043. A **wra
 group it is for, its algorithm as four bytes, and its bytes, at most 4,096.
 
 **Epoch's record** (hash kind 6, at most 2 MiB): the *head*, which is object, name; signer; place;
-position; hosting decisions, up to 256 names in ascending order; and the commitment to the key, 32
+position, of at most 1,024 names (ADR-072); hosting decisions, up to 256 names in ascending order; and the commitment to the key, 32
 bytes; then the recovery key's wrap; then the readers' wraps, 1 to 256 in ascending order of their key
 groups.
 

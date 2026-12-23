@@ -226,13 +226,38 @@ public:
     return Next(Encoding::CreateObject{.mode = _mode, .objectType = OBJECT_TYPE, .owningTask = {}, .binding = {}}, {});
   }
 
-  [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks)
+  /// The record of an epoch of the object, as the next item of this device's chain. It has the form of one and wraps
+  /// nothing: a store holds such records and opens none.
+  [[nodiscard]] FixtureEpoch Epoch(const Hash256& _object)
+  {
+    const Encoding::ChainPlace place{.number = m_last.number + 1, .previous = m_last.hash};
+    Encoding::WrappedKey recovery{.keyGroup = Name(0x53), .algorithm = 257, .bytes = Bytes(16, 0x54)};
+    Encoding::WrappedKey reader{.keyGroup = Name(0x55), .algorithm = 257, .bytes = Bytes(16, 0x54)};
+    FixtureEpoch epoch{.record = Written(Encoding::WriteEpochRecord({.head = {.object = _object,
+                                                                              .signer = {.device = m_device, .certificate = Name(0x12)},
+                                                                              .place = place,
+                                                                              .position = {Name(0x61)},
+                                                                              .hostingDecisions = {},
+                                                                              .keyCommitment = Name(0x52)},
+                                                                     .recovery = std::move(recovery),
+                                                                     .readers = {std::move(reader)}})),
+                       .name = {},
+                       .link = {}};
+    epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
+    epoch.link = {.device = m_device, .link = {.number = place.number, .item = epoch.name, .previous = place.previous}};
+    m_last = {.number = place.number, .hash = ObjectStoreCore::LinkOf(m_device, epoch.link.link)};
+    return epoch;
+  }
+
+  /// `_epoch` is one whose record the store of this device holds for the object.
+  [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks,
+                                 const Hash256& _epoch)
   {
     Encoding::Manifest manifest{
       .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = OBJECT_TYPE, .contentVersion = 1, .chunks = {}};
     for (const Hash256& chunk : _chunks)
     {
-      manifest.chunks.push_back({.address = chunk, .epoch = Name(0x51), .writer = m_device});
+      manifest.chunks.push_back({.address = chunk, .epoch = _epoch, .writer = m_device});
     }
     Bytes bytes = Written(Encoding::WriteManifest(manifest));
     const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::Manifest, bytes);
@@ -517,7 +542,12 @@ public:
     {
       return false;
     }
-    Bytes chunk = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    const std::optional<Hash256> epoch = EpochFor(_node, _object);
+    if (!epoch)
+    {
+      return false;
+    }
+    Bytes chunk = ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node));
     const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
     if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
     {
@@ -525,13 +555,42 @@ public:
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, {ChunkName(chunk)});
+    MadeChange write = author.Write(_object, object->heads, {ChunkName(chunk)}, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);
       return false;
     }
     return true;
+  }
+
+  /// An epoch of the object whose record this machine's store holds, as a broker finds one: the last that came, and a
+  /// new one of this machine's where there is none. Nothing if the machine went down over it.
+  [[nodiscard]] std::optional<Hash256> EpochFor(std::size_t _node, const Hash256& _object)
+  {
+    const auto listed = Ask(_node, Encoding::BrokerToStore{Encoding::ListEpochs{.object = _object, .start = 0}});
+    const auto* epochs = ResultsOf<Encoding::EpochsListed>(listed);
+    if (epochs == nullptr)
+    {
+      return std::nullopt;
+    }
+    if (!epochs->epochs.empty())
+    {
+      return epochs->epochs.front();
+    }
+    Author& author = m_authors[_node];
+    const Encoding::ItemLink before = author.Last();
+    const FixtureEpoch epoch = author.Epoch(_object);
+    const auto committed =
+      Ask(_node, Encoding::BrokerToStore{Encoding::CommitEntries{
+                   {Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Epoch, .record = epoch.record},
+                    Encoding::CommitSignatures{SignaturesOver(ObjectStoreCore::LinkOf(epoch.link.device, epoch.link.link))}}}});
+    if (ResultsOf<Encoding::EntriesCommitted>(committed) == nullptr)
+    {
+      author.GoBackTo(before);
+      return std::nullopt;
+    }
+    return epoch.name;
   }
 
   [[nodiscard]] bool Commit(std::size_t _node, const MadeChange& _change)

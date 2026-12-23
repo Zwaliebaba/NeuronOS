@@ -258,6 +258,10 @@ public:
       return _change.manifest && ChunksOf(*_change.manifest).contains(_wanted.name)
                ? m_index.FindItem(Encoding::ItemKind::Chunk, _wanted.name)
                : nullptr;
+    case Sync::NeededKind::Epoch:
+      return _change.manifest && EpochsOf(*_change.manifest).contains(_wanted.name)
+               ? m_index.FindItem(Encoding::ItemKind::EpochRecord, _wanted.name)
+               : nullptr;
     case Sync::NeededKind::Component:
       break;
     }
@@ -269,12 +273,24 @@ public:
 private:
   [[nodiscard]] const std::set<Crypto::Hash256>& ChunksOf(const Crypto::Hash256& _manifest) noexcept
   {
-    const auto known = m_chunks.find(_manifest);
-    if (known != m_chunks.end())
+    Read(_manifest);
+    return m_chunks[_manifest];
+  }
+
+  [[nodiscard]] const std::set<Crypto::Hash256>& EpochsOf(const Crypto::Hash256& _manifest) noexcept
+  {
+    Read(_manifest);
+    return m_epochs[_manifest];
+  }
+
+  void Read(const Crypto::Hash256& _manifest) noexcept
+  {
+    if (m_chunks.contains(_manifest))
     {
-      return known->second;
+      return;
     }
     std::set<Crypto::Hash256>& chunks = m_chunks[_manifest];
+    std::set<Crypto::Hash256>& epochs = m_epochs[_manifest];
     if (const std::vector<std::uint8_t>* bytes = m_index.FindItem(Encoding::ItemKind::Manifest, _manifest))
     {
       if (const auto manifest = Encoding::ReadManifest(*bytes))
@@ -282,14 +298,15 @@ private:
         for (const Encoding::ManifestChunk& chunk : manifest->chunks)
         {
           chunks.insert(chunk.address);
+          epochs.insert(chunk.epoch);
         }
       }
     }
-    return chunks;
   }
 
   const StoreIndex& m_index;
   std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_chunks;
+  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_epochs;
 };
 
 [[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried) noexcept

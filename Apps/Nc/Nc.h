@@ -80,7 +80,9 @@ typedef enum NcDetail : uint32_t
   NcDetailCapabilityInvalid = 11,
   NcDetailCapabilityExpired = 12,
   NcDetailCapabilityRevoked = 13,
-  NcDetailFaulted = 14
+  NcDetailFaulted = 14,
+  NcDetailNotPublished = 15,
+  NcDetailLinkMismatch = 16
 } NcDetail;
 
 constexpr uint32_t NC_DETAIL_FIRST = 256;

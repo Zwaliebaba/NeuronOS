@@ -106,6 +106,8 @@ device that signs one suspension after another leaves a link in memory for each,
 
 ## What is left open
 
-- Records of a key epoch and wraps handed out later: P20, as new kinds of entry.
+- Records of a key epoch and wraps handed out later are kept since P20, as items on their signer's chain. The store
+  refuses a version that names an epoch it does not hold, and a chunk that is not sealed
+  ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)).
 - Sync is in [ADR-062](ADR-062-what-object-stores-say-to-each-other.md) and
   [ADR-063](ADR-063-how-a-sync-round-runs.md).

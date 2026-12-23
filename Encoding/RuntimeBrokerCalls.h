@@ -20,6 +20,7 @@
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -32,6 +33,10 @@ namespace Neuron::Encoding
 {
 
 inline constexpr std::size_t HOSTS_MAX = 256;
+
+/// A key of the content cipher as a call carries it (Crypto/ContentCipher.h, CONTENT_KEY_BYTES). The channel between two
+/// services of one installation is the only place it is ever written to.
+using SecretKeyBytes = std::array<std::uint8_t, 32>;
 
 // ── The runtime asks the broker ──
 
@@ -115,17 +120,27 @@ struct AwaitDevice
   bool operator==(const AwaitDevice&) const = default;
 };
 
-/// What the runtime names beside each chunk it encrypts for this object. A chunk that a new version keeps from an older
-/// one keeps the epoch and the writer it had.
+/// The key of one epoch of an object, which the broker unwraps for the runtime (ADR-072). Without `epoch` it is the one
+/// to write under now, and the broker starts one where none will do: the runtime names it beside each chunk it encrypts,
+/// and a chunk that a new version keeps from an older one keeps the epoch and the writer it had. With `epoch` it is that
+/// one, to read what a manifest says was encrypted under it, and asks for no right to write. The object need not be the
+/// one that is being served.
 struct FindEpoch
 {
   Crypto::Hash256 object{};
+  std::optional<Crypto::Hash256> epoch;
 
   bool operator==(const FindEpoch&) const = default;
 };
 
+/// The key the runtime seals its own records with before the object store keeps them (ADR-073).
+struct FindKeepingKey
+{
+  bool operator==(const FindKeepingKey&) const = default;
+};
+
 using RuntimeToBroker =
-  std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice, FindEpoch>;
+  std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice, FindEpoch, FindKeepingKey>;
 
 struct HostsFound
 {
@@ -192,14 +207,23 @@ struct DeviceReached
 
 struct EpochFound
 {
-  Crypto::Hash256 epoch{};  // the object's newest, by the name of its record
+  Crypto::Hash256 epoch{};  // the name of its record
   Crypto::Hash256 writer{}; // this device
+  /// The epoch's key. A secret: whoever reads this puts it where it is wiped (Crypto/SecretBytes.h) and drops the record.
+  SecretKeyBytes key{};
 
   bool operator==(const EpochFound&) const = default;
 };
 
-using RuntimeToBrokerAnswer = ServiceAnswer<
-  std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached, EpochFound>>;
+struct KeepingKeyFound
+{
+  SecretKeyBytes key{}; // a secret, as an epoch's key is
+
+  bool operator==(const KeepingKeyFound&) const = default;
+};
+
+using RuntimeToBrokerAnswer = ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted,
+                                                         ChangesJudged, DeviceReached, EpochFound, KeepingKeyFound>>;
 
 // ── The broker asks the runtime ──
 

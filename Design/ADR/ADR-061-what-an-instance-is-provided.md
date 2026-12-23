@@ -29,11 +29,9 @@ as ncc reads them. The runtime knows each by the hash of its description.
   | `NcProgram` | `Run(arguments, out status)` write, exported by a started program | `1af73968…ccea` |
 
 - **An import is bound by what it is.** One of the four the runtime provides leads to the runtime.
-  Any other import across a splittable link leads to an active object: the first takes the first
-  capability the object was delegated that it may invoke, the second the next, in the order the
-  broker holds them, and the object's own capability is passed over. This stands in for the app's
-  manifest and goes when P32 arrives. An import that fits neither, or one more than there are
-  capabilities, and the call is *rejected* as *wrong interface* before anything runs.
+  Any other import goes by the app's links ([ADR-097](ADR-097-starting-an-app.md)), which replaced
+  the rule that stood here: an import took the next capability the object held. An import that fits
+  neither, and the call is *rejected* before anything runs.
 - **`NcCounter` is for an object that merges, `NcValue` for one that a single device decides.** The
   other one is not bound for that object.
 - **The call is entered at the component's export of the interface the object is bound to**, and a
@@ -52,9 +50,9 @@ as ncc reads them. The runtime knows each by the hash of its description.
   later attempt and the token is the object's own name for the intent, which `Resolved` hands back.
 - **`NcConsole.Write`** is cut into lines of at most 4000 bytes, control characters become `?`, and
   both streams go to the installation's one console. A console that takes nothing loses the line.
-- **Content is sealed by a stand-in**: two bytes that say "no cipher", then the content
-  (`RuntimeServiceCore/ContentSeal.h`). P20 replaces it with the cipher of ADR-049 and refuses this
-  one. The epoch and the writer named beside a chunk are the broker's (`FindEpoch`).
+- **Content is sealed under its epoch's key** (`RuntimeServiceCore/ContentSeal.h`,
+  [ADR-073](ADR-073-what-the-runtime-service-seals.md)). The form that said "no cipher" is gone.
+  The epoch, its key and the writer named beside a chunk are the broker's (`FindEpoch`).
 - **A call out that passes a handle is *rejected*.** Nothing the runtime provides takes one yet.
 - **A message of an instance is at most 1 MiB**, which is what a kept intent can hold.
 - **A program the installation starts is bound by its record, and not by what it holds**
@@ -105,4 +103,3 @@ times, and a record whose imports do not fit. The two new hashes are what ncc gi
 ## What this forecloses
 
 - A counter that takes away or resets needs a new content version.
-- An app can't choose which capability an import gets until it has a manifest.

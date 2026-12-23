@@ -26,6 +26,10 @@ inline constexpr std::uint16_t EPOCH_RECORD_VERSION = 1;
 inline constexpr std::size_t EPOCH_RECORD_BYTES_MAX = std::size_t{2} * 1024 * 1024;
 inline constexpr std::size_t EPOCH_READERS_MAX = 256;
 inline constexpr std::size_t EPOCH_HOSTING_DECISIONS_MAX = 256;
+/// What the position of an epoch's record may name. It is more than any other position may (LOG_POSITION_EVENTS_MAX),
+/// because the rule that reads it wants every withdrawal its signer had seen, and the key-event log allows 1,024 of those
+/// in force at once (ADR-033, ADR-072).
+inline constexpr std::size_t EPOCH_POSITION_EVENTS_MAX = 1024;
 
 inline constexpr std::uint16_t KEY_GRANT_VERSION = 1;
 inline constexpr std::size_t KEY_GRANT_BYTES_MAX = std::size_t{32} * 1024;

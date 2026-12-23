@@ -3,7 +3,9 @@
 #include "ObjectStoreCore/SyncRound.h"
 
 #include "Crypto/HashKind.h"
+#include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
 #include "ObjectStoreCore/ChainShape.h"
@@ -58,6 +60,8 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
     return Encoding::ItemKind::Manifest;
   case Sync::NeededKind::Component:
     return Encoding::ItemKind::Component;
+  case Sync::NeededKind::Epoch:
+    return Encoding::ItemKind::EpochRecord;
   case Sync::NeededKind::Chunk:
     break;
   }
@@ -66,7 +70,18 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
 
 [[nodiscard]] std::size_t CeilingOf(Sync::NeededKind _kind) noexcept
 {
-  return _kind == Sync::NeededKind::Manifest ? Encoding::MANIFEST_BYTES_MAX : Encoding::ITEM_BYTES_MAX;
+  switch (_kind)
+  {
+  case Sync::NeededKind::Manifest:
+    return Encoding::MANIFEST_BYTES_MAX;
+  case Sync::NeededKind::Epoch:
+    return Encoding::EPOCH_RECORD_BYTES_MAX;
+  case Sync::NeededKind::Chunk:
+    return Encoding::CHUNK_BYTES_MAX;
+  case Sync::NeededKind::Component:
+    break;
+  }
+  return Encoding::ITEM_BYTES_MAX;
 }
 
 } // namespace
@@ -696,6 +711,7 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
                         .object = write == nullptr ? name : write->object,
                         .isManifestRead = false,
                         .lackingChunks = {},
+                        .lackingEpochs = {},
                         .isUndeliverable = false};
     m_changes.emplace(name, std::move(batched));
   }
@@ -736,6 +752,10 @@ void SyncRound::ReadManifestOf(BatchChange& _change, const std::vector<std::uint
         !std::ranges::contains(_change.lackingChunks, chunk.address))
     {
       _change.lackingChunks.push_back(chunk.address);
+    }
+    if (Index().FindEpochObject(chunk.epoch) == nullptr && !std::ranges::contains(_change.lackingEpochs, chunk.epoch))
+    {
+      _change.lackingEpochs.push_back(chunk.epoch);
     }
   }
 }
@@ -833,6 +853,18 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
         want(change, found->first, Sync::NeededKind::Chunk, chunk, 0);
       }
     }
+    // The way to the key travels with what it opens. A version without it is not taken (ADR-072).
+    std::erase_if(change.lackingEpochs, [&index](const Crypto::Hash256& _epoch) { return index.FindEpochObject(_epoch) != nullptr; });
+    for (const Crypto::Hash256& epoch : change.lackingEpochs)
+    {
+      const bool isWaiting = std::ranges::any_of(
+        m_toKeep, [&epoch](const auto& _kept)
+        { return _kept.first == Encoding::ItemKind::EpochRecord && Encoding::NameOfItem(_kept.first, _kept.second) == epoch; });
+      if (!isWaiting && itemBytes <= ROUND_ITEM_BYTES_MAX)
+      {
+        want(change, found->first, Sync::NeededKind::Epoch, epoch, 0);
+      }
+    }
   }
   CutBatchAtUndeliverable();
   if (m_batchEnd == m_entryNext)
@@ -907,6 +939,21 @@ void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
   }
 }
 
+bool SyncRound::IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept
+{
+  if (!Encoding::IsItemWellFormed(ItemKindOf(_key.first), _item.bytes))
+  {
+    return false;
+  }
+  if (_key.first != Sync::NeededKind::Epoch)
+  {
+    return true;
+  }
+  const auto change = m_changes.find(_item.change);
+  const auto record = Encoding::ReadEpochRecord(_item.bytes);
+  return change != m_changes.end() && record && record->head.object == change->second.object;
+}
+
 void SyncRound::TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept
 {
   // Whatever it was called, it is what its own bytes name.
@@ -923,6 +970,16 @@ void SyncRound::TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept
   if (_key.first == Sync::NeededKind::Component)
   {
     m_triedComponents.insert(_key.second);
+  }
+  else if (!IsUsable(_key, _item))
+  {
+    // It is what the manifest names, and it is not what this build stores: a chunk that is not encrypted as ADR-049
+    // has it, or an epoch of another object. No other store has anything else by that name, so the version is not taken.
+    if (const auto change = m_changes.find(_item.change); change != m_changes.end())
+    {
+      change->second.isUndeliverable = true;
+    }
+    return;
   }
   m_toKeep.emplace_back(ItemKindOf(_key.first), std::move(_item.bytes));
   const bool wasStalled = m_isStalled;

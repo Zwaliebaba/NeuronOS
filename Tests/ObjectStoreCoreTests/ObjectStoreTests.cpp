@@ -81,18 +81,19 @@ public:
   TEST_METHOD(WhatWasWrittenIsRead)
   {
     DeviceChain device(0x11);
-    const Bytes chunk = TextBytes("one");
+    const Bytes chunk = ChunkOf("one");
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const Conversation talk(
-      {Keep(chunk), Commit({creation.entry, write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}),
-       BrokerToStore{Encoding::ReadCreation{creation.name}}, BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}},
-       RuntimeToStore{Encoding::ReadObject{creation.name}}, RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
+      {Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
+       Commit({write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)}}), BrokerToStore{Encoding::ReadCreation{creation.name}},
+       BrokerToStore{Encoding::ReadChain{.device = device.Device(), .after = 1}}, RuntimeToStore{Encoding::ReadObject{creation.name}},
+       RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
        RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
     RequireAllDone(talk.machine.Told());
     Assert::IsTrue(talk.Runtime<Encoding::ChunkKept>(0).name == ChunkName(chunk));
-    Assert::IsTrue(talk.Broker<Encoding::CreationRead>(1).change == creation.entry.change);
-    const auto& chain = talk.Broker<Encoding::ChainRead>(2);
+    Assert::IsTrue(talk.Broker<Encoding::CreationRead>(3).change == creation.entry.change);
+    const auto& chain = talk.Broker<Encoding::ChainRead>(4);
     Assert::IsTrue(chain.stretch == Encoding::ChainStretch{.start = {.number = 1, .hash = creation.link}, .items = {write.name}});
     Assert::IsTrue(chain.signatures == Records{SignaturesOver(write.link)});
     Assert::IsTrue(chain.isLast);
@@ -101,6 +102,56 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::ChangesRead>(2) ==
                    Encoding::ChangesRead{.versions = {{.change = write.entry.change, .manifest = write.entry.manifest}}, .isLast = true});
     Assert::IsTrue(talk.Runtime<Encoding::ItemRead>(3).bytes == chunk);
+  }
+
+  TEST_METHOD(AnEpochsRecordAndAGrantOfItsKeyAreKeptAndRead)
+  {
+    DeviceChain device(0x11);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const MadeChange early = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const FixtureEpoch epoch = EpochOf(creation.name);
+    const FixtureEpoch grant = GrantOf(epoch, Name(0x57));
+    const FixtureEpoch stray = GrantOf(EpochOf(Name(0x77)), Name(0x57));
+    const Encoding::ListEpochs list{.object = creation.name, .start = 0};
+    const Encoding::ReadEpoch read{.epoch = epoch.name, .keyGroup = Name(0x57)};
+    const Conversation talk(
+      {Keep(chunk), Commit({creation.entry}), BrokerToStore{list}, BrokerToStore{read}, Commit({early.entry}),
+       Commit(EpochEntries(creation.name)), BrokerToStore{list}, BrokerToStore{read}, BrokerToStore{Encoding::KeepKeyGrant{stray.record}},
+       BrokerToStore{Encoding::KeepKeyGrant{grant.record}}, BrokerToStore{read},
+       BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x58)}},
+       Commit({Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Grant, .record = grant.record},
+               Encoding::CommitSignatures{SignaturesOver(ObjectStoreCore::LinkOf(grant.link.device, grant.link.link))}}),
+       BrokerToStore{Encoding::ReadChain{.device = epoch.link.device, .after = 0}}});
+    const auto& answers = talk.machine.Told().brokerAnswers;
+    Assert::IsTrue(talk.Broker<Encoding::EpochsListed>(1) == Encoding::EpochsListed{.epochs = {}, .isLast = true});
+    RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, answers.at(2));
+    // A version nobody here could read is not taken.
+    RequireAnswered(Outcome::Rejected, ServiceDetail::EpochMissing, answers.at(3));
+    RequireAnswered(Outcome::Done, ServiceDetail::None, answers.at(4));
+    Assert::IsTrue(talk.Broker<Encoding::EpochsListed>(5) == Encoding::EpochsListed{.epochs = {epoch.name}, .isLast = true});
+    Assert::IsTrue(talk.Broker<Encoding::EpochRead>(6) == Encoding::EpochRead{.record = epoch.record, .grant = {}});
+    // A grant is of an epoch that is here.
+    Assert::IsTrue(answers.at(7).outcome == Outcome::Rejected);
+    RequireAnswered(Outcome::Done, ServiceDetail::None, answers.at(8));
+    Assert::IsTrue(talk.Broker<Encoding::EpochRead>(9) == Encoding::EpochRead{.record = epoch.record, .grant = grant.record});
+    Assert::IsTrue(talk.Broker<Encoding::EpochRead>(10).grant.empty(), L"a reader was given another's grant");
+    RequireAnswered(Outcome::Done, ServiceDetail::None, answers.at(11));
+    Assert::IsTrue(talk.Broker<Encoding::ChainRead>(12).stretch.items == std::vector{epoch.name, grant.name});
+  }
+
+  TEST_METHOD(AChunkThatIsNotSealedIsRefused)
+  {
+    // What the first stage wrote: two bytes that say "not encrypted", and the content as it is.
+    Bytes open{0, 0};
+    const Bytes content = TextBytes("for nobody else to read");
+    open.insert(open.end(), content.begin(), content.end());
+    const Conversation talk({Keep(open), Keep(content)});
+    for (const auto& answer : talk.machine.Told().runtimeAnswers)
+    {
+      RequireAnswered(Outcome::Rejected, PCode::Detail::BadValue, answer);
+    }
+    Assert::AreEqual(std::size_t{0}, talk.machine.Stored().size(), L"the store holds what is not sealed");
   }
 
   TEST_METHOD(WhatIsNotHereIsSaidToBeSo)
@@ -144,11 +195,12 @@ public:
   TEST_METHOD(ADeviceThatSaidNothingLacksEverything)
   {
     DeviceChain device(0x11);
-    const Bytes chunk = TextBytes("one");
+    const Bytes chunk = ChunkOf("one");
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange first = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const MadeChange second = device.Write(creation.name, {first.name}, {ChunkName(chunk)});
-    const Conversation talk({Keep(chunk), Commit({creation.entry, first.entry, second.entry}),
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
+                             Commit({first.entry, second.entry}),
                              RuntimeToStore{Encoding::ReadSyncState{.object = creation.name, .devices = {Name(0x21), Name(0x22)}}},
                              RuntimeToStore{Encoding::ReadSyncState{.object = Name(0x77), .devices = {Name(0x21)}}}});
     Assert::IsTrue(talk.Runtime<Encoding::SyncStateRead>(1) == Encoding::SyncStateRead{.heldCount = 3, .missingCounts = {3, 3}});
@@ -158,20 +210,20 @@ public:
   TEST_METHOD(ARefusalSaysWhatThePresentStateIs)
   {
     DeviceChain device(0x11);
-    const Bytes chunk = TextBytes("one");
+    const Bytes chunk = ChunkOf("one");
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const MadeChange late = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
-    const Conversation talk({Keep(chunk), Commit({creation.entry, write.entry}), Commit({late.entry}), Commit({write.entry}),
-                             Commit({Encoding::CommitServedIntent{Served(0x72, "first")}}),
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({write.entry}),
+                             Commit({late.entry}), Commit({write.entry}), Commit({Encoding::CommitServedIntent{Served(0x72, "first")}}),
                              Commit({Encoding::CommitServedIntent{Served(0x72, "second")}})});
     const auto& answers = talk.machine.Told().brokerAnswers;
-    RequireAnswered(Outcome::Conflict, ServiceDetail::HeadsMoved, answers.at(1));
-    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(1).refusal.heads == std::vector{write.name});
-    RequireAnswered(Outcome::Rejected, ServiceDetail::ChainMoved, answers.at(2));
-    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(2).refusal.chainEnd == Encoding::ItemLink{.number = 2, .hash = write.link});
-    RequireAnswered(Outcome::Rejected, ServiceDetail::IntentKnown, answers.at(4));
-    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(4).refusal.knownIntent == Served(0x72, "first"));
+    RequireAnswered(Outcome::Conflict, ServiceDetail::HeadsMoved, answers.at(3));
+    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(3).refusal.heads == std::vector{write.name});
+    RequireAnswered(Outcome::Rejected, ServiceDetail::ChainMoved, answers.at(4));
+    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(4).refusal.chainEnd == Encoding::ItemLink{.number = 2, .hash = write.link});
+    RequireAnswered(Outcome::Rejected, ServiceDetail::IntentKnown, answers.at(6));
+    Assert::IsTrue(talk.Broker<Encoding::EntriesCommitted>(6).refusal.knownIntent == Served(0x72, "first"));
   }
 
   TEST_METHOD(ACommitThatIsLargerThanARecordUsesNoNumber)
@@ -240,14 +292,16 @@ public:
 
   TEST_METHOD(AnItemOfSeveralRecordsComesBackWhole)
   {
-    Bytes chunk((2 * Encoding::ITEM_PIECE_BYTES_MAX) + 5, 0x5A);
-    chunk.back() = 0x5B;
+    // The largest chunk there is takes two records.
+    Bytes content(Encoding::CHUNK_CONTENT_BYTES_MAX - Crypto::CONTENT_TAG_BYTES, 0x5A);
+    content.back() = 0x5B;
+    const Bytes chunk = ChunkOf(std::span<const std::uint8_t>(content));
     const Hash256 name = ChunkName(chunk);
     const Encoding::ReadItem read{.kind = Encoding::StoredItemKind::Chunk, .name = name, .object = Name(0x01)};
     // The client leaves room for a mebibyte, so what it hears first is that this is more.
     Conversation talk({Keep(chunk), Keep(chunk), RuntimeToStore{read}});
     RequireAnswered(Outcome::Rejected, PCode::Detail::ResultTooLarge, talk.machine.Told().runtimeAnswers.at(2));
-    Assert::AreEqual(std::size_t{3}, talk.machine.Stored().size(), L"it is stored twice");
+    Assert::AreEqual(std::size_t{2}, talk.machine.Stored().size(), L"it is stored twice");
 
     talk.machine.SwitchOff();
     ObjectStoreCore::StoreIndex index;
@@ -263,7 +317,7 @@ public:
     Machine machine(1);
     machine.WriteToStore(TextBytes("what a later build wrote"));
     const Records before = machine.Stored();
-    machine.Start({Keep(TextBytes("one"))});
+    machine.Start({Keep(ChunkOf("one"))});
     Assert::IsTrue(machine.RunUntilAnswered());
     Assert::AreEqual(Encoding::STATUS_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
     Assert::IsTrue(machine.Stored() == before);
@@ -273,12 +327,12 @@ public:
   TEST_METHOD(ADamagedStoreIsRefusedAndLeftAsItIs)
   {
     Machine machine(1);
-    machine.Start({Keep(TextBytes("one")), Keep(TextBytes("two")), Keep(TextBytes("three"))});
+    machine.Start({Keep(ChunkOf("one")), Keep(ChunkOf("two")), Keep(ChunkOf("three"))});
     Assert::IsTrue(machine.RunUntilAnswered());
     machine.SwitchOff();
     const Records before = machine.Stored();
     machine.Simulation().DamageRecord(machine.Number(), ObjectStoreCoreTests::INSTALLATION, Encoding::OBJECT_STORE_NAME, 0);
-    machine.Start({Keep(TextBytes("four"))});
+    machine.Start({Keep(ChunkOf("four"))});
     Assert::IsTrue(machine.RunUntilAnswered());
     Assert::AreEqual(Encoding::STATUS_STORE_DAMAGED, machine.Told().storeExitStatus.value_or(0));
     Assert::AreEqual(std::size_t{0}, machine.Told().AnsweredCount(), L"it answered from a damaged store");

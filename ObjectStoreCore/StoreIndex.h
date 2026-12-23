@@ -10,6 +10,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/Change.h"
+#include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StoreRecord.h"
@@ -56,7 +57,8 @@ enum class StoreFault : std::uint32_t
   HeadsMoved,         // a write by the deciding device that does not follow the object's one head
   NotDecidedHere,     // a write of this device's to an object another device decides or writes
   IntentKnown,        // an intent that has a record already
-  RestedOn            // a key event that would be dropped, and that one which stays rests on
+  RestedOn,           // a key event that would be dropped, and that one which stays rests on
+  EpochMissing        // a manifest that names an epoch whose record is not here, or is another object's; or a grant of one
 };
 
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
@@ -159,6 +161,12 @@ public:
   // ── What is here ──
 
   [[nodiscard]] const std::vector<std::uint8_t>* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
+  /// The object an epoch is of, where its record is here.
+  [[nodiscard]] const Crypto::Hash256* FindEpochObject(const Crypto::Hash256& _epoch) const noexcept;
+  /// The names of the records of an object's epochs, in the order they came, or none.
+  [[nodiscard]] const std::vector<Crypto::Hash256>* EpochsOf(const Crypto::Hash256& _object) const noexcept;
+  /// The name of a grant of an epoch's key to a key group: the one that came last.
+  [[nodiscard]] const Crypto::Hash256* FindGrant(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) const noexcept;
   [[nodiscard]] const HeldObject* FindObject(const Crypto::Hash256& _object) const noexcept;
   [[nodiscard]] const HeldChange* FindChange(const Crypto::Hash256& _change) const noexcept;
   [[nodiscard]] const HeldChain* FindChain(const Crypto::Hash256& _device) const noexcept;
@@ -225,6 +233,10 @@ private:
   void LetGo(std::uint64_t _bytes) noexcept;
 
   std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, std::vector<std::uint8_t>> m_items;
+  // What the epochs' records and the grants among the items say, so that none is read again to be found.
+  std::map<Crypto::Hash256, Crypto::Hash256> m_epochObjects;
+  std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_epochs;
+  std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, Crypto::Hash256> m_grants;
   std::optional<UnfinishedItem> m_unfinished;
   std::map<Crypto::Hash256, HeldObject> m_objects;
   std::map<Crypto::Hash256, HeldChange> m_changes;

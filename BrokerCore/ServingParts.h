@@ -27,6 +27,9 @@ namespace Neuron::BrokerCore
 {
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
+class EpochKeys;
+
+/// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 struct ServingParts
 {
   Platform::Port& port;
@@ -38,6 +41,7 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
+  EpochKeys* epochs = nullptr;             // set once it is made, which takes the parts
   KeyLog::SpentEvents droppingKeyEvents{}; // what the commit under way has the store drop
 };
 

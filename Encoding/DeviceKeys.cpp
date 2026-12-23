@@ -58,6 +58,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _keys.certificate);
   DescribeSecrets(_archive, _keys.deviceKeys);
   DescribeSecrets(_archive, _keys.workingKeys);
+  DescribeSecrets(_archive, _keys.unwrappingKeys);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TimeFloor>& _floor) noexcept

@@ -20,7 +20,7 @@ using Encoding::StartedPrograms;
                                               .delegation = Encoding::Delegation{.token = Name(0x75), .hostingDecision = Name(0x76)}};
   return {.programs = {
             {.component = Name(0xC1),
-             .storedFor = Name(0x68),
+             .app = Name(0x68),
              .holder = {.kind = Encoding::PrincipalKind::Device, .name = Name(0x11)},
              .arguments = {0x61, 0x62},
              .imports = {Encoding::ConsoleImport{}, Encoding::ActiveObjectImport{.capability = capability, .interfaceHash = Name(0x71)},
@@ -44,7 +44,7 @@ public:
     programs.programs[0].component = {};
     RequireFault(EncodingFault::NameMissing, Encoding::WriteStartedPrograms(programs));
     programs = OneProgram();
-    programs.programs[0].storedFor = {};
+    programs.programs[0].app = {};
     RequireFault(EncodingFault::NameMissing, Encoding::WriteStartedPrograms(programs));
     programs = OneProgram();
     programs.programs[0].imports[2] = Encoding::WatchImport{};

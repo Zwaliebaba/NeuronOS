@@ -18,7 +18,7 @@ template <> struct LastNumber<Sync::RecordList>
 
 template <> struct LastNumber<Sync::NeededKind>
 {
-  static constexpr Sync::NeededKind VALUE = Sync::NeededKind::Component;
+  static constexpr Sync::NeededKind VALUE = Sync::NeededKind::Epoch;
 };
 
 template <> struct LastNumber<Sync::RecordKind>

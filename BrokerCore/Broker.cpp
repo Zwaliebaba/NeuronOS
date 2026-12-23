@@ -47,13 +47,16 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           .checks = checks,
           .sessions = sessions,
           .watch = watch,
-          .view = view},
+          .view = view,
+          .epochs = nullptr},
+    epochs(parts),
     runtimeQuestions(parts),
     versions(parts),
     receiving(parts),
     sending(parts, receiving),
     storeQuestions(parts)
 {
+  parts.epochs = &epochs;
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
@@ -86,6 +89,10 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   else if (auto* sync = std::get_if<Encoding::PeerSync>(&*request))
   {
     storeQuestions.Receive(_request.device, std::move(*sync), [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
+  }
+  else if (const auto* key = std::get_if<Encoding::PeerKeyAsk>(&*request))
+  {
+    epochs.Receive(_request.device, *key, [answer](Encoding::PeerKeyAnswer&& _answer) { answer(std::move(_answer)); });
   }
 }
 
@@ -186,7 +193,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   }
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
-  Say("what is stored is not encrypted, and nobody but its author has reviewed the cryptography. Don't use it for real data.");
+  Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }
 
 Platform::NextTurn Broker::EndTurn() noexcept
@@ -333,7 +340,11 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   }
   else if (const auto* epoch = std::get_if<Encoding::FindEpoch>(&*request))
   {
-    service.runtimeQuestions.Serve(_call.call, *epoch);
+    service.epochs.Serve(_call.call, *epoch, _call.deadlineNanoseconds);
+  }
+  else if (const auto* keeping = std::get_if<Encoding::FindKeepingKey>(&*request))
+  {
+    service.epochs.Serve(_call.call, *keeping);
   }
 }
 

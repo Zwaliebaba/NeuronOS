@@ -9,6 +9,7 @@
 // libFuzzer keeps the input that did it.
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -73,7 +74,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 28> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 30> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -100,7 +101,9 @@ constexpr std::array<Check, 28> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>,
                                        CheckRecord<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>,
                                        CheckRecord<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>,
-                                       CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>};
+                                       CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>,
+                                       CheckRecord<Encoding::ReadAppManifest, Encoding::WriteAppManifest>,
+                                       CheckRecord<Encoding::ReadAppPublication, Encoding::WriteAppPublication>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

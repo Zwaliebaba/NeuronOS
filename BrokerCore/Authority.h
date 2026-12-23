@@ -90,6 +90,13 @@ public:
   /// Whether a change counts, as every device that holds the same log and the same chains will say.
   [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeChange(std::span<const std::uint8_t> _change) const noexcept;
 
+  /// Whether an item that is no change counts as its signer's: the record of an epoch, or a grant of its key. It is on
+  /// the signer's chain at its place, a working key of the signer signed that far, and the signer was a device of yours
+  /// at the position the item cites. Judged alike on every device that holds the same log and chains.
+  [[nodiscard]] Encoding::ChangeVerdict JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
+                                                       std::span<const Crypto::Hash256> _position,
+                                                       const Crypto::Hash256& _name) const noexcept;
+
 private:
   /// By what a delegation is judged: the clock, or no more than the log as it stood.
   enum class Basis : std::uint8_t
@@ -109,6 +116,14 @@ private:
   [[nodiscard]] std::expected<void, Refusal> CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
                                                          std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,
                                                          Basis _basis) const noexcept;
+  /// These rights over an object for somebody who may not publish: without the right to write where the object is an app
+  /// or is not on this device. The creation is missing where that can't be said yet.
+  [[nodiscard]] std::expected<std::uint32_t, Refusal> WithoutPublishing(const Crypto::Hash256& _object,
+                                                                        std::uint32_t _rights) const noexcept;
+  /// Whether a device may publish an app: a home device that you use yourself. What an app consists of runs on every
+  /// machine of yours, so publishing is for you to do, and not for a node, a cache or a server (ADR-096). It goes by how
+  /// the log added the device, which every device reads alike.
+  [[nodiscard]] bool MayPublish(const Crypto::Hash256& _device) const noexcept;
   /// Whether a device is in the line that decides, at any time, for whoever decided first.
   [[nodiscard]] bool IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept;
 

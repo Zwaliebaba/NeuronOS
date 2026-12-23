@@ -21,23 +21,26 @@ itself reads it, and refuses a store that holds anything.
   sentence that says so, the number and the key's purpose. The same number and time give the same
   bytes. A seed is a small decimal number on purpose: it can't be taken for a real source of
   randomness. `DeviceKeys` says *Open*, which no build that takes a real secret accepts.
-- **What has no scheme yet is a stub that says so.** The unwrapping and recovery keys carry
-  algorithm `0xFFFFFFFF`, which is far from any wrap's number. The fallback key is committed to and
+- **The unwrapping and recovery keys are real ones, from the seed**, and the app is sealed in a real
+  epoch that both machines open ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)).
+  Nobody holds the recovery key's secret. The fallback key is committed to and
   can never be shown, so a fixture identity can't switch its root keys.
 - **The log** is an inception with two root keys, the central machine as a home device and the edge
   as a node on your premises. No root secret is written anywhere.
 - **The task** is an object that one device decides, the central machine, because that is the one way
   a creation can name the task's deciding device.
 - **Both installations hold the same** log, certificates, creations, hosting decisions and tokens.
-  Each holds its own device's keys, and the components it runs: the merge object's on both, the
-  central object's at the center, the caller's at the edge.
-- **Hosting:** the merge object at both, the central object at the center.
+  Each holds its own device's keys.
+- **One app** of all the components given, with every link that fits, which the central machine
+  publishes ([ADR-096](ADR-096-publishing-an-app.md)). The tool checks the links before it signs, so
+  components that don't fit each other are refused here.
+- **Hosting:** the app and the merge object at both, the central object at the center.
 - **Two tokens**, both issued by the central machine, both to invoke and without a caveat: the edge
   device's on the merge object, and the merge object's on the central one.
 - **An object is called by the one interface its component exports whose name does not begin with
   `Nc`.** Such a name is NeuronCore's own, which the runtime calls ([ADR-068](ADR-068-what-an-active-object-is-handed.md)).
 - **One commit for each thing and its signature**, as a broker would write them, with the
-  components before the creations that name them.
+  app's chunks and manifest before the change that names them.
 - **The edge is told to start the caller** by a `StartedPrograms` record, a kept value of the
   runtime's. Its imports follow the component's own order: a watch on the merge object for `NcWatch`,
   the console for `NcConsole`, and the merge object, with the edge's token, for its interface. A
@@ -46,8 +49,12 @@ itself reads it, and refuses a store that holds anything.
 
 ## What it does not do
 
-- **Object types** are 1 for the counter, 2 for the central object and 3 for the task. No registry of
-  these numbers exists yet.
+- **Object types** are 1 for the counter, 2 for the central object and 3 for the task. An app is 4,
+  which is the one number NeuronCore itself knows.
+- **A program's helper is handed nothing.** The caller may be fused to another component, but the
+  record covers the caller's own imports only.
+- **An app with a flaw is made for the system tests alone**, through the library: one the node signed,
+  and one with a wrong link. The command line has no way to ask for either.
 - It writes no kept time floor, so a broker starts from its own clock.
 
 ## How it is tested
