@@ -86,6 +86,15 @@ struct Fault
 }
 
 /// Every single fault and every pair of them, at every place a run without faults reaches and a few beyond.
+/// Under AddressSanitizer a run costs several times what it does without, and the suite has a limit in CI. There every
+/// fault is tried alone and with every third of the faults after it, which still puts each fault in both places of a
+/// pair. Debug tries every pair, and that is the search that says the promises hold.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr std::size_t PAIR_STRIDE = 3;
+#else
+constexpr std::size_t PAIR_STRIDE = 1;
+#endif
+
 template <class Expect> void TryEveryPair(const App& _app, bool _isLinkUpAtFirst, Expect _expect)
 {
   const Result quiet = RunOnce(_app, {}, _isLinkUpAtFirst);
@@ -104,7 +113,7 @@ template <class Expect> void TryEveryPair(const App& _app, bool _isLinkUpAtFirst
   std::uint64_t runCount = 0;
   for (std::size_t first = 0; first < faults.size(); ++first)
   {
-    for (std::size_t second = first; second < faults.size(); ++second)
+    for (std::size_t second = first; second < faults.size(); second += PAIR_STRIDE)
     {
       // The pair of a fault with itself is that fault alone.
       const std::vector<Fault> pair = first == second ? std::vector{faults[first]} : std::vector{faults[first], faults[second]};

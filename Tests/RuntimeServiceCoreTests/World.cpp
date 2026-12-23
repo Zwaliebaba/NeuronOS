@@ -44,6 +44,13 @@ AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::
 
 World::World() noexcept
 {
+  // Publishing the app seals every component, and the searches make a world for each of many thousand runs.
+  static const World FIRST{Fresh{}};
+  *this = FIRST;
+}
+
+World::World(Fresh) noexcept
+{
   AddObject(APP_CREATION);
   Publish(MakeApp(EveryComponent()));
   AddObject(TALLY_CREATION, TALLY_COMPONENT);

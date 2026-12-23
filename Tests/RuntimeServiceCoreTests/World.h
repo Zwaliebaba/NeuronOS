@@ -354,6 +354,14 @@ class World
 public:
   World() noexcept;
 
+private:
+  struct Fresh
+  {
+  };
+  /// The world as it is before any test changed it, made once.
+  explicit World(Fresh) noexcept;
+
+public:
   // What a test turns.
   bool isLinkUp = true;
   std::uint64_t sendCount = 0;         // of the calls the broker was asked to send, over all runs
