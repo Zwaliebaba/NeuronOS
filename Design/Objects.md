@@ -211,11 +211,11 @@ objects can still see:
 
 Content, names and the structure inside objects stay hidden from all three.
 
-**Sizes can name content.** Chunks are cut where the content says, so a file that somebody else
-also has — a published document, a component — is cut the same way everywhere. The run of its
-chunk sizes can then show a storage node that you hold it, with nothing decrypted. Making the cut
-depend on the object's key, and padding sizes, is deferred with the chunking algorithm
-([Deferred](#deferred)).
+**Sizes can name content.** If chunks were cut in the same places for everybody, a file that somebody
+else also has, such as a published document, would show in the run of its chunk sizes that you hold it, with
+nothing decrypted. So a secret of the object decides where a blob is cut, and its size is padded to one of
+a few. How large it is, roughly, still shows, and so does the exact size of content small enough for one chunk
+([ADR-081](ADR/ADR-081-how-large-content-is-cut.md)).
 
 ## Durability
 
@@ -460,9 +460,8 @@ changes arrive can't change the value.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Algorithms.** The chunking algorithm and its parameters: whether the cut depends on a key of the
-  object, and whether sizes are padded
-  ([What encryption doesn't hide](#what-encryption-doesnt-hide)). The encryption, which also commits
+- **Algorithms**, by now all decided: where a blob is cut is
+  [ADR-081](ADR/ADR-081-how-large-content-is-cut.md). The encryption, which also commits
   to its key, is [ADR-038](ADR/ADR-038-encrypting-what-is-stored.md), and the key wrapping
   [ADR-039](ADR/ADR-039-wrapping-a-key.md).
 - **Encodings and formats.** The exact format of heads and backup manifests. Changes and
