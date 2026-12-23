@@ -21,13 +21,19 @@
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace Neuron::BrokerCore
 {
+
+/// What a device reads of its store to hand a joining machine its log. A machine takes no more (BrokerCore/Joiner.h).
+inline constexpr std::size_t PAIRING_LOG_EVENTS_MAX = 4096;
+inline constexpr std::size_t PAIRING_LOG_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 
 class PairingDesk
 {
@@ -57,7 +63,11 @@ private:
     std::uint64_t endsAtNanoseconds = 0;
     Crypto::Hash256 joiner{};                // whom the pairing is with, once there is an approver
     std::optional<PairingApprover> approver; // from the first commitment that came with the number
+    /// What the joining machine is handed: the store's key events, read once the machine was added.
+    std::optional<std::vector<Encoding::SignedRecord>> log;
+    bool isReadingLog = false;
   };
+  [[nodiscard]] static Encoding::PairingLog PartOf(std::span<const Encoding::SignedRecord> _log, std::uint64_t _start) noexcept;
 
   [[nodiscard]] std::optional<Encoding::PeerAnswer> Take(Open& _pairing, const Crypto::Hash256& _joiner,
                                                          const Encoding::PairingCommit& _commit) noexcept;
@@ -69,6 +79,9 @@ private:
   /// Whether an event that counts adds a device with exactly the keys that were admitted, and that device is yours.
   [[nodiscard]] bool IsAdded(const PairingOpening& _opening) const noexcept;
   [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
+  /// Whether this device may approve a pairing as the log stands now: yours, not suspended, and somebody sits at it.
+  [[nodiscard]] bool MayApprove() const noexcept;
+  [[nodiscard]] std::optional<Crypto::Hash256> OwnKeys() const noexcept;
   void Close() noexcept;
 
   ServingParts& m_parts;

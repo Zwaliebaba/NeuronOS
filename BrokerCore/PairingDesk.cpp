@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/PairingDesk.h"
 #include "CoreLibrary/LittleEndian.h"
+#include "BrokerCore/StoredKeyEvents.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Keys.h"
 #include "Platform/Program.h"
@@ -24,7 +25,6 @@ using PCode::Outcome;
 static_assert(Encoding::PAIRING_RANDOM_BYTES == PAIRING_NONCE_BYTES);
 
 /// The store may hand over more than one answer to the joining machine holds, and is asked again for the rest.
-constexpr std::uint32_t EVENTS_ANSWER_BYTES_MAX = std::uint32_t{16} * 1024 * 1024;
 
 [[nodiscard]] OwnerAnswer Refused(std::uint32_t _detail) noexcept
 {
@@ -64,9 +64,7 @@ void PairingDesk::Serve(std::span<const std::uint8_t> _body, OwnerDoor::OnAnswer
   {
     // Only where somebody sits: a node or a device in a cupboard that was taken over would otherwise open pairings for
     // whoever took it. And only a device that is yours as the log stands.
-    const LocalIdentity& identity = m_parts.identity;
-    const Rules::DeviceStanding self = Rules::StandingOf(identity.log.Judged(), identity.Self());
-    if (!self.isYours || self.isRemoved || self.isSuspended || !self.isInteractive || !Identity())
+    if (!MayApprove())
     {
       _onAnswer(Refused(DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
       return;
@@ -109,7 +107,9 @@ Encoding::PairingResult PairingDesk::OpenOne() noexcept
   m_open = Open{.number = number,
                 .endsAtNanoseconds = m_parts.port.MonotonicNanoseconds() + PAIRING_NANOSECONDS,
                 .joiner = {},
-                .approver = std::nullopt};
+                .approver = std::nullopt,
+                .log = std::nullopt,
+                .isReadingLog = false};
   m_parts.sessions.OpenPairing(true);
   return Encoding::PairingIsOpen{.number = number};
 }
@@ -174,7 +174,8 @@ std::optional<Encoding::PeerAnswer> PairingDesk::Take(Open& _pairing, const Cryp
   PairingApprover* const approver = _pairing.approver ? &*_pairing.approver : nullptr;
   // Without the number it is a stranger, and it is told nothing: not that a pairing is open, and not that this was wrong.
   const std::optional<Crypto::Hash256> identity = Identity();
-  if (_commit.number != _pairing.number || !identity)
+  const std::optional<Crypto::Hash256> ownKeys = OwnKeys();
+  if (_commit.number != _pairing.number || !identity || !ownKeys)
   {
     return std::nullopt;
   }
@@ -194,7 +195,7 @@ std::optional<Encoding::PeerAnswer> PairingDesk::Take(Open& _pairing, const Cryp
   }
   _pairing.joiner = _joiner;
   m_parts.sessions.KeepPairingPeer(_joiner);
-  _pairing.approver.emplace(_commit.commitment, *identity, nonce, _pairing.endsAtNanoseconds);
+  _pairing.approver.emplace(_commit.commitment, *identity, *ownKeys, nonce, _pairing.endsAtNanoseconds);
   return Encoding::PairingChallenge{.identity = *identity, .approverRandom = nonce};
 }
 
@@ -233,43 +234,55 @@ void PairingDesk::Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const En
   }
   // Not before the person compared the code, and not before a root key signed for these keys.
   const PairingOpening* admitted = approver->Admitted(m_parts.port.MonotonicNanoseconds());
-  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeyEvents{_fetch.start}});
-  if (admitted == nullptr || !IsAdded(*admitted) || !record)
+  if (admitted == nullptr || !IsAdded(*admitted) || _pairing.isReadingLog)
   {
     _onReceived(Encoding::PairingLog{.isAdded = false, .events = {}, .isLast = false});
     return;
   }
-  // The events as the store holds them, in its order, which never changes: so the joining machine can ask on from where
-  // it is.
-  m_parts.store.Call(
-    std::move(*record), EVENTS_ANSWER_BYTES_MAX, m_parts.port.MonotonicNanoseconds() + 30 * NANOSECONDS_PER_SECOND,
-    [onReceived = std::move(_onReceived)](CallResult&& _result)
+  if (_pairing.log)
+  {
+    _onReceived(PartOf(*_pairing.log, _fetch.start));
+    return;
+  }
+  // The events as the store holds them, read once for this pairing and handed over from that reading. The store drops
+  // spent events, and what comes after them moves up: asked part by part, it would leave one out between two parts.
+  _pairing.isReadingLog = true;
+  ReadStoredKeyEvents(m_parts.port, m_parts.store, PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
+                      [this, number = _pairing.number, endsAt = _pairing.endsAtNanoseconds, start = _fetch.start,
+                       onReceived = std::move(_onReceived)](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                      {
+                        if (!m_open || m_open->number != number || m_open->endsAtNanoseconds != endsAt)
+                        {
+                          onReceived(std::nullopt); // that pairing is over
+                          return;
+                        }
+                        m_open->isReadingLog = false;
+                        if (!_events)
+                        {
+                          onReceived(Encoding::PairingLog{.isAdded = false, .events = {}, .isLast = false});
+                          return;
+                        }
+                        m_open->log = std::move(*_events);
+                        onReceived(PartOf(*m_open->log, start));
+                      });
+}
+
+Encoding::PairingLog PairingDesk::PartOf(std::span<const Encoding::SignedRecord> _log, std::uint64_t _start) noexcept
+{
+  Encoding::PairingLog part{.isAdded = true, .events = {}, .isLast = false};
+  std::size_t byteCount = 0;
+  std::size_t index = _start < _log.size() ? static_cast<std::size_t>(_start) : _log.size();
+  for (; index < _log.size(); ++index)
+  {
+    byteCount += _log[index].record.size() + _log[index].signatures.size();
+    if (part.events.size() == Encoding::PAIRING_EVENTS_MAX || (byteCount > Encoding::PAIRING_EVENT_BYTES_MAX && !part.events.empty()))
     {
-      const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-      auto answer =
-        bytes != nullptr
-          ? Encoding::ReadBrokerToStoreAnswer(*bytes)
-          : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
-      auto* read =
-        answer && answer->outcome == Outcome::Done && answer->results ? std::get_if<Encoding::KeyEventsRead>(&*answer->results) : nullptr;
-      Encoding::PairingLog log{.isAdded = false, .events = {}, .isLast = false};
-      if (read != nullptr)
-      {
-        log.isAdded = true;
-        std::size_t byteCount = 0;
-        for (Encoding::SignedRecord& event : read->events)
-        {
-          byteCount += event.record.size() + event.signatures.size();
-          if (log.events.size() == Encoding::PAIRING_EVENTS_MAX || (byteCount > Encoding::PAIRING_EVENT_BYTES_MAX && !log.events.empty()))
-          {
-            break;
-          }
-          log.events.push_back(std::move(event));
-        }
-        log.isLast = read->isLast && log.events.size() == read->events.size();
-      }
-      onReceived(std::move(log));
-    });
+      break;
+    }
+    part.events.push_back(_log[index]);
+  }
+  part.isLast = index == _log.size();
+  return part;
 }
 
 bool PairingDesk::IsAdded(const PairingOpening& _opening) const noexcept
@@ -282,6 +295,23 @@ bool PairingDesk::IsAdded(const PairingOpening& _opening) const noexcept
                                return added != nullptr && log.IsAccepted(_device) && added->signingKeys == _opening.signingKeys &&
                                       added->unwrappingKeys == _opening.unwrappingKeys;
                              });
+}
+
+bool PairingDesk::MayApprove() const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const Rules::DeviceStanding self = Rules::StandingOf(identity.log.Judged(), identity.Self());
+  return self.isYours && !self.isRemoved && !self.isSuspended && self.isInteractive && Identity().has_value();
+}
+
+std::optional<Crypto::Hash256> PairingDesk::OwnKeys() const noexcept
+{
+  // As this device's proof for a session shows them (BrokerCore/SessionProofs.cpp).
+  const Encoding::AddDevice* self = m_parts.identity.log.FindDevice(m_parts.identity.Self());
+  const auto name = self != nullptr
+                      ? Encoding::NameOf(self->signingKeys)
+                      : std::expected<Crypto::Hash256, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+  return name ? std::optional(*name) : std::nullopt;
 }
 
 std::optional<Crypto::Hash256> PairingDesk::Identity() const noexcept
@@ -307,7 +337,9 @@ void PairingDesk::Close() noexcept
 
 void PairingDesk::Turn() noexcept
 {
-  if (m_open && m_parts.port.MonotonicNanoseconds() >= m_open->endsAtNanoseconds)
+  // Over when the five minutes are, and when this device stopped being one that may approve: suspended or removed
+  // meanwhile, it shows no second number and hands no log over.
+  if (m_open && (m_parts.port.MonotonicNanoseconds() >= m_open->endsAtNanoseconds || !MayApprove()))
   {
     Close();
   }

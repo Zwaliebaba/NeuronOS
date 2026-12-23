@@ -102,6 +102,26 @@ void IdentityReader::ReadMachines() noexcept
                                    }
                                    m_machines = std::move(*machines);
                                  }
+                                 ReadWithheld();
+                               });
+}
+
+void IdentityReader::ReadWithheld() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_WITHHELD_DEVICES},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto withheld = Encoding::ReadWithheldDevices(*_read.bytes);
+                                   if (!withheld)
+                                   {
+                                     // Going on without them would take a suspended device for one of yours.
+                                     Fail("the list of devices that were suspended when this one joined can't be read");
+                                     return;
+                                   }
+                                   m_withheld = std::move(withheld->devices);
+                                 }
                                  ReadKeys();
                                });
 }
@@ -258,6 +278,12 @@ void IdentityReader::SettleLog() noexcept
     return;
   }
   m_identity->clock.TakeLowering(m_identity->log.Judged());
+  if (m_keys)
+  {
+    std::erase(m_withheld, m_keys->device);
+  }
+  m_identity->log.Withhold(std::move(m_withheld));
+  m_withheld.clear();
 
   std::string_view reason;
   m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;

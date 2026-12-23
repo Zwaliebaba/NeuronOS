@@ -1,6 +1,7 @@
 // BrokerCore/StoreQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/StoreQuestions.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/Credentials.h"
 #include "Session/SessionEvent.h"
 
@@ -129,6 +130,22 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
   {
     // The round's key events were shown to this broker before the store asked this.
     m_parts.identity.syncs.Note(_question.device, m_parts.identity.clock.NowNanoseconds());
+    if (!m_parts.identity.log.Withheld().empty())
+    {
+      // This device joined by a code and was told who is suspended. It has now read the log of a device that it
+      // accepts to its end, so it holds the suspensions themselves, and goes by them from here on (ADR-125). If the
+      // store does not forget the list, the next start reads it and the next sync ends it again.
+      m_parts.identity.log.Withhold({});
+      OnKeyLogChanged(m_parts);
+      m_parts.committer.Commit(
+        [](const Encoding::ChainPlace&)
+        {
+          CommitPlan plan;
+          plan.entries.emplace_back(Encoding::ForgetKeptValue{Encoding::KEPT_WITHHELD_DEVICES});
+          return std::optional(std::move(plan));
+        },
+        [](CommitEnd&&) {});
+    }
   }
   m_parts.checks.Run(
     [this, _call, device = _question.device](bool _isLast)

@@ -208,6 +208,12 @@ void SessionProofs::SetPairingOpen(bool _isOpen) noexcept
 void SessionProofs::SetJoining(bool _isJoining) noexcept
 {
   m_isJoining = _isJoining && m_self.identity == nullptr;
+  m_approverKeys.reset(); // each asking holds on to its own answerer
+}
+
+const std::optional<Crypto::Hash256>& SessionProofs::ApproverKeys() const noexcept
+{
+  return m_approverKeys;
 }
 
 std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
@@ -237,10 +243,13 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
   }
   if (!isKnown && m_isJoining && _role == Session::HandshakeRole::Starter)
   {
-    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+    // The code that the person compares is of the keys that answered first. Anyone who answers later with other keys,
+    // at the same address, is not the device the person sat at.
+    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate) || (m_approverKeys && *m_approverKeys != *machineKeys))
     {
       return std::nullopt;
     }
+    m_approverKeys = *machineKeys;
     return Session::PeerName{.kind = Session::PeerKind::Pairing, .name = {}};
   }
 
@@ -313,7 +322,7 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
   }
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
-    return m_isJoining ? _peer.name == Crypto::Hash256{} : m_isPairingOpen && *machineKeys == _peer.name;
+    return m_isJoining ? _peer.name == Crypto::Hash256{} && m_approverKeys == *machineKeys : m_isPairingOpen && *machineKeys == _peer.name;
   }
   return false;
 }

@@ -136,6 +136,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>},
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
+  Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OWNER_ASKS_PAIRING, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OPEN_PAIRING, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},

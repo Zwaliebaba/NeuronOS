@@ -96,6 +96,8 @@ public:
                                OnEnded&& _onEnded) noexcept;
   /// At a machine without an identity: the address of the device it asks to add it, or none when it asks nobody.
   void SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept;
+  /// The name of the keys of whoever answered this machine since it began to ask, or none before the first answer.
+  [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
   /// Asks that device. False when there is none, and then nothing follows.
   [[nodiscard]] bool AskApprover(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
   void Answer(const Session::Exchange& _exchange, std::vector<std::uint8_t>&& _answer, std::uint64_t _deadlineNanoseconds) noexcept;

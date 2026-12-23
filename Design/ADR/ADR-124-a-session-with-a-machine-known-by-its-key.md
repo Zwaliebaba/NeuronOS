@@ -166,7 +166,8 @@ safe as your certainty about who holds the device.**
 
 - The lifted device has to be at the address this device has for it, and its old session certificate has to be valid
   in time still. Otherwise the lift is brought to its screen, as before.
-- This device finds the lift in the first 4,096 key events of its store. A longer log hands over nothing.
+- This device reads all key events of its store to find the lift, at most 4,096 of them and 16 MiB. A longer log
+  hands over nothing. It reads them so that a dropped event is noticed (`BrokerCore/StoredKeyEvents`).
 - After the device has its new key and is away, this device dials it in vain every fifteen minutes, as it would for
   a sync. Nothing in the log says that a device has made its new key, so nothing ends the trying.
 - An accepted device can hand any device key events to judge, 64 a message. Each costs a signature check and is

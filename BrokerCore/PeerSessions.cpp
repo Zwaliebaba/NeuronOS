@@ -186,6 +186,11 @@ void PeerSessions::SetApprover(const std::optional<Encoding::PeerAddress>& _addr
   TellEndpoint();
 }
 
+const std::optional<Crypto::Hash256>& PeerSessions::ApproverKeys() const noexcept
+{
+  return m_proofs.ApproverKeys();
+}
+
 bool PeerSessions::AskApprover(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept
 {
   return m_approver && Ask(APPROVER, *m_approver, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));

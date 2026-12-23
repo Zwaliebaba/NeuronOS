@@ -48,4 +48,22 @@ struct KnownMachines
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteKnownMachines(const KnownMachines& _machines) noexcept;
 [[nodiscard]] std::expected<KnownMachines, EncodingFault> ReadKnownMachines(std::span<const std::uint8_t> _bytes) noexcept;
 
+/// The devices that a machine was told are suspended when it joined by a code, before it could check that itself
+/// (ADR-125). Kept by the commit that made it a device, and forgotten after its first sync.
+inline constexpr Crypto::Hash256 KEPT_WITHHELD_DEVICES{7};
+
+inline constexpr std::uint16_t WITHHELD_DEVICES_VERSION = 1;
+inline constexpr std::size_t WITHHELD_DEVICES_MAX = 256;
+inline constexpr std::size_t WITHHELD_DEVICES_BYTES_MAX = std::size_t{16} * 1024;
+
+struct WithheldDevices
+{
+  std::vector<Crypto::Hash256> devices; // in ascending order, each once, and at least one
+
+  bool operator==(const WithheldDevices&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteWithheldDevices(const WithheldDevices& _devices) noexcept;
+[[nodiscard]] std::expected<WithheldDevices, EncodingFault> ReadWithheldDevices(std::span<const std::uint8_t> _bytes) noexcept;
+
 } // namespace Neuron::Encoding

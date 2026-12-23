@@ -1,6 +1,7 @@
 // BrokerCore/Joiner.cpp
 #include "pch.h"
 #include "BrokerCore/Joiner.h"
+#include "Encoding/KnownMachines.h"
 #include "BrokerCore/KeyLog.h"
 #include "BrokerCore/ServingParts.h"
 #include "Crypto/HashKind.h"
@@ -254,7 +255,9 @@ bool Joiner::Take(Encoding::PeerAnswer&& _answer) noexcept
   case Stage::Committing:
     if (const auto* challenge = std::get_if<Encoding::PairingChallenge>(&_answer))
     {
-      if (attempt.pairing.TakeChallenge(challenge->identity, challenge->approverRandom) == nullptr)
+      // The code is also of the keys that the answering device showed for its session (BrokerCore/Pairing.h).
+      const std::optional<Crypto::Hash256>& approverKeys = m_sessions.ApproverKeys();
+      if (!approverKeys || attempt.pairing.TakeChallenge(challenge->identity, *approverKeys, challenge->approverRandom) == nullptr)
       {
         return false;
       }
@@ -368,6 +371,35 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   // What the store takes in a commit of this machine's own: no suspension, which is an item of its signer's chain and
   // comes with that chain by sync, and nothing that rests on an event left out. The log is judged without them, as it
   // will be at every start until a sync has brought the rest.
+  // The devices that those suspensions name are kept beside the log, and are no devices of this one's until a sync has
+  // brought the suspensions: otherwise the new device would take a stolen one for a peer. Their signatures can't be
+  // checked here, since the certificates they were signed under come by sync too. A name that is there wrongly keeps
+  // one device out until the first sync, and only the device that the person sat at could put it there.
+  std::set<Crypto::Hash256> suspended;
+  for (const Encoding::SignedRecord& event : attempt.events)
+  {
+    const auto read = Encoding::ReadKeyEvent(event.record);
+    if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
+    {
+      suspended.insert(suspension->device);
+    }
+  }
+  if (suspended.size() > Encoding::WITHHELD_DEVICES_MAX)
+  {
+    GiveUp("This machine was not added: more devices are suspended than it can keep in mind before its first sync.");
+    return;
+  }
+  std::optional<std::vector<std::uint8_t>> withheld;
+  if (!suspended.empty())
+  {
+    auto written = Encoding::WriteWithheldDevices({.devices = {suspended.begin(), suspended.end()}});
+    if (!written)
+    {
+      GiveUp("This machine was not added: it could not keep which devices are suspended.");
+      return;
+    }
+    withheld = std::move(*written);
+  }
   // R16: one log, for this one commit.
   const auto log = std::make_unique<KeyLog>(*identity);
   std::vector<Encoding::SignedRecord> kept;
@@ -455,7 +487,7 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   // start finds a device without its log, or a log without the keys.
   Encoding::BrokerToStore request{Encoding::CommitEntries{}};
   auto* commit = std::get_if<Encoding::CommitEntries>(&request);
-  commit->entries.reserve(kept.size() * 2 + 3);
+  commit->entries.reserve(kept.size() * 2 + 4);
   for (Encoding::SignedRecord& event : kept)
   {
     commit->entries.emplace_back(Encoding::CommitKeyEvent{std::move(event.record)});
@@ -465,6 +497,11 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   commit->entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
                                                          .value = {.name = Encoding::KEPT_DEVICE_KEYS, .bytes = std::move(*keys)}});
   commit->entries.emplace_back(Encoding::ForgetKeptValue{Encoding::KEPT_MACHINE_KEYS});
+  if (withheld)
+  {
+    commit->entries.emplace_back(Encoding::CommitKeptValue{
+      .owner = Encoding::KeptValueOwner::Broker, .value = {.name = Encoding::KEPT_WITHHELD_DEVICES, .bytes = std::move(*withheld)}});
+  }
   auto record = Encoding::WriteBrokerToStore(request);
   for (Encoding::CommitEntry& entry : commit->entries)
   {

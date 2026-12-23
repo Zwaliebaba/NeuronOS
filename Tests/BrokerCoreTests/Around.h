@@ -98,6 +98,8 @@ struct Stranger
   std::optional<TestKey> machineKey;
   /// Whom it takes for a peer beside the household's devices.
   std::vector<Session::PeerName> alsoPeers;
+  /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
+  std::optional<std::size_t> standsAt;
   /// What it is to ask, and what came back.
   struct Request
   {
@@ -161,13 +163,7 @@ public:
     }
     if (m_state.stranger)
     {
-      std::vector<Session::PeerName> devices;
-      devices.reserve(m_state.household.devices.size());
-      for (const Household::Device& device : m_state.household.devices)
-      {
-        devices.push_back({.kind = Session::PeerKind::Device, .name = device.name});
-      }
-      Session::PeerName self = devices[m_state.stranger->device];
+      Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.stranger->device].name};
       if (m_state.stranger->machineKey)
       {
         m_identity.emplace(*m_state.stranger->machineKey);
@@ -177,9 +173,8 @@ public:
       {
         m_identity.emplace(m_state.household, m_state.stranger->device);
       }
-      devices.insert(devices.end(), m_state.stranger->alsoPeers.begin(), m_state.stranger->alsoPeers.end());
       m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
-      m_endpoint->SetPeers(devices);
+      SetStrangersPeers();
     }
     return EndTurn();
   }
@@ -450,6 +445,17 @@ private:
 
   // ── The network gates and the network ──
 
+  void SetStrangersPeers() noexcept
+  {
+    std::vector<Session::PeerName> peers = m_state.stranger->alsoPeers;
+    m_peerCount = peers.size();
+    for (const Household::Device& device : m_state.household.devices)
+    {
+      peers.push_back({.kind = Session::PeerKind::Device, .name = device.name});
+    }
+    m_endpoint->SetPeers(peers);
+  }
+
   void TurnStranger() noexcept
   {
     if (!m_endpoint || !m_state.stranger)
@@ -458,6 +464,10 @@ private:
     }
     Stranger& stranger = *m_state.stranger;
     const std::uint64_t now = m_port.MonotonicNanoseconds();
+    if (m_peerCount != stranger.alsoPeers.size())
+    {
+      SetStrangersPeers(); // the test has learnt of another one
+    }
     for (Stranger::Request& request : stranger.requests)
     {
       if (!request.isMade)
@@ -500,8 +510,13 @@ private:
 
   /// What the gate at the other end does: it answers a knock with a cookie, checks the cookie of a hello, and passes a
   /// handshake message on when all its pieces are there.
-  void Deliver(const Travelling& _datagram) noexcept
+  void Deliver(Travelling _datagram) noexcept
   {
+    const std::optional<std::size_t> standsAt = m_state.stranger ? m_state.stranger->standsAt : std::nullopt;
+    if (standsAt && _datagram.to == *standsAt)
+    {
+      _datagram.to = m_ends.size();
+    }
     const auto isUnplugged = [this](std::size_t _place) { return _place < m_ends.size() && m_state.installations[_place]->isUnplugged; };
     const auto read = Encoding::ReadDatagram(_datagram.bytes);
     if (!read || isUnplugged(_datagram.from) || isUnplugged(_datagram.to))
@@ -562,7 +577,9 @@ private:
       TurnStranger();
       return;
     }
-    const Encoding::MessageArrived arrived{.address = AddressOf(_datagram.from), .datagrams = std::move(_message)};
+    const bool isInItsStead = _datagram.from == m_ends.size() && m_state.stranger->standsAt;
+    const Encoding::MessageArrived arrived{.address = AddressOf(isInItsStead ? *m_state.stranger->standsAt : _datagram.from),
+                                           .datagrams = std::move(_message)};
     static_cast<void>(CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {}));
   }
 
@@ -574,6 +591,7 @@ private:
   std::map<std::tuple<std::size_t, std::size_t, Encoding::ConnectionId, std::size_t>, std::map<std::uint32_t, Bytes>> m_pieces;
   std::optional<HouseholdIdentity> m_identity;
   std::unique_ptr<Session::Endpoint> m_endpoint;
+  std::size_t m_peerCount = 0;
   std::map<Session::RequestId, Stranger::Request*> m_requests;
 };
 

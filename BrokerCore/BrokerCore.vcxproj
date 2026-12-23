@@ -182,6 +182,7 @@
     <ClCompile Include="SessionProofs.cpp" />
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
+    <ClCompile Include="StoredKeyEvents.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
@@ -223,6 +224,7 @@
     <ClInclude Include="SessionProofs.h" />
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
+    <ClInclude Include="StoredKeyEvents.h" />
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
     <ClInclude Include="TakenMessages.h" />

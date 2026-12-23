@@ -75,6 +75,9 @@ public:
   /// dials is its peer of the pairing kind, with the name of all zeros: it has no way to know who that is, and the code
   /// that the person compares is what tells.
   void SetJoining(bool _isJoining) noexcept;
+  /// At a machine that asks to join: the name of the keys of whoever answered it. It is the same one from the first
+  /// answer until the asking ends, and nobody else is a peer meanwhile.
+  [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
 
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override;
   /// Goes by the log or the keys this machine was told, the clock and the proof alone. It does not ask that everything the
@@ -106,6 +109,7 @@ private:
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
   bool m_isPairingOpen = false;
   bool m_isJoining = false;
+  std::optional<Crypto::Hash256> m_approverKeys; // whoever first answered this machine while it asks to join
   std::shared_ptr<const Session::OwnSessionKey> m_key;
   std::uint64_t m_madeNanoseconds = 0;     // by the monotonic clock
   std::uint64_t m_issuedAtNanoseconds = 0; // by the machine's time

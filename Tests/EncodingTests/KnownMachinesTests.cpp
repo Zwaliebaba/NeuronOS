@@ -59,6 +59,20 @@ public:
     machines.machines.assign(Encoding::KNOWN_MACHINES_MAX + 1, TwoMachines().machines[0]);
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteKnownMachines(machines));
   }
+
+  TEST_METHOD(TheDevicesAMachineWasToldAreSuspendedReadAsTheSecondWriterWroteThem)
+  {
+    Encoding::WithheldDevices devices{.devices = {Name(0x21), Name(0x22)}};
+    RequireSample(SAMPLE_DEVICES_WITHHELD, devices, Encoding::WriteWithheldDevices, Encoding::ReadWithheldDevices);
+    std::ranges::reverse(devices.devices);
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteWithheldDevices(devices));
+    devices.devices = {Name(0x21), Name(0x21)};
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteWithheldDevices(devices));
+    devices.devices.clear();
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteWithheldDevices(devices));
+    devices.devices.assign(Encoding::WITHHELD_DEVICES_MAX + 1, Name(0x21));
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteWithheldDevices(devices));
+  }
 };
 
 } // namespace Neuron::EncodingTests

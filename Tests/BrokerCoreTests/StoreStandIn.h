@@ -87,6 +87,9 @@ public:
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
+  /// The event at this place is dropped once the key events were read from for the first time after this was set.
+  std::optional<std::size_t> droppedAfterFirstRead;
+  mutable std::size_t keyEventReadCount = 0;
   bool isBroken = false; // a commit was not one that the real store takes
 
 private:
@@ -307,12 +310,19 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadKeyEvents& _asked) const
   {
-    Encoding::KeyEventsRead page;
-    for (std::size_t index = _asked.start; index < events.size() && page.events.size() < PAGE; ++index)
+    // A spent event that was dropped is gone from then on, and what came after it has moved up.
+    std::vector<Encoding::SignedRecord> held = events;
+    if (droppedAfterFirstRead && keyEventReadCount > 0 && *droppedAfterFirstRead < held.size())
     {
-      page.events.push_back(events[index]);
+      held.erase(held.begin() + static_cast<std::ptrdiff_t>(*droppedAfterFirstRead));
     }
-    page.isLast = _asked.start + page.events.size() >= events.size();
+    ++keyEventReadCount;
+    Encoding::KeyEventsRead page;
+    for (std::size_t index = _asked.start; index < held.size() && page.events.size() < PAGE; ++index)
+    {
+      page.events.push_back(held[index]);
+    }
+    page.isLast = _asked.start + page.events.size() >= held.size();
     return Done(std::move(page));
   }
 
