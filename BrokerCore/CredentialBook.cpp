@@ -88,10 +88,28 @@ void CredentialBook::Limit(const Limits& _limits) noexcept
   m_limits = _limits;
 }
 
-bool CredentialBook::HasRoomFor(const Encoding::Credential& _item) const noexcept
+bool CredentialBook::HasRoomFor(const Crypto::Hash256& _device, const Encoding::Credential& _item) const noexcept
 {
-  const std::size_t itemBytes = _item.item.size() + _item.signatures.size();
-  return m_items.size() < m_limits.itemsMax && itemBytes <= CREDENTIAL_BYTES_HELD_MAX - m_bytes;
+  const auto found = m_itemRoomTaken.find(_device);
+  const Room taken = found == m_itemRoomTaken.end() ? Room{} : found->second;
+  return taken.count < m_limits.itemsMax && _item.item.size() + _item.signatures.size() <= CREDENTIAL_BYTES_HELD_MAX - taken.bytes;
+}
+
+RecordVerdict CredentialBook::Admit(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys,
+                                    const Encoding::Credential& _item) noexcept
+{
+  if (const RecordVerdict verdict = JudgeSigner(_signer, _workingKeys); verdict != RecordVerdict::Taken)
+  {
+    return verdict;
+  }
+  if (!HasRoomFor(_signer.device, _item))
+  {
+    return RecordVerdict::Spent; // nothing makes room, so nobody is to wait for it
+  }
+  Room& room = m_itemRoomTaken[_signer.device];
+  ++room.count;
+  room.bytes += _item.item.size() + _item.signatures.size();
+  return RecordVerdict::Taken;
 }
 
 RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
@@ -104,16 +122,12 @@ RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encodi
   {
     return TakeSigned(_name, _item);
   }
-  if (!HasRoomFor(_item))
-  {
-    return RecordVerdict::NotYet;
-  }
+  // How many certificates there may be is for the log to say.
   const RecordVerdict verdict =
     _item.kind == CredentialKind::WorkingKeyCertificate ? m_log.TakeCertificate(_item.item, _item.signatures) : TakeSigned(_name, _item);
   if (verdict == RecordVerdict::Taken)
   {
     m_items[_name] = _item;
-    m_bytes += _item.item.size() + _item.signatures.size();
   }
   return verdict;
 }
@@ -149,7 +163,7 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
   case CredentialKind::Token:
     if (auto token = Encoding::ReadToken(_item.item); token)
     {
-      verdict = JudgeSigner(token->signer, *workingKeys);
+      verdict = Admit(token->signer, *workingKeys, _item);
       if (verdict == RecordVerdict::Taken)
       {
         m_tokens[_name] = std::move(*token);
@@ -159,7 +173,7 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
   case CredentialKind::HostingDecision:
     if (auto decision = Encoding::ReadHostingDecision(_item.item); decision)
     {
-      verdict = JudgeSigner(decision->signer, *workingKeys);
+      verdict = Admit(decision->signer, *workingKeys, _item);
       if (verdict == RecordVerdict::Taken)
       {
         m_hostingDecisions[_name] = std::move(*decision);
@@ -198,39 +212,32 @@ RecordVerdict CredentialBook::TakeWithdrawal(const Crypto::Hash256& _name, const
   {
     return RecordVerdict::NotYet;
   }
-  Withdrawal latest{
+  const Withdrawal latest{
     .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds, .name = _name, .bytes = _item.item.size() + _item.signatures.size()};
-  const auto matter = m_withdrawals.find(KeyOf(withdrawal->matter));
-  if (matter != m_withdrawals.end())
-  {
-    const auto held = matter->second.find(device);
-    if (held != matter->second.end())
-    {
-      // Two of the same time are told apart by their names, so that every device holds the same one.
-      if (std::pair(held->second.issuedAtNanoseconds, held->second.name) >= std::pair(latest.issuedAtNanoseconds, latest.name))
-      {
-        return RecordVerdict::Taken; // it says nothing that the later one doesn't
-      }
-      Room& room = m_roomTaken[device];
-      if (latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - held->second.bytes))
-      {
-        return RecordVerdict::NotYet;
-      }
-      room.bytes += latest.bytes - held->second.bytes;
-      m_withdrawalNames.erase(held->second.name);
-      m_withdrawalNames.insert(_name);
-      held->second = latest;
-      return RecordVerdict::Taken;
-    }
-  }
   Room& room = m_roomTaken[device];
-  if (room.count >= m_limits.withdrawalsPerDeviceMax || latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - room.bytes)
+  if (room.takenCount >= m_limits.withdrawalsTakenPerDeviceMax)
   {
     return RecordVerdict::NotYet;
   }
-  ++room.count;
-  room.bytes += latest.bytes;
-  m_withdrawals[KeyOf(withdrawal->matter)].emplace(device, latest);
+  std::map<Crypto::Hash256, Withdrawal>& ofMatter = m_withdrawals[KeyOf(withdrawal->matter)];
+  const auto held = ofMatter.find(device);
+  // Two of the same time are told apart by their names, so that every device holds the same one. An earlier one says
+  // nothing that the later one doesn't, and is taken without being held.
+  const bool isLatest = held == ofMatter.end() ||
+                        std::pair(held->second.issuedAtNanoseconds, held->second.name) < std::pair(latest.issuedAtNanoseconds, latest.name);
+  if (isLatest)
+  {
+    const std::size_t replacedBytes = held == ofMatter.end() ? 0 : held->second.bytes;
+    if ((held == ofMatter.end() && room.count >= m_limits.withdrawalsPerDeviceMax) ||
+        latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - replacedBytes))
+    {
+      return RecordVerdict::NotYet;
+    }
+    room.count += held == ofMatter.end() ? 1 : 0;
+    room.bytes += latest.bytes - replacedBytes;
+    ofMatter.insert_or_assign(device, latest);
+  }
+  ++room.takenCount;
   m_withdrawalNames.insert(_name);
   return RecordVerdict::Taken;
 }
@@ -266,7 +273,7 @@ RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const E
   {
     return RecordVerdict::Refused;
   }
-  const RecordVerdict verdict = JudgeSigner(approval->signer, *workingKeys);
+  const RecordVerdict verdict = Admit(approval->signer, *workingKeys, _item);
   if (verdict == RecordVerdict::Taken)
   {
     m_approvals[_name] = std::move(*approval);

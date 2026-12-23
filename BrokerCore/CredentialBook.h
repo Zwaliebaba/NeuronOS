@@ -32,13 +32,16 @@
 namespace Neuron::BrokerCore
 {
 
-/// What the book holds at most (AGENTS.md R16). An item beyond it is left with whoever offered it.
+/// What the book holds at most of what one device signed: tokens, hosting decisions and approvals (AGENTS.md R16). Every
+/// device has its own room, so one that was taken over can't fill another's. What finds no room is set aside.
 inline constexpr std::size_t CREDENTIALS_HELD_MAX = 16384;
-inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{64} * 1024 * 1024;
-/// Beside that, what each device's withdrawals may take. Every device has its own room, so no other one can fill it and
-/// keep you from ending what you approved. Of a device's withdrawals about one matter only the latest is held.
+inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{16} * 1024 * 1024;
+/// Beside that, what each device's withdrawals may take. Of a device's withdrawals about one matter only the latest is held.
 inline constexpr std::size_t WITHDRAWALS_PER_DEVICE_MAX = 4096;
 inline constexpr std::size_t WITHDRAWAL_BYTES_PER_DEVICE_MAX = std::size_t{2} * 1024 * 1024;
+/// How many of a device's withdrawals are ever taken, with those that a later one replaced. The object store keeps each,
+/// so this is what bounds it there.
+inline constexpr std::size_t WITHDRAWALS_TAKEN_PER_DEVICE_MAX = 16384;
 /// How long after a withdrawal something may be dated that was given before it. No clock may be further ahead of
 /// another than this (TrustedClock::IsTooFarAhead).
 inline constexpr std::uint64_t WITHDRAWAL_DOUBT_NANOSECONDS = FRESHNESS_NANOSECONDS;
@@ -55,6 +58,7 @@ public:
   {
     std::size_t itemsMax = CREDENTIALS_HELD_MAX;
     std::size_t withdrawalsPerDeviceMax = WITHDRAWALS_PER_DEVICE_MAX;
+    std::size_t withdrawalsTakenPerDeviceMax = WITHDRAWALS_TAKEN_PER_DEVICE_MAX;
   };
 
   /// Both outlive the book. The clock may be made after it.
@@ -108,8 +112,8 @@ public:
   /// What is held beyond a lower limit stays.
   void Limit(const Limits& _limits) noexcept;
 
-  /// Whether there is room for one that is not a withdrawal. Those have a room of their own.
-  [[nodiscard]] bool HasRoomFor(const Encoding::Credential& _item) const noexcept;
+  /// Whether there is room for one that this device signs and that is not a withdrawal. Those have a room of their own.
+  [[nodiscard]] bool HasRoomFor(const Crypto::Hash256& _device, const Encoding::Credential& _item) const noexcept;
 
 private:
   struct Withdrawal
@@ -122,8 +126,12 @@ private:
   {
     std::size_t count = 0;
     std::size_t bytes = 0;
+    std::size_t takenCount = 0; // with those that are held no more
   };
 
+  /// Whether an item is to be held as that device's: who signed it is right, and it finds room, which it then takes.
+  [[nodiscard]] Encoding::RecordVerdict Admit(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys,
+                                              const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
                                                        const Encoding::KeyGroup& _workingKeys) noexcept;
   [[nodiscard]] bool IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNanoseconds,
@@ -144,9 +152,9 @@ private:
   std::map<Crypto::Hash256, Encoding::HostingDecision> m_hostingDecisions;
   std::map<Crypto::Hash256, Encoding::Approval> m_approvals;
   std::map<MatterKey, std::map<Crypto::Hash256, Withdrawal>> m_withdrawals; // the latest of each device
-  std::set<Crypto::Hash256> m_withdrawalNames;                              // of those
+  std::set<Crypto::Hash256> m_withdrawalNames;                              // of every one that was taken
   std::map<Crypto::Hash256, Room> m_roomTaken;                              // by the withdrawals of a device
-  std::size_t m_bytes = 0;                                                  // of what is in m_items
+  std::map<Crypto::Hash256, Room> m_itemRoomTaken;                          // by what else a device signed
 };
 
 } // namespace Neuron::BrokerCore
