@@ -18,6 +18,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
@@ -57,7 +58,8 @@ struct Desk
 {
   struct Asked
   {
-    Bytes request; // an OwnerRequest
+    Bytes request;                                 // an OwnerRequest
+    std::optional<Encoding::RuntimeToBroker> call; // or this, which the runtime would ask
     bool isSent = false;
     bool hasEnded = false;
     std::optional<Encoding::RuntimeToBrokerAnswer> answer;
@@ -176,7 +178,8 @@ private:
         {
           continue;
         }
-        auto record = Encoding::WriteRuntimeToBroker(Encoding::OwnerAsks{asked->request});
+        auto record =
+          Encoding::WriteRuntimeToBroker(asked->call ? *asked->call : Encoding::RuntimeToBroker{Encoding::OwnerAsks{asked->request}});
         const auto call =
           record ? broker->second->Calls().Call(std::move(*record), ANSWER_BYTES_MAX, m_port.MonotonicNanoseconds() + CALL_NANOSECONDS)
                  : std::unexpected(Ipc::CallFault::TooLarge);
@@ -409,6 +412,18 @@ public:
     const auto* answered = answer.results ? std::get_if<Encoding::OwnerAnswered>(&*answer.results) : nullptr;
     Assert::IsTrue(answered != nullptr, L"the broker answered the person with something else");
     return Encoding::ReadOwnerAnswer(answered->answer).value_or(Encoding::OwnerAnswer{});
+  }
+  /// What the runtime would ask the broker for an app, asked in its place.
+  [[nodiscard]] Encoding::RuntimeToBrokerAnswer AskAsRuntime(At _at, const Encoding::RuntimeToBroker& _call)
+  {
+    auto asked = std::make_shared<Desk::Asked>();
+    asked->call = _call;
+    m_desks[Index(_at)].asked.push_back(asked);
+    if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, std::uint64_t{5} * 60 * SECOND) || !asked->answer)
+    {
+      Fail("a broker did not answer what the runtime asked");
+    }
+    return *asked->answer;
   }
   /// A desk is busy while its broker reads or keeps its list, and a broker that is starting takes nothing yet.
   [[nodiscard]] Encoding::OwnerAnswer Ask(At _at, const Encoding::BackupRequest& _request)
@@ -703,6 +718,52 @@ public:
       homes.Fail(std::format("{} of {} changes did not come back", missingCount, held.size()));
     }
     Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_DEVICE_KEYS).has_value(), L"the machine has no device keys");
+
+    // The app's content was encrypted for the two devices that are lost, and for the recovery key. Its private half
+    // came back locked: the new device opens nothing with it until the person gives the secret of a root key.
+    Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"the locked recovery key did not come back");
+    const Encoding::FindEpoch find{.object = Fixture().names.app, .epoch = Fixture().names.appEpoch};
+    if (homes.AskAsRuntime(At::Newcomer, find).outcome == PCode::Outcome::Done)
+    {
+      homes.Fail("the new device opened what was encrypted for the lost devices without the recovery key");
+    }
+    const auto rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One);
+    const auto secretOf = [](std::string_view _purpose)
+    {
+      const Hash256 secret = FixtureCore::FixtureSecret(FIXTURE_SEED, _purpose);
+      return Bytes(secret.begin(), secret.end());
+    };
+    Encoding::AskUnlockRecoveryKey unlock{
+      .rootKey = *rootKey, .kind = Encoding::LockSecretKind::StandIn, .secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO)};
+    if (homes.Ask(At::Newcomer, unlock).outcome == PCode::Outcome::Done)
+    {
+      homes.Fail("the secret of the other root key opened the lock");
+    }
+    unlock.secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_ONE);
+    if (!homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, unlock).isOpen)
+    {
+      homes.Fail("the recovery key did not open");
+    }
+    const Encoding::RuntimeToBrokerAnswer found = homes.AskAsRuntime(At::Newcomer, find);
+    const auto* epoch =
+      found.outcome == PCode::Outcome::Done && found.results ? std::get_if<Encoding::EpochFound>(&*found.results) : nullptr;
+    if (epoch == nullptr)
+    {
+      homes.Fail(std::format("the recovery key did not open the app's epoch: outcome {}, detail {}", static_cast<unsigned>(found.outcome),
+                             found.detail));
+    }
+    const Hash256 appKey = FixtureCore::FixtureSecret(FIXTURE_SEED, "app epoch key");
+    Assert::IsTrue(std::ranges::equal(epoch->key, appKey), L"the epoch opened with another key");
+
+    // The device wrapped the key for itself. Shut again, the recovery key is not needed for this epoch any more.
+    static_cast<void>(homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskForgetRecoveryKey{}));
+    homes.Stop(At::Newcomer);
+    homes.Launch(At::Newcomer);
+    Assert::IsFalse(homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskRecoveryKeyState{}).isOpen);
+    if (homes.AskAsRuntime(At::Newcomer, find).outcome != PCode::Outcome::Done)
+    {
+      homes.Fail("the epoch did not open with the device's own key after a start");
+    }
   }
 
   TEST_METHOD(WithoutTheCheckpointNodeTheBackupStaysUnknownAndReadOnly)

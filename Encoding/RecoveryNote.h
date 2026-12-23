@@ -53,6 +53,8 @@ struct RecoveryNote
   /// The device reads and does nothing else: no sync with other devices, no decision of its own, nothing leaves it. So
   /// from the start, and until the backup is verified or the person says to go on from it.
   bool isReadOnly = true;
+  /// The backup node held more copies of the recovery key's locks than were read or kept (RecoveryState.areLocksCut).
+  bool areLocksCut = false;
 
   bool operator==(const RecoveryNote&) const = default;
 };

@@ -153,6 +153,7 @@
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
     <ClCompile Include="BackupDesk.cpp" />
+    <ClCompile Include="RecoveryKeyLocks.cpp" />
     <ClCompile Include="BackupReading.cpp" />
     <ClCompile Include="BackupRecords.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
@@ -201,6 +202,7 @@
     <ClInclude Include="AppManifest.h" />
     <ClInclude Include="BackupBook.h" />
     <ClInclude Include="RecoveryNote.h" />
+    <ClInclude Include="RecoveryKeyLocks.h" />
     <ClInclude Include="BackupDesk.h" />
     <ClInclude Include="BackupReading.h" />
     <ClInclude Include="BackupRecordLayouts.h" />

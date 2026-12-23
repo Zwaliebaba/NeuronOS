@@ -19,6 +19,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/Token.h"
@@ -29,10 +30,13 @@
 #include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
 #include "RuntimeServiceCore/ContentSeal.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/OwnerBox.h"
 
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <utility>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -315,8 +319,31 @@ public:
       std::size_t keptCount = 0;
       for (const Encoding::StoreEntry& entry : EntriesOf(*records))
       {
-        if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
-            kept != nullptr && kept->service == Encoding::KeepingService::Broker)
+        const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
+        if (kept != nullptr && kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_RECOVERY_KEY_LOCKS)
+        {
+          // The recovery key's private half, locked once for each root key under a stand-in secret, on the home device
+          // alone (ADR-136). Each lock opens under the secret the seed gives, to the key the epoch is wrapped for.
+          Assert::IsTrue(device == state.names.centerDevice, L"a machine that is no home device holds the locked recovery key");
+          const auto locks = Encoding::ReadRecoveryKeyLocks(kept->value.value_or(Bytes{}));
+          Assert::IsTrue(locks.has_value() && locks->identity == state.names.identity && locks->locks.size() == 2);
+          for (const auto& [rootKey, purpose] : {std::pair{FixtureCore::FixtureRootKey::One, FixtureCore::LOCK_SECRET_OF_ROOT_KEY_ONE},
+                                                 std::pair{FixtureCore::FixtureRootKey::Two, FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO}})
+          {
+            const auto name = FixtureCore::RootKeyName(FixtureCore::FixtureSeed{1}, rootKey);
+            const auto lock = std::ranges::find(locks->locks, name.value_or(Crypto::Hash256{}), &Encoding::RecoveryKeyLock::rootKey);
+            Assert::IsTrue(lock != locks->locks.end() && lock->kind == Encoding::LockSecretKind::StandIn);
+            Crypto::SecretBytes<Crypto::XWING_SEED_BYTES> seed;
+            Assert::IsTrue(Encoding::UnlockRecoveryKey(locks->identity, locks->recoveryKey, *lock,
+                                                       FixtureCore::FixtureSecret(FixtureCore::FixtureSeed{1}, purpose), seed));
+            const Crypto::XWingPrivateKey opened(seed.View());
+            const auto publicHalf = opened.PublicKey();
+            const Encoding::KeyGroup group{
+              .keys = {{.algorithm = Crypto::WRAP_ALGORITHM_XWING, .bytes = {publicHalf.begin(), publicHalf.end()}}}};
+            Assert::IsTrue(Encoding::NameOf(group) == locks->recoveryKey, L"a lock opens to another key than the recovery key");
+          }
+        }
+        else if (kept != nullptr && kept->service == Encoding::KeepingService::Broker)
         {
           Assert::IsTrue(kept->name == Encoding::KEPT_DEVICE_KEYS && kept->value.has_value());
           const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
@@ -398,7 +425,7 @@ public:
         for (const Encoding::StoreEntry& entry : commit != nullptr ? commit->entries : std::vector<Encoding::StoreEntry>{})
         {
           if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
-              kept != nullptr && kept->service == Encoding::KeepingService::Broker)
+              kept != nullptr && kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS)
           {
             const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
             Assert::IsTrue(keys.has_value() && keys->unwrappingKeys.size() == 1);

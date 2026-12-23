@@ -9,6 +9,7 @@
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
@@ -482,6 +483,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   std::ranges::sort(epoch.readers, {}, &Encoding::WrappedKey::keyGroup);
   const std::vector<std::uint8_t> epochBytes = builder.Take(Encoding::WriteEpochRecord(epoch));
   const Crypto::Hash256 epochName = builder.Item(both, Encoding::ItemKind::EpochRecord, epochBytes);
+  names.appEpoch = epochName;
   // The record is an item of its signer's chain, as a change is: the store holds its link and the signature over it.
   const Encoding::ChainLinkEntry epochLink{
     .device = publisher.signer.device,
@@ -579,6 +581,29 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   };
   keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping);
   keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);
+
+  // ── The recovery key's private half, locked once for each root key, on the home device (ADR-136) ──
+  //
+  // Under stand-in secrets, which say that they are: whoever has the seed has them, like every key here.
+  {
+    Encoding::RecoveryKeyLocks locks{.identity = names.identity, .recoveryKey = builder.GroupName(recovery.group), .locks = {}};
+    const auto lock = [&](const SignerKey& _rootKey, std::string_view _secret, std::string_view _salt) noexcept
+    {
+      const Crypto::Hash256 secret = FixtureSecret(_input.seed, _secret);
+      auto made = Encoding::LockRecoveryKey(locks.identity, locks.recoveryKey, builder.GroupName(_rootKey.group),
+                                            Encoding::LockSecretKind::StandIn, FixtureSecret(_input.seed, _salt), secret, recovery.seed);
+      if (made)
+      {
+        locks.locks.push_back(std::move(*made));
+      }
+    };
+    lock(rootOne, LOCK_SECRET_OF_ROOT_KEY_ONE, "recovery key lock salt, root key one");
+    lock(rootTwo, LOCK_SECRET_OF_ROOT_KEY_TWO, "recovery key lock salt, root key two");
+    std::ranges::sort(locks.locks, {}, &Encoding::RecoveryKeyLock::rootKey);
+    builder.Commit({&center}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
+                                                        .name = Encoding::KEPT_RECOVERY_KEY_LOCKS,
+                                                        .value = builder.Take(Encoding::WriteRecoveryKeyLocks(locks))}});
+  }
 
   if (builder.HasFailed())
   {

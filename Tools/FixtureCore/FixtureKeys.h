@@ -22,4 +22,10 @@ using FixtureSeed = std::uint64_t;
 /// with its count of at most KEY_GROUP_KEYS_MAX.
 [[nodiscard]] Crypto::Hash256 FixtureSecret(FixtureSeed _seed, std::string_view _purpose) noexcept;
 
+/// The purposes of the stand-in secrets that the recovery key's private half is locked under in a fixture, one for each
+/// root key (ADR-136): FixtureSecret of the seed and one of these opens the lock of that root key. A stand-in says
+/// that it is one (Encoding::LockSecretKind::StandIn), and a broker takes it only where its keys are fixture keys.
+inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_ONE = "recovery key lock secret, root key one";
+inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_TWO = "recovery key lock secret, root key two";
+
 } // namespace Neuron::FixtureCore

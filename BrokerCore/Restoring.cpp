@@ -1373,6 +1373,7 @@ Encoding::RecoveryState Restoring::State() const noexcept
   }
   state.verdict = m_note->verdict;
   state.isReadOnly = m_note->isReadOnly;
+  state.areLocksCut = m_note->areLocksCut;
   state.stage = m_note->verdict == BackupVerdict::NotYet ? Encoding::RecoveryStage::Restoring : Encoding::RecoveryStage::Done;
   if (!m_readers.empty() && !m_readers.front()->IsReached() && m_note->verdict == BackupVerdict::NotYet)
   {
