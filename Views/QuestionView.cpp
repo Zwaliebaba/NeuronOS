@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <format>
 #include <utility>
 #include <variant>
 
@@ -129,13 +128,9 @@ std::optional<Encoding::RequestPicture> QuestionView::Draw(std::uint64_t _pictur
   maker.SetFocus(m_focus, m_pointed);
   const std::int32_t left = (m_room.width - width) / 2;
   const std::int32_t top = std::max(AROUND, (m_room.height - height) / 3);
-  maker.Begin({.control = Control::Panel}, Units(left, top, width, height),
-              {.role = Drawing::Role::Dialog,
-               .states = ItemState::MODAL,
-               .name = m_text.title,
-               .value = {},
-               .scrollUnits = 0,
-               .contentUnits = 0});
+  maker.Begin(
+    {.control = Control::Panel}, Units(left, top, width, height),
+    {.role = Drawing::Role::Dialog, .states = ItemState::MODAL, .name = m_text.title, .value = {}, .scrollUnits = 0, .contentUnits = 0});
   maker.Fill(Units(0, 0, width, height), 10, Palette::CARD);
   std::int32_t y = MARGIN;
   y += maker.Paragraph(m_text.title, MARGIN, y, inside, TITLE) + 16;
@@ -153,8 +148,9 @@ std::optional<Encoding::RequestPicture> QuestionView::Draw(std::uint64_t _pictur
   const bool isLast = m_page + 1 == m_pages.size();
   if (m_pages.size() > 1)
   {
-    maker.Line(std::format("Page {} of {}{}", m_page + 1, m_pages.size(), isLast ? "" : ". You can answer on the last one."), MARGIN, y,
-               inside, LABEL);
+    maker.Line(Filled("Page {} of {}{}",
+                      {std::to_string(m_page + 1), std::to_string(m_pages.size()), isLast ? "" : ". You can answer on the last one."}),
+               MARGIN, y, inside, LABEL);
   }
   y += LineHeight(LABEL.sizeUnits) + 12;
   std::int32_t x = MARGIN;

@@ -8,8 +8,10 @@
 #include "Encoding/KeyEvent.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Neuron::Views
@@ -24,21 +26,21 @@ enum class StateKind : std::uint8_t
   WaitingForApproval,  // it waits for you
   NotAvailableOffline, // it is not on this device
   ReadyOffline,
-  NotReadyOffline,     // `count` pieces are not here
-  HeldForReview,       // `count` changes from a device that is suspended or removed
+  NotReadyOffline, // `count` pieces are not here
+  HeldForReview,   // `count` changes from a device that is suspended or removed
   Suspended,
   Removed,
-  Forked,              // two links of its chain with one number
+  Forked, // two links of its chain with one number
   WrongClock,
-  Pending,             // `count` intents to complete, which `device` hosts
-  NeedsChecking,       // `count` intents whose outcome is unknown and that are not sent again by themselves
-  Contested,           // your two root keys contradict each other
-  BackupAge,           // the last one was made at `timeNanoseconds`; zero for never
+  Pending,       // `count` intents to complete, which `device` hosts
+  NeedsChecking, // `count` intents whose outcome is unknown and that are not sent again by themselves
+  Contested,     // your two root keys contradict each other
+  BackupAge,     // the last one was made at `timeNanoseconds`; zero for never
   RestoreVerified,
   RestoreStale,
   RestoreIncomplete,
-  RestoreUnknown,      // whether it was the latest can't be told
-  Unreadable,          // it is here, and this device can't open it
+  RestoreUnknown, // whether it was the latest can't be told
+  Unreadable,     // it is here, and this device can't open it
   Last = Unreadable
 };
 
@@ -65,8 +67,8 @@ struct ShownHosting
 struct ShownObject
 {
   Crypto::Hash256 object{};
-  std::uint32_t objectType = 0; // zero where the object is not on this device
-  bool isActive = false;        // it answers calls
+  std::uint32_t objectType = 0;           // zero where the object is not on this device
+  bool isActive = false;                  // it answers calls
   std::optional<Crypto::Hash256> ownedBy; // another task, where this one only refers to it
   std::vector<ShownHosting> hostings;
   std::vector<ShownState> states;
@@ -113,7 +115,8 @@ struct ShownDevice
 
 struct ShownWorkspace
 {
-  bool isLoaded = false; // all that this device has of it was read once
+  bool isLoaded = false;    // all that this device has of it was read once
+  bool canShowApps = false; // an app's view can be opened here
   std::vector<ShownTask> tasks;
   std::vector<ShownName> names; // in the order of their bytes
   std::vector<ShownDevice> devices;
@@ -128,6 +131,9 @@ struct ShownWorkspace
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
 // ── In words ──
+
+/// The pattern, with the parts where it has {}, in order. What is in a part is only text.
+[[nodiscard]] std::string Filled(std::string_view _pattern, std::initializer_list<std::string_view> _parts) noexcept;
 
 /// Eight hexadecimal digits in two groups: enough to tell your own things apart, and too few to go by when someone else
 /// made one of them.

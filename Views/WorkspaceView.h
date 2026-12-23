@@ -171,7 +171,7 @@ private:
   std::vector<std::string> m_texts;
   Page m_page = Page::Task;
   std::optional<Crypto::Hash256> m_task;
-  bool m_isTaskAwaited = false; // it was opened before the workspace had it
+  bool m_isTaskAwaited = false;            // it was opened before the workspace had it
   std::optional<Crypto::Hash256> m_app;    // in the frame of the open task
   std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
   bool m_isChangingGoal = false;

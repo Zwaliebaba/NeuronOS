@@ -90,9 +90,9 @@ public:
     AddService<GateCore::Gate>("Gate");
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
-    m_simulation.AddProgram("RuntimeService",
-                            [_signer](Platform::Port& _port)
-                            { return std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer); });
+    m_simulation.AddProgram(
+      "RuntimeService", [_signer](Platform::Port& _port)
+      { return std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer); });
     m_simulation.AddProgram("Screen",
                             [this](Platform::Port& _port)
                             {

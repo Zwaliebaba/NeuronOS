@@ -62,7 +62,8 @@ constexpr std::array LETTERS{
   Strokes{U'5', 56, "M 45 66 L 14 66 L 12 37 Q 18 43 28 43 Q 47 43 47 24 Q 47 4 28 4 Q 13 4 8 14"},
   Strokes{U'6', 56, "M 43 61 Q 38 66 31 66 Q 9 66 9 26 M 28 42 Q 9 42 9 23 Q 9 4 28 4 Q 47 4 47 23 Q 47 42 28 42"},
   Strokes{U'7', 56, "M 8 66 L 48 66 L 22 4"},
-  Strokes{U'8', 56, "M 28 66 Q 12 66 12 51 Q 12 36 28 36 Q 44 36 44 51 Q 44 66 28 66 M 28 36 Q 8 36 8 20 Q 8 4 28 4 Q 48 4 48 20 Q 48 36 28 36"},
+  Strokes{U'8', 56,
+          "M 28 66 Q 12 66 12 51 Q 12 36 28 36 Q 44 36 44 51 Q 44 66 28 66 M 28 36 Q 8 36 8 20 Q 8 4 28 4 Q 48 4 48 20 Q 48 36 28 36"},
   Strokes{U'9', 56, "M 13 9 Q 18 4 25 4 Q 47 4 47 44 M 28 28 Q 47 28 47 47 Q 47 66 28 66 Q 9 66 9 47 Q 9 28 28 28"},
   Strokes{U':', 24, "D 12 5 D 12 41"},
   Strokes{U';', 24, "M 13 5 L 8 -8 D 12 41"},
@@ -143,11 +144,13 @@ constexpr std::array LETTERS{
   Strokes{U'\u00D7', 50, "M 10 15 L 40 45 M 10 45 L 40 15"},
   Strokes{U'\u00D8', 74, "M 37 66 Q 9 66 9 35 Q 9 4 37 4 Q 65 4 65 35 Q 65 66 37 66 M 14 2 L 60 68"},
   Strokes{U'\u00DF', 56, "M 11 4 L 11 48 Q 11 66 28 66 Q 44 66 44 52 Q 44 40 28 38 Q 48 36 48 20 Q 48 4 28 4 L 24 4"},
-  Strokes{U'\u00E6', 86, "M 41 25 L 77 25 Q 77 46 59 46 Q 41 46 41 25 Q 41 4 60 4 Q 71 4 76 12 M 41 25 Q 41 46 25 46 Q 9 46 9 25 Q 9 4 25 4 Q 41 4 41 25"},
+  Strokes{U'\u00E6', 86,
+          "M 41 25 L 77 25 Q 77 46 59 46 Q 41 46 41 25 Q 41 4 60 4 Q 71 4 76 12 M 41 25 Q 41 46 25 46 Q 9 46 9 25 Q 9 4 25 4 Q 41 4 41 25"},
   Strokes{U'\u00F8', 56, "M 28 46 Q 9 46 9 25 Q 9 4 28 4 Q 47 4 47 25 Q 47 46 28 46 M 10 0 L 46 50"},
   Strokes{U'\u0131', 22, "M 11 46 L 11 4"},
   Strokes{U'\u0152', 96, "M 86 66 L 37 66 Q 9 66 9 35 Q 9 4 37 4 L 87 4 M 52 66 L 52 4 M 52 36 L 82 36"},
-  Strokes{U'\u0153', 90, "M 45 25 L 81 25 Q 81 46 63 46 Q 45 46 45 25 Q 45 4 64 4 Q 75 4 80 12 M 27 46 Q 9 46 9 25 Q 9 4 27 4 Q 45 4 45 25 Q 45 46 27 46"},
+  Strokes{U'\u0153', 90,
+          "M 45 25 L 81 25 Q 81 46 63 46 Q 45 46 45 25 Q 45 4 64 4 Q 75 4 80 12 M 27 46 Q 9 46 9 25 Q 9 4 27 4 Q 45 4 45 25 Q 45 46 27 46"},
   Strokes{U'\u2013', 50, "M 6 26 L 44 26"},
   Strokes{U'\u2014', 88, "M 6 26 L 82 26"},
   Strokes{U'\u2018', 22, "M 13 67 L 8 54"},
@@ -169,8 +172,10 @@ struct Mark
   std::string_view path;
 };
 constexpr std::array MARKS{
-  Mark{'`', "M -7 67 L 4 57"},          Mark{'\'', "M 7 67 L -4 57"},
-  Mark{'^', "M -10 57 L 0 67 L 10 57"}, Mark{':', "D -9 63 D 9 63"},
+  Mark{'`', "M -7 67 L 4 57"},
+  Mark{'\'', "M 7 67 L -4 57"},
+  Mark{'^', "M -10 57 L 0 67 L 10 57"},
+  Mark{':', "D -9 63 D 9 63"},
   Mark{'~', "M -12 59 L -4 65 L 4 59 L 12 65"},
   Mark{'o', "M 0 71 Q -7 71 -7 64 Q -7 57 0 57 Q 7 57 7 64 Q 7 71 0 71"},
   Mark{',', "M 0 4 L 0 -4 Q 8 -4 8 -10 Q 8 -17 -4 -16"},
@@ -185,20 +190,24 @@ struct Marked
   char mark;
 };
 constexpr std::array MARKED_LETTERS{
-  Marked{U'\u00C0', U'A', '`'},  Marked{U'\u00C1', U'A', '\''}, Marked{U'\u00C2', U'A', '^'},       Marked{U'\u00C3', U'A', '~'},
-  Marked{U'\u00C4', U'A', ':'},  Marked{U'\u00C5', U'A', 'o'},  Marked{U'\u00C7', U'C', ','},       Marked{U'\u00C8', U'E', '`'},
-  Marked{U'\u00C9', U'E', '\''}, Marked{U'\u00CA', U'E', '^'},  Marked{U'\u00CB', U'E', ':'},       Marked{U'\u00CC', U'I', '`'},
-  Marked{U'\u00CD', U'I', '\''}, Marked{U'\u00CE', U'I', '^'},  Marked{U'\u00CF', U'I', ':'},       Marked{U'\u00D1', U'N', '~'},
-  Marked{U'\u00D2', U'O', '`'},  Marked{U'\u00D3', U'O', '\''}, Marked{U'\u00D4', U'O', '^'},       Marked{U'\u00D5', U'O', '~'},
-  Marked{U'\u00D6', U'O', ':'},  Marked{U'\u00D9', U'U', '`'},  Marked{U'\u00DA', U'U', '\''},      Marked{U'\u00DB', U'U', '^'},
-  Marked{U'\u00DC', U'U', ':'},  Marked{U'\u00DD', U'Y', '\''}, Marked{U'\u00E0', U'a', '`'},       Marked{U'\u00E1', U'a', '\''},
-  Marked{U'\u00E2', U'a', '^'},  Marked{U'\u00E3', U'a', '~'},  Marked{U'\u00E4', U'a', ':'},       Marked{U'\u00E5', U'a', 'o'},
-  Marked{U'\u00E7', U'c', ','},  Marked{U'\u00E8', U'e', '`'},  Marked{U'\u00E9', U'e', '\''},      Marked{U'\u00EA', U'e', '^'},
-  Marked{U'\u00EB', U'e', ':'},  Marked{U'\u00EC', U'\u0131', '`'}, Marked{U'\u00ED', U'\u0131', '\''}, Marked{U'\u00EE', U'\u0131', '^'},
-  Marked{U'\u00EF', U'\u0131', ':'}, Marked{U'\u00F1', U'n', '~'}, Marked{U'\u00F2', U'o', '`'},     Marked{U'\u00F3', U'o', '\''},
-  Marked{U'\u00F4', U'o', '^'},  Marked{U'\u00F5', U'o', '~'},  Marked{U'\u00F6', U'o', ':'},       Marked{U'\u00F9', U'u', '`'},
-  Marked{U'\u00FA', U'u', '\''}, Marked{U'\u00FB', U'u', '^'},  Marked{U'\u00FC', U'u', ':'},       Marked{U'\u00FD', U'y', '\''},
-  Marked{U'\u00FF', U'y', ':'},
+  Marked{U'\u00C0', U'A', '`'},      Marked{U'\u00C1', U'A', '\''},     Marked{U'\u00C2', U'A', '^'},
+  Marked{U'\u00C3', U'A', '~'},      Marked{U'\u00C4', U'A', ':'},      Marked{U'\u00C5', U'A', 'o'},
+  Marked{U'\u00C7', U'C', ','},      Marked{U'\u00C8', U'E', '`'},      Marked{U'\u00C9', U'E', '\''},
+  Marked{U'\u00CA', U'E', '^'},      Marked{U'\u00CB', U'E', ':'},      Marked{U'\u00CC', U'I', '`'},
+  Marked{U'\u00CD', U'I', '\''},     Marked{U'\u00CE', U'I', '^'},      Marked{U'\u00CF', U'I', ':'},
+  Marked{U'\u00D1', U'N', '~'},      Marked{U'\u00D2', U'O', '`'},      Marked{U'\u00D3', U'O', '\''},
+  Marked{U'\u00D4', U'O', '^'},      Marked{U'\u00D5', U'O', '~'},      Marked{U'\u00D6', U'O', ':'},
+  Marked{U'\u00D9', U'U', '`'},      Marked{U'\u00DA', U'U', '\''},     Marked{U'\u00DB', U'U', '^'},
+  Marked{U'\u00DC', U'U', ':'},      Marked{U'\u00DD', U'Y', '\''},     Marked{U'\u00E0', U'a', '`'},
+  Marked{U'\u00E1', U'a', '\''},     Marked{U'\u00E2', U'a', '^'},      Marked{U'\u00E3', U'a', '~'},
+  Marked{U'\u00E4', U'a', ':'},      Marked{U'\u00E5', U'a', 'o'},      Marked{U'\u00E7', U'c', ','},
+  Marked{U'\u00E8', U'e', '`'},      Marked{U'\u00E9', U'e', '\''},     Marked{U'\u00EA', U'e', '^'},
+  Marked{U'\u00EB', U'e', ':'},      Marked{U'\u00EC', U'\u0131', '`'}, Marked{U'\u00ED', U'\u0131', '\''},
+  Marked{U'\u00EE', U'\u0131', '^'}, Marked{U'\u00EF', U'\u0131', ':'}, Marked{U'\u00F1', U'n', '~'},
+  Marked{U'\u00F2', U'o', '`'},      Marked{U'\u00F3', U'o', '\''},     Marked{U'\u00F4', U'o', '^'},
+  Marked{U'\u00F5', U'o', '~'},      Marked{U'\u00F6', U'o', ':'},      Marked{U'\u00F9', U'u', '`'},
+  Marked{U'\u00FA', U'u', '\''},     Marked{U'\u00FB', U'u', '^'},      Marked{U'\u00FC', U'u', ':'},
+  Marked{U'\u00FD', U'y', '\''},     Marked{U'\u00FF', U'y', ':'},
 };
 
 /// The sines of 0, 15, 30, 45, 60, 75 and 90 degrees, in thousandths: a quarter of an ellipse in six lines.
@@ -294,10 +303,10 @@ private:
       const auto sideY = static_cast<std::int32_t>(across * m_halfWidth / length);
       const auto line = [](std::int32_t _x, std::int32_t _y)
       { return Segment{.kind = SegmentKind::Line, .first = {}, .second = {}, .end = {.x = _x, .y = _y}}; };
-      m_outline.push_back({.start = {.x = m_at.x + sideX, .y = m_at.y + sideY},
-                           .isClosed = true,
-                           .segments = {line(_end.x + sideX, _end.y + sideY), line(_end.x - sideX, _end.y - sideY),
-                                        line(m_at.x - sideX, m_at.y - sideY)}});
+      m_outline.push_back(
+        {.start = {.x = m_at.x + sideX, .y = m_at.y + sideY},
+         .isClosed = true,
+         .segments = {line(_end.x + sideX, _end.y + sideY), line(_end.x - sideX, _end.y - sideY), line(m_at.x - sideX, m_at.y - sideY)}});
     }
     Dot(_end, m_halfWidth);
     m_at = _end;
@@ -335,7 +344,7 @@ private:
   [[nodiscard]] static std::int64_t RootOf(std::int64_t _square) noexcept
   {
     std::int64_t root = 0;
-    for (std::int64_t bit = std::int64_t{1} << 20u; bit != 0; bit /= 2)
+    for (std::int64_t bit = std::int64_t{1024} * 1024; bit != 0; bit /= 2)
     {
       if ((root + bit) * (root + bit) <= _square)
       {
@@ -392,9 +401,8 @@ private:
     pen.Draw(letter->path);
     Pen marking(_halfWidth, {.x = letter->advance * UNITS_PER_LINE / 2, .y = isRaised ? CAPITAL_LINES * UNITS_PER_LINE : 0});
     marking.Draw(mark->path);
-    face.glyphs.push_back({.codePoint = static_cast<std::uint32_t>(marked.codePoint),
-                           .advance = letter->advance * UNITS_PER_LINE,
-                           .outline = pen.Take()});
+    face.glyphs.push_back(
+      {.codePoint = static_cast<std::uint32_t>(marked.codePoint), .advance = letter->advance * UNITS_PER_LINE, .outline = pen.Take()});
     std::ranges::move(marking.Take(), std::back_inserter(face.glyphs.back().outline));
   }
   std::ranges::sort(face.glyphs, {}, &Drawing::Glyph::codePoint);

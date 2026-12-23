@@ -31,22 +31,19 @@ const Moment& CallBook::Now() const noexcept
 
 void CallBook::AskStore(const Encoding::RuntimeToStore& _request, OnStoreAnswer _onAnswer) noexcept
 {
-  Ask(Neighbor::Store, Encoding::WriteRuntimeToStore(_request),
-      [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+  Ask(Neighbor::Store, Encoding::WriteRuntimeToStore(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
       { onAnswer(AnswerIn(Encoding::ReadRuntimeToStoreAnswer(_record))); });
 }
 
 void CallBook::AskBroker(const Encoding::RuntimeToBroker& _request, OnBrokerAnswer _onAnswer) noexcept
 {
-  Ask(Neighbor::Broker, Encoding::WriteRuntimeToBroker(_request),
-      [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+  Ask(Neighbor::Broker, Encoding::WriteRuntimeToBroker(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
       { onAnswer(AnswerIn(Encoding::ReadRuntimeToBrokerAnswer(_record))); });
 }
 
 void CallBook::AskScreen(const Encoding::RuntimeToScreen& _request, OnScreenAnswer _onAnswer) noexcept
 {
-  Ask(Neighbor::Screen, Encoding::WriteRuntimeToScreen(_request),
-      [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+  Ask(Neighbor::Screen, Encoding::WriteRuntimeToScreen(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
       { onAnswer(AnswerIn(Encoding::ReadRuntimeToScreenAnswer(_record))); });
 }
 

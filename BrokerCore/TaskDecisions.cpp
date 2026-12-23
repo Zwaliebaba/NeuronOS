@@ -472,9 +472,8 @@ void TaskDecisions::Tell(const std::shared_ptr<Asked>& _asked, const Encoding::A
         isMissing = isMissing || task == nullptr || (!sensitive && sensitive.error() == Refusal::CreationMissing);
         if (task != nullptr && std::holds_alternative<Encoding::DecidedByOneDevice>(task->mode))
         {
-          known.tasks.push_back({.task = name,
-                                 .isSensitive = sensitive.value_or(true),
-                                 .isDecidedHere = identity.authority.MayDecide(*task, identity.Self())});
+          known.tasks.push_back(
+            {.task = name, .isSensitive = sensitive.value_or(true), .isDecidedHere = identity.authority.MayDecide(*task, identity.Self())});
         }
       }
       for (const auto& [name, decision] : identity.credentials.HostingDecisions())

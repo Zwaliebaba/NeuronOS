@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <format>
 #include <string_view>
 
 namespace Neuron::Views
@@ -296,13 +295,9 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t height = std::max(0, m_room.height - top - foot);
   m_side.top = top;
   m_side.visible = height;
-  _maker.Begin({.control = Control::Panel, .number = TASKS_PANEL}, Units(0, top, _width, height),
-               {.role = Drawing::Role::List,
-                .states = ItemState::CLIPS,
-                .name = "Tasks",
-                .value = {},
-                .scrollUnits = m_side.at,
-                .contentUnits = 0});
+  _maker.Begin(
+    {.control = Control::Panel, .number = TASKS_PANEL}, Units(0, top, _width, height),
+    {.role = Drawing::Role::List, .states = ItemState::CLIPS, .name = "Tasks", .value = {}, .scrollUnits = m_side.at, .contentUnits = 0});
   std::int32_t y = 0;
   for (const ShownTask& task : _workspace.tasks)
   {
@@ -310,8 +305,7 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     const bool isOpen = m_page == Page::Task && m_task == task.task;
     const std::string words = TaskWords(task);
     _maker.Begin(target, Units(8, y, _width - 16, TASK_ROW),
-                 Plain(Drawing::Role::ListItem, words,
-                       ItemState::ACTIONABLE | ItemState::FOCUSABLE | (isOpen ? ItemState::SELECTED : 0u)));
+                 Plain(Drawing::Role::ListItem, words, ItemState::ACTIONABLE | ItemState::FOCUSABLE | (isOpen ? ItemState::SELECTED : 0u)));
     if (isOpen || m_pointed == target)
     {
       _maker.Fill(Units(0, 0, _width - 16, TASK_ROW - 4), 8, isOpen ? Palette::CARD : Palette::SOFT);
@@ -324,10 +318,10 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     {
       marked += object.states.size();
     }
-    under += std::format(" · {} {}", task.objects.size(), task.objects.size() == 1 ? "object" : "objects");
+    under += Filled(" · {} {}", {std::to_string(task.objects.size()), task.objects.size() == 1 ? "object" : "objects"});
     if (marked != 0)
     {
-      under += std::format(" · {} to look at", marked);
+      under += Filled(" · {} to look at", {std::to_string(marked)});
     }
     _maker.Line(under, 10, 28, _width - 36, QUIET);
     if (m_focus == target)
@@ -341,8 +335,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   y += DrawStates(_maker, _workspace, _workspace.states, 16, y + 8, inside);
   if (_workspace.tasks.empty())
   {
-    y += _maker.Paragraph(_workspace.isLoaded ? "Nothing here yet. Write above what you want to get done." : "Reading your workspace …", 16, y + 8,
-                          inside, QUIET);
+    y += _maker.Paragraph(_workspace.isLoaded ? "Nothing here yet. Write above what you want to get done." : "Reading your workspace …", 16,
+                          y + 8, inside, QUIET);
   }
   _maker.SetContent(y);
   _maker.End();
@@ -355,7 +349,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   _maker.End();
 }
 
-void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _left, WorkspacePicture& _outPicture) noexcept
+void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _left,
+                             WorkspacePicture& _outPicture) noexcept
 {
   const std::int32_t noticeHeight = m_words.empty() ? 0 : NOTICE_UNITS;
   const std::int32_t panelWidth = m_room.width - _left;
@@ -363,13 +358,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t width = std::min(panelWidth - 2 * MARGIN, CONTENT_WIDTH_MAX);
   m_main.top = 0;
   m_main.visible = height;
-  _maker.Begin({.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
-               {.role = Drawing::Role::Group,
-                .states = ItemState::CLIPS,
-                .name = {},
-                .value = {},
-                .scrollUnits = m_main.at,
-                .contentUnits = 0});
+  _maker.Begin(
+    {.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
+    {.role = Drawing::Role::Group, .states = ItemState::CLIPS, .name = {}, .value = {}, .scrollUnits = m_main.at, .contentUnits = 0});
   std::int32_t content = 0;
   switch (m_page)
   {
@@ -407,8 +398,8 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
   }
 }
 
-std::int32_t WorkspaceView::DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
-                                       std::int32_t _y, std::int32_t _width) noexcept
+std::int32_t WorkspaceView::DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target, std::int32_t _y,
+                                       std::int32_t _width) noexcept
 {
   if (m_naming != _target)
   {
@@ -426,7 +417,7 @@ std::int32_t WorkspaceView::DrawNaming(ListMaker& _maker, const ShownWorkspace& 
   {
     if (std::ranges::contains(name.targets, _target))
     {
-      old.Add({.control = Control::ClearName, .first = _target, .number = NumberOfText(name.name)}, std::format("Drop “{}”", name.name));
+      old.Add({.control = Control::ClearName, .first = _target, .number = NumberOfText(name.name)}, Filled("Drop “{}”", {name.name}));
     }
   }
   y = old.Below();
@@ -450,7 +441,8 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   else if (_task.goals.size() > 1)
   {
     // Written apart on two devices. Both stand here until one is chosen.
-    y += _maker.Paragraph("This goal was written on two devices while they were apart. Which one do you mean?", MARGIN, y, _width, TEXT) + 8;
+    y +=
+      _maker.Paragraph("This goal was written on two devices while they were apart. Which one do you mean?", MARGIN, y, _width, TEXT) + 8;
     const auto count = static_cast<std::int32_t>(std::min<std::size_t>(_task.goals.size(), 3));
     const std::int32_t cardWidth = (_width - (count - 1) * GAP) / count;
     std::int32_t tallest = 0;
@@ -468,8 +460,8 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
                    Plain(Drawing::Role::Group, _task.goals[index]));
       _maker.Fill(Units(0, 0, cardWidth, cardHeight), 10, Palette::CARD);
       static_cast<void>(_maker.Paragraph(_task.goals[index], CARD_PADDING, CARD_PADDING, cardWidth - 2 * CARD_PADDING, BOLD));
-      _maker.Button({.control = Control::KeepGoal, .first = _task.task, .number = NumberOfText(_task.goals[index])}, "Keep this one", CARD_PADDING,
-                    cardHeight - CARD_PADDING - BUTTON_UNITS, ButtonLook::Plain);
+      _maker.Button({.control = Control::KeepGoal, .first = _task.task, .number = NumberOfText(_task.goals[index])}, "Keep this one",
+                    CARD_PADDING, cardHeight - CARD_PADDING - BUTTON_UNITS, ButtonLook::Plain);
       _maker.End();
     }
     y += ((static_cast<std::int32_t>(_task.goals.size()) - 1) / count + 1) * (cardHeight + GAP);
@@ -480,8 +472,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   }
 
   // How the task stands, and what can be done with it.
-  const Tones tones =
-    _task.isSensitive ? Tones{Palette::SOFT, Palette::ACTION} : Tones{Palette::NEUTRAL_SOFT, Palette::INK};
+  const Tones tones = _task.isSensitive ? Tones{Palette::SOFT, Palette::ACTION} : Tones{Palette::NEUTRAL_SOFT, Palette::INK};
   std::int32_t x = MARGIN + _maker.Mark(_task.isSensitive ? "Sensitive" : "Not sensitive", MARGIN, y, tones.ground, tones.ink) + 6;
   if (_task.isFinished)
   {
@@ -489,7 +480,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   }
   if (!_task.isDecidedHere)
   {
-    _maker.Line(std::format("Decided on {}", DeviceWords(_workspace, _task.decidedBy)), x + 4, y + 3, MARGIN + _width - x - 4, QUIET);
+    _maker.Line(Filled("Decided on {}", {DeviceWords(_workspace, _task.decidedBy)}), x + 4, y + 3, MARGIN + _width - x - 4, QUIET);
   }
   y += MARK_UNITS + 8;
   y += DrawStates(_maker, _workspace, _task.states, MARGIN, y, _width);
@@ -527,12 +518,18 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     for (const Crypto::Hash256& app : _task.apps)
     {
       const std::string names = NamesOf(_workspace, app);
-      const std::string words = names.empty() ? std::format("App {}", ShortWords(app)) : names;
+      const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
+      if (!_workspace.canShowApps)
+      {
+        _maker.Line(words, MARGIN, y, _width, TEXT);
+        y += 24;
+        continue;
+      }
       const bool isOpen = m_app == app;
       apps.Add({.control = isOpen ? Control::CloseApp : Control::OpenApp, .first = app, .second = _task.task},
-               std::format("{} {}", isOpen ? "Close" : "Open", words));
+               Filled("{} {}", {isOpen ? "Close" : "Open", words}));
     }
-    y = apps.Below();
+    y = std::max(y, apps.Below());
   }
   if (m_app && std::ranges::contains(_task.apps, *m_app))
   {
@@ -560,11 +557,11 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
   const bool hasName = !NamesOf(_workspace, _object.object).empty();
   _maker.Line(ObjectWords(_workspace, _object), CARD_PADDING, y, inside, BOLD);
   y += LineHeight(BOLD.sizeUnits) + 2;
-  std::string under = hasName ? std::format("{} {}", KindWords(_object), ShortWords(_object.object)) : std::string("It has no name yet");
+  std::string under = hasName ? Filled("{} {}", {KindWords(_object), ShortWords(_object.object)}) : std::string("It has no name yet");
   if (_object.ownedBy)
   {
     const ShownTask* owner = FindTask(_workspace, *_object.ownedBy);
-    under += std::format(" · belongs to {}", owner != nullptr ? std::format("“{}”", TaskWords(*owner)) : "another task");
+    under += Filled(" · belongs to {}", {owner != nullptr ? Filled("“{}”", {TaskWords(*owner)}) : "another task"});
   }
   _maker.Line(under, CARD_PADDING, y, inside, QUIET);
   y += LineHeight(QUIET.sizeUnits) + 8;
@@ -574,8 +571,8 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
   {
     constexpr std::string_view STOP = "Stop …";
     const std::int32_t stopWidth = _task.isDecidedHere ? WidthAtMost(STOP, 14, 700) + 24 : 0;
-    _maker.Line(std::format("Runs on {} until {}{}", DeviceWords(_workspace, hosting.host), TimeWords(hosting.expiresAtNanoseconds),
-                            hosting.isByApproval ? ", as you approved" : ""),
+    _maker.Line(Filled("Runs on {} until {}{}", {DeviceWords(_workspace, hosting.host), TimeWords(hosting.expiresAtNanoseconds),
+                                                 hosting.isByApproval ? ", as you approved" : ""}),
                 CARD_PADDING, y + 6, inside - stopWidth - 8, TEXT);
     if (stopWidth != 0)
     {
@@ -598,8 +595,8 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
       if (MayHost(device) && !std::ranges::contains(_object.hostings, device.device, &ShownHosting::host))
       {
         row.Add({.control = Control::Host, .first = _object.object, .second = device.device},
-                std::format("Let {} run it{}", DeviceWords(_workspace, device.device),
-                            device.role == Encoding::DeviceRole::Node && _task.isSensitive ? " …" : ""));
+                Filled("Let {} run it{}", {DeviceWords(_workspace, device.device),
+                                           device.role == Encoding::DeviceRole::Node && _task.isSensitive ? " …" : ""}));
       }
     }
   }
@@ -613,46 +610,46 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
 std::int32_t WorkspaceView::DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
 {
   std::int32_t y = MARGIN + _maker.Paragraph("Names", MARGIN, MARGIN, _width, TITLE) + 4;
-  y += _maker.Paragraph("The names you gave, on every device of yours. A name says what something is to you, and allows nothing.", MARGIN, y,
-                        _width, QUIET) +
+  y += _maker.Paragraph("The names you gave, on every device of yours. A name says what something is to you, and allows nothing.", MARGIN,
+                        y, _width, QUIET) +
        12;
   const auto wordsOf = [&_workspace](const Crypto::Hash256& _target) -> std::string
   {
     if (const ShownDevice* device = FindDevice(_workspace, _target))
     {
-      return std::format("{} {}", device->role == Encoding::DeviceRole::Node ? "Node" : "Device", ShortWords(_target));
+      return Filled("{} {}", {device->role == Encoding::DeviceRole::Node ? "Node" : "Device", ShortWords(_target)});
     }
     if (const ShownTask* task = FindTask(_workspace, _target))
     {
-      return std::format("Task: {}", TaskWords(*task));
+      return Filled("Task: {}", {TaskWords(*task)});
     }
     for (const ShownTask& task : _workspace.tasks)
     {
       const auto found = std::ranges::find(task.objects, _target, &ShownObject::object);
       if (found != task.objects.end())
       {
-        return std::format("{} {} in “{}”", KindWords(*found), ShortWords(_target), TaskWords(task));
+        return Filled("{} {} in “{}”", {KindWords(*found), ShortWords(_target), TaskWords(task)});
       }
       if (std::ranges::contains(task.apps, _target))
       {
-        return std::format("App {} in “{}”", ShortWords(_target), TaskWords(task));
+        return Filled("App {} in “{}”", {ShortWords(_target), TaskWords(task)});
       }
     }
-    return std::format("Something that is in none of your tasks, {}", ShortWords(_target));
+    return Filled("Something that is in none of your tasks, {}", {ShortWords(_target)});
   };
   for (const ShownName& name : _workspace.names)
   {
     if (name.targets.size() == 1)
     {
-      _maker.Line(std::format("“{}”", name.name), MARGIN, y, _width / 3 - 8, BOLD);
+      _maker.Line(Filled("“{}”", {name.name}), MARGIN, y, _width / 3 - 8, BOLD);
       _maker.Line(wordsOf(name.targets.front()), MARGIN + _width / 3, y + 1, _width - _width / 3, TEXT);
       y += 30;
       continue;
     }
     // One name for several things, given apart. Side by side, and nothing is chosen for you.
     y += 4;
-    y += _maker.Paragraph(std::format("“{}” leads to {} things. It was given on devices that were apart. Which one do you mean?", name.name,
-                                      name.targets.size()),
+    y += _maker.Paragraph(Filled("“{}” leads to {} things. It was given on devices that were apart. Which one do you mean?",
+                                 {name.name, std::to_string(name.targets.size())}),
                           MARGIN, y, _width, BOLD) +
          8;
     const auto count = static_cast<std::int32_t>(std::min<std::size_t>(name.targets.size(), 3));
@@ -701,10 +698,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
                  Plain(Drawing::Role::Group, DeviceWords(_workspace, device.device)));
     const std::size_t ground = _maker.Reserve();
     std::int32_t inner = CARD_PADDING;
-    _maker.Line(std::format("{}{}", DeviceWords(_workspace, device.device), device.isThisDevice ? "  (this device)" : ""), CARD_PADDING, inner,
+    _maker.Line(Filled("{}{}", {DeviceWords(_workspace, device.device), device.isThisDevice ? "  (this device)" : ""}), CARD_PADDING, inner,
                 inside, BOLD);
     inner += LineHeight(BOLD.sizeUnits) + 2;
-    _maker.Line(std::format("{}{}", RoleWords(device), hasName ? std::format(" · {}", ShortWords(device.device)) : ""), CARD_PADDING, inner,
+    _maker.Line(Filled("{}{}", {RoleWords(device), hasName ? Filled(" · {}", {ShortWords(device.device)}) : ""}), CARD_PADDING, inner,
                 inside, QUIET);
     inner += LineHeight(QUIET.sizeUnits) + 8;
     inner += DrawStates(_maker, _workspace, device.states, CARD_PADDING, inner, inside);
@@ -737,6 +734,12 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
   if (!_workspace.rootKeys.empty())
   {
     y += 8;
+    if (_workspace.rootKeys.size() == 1)
+    {
+      y += _maker.Paragraph("You have one root key left. If you lose it, you can no longer remove a device or replace a key.", MARGIN, y,
+                            _width, {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}) +
+           8;
+    }
     _maker.Line("ROOT KEYS THAT COUNT", MARGIN, y, _width, SECTION);
     y += 24;
     for (const Crypto::Hash256& key : _workspace.rootKeys)
@@ -813,7 +816,7 @@ bool WorkspaceView::TakeText(const std::vector<std::uint8_t>& _text) noexcept
 {
   TextField* field = FocusedField();
   const std::string text(_text.begin(), _text.end());
-  if (field == nullptr || !WorkspaceCore::IsPlainText(text))
+  if (field == nullptr || !m_focus || !WorkspaceCore::IsPlainText(text))
   {
     return false;
   }
@@ -847,8 +850,10 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
   {
     const auto before = [field](std::uint32_t _at)
     {
-      while (_at != 0 && !Drawing::IsCodePointBoundary(field->text, --_at))
+      _at -= _at != 0 ? 1 : 0;
+      while (!Drawing::IsCodePointBoundary(field->text, _at))
       {
+        --_at; // the start is one
       }
       return _at;
     };
@@ -891,7 +896,7 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
       }
       return false;
     case Key::Enter:
-      if (!_key.isRepeated)
+      if (!_key.isRepeated && m_focus)
       {
         const Target target = *m_focus;
         const Control act = target.control == Control::NewTaskField ? Control::CreateTask
@@ -921,8 +926,8 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
     return true;
   case Key::PageDown:
   case Key::PageUp:
-    m_main.at = std::clamp(m_main.at + (key == Key::PageDown ? 1 : -1) * m_main.visible * 3 / 4, 0,
-                           std::max(0, m_main.content - m_main.visible));
+    m_main.at =
+      std::clamp(m_main.at + (key == Key::PageDown ? 1 : -1) * m_main.visible * 3 / 4, 0, std::max(0, m_main.content - m_main.visible));
     return true;
   default:
     return false;
@@ -964,7 +969,8 @@ bool WorkspaceView::Take(const Encoding::ScreenInput& _input, const ShownWorkspa
     const bool isSide = target && (target->control == Control::OpenTask ||
                                    (target->control == Control::Panel && (target->number == TASKS_PANEL || target->number == SIDE_PANEL)));
     Scroll& scroll = isSide ? m_side : m_main;
-    const std::int32_t at = std::clamp(scroll.at + scrolled->downSteps / Drawing::STEPS_PER_UNIT, 0, std::max(0, scroll.content - scroll.visible));
+    const std::int32_t at =
+      std::clamp(scroll.at + scrolled->downSteps / Drawing::STEPS_PER_UNIT, 0, std::max(0, scroll.content - scroll.visible));
     return std::exchange(scroll.at, at) != at;
   }
   if (const auto* pressed = std::get_if<Encoding::PointerPressed>(&_input))

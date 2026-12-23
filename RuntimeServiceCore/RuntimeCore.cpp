@@ -655,11 +655,8 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     break;
   }
   case Neighbor::Placement:
-    // Placement asks nothing (ADR-111).
-    answer(std::vector<std::uint8_t>{});
-    break;
   case Neighbor::Screen:
-    // It is the workspace that answers the screen (WorkspaceHost.h).
+    // Placement asks nothing (ADR-111), and the workspace answers the screen (WorkspaceHost.h).
     answer(std::vector<std::uint8_t>{});
     break;
   case Neighbor::Instance:

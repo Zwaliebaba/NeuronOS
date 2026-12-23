@@ -99,15 +99,16 @@ public:
 private:
   static void ExpectWideEnough(const Drawing::FontSet& _fonts, const std::string& _text, std::uint32_t _weight)
   {
-    const Drawing::TextBlock block{.origin = {},
-                                   .widthSteps = 100000 * Drawing::STEPS_PER_UNIT / 64,
-                                   .alignment = Drawing::TextAlignment::Start,
-                                   .wrap = Drawing::TextWrap::None,
-                                   .overflow = Drawing::TextOverflow::Show,
-                                   .lineCountMax = 0,
-                                   .lineHeightSteps = 0,
-                                   .selection = {},
-                                   .runs = {{.style = {.weight = _weight, .sizeSteps = 100 * Drawing::STEPS_PER_UNIT, .color = {}}, .text = _text}}};
+    const Drawing::TextBlock block{
+      .origin = {},
+      .widthSteps = 100000 * Drawing::STEPS_PER_UNIT / 64,
+      .alignment = Drawing::TextAlignment::Start,
+      .wrap = Drawing::TextWrap::None,
+      .overflow = Drawing::TextOverflow::Show,
+      .lineCountMax = 0,
+      .lineHeightSteps = 0,
+      .selection = {},
+      .runs = {{.style = {.weight = _weight, .sizeSteps = 100 * Drawing::STEPS_PER_UNIT, .color = {}}, .text = _text}}};
     const Drawing::TextLayout layout(block, _fonts);
     const std::int64_t guessed = std::int64_t{Views::WidthAtMost(_text, 100, _weight)} * Drawing::STEPS_PER_UNIT;
     if (layout.WidthSteps() > guessed)

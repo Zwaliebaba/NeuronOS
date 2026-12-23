@@ -112,8 +112,8 @@ struct Fixture
           const auto said = Encoding::ReadScreenToRuntime(arrived->record);
           Assert::IsTrue(said.has_value());
           heard.push_back(std::get<Encoding::TakeInput>(*said));
-          const auto answer = Encoding::WriteScreenToRuntimeAnswer(
-            {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}});
+          const auto answer =
+            Encoding::WriteScreenToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}});
           Assert::IsTrue(answer.has_value() && runtime->Calls().Answer(arrived->call, *answer).has_value());
         }
         else

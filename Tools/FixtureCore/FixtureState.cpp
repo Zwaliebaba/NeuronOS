@@ -343,15 +343,14 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .isInteractive = true,
                                                              .signingKeys = centerKey.group,
                                                              .unwrappingKeys = centerUnwrapping.group}});
-  names.edgeDevice = addEvent({.restsOn = {names.identity},
-                               .hadSeen = {names.centerDevice},
-                               .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
-                                                           .nodePlace = _input.isEdgeHome
-                                                                          ? std::nullopt
-                                                                          : std::optional(Encoding::NodePlace::OnPremises),
-                                                           .isInteractive = _input.isEdgeHome,
-                                                           .signingKeys = edgeKey.group,
-                                                           .unwrappingKeys = edgeUnwrapping.group}});
+  names.edgeDevice =
+    addEvent({.restsOn = {names.identity},
+              .hadSeen = {names.centerDevice},
+              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+                                          .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
+                                          .isInteractive = _input.isEdgeHome,
+                                          .signingKeys = edgeKey.group,
+                                          .unwrappingKeys = edgeUnwrapping.group}});
   // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.
   const Encoding::LogPosition position;
 

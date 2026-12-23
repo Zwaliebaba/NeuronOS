@@ -59,7 +59,8 @@ public:
 
   [[nodiscard]] std::vector<Crypto::Hash256> Keys() const noexcept override;
   [[nodiscard]] bool IsStandIn() const noexcept override;
-  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _subject) noexcept override;
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey,
+                                                              const Crypto::Hash256& _subject) noexcept override;
 
 private:
   FixtureSeed m_seed;

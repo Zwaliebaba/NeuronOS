@@ -224,8 +224,8 @@ void ListMaker::Fill(const Drawing::Rectangle& _box, std::int32_t _radius, Drawi
 
 void ListMaker::Border(const Drawing::Rectangle& _box, std::int32_t _radius, Drawing::Color _color, std::int32_t _width) noexcept
 {
-  m_commands.emplace_back(Drawing::DrawBorder{
-    .box = _box, .radiusSteps = _radius * STEPS_PER_UNIT, .widthSteps = _width * STEPS_PER_UNIT, .color = _color});
+  m_commands.emplace_back(
+    Drawing::DrawBorder{.box = _box, .radiusSteps = _radius * STEPS_PER_UNIT, .widthSteps = _width * STEPS_PER_UNIT, .color = _color});
 }
 
 void ListMaker::Line(std::string_view _text, std::int32_t _x, std::int32_t _y, std::int32_t _width, const TextLook& _look) noexcept

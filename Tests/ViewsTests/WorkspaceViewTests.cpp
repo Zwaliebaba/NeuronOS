@@ -69,7 +69,8 @@ struct Seat
   template <class Wish> [[nodiscard]] Wish Wanted()
   {
     const auto wish = view.TakeWish();
-    Assert::IsTrue(wish && std::holds_alternative<Wish>(*wish), L"something else was wanted, or nothing");
+    Assert::IsTrue(wish.has_value(), L"nothing was wanted");
+    Assert::IsTrue(std::holds_alternative<Wish>(*wish), L"something else was wanted");
     return std::get<Wish>(*wish);
   }
 
@@ -156,7 +157,8 @@ public:
       {
         seat.Hit(Key::Tab);
         for (const Drawing::Command& command : CommandsOf(seat.Look()))
-          if (const auto* item = std::get_if<Drawing::BeginItem>(&command); item != nullptr && (item->states & Drawing::ItemState::FOCUSED) != 0)
+          if (const auto* item = std::get_if<Drawing::BeginItem>(&command);
+              item != nullptr && (item->states & Drawing::ItemState::FOCUSED) != 0)
             focused.push_back(item->id);
       }
       std::ranges::sort(focused);
@@ -268,6 +270,31 @@ public:
     Assert::IsTrue(TextIn(list).contains("Decided on “Desk”"));
     Assert::IsTrue(ButtonsIn(list, "Mark not sensitive …").empty());
     Assert::IsTrue(ButtonsIn(list, "Let “Edge” run it …").empty());
+  }
+
+  TEST_METHOD(OneRootKeyLeftIsSaid)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    Assert::IsFalse(TextIn(seat.Look()).contains("one root key left"));
+    seat.workspace.rootKeys.pop_back();
+    Assert::IsTrue(TextIn(seat.Look()).contains("one root key left"));
+  }
+
+  TEST_METHOD(AnAppIsOpenedInAFrameOfItsTask)
+  {
+    Seat seat;
+    seat.workspace.tasks[0].apps = {Named(40)};
+    seat.workspace.names.push_back({.name = "Calendar", .targets = {Named(40)}});
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("“Calendar”"));
+    seat.workspace.canShowApps = true;
+    seat.Press("Open “Calendar”");
+    Assert::IsTrue(seat.Wanted<Views::ShowAppWish>() == Views::ShowAppWish{.app = Named(40), .task = Named(10)});
+    const auto open = seat.view.Draw(seat.workspace);
+    Assert::IsTrue(open && open->frameItem && open->frame.width > 0 && open->frame.height > 0);
+    seat.Press("Paint the fence");
+    const auto other = seat.view.Draw(seat.workspace);
+    Assert::IsTrue(other && !other->frameItem, L"the app of one task is shown in another");
   }
 
   TEST_METHOD(EveryRoomThereCanBeIsDrawn)

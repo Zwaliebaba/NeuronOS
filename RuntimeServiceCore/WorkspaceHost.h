@@ -138,8 +138,8 @@ private:
 
   bool m_hasStarted = false;
   bool m_hasScreen = false;
-  bool m_isDirty = true;        // what is on the screen is not what there is
-  bool m_isPictureOut = false;  // and the screen has not answered it yet
+  bool m_isDirty = true;       // what is on the screen is not what there is
+  bool m_isPictureOut = false; // and the screen has not answered it yet
   std::uint64_t m_lastPicture = 0;
   std::uint64_t m_inputSince = 0; // the first picture without the last question: what was meant for that one goes nowhere
   std::uint64_t m_lastQuestion = 0;
@@ -147,7 +147,7 @@ private:
 
   bool m_isListed = false; // the store was asked for both, to the end
   bool m_isListing = false;
-  bool m_hasUnlisted = false; // something came that may be another
+  bool m_hasUnlisted = false;             // something came that may be another
   std::set<Crypto::Hash256> m_candidates; // to be a workspace
   std::set<Crypto::Hash256> m_foundTasks;
   std::optional<Encoding::DevicesKnown> m_devices;

@@ -32,10 +32,9 @@ inline constexpr std::uint64_t MILLISECOND = 1'000'000;
 inline constexpr std::uint64_t SECOND = 1'000 * MILLISECOND;
 inline constexpr std::string_view COMMAND_LINE = "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200";
 /// What an installation has where nobody sits: every service but the screen.
-inline constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT - 1> SERVICE_PROGRAMS{"ObjectStore", "Gate", "Broker", "Placement",
-                                                                                            "RuntimeService"};
-inline constexpr std::string_view COMMAND_LINE_WITH_SCREEN =
-  "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on";
+inline constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT - 1> SERVICE_PROGRAMS{"ObjectStore", "Gate", "Broker",
+                                                                                                "Placement", "RuntimeService"};
+inline constexpr std::string_view COMMAND_LINE_WITH_SCREEN = "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on";
 /// Who calls whom once everything runs without a screen: each planned channel both ways, and the runtime its instance.
 inline constexpr std::size_t GREETING_COUNT = 2 * (LauncherCore::SERVICE_CHANNELS.size() - 1) + 1;
 

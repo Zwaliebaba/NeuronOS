@@ -242,8 +242,7 @@ std::expected<void, Platform::PortFault> Launcher::StartService(std::size_t _ind
   Encoding::ServiceStart start{.service = plan.service, .channels = {InstallationProcess::Launcher}, .ownAddress = {}, .peerAddress = {}};
   for (const PlannedChannel& channel : SERVICE_CHANNELS)
   {
-    if (const InstallationProcess other = OtherEnd(channel, plan.service);
-        other != InstallationProcess::Launcher && IsThere(other))
+    if (const InstallationProcess other = OtherEnd(channel, plan.service); other != InstallationProcess::Launcher && IsThere(other))
     {
       start.channels.push_back(other);
     }

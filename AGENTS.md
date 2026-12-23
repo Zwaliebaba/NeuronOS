@@ -194,6 +194,7 @@ Encoding                ← references PCode, Crypto, CoreLibrary: the canonical
 │                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 │   └── WorkspaceCore   ← and Merge: the workspace, tasks and names as merge objects (ADR-087)
+│       └── Views       ← and Drawing, Platform's headers: what NeuronCore itself shows and asks, as lists to draw (ADR-107)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
@@ -201,9 +202,10 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 <Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
 ├── LauncherCore, GateCore, PlacementCore
+├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
 ├── BrokerCore          ← and Session, Rules
 ├── ObjectStoreCore     ← and Sync, Rules
-├── RuntimeServiceCore  ← and Runtime, Merge, Rules
+├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
@@ -226,7 +228,8 @@ Tests/
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
 │                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
 │                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
-│                         ObjectStoreCoreTests with stores that sync (ADR-087)
+│                         ObjectStoreCoreTests with stores that sync (ADR-087); ViewsTests ScreenCore, which has the letters
+│                         the views guess the width of (ADR-107)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)

@@ -86,7 +86,8 @@ struct Desk
     {
       for (DescribedItem& item : picture->Describe())
       {
-        if (item.layer == _layer && !item.visible.IsEmpty() && (item.name.contains(_words) || item.value.contains(_words) || item.text.contains(_words)))
+        if (item.layer == _layer && !item.visible.IsEmpty() &&
+            (item.name.contains(_words) || item.value.contains(_words) || item.text.contains(_words)))
         {
           seen.push_back(std::move(item));
         }
@@ -119,8 +120,8 @@ struct Desk
     {
       for (const DescribedItem& item : picture->Describe())
       {
-        Logger::WriteMessage(std::format("{} {} '{}' '{}' {} {}\n", static_cast<int>(item.layer), static_cast<int>(item.role), item.name, item.value, item.text,
-                                         item.visible.IsEmpty() ? "unseen" : "")
+        Logger::WriteMessage(std::format("{} {} '{}' '{}' {} {}\n", static_cast<int>(item.layer), static_cast<int>(item.role), item.name,
+                                         item.value, item.text, item.visible.IsEmpty() ? "unseen" : "")
                                .c_str());
       }
     }
@@ -204,6 +205,7 @@ public:
     desk.CreateTask(Side::Center, "Book a trip to Lisbon");
     desk.Await(Side::Edge, "Book a trip to Lisbon");
     // And back: the other person's machine changes it, and the first shows that.
+    desk.Press(Side::Edge, "Book a trip to Lisbon");
     desk.Press(Side::Edge, "Mark finished");
     desk.Await(Side::Center, "Open it again");
     desk.CreateTask(Side::Edge, "Paint the fence");
@@ -292,6 +294,12 @@ public:
     Desk desk(6, Desk::WithNode{});
     desk.Await(Side::Center, "Runs on Node");
     desk.pair.Simulation().RunFor(5 * SECOND);
+    // A goal makes it a task like any other, with a workspace to be in.
+    desk.Press(Side::Center, "Change the goal");
+    desk.Type(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Save");
+    desk.AwaitGone(Side::Center, "Save");
+    desk.Await(Side::Center, "Count the votes");
     desk.Press(Side::Center, "Mark sensitive …");
     desk.Await(Side::Center, "Not now", ScreenLayer::Request);
     desk.Answer(Side::Center, "Mark it sensitive");

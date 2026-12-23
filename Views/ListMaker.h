@@ -44,7 +44,7 @@ enum class Control : std::uint8_t
   NameField, // for the thing `first`
   StartNaming,
   SaveName,
-  ClearName, // the name at `number`
+  ClearName,  // the name at `number`
   KeepTarget, // of the name at `number`, the target `first`
   Host,       // the object `first` on the device `second`
   StopHosting,

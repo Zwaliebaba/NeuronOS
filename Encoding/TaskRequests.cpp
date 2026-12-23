@@ -68,7 +68,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.List(_known.tasks, 0, ASKED_TASKS_MAX, [&_archive](auto& _task) { Describe(_archive, _task); });
   _archive.List(_known.hostings, 0, KNOWN_HOSTINGS_MAX, [&_archive](auto& _hosting) { Describe(_archive, _hosting); });
   const auto isOutOfOrder = [](const Crypto::Hash256& _one, const Crypto::Hash256& _next) { return _one >= _next; };
-  _archive.Require(std::ranges::adjacent_find(_known.tasks, isOutOfOrder, &KnownTask::task) == _known.tasks.end(), EncodingFault::NotInOrder);
+  _archive.Require(std::ranges::adjacent_find(_known.tasks, isOutOfOrder, &KnownTask::task) == _known.tasks.end(),
+                   EncodingFault::NotInOrder);
   _archive.Require(std::ranges::adjacent_find(_known.hostings, isOutOfOrder, &KnownHosting::decision) == _known.hostings.end(),
                    EncodingFault::NotInOrder);
 }

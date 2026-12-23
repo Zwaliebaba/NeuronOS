@@ -95,12 +95,13 @@ struct BandWords
     spoken += run.text;
   }
   std::vector<Drawing::Command> commands;
-  commands.emplace_back(Drawing::BeginItem{.id = 1,
-                                           .role = _words.isQuestion ? Drawing::Role::Alert : Drawing::Role::Status,
-                                           .states = 0,
-                                           .box = {.x = 0, .y = 0, .width = width, .height = height},
-                                           .scroll = {},
-                                           .description = {.name = std::move(spoken), .value = {}, .help = {}, .language = "en", .range = {}}});
+  commands.emplace_back(
+    Drawing::BeginItem{.id = 1,
+                       .role = _words.isQuestion ? Drawing::Role::Alert : Drawing::Role::Status,
+                       .states = 0,
+                       .box = {.x = 0, .y = 0, .width = width, .height = height},
+                       .scroll = {},
+                       .description = {.name = std::move(spoken), .value = {}, .help = {}, .language = "en", .range = {}}});
   const Color ground = _words.isQuestion ? QUESTION : BAND;
   commands.emplace_back(Drawing::FillRectangle{.box = {.x = 0, .y = 0, .width = width, .height = BAND_STEPS}, .color = ground});
   if (_words.isQuestion)
@@ -165,23 +166,22 @@ struct BandWords
   { return !_part.IsEmpty() && Drawing::Intersect(_part, _room) == _part; };
   const bool areItemsSeen =
     std::ranges::all_of(_scene.Items(), [&](const Drawing::SceneItem& _item) { return isInside(_item.box, _item.visible); });
-  return areItemsSeen &&
-         std::ranges::all_of(_scene.Elements(),
-                             [&](const Drawing::SceneElement& _element)
-                             {
-                               const auto* text = std::get_if<Drawing::TextBlock>(&_scene.Commands()[_element.command]);
-                               if (text == nullptr)
-                               {
-                                 return true;
-                               }
-                               const Drawing::TextLayout& layout = _scene.LayoutOf(_element);
-                               const std::int64_t top = _element.originYSteps + text->origin.y;
-                               const std::int64_t left = _element.originXSteps + text->origin.x;
-                               const PixelRectangle box =
-                                 scale.BoxToPixels(left, top, std::max<std::int64_t>(text->widthSteps, STEPS_PER_UNIT), layout.HeightSteps());
-                               return !layout.IsCut() && layout.WidthSteps() <= text->widthSteps && isInside(box, _element.clip) &&
-                                      isInside(box, _scene.Items()[_element.item].box);
-                             });
+  return areItemsSeen && std::ranges::all_of(_scene.Elements(),
+                                             [&](const Drawing::SceneElement& _element)
+                                             {
+                                               const auto* text = std::get_if<Drawing::TextBlock>(&_scene.Commands()[_element.command]);
+                                               if (text == nullptr)
+                                               {
+                                                 return true;
+                                               }
+                                               const Drawing::TextLayout& layout = _scene.LayoutOf(_element);
+                                               const std::int64_t top = _element.originYSteps + text->origin.y;
+                                               const std::int64_t left = _element.originXSteps + text->origin.x;
+                                               const PixelRectangle box = scale.BoxToPixels(
+                                                 left, top, std::max<std::int64_t>(text->widthSteps, STEPS_PER_UNIT), layout.HeightSteps());
+                                               return !layout.IsCut() && layout.WidthSteps() <= text->widthSteps &&
+                                                      isInside(box, _element.clip) && isInside(box, _scene.Items()[_element.item].box);
+                                             });
 }
 
 [[nodiscard]] Encoding::ScreenPlace PlaceIn(const Drawing::Scene& _scene, Encoding::ScreenLayer _layer, Drawing::PixelPoint _point) noexcept

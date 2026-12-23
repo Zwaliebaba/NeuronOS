@@ -7,7 +7,6 @@
 #include "Encoding/Keys.h"
 
 #include <algorithm>
-#include <format>
 #include <string_view>
 #include <variant>
 
@@ -16,14 +15,9 @@ namespace Neuron::Views
 namespace
 {
 
-template <class... Fns> struct Overloaded : Fns...
+[[nodiscard]] std::string WithNumber(std::string_view _words, const Crypto::Hash256& _name) noexcept
 {
-  using Fns::operator()...;
-};
-
-[[nodiscard]] std::string WithNumber(std::string _words, const Crypto::Hash256& _name) noexcept
-{
-  return std::format("{}\n{}", std::move(_words), LongWords(_name));
+  return Filled("{}\n{}", {_words, LongWords(_name)});
 }
 
 [[nodiscard]] std::string DeviceInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept
@@ -33,13 +27,13 @@ template <class... Fns> struct Overloaded : Fns...
   {
     words += " (this device)";
   }
-  return WithNumber(std::move(words), _device);
+  return WithNumber(words, _device);
 }
 
 [[nodiscard]] std::string TaskInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
 {
   const ShownTask* task = FindTask(_workspace, _task);
-  return WithNumber(task != nullptr ? std::format("“{}”", TaskWords(*task)) : "A task that is not in your workspace", _task);
+  return WithNumber(task != nullptr ? Filled("“{}”", {TaskWords(*task)}) : "A task that is not in your workspace", _task);
 }
 
 [[nodiscard]] std::string ObjectInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _object) noexcept
@@ -57,7 +51,7 @@ template <class... Fns> struct Overloaded : Fns...
 
 [[nodiscard]] QuestionLine KeyLine(const Crypto::Hash256& _rootKey) noexcept
 {
-  return {.label = "Signed with", .text = std::format("Your root key {}", LongWords(_rootKey))};
+  return {.label = "Signed with", .text = Filled("Your root key {}", {LongWords(_rootKey)})};
 }
 
 [[nodiscard]] bool AddKeyLine(QuestionText& _text, std::string_view _label, const Encoding::KeyGroup& _keys) noexcept
@@ -72,18 +66,18 @@ template <class... Fns> struct Overloaded : Fns...
 
 [[nodiscard]] std::string LinkWords(const Encoding::ItemLink& _link) noexcept
 {
-  return std::format("Number {} of what it signed", _link.number);
+  return Filled("Number {} of what it signed", {std::to_string(_link.number)});
 }
 
 /// What becomes of the work a device did while it was suspended.
-[[nodiscard]] std::string AcceptedWords(
-  const std::variant<Encoding::AcceptNothing, Encoding::AcceptEverything, Encoding::AcceptUpTo>& _accepted) noexcept
+[[nodiscard]] std::string
+AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEverything, Encoding::AcceptUpTo>& _accepted) noexcept
 {
-  return std::visit(Overloaded{[](const Encoding::AcceptNothing&) -> std::string { return "Nothing of it counts"; },
-                               [](const Encoding::AcceptEverything&) -> std::string { return "All of it counts"; },
-                               [](const Encoding::AcceptUpTo& _upTo)
-                               { return std::format("It counts up to number {} of what it signed", _upTo.last.number); }},
-                    _accepted);
+  if (const auto* upTo = std::get_if<Encoding::AcceptUpTo>(&_accepted))
+  {
+    return Filled("It counts up to number {} of what it signed", {std::to_string(upTo->last.number)});
+  }
+  return std::holds_alternative<Encoding::AcceptEverything>(_accepted) ? "All of it counts" : "Nothing of it counts";
 }
 
 [[nodiscard]] std::string RoleWords(const Encoding::AddDevice& _added) noexcept
@@ -100,6 +94,77 @@ template <class... Fns> struct Overloaded : Fns...
   return "A device that keeps all your work";
 }
 
+/// Puts what an event does into the question. False if it is an event that is not asked for on a screen yet: an identity's
+/// first one, a suspension, the switch to new root keys, the accepted algorithms and the recovery key.
+[[nodiscard]] bool SayEvent(QuestionText& _text, const Encoding::KeyEvent& _event, const ShownWorkspace& _workspace) noexcept
+{
+  if (const auto* added = std::get_if<Encoding::AddDevice>(&_event.body))
+  {
+    _text.title = "Add a device to your identity?";
+    _text.lines = {{.label = "Role", .text = RoleWords(*added)},
+                   {.label = "Someone sits at it", .text = added->isInteractive ? "Yes: it may give approvals and publish apps" : "No"}};
+    _text.approveLabel = "Add it";
+    // Compare it with what the new device shows: nothing else says which machine this is.
+    return AddKeyLine(_text, "Its key", added->signingKeys);
+  }
+  if (const auto* lift = std::get_if<Encoding::LiftSuspension>(&_event.body))
+  {
+    _text.title = "End the suspension of a device?";
+    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, lift->device)},
+                   {.label = "Work it did meanwhile", .text = AcceptedWords(lift->accepted)}};
+    _text.approveLabel = "End the suspension";
+    return true;
+  }
+  if (const auto* remove = std::get_if<Encoding::RemoveDevice>(&_event.body))
+  {
+    _text.title = "Remove a device for good?";
+    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, remove->device)},
+                   {.label = "What it signed counts", .text = Filled("Up to {}", {LinkWords(remove->cut)})},
+                   {.label = "What it decided",
+                    .text = remove->heir ? Filled("Is decided from now on by {}", {DeviceInFull(_workspace, remove->heir->device)})
+                                         : std::string("Is frozen until you name a device that takes over")}};
+    if (!remove->keeps.empty())
+    {
+      _text.lines.push_back({.label = "Suspensions it gave", .text = Filled("{} of them stay", {std::to_string(remove->keeps.size())})});
+    }
+    _text.approveLabel = "Remove it";
+    return true;
+  }
+  if (const auto* named = std::get_if<Encoding::NameHeir>(&_event.body))
+  {
+    _text.title = "Let a device take over from a removed one?";
+    _text.lines = {{.label = "Removed device", .text = DeviceInFull(_workspace, named->removedDevice)},
+                   {.label = "Taken over by", .text = DeviceInFull(_workspace, named->heir.device)},
+                   {.label = "From", .text = LinkWords(named->heir.start)}};
+    _text.approveLabel = "Let it take over";
+    return true;
+  }
+  if (const auto* replace = std::get_if<Encoding::ReplaceRootKey>(&_event.body))
+  {
+    _text.title = "Replace one of your root keys?";
+    _text.lines = {{.label = "This key stops counting", .text = LongWords(replace->removedKey)},
+                   {.label = "What it approved", .text = "Ends with it"}};
+    _text.approveLabel = "Replace it";
+    return AddKeyLine(_text, "This key counts from now on", replace->addedKey);
+  }
+  if (const auto* lower = std::get_if<Encoding::LowerTimeFloor>(&_event.body))
+  {
+    _text.title = "Accept an earlier time?";
+    _text.lines = {{.label = "Times count from", .text = TimeWords(lower->timeNanoseconds)}};
+    _text.approveLabel = "Accept it";
+    return true;
+  }
+  if (const auto* accept = std::get_if<Encoding::AcceptHeldWork>(&_event.body))
+  {
+    _text.title = "Accept work that was held for review?";
+    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, accept->device)},
+                   {.label = "Its work counts", .text = Filled("Up to {}", {LinkWords(accept->last)})}};
+    _text.approveLabel = "Accept it";
+    return true;
+  }
+  return false;
+}
+
 } // namespace
 
 std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
@@ -112,77 +177,7 @@ std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event,
   }
   QuestionText text;
   text.isSigned = true;
-  const bool isSaid = std::visit(
-    Overloaded{
-      [&](const Encoding::AddDevice& _added)
-      {
-        text.title = "Add a device to your identity?";
-        text.lines = {{.label = "Role", .text = RoleWords(_added)},
-                      {.label = "Someone sits at it", .text = _added.isInteractive ? "Yes: it may give approvals and publish apps" : "No"}};
-        text.approveLabel = "Add it";
-        // Compare it with what the new device shows: nothing else says which machine this is.
-        return AddKeyLine(text, "Its key", _added.signingKeys);
-      },
-      [&](const Encoding::LiftSuspension& _lift)
-      {
-        text.title = "End the suspension of a device?";
-        text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, _lift.device)},
-                      {.label = "Work it did meanwhile", .text = AcceptedWords(_lift.accepted)}};
-        text.approveLabel = "End the suspension";
-        return true;
-      },
-      [&](const Encoding::RemoveDevice& _remove)
-      {
-        text.title = "Remove a device for good?";
-        text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, _remove.device)},
-                      {.label = "What it signed counts", .text = std::format("Up to {}", LinkWords(_remove.cut))},
-                      {.label = "What it decided",
-                       .text = _remove.heir ? std::format("Is decided from now on by {}", DeviceInFull(_workspace, _remove.heir->device))
-                                            : std::string("Is frozen until you name a device that takes over")}};
-        if (!_remove.keeps.empty())
-        {
-          text.lines.push_back({.label = "Suspensions it gave", .text = std::format("{} of them stay", _remove.keeps.size())});
-        }
-        text.approveLabel = "Remove it";
-        return true;
-      },
-      [&](const Encoding::NameHeir& _named)
-      {
-        text.title = "Let a device take over from a removed one?";
-        text.lines = {{.label = "Removed device", .text = DeviceInFull(_workspace, _named.removedDevice)},
-                      {.label = "Taken over by", .text = DeviceInFull(_workspace, _named.heir.device)},
-                      {.label = "From", .text = LinkWords(_named.heir.start)}};
-        text.approveLabel = "Let it take over";
-        return true;
-      },
-      [&](const Encoding::ReplaceRootKey& _replace)
-      {
-        text.title = "Replace one of your root keys?";
-        text.lines = {{.label = "This key stops counting", .text = LongWords(_replace.removedKey)},
-                      {.label = "What it approved", .text = "Ends with it"}};
-        text.approveLabel = "Replace it";
-        return AddKeyLine(text, "This key counts from now on", _replace.addedKey);
-      },
-      [&](const Encoding::LowerTimeFloor& _lower)
-      {
-        text.title = "Accept an earlier time?";
-        text.lines = {{.label = "Times count from", .text = TimeWords(_lower.timeNanoseconds)}};
-        text.approveLabel = "Accept it";
-        return true;
-      },
-      [&](const Encoding::AcceptHeldWork& _accept)
-      {
-        text.title = "Accept work that was held for review?";
-        text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, _accept.device)},
-                      {.label = "Its work counts", .text = std::format("Up to {}", LinkWords(_accept.last))}};
-        text.approveLabel = "Accept it";
-        return true;
-      },
-      // An identity's first event, a suspension, the switch to new root keys, the accepted algorithms and the recovery key
-      // are not asked for on a screen yet, so a request for one is no request of yours.
-      [](const auto&) { return false; }},
-    event->body);
-  if (!isSaid)
+  if (!SayEvent(text, *event, _workspace))
   {
     return std::nullopt;
   }
@@ -200,26 +195,29 @@ std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approv
   QuestionText text;
   text.isSigned = true;
   text.lines.push_back({.label = "Task", .text = TaskInFull(_workspace, approval->task)});
-  std::visit(Overloaded{[&](const Encoding::AllowHosting& _allow)
-                        {
-                          text.title = "Let a node work on a sensitive task?";
-                          text.lines.push_back({.label = "Node", .text = DeviceInFull(_workspace, _allow.host)});
-                          for (const Crypto::Hash256& object : _allow.objects)
-                          {
-                            text.lines.push_back({.label = "It may run and read", .text = ObjectInFull(_workspace, object)});
-                          }
-                          text.lines.push_back({.label = "Until", .text = TimeWords(_allow.expiresAtNanoseconds)});
-                          text.approveLabel = "Allow it";
-                        },
-                        [&](const Encoding::MarkNotSensitive&)
-                        {
-                          text.title = "Mark a task as not sensitive?";
-                          text.lines.push_back({.label = "This means",
-                                                .text = "Your nodes may work on everything the task holds, and ever held, without "
-                                                        "asking you, until you mark it sensitive again."});
-                          text.approveLabel = "Mark it not sensitive";
-                        }},
-             approval->body);
+  if (const auto* allow = std::get_if<Encoding::AllowHosting>(&approval->body))
+  {
+    text.title = "Let a node work on a sensitive task?";
+    text.lines.push_back({.label = "Node", .text = DeviceInFull(_workspace, allow->host)});
+    for (const Crypto::Hash256& object : allow->objects)
+    {
+      text.lines.push_back({.label = "It may run and read", .text = ObjectInFull(_workspace, object)});
+    }
+    text.lines.push_back({.label = "Until", .text = TimeWords(allow->expiresAtNanoseconds)});
+    text.approveLabel = "Allow it";
+  }
+  else if (std::holds_alternative<Encoding::MarkNotSensitive>(approval->body))
+  {
+    text.title = "Mark a task as not sensitive?";
+    text.lines.push_back({.label = "This means",
+                          .text = "Your nodes may work on everything the task holds, and ever held, without "
+                                  "asking you, until you mark it sensitive again."});
+    text.approveLabel = "Mark it not sensitive";
+  }
+  else
+  {
+    return std::nullopt; // nothing is asked for that can't be said
+  }
   text.lines.push_back(KeyLine(approval->approvedBy));
   return text;
 }

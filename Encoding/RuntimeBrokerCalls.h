@@ -259,8 +259,9 @@ struct ObjectCreated
   bool operator==(const ObjectCreated&) const = default;
 };
 
-using RuntimeToBrokerAnswer = ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted,
-                                                         ChangesJudged, DeviceReached, EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated>>;
+using RuntimeToBrokerAnswer =
+  ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached,
+                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated>>;
 
 // ── The broker asks the runtime ──
 

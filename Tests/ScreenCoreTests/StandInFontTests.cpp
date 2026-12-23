@@ -19,8 +19,7 @@ namespace Neuron::ScreenCoreTests
 namespace
 {
 
-constexpr std::u32string_view LETTERS_OF_WESTERN_EUROPE =
-  U"ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßŒœ“”‘’–—…€";
+constexpr std::u32string_view LETTERS_OF_WESTERN_EUROPE = U"ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßŒœ“”‘’–—…€";
 constexpr std::uint32_t WEIGHTS[] = {400, 700};
 
 } // namespace

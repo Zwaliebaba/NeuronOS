@@ -119,7 +119,8 @@ namespace Neuron::ViewsTests
   }
   workspace.devices[0].isThisDevice = true;
   workspace.devices[2].role = Encoding::DeviceRole::Node;
-  workspace.names = {{.name = "Desk", .targets = {Named(2)}}, {.name = "Edge", .targets = {Named(3)}}, {.name = "Laptop", .targets = {Named(1)}}};
+  workspace.names = {
+    {.name = "Desk", .targets = {Named(2)}}, {.name = "Edge", .targets = {Named(3)}}, {.name = "Laptop", .targets = {Named(1)}}};
   workspace.rootKeys = {Named(90), Named(91)};
   Views::ShownTask trip;
   trip.task = Named(10);

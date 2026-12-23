@@ -169,6 +169,7 @@ public:
     Assert::IsTrue(shown.IsAppLeftOut());
     // So is one with no frame.
     Encoding::ShowPicture frameless = PictureWithApp(1, GreedyAppList());
+    Assert::IsTrue(frameless.app.has_value());
     frameless.app->frameItem = 77;
     Assert::IsTrue(MakeShown(frameless).IsAppLeftOut());
 

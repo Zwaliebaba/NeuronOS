@@ -42,28 +42,28 @@ public:
   ListWriter& Box(std::uint32_t _id, const Drawing::Rectangle& _box, Drawing::Color _color)
   {
     Begin(_id, _box);
-    m_commands.emplace_back(Drawing::FillRectangle{
-      .box = {.x = 0, .y = 0, .width = _box.width, .height = _box.height}, .radiusSteps = 0, .color = _color});
+    m_commands.emplace_back(
+      Drawing::FillRectangle{.box = {.x = 0, .y = 0, .width = _box.width, .height = _box.height}, .radiusSteps = 0, .color = _color});
     return *this;
   }
   ListWriter& Begin(std::uint32_t _id, const Drawing::Rectangle& _box)
   {
-    m_commands.emplace_back(Drawing::BeginItem{
-      .id = _id, .role = Drawing::Role::Group, .states = 0, .box = _box, .scroll = {}, .description = {}});
+    m_commands.emplace_back(
+      Drawing::BeginItem{.id = _id, .role = Drawing::Role::Group, .states = 0, .box = _box, .scroll = {}, .description = {}});
     return *this;
   }
   ListWriter& Text(std::string_view _text, std::int32_t _widthUnits, Drawing::Color _color = Drawing::Color{0xFF000000})
   {
-    m_commands.emplace_back(Drawing::TextBlock{
-      .origin = {},
-      .widthSteps = _widthUnits * STEPS,
-      .alignment = Drawing::TextAlignment::Start,
-      .wrap = Drawing::TextWrap::Words,
-      .overflow = Drawing::TextOverflow::Show,
-      .lineCountMax = 0,
-      .lineHeightSteps = 0,
-      .selection = {},
-      .runs = {{.style = {.weight = 400, .sizeSteps = 14 * STEPS, .color = _color}, .text = std::string(_text)}}});
+    m_commands.emplace_back(
+      Drawing::TextBlock{.origin = {},
+                         .widthSteps = _widthUnits * STEPS,
+                         .alignment = Drawing::TextAlignment::Start,
+                         .wrap = Drawing::TextWrap::Words,
+                         .overflow = Drawing::TextOverflow::Show,
+                         .lineCountMax = 0,
+                         .lineHeightSteps = 0,
+                         .selection = {},
+                         .runs = {{.style = {.weight = 400, .sizeSteps = 14 * STEPS, .color = _color}, .text = std::string(_text)}}});
     return *this;
   }
   ListWriter& End()
@@ -85,7 +85,12 @@ private:
 /// A workspace that is one color, with a frame at (100, 100) of 200 by 100.
 inline std::vector<std::uint8_t> WorkspaceList()
 {
-  return ListWriter().Box(WORKSPACE_ITEM, Units(0, 0, 640, 446), WORKSPACE_COLOR).Begin(FRAME_ITEM, Units(100, 100, 200, 100)).End().End().Bytes();
+  return ListWriter()
+    .Box(WORKSPACE_ITEM, Units(0, 0, 640, 446), WORKSPACE_COLOR)
+    .Begin(FRAME_ITEM, Units(100, 100, 200, 100))
+    .End()
+    .End()
+    .Bytes();
 }
 
 /// An app that draws far beyond every side of its frame.

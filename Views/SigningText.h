@@ -41,7 +41,8 @@ struct QuestionText
 [[nodiscard]] std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
                                                          const ShownWorkspace& _workspace) noexcept;
 /// An approval that a root key is to sign.
-[[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
+                                                         const ShownWorkspace& _workspace) noexcept;
 
 /// What takes a press and no root key, because it only takes something away.
 [[nodiscard]] QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept;

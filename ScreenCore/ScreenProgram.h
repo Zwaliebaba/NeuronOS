@@ -59,10 +59,10 @@ public:
 
 private:
   // ── The channels ──
-  [[nodiscard]] std::optional<std::uint32_t> ServeRuntime() noexcept;
-  [[nodiscard]] std::optional<std::uint32_t> ServeLauncher() noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> ServeRuntime(Ipc::ChannelLink& _runtime) noexcept;
+  [[nodiscard]] std::optional<std::uint32_t> ServeLauncher(Ipc::ChannelLink& _launcher) noexcept;
   /// False when it is no call of the runtime's.
-  [[nodiscard]] bool Take(const Ipc::CallArrived& _arrived) noexcept;
+  [[nodiscard]] bool Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _arrived) noexcept;
   void Tell(const Encoding::ScreenInput& _input) noexcept;
   void SendInputs() noexcept;
 

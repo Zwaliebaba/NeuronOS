@@ -230,9 +230,8 @@ void ScreenProgram::OnPointer(const Platform::PointerChanged& _pointer) noexcept
   {
     return;
   }
-  const Encoding::ScreenPlace place = _pointer.action == Platform::PointerAction::Left
-                                        ? Encoding::ScreenPlace{}
-                                        : m_onScreen->PlaceAt({.x = _pointer.x, .y = _pointer.y});
+  const Encoding::ScreenPlace place =
+    _pointer.action == Platform::PointerAction::Left ? Encoding::ScreenPlace{} : m_onScreen->PlaceAt({.x = _pointer.x, .y = _pointer.y});
   switch (_pointer.action)
   {
   case Platform::PointerAction::Pressed:
@@ -337,8 +336,7 @@ bool ScreenProgram::IsQuestionReadable() const noexcept
 
 void ScreenProgram::Tell(const Encoding::ScreenInput& _input) noexcept
 {
-  Encoding::TakeInput taken{
-    .picture = m_onScreen ? m_onScreen->Number() : 0, .isQuestionReadable = IsQuestionReadable(), .input = _input};
+  Encoding::TakeInput taken{.picture = m_onScreen ? m_onScreen->Number() : 0, .isQuestionReadable = IsQuestionReadable(), .input = _input};
   if (m_waiting.size() >= WAITING_INPUTS_MAX)
   {
     // A press without its release, or a word without its middle, is worse than none.
@@ -355,6 +353,7 @@ void ScreenProgram::SendInputs() noexcept
     m_waiting.clear();
     return;
   }
+  Ipc::ChannelLink& runtime = *m_runtime;
   if (!m_isSurfaceTold && m_size.widthPixels > 0 && m_size.heightPixels > 0)
   {
     Encoding::SurfaceChanged room = RoomIn(m_size);
@@ -368,7 +367,7 @@ void ScreenProgram::SendInputs() noexcept
     const auto record = Encoding::WriteScreenToRuntime(m_waiting.front());
     if (record)
     {
-      const auto called = m_runtime->Calls().Call(*record, INPUT_ANSWER_BYTES, Ipc::NO_DEADLINE);
+      const auto called = runtime.Calls().Call(*record, INPUT_ANSWER_BYTES, Ipc::NO_DEADLINE);
       if (!called && called.error() == Ipc::CallFault::Full)
       {
         return; // RoomAgain comes
@@ -378,7 +377,7 @@ void ScreenProgram::SendInputs() noexcept
   }
 }
 
-bool ScreenProgram::Take(const Ipc::CallArrived& _arrived) noexcept
+bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _arrived) noexcept
 {
   auto request = Encoding::ReadRuntimeToScreen(_arrived.record);
   auto* picture = request ? std::get_if<Encoding::ShowPicture>(&*request) : nullptr;
@@ -388,9 +387,8 @@ bool ScreenProgram::Take(const Ipc::CallArrived& _arrived) noexcept
   }
   const bool hasSize = m_size.widthPixels > 0 && m_size.heightPixels > 0;
   auto made = ShownPicture::Make(*picture, m_fonts, hasSize ? m_size : USUAL_WINDOW);
-  Encoding::RuntimeToScreenAnswer answer{.outcome = PCode::Outcome::Rejected,
-                                         .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused),
-                                         .results = {}};
+  Encoding::RuntimeToScreenAnswer answer{
+    .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused), .results = {}};
   if (made)
   {
     answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::PictureShown{.isAppLeftOut = made->IsAppLeftOut()}};
@@ -401,20 +399,20 @@ bool ScreenProgram::Take(const Ipc::CallArrived& _arrived) noexcept
     }
   }
   auto record = Encoding::WriteRuntimeToScreenAnswer(answer);
-  if (!record || !m_runtime->Calls().Answer(_arrived.call, std::move(*record)))
+  if (!record || !_runtime.Calls().Answer(_arrived.call, std::move(*record)))
   {
-    [[maybe_unused]] const auto refused = m_runtime->Calls().Refuse(_arrived.call);
+    [[maybe_unused]] const auto refused = _runtime.Calls().Refuse(_arrived.call);
   }
   return true;
 }
 
-std::optional<std::uint32_t> ScreenProgram::ServeRuntime() noexcept
+std::optional<std::uint32_t> ScreenProgram::ServeRuntime(Ipc::ChannelLink& _runtime) noexcept
 {
-  while (auto event = m_runtime->Calls().NextEvent())
+  while (auto event = _runtime.Calls().NextEvent())
   {
     if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
     {
-      if (!Take(*arrived))
+      if (!Take(_runtime, *arrived))
       {
         return EXIT_BROKEN_CONTRACT;
       }
@@ -431,9 +429,9 @@ std::optional<std::uint32_t> ScreenProgram::ServeRuntime() noexcept
   return std::nullopt;
 }
 
-std::optional<std::uint32_t> ScreenProgram::ServeLauncher() noexcept
+std::optional<std::uint32_t> ScreenProgram::ServeLauncher(Ipc::ChannelLink& _launcher) noexcept
 {
-  while (auto event = m_launcher->Calls().NextEvent())
+  while (auto event = _launcher.Calls().NextEvent())
   {
     if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
     {
@@ -443,8 +441,8 @@ std::optional<std::uint32_t> ScreenProgram::ServeLauncher() noexcept
         return EXIT_BROKEN_CONTRACT;
       }
       // Nothing has to be finished first. The launcher goes by the process's end (ADR-045).
-      [[maybe_unused]] const auto answered = m_launcher->Calls().Answer(arrived->call, {});
-      m_launcher->SendWaiting();
+      [[maybe_unused]] const auto answered = _launcher.Calls().Answer(arrived->call, {});
+      _launcher.SendWaiting();
       return EXIT_ASKED;
     }
     if (const auto* closed = std::get_if<Ipc::ConnectionClosed>(&*event))
@@ -452,7 +450,7 @@ std::optional<std::uint32_t> ScreenProgram::ServeLauncher() noexcept
       return StatusOf(closed->reason);
     }
   }
-  m_launcher->SendWaiting();
+  _launcher.SendWaiting();
   return std::nullopt;
 }
 
@@ -462,17 +460,22 @@ Platform::NextTurn ScreenProgram::Turn() noexcept
   {
     return End(*m_exitStatus);
   }
+  if (!m_launcher)
+  {
+    return End(EXIT_BROKEN_CONTRACT); // Start fails without it
+  }
+  Ipc::ChannelLink& launcher = *m_launcher;
   std::uint64_t deadlineNanoseconds = Platform::WAIT_FOREVER;
   if (m_runtime)
   {
-    if (const auto status = ServeRuntime())
+    if (const auto status = ServeRuntime(*m_runtime))
     {
       return End(*status);
     }
-    if (m_runtime->Calls().IsClosed())
-    {
-      m_runtime.reset();
-    }
+  }
+  if (m_runtime && m_runtime->Calls().IsClosed())
+  {
+    m_runtime.reset();
   }
   SendInputs();
   if (m_runtime)
@@ -481,11 +484,11 @@ Platform::NextTurn ScreenProgram::Turn() noexcept
     deadlineNanoseconds = m_runtime->Calls().NextDeadlineNanoseconds();
   }
   Show();
-  if (const auto status = ServeLauncher())
+  if (const auto status = ServeLauncher(launcher))
   {
     return End(*status);
   }
-  deadlineNanoseconds = std::min(deadlineNanoseconds, m_launcher->Calls().NextDeadlineNanoseconds());
+  deadlineNanoseconds = std::min(deadlineNanoseconds, launcher.Calls().NextDeadlineNanoseconds());
   return {.deadlineNanoseconds = deadlineNanoseconds, .exitStatus = std::nullopt};
 }
 

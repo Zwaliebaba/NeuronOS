@@ -39,7 +39,8 @@ Encoding::Approval HostingApproval(std::vector<Crypto::Hash256> _objects)
           .signer = {.device = Named(1), .certificate = Named(77)},
           .position = {{Named(5)}},
           .issuedAtNanoseconds = 1,
-          .body = Encoding::AllowHosting{.host = Named(3), .objects = std::move(_objects), .expiresAtNanoseconds = 1'800'000'000'000'000'000}};
+          .body =
+            Encoding::AllowHosting{.host = Named(3), .objects = std::move(_objects), .expiresAtNanoseconds = 1'800'000'000'000'000'000}};
 }
 
 Views::QuestionText TextOf(const Encoding::Approval& _approval)
@@ -265,7 +266,8 @@ public:
          {ScreenCore::WindowSize{1280, 720, 96}, {1024, 600, 96}, {2560, 1440, 192}, {1500, 900, 144}, {700, 560, 96}})
     {
       const Encoding::SurfaceChanged surface = ScreenCore::RoomIn(window);
-      const Views::Room room{.width = static_cast<std::int32_t>(surface.widthSteps / 64), .height = static_cast<std::int32_t>(surface.heightSteps / 64)};
+      const Views::Room room{.width = static_cast<std::int32_t>(surface.widthSteps / 64),
+                             .height = static_cast<std::int32_t>(surface.heightSteps / 64)};
       Views::WorkspaceView behind;
       behind.SetRoom(room);
       const auto workspacePicture = behind.Draw(workspace);

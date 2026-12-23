@@ -158,12 +158,9 @@ void ObjectReader::Pump(const Crypto::Hash256& _object) noexcept
   }
   if (entry->content == ReadContent::Yes)
   {
-    const auto next = std::ranges::find_if(entry->changes,
-                                           [](const HeldChange& _change)
-                                           {
-                                             return CountsNow(_change.verdict) && !_change.isUnreadable && !_change.isMissing &&
-                                                    _change.readChunks < _change.chunks.size();
-                                           });
+    const auto next = std::ranges::find_if(
+      entry->changes, [](const HeldChange& _change)
+      { return CountsNow(_change.verdict) && !_change.isUnreadable && !_change.isMissing && _change.readChunks < _change.chunks.size(); });
     if (next != entry->changes.end())
     {
       ReadChunk(_object, *entry, static_cast<std::size_t>(next - entry->changes.begin()));
@@ -415,7 +412,7 @@ void ObjectReader::Build(const Crypto::Hash256& _object, Entry& _entry) noexcept
   _entry.state.heldCount = 0;
   _entry.state.unreadableCount = 0;
   _entry.state.missingCount = 0;
-  const bool isMerge = std::holds_alternative<Encoding::MergeMode>(_entry.state.creation->mode);
+  const bool isMerge = _entry.state.creation && std::holds_alternative<Encoding::MergeMode>(_entry.state.creation->mode);
   const bool isWanted = _entry.content == ReadContent::Yes && isMerge;
   _entry.document.reset();
   if (isWanted)
@@ -425,10 +422,10 @@ void ObjectReader::Build(const Crypto::Hash256& _object, Entry& _entry) noexcept
   const auto take = [&_entry](const HeldChange& _change, bool _hasContent)
   {
     // One that is taken without its content is passed over, so that what follows it is not lost with it.
-    static_cast<void>(_entry.document->Take({.change = _change.name,
-                                             .follows = _change.follows,
-                                             .content = _hasContent ? std::span<const std::uint8_t>(_change.content)
-                                                                    : std::span<const std::uint8_t>{}}));
+    static_cast<void>(
+      _entry.document->Take({.change = _change.name,
+                             .follows = _change.follows,
+                             .content = _hasContent ? std::span<const std::uint8_t>(_change.content) : std::span<const std::uint8_t>{}}));
   };
   for (const HeldChange& change : _entry.changes)
   {
@@ -515,38 +512,37 @@ void ObjectReader::Seal(const Crypto::Hash256& _object, WorkspaceCore::WrittenEd
       commit.objectType = entry->state.creation->objectType;
       commit.contentVersion = CONTENT_VERSION;
       commit.chunks = {{.address = Crypto::HashOf(Crypto::HashKind::Chunk, *chunk), .epoch = epoch->epoch, .writer = epoch->writer}};
-      m_calls.AskStore(
-        Encoding::KeepChunk{.object = _object, .chunk = *std::move(chunk)},
-        [this, _object, commit = std::move(commit)](std::optional<Encoding::RuntimeToStoreAnswer>&& _kept)
-        {
-          const auto* kept = DoneIn<Encoding::ChunkKept>(_kept);
-          if (kept == nullptr || kept->name != commit.chunks.front().address)
-          {
-            EndWrite(_object, _kept ? _kept->outcome : PCode::Outcome::TimedOut, _kept ? _kept->detail : 0);
-            return;
-          }
-          m_calls.AskBroker(
-            commit,
-            [this, _object](std::optional<Encoding::RuntimeToBrokerAnswer>&& _committed)
-            {
-              Entry* writing = Find(_object);
-              if (writing != nullptr && _committed && _committed->outcome == PCode::Outcome::Rejected &&
-                  _committed->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::EpochEnded) && !writing->writes.empty() &&
-                  !std::exchange(writing->writes.front().hasSealedAgain, true))
-              {
-                // The epoch ended between the sealing and the commit. The edit is made once more over what is known now.
-                writing->isBusy = false;
-                writing->isAtEnd = false;
-                Pump(_object);
-                return;
-              }
-              if (writing != nullptr)
-              {
-                writing->isAtEnd = false; // and it is read back, as if another device had written it
-              }
-              EndWrite(_object, _committed ? _committed->outcome : PCode::Outcome::TimedOut, _committed ? _committed->detail : 0);
-            });
-        });
+      m_calls.AskStore(Encoding::KeepChunk{.object = _object, .chunk = *std::move(chunk)},
+                       [this, _object, commit = std::move(commit)](std::optional<Encoding::RuntimeToStoreAnswer>&& _kept)
+                       {
+                         const auto* kept = DoneIn<Encoding::ChunkKept>(_kept);
+                         if (kept == nullptr || kept->name != commit.chunks.front().address)
+                         {
+                           EndWrite(_object, _kept ? _kept->outcome : PCode::Outcome::TimedOut, _kept ? _kept->detail : 0);
+                           return;
+                         }
+                         m_calls.AskBroker(commit,
+                                           [this, _object](std::optional<Encoding::RuntimeToBrokerAnswer>&& _committed)
+                                           {
+                                             Entry* writing = Find(_object);
+                                             if (writing != nullptr && _committed && _committed->outcome == PCode::Outcome::Rejected &&
+                                                 _committed->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::EpochEnded) &&
+                                                 !writing->writes.empty() && !std::exchange(writing->writes.front().hasSealedAgain, true))
+                                             {
+                                               // The epoch ended between the sealing and the commit. The edit is made once more over what is known now.
+                                               writing->isBusy = false;
+                                               writing->isAtEnd = false;
+                                               Pump(_object);
+                                               return;
+                                             }
+                                             if (writing != nullptr)
+                                             {
+                                               writing->isAtEnd = false; // and it is read back, as if another device had written it
+                                             }
+                                             EndWrite(_object, _committed ? _committed->outcome : PCode::Outcome::TimedOut,
+                                                      _committed ? _committed->detail : 0);
+                                           });
+                       });
     });
 }
 

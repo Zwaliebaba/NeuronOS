@@ -454,7 +454,8 @@ Platform::NextTurn RuntimeProgram::EndTurn() noexcept
     }
   }
   Platform::NextTurn next;
-  next.deadlineNanoseconds = m_isEnding ? Ipc::NO_DEADLINE : std::min(m_core.NextDeadlineNanoseconds(), m_workspace.NextDeadlineNanoseconds());
+  next.deadlineNanoseconds =
+    m_isEnding ? Ipc::NO_DEADLINE : std::min(m_core.NextDeadlineNanoseconds(), m_workspace.NextDeadlineNanoseconds());
   for (auto& [key, link] : m_links)
   {
     link.link->SendWaiting();

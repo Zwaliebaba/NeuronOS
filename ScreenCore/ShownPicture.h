@@ -57,7 +57,7 @@ struct DescribedItem
   std::uint32_t states = 0;
   std::string name;
   std::string value;
-  std::string text; // what is written right in it, a line for each text
+  std::string text;                // what is written right in it, a line for each text
   Drawing::PixelRectangle visible; // empty where nothing of it can be seen
 };
 

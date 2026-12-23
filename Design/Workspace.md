@@ -15,6 +15,8 @@ above them. They are written down so that they can be challenged.
 - **What belongs to one screen stays on that device**, such as window positions and what is open
   where. It lives in a small single-writer object per device, so arranging the phone never
   rearranges the laptop.
+- **How it is shown, and how NeuronCore asks you for an approval**, is in
+  [ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md), not yet reviewed.
 
 ## Tasks, not apps
 

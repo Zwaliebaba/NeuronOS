@@ -50,9 +50,9 @@ public:
     { RequireSample(_sample, _answer, Encoding::WriteRuntimeToScreenAnswer, Encoding::ReadRuntimeToScreenAnswer); };
     answer(SAMPLE_PICTURE_SHOWN, Done<Encoding::RuntimeToScreenAnswer>(Encoding::PictureShown{}));
     answer(SAMPLE_PICTURE_SHOWN_WITHOUT_APP, Done<Encoding::RuntimeToScreenAnswer>(Encoding::PictureShown{.isAppLeftOut = true}));
-    answer(SAMPLE_PICTURE_REFUSED, {.outcome = PCode::Outcome::Rejected,
-                                    .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused),
-                                    .results = {}});
+    answer(
+      SAMPLE_PICTURE_REFUSED,
+      {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused), .results = {}});
   }
 
   TEST_METHOD(WhatThePersonDoesIsTheKnownBytes)
@@ -77,9 +77,11 @@ public:
     picture.number = 0;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToScreen(picture));
     picture = Everything();
+    Assert::IsTrue(picture.app.has_value());
     picture.app->frameItem = 0;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToScreen(picture));
     picture = Everything();
+    Assert::IsTrue(picture.app.has_value());
     picture.app->name.clear(); // an app that is not named can't be told apart
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToScreen(picture));
 

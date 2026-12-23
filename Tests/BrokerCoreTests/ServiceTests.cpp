@@ -518,9 +518,7 @@ public:
     Scene scene(CENTER);
     scene.Start();
     const auto create = [&scene](const Encoding::CreateObject& _creation)
-    {
-      return scene.machine.Ask(0, Encoding::CommitCreation{.creation = _creation, .kept = {{.name = Filled(1), .bytes = {7}}}});
-    };
+    { return scene.machine.Ask(0, Encoding::CommitCreation{.creation = _creation, .kept = {{.name = Filled(1), .bytes = {7}}}}); };
     const Encoding::DecidedByOneDevice byThis{scene.house.devices[CENTER].name};
     const auto task = create({.mode = byThis, .objectType = Encoding::TASK_OBJECT_TYPE, .owningTask = {}, .binding = {}});
     Assert::IsTrue(task.outcome == Outcome::Done);
@@ -564,8 +562,8 @@ public:
     Scene node(EDGE);
     node.Start();
     const auto answer = node.machine.Ask(
-      0, Encoding::CommitCreation{.creation = {.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = {}, .binding = {}},
-                                  .kept = {}});
+      0,
+      Encoding::CommitCreation{.creation = {.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = {}, .binding = {}}, .kept = {}});
     Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::CapabilityInvalid), answer.detail);
   }
 

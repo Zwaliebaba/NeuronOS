@@ -86,7 +86,7 @@ void Look(std::span<const std::uint8_t> _record, OwnerBoxes& _boxes) noexcept
   {
     return std::unexpected(FixtureFault::NotEncoded);
   }
-  return signatures.value();
+  return *std::move(signatures);
 }
 
 } // namespace
