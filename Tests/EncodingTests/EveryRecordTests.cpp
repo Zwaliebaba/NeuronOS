@@ -10,6 +10,7 @@
 #include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -128,6 +129,12 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
+  Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
+         ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},
+  Sample{SAMPLE_MACHINE_PROOF, ReadAndWrite<Encoding::ReadSessionProof, Encoding::WriteSessionProof>},
+  Sample{SAMPLE_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>},
+  Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
+  Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OWNER_ANSWER_DONE, OWNER_ANSWER},
   Sample{SAMPLE_OWNER_ANSWER_REFUSED, OWNER_ANSWER},

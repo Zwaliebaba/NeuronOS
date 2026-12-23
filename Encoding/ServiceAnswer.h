@@ -64,7 +64,8 @@ enum class ServiceDetail : std::uint32_t
   ViewNotFresh = 207,     // this device has heard too little of your other devices lately to take what was asked (ADR-077)
   NobodySitsHere = 208,   // asked of a device nobody sits at, which may not do it (ADR-076)
   EventSpent = 209,       // a key event the log has no use for as it stands (ADR-033, ADR-076)
-  IdentityContested = 210 // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
+  IdentityContested = 210, // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
+  NoIdentity = 242         // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

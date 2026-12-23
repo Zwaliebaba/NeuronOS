@@ -29,6 +29,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
   KIND_CHAIN_LINK = range(9, 17)
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
+KIND_MACHINE_SESSION = 42
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -37,7 +38,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
            "AppManifest", "AppPublication", "SecurityKeySignature",
-           "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox"]
+           "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
+           "MachineSessionCertificate", "MachineKeys", "KnownMachines"]
 
 
 def u8(value):
@@ -267,6 +269,11 @@ def broker_records():
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
+    ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
+    ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(
+      [ROOT_ONE + bytes(15) + u8(1) + u16(4000), PAIR + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4001)],
+      key=lambda machine: group_name(machine[:-18])))),
+    ("NoMachineKnown", "KnownMachines", VERSION + listed([])),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
@@ -365,10 +372,15 @@ def samples():
   found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
   found += [(sample, "SessionContent", None, data) for sample, data in session_contents().items()]
   session = VERSION + SIGNER + name(0xA7) + LIFETIME
-  proof = VERSION + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + \
+  proof = VERSION + PAIR + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + \
     sized(session) + sized(signature_record(hash_of(KIND_SESSION, session)))
   found.append(("SessionCertificate", "SessionCertificate", KIND_SESSION, session))
   found.append(("SessionProof", "SessionProof", None, proof))
+  # A machine that is no device of anyone's: its own keys sign for its session key (ADR-124).
+  machine_session = VERSION + group_name(PAIR) + name(0xA7) + LIFETIME
+  found.append(("MachineSessionCertificate", "MachineSessionCertificate", KIND_MACHINE_SESSION, machine_session))
+  found.append(("MachineProof", "SessionProof", None, VERSION + PAIR + sized(b"") + sized(b"") + sized(machine_session) +
+                sized(signature_record(hash_of(KIND_MACHINE_SESSION, machine_session)))))
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]

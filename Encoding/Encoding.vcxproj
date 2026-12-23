@@ -165,6 +165,7 @@
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="KnownMachines.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="OwnerRequest.cpp" />
@@ -202,6 +203,7 @@
     <ClInclude Include="KeptCalls.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />
+    <ClInclude Include="KnownMachines.h" />
     <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
