@@ -19,6 +19,7 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/DeviceScreen.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
 #include "Encoding/TaskRequests.h"
@@ -115,6 +116,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_SESSION_PROOF, ReadAndWrite<Encoding::ReadSessionProof, Encoding::WriteSessionProof>},
   Sample{SAMPLE_INTRODUCTION, ReadAndWrite<Encoding::ReadSessionIntroduction, Encoding::WriteSessionIntroduction>},
   Sample{SAMPLE_STARTED_PROGRAM, ReadAndWrite<Encoding::ReadStartedPrograms, Encoding::WriteStartedPrograms>},
+  Sample{SAMPLE_SCREEN, ReadAndWrite<Encoding::ReadDeviceScreen, Encoding::WriteDeviceScreen>},
   Sample{SAMPLE_EPOCH, ReadAndWrite<Encoding::ReadEpochRecord, Encoding::WriteEpochRecord>},
   Sample{SAMPLE_GRANT, ReadAndWrite<Encoding::ReadKeyGrant, Encoding::WriteKeyGrant>},
   Sample{SAMPLE_CHUNK, ReadAndWrite<Encoding::ReadChunk, Encoding::WriteChunk>},

@@ -37,7 +37,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
-           "AppManifest", "AppPublication", "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer"]
+           "AppManifest", "AppPublication", "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
+           "DeviceScreen"]
 
 
 def u8(value):
@@ -390,6 +391,10 @@ def samples():
   program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
   found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))
+  views = [name(0x73) + name(0x68) + i32(-1920) + i32(40) + u32(1280) + u32(720),
+           name(0x73) + name(0x69) + i32(0) + i32(-1) + u32(1) + u32(65536)]
+  found.append(("Screen", "DeviceScreen", None, VERSION + listed(views)))
+  found.append(("EmptyScreen", "DeviceScreen", None, VERSION + listed([])))
   own, foreign = app_manifests()
   found.append(("OwnApp", "AppManifest", KIND_APP_MANIFEST, own))
   found.append(("ForeignApp", "AppManifest", KIND_APP_MANIFEST, foreign))
@@ -401,6 +406,10 @@ def samples():
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   return found
+
+
+def i32(value):
+  return value.to_bytes(4, "little", signed=True)
 
 
 def follow_chain(device, items):

@@ -542,12 +542,20 @@ public:
     {
       return false;
     }
+    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    return Write(_node, _object, object->heads, content);
+  }
+
+  /// Writes a version with this content, in one chunk, after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           std::span<const std::uint8_t> _content)
+  {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
     {
       return false;
     }
-    Bytes chunk = ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node));
+    Bytes chunk = ChunkOf(_content);
     const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
     if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
     {
@@ -555,7 +563,7 @@ public:
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, {ChunkName(chunk)}, *epoch);
+    MadeChange write = author.Write(_object, _follows, {ChunkName(chunk)}, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);

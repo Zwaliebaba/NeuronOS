@@ -192,6 +192,7 @@ Platform                ← the platform contract: headers that name no platform
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
 │                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
+│   └── WorkspaceCore   ← and Merge: the workspace, tasks and names as merge objects (ADR-087)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
@@ -222,7 +223,9 @@ Tests/
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
 │                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the one header of
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
-│                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066)
+│                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
+│                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
+│                         ObjectStoreCoreTests with stores that sync (ADR-087)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
