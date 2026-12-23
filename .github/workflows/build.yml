@@ -42,6 +42,10 @@ name: Build
 # it. It builds the libraries and the suites and runs the suites; the checkers run once, in the
 # Debug job. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
 #
+# CRYPTO IS OPTIMIZED IN DEBUG AND ASAN (ADR-141, not yet reviewed by the owner). The suites spend most of their time in
+# its arithmetic, and BrokerCoreTests alone took 54 minutes under the sanitizer. Every other project is as it was, and
+# Crypto in Fuzz too. The Asan job ends by building Crypto unoptimized once and running CryptoTests on it.
+#
 # AND FUZZ, the fuzz targets (owner decision, 2026-12-20; ADR-022). Each target in Fuzz/ is built in the
 # Fuzz configuration -- Asan with libFuzzer -- and run for 60 seconds by Build/RunFuzz.py, from seeds it makes fresh:
 # ncc's components of Apps/CompilerTests and Pasm's of the seed texts in RunFuzz.py, the descriptions cut from both,
@@ -332,12 +336,41 @@ jobs:
           }
           if ($failed.Count -ne 0) { throw "vstest reported failures under AddressSanitizer in: $($failed -join ', ')" }
 
+      # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
+      # very access the sanitizer would have reported. So Crypto is built once more as it was written, and its own suite
+      # run on that. It is the last thing the job does with this output directory: it leaves the unoptimized library
+      # there. The log has to show that the compiler was given /Od and never /O2, or the step tested nothing new.
+      - name: Test the cryptography unoptimized under AddressSanitizer
+        if: matrix.part == 'rest'
+        shell: pwsh
+        run: |
+          $sheet = Join-Path $env:GITHUB_WORKSPACE 'Build\UnoptimizedCrypto.props'
+          if (-not (Test-Path $sheet)) { throw "$sheet is not there." }
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM "/p:ForceImportAfterCppTargets=$sheet" `
+            /m:1 /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-asan-unoptimized.log`;Verbosity=detailed
+          if ($LASTEXITCODE -ne 0) { throw "The unoptimized build failed." }
+          $compiles = @(Select-String -Path build-asan-unoptimized.log -Pattern '\bcl(\.exe)?"?\s+/c\s' | ForEach-Object { $_.Line })
+          $unoptimized = @($compiles | Where-Object { $_ -match '\s/Od\s' })
+          $optimized = @($compiles | Where-Object { $_ -match '\s/O[12x]\s' })
+          Write-Output "compiler runs: $($compiles.Count), with /Od: $($unoptimized.Count), optimized: $($optimized.Count)"
+          if ($unoptimized.Count -eq 0) { throw "Nothing was compiled with /Od: Crypto was not built again unoptimized." }
+          if ($optimized.Count -ne 0) { throw "Something was still compiled optimized." }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          & $vstest "x64\$env:CONFIGURATION\CryptoTests.dll" /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures under AddressSanitizer in CryptoTests, unoptimized." }
+
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log-asan-${{ matrix.part }}
-          path: build-asan.log
+          path: |
+            build-asan.log
+            build-asan-unoptimized.log
           if-no-files-found: ignore
 
       - name: Upload the test results
