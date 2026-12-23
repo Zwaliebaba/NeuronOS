@@ -2,16 +2,17 @@
 //
 // The rule that says whether a withdrawal ends an approval (ADR-086), run against every history up to a depth. A history
 // is a row of steps from a menu: the center, which decides the task, gives; the center or the laptop takes back; one
-// hands the other all it holds; a device starts again with its clock set wrong; the laptop is removed. The harness
-// itself knows what happened in which order, which no device does, and holds every device against that after each
-// step. At the end of a history a device that took no part is given every subset of what was made, in two orders and
-// at two times of day.
+// hands the other all it holds; a device starts again with its clock set wrong; the laptop's store is put back to empty,
+// so that it takes back without knowing what it took back before, as a thief with a copy of its key would; the laptop is
+// removed. The harness itself knows what happened in which order, which no device does, and holds every device against
+// that after each step. At the end of a history a device that took no part is given every subset of what was made, in
+// two orders and at two times of day. One run gives every device a room for two withdrawals.
 //
 // What has to hold:
 //   - Nothing is released by something that was given without knowledge of a withdrawal the device holds. Knowledge is
 //     what the harness saw arrive at the center before it gave, and never a date.
 //   - What was given in knowledge of every withdrawal a device holds does release, when the device holds what it names.
-//   - A device's withdrawals bear rising numbers, across starts and whatever its clock says.
+//   - A device whose room is full releases nothing, at once and after a start.
 //   - The same items give the same answer in either order.
 // A failure prints the history.
 #include "pch.h"
@@ -60,14 +61,16 @@ constexpr std::array<std::uint64_t, 2> LOOKS{WALL_START, WALL_START + 4 * DAY};
 
 enum class Step : std::uint8_t
 {
-  Give,           // the center approves, or decides to host
-  Renew,          // the center renews its latest decision. Only where decisions are made
-  CenterTakes,    // the center takes back
-  LaptopTakes,    // the laptop takes back
-  LaptopToCenter, // the center is handed all the laptop holds
+  Give,                 // the center approves, or decides to host
+  Renew,                // the center renews its latest decision. Only where decisions are made
+  CenterTakes,          // the center takes back
+  LaptopTakes,          // the laptop takes back
+  LaptopTakesElsewhere, // the laptop takes back something else, which takes room and ends nothing here
+  LaptopToCenter,       // the center is handed all the laptop holds
   CenterToLaptop,
   LaptopStartsBehind,
   LaptopStartsAhead,
+  LaptopPutBack,     // the laptop's store is empty again: what it made is still held elsewhere
   CenterStartsAhead, // and back to the right time when it is ahead already
   LaptopRemoved,     // every device hears of it at once. Only where approvals are made
 };
@@ -84,6 +87,8 @@ enum class Step : std::uint8_t
     return L"center takes back";
   case Step::LaptopTakes:
     return L"laptop takes back";
+  case Step::LaptopTakesElsewhere:
+    return L"laptop takes back elsewhere";
   case Step::LaptopToCenter:
     return L"laptop to center";
   case Step::CenterToLaptop:
@@ -92,6 +97,8 @@ enum class Step : std::uint8_t
     return L"laptop starts, clock behind";
   case Step::LaptopStartsAhead:
     return L"laptop starts, clock ahead";
+  case Step::LaptopPutBack:
+    return L"laptop's store put back";
   case Step::CenterStartsAhead:
     return L"center starts, clock changed";
   case Step::LaptopRemoved:
@@ -107,18 +114,33 @@ enum class Subject : std::uint8_t
   Hosting,
 };
 
+/// A set of what was made in a history, by its place in the row.
+using Set = std::uint64_t;
+[[nodiscard]] constexpr Set Only(std::size_t _index)
+{
+  return Set{1} << _index;
+}
+[[nodiscard]] constexpr bool Has(Set _set, std::size_t _index)
+{
+  return (_set >> _index) % 2 == 1;
+}
+
 /// Something that was made in a history, with what the harness knows of how it came about.
 struct Made
 {
   Credential item;
   Hash256 name{};
   bool isWithdrawal = false;
+  bool isElsewhere = false;    // a withdrawal about another matter
   std::size_t device = CENTER; // who signed it
-  std::uint64_t count = 0;     // a withdrawal: the how-manieth of its device
-  std::uint64_t number = 0;    // a withdrawal: the number it bears
-  std::uint64_t dated = 0;
-  // What gives: how many of each device's withdrawals had reached the center when it was made, and whether the removal had.
-  std::array<std::uint64_t, DEVICE_COUNT> knows{};
+  std::uint64_t dated = 0;     // what gives: by its device's clock
+  // A withdrawal: those of its device that it replaces, and all that its device knew of through them.
+  Set replaces = 0;
+  Set standsFor = 0;
+  // What gives: the withdrawals that had reached the center when it was made, with all they stand for, those of them
+  // that it had to name, and whether the laptop's removal had reached it.
+  Set knows = 0;
+  Set names = 0;
   bool knowsRemoval = false;
   std::size_t first = 0; // the decision a renewal goes back to, or itself
 };
@@ -127,8 +149,9 @@ struct Made
 class Seat
 {
 public:
-  Seat(const Household& _house, std::size_t _self)
-    : books(_house, _self)
+  Seat(const Household& _house, std::size_t _self, std::size_t _room)
+    : books(_house, _self),
+      room(_room)
   {
     Open();
   }
@@ -136,7 +159,8 @@ public:
   void Open()
   {
     BrokerCore::LocalIdentity& identity = *books.identity;
-    book = std::make_unique<BrokerCore::CredentialBook>(identity.log, identity.clock);
+    book = std::make_unique<BrokerCore::CredentialBook>(identity.log);
+    book->Limit({.withdrawalsPerDeviceMax = room});
     rules =
       std::make_unique<BrokerCore::Authority>(identity.log, *book, identity.creations, identity.chains, identity.clock, identity.orders);
   }
@@ -146,7 +170,8 @@ public:
     return std::ranges::contains(held, _made);
   }
 
-  /// False when the book did not take it, which no item of a history may meet.
+  /// False when the book answers something no item of a history may meet. A withdrawal may find the room full: the
+  /// device has heard of it all the same, and the harness holds it to that.
   [[nodiscard]] bool Take(const std::vector<Made>& _made, std::size_t _index)
   {
     if (Holds(_index))
@@ -154,7 +179,15 @@ public:
       return true;
     }
     held.push_back(_index);
-    return book->Take(Household::Together({_made[_index].item})).verdicts.front() == RecordVerdict::Taken;
+    return IsAsItShould(_made[_index], Offer(_made[_index]));
+  }
+  [[nodiscard]] RecordVerdict Offer(const Made& _made) const
+  {
+    return book->Take(Household::Together({_made.item})).verdicts.front();
+  }
+  [[nodiscard]] static bool IsAsItShould(const Made& _made, RecordVerdict _verdict)
+  {
+    return _verdict == RecordVerdict::Taken || (_made.isWithdrawal && _verdict == RecordVerdict::Spent);
   }
 
   /// The power is cut. The book is made anew from the store, in another order than things came in.
@@ -165,7 +198,7 @@ public:
     bool isWhole = true;
     for (auto index = held.rbegin(); index != held.rend(); ++index)
     {
-      isWhole = book->Take(Household::Together({_made[*index].item})).verdicts.front() == RecordVerdict::Taken && isWhole;
+      isWhole = IsAsItShould(_made[*index], Offer(_made[*index])) && isWhole;
     }
     return isWhole;
   }
@@ -179,6 +212,7 @@ public:
   std::unique_ptr<BrokerCore::CredentialBook> book;
   std::unique_ptr<BrokerCore::Authority> rules;
   std::vector<std::size_t> held;
+  std::size_t room;
 };
 
 struct Tally
@@ -193,9 +227,10 @@ struct Tally
 class World
 {
 public:
-  World(const Household& _house, Subject _subject)
+  World(const Household& _house, Subject _subject, std::size_t _room)
     : m_house(_house),
       m_subject(_subject),
+      m_room(_room),
       m_matter(_subject == Subject::Sensitivity
                  ? Encoding::WithdrawnMatter(Encoding::TaskIsSensitive{_house.otherTask})
                  : Encoding::WithdrawnMatter(Encoding::ObjectIsStopped{.object = _house.stranger, .host = _house.devices[LAPTOP].name}))
@@ -235,9 +270,9 @@ private:
     // A removal is in the log for good, so the devices are made anew after a history that had one.
     if (m_isRemoved || m_seats[CENTER] == nullptr)
     {
-      m_seats[CENTER] = std::make_unique<Seat>(m_house, CENTER);
-      m_seats[LAPTOP] = std::make_unique<Seat>(m_house, LAPTOP);
-      m_onlooker = std::make_unique<Seat>(m_house, CENTER);
+      m_seats[CENTER] = std::make_unique<Seat>(m_house, CENTER, m_room);
+      m_seats[LAPTOP] = std::make_unique<Seat>(m_house, LAPTOP, m_room);
+      m_onlooker = std::make_unique<Seat>(m_house, CENTER, m_room);
     }
     for (const std::size_t seat : {CENTER, LAPTOP})
     {
@@ -246,7 +281,6 @@ private:
       m_seats[seat]->Open();
     }
     m_made.clear();
-    m_counts = {};
     m_isRemoved = false;
     m_isCenterAhead = false;
     m_isUsed = false;
@@ -266,6 +300,8 @@ private:
       return TakeBack(CENTER);
     case Step::LaptopTakes:
       return TakeBack(LAPTOP);
+    case Step::LaptopTakesElsewhere:
+      return TakeBack(LAPTOP, true);
     case Step::LaptopToCenter:
       return Hand(laptop, center);
     case Step::CenterToLaptop:
@@ -274,6 +310,9 @@ private:
       return laptop.Start(m_made, LAPTOP_BEHIND) ? L"" : L"the laptop's store did not read at the start";
     case Step::LaptopStartsAhead:
       return laptop.Start(m_made, LAPTOP_AHEAD) ? L"" : L"the laptop's store did not read at the start";
+    case Step::LaptopPutBack:
+      laptop.held.clear();
+      return laptop.Start(m_made, WALL_START) ? L"" : L"the laptop's store did not read at the start";
     case Step::CenterStartsAhead:
       m_isCenterAhead = !m_isCenterAhead;
       return center.Start(m_made, m_isCenterAhead ? CENTER_AHEAD : WALL_START) ? L"" : L"the center's store did not read at the start";
@@ -304,6 +343,45 @@ private:
     return L"";
   }
 
+  /// The withdrawals in a set that no other in it replaces, as the harness works it out.
+  [[nodiscard]] Set Standing(const std::vector<std::size_t>& _held) const
+  {
+    Set replaced = 0;
+    Set all = 0;
+    for (const std::size_t index : _held)
+    {
+      if (m_made[index].isWithdrawal && !m_made[index].isElsewhere)
+      {
+        all |= Only(index);
+        replaced |= m_made[index].replaces;
+      }
+    }
+    return all & ~replaced;
+  }
+
+  [[nodiscard]] std::vector<Hash256> NamesOf(Set _set, std::optional<std::size_t> _device, bool _isWithoutRemoved) const
+  {
+    std::vector<Hash256> names;
+    for (std::size_t index = 0; index < m_made.size(); ++index)
+    {
+      const bool isLeftOut = _isWithoutRemoved && m_isRemoved && m_made[index].device == LAPTOP;
+      if (Has(_set, index) && (!_device || m_made[index].device == *_device) && !isLeftOut)
+      {
+        names.push_back(m_made[index].name);
+      }
+    }
+    std::ranges::sort(names);
+    return names;
+  }
+
+  /// Whether a device's room is full by what it was offered: then its book holds that many, whichever they are.
+  [[nodiscard]] bool IsRoomFull(const std::vector<std::size_t>& _held, std::size_t _device) const
+  {
+    return static_cast<std::size_t>(std::ranges::count_if(_held, [this, _device](std::size_t _index)
+                                                          { return m_made[_index].isWithdrawal && m_made[_index].device == _device; })) >=
+           m_room;
+  }
+
   /// The center gives in knowledge of what its book holds, as TaskDecisions does when it drafts.
   [[nodiscard]] std::wstring Give(bool _isRenewal)
   {
@@ -313,12 +391,12 @@ private:
     made.dated = center.Now();
     made.knowsRemoval = m_isRemoved;
     made.first = m_made.size();
+    made.names = Standing(center.held);
     for (const std::size_t index : center.held)
     {
-      const Made& held = m_made[index];
-      if (held.isWithdrawal)
+      if (m_made[index].isWithdrawal && !m_made[index].isElsewhere)
       {
-        made.knows[held.device] = std::max(made.knows[held.device], held.count);
+        made.knows |= Only(index) | m_made[index].standsFor;
       }
     }
     Encoding::GivenAfter after;
@@ -332,17 +410,31 @@ private:
         return L"";
       }
       made.first = *latest;
-      made.knows = m_made[*latest].knows;
-      made.knowsRemoval = m_made[*latest].knowsRemoval;
     }
     else
     {
       const auto known = center.book->WhatIsKnownToEnd({&m_matter, 1});
+      const bool isAnyFull = IsRoomFull(center.held, CENTER) || (IsRoomFull(center.held, LAPTOP) && !m_isRemoved);
+      if (known.has_value() == isAnyFull)
+      {
+        return L"whether something can be given does not follow from whose room is full";
+      }
       if (!known)
       {
-        return L"what is known to end it has no room";
+        return L""; // nothing is given that would not count
       }
       after = *known;
+      std::vector<Hash256> expected = NamesOf(made.names, {}, true);
+      if (m_isRemoved)
+      {
+        const std::vector<Hash256> removals = center.books.identity->log.RemovalsOf(m_house.devices[LAPTOP].name);
+        expected.insert(expected.end(), removals.begin(), removals.end());
+        std::ranges::sort(expected);
+      }
+      if (after != expected)
+      {
+        return L"the center would not name what the harness says it has to";
+      }
     }
     if (m_subject == Subject::Sensitivity)
     {
@@ -362,32 +454,43 @@ private:
     return center.Take(m_made, m_made.size() - 1) ? L"" : L"the center did not take what it gave";
   }
 
-  /// A device takes back with the number its book says is next, as TaskDecisions::End does.
-  [[nodiscard]] std::wstring TakeBack(std::size_t _device)
+  /// A device takes back and replaces what its book says it holds of its own, as TaskDecisions::End does.
+  [[nodiscard]] std::wstring TakeBack(std::size_t _device, bool _isElsewhere = false)
   {
     Seat& seat = *m_seats[_device];
-    const auto number = seat.book->NextWithdrawalNumber(m_house.devices[_device].name, m_matter);
-    if (!number)
-    {
-      return L"no number is left";
-    }
-    for (const Made& earlier : m_made)
-    {
-      if (earlier.isWithdrawal && earlier.device == _device && earlier.number >= *number)
-      {
-        return L"a device's later withdrawal does not bear a greater number";
-      }
-    }
+    const Encoding::WithdrawnMatter matter = _isElsewhere ? Encoding::WithdrawnMatter(Encoding::TaskIsSensitive{m_house.task}) : m_matter;
     Made made;
     made.isWithdrawal = true;
+    made.isElsewhere = _isElsewhere;
     made.device = _device;
-    made.count = ++m_counts[_device];
-    made.number = *number;
-    made.dated = seat.Now();
-    made.item = m_house.Withdrawn(_device, m_matter, *number, made.dated, static_cast<std::uint8_t>(m_made.size() + 1));
+    for (const std::size_t index : seat.held)
+    {
+      if (!_isElsewhere && m_made[index].device == _device && Has(Standing(seat.held), index))
+      {
+        made.replaces |= Only(index);
+        made.standsFor |= Only(index) | m_made[index].standsFor;
+      }
+    }
+    const std::vector<Hash256> replaces = seat.book->WhatReplaces(m_house.devices[_device].name, matter);
+    // With a full room the book holds some of its device's withdrawals, and which ones depends on the order they came in.
+    if (!_isElsewhere && !IsRoomFull(seat.held, _device) && replaces != NamesOf(made.replaces, _device, false))
+    {
+      return L"a device would not replace what the harness says it holds of its own";
+    }
+    made.item = m_house.Withdrawn(_device, matter, replaces, static_cast<std::uint8_t>(m_made.size() + 1));
     made.name = Encoding::NameOf(made.item);
+    const RecordVerdict verdict = seat.Offer(made);
+    if (verdict == RecordVerdict::Spent && IsRoomFull(seat.held, _device))
+    {
+      return L""; // it answers that there is no room, and nothing was made
+    }
+    if (verdict != RecordVerdict::Taken)
+    {
+      return L"a device did not take its own withdrawal";
+    }
+    seat.held.push_back(m_made.size());
     m_made.push_back(std::move(made));
-    return seat.Take(m_made, m_made.size() - 1) ? L"" : L"a device did not take its own withdrawal";
+    return L"";
   }
 
   [[nodiscard]] bool IsReleased(const Seat& _seat) const
@@ -399,17 +502,12 @@ private:
     return _seat.rules->FindHosting(m_house.stranger, m_house.devices[LAPTOP].name).has_value();
   }
 
-  /// Whether something was given in knowledge of a withdrawal, as the harness saw it happen.
-  [[nodiscard]] bool WasGivenAfter(const Made& _given, const Made& _withdrawal) const
-  {
-    return (_withdrawal.device == LAPTOP && m_isRemoved && _given.knowsRemoval) || _given.knows[_withdrawal.device] >= _withdrawal.count;
-  }
-
   /// Holds what a device says against what happened.
   [[nodiscard]] std::wstring Check(const Seat& _seat, const std::vector<std::size_t>& _held, Tally& _tally) const
   {
     const std::uint64_t now = _seat.Now();
     const bool isClockRight = now >= WALL_START && now <= WALL_START + 5 * DAY;
+    const Set standing = Standing(_held);
     bool mayRelease = false;
     bool hasToRelease = false;
     bool holdsWhatGives = false;
@@ -422,29 +520,23 @@ private:
       }
       holdsWhatGives = true;
       const Made& first = m_made[given.first];
-      bool isAfterAll = true;
-      bool holdsWhatItNames = true;
-      for (std::size_t device = 0; device < DEVICE_COUNT; ++device)
+      // What was given after the center heard of the laptop's removal is not ended by the laptop.
+      const bool isLaptopLeftOut = m_isRemoved && first.knowsRemoval;
+      bool isAfterAll = !IsRoomFull(_held, CENTER) && (isLaptopLeftOut || !IsRoomFull(_held, LAPTOP));
+      bool namesAllStanding = true;
+      for (const std::size_t other : _held)
       {
-        bool holdsAny = false;
-        bool holdsNamed = false;
-        for (const std::size_t other : _held)
+        const Made& withdrawal = m_made[other];
+        if (withdrawal.isWithdrawal && !withdrawal.isElsewhere && !(withdrawal.device == LAPTOP && isLaptopLeftOut))
         {
-          const Made& withdrawal = m_made[other];
-          if (withdrawal.isWithdrawal && withdrawal.device == device)
-          {
-            holdsAny = true;
-            holdsNamed = holdsNamed || withdrawal.count == first.knows[device];
-            isAfterAll = isAfterAll && WasGivenAfter(first, withdrawal);
-          }
+          isAfterAll = isAfterAll && Has(first.knows, other);
+          // A device that holds an earlier withdrawal, and not the one that replaced it, can't tell that it is replaced.
+          // It says no until that one arrives.
+          namesAllStanding = namesAllStanding && (!Has(standing, other) || Has(first.names, other));
         }
-        // A device that holds an earlier withdrawal than the one that is named can't tell that the named one stands for
-        // it. It says no until that one arrives.
-        const bool isLeftOut = device == LAPTOP && m_isRemoved && first.knowsRemoval;
-        holdsWhatItNames = holdsWhatItNames && (!holdsAny || holdsNamed || isLeftOut);
       }
       mayRelease = mayRelease || isAfterAll;
-      hasToRelease = hasToRelease || (isAfterAll && holdsWhatItNames && isClockRight && given.dated <= now && first.dated <= now);
+      hasToRelease = hasToRelease || (isAfterAll && namesAllStanding && isClockRight && given.dated <= now && first.dated <= now);
     }
     const bool isReleased = IsReleased(_seat);
     ++_tally.looks;
@@ -453,7 +545,7 @@ private:
     _tally.keptBack += holdsWhatGives && !isReleased ? 1 : 0;
     if (isReleased && !mayRelease)
     {
-      return L"released by what was given without knowledge of a withdrawal that is held";
+      return L"released by what was given without knowledge of a withdrawal that is held, or with a room that is full";
     }
     if (!isReleased && hasToRelease)
     {
@@ -502,21 +594,21 @@ private:
 
   const Household& m_house;
   Subject m_subject;
+  std::size_t m_room;
   Encoding::WithdrawnMatter m_matter;
   std::array<std::unique_ptr<Seat>, DEVICE_COUNT> m_seats;
   std::unique_ptr<Seat> m_onlooker;
   std::vector<Made> m_made;
-  std::array<std::uint64_t, DEVICE_COUNT> m_counts{};
   bool m_isRemoved = false;
   bool m_isCenterAhead = false;
   bool m_isUsed = false;
 };
 
 /// Every row of `HARNESS_DEPTH` steps from a menu.
-void RunEvery(Subject _subject, std::span<const Step> _menu)
+void RunEvery(Subject _subject, std::span<const Step> _menu, std::size_t _room = BrokerCore::WITHDRAWALS_PER_DEVICE_MAX)
 {
   const Household house;
-  World world(house, _subject);
+  World world(house, _subject, _room);
   Tally tally;
   std::array<std::size_t, HARNESS_DEPTH> choice{};
   std::array<Step, HARNESS_DEPTH> steps{};
@@ -558,8 +650,15 @@ TEST_CLASS(ApprovalOrderHarnessTests)
 public:
   TEST_METHOD(NoHistoryReleasesATaskThatWasMarkedSensitive)
   {
-    constexpr std::array menu{Step::Give,           Step::CenterTakes,        Step::LaptopTakes,       Step::LaptopToCenter,
-                              Step::CenterToLaptop, Step::LaptopStartsBehind, Step::LaptopStartsAhead, Step::CenterStartsAhead,
+    constexpr std::array menu{Step::Give,
+                              Step::CenterTakes,
+                              Step::LaptopTakes,
+                              Step::LaptopToCenter,
+                              Step::CenterToLaptop,
+                              Step::LaptopStartsBehind,
+                              Step::LaptopStartsAhead,
+                              Step::LaptopPutBack,
+                              Step::CenterStartsAhead,
                               Step::LaptopRemoved};
     RunEvery(Subject::Sensitivity, menu);
   }
@@ -573,9 +672,17 @@ public:
                               Step::LaptopToCenter,
                               Step::CenterToLaptop,
                               Step::LaptopStartsBehind,
-                              Step::LaptopStartsAhead,
+                              Step::LaptopPutBack,
                               Step::CenterStartsAhead};
     RunEvery(Subject::Hosting, menu);
+  }
+
+  // A room for two: the second withdrawal of a device fills it, and from then on that device ends everything.
+  TEST_METHOD(NoHistoryReleasesWhatADeviceWithAFullRoomMayEnd)
+  {
+    constexpr std::array menu{Step::Give,           Step::CenterTakes,    Step::LaptopTakes,   Step::LaptopTakesElsewhere,
+                              Step::LaptopToCenter, Step::CenterToLaptop, Step::LaptopPutBack, Step::LaptopRemoved};
+    RunEvery(Subject::Sensitivity, menu, 2);
   }
 };
 

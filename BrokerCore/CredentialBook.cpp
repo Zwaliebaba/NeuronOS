@@ -6,7 +6,6 @@
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
-#include <limits>
 #include <set>
 #include <span>
 #include <utility>
@@ -46,9 +45,8 @@ MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept
   return {sensitive == nullptr ? Crypto::Hash256{} : sensitive->task, {}};
 }
 
-CredentialBook::CredentialBook(KeyLog& _log, const TrustedClock& _clock) noexcept
-  : m_log(_log),
-    m_clock(_clock)
+CredentialBook::CredentialBook(KeyLog& _log) noexcept
+  : m_log(_log)
 {
 }
 
@@ -194,37 +192,36 @@ RecordVerdict CredentialBook::TakeWithdrawal(const Crypto::Hash256& _name, const
     // A node may not, and what is not known yet may still turn out to be a device that may.
     return m_log.FindDevice(device) == nullptr ? RecordVerdict::NotYet : RecordVerdict::Refused;
   }
-  // No clock is asked. What a withdrawal ends does not depend on its date, so one from a device whose clock is wrong is
-  // taken like any other, at a start too, and nothing waits for a time to come.
-  const Withdrawal latest{.number = withdrawal->number,
-                          .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds,
-                          .name = _name,
-                          .bytes = _item.item.size() + _item.signatures.size()};
+  // No clock is asked, and a withdrawal bears no date: nothing waits for a time to come, at a start or later.
   Room& room = m_roomTaken[device];
-  if (room.takenCount >= m_limits.withdrawalsTakenPerDeviceMax)
+  if (IsFull(room))
   {
-    return RecordVerdict::NotYet;
+    // Not to be kept, and not waited for: everything this device may end is ended from here on, this included.
+    return RecordVerdict::Spent;
   }
-  std::map<Crypto::Hash256, Withdrawal>& ofMatter = m_withdrawals[KeyOf(withdrawal->matter)];
-  const auto held = ofMatter.find(device);
-  // A device gives each a greater number. Two of the same number are told apart by their names, so that every device
-  // holds the same one. An earlier one says nothing that the later one doesn't, and is taken without being held.
-  const bool isLatest = held == ofMatter.end() || std::pair(held->second.number, held->second.name) < std::pair(latest.number, latest.name);
-  if (isLatest)
+  Withdrawals& ofDevice = m_withdrawals[KeyOf(withdrawal->matter)][device];
+  // What it replaces is its own device's, about the same matter: the names are looked for nowhere else. They are noted
+  // also when this one has itself been replaced, so that the same withdrawals leave the same ones standing in every order
+  // of arrival.
+  for (const Crypto::Hash256& replaced : withdrawal->replaces)
   {
-    const std::size_t replacedBytes = held == ofMatter.end() ? 0 : held->second.bytes;
-    if ((held == ofMatter.end() && room.count >= m_limits.withdrawalsPerDeviceMax) ||
-        latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - replacedBytes))
-    {
-      return RecordVerdict::NotYet;
-    }
-    room.count += held == ofMatter.end() ? 1 : 0;
-    room.bytes += latest.bytes - replacedBytes;
-    ofMatter.insert_or_assign(device, latest);
+    ofDevice.standing.erase(replaced);
+    ofDevice.replaced.insert(replaced);
   }
-  ++room.takenCount;
+  if (!ofDevice.replaced.contains(_name))
+  {
+    ofDevice.standing.insert(_name);
+  }
+  // The one that reaches the limit is taken, so a room is full after the same withdrawals whatever order they came in.
+  ++room.count;
+  room.bytes += _item.item.size() + _item.signatures.size();
   m_withdrawalNames.insert(_name);
   return RecordVerdict::Taken;
+}
+
+bool CredentialBook::IsFull(const Room& _room) const noexcept
+{
+  return _room.count >= m_limits.withdrawalsPerDeviceMax || _room.bytes >= WITHDRAWAL_BYTES_PER_DEVICE_MAX;
 }
 
 RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,
@@ -354,20 +351,35 @@ bool CredentialBook::IsEnded(const Encoding::HostingDecision& _decision) const n
   return first == nullptr || IsEnded(MatterKey{_decision.object, _decision.host}, first->after);
 }
 
-bool CredentialBook::IsEnded(const MatterKey& _matter, const Encoding::GivenAfter& _after) const noexcept
+bool CredentialBook::CanEnd(const Crypto::Hash256& _device, const Encoding::GivenAfter& _after) const noexcept
 {
   const auto isKnownToIt = [&_after](const Crypto::Hash256& _name) { return std::ranges::binary_search(_after, _name); };
+  // The log is asked each time, since it may forget an event that never counted.
+  return MayWithdraw(_device) && std::ranges::none_of(m_log.RemovalsOf(_device), isKnownToIt);
+}
+
+bool CredentialBook::IsEnded(const MatterKey& _matter, const Encoding::GivenAfter& _after) const noexcept
+{
+  // What a device signs from here on finds no room, and may be about this matter. In doubt it is.
+  for (const auto& [device, room] : m_roomTaken)
+  {
+    if (IsFull(room) && CanEnd(device, _after))
+    {
+      return true;
+    }
+  }
   const auto found = m_withdrawals.find(_matter);
   if (found == m_withdrawals.end())
   {
     return false;
   }
-  for (const auto& [device, latest] : found->second)
+  for (const auto& [device, ofDevice] : found->second)
   {
-    // The one rule (ADR-086): what does not name the withdrawal was not given in knowledge of it, and is ended. No date
-    // is looked at, of the withdrawal or of what it ends. The log is asked each time, since it may forget an event that
-    // never counted.
-    if (!isKnownToIt(latest.name) && MayWithdraw(device) && std::ranges::none_of(m_log.RemovalsOf(device), isKnownToIt))
+    // The one rule (ADR-086): what does not name a withdrawal that stands was not given in knowledge of it, and is ended.
+    // No date is looked at, since neither side bears one that counts.
+    const bool isAllKnown = std::ranges::all_of(ofDevice.standing, [&_after](const Crypto::Hash256& _standing)
+                                                { return std::ranges::binary_search(_after, _standing); });
+    if (!isAllKnown && CanEnd(device, _after))
     {
       return true;
     }
@@ -389,15 +401,22 @@ std::optional<Encoding::GivenAfter> CredentialBook::WhatIsKnownToEnd(std::span<c
       names.insert(removals.begin(), removals.end());
     }
   }
+  for (const auto& [device, room] : m_roomTaken)
+  {
+    if (IsFull(room) && !removed.contains(device) && MayWithdraw(device))
+    {
+      return std::nullopt; // nothing can name what this book will not hold
+    }
+  }
   for (const Encoding::WithdrawnMatter& matter : _matters)
   {
     if (const auto found = m_withdrawals.find(KeyOf(matter)); found != m_withdrawals.end())
     {
-      for (const auto& [device, latest] : found->second)
+      for (const auto& [device, ofDevice] : found->second)
       {
         if (!removed.contains(device))
         {
-          names.insert(latest.name);
+          names.insert(ofDevice.standing.begin(), ofDevice.standing.end());
         }
       }
     }
@@ -405,44 +424,24 @@ std::optional<Encoding::GivenAfter> CredentialBook::WhatIsKnownToEnd(std::span<c
   return names.size() > Encoding::GIVEN_AFTER_MAX ? std::nullopt : std::optional(Encoding::GivenAfter(names.begin(), names.end()));
 }
 
-std::optional<std::uint64_t> CredentialBook::LastWithdrawnNanoseconds(const Encoding::WithdrawnMatter& _matter) const noexcept
+std::vector<Crypto::Hash256> CredentialBook::WhatReplaces(const Crypto::Hash256& _device,
+                                                          const Encoding::WithdrawnMatter& _matter) const noexcept
 {
-  const auto found = m_withdrawals.find(KeyOf(_matter));
-  const std::uint64_t now = m_clock.NowNanoseconds();
-  std::optional<std::uint64_t> last;
-  if (found != m_withdrawals.end())
+  std::vector<Crypto::Hash256> names;
+  if (const auto found = m_withdrawals.find(KeyOf(_matter)); found != m_withdrawals.end())
   {
-    for (const auto& [device, latest] : found->second)
+    if (const auto ofDevice = found->second.find(_device); ofDevice != found->second.end())
     {
-      // One that says it was made in time to come is left out: a wrong clock would otherwise answer for days.
-      if (latest.issuedAtNanoseconds <= now)
+      for (const Crypto::Hash256& name : ofDevice->second.standing)
       {
-        last = std::max(last.value_or(0), latest.issuedAtNanoseconds);
+        if (names.size() < Encoding::WITHDRAWAL_REPLACES_MAX)
+        {
+          names.push_back(name);
+        }
       }
     }
   }
-  return last;
-}
-
-std::optional<std::uint64_t> CredentialBook::NextWithdrawalNumber(const Crypto::Hash256& _device,
-                                                                  const Encoding::WithdrawnMatter& _matter) const noexcept
-{
-  std::uint64_t held = 0;
-  if (const auto found = m_withdrawals.find(KeyOf(_matter)); found != m_withdrawals.end())
-  {
-    if (const auto latest = found->second.find(_device); latest != found->second.end())
-    {
-      held = latest->second.number;
-    }
-  }
-  if (held == std::numeric_limits<std::uint64_t>::max())
-  {
-    return std::nullopt;
-  }
-  // The clock only raises a number. If this device's store was put back to an older state, it has forgotten withdrawals
-  // that others hold, and a clock that is about right still takes the next one past them. A clock that is wrong does no
-  // harm: the number is greater than every one held either way. Half the numbers stay free above any clock.
-  return std::max(held + 1, std::min(m_clock.NowNanoseconds(), WITHDRAWAL_NUMBER_FROM_CLOCK_MAX));
+  return names;
 }
 
 std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash256& _certificate,

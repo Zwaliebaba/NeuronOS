@@ -327,7 +327,7 @@ public:
     const Household house;
     const auto log = LogOf(house);
     const Books books(house); // for its clock
-    BrokerCore::CredentialBook book(*log, books.identity->clock);
+    BrokerCore::CredentialBook book(*log);
     const Credential token = house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
     AreEqual(RecordVerdict::NotYet, TakeOne(book, token));
     // Together they are taken, in whatever order their names put them.

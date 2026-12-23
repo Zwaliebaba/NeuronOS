@@ -349,10 +349,8 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
     return std::unexpected(task.error());
   }
   const Encoding::WithdrawnMatter matter = Encoding::ObjectIsStopped{.object = _hosted.object, .host = _hosted.host};
-  if (issued <= identity.credentials.LastWithdrawnNanoseconds(matter).value_or(0))
-  {
-    return std::unexpected(DetailOf(ServiceDetail::AlreadyEnded)); // you stopped it after you asked for this
-  }
+  // A request is not held against the time of a stop: no clock of another device says which came first (ADR-086). One
+  // that was carried out before the stop is found above and stays ended. One that never got here is as good as new.
   auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
   if (!after)
   {
@@ -608,16 +606,13 @@ void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encodin
 bool TaskDecisions::End(const Encoding::WithdrawnMatter& _matter) noexcept
 {
   LocalIdentity& identity = m_parts.identity;
-  // Its number is greater than this device's last about the matter, so it takes that one's place everywhere. It ends
-  // whatever does not name it: no date is compared, and what the clock says now is only written down.
-  const auto number = identity.credentials.NextWithdrawalNumber(identity.Self(), _matter);
+  // It stands for those this device made about the matter before, and ends whatever does not name it. It bears no date.
   Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(),
-                                          .number = number.value_or(0),
                                           .salt = {},
-                                          .issuedAtNanoseconds = identity.clock.NowNanoseconds(),
-                                          .matter = _matter};
+                                          .matter = _matter,
+                                          .replaces = identity.credentials.WhatReplaces(identity.Self(), _matter)};
   // Random, so that nothing can name this withdrawal before it is made.
-  if (!number || !m_parts.port.FillRandom(withdrawal.salt))
+  if (!m_parts.port.FillRandom(withdrawal.salt))
   {
     return false;
   }
