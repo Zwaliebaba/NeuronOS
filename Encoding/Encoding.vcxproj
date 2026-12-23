@@ -170,6 +170,7 @@
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="NodeCalls.cpp" />
+    <ClCompile Include="ServedMachines.cpp" />
     <ClCompile Include="NodeRecord.cpp" />
     <ClCompile Include="OwnerRequest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
@@ -213,6 +214,7 @@
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
     <ClInclude Include="NodeCalls.h" />
+    <ClInclude Include="ServedMachines.h" />
     <ClInclude Include="NodeRecord.h" />
     <ClInclude Include="OwnerRequest.h" />
     <ClInclude Include="PeerAddress.h" />

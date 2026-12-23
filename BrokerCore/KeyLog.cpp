@@ -772,6 +772,12 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   return _event;
 }
 
+const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_rootKeys.find(_group);
+  return found == m_rootKeys.end() ? nullptr : &found->second;
+}
+
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
 {
   const auto found = m_events.find(_device);

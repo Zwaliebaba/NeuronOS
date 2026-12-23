@@ -151,6 +151,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="BackupPermits.cpp" />
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
     <ClCompile Include="CallSending.cpp" />
@@ -170,6 +171,7 @@
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
+    <ClCompile Include="NodeServing.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
@@ -190,6 +192,7 @@
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="BackupPermits.h" />
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />
     <ClInclude Include="CallSending.h" />
@@ -208,6 +211,7 @@
     <ClInclude Include="LogSyncs.h" />
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
+    <ClInclude Include="NodeServing.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />
     <ClInclude Include="OwnerDoor.h" />
