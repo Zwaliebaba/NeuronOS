@@ -40,6 +40,19 @@ std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const Crypto::Ha
   return static_cast<std::uint32_t>(CoreLibrary::LoadLe64(hash.data()) % PAIRING_CODE_END);
 }
 
+std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
+                                    const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept
+{
+  // The same four parts under a kind of its own, so the one number says nothing about the other.
+  std::array<std::uint8_t, 2 * Crypto::HASH256_BYTES + 2 * PAIRING_NONCE_BYTES> bytes{};
+  auto next = std::ranges::copy(_commitment, bytes.begin()).out;
+  next = std::ranges::copy(_identity, next).out;
+  next = std::ranges::copy(_approverNonce, next).out;
+  std::ranges::copy(_joinerNonce, next);
+  const Crypto::Hash256 hash = Crypto::HashOf(Crypto::HashKind::PairingConfirmation, bytes);
+  return static_cast<std::uint32_t>(CoreLibrary::LoadLe64(hash.data()) % PAIRING_CODE_END);
+}
+
 // ── The joining device ──
 
 PairingJoiner::PairingJoiner(PairingOpening _opening) noexcept
@@ -70,6 +83,11 @@ const PairingOpening* PairingJoiner::TakeChallenge(const Crypto::Hash256& _ident
   return &m_opening;
 }
 
+const PairingOpening* PairingJoiner::Opening() const noexcept
+{
+  return m_approverNonce ? &m_opening : nullptr;
+}
+
 std::optional<std::uint32_t> PairingJoiner::Code() const noexcept
 {
   if (!m_commitment || !m_approverNonce || !m_identity)
@@ -82,6 +100,26 @@ std::optional<std::uint32_t> PairingJoiner::Code() const noexcept
 std::optional<Crypto::Hash256> PairingJoiner::Identity() const noexcept
 {
   return m_identity;
+}
+
+PairingStep PairingJoiner::TypeConfirmation(std::uint32_t _confirmation) noexcept
+{
+  if (!m_commitment || !m_approverNonce || !m_identity || m_attemptsLeft == 0)
+  {
+    return PairingStep::Ended;
+  }
+  if (_confirmation == PairingConfirmationOf(*m_commitment, *m_identity, *m_approverNonce, m_opening.joinerNonce))
+  {
+    m_isConfirmed = true;
+    return PairingStep::Matches;
+  }
+  --m_attemptsLeft;
+  return m_attemptsLeft == 0 ? PairingStep::Ended : PairingStep::Mismatch;
+}
+
+bool PairingJoiner::IsConfirmed() const noexcept
+{
+  return m_isConfirmed;
 }
 
 // ── The approving device ──
@@ -157,6 +195,16 @@ const PairingOpening* PairingApprover::Opening() const noexcept
 bool PairingApprover::IsOver(std::uint64_t _nowNanoseconds) const noexcept
 {
   return m_isEnded || _nowNanoseconds >= m_endsAtNanoseconds;
+}
+
+std::optional<std::uint32_t> PairingApprover::Confirmation(std::uint64_t _nowNanoseconds) const noexcept
+{
+  const PairingOpening* admitted = Admitted(_nowNanoseconds);
+  if (admitted == nullptr)
+  {
+    return std::nullopt;
+  }
+  return PairingConfirmationOf(m_commitment, m_identity, m_approverNonce, admitted->joinerNonce);
 }
 
 } // namespace Neuron::BrokerCore

@@ -62,6 +62,21 @@ struct PairingOpening
                                           const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept;
 
 /// The joining device's side. It shows a code only once it has been answered, and it opens its commitment once.
+enum class PairingStep : std::uint8_t
+{
+  Matches,  // the code is this pairing's: the keys may be put before a root key
+  Mismatch, // it is not, and it may be typed again
+  Waiting,  // the commitment was not opened yet, so there is no code to compare with: nothing was counted
+  Ended     // too many wrong codes or too late: the pairing is over, and a new one has to begin
+};
+
+/// A second number from the same four parts, which the approving device shows once the code matched there, and which
+/// the person types at the joining device. Whoever answered the joining device in the approving device's place gave
+/// it other parts, so the number that the person brings is not the one it expects; and where no code matched, the person
+/// has no number to bring. So the joining device takes key events only of the identity whose device the person sat at.
+[[nodiscard]] std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
+                                                  const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept;
+
 class PairingJoiner
 {
 public:
@@ -74,24 +89,23 @@ public:
   /// Takes the approving device's identity and random bytes, once: a second answer is not taken, so that nobody can ask
   /// this device for the code of bytes it chose after seeing the opening. Gives the third message, or nothing.
   [[nodiscard]] const PairingOpening* TakeChallenge(const Crypto::Hash256& _identity, const PairingNonce& _approverNonce) noexcept;
+  /// What opens the commitment, once the other device has answered it, and null before. It may be sent again.
+  [[nodiscard]] const PairingOpening* Opening() const noexcept;
   /// What to show on the console, once the challenge was taken.
   [[nodiscard]] std::optional<std::uint32_t> Code() const noexcept;
   /// The identity the code is of, once the challenge was taken: the only one whose log this device may take.
   [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
+  /// Whether the number is the one the approving device shows after a match. Three wrong ones end it, as there.
+  [[nodiscard]] PairingStep TypeConfirmation(std::uint32_t _confirmation) noexcept;
+  [[nodiscard]] bool IsConfirmed() const noexcept;
 
 private:
   PairingOpening m_opening;
+  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
+  bool m_isConfirmed = false;
   std::optional<Crypto::Hash256> m_commitment;
   std::optional<Crypto::Hash256> m_identity;
   std::optional<PairingNonce> m_approverNonce;
-};
-
-enum class PairingStep : std::uint8_t
-{
-  Matches,  // the code is this pairing's: the keys may be put before a root key
-  Mismatch, // it is not, and it may be typed again
-  Waiting,  // the commitment was not opened yet, so there is no code to compare with: nothing was counted
-  Ended     // too many wrong codes or too late: the pairing is over, and a new one has to begin
 };
 
 /// The approving device's side: one pairing, which the person at its screen began.
@@ -116,6 +130,8 @@ public:
   /// The opening, once it was taken, whether or not a code matched yet.
   [[nodiscard]] const PairingOpening* Opening() const noexcept;
   [[nodiscard]] bool IsOver(std::uint64_t _nowNanoseconds) const noexcept;
+  /// What the person types at the joining device, once the code matched; none before, and none when it is over.
+  [[nodiscard]] std::optional<std::uint32_t> Confirmation(std::uint64_t _nowNanoseconds) const noexcept;
 
 private:
   Crypto::Hash256 m_commitment;

@@ -126,6 +126,17 @@ private:
   {
     std::optional<std::pair<Encoding::ChainPlace, Hash256>> link;
     std::optional<Bytes> signatures;
+    std::map<Hash256, Bytes> signaturesOver; // each by what it signs, as the real store keeps them
+    for (const Encoding::CommitEntry& entry : _commit.entries)
+    {
+      if (const auto* record = std::get_if<Encoding::CommitSignatures>(&entry))
+      {
+        if (const auto read = Encoding::ReadSignatureRecord(record->signatures))
+        {
+          signaturesOver[read->subject] = record->signatures;
+        }
+      }
+    }
     for (const Encoding::CommitEntry& entry : _commit.entries)
     {
       if (const auto* change = std::get_if<Encoding::CommitChange>(&entry))
@@ -225,7 +236,9 @@ private:
         isBroken = isBroken || !signatures;
         if (std::ranges::none_of(events, [event](const Encoding::SignedRecord& _held) { return _held.record == event->event; }))
         {
-          events.push_back({.record = event->event, .signatures = signatures.value_or(Bytes{})});
+          const auto own = signaturesOver.find(Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event));
+          events.push_back(
+            {.record = event->event, .signatures = own != signaturesOver.end() ? own->second : signatures.value_or(Bytes{})});
         }
       }
     }
@@ -257,6 +270,18 @@ private:
     {
       auto& values = value->owner == Encoding::KeptValueOwner::Broker ? brokerValues : runtimeValues;
       values[value->value.name] = value->value.bytes;
+      // A machine that has become a device: from now on this is that device's store.
+      const auto keys = value->value.name == Encoding::KEPT_DEVICE_KEYS ? Encoding::ReadDeviceKeys(value->value.bytes)
+                                                                        : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (keys && keys->device != self)
+      {
+        self = keys->device;
+        chains.try_emplace(self);
+      }
+    }
+    else if (const auto* forgotten = std::get_if<Encoding::ForgetKeptValue>(&_entry))
+    {
+      brokerValues.erase(forgotten->name);
     }
     else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&_entry))
     {
@@ -306,7 +331,10 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadChain& _asked) const
   {
-    const Household::Chain& chain = chains.at(_asked.device);
+    // A device that this store holds nothing of has an empty chain here.
+    static const Household::Chain NOTHING;
+    const auto held = chains.find(_asked.device);
+    const Household::Chain& chain = held != chains.end() ? held->second : NOTHING;
     Encoding::ChainRead page;
     const std::span<const Hash256> items(chain.items);
     page.stretch.start = *Encoding::FollowChain(_asked.device, {}, items.first(_asked.after));

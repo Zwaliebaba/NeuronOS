@@ -87,6 +87,8 @@ public:
   [[nodiscard]] bool ReachMachine(const Crypto::Hash256& _machine, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept;
   /// At a device: lets whoever dials be a peer of the pairing kind, or ends that and every such session (ADR-076).
   void OpenPairing(bool _isOpen) noexcept;
+  /// The machine of this name showed that it is the one the pairing was opened for: no stranger takes its place.
+  void KeepPairingPeer(const Crypto::Hash256& _machine) noexcept;
   /// At a machine without an identity: the address of the device it asks to add it, or none when it asks nobody.
   void SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept;
   /// Asks that device. False when there is none, and then nothing follows.

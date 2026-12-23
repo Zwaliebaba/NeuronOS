@@ -31,6 +31,10 @@ enum class Standing : std::uint8_t
   const bool isBetweenDevices = std::holds_alternative<Encoding::PeerCall>(_request) ||
                                 std::holds_alternative<Encoding::PeerSync>(_request) ||
                                 std::holds_alternative<Encoding::PeerKeyAsk>(_request);
+  // What a machine that asks to join says to the device that approves (ADR-076).
+  const bool isOfAPairing = std::holds_alternative<Encoding::PairingCommit>(_request) ||
+                            std::holds_alternative<Encoding::PairingOpen>(_request) ||
+                            std::holds_alternative<Encoding::PairingFetch>(_request);
   switch (_standing)
   {
   case Standing::Device:
@@ -40,10 +44,13 @@ enum class Standing : std::uint8_t
       return isBetweenDevices;
     case Session::PeerKind::Machine:
       return false; // nothing yet: a storage node's and an outside system's messages are added with them
+    case Session::PeerKind::Pairing:
+      return isOfAPairing; // and there is such a session only while the person has a pairing open
     }
     return false;
   case Standing::Joining:
-    // A machine without an identity can check nothing that a device signs, and holds nothing to give.
+    // A machine without an identity can check nothing that a device signs, and holds nothing to give. In a pairing it
+    // is the one that asks.
     return false;
   }
   return false;

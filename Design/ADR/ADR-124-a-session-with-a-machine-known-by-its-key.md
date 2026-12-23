@@ -85,14 +85,37 @@ writes it, each from something a person decided.
 they stay as they are and are shared: half-open handshakes and the rate of hellos. Everything after the finish is
 counted **by kind**:
 
-| | Devices | Machines |
-|---|---|---|
-| Connections | 64, 8 for one | 16, 4 for one |
-| Requests waiting from one | 64 | 16 |
-| Bytes held, each way | 128 MiB | 32 MiB |
+| | Devices | Machines | A pairing |
+|---|---|---|---|
+| Connections | 64, 8 for one | 16, 4 for one | 8, 2 for one |
+| Requests waiting from one | 64 | 16 | 4 |
+| Bytes held, each way | 128 MiB | 32 MiB | 4 MiB |
 
 A connection that has to go makes room within its own kind. So machines known by a key can't keep your devices out,
 and your devices can't keep them out.
+
+### A third kind: whoever dials while a pairing is open
+
+*Added with the pairing messages ([ADR-076](ADR-076-the-owners-door.md), "Pairing by code").*
+
+A machine that asks to join is on no list and in no log. So a kind can be **open**: `Endpoint::SetOpenKind`. While it
+is, anyone is a peer of that kind whom the identity names as one **when this end answers a handshake**. Such a peer is in
+no list. It is a peer for as long as it has a connection, and closing the kind ends them all.
+
+- **At a device, the kind *pairing* is open only while a person has a pairing open**, which is five minutes. The
+  stranger's proof is a machine's, and it is named by its signing keys. Devices and known machines are judged as
+  before and are never peers of this kind. One thing is new: keys that the log names, shown in a machine's proof while a
+  pairing is open, are a peer of the pairing. That is the machine that was just added and has yet to be handed the log.
+  It has no working key, so it can show no device's proof, and it gets no device's messages.
+- **At a machine without an identity, whoever answers where it dials is the peer it asks**, of the same kind and with
+  no name, since it can't know who that is. That holds only while a person has asked it to join
+  ([ADR-125](ADR-125-a-broker-without-an-identity.md)), and only for the handshake it starts.
+- **It takes the pairing's messages and no other**, and no other kind takes those.
+- **Strangers can't keep out the machine that is meant.** When all eight places are held, the peer that has held one
+  longest makes way for a newcomer. `Endpoint::Keep` exempts one peer: the approving device calls it for the machine
+  that sent the pairing's number. None of this touches a device's place or a known machine's.
+
+The bounds before the finish are shared with every stranger and are unchanged.
 
 ## Alternatives
 
@@ -115,7 +138,8 @@ and your devices can't keep them out.
 
 ## How it was tested
 
-`Tests/SessionTests/PeerKindTests`: a machine is asked and named by its key, neither kind is reached under the other's
+`Tests/SessionTests/PeerKindTests`: strangers are no peers unless their kind is open, and strangers that hold every
+place make way for the one that is kept, without taking a device's place; a machine is asked and named by its key, neither kind is reached under the other's
 name, the answerer says the kind, a wrong ask ends the connection, a machine taken off the list is cut off, and each
 kind has its own room. `Tests/BrokerCoreTests/KnownMachineTests`: each thing a machine's proof has to show, taken away
 or changed; a device on the list is a device, and removed it is nobody; a device of another identity is a machine;

@@ -76,6 +76,7 @@ struct Installation
   };
   std::optional<std::uint32_t> exitStatus;
   bool isStopAsked = false;
+  bool isRestartAsked = false; // once it has ended, it is started again, as the launcher does
   /// The gate is to be replaced, with its new channel handed over before the old one closes or after it.
   enum class GateChange : std::uint8_t
   {
@@ -268,6 +269,18 @@ private:
   {
     for (std::size_t place = 0; place < m_ends.size(); ++place)
     {
+      Installation& installation = *m_state.installations[place];
+      if (installation.isRestartAsked && installation.exitStatus)
+      {
+        installation.isRestartAsked = false;
+        installation.exitStatus.reset();
+        for (auto& made : m_ends[place].made)
+        {
+          made.clear();
+        }
+        m_ends[place].isStopMade = false;
+        StartBroker(place);
+      }
       ReplaceGate(place);
       TakeEvents(place);
       MakeCalls(place);

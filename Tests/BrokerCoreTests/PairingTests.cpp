@@ -83,7 +83,7 @@ public:
     std::set<std::uint32_t> codes;
     codes.insert(BrokerCore::PairingCodeOf(commitment(first), HOME, Nonce(0x22), first.joinerNonce));
     codes.insert(BrokerCore::PairingCodeOf(commitment(first), HOME, Nonce(0x23), first.joinerNonce)); // another answer
-    const PairingOpening again = Joining(40, 0x12);                                             // the joining device's other random bytes
+    const PairingOpening again = Joining(40, 0x12); // the joining device's other random bytes
     codes.insert(BrokerCore::PairingCodeOf(commitment(again), HOME, Nonce(0x22), again.joinerNonce));
     const PairingOpening other = Joining(41, 0x11); // another key
     codes.insert(BrokerCore::PairingCodeOf(commitment(other), HOME, Nonce(0x22), other.joinerNonce));
@@ -201,6 +201,45 @@ public:
     Assert::IsTrue(approver.TypeCode(joiner.Code().value_or(0), START) == PairingStep::Mismatch,
                    L"the code did not say whose identity the joining device was told");
     Assert::IsTrue(approver.Admitted(START) == nullptr);
+  }
+
+  TEST_METHOD(TheJoiningDeviceIsToldByYouThatTheCodeMatched)
+  {
+    PairingJoiner joiner(Joining(40, 0x11));
+    PairingApprover approver(joiner.Commitment(), HOME, Nonce(0x22), END);
+    const PairingOpening* opening = joiner.TakeChallenge(HOME, approver.Challenge());
+    Assert::IsTrue(opening != nullptr && approver.TakeOpening(*opening));
+    // There is no number to bring before the code matched, and none once the pairing is over.
+    Assert::IsFalse(approver.Confirmation(START).has_value());
+    Assert::IsTrue(approver.TypeCode(joiner.Code().value_or(0), START) == PairingStep::Matches);
+    const std::optional<std::uint32_t> confirmation = approver.Confirmation(START);
+    Assert::IsTrue(confirmation.has_value());
+    Assert::IsFalse(approver.Confirmation(END).has_value());
+    // It is another number than the code, and of the same pairing.
+    Assert::AreNotEqual(joiner.Code().value_or(0), confirmation.value_or(0));
+    Assert::IsFalse(joiner.IsConfirmed());
+    Assert::IsTrue(joiner.TypeConfirmation(Other(confirmation.value_or(0))) == PairingStep::Mismatch);
+    Assert::IsFalse(joiner.IsConfirmed());
+    Assert::IsTrue(joiner.TypeConfirmation(confirmation.value_or(0)) == PairingStep::Matches);
+    Assert::IsTrue(joiner.IsConfirmed());
+  }
+
+  TEST_METHOD(ANumberFromAnotherPairingConfirmsNothing)
+  {
+    // Whoever answered the joining device named another identity, or gave it other random bytes: the number that the
+    // approving device shows is then not the one the joining device expects. Three wrong ones end it.
+    PairingJoiner joiner(Joining(40, 0x11));
+    PairingApprover approver(joiner.Commitment(), HOME, Nonce(0x22), END);
+    Assert::IsTrue(joiner.TypeConfirmation(0) == PairingStep::Ended, L"a number was taken before there was a pairing");
+    const PairingOpening* opening = joiner.TakeChallenge(ELSEWHERE, approver.Challenge());
+    Assert::IsTrue(opening != nullptr);
+    const std::uint32_t shown = BrokerCore::PairingConfirmationOf(joiner.Commitment(), HOME, Nonce(0x22), opening->joinerNonce);
+    Assert::IsTrue(joiner.TypeConfirmation(shown) == PairingStep::Mismatch);
+    Assert::IsTrue(joiner.TypeConfirmation(shown) == PairingStep::Mismatch);
+    Assert::IsTrue(joiner.TypeConfirmation(shown) == PairingStep::Ended);
+    const std::uint32_t own = BrokerCore::PairingConfirmationOf(joiner.Commitment(), ELSEWHERE, Nonce(0x22), opening->joinerNonce);
+    Assert::IsTrue(joiner.TypeConfirmation(own) == PairingStep::Ended, L"the right number was taken after three wrong ones");
+    Assert::IsFalse(joiner.IsConfirmed());
   }
 };
 

@@ -28,9 +28,33 @@ Design/Objects.md, "Off-site backup").
 - **It makes sessions only with machines it was told the keys of.** It has no log, so no device of any household is a
   peer to it. It takes no message from them either
   ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the closed lists).
-- **The one thing it does is join.** What joining is comes with the packages that need it: by a pairing code, or by a
-  backup. Each ends with the broker holding a log that adds this machine's keys, and then it keeps device keys and
-  starts again as a device. This ADR builds the start and nothing of the joining.
+- **The one thing it does is join**, by a pairing code (below) or, later, from a backup. Each ends with the broker
+  holding a log that adds this machine's keys, and then it keeps device keys and starts again as a device.
+
+### Joining by a code
+
+*The messages and what each side checks are in [ADR-076](ADR-076-the-owners-door.md), "Pairing by code". This is what
+the machine without an identity does (`BrokerCore/Joiner`).*
+
+- **One call of the runtime is read: what the person asks** (call 10). It is answered only at the desk for pairing,
+  with two requests: join at this address with this number, and here is the second number. Every other desk and every
+  other call is refused as before.
+- **Nothing of a join is kept.** It lasts five minutes and lives in memory. After a restart the machine waits to be
+  asked again. Asked again while one runs, it begins anew.
+- **It asks whoever answers at the typed address**, and only that address, with its machine keys as the proof.
+- **What it is handed, it judges by itself**, from the inception event whose name the code was of. It takes the events
+  only if one that counts adds a device with exactly its signing and unwrapping keys.
+- **Suspensions are left out, and what rests on one.** A suspension is an item of its signer's signing chain, and the
+  store takes it only with that chain. Those events come with the first sync. The log is judged without them, as it
+  will be at each start until then.
+- **It makes its first working key** from the platform's generator, and the certificate is signed by the keys the
+  machine was added with. So `BrokerCore/MachineSigner` now signs a second thing: this one certificate. It is in force
+  for 365 days, as the fixture tool's are.
+- **One commit makes it a device**: the events, the certificate, the keys as a device's (kept value 1), and the
+  machine's keys forgotten (kept value 5). All of it or none, so no start finds a log without keys or keys without a
+  log. Then the broker ends with status 3 and the launcher starts it again, as after a lift.
+- **If the store does not say that it kept the commit**, the broker ends all the same, and the next start goes by what
+  the store holds: a device, or the machine it was.
 
 The rest of the installation starts as always. The launcher starts the same services, and each finds a broker that
 refuses it.
@@ -55,14 +79,24 @@ They are fixture-grade until key hardware seals them.
   stranger with new keys, and its old place in the log is lost with its keys. That was so before, and now it starts
   instead of ending.
 - The machine's own clock has no time floor: nothing signed has reached it.
-- What happens to the machine's keys when it becomes a device is decided with the joining: the record is to be
-  forgotten in the commit that keeps the device keys.
+- **The joining was never run against the real object store.** The simulation plays the store, and was made to pair
+  each event with its own signatures and to forget a kept value, as the real one does. The first run of a whole
+  installation through a pairing needs a screen, or a tool that asks the runtime live.
+- **Until its first sync the new device does not know of suspensions.** It was added a moment ago, so it has decided
+  nothing by a stale view. But it should sync before it is relied on, and nothing makes it.
+- The new device's store holds no certificate but its own. It learns the others from session proofs and by sync.
 
 ## How it was tested
 
 `Tests/BrokerCoreTests/KnownMachineTests`: a broker with an empty store makes keys and keeps them over a power cut; it
 refuses the runtime and the store; a machine it knows makes a session with it and is taken nothing from; nobody else
-makes one; keys that don't read are not replaced. `Tests/SystemTests/NewMachineTests`: a whole installation with an
+makes one; keys that don't read are not replaced. `Tests/BrokerCoreTests/JoinTests`, between whole
+brokers: a machine with an empty store joins by a code, starts again as a device and carries a sync message to the
+device that added it; somebody in the middle with keys of its own gets a code that does not match, and the machine
+asks it for nothing; the log of another identity is not taken and the log of the named one is; nobody opens a pairing for
+keys it does not hold; a flood of strangers during a pairing stops neither the pairing nor a device's session; without
+the number no pairing begins; a machine dials only when asked, and both sides stop after five minutes; only a device
+somebody sits at opens a pairing. `Tests/SystemTests/NewMachineTests`: a whole installation with an
 empty store starts with the real launcher, store, gate and runtime, stays up, stops when asked, and has the same
 keys after a restart and a power cut; beside the demonstrator's two installations it changes nothing. On Linux with g++
 and the sanitizers only: no Windows build has run it yet.

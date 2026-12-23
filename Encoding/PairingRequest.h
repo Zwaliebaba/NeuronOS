@@ -53,7 +53,16 @@ struct AskJoin
   bool operator==(const AskJoin&) const = default;
 };
 
-using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin>;
+/// On the joining machine: the number that the other device showed when the code matched there. It tells this machine
+/// that the person compared the code, and that the device they typed it at is the one this machine asked.
+struct AskConfirmJoin
+{
+  std::uint32_t confirmation = 0; // six digits
+
+  bool operator==(const AskConfirmJoin&) const = default;
+};
+
+using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin>;
 
 /// What the person types at the joining machine, with this device's address.
 struct PairingIsOpen
@@ -76,6 +85,8 @@ struct AdmittedKeys
 {
   KeyGroup signingKeys;
   KeyGroup unwrappingKeys;
+  /// Six digits, for the person to type at the joining machine: it takes no key events before.
+  std::uint32_t confirmation = 0;
 
   bool operator==(const AdmittedKeys&) const = default;
 };
@@ -94,7 +105,15 @@ struct JoinBegun
   bool operator==(const JoinBegun&) const = default;
 };
 
-using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun>;
+/// Whether the number was this pairing's. A wrong one may be typed again, three times at most.
+struct JoinConfirmed
+{
+  bool isRight = false;
+
+  bool operator==(const JoinConfirmed&) const = default;
+};
+
+using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun, JoinConfirmed>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePairingRequest(const PairingRequest& _request) noexcept;
 [[nodiscard]] std::expected<PairingRequest, EncodingFault> ReadPairingRequest(std::span<const std::uint8_t> _bytes) noexcept;

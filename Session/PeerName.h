@@ -19,7 +19,7 @@ namespace Neuron::Session
 
 enum class PeerKind : std::uint8_t
 {
-  Device = 1, // a device your key-event log accepts, named by the event that added it
+  Device = 1,  // a device your key-event log accepts, named by the event that added it
   Machine = 2, // a machine this end was told the key of, named by its key group
   /// The other end of a pairing by code (ADR-076). At the device that approves it is whoever asks to join, named by its
   /// key group, and anyone may be that while the person has a pairing open. At the machine that asks it is the device it

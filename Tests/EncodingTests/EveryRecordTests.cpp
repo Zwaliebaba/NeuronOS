@@ -145,6 +145,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_CODE_MATCHES, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_CODE_MISMATCH, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_JOIN_BEGUN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CONFIRM_JOIN, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_JOIN_CONFIRMED, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_PAIRING_COMMIT, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_OPEN, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_FETCH, PEER_REQUEST},

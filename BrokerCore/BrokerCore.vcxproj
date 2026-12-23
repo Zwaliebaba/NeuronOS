@@ -164,6 +164,7 @@
     <ClCompile Include="IdentityReader.cpp" />
     <ClCompile Include="IdentityDesk.cpp" />
     <ClCompile Include="IdentityView.cpp" />
+    <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
@@ -173,6 +174,7 @@
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
+    <ClCompile Include="PairingDesk.cpp" />
     <ClCompile Include="PeerSessions.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
@@ -186,8 +188,10 @@
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
     <ClInclude Include="MachineSigner.h" />
+    <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Broker.h" />

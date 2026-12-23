@@ -4,10 +4,12 @@
 // nothing else: no identity, no key-event log, no working key and no signing chain. So it checks nothing and signs
 // nothing, the runtime and the object store are answered that there is no identity, and no device's message is taken.
 //
-// The one thing it does is join. For that it makes sessions with the machines it was told the keys of (ADR-124), and
-// shows them its own keys, which sign for a session key and for nothing else.
+// The one thing it does is join (BrokerCore/Joiner.h). For that it makes sessions with the machines it was told the keys
+// of (ADR-124) and, when a person asks it to, with the device that is to add it. It shows them its own keys, which sign
+// for a session key and, once the machine is a device, for its first working key.
 #pragma once
 
+#include "BrokerCore/Joiner.h"
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/PeerSessions.h"
@@ -26,7 +28,7 @@ namespace Neuron::BrokerCore
 struct Joining
 {
   /// The port and the gate outlive this.
-  Joining(Platform::Port& _port, Neighbor& _gate, std::unique_ptr<MachineSigner>&& _signer,
+  Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::unique_ptr<MachineSigner>&& _signer,
           std::span<const Encoding::KnownMachine> _machines) noexcept;
 
   Joining(const Joining&) = delete;
@@ -38,6 +40,8 @@ struct Joining
   /// The machine's own clock. It has no time floor: nothing that anyone signed has reached it.
   TrustedClock clock;
   PeerSessions sessions;
+  /// What makes the machine a device, when a person asks for it.
+  Joiner joiner;
 };
 
 } // namespace Neuron::BrokerCore

@@ -11,6 +11,7 @@
 #include "CppUnitTest.h"
 #include "Crypto/KeyWrap.h"
 #include "Encoding/KnownMachines.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
@@ -244,7 +245,8 @@ public:
     Assert::IsTrue(key != nullptr);
     const Crypto::SessionPublicKey publicKey = other.PublicKey();
     Assert::IsTrue(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, key->proof) == MachineNamed(second));
-    Assert::IsTrue(other.proofs.OwnerOf(Session::HandshakeRole::Answerer, one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt, L"it was told no key");
+    Assert::IsTrue(other.proofs.OwnerOf(Session::HandshakeRole::Answerer, one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt,
+                   L"it was told no key");
 
     // Not for another key, and not with a byte changed anywhere.
     Crypto::SessionPublicKey changedKey = publicKey;
@@ -254,7 +256,8 @@ public:
     {
       Bytes changed = key->proof;
       changed[place] ^= 0x10u;
-      Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, changed).has_value(), L"a changed proof was believed");
+      Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, changed).has_value(),
+                      L"a changed proof was believed");
     }
   }
 
@@ -276,14 +279,20 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    const std::vector<Encoding::PeerRequest> all{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
-    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, all.size(), L"a new message is on no list until it is put on one");
-    for (const Encoding::PeerRequest& request : all)
+    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
+    // What a machine that asks to join sends is taken in a pairing alone (Tests/BrokerCoreTests/JoinTests.cpp).
+    const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
+    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size(),
+                     L"a new message is on no list until it is put on one");
+    for (const bool isOfDevices : {true, false})
     {
-      Assert::IsTrue(IsTaken(Standing::Device, PeerKind::Device, request));
-      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, request));
-      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, request));
-      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Machine, request));
+      for (const Encoding::PeerRequest& request : isOfDevices ? ofDevices : ofAPairing)
+      {
+        Assert::AreEqual(isOfDevices, IsTaken(Standing::Device, PeerKind::Device, request));
+        Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, request));
+        Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, request));
+        Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Machine, request));
+      }
     }
   }
 
@@ -360,7 +369,11 @@ public:
     };
     refused(scene.machine.Ask(0, Encoding::FindHosts{scene.house.counter}));
     refused(scene.machine.Ask(0, Encoding::FindKeepingKey{}));
-    refused(scene.machine.Ask(0, Encoding::OwnerAsks{{1, 2, 3}}));
+    // What the person asks is read, since it may ask the machine to join. Anything else is answered as little.
+    const auto asked = scene.machine.Ask(0, Encoding::OwnerAsks{{1, 2, 3}});
+    Assert::IsTrue(asked.outcome == PCode::Outcome::Done);
+    const auto answer = Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(asked).answer);
+    Assert::IsTrue(answer && PCode::EffectOf(answer->outcome) == PCode::Effect::None && answer->body.empty());
     refused(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{scene.house.events.back()}}));
     refused(scene.machine.AskAsStore(0, Encoding::ReadSyncScope{.device = scene.house.devices[EDGE].name, .hasReadLog = true}));
     Assert::IsFalse(scene.machine.At(0).store.isBroken);

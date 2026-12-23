@@ -47,6 +47,7 @@ enum class HashKind : std::uint32_t
   AppManifest = 23,
   PairingCommitment = 24,
   PairingCode = 25,
+  PairingConfirmation = 26,
   MachineSessionCertificate = 42
 };
 

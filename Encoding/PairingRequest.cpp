@@ -15,9 +15,7 @@ template <> struct LastNumber<CodeVerdict>
   static constexpr CodeVerdict VALUE = CodeVerdict::Ended;
 };
 
-template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenPairing>& /*_asked*/) noexcept
-{
-}
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenPairing>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeCode>& _asked) noexcept
 {
@@ -37,6 +35,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_asked.number < PAIRING_NUMBER_END, EncodingFault::UnknownNumber);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmJoin>& _asked) noexcept
+{
+  _archive.U32(_asked.confirmation);
+  _archive.Require(_asked.confirmation < TYPED_CODE_END, EncodingFault::UnknownNumber);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);
@@ -52,6 +56,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _keys.signingKeys);
   Describe(_archive, _keys.unwrappingKeys);
+  _archive.U32(_keys.confirmation);
+  _archive.Require(_keys.confirmation < TYPED_CODE_END, EncodingFault::UnknownNumber);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CodeTyped>& _typed) noexcept
@@ -61,8 +67,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require((_typed.verdict == CodeVerdict::Matches) == _typed.admitted.has_value(), EncodingFault::Contradiction);
 }
 
-template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<JoinBegun>& /*_begun*/) noexcept
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<JoinBegun>& /*_begun*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JoinConfirmed>& _confirmed) noexcept
 {
+  _archive.Flag(_confirmed.isRight);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingResult>& _result) noexcept

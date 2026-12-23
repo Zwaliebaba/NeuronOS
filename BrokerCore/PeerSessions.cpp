@@ -153,6 +153,11 @@ void PeerSessions::OpenPairing(bool _isOpen) noexcept
   m_isDue = true;
 }
 
+void PeerSessions::KeepPairingPeer(const Crypto::Hash256& _machine) noexcept
+{
+  m_endpoint.Keep({.kind = Session::PeerKind::Pairing, .name = _machine});
+}
+
 void PeerSessions::SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept
 {
   m_approver = _address;

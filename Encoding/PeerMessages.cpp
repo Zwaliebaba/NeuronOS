@@ -84,9 +84,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeRandom(_archive, _challenge.approverRandom);
 }
 
-template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PairingOpened>& /*_opened*/) noexcept
-{
-}
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PairingOpened>& /*_opened*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingLog>& _log) noexcept
 {
