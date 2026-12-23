@@ -374,7 +374,8 @@ bool EpochKeys::IsWritable(const Crypto::Hash256& _epoch, const Known& _known) c
   const LocalIdentity& identity = m_parts.identity;
   const Encoding::EpochHead& head = _known.record.head;
   // Its record counts as its signer's: a device that was removed can't start an epoch for the others to write under.
-  if (identity.authority.JudgeChainItem(head.signer, head.place, head.position, _epoch) != Encoding::ChangeVerdict::Admitted)
+  if (identity.authority.JudgeChainItem(head.signer, head.place, head.position,
+                                        {.kind = Encoding::LinkKind::EpochRecord, .name = _epoch}) != Encoding::ChangeVerdict::Admitted)
   {
     return false;
   }
@@ -682,9 +683,10 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::EpochRecord, *record);
   _writing.started = name;
   _writing.made = std::move(made);
-  CommitPlan plan{.entries = {}, .item = name};
+  CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::EpochRecord, .name = name}};
   plan.entries.emplace_back(Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Epoch, .record = std::move(*record)});
-  plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(self, _place, name))});
+  plan.entries.emplace_back(
+    Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(self, _place, Encoding::LinkKind::EpochRecord, name))});
   return plan;
 }
 
@@ -863,9 +865,10 @@ std::optional<CommitPlan> EpochKeys::BuildGrant(Granting& _granting, const Encod
   }
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyGrant, *grant);
   _granting.grant = *grant;
-  CommitPlan plan{.entries = {}, .item = name};
+  CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyGrant, .name = name}};
   plan.entries.emplace_back(Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Grant, .record = std::move(*grant)});
-  plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(self, _place, name))});
+  plan.entries.emplace_back(
+    Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(self, _place, Encoding::LinkKind::KeyGrant, name))});
   return plan;
 }
 

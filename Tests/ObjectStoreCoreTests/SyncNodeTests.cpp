@@ -394,8 +394,7 @@ public:
     {
       for (const Sync::Stretch& stretch : chains->stretches)
       {
-        Assert::IsTrue(
-          std::ranges::none_of(stretch.items, [](const Sync::StretchItem& _item) { return _item.kind == Sync::LinkedKind::Change; }));
+        Assert::IsTrue(std::ranges::none_of(stretch.items, [](const Sync::StretchItem& _item) { return _item.isGiven; }));
       }
     }
   }

@@ -53,9 +53,11 @@ it.** A crash then leaves a chain without a gap and no change without what it le
 written when its last link is. The store answers nobody about any of it, and says nothing of it to another store,
 before it is durable ([ADR-055](ADR-055-when-the-object-store-answers.md)).
 
-The other store says of each item whether it is a change, a key event, or neither. For a key event and for *neither*
-the store keeps the link alone: a key event comes with the list of key events, or not at all
-([below](#key-events-the-rules-leave-out)). A store that lies about that can make this one hold a link without its change. It counts as lacking it
+The other store says of each item the kind that is in its link, and whether it gives the item
+([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first it said: a change, a key event, or neither). For
+a key event and for what is not given the store keeps the link alone: a key event comes with the list of key events, or not at all
+([below](#key-events-the-rules-leave-out)). A store that lies about the kind breaks the signature over the stretch, and nothing of it is kept. One that says it
+does not give a change it holds can make this one hold a link without its change. It counts as lacking it
 then, and takes it in the next round with any store that says what it is.
 
 ### Key events the rules leave out
@@ -78,7 +80,7 @@ to leave that alone, and still bring an event back when it counts again.
   signer and the device it suspends (`Encoding::WhatItRestsOn`).
 - **A chain goes on over a key event.** A suspension is a link of its signer's chain. The store keeps that link with
   the stretch, whether it holds the event or not, so a spent or dropped suspension never holds up the changes behind
-  it. The store that answers calls a dropped event *neither*.
+  it. The store that answers says of a dropped event that it does not give it.
 - **A suspension comes with its own signature**, over its link, which its holder keeps for as long as it holds the
   event. So the link may be here first, under the signature of a later link, and the event follows with its own.
 

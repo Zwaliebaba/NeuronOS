@@ -62,9 +62,10 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
   std::vector<Crypto::Hash256> links;
   links.reserve(_stretch.items.size());
   Encoding::ItemLink last = _stretch.start;
-  for (const Crypto::Hash256& item : _stretch.items)
+  for (const Encoding::LinkedItem& item : _stretch.items)
   {
-    last = {.number = last.number + 1, .hash = Encoding::LinkOf(_device, {.number = last.number + 1, .previous = last.hash}, item)};
+    last = {.number = last.number + 1,
+            .hash = Encoding::LinkOf(_device, {.number = last.number + 1, .previous = last.hash}, item.kind, item.name)};
     if (forkNumber == 0 && last.number <= held.number && LinkAt(_device, last.number) != std::optional(last.hash))
     {
       forkNumber = last.number;

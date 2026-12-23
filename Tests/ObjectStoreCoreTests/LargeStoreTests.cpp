@@ -182,7 +182,7 @@ public:
       std::vector<Encoding::CommitEntry> entries;
       for (std::uint32_t link = 0; link != 16; ++link)
       {
-        entries.emplace_back(device.Link(static_cast<std::uint8_t>((commit * 16) + link + 1)));
+        entries.emplace_back(device.Link(static_cast<std::uint8_t>((commit * 16) + link + 1), Encoding::LinkKind::Call));
       }
       script.push_back(Commit(std::move(entries)));
       script.push_back(Keep(LargeChunk(commit, 100)));

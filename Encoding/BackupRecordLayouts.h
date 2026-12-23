@@ -25,11 +25,6 @@ namespace Neuron::Encoding
 inline constexpr std::size_t BACKED_CREDENTIAL_BYTES_MAX =
   std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX});
 
-template <> struct LastNumber<BackedLinkKind>
-{
-  static constexpr BackedLinkKind VALUE = BackedLinkKind::Other;
-};
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedCredential>& _credential) noexcept
 {
   _archive.Enumerated(_credential.credential.kind);
@@ -56,6 +51,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 {
                   _archive.Hash(_link.name);
                   _archive.Enumerated(_link.kind);
+                  _archive.Flag(_link.isHeld);
                 });
   DescribeRecordBytes(_archive, _chain.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
