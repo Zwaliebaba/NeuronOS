@@ -119,8 +119,8 @@ demonstrator comes [backup and recovery](#backup-and-recovery), on the same two 
 Here **both machines write**, unlike the demonstrator on one machine: each records one amount while they are cut
 apart, and each then receives the other's.
 
-**What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug on
-Windows Server 2025. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
+**What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug: on
+x64 with Windows Server 2025, and on ARM64 with Windows 11. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
 firewall does not filter a machine's traffic to itself. So the firewall rules below are added and removed there, and
 whether they let the two gates reach each other, and whether the block rules cut them, is not yet shown.
 
@@ -129,8 +129,9 @@ gate can act as the other installation.
 
 ### What you need
 
-- Two machines with Windows on **x64**, not ARM64. An ARM64 PC runs the launcher under emulation, but the confined
-  services do not start (status `0xc0000017`), and the script refuses it.
+- Two machines with Windows. The first is an x64 PC. The second is x64 or ARM64, and an ARM64 one needs the ARM64
+  package (step 1): under emulation the launcher runs x64 programs, but the confined services do not start (status
+  `0xc0000017`), and the script refuses them.
 - Both on one network that Windows calls private on both, and an administrator on each. The first has built the
   solution ([Build](#build)).
 - Python 3 on both. The second needs nothing else: the package carries the C runtime that the programs load. A Debug
@@ -150,7 +151,18 @@ gate can act as the other installation.
    It prints how many programs and libraries it packed, and `the package is ...\TwoMachines, and ...\TwoMachines.zip
    to carry to the other machine`.
 
-2. Copy `TwoMachines.zip` to the second machine and unpack it in a folder of your own, not in a shared one.
+   **If the second machine is ARM64**, add the MSVC ARM64 build tools in the Visual Studio Installer, and run these
+   two instead, in Developer PowerShell:
+
+   ```powershell
+   msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn" /p:Configuration=Debug /p:Platform=ARM64
+   python Build\PrepareInstallations.py --arm64
+   ```
+
+   They also make `TwoMachines-arm64.zip`: the same installations with ARM64 programs.
+
+2. Copy `TwoMachines.zip`, or `TwoMachines-arm64.zip` for an ARM64 machine, to the second machine and unpack it in a
+   folder of your own, not in a shared one. Either one holds a folder called `TwoMachines`.
 
 3. **First machine**, in a PowerShell started as administrator, in `TwoMachines`, with the two addresses filled in:
 

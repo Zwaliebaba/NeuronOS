@@ -58,37 +58,17 @@ RULE_GROUP = "NeuronCore two-machine test"
 RESTRICTED_PACKAGES_SID = "*S-1-15-2-2"
 
 
-# The processors a program can be for, or a machine can have (IMAGE_FILE_MACHINE_*).
-MACHINE_NAMES = {0x8664: "x64", 0xAA64: "ARM64"}
-
-
-def program_machine(program):
-  """The processor a program is built for, from its header."""
-  data = program.read_bytes()
-  header = int.from_bytes(data[0x3C:0x40], "little")
-  return int.from_bytes(data[header + 4:header + 6], "little")
-
-
-def native_machine():
-  """This PC's own processor, also when Python itself runs under emulation."""
-  kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-  kernel.GetCurrentProcess.restype = ctypes.c_void_p
-  kernel.IsWow64Process2.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort))
-  process_machine, machine = ctypes.c_ushort(), ctypes.c_ushort()
-  if not kernel.IsWow64Process2(kernel.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(machine)):
-    raise Failure(f"can't tell this PC's processor: Windows error {ctypes.get_last_error()}")
-  return machine.value
-
-
 def check_processor(programs):
   """Fails on a PC whose processor the programs were not built for. An ARM64 PC starts x64 programs under emulation, and
   the launcher starts, but the confined services then end with status 3221225495 (0xC0000017) before their first line."""
-  built, here = program_machine(programs / "Launcher.exe"), native_machine()
+  built, here = demonstrator.program_machine(programs / "Launcher.exe"), demonstrator.native_machine()
   if built != here:
-    built_name, here_name = (MACHINE_NAMES.get(value, f"machine {value:#x}") for value in (built, here))
-    why = " NeuronCore's confined services do not start under emulation." if here_name == "ARM64" else ""
-    raise Failure(f"these programs are built for {built_name}, and this PC is {here_name}.{why} "
-                  f"Use an {built_name} PC for this part")
+    built_name, here_name = (demonstrator.MACHINE_NAMES.get(value, f"machine {value:#x}") for value in (built, here))
+    why, instead = "", f"Use an {built_name} PC for this part"
+    if here_name == "ARM64":
+      why = " NeuronCore's confined services do not start under emulation."
+      instead = "Unpack TwoMachines-arm64.zip here instead, which PrepareInstallations.py --arm64 makes"
+    raise Failure(f"these programs are built for {built_name}, and this PC is {here_name}.{why} {instead}")
 
 
 def read_endpoint(text):

@@ -8,6 +8,9 @@ script that runs a machine's part. It is copied whole to the other machine, whic
   python Build\\PrepareInstallations.py               makes TwoMachines\\ and TwoMachines.zip in the repository's folder
   python Build\\PrepareInstallations.py --rehearse    the same, then every part of the test on this machine without a
                                                       keyboard, from two copies of the zip; takes an administrator
+  python Build\\PrepareInstallations.py --arm64       also TwoMachines-arm64.zip, the same installations with ARM64
+                                                      programs, for an ARM64 machine. It needs them built:
+                                                      msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\\Fixture;Tools\\StandIn" /p:Configuration=Debug /p:Platform=ARM64
 
 EVERY KEY IN THE PACKAGE IS PUBLIC, and a Debug build may be copied only to machines of your own, to test it.
 
@@ -67,8 +70,8 @@ def imports(path):
   return names
 
 
-def runtime_libraries(programs, system):
-  """Every C runtime library that the programs need, and that those need, as paths in Windows' system folder."""
+def runtime_libraries(programs, folders):
+  """Every C runtime library that the programs need, and that those need, as paths in the first folder that has each."""
   found = {}
   left = list(programs)
   while left:
@@ -76,19 +79,76 @@ def runtime_libraries(programs, system):
       lower = name.lower()
       if lower in found or not lower.startswith(RUNTIME_PREFIXES) or lower == "msvcp_win.dll":
         continue
-      library = system / name
-      if not library.exists():
-        raise Failure(f"{name} is needed and is not in {system}")
+      library = next((folder / name for folder in folders if (folder / name).exists()), None)
+      if library is None:
+        raise Failure(f"{name} is needed and is not in {', '.join(map(str, folders))}")
       found[lower] = library
       left.append(library)
   return sorted(found.values())
 
 
-def prepare(configuration, output):
-  built = ROOT / "x64" / configuration
-  missing = [name for name in demonstrator.PROGRAMS + demonstrator.COMPONENTS + ("StandIn.exe",) if not (built / name).exists()]
+def arm64_runtime_folders():
+  """Where Visual Studio and the Windows SDK keep the ARM64 debug C runtime on a PC that is not ARM64, whose own system
+  folder holds its own processor's."""
+  program_files = pathlib.Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+  program_files_x86 = pathlib.Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+  redist = os.environ.get("VCToolsRedistDir")
+  if redist:
+    compiler = sorted(pathlib.Path(redist).glob("debug_nonredist/arm64/Microsoft.VC*.DebugCRT"))
+  else:
+    compiler = sorted(program_files.glob("Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/debug_nonredist/arm64/Microsoft.VC*.DebugCRT"))
+  kit = sorted(program_files_x86.glob("Windows Kits/10/bin/*/arm64/ucrt"))
+  if not compiler or not kit:
+    raise Failure("the ARM64 debug C runtime is not on this PC. In the Visual Studio Installer, add the MSVC ARM64 build "
+                  "tools, and run this from Developer PowerShell")
+  return [compiler[-1], kit[-1]]
+
+
+def need(folder, names):
+  missing = [name for name in names if not (folder / name).exists()]
   if missing:
-    raise Failure(f"these are not built yet in {built}: {', '.join(missing)}. Build the whole solution (Design/Demonstrator.md)")
+    raise Failure(f"these are not built yet in {folder}: {', '.join(missing)}. Build the whole solution (Design/Demonstrator.md)")
+
+
+def pack_programs(output, built, components, runtime_folders):
+  """The three folders of programs in a package, for the processor `built` holds programs for."""
+  libraries = set()
+  machine = demonstrator.program_machine(built / "Launcher.exe")
+
+  def pack(folder, names):
+    """Copies programs into a folder of the package, with the C runtime they load."""
+    if folder.exists():
+      shutil.rmtree(folder)
+    folder.mkdir()
+    for name, source in names.items():
+      shutil.copy2(source, folder / name)
+    needed = runtime_libraries([folder / name for name in names if name.endswith(".exe")], runtime_folders)
+    for library in needed:
+      if demonstrator.program_machine(library) != machine:
+        raise Failure(f"{library} is not built for the processor the programs are built for")
+      shutil.copyfile(library, folder / library.name)  # the bytes alone, not who may reach the original
+    libraries.update(library.name for library in needed)
+
+  services = {name: built / name for name in demonstrator.PROGRAMS if name != "Fixture.exe"}
+  pack(output / installation.PROGRAMS.name, services)
+  pack(output / installation.STAND_IN_PROGRAMS.name, services | {"RuntimeService.exe": built / "StandIn.exe"})
+  pack(output / installation.TOOL.name,
+       {"Fixture.exe": built / "Fixture.exe"} | {name: components / name for name in demonstrator.COMPONENTS})
+  note(f"the programs load {len(libraries)} libraries from the package: {', '.join(sorted(libraries)) or 'none'}")
+
+
+def prepare(configuration, output, is_arm64_too):
+  platform = demonstrator.native_platform()
+  built, components = demonstrator.build_folders(platform, configuration)
+  programs_needed = demonstrator.PROGRAMS + ("StandIn.exe",)
+  need(built, programs_needed)
+  need(components, demonstrator.COMPONENTS)
+  arm64_built = demonstrator.build_folders("ARM64", configuration)[0]
+  if is_arm64_too:
+    if platform != "x64" or configuration != "Debug":
+      raise Failure("--arm64 makes a Debug package on an x64 PC. An ARM64 PC that built the solution makes its own without it")
+    need(arm64_built, programs_needed)
+    arm64_folders = arm64_runtime_folders()
   if output.exists():
     if not (output / MARKER).exists():
       raise Failure(f"{output} is there and is not a package of mine, so I leave it")
@@ -98,22 +158,7 @@ def prepare(configuration, output):
                                "See Demonstrator.md, \"On two machines\".\n", encoding="utf-8")
 
   system = pathlib.Path(os.environ["SystemRoot"]) / "System32"
-  libraries = set()
-
-  def pack(folder, names):
-    """Copies programs into a folder of the package, with the C runtime they load."""
-    folder.mkdir()
-    for name, source in names.items():
-      shutil.copy2(built / source, folder / name)
-    needed = runtime_libraries([folder / name for name in names if name.endswith(".exe")], system)
-    for library in needed:
-      shutil.copyfile(library, folder / library.name)  # the bytes alone, not who may reach the original
-    libraries.update(library.name for library in needed)
-
-  services = {name: name for name in demonstrator.PROGRAMS if name != "Fixture.exe"}
-  pack(output / installation.PROGRAMS.name, services)
-  pack(output / installation.STAND_IN_PROGRAMS.name, services | {"RuntimeService.exe": "StandIn.exe"})
-  pack(output / installation.TOOL.name, {name: name for name in ("Fixture.exe", *demonstrator.COMPONENTS)})
+  pack_programs(output, built, components, [system])
 
   folders = {role: output / "Installations" / role for role in ("center", "edge", "backup-node", "checkpoint-node", "newcomer")}
   for folder in folders.values():
@@ -122,15 +167,24 @@ def prepare(configuration, output):
   made = int(time.time())
   (output / "Time.txt").write_text(f"{made}\n", encoding="ascii")
   center, edge = (demonstrator.Side(role, folders[role], 0, 0) for role in ("center", "edge"))
-  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, built), "--both-ways", "--time", str(made)]
+  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, components), "--both-ways",
+             "--time", str(made)]
   if subprocess.run(fixture, check=False).returncode != 0:
     raise Failure("the two installations could not be written. The line above that begins with Fixture says why")
   for script in SCRIPTS:
     shutil.copy2(ROOT / script, output / pathlib.Path(script).name)
 
   archive = pathlib.Path(shutil.make_archive(str(output), "zip", output.parent, output.name))
-  note(f"the programs load {len(libraries)} libraries from the package: {', '.join(sorted(libraries)) or 'none'}")
   note(f"the package is {output}, and {archive} to carry to the other machine")
+  if is_arm64_too:
+    with tempfile.TemporaryDirectory(prefix="NeuronCoreArm64") as temporary:
+      copy = pathlib.Path(temporary) / PACKAGE_NAME
+      shutil.copytree(output, copy)  # the same installations, made at the same time, with the same components
+      pack_programs(copy, arm64_built, components, arm64_folders)
+      (copy / MARKER).write_text(f"NeuronCore two-machine test, {configuration} build for ARM64. Every key in it is public.\n"
+                                 "See Demonstrator.md, \"On two machines\".\n", encoding="utf-8")
+      other = shutil.make_archive(f"{output}-arm64", "zip", temporary, PACKAGE_NAME)
+    note(f"{other} is the same test for an ARM64 machine. Unpack it there; it holds a folder called {PACKAGE_NAME}")
   return archive
 
 
@@ -251,13 +305,14 @@ def main():
   parser.add_argument("--configuration", choices=("Debug", "Release"), default="Debug", help="which build to pack")
   parser.add_argument("--output", type=pathlib.Path, default=ROOT / PACKAGE_NAME, help="the folder to make")
   parser.add_argument("--rehearse", action="store_true", help="then run both halves on this machine from the zip")
+  parser.add_argument("--arm64", action="store_true", help="also make the package for an ARM64 machine, on an x64 one")
   arguments = parser.parse_args()
   if arguments.output.resolve().name != PACKAGE_NAME:
     parser.error(f"--output names a folder called {PACKAGE_NAME}")
   try:
     if sys.platform != "win32":
       raise Failure("NeuronCore runs on Windows only")
-    archive = prepare(arguments.configuration, arguments.output.resolve())
+    archive = prepare(arguments.configuration, arguments.output.resolve(), arguments.arm64)
     if arguments.rehearse:
       rehearse(archive)
     return 0

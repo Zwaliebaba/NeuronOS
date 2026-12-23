@@ -273,7 +273,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 **The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, a test suite is a native unit-test project, and an app is a Utility project in which MSVC compiles nothing. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, inside `Fuzz/` if it is a fuzz target, or inside `Apps/` if it is an app.
+**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md), [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, a test suite is a native unit-test project, and an app is a Utility project in which MSVC compiles nothing. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, inside `Fuzz/` if it is a fuzz target, or inside `Apps/` if it is an app.
 
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
@@ -297,7 +297,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 ## 3. Build and verify
 
-**Windows is the only platform for now, and x64 and ARM64 are its processors** ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). Every project builds for both. x64 is run and ARM64 is only built: nothing has run on ARM64, so nothing may claim it works there. There are no Win32, x86, ARM or ARM64EC configurations in any `.vcxproj` or in the `.slnx`; do not add them. Code outside a port still does not know which platform it is on, because the design expects a second port ([`Design/Platform.md`](Design/Platform.md#deferred)): it assumes a 64-bit, little-endian machine and asserts that with `static_assert` in exactly one place, and it does not assume a 4 KiB page or that `long` is 32 bits. Use the fixed-width types.
+**Windows is the only platform for now, and x64 and ARM64 are its processors** ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md), [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)). Every project builds for both, and CI runs both. CI runs fewer suites on ARM64, no `Asan` or `Fuzz`, and not the step tests behind the constant-time results, so claim for ARM64 only what ran there. There are no Win32, x86, ARM or ARM64EC configurations in any `.vcxproj` or in the `.slnx`; do not add them. Code outside a port still does not know which platform it is on, because the design expects a second port ([`Design/Platform.md`](Design/Platform.md#deferred)): it assumes a 64-bit, little-endian machine and asserts that with `static_assert` in exactly one place, and it does not assume a 4 KiB page or that `long` is 32 bits. Use the fixed-width types.
 
 **NeuronCore is built with MSVC, through MSBuild, and opens in Visual Studio.** Visual Studio 2026, toolset `v145`, MSVC Build Tools 14.52 or later, and the Windows SDK. There is no CMake, no second compiler and no build script: the solution is the build. A developer opens `NeuronCore.slnx`, builds, debugs and runs the tests from the IDE, and CI runs the same solution through `msbuild`. clang-format and clang-tidy are checkers and build nothing (§6).
 
@@ -335,7 +335,7 @@ msbuild NeuronCore.slnx /t:Runtime /p:Configuration=Debug /p:Platform=x64 /m /no
 # Release, before you claim anything about it.
 msbuild NeuronCore.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
 
-# ARM64, cross-compiled from x64 with MSVC's ARM64 tools (ADR-016). It is not run on an x64 machine.
+# ARM64. On an x64 machine this cross-compiles with MSVC's ARM64 tools, and what it makes runs on an ARM64 one (ADR-139).
 msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64 /m /v:minimal /nologo
 
 # The libraries and the suites under AddressSanitizer, one project at a time (ADR-013).
@@ -477,11 +477,12 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has six jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has seven jobs:
 
 | Job | Steps |
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
+| **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
 | **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
 | **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, every other suite in the other |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
@@ -490,7 +491,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **A change that touches only Markdown runs no job** ([`build.yml`](.github/workflows/build.yml)'s `paths-ignore`): no check reads a document. A check that comes to read one removes that line in the same change.
 
-**CI does not build Release** (owner decision, 2026-12-19) **but for `Crypto` and `CryptoTests`** (owner decision, 2026-12-22), **and does not build ARM64** (owner decision, 2026-12-20; [ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for each is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about Release or ARM64.
+**CI does not build Release** (owner decision, 2026-12-19) **but for `Crypto` and `CryptoTests`** (owner decision, 2026-12-22). **It builds and runs ARM64** (owner decision, 2026-12-23; [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)), in Debug, and Release for `CryptoTests`. The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for Release is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about it.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
