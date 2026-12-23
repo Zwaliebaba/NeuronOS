@@ -117,12 +117,38 @@ std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const
   return taken.verdicts;
 }
 
+void StateHeirs(ServingParts& _parts) noexcept
+{
+  constexpr std::size_t STATED_ANSWER_BYTES_MAX = 64;
+  const Rules::JudgedLog& judged = _parts.identity.log.Judged();
+  Encoding::StateHeirs stated{.self = _parts.identity.Self(), .heirs = {}};
+  for (const Rules::KeyEvent& event : judged.events)
+  {
+    const Rules::DeviceStanding standing = Rules::StandingOf(judged, event.id);
+    const Rules::Heir heir = standing.isYours && standing.isRemoved ? Rules::HeirOf(judged, event.id) : Rules::Heir{};
+    if (heir.isNamed && stated.heirs.size() < Encoding::SERVICE_LIST_MAX)
+    {
+      stated.heirs.push_back({.device = event.id, .heir = heir.device, .start = heir.start.number});
+    }
+  }
+  if (stated == _parts.stated)
+  {
+    return;
+  }
+  _parts.stated = stated;
+  auto record = Encoding::WriteBrokerToStore(stated);
+  _parts.store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), STATED_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
+                    [](CallResult&&) {});
+}
+
 void OnKeyLogChanged(ServingParts& _parts) noexcept
 {
   LocalIdentity& identity = _parts.identity;
   identity.clock.TakeLowering(identity.log.Judged());
   _parts.sessions.SetPeers(identity.PeerDevices());
   _parts.view.Bump();
+  identity.orders.Forget(); // who decides an object may be another device now
+  StateHeirs(_parts);
   RenewWorkingKeyIfLifted(_parts);
 }
 

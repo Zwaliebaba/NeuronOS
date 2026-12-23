@@ -85,7 +85,7 @@ public:
     const auto& kept = std::get<Encoding::KeptValueEntry>(commit.entries.front());
     Assert::IsTrue(kept.service == Encoding::KeepingService::Broker && kept.name == Encoding::KEPT_OWNER_INBOX);
     const Encoding::OwnerInbox expected{.requests = {{.number = 1, .record = {1, 2}}, {.number = 2, .record = {3}}}};
-    Assert::IsTrue(*Encoding::ReadOwnerInbox(*kept.value) == expected);
+    Assert::IsTrue(kept.value.has_value() && Encoding::ReadOwnerInbox(kept.value.value_or(std::vector<std::uint8_t>{})) == expected);
 
     // The next ones are numbered on, also where the broker has answered nothing yet.
     const std::vector<std::vector<std::uint8_t>> one{{4}};
