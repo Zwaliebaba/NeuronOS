@@ -65,6 +65,8 @@ that lasts, and offer each other the same stretch in every round.
   a link **from** which it wants the answerer to go on, because it has been through everything before that in this
   round. Without that, a store that holds an item far down a long chain which the answerer lacks would be offered the
   same stretch each time and never reach what lies beyond.
+- Credentials are certificates, tokens, hosting decisions, and since
+  [ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) approvals and what withdraws them.
 - The digests of key events and credentials decide nothing. A difference only tells the answerer that the asker may
   have something for it.
 

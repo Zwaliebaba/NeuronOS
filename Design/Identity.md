@@ -65,15 +65,18 @@ You (person)            identifier = hash of the inception event
   stolen with it. A root key is replaced by the other root key, and otherwise only by a switch
   ([The fallback key](#the-fallback-key)), which is the one commitment the identity makes in
   advance and is kept outside any hardware.
-- **Every use of a root key needs its PIN** (FIDO2 user verification), and the security key's
+- **Every use of a root key needs its PIN** (FIDO2 user verification), except to give a sensitive
+  approval, which is the next point. The security key's
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
-  useless without its PIN, which the key itself locks after a few wrong attempts.
+  useless for changing your identity without its PIN, which the key itself locks after a few wrong
+  attempts.
 - **A sensitive approval needs a touch of a security key, and every other approval a click** *(owner,
   2026-12-23)*. Which approvals are sensitive is listed in
-  [ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md). It proposes one exception to the rule
-  above: a touch of a root key without its PIN can give such an approval, and never counts for a key
-  event.
+  [ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md). A touch of a root key without its PIN
+  gives such an approval, together with a device of yours, and never counts for a key event *(owner,
+  2026-12-23)*. Whoever has both your unlocked device and your key can therefore give one. An approval
+  ends when the root key that gave it is removed *(owner, 2026-12-23)*.
 - **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronCore
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device

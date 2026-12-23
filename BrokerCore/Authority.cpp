@@ -1,6 +1,7 @@
 // BrokerCore/Authority.cpp
 #include "pch.h"
 #include "BrokerCore/Authority.h"
+#include "BrokerCore/ApprovalRules.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/AppManifest.h"
 #include "Rules/Admission.h"
@@ -9,6 +10,7 @@
 #include "Rules/KeyEventLog.h"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <variant>
 
@@ -205,7 +207,7 @@ std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const 
     {
       return Refuse(Refusal::Invalid);
     }
-    if (const auto checked = CheckHosting(*decision, _basis); !checked)
+    if (const auto checked = CheckHosting(*_delegation.hostingDecision, _basis); !checked)
     {
       return Refuse(checked.error());
     }
@@ -275,7 +277,7 @@ std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token
       {
         return Refuse(Refusal::Invalid);
       }
-      if (const auto checked = CheckHosting(*decision, _basis); !checked)
+      if (const auto checked = CheckHosting(*hosting, _basis); !checked)
       {
         return checked;
       }
@@ -332,8 +334,42 @@ std::expected<void, Refusal> Authority::CheckIssued(const Encoding::SigningDevic
   return {};
 }
 
-std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
+std::expected<void, Refusal> Authority::CheckHosting(const Crypto::Hash256& _decision, Basis _basis) const noexcept
 {
+  const Encoding::HostingDecision* held = m_credentials.FindHostingDecision(_decision);
+  if (held == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  return JudgeHosting(*held, _basis);
+}
+
+std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision) const noexcept
+{
+  return JudgeHosting(_decision, Basis::Now);
+}
+
+std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
+{
+  // What an approval allows, and what was withdrawn, is for now alone. Whether a change counts is judged alike on every
+  // device whatever it has learned since, so there neither is looked at.
+  if (_basis == Basis::Now && _decision.renewalOf)
+  {
+    // The first one says when you decided it, and so which withdrawals end it.
+    const Encoding::HostingDecision* first = m_credentials.FindHostingDecision(*_decision.renewalOf);
+    if (first == nullptr)
+    {
+      return Refuse(Refusal::NotHeld);
+    }
+    if (first->object != _decision.object || first->host != _decision.host || first->renewalOf)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+  }
+  if (_basis == Basis::Now && m_credentials.IsEnded(_decision))
+  {
+    return Refuse(Refusal::Revoked);
+  }
   if (const auto issued =
         CheckIssued(_decision.signer, _decision.position, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds, _basis);
       !issued)
@@ -368,7 +404,143 @@ std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDeci
   {
     return Refuse(Refusal::Invalid);
   }
+  return _basis == Basis::Now ? CheckWhatItRestsOn(_decision) : std::expected<void, Refusal>{};
+}
+
+std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept
+{
+  // Which of your machines hosts is known from the events a root key signed, and not from anything the decision says.
+  const Encoding::AddDevice* host = m_log.FindDevice(_decision.host);
+  if (host == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (host->role != DeviceRole::Node)
+  {
+    return _decision.approval ? Refuse(Refusal::Invalid) : std::expected<void, Refusal>{};
+  }
+  if (!_decision.approval)
+  {
+    return Refuse(Refusal::NotApproved);
+  }
+  const Encoding::Approval* approval = m_credentials.FindApproval(*_decision.approval);
+  if (approval == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (approval->task != _decision.task)
+  {
+    return Refuse(Refusal::NotApproved);
+  }
+  if (const auto* hosting = std::get_if<Encoding::AllowHosting>(&approval->body); hosting != nullptr)
+  {
+    // The task is sensitive as far as this decision goes, so a machine that somebody else can open is out of the
+    // question whatever was signed.
+    if (host->nodePlace != Encoding::NodePlace::OnPremises || hosting->host != _decision.host ||
+        !std::ranges::binary_search(hosting->objects, _decision.object) || _decision.expiresAtNanoseconds > hosting->expiresAtNanoseconds)
+    {
+      return Refuse(Refusal::NotApproved);
+    }
+  }
+  return CheckApproval(*_decision.approval);
+}
+
+std::expected<void, Refusal> Authority::CheckApproval(const Crypto::Hash256& _approval) const noexcept
+{
+  const Encoding::Approval* approval = m_credentials.FindApproval(_approval);
+  if (approval == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  return CheckApproval(*approval);
+}
+
+std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& _approval) const noexcept
+{
+  if (m_credentials.IsEnded(_approval))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  // The reader saw to it that an end does not lie before the start.
+  if (hosting != nullptr && hosting->expiresAtNanoseconds - _approval.issuedAtNanoseconds > HOSTING_APPROVAL_NANOSECONDS_MAX)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  const std::uint64_t endNanoseconds = hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
+  if (const auto issued = CheckIssued(_approval.signer, _approval.position, _approval.issuedAtNanoseconds, endNanoseconds, Basis::Now);
+      !issued)
+  {
+    return issued;
+  }
+  const Encoding::KeyGroup* rootKey = m_log.FindRootKey(_approval.approvedBy);
+  if (rootKey == nullptr)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  if (!IsApproverInForce(m_log.Judged(), _approval.approvedBy) || !m_log.AreAlgorithmsAccepted(*rootKey))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  const Encoding::CreateObject* task = m_creations.Find(_approval.task);
+  if (task == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  if (!std::holds_alternative<Encoding::DecidedByOneDevice>(task->mode) || !MayDecide(*task, _approval.signer.device))
+  {
+    return Refuse(Refusal::Invalid);
+  }
   return {};
+}
+
+std::expected<Crypto::Hash256, Refusal> Authority::FindHostingApproval(const Crypto::Hash256& _task, const Crypto::Hash256& _object,
+                                                                       const Crypto::Hash256& _node) const noexcept
+{
+  const Encoding::AddDevice* node = m_log.FindDevice(_node);
+  const bool mayHostSensitive = node != nullptr && node->nodePlace == Encoding::NodePlace::OnPremises;
+  Refusal refusal = Refusal::NotApproved;
+  std::optional<Crypto::Hash256> longest;
+  std::uint64_t longestNanoseconds = 0;
+  for (const auto& [name, approval] : m_credentials.Approvals())
+  {
+    const auto* hosting = std::get_if<Encoding::AllowHosting>(&approval.body);
+    const std::uint64_t endNanoseconds = hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
+    if (approval.task != _task || endNanoseconds <= longestNanoseconds ||
+        (hosting != nullptr && (!mayHostSensitive || hosting->host != _node || !std::ranges::binary_search(hosting->objects, _object))))
+    {
+      continue;
+    }
+    if (const auto checked = CheckApproval(name); checked)
+    {
+      longest = name;
+      longestNanoseconds = endNanoseconds;
+    }
+    else if (checked.error() == Refusal::CreationMissing)
+    {
+      refusal = Refusal::CreationMissing;
+    }
+  }
+  return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
+}
+
+std::expected<bool, Refusal> Authority::IsSensitive(const Crypto::Hash256& _task) const noexcept
+{
+  bool isMissing = false;
+  for (const auto& [name, approval] : m_credentials.Approvals())
+  {
+    if (approval.task != _task || !std::holds_alternative<Encoding::MarkNotSensitive>(approval.body))
+    {
+      continue;
+    }
+    const auto checked = CheckApproval(name);
+    if (checked)
+    {
+      return false;
+    }
+    isMissing = isMissing || checked.error() == Refusal::CreationMissing;
+  }
+  return isMissing ? std::expected<bool, Refusal>(Refuse(Refusal::CreationMissing)) : std::expected<bool, Refusal>(true);
 }
 
 std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Hash256& _object,
@@ -383,7 +555,7 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Has
     {
       continue;
     }
-    const auto checked = CheckHosting(decision, Basis::Now);
+    const auto checked = CheckHosting(name, Basis::Now);
     if (checked && decision.expiresAtNanoseconds > longestNanoseconds)
     {
       longest = name;
@@ -397,7 +569,7 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHosting(const Crypto::Has
   return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
 }
 
-std::expected<Encoding::ScopeReach, Refusal> Authority::ReachOf(const Encoding::HostingDecision& _decision) const noexcept
+std::expected<Encoding::ScopeReach, Refusal> Authority::ReachOf(const Crypto::Hash256& _decision) const noexcept
 {
   if (CheckHosting(_decision, Basis::Now))
   {

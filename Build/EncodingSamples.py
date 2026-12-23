@@ -29,6 +29,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
   KIND_CHAIN_LINK = range(9, 17)
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
+KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -37,7 +38,9 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
            "AppManifest", "AppPublication", "SecurityKeySignature",
-           "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox"]
+           "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
+           "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
+           "DeviceScreen"]
 
 
 def u8(value):
@@ -220,6 +223,41 @@ def signature_record(subject):
   return VERSION + subject + listed(groups)
 
 
+def approvals():
+  """What a root key approved, and what takes it back, from ADR-086."""
+  head = VERSION + name(0x93) + group_name(ROOT_ONE) + SIGNER + POSITION + u64(START)
+  after = listed([name(0x95), name(0x96)])
+  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2)}
+
+
+def allow_hosting():
+  return name(0x92) + listed([name(0x91), name(0x94)]) + u64(START + HOUR)
+
+
+def withdrawals():
+  head = VERSION + SIGNER + name(0x98)
+  return {"TaskIsSensitive": head + u8(1) + name(0x93) + listed([name(0x95), name(0x96)]),
+          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([])}
+
+
+def task_records():
+  """What is asked of the broker about a task, and its answers, from ADR-087."""
+  root_key = group_name(ROOT_ONE)
+  return [
+    ("DraftHosting", "TaskRequest", VERSION + u8(1) + name(0x93) + root_key + u8(1) + allow_hosting()),
+    ("DraftNotSensitive", "TaskRequest", VERSION + u8(1) + name(0x93) + root_key + u8(2)),
+    ("GiveApproval", "TaskRequest", VERSION + u8(2) + sized(b"\x01\x02\x03") + sized(b"\x04\x05")),
+    ("HostObject", "TaskRequest", VERSION + u8(3) + name(0x91) + name(0x92) + LIFETIME),
+    ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
+    ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
+    ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
+    ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
+    ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
+    ("HostingStopped", "TaskAnswer", VERSION + u8(4) + listed([name(0x91), name(0x94)])),
+    ("TaskMarkedSensitive", "TaskAnswer", VERSION + u8(5)),
+  ]
+
+
 def store_records():
   """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
   goes with others, and a drop, which goes alone."""
@@ -346,10 +384,16 @@ def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
   certificate = VERSION + name(0x11) + POSITION + PAIR + LIFETIME
-  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME
+  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + listed([]) + u8(0) + u8(0)
+  approved = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + \
+    listed([name(0x96), name(0x97)]) + optional(name(0x95)) + optional(name(0x98))
   found.append(("Certificate", "WorkingKeyCertificate", KIND_CERTIFICATE, certificate))
   found += [(sample, "Token", KIND_TOKEN, data) for sample, data in tokens().items()]
   found.append(("Hosting", "HostingDecision", KIND_HOSTING, hosting))
+  found.append(("HostingOnANode", "HostingDecision", KIND_HOSTING, approved))
+  found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
+  found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
+  found += [(sample, record, None, data) for sample, record, data in task_records()]
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
@@ -371,7 +415,8 @@ def samples():
   found.append(("SessionProof", "SessionProof", None, proof))
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
-  items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting)]
+  items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
+           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"])]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
@@ -382,6 +427,10 @@ def samples():
   program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
   found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))
+  views = [name(0x73) + name(0x68) + i32(-1920) + i32(40) + u32(1280) + u32(720),
+           name(0x73) + name(0x69) + i32(0) + i32(-1) + u32(1) + u32(65536)]
+  found.append(("Screen", "DeviceScreen", None, VERSION + listed(views)))
+  found.append(("EmptyScreen", "DeviceScreen", None, VERSION + listed([])))
   own, foreign = app_manifests()
   found.append(("OwnApp", "AppManifest", KIND_APP_MANIFEST, own))
   found.append(("ForeignApp", "AppManifest", KIND_APP_MANIFEST, foreign))
@@ -394,6 +443,10 @@ def samples():
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   found += [(sample, record, None, data) for sample, record, data in owner_records()]
   return found
+
+
+def i32(value):
+  return value.to_bytes(4, "little", signed=True)
 
 
 def follow_chain(device, items):
