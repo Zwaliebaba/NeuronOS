@@ -122,9 +122,10 @@ std::optional<CommitPlan> ObjectCreations::Build(Creating& _creating, const Enco
   _creating.link = {.number = _place.number, .hash = name};
   _creating.change = *change;
 
-  CommitPlan plan{.entries = {}, .item = name};
+  CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::Change, .name = name}};
   plan.entries.emplace_back(Encoding::CommitChange{.change = std::move(*change), .manifest = {}, .inheritedHead = {}});
-  plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, name))});
+  plan.entries.emplace_back(
+    Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, Encoding::LinkKind::Change, name))});
   for (Encoding::KeptValue& value : _creating.asked.kept)
   {
     plan.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Runtime, .value = std::move(value)});

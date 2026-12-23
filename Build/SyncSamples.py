@@ -23,7 +23,7 @@ NO = u8(0)
 YES = u8(1)
 KEY_EVENTS, CREDENTIALS = u8(1), u8(2)
 MANIFEST, CHUNK, COMPONENT, EPOCH = u8(1), u8(2), u8(3), u8(4)
-A_CHANGE, A_KEY_EVENT, OTHER = u8(1), u8(2), u8(3)
+A_CHANGE, A_KEY_EVENT, A_CALL = u8(1) + YES, u8(2) + YES, u8(5) + NO  # the kind in the link (ADR-129), and whether the item is given
 
 
 def message(number, body=b""):
@@ -55,7 +55,7 @@ def questions():
 
 
 def answers():
-  stretch = name(0x11) + link(7, 0x47) + listed([name(0x61) + A_CHANGE, name(0x21) + A_KEY_EVENT, name(0x99) + OTHER]) \
+  stretch = name(0x11) + link(7, 0x47) + listed([name(0x61) + A_CHANGE, name(0x21) + A_KEY_EVENT, name(0x99) + A_CALL]) \
     + sized(b"\x23\x24")
   first = name(0x14) + link(0, 0) + listed([name(0x62) + A_CHANGE]) + sized(b"\x25")
   return {

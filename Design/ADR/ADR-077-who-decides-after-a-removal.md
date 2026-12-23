@@ -25,7 +25,8 @@ device had stored.
 ### The heir is the device that prepares the event, and it starts where its own store ends
 
 **An heir starts at the last link of the removed device's chain, at or below the cut, up to which its own object store
-holds the item of every link.** The broker asks its store for that link when it prepares the removal or the naming
+holds every change.** (At first: the item of every link. [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md) put
+the kind of an item into its link, and the start now passes over every link that is no change.) The broker asks its store for that link when it prepares the removal or the naming
 ([ADR-076](ADR-076-the-owners-door.md)), and takes it only if it is a link of the chain as the broker holds it too.
 
 The reason is that a decider continues an order, and it can only continue what it has seen. Everything at or below the
@@ -144,12 +145,11 @@ Not yet reviewed by the owner.
 - **A store that is started alone, while its broker runs on, is not told the heirs again.** The broker states them at
   its own start and on a change of the log.
 
-- **A link that is no stored item ends an heir's start.** A store keeps changes, key events, epochs' records and
-  grants. The first send of an intent is a link whose item no store keeps, and a suspension that was dropped as spent
-  ([ADR-033](ADR-033-frontiers-in-layers.md)) is one too. A store cannot tell either from a change it lacks, so the
-  start stops there and what the removed device wrote after it is held. A removed device that called other devices
-  often loses more work to its heir than it need. A link that says what kind of item it is would mend this; that is a
-  change to the chain's format.
+- **A link that is no stored item ended an heir's start. Mended by [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md).**
+  The first send of an intent, the manifest of a backup, a grant of a key and a suspension that was dropped as spent
+  ([ADR-033](ADR-033-frontiers-in-layers.md)) are links whose item a store does not keep, and a store could not tell
+  them from a change it lacks. A link now says what kind of item it is, and only a change that the heir's store lacks
+  ends the start.
 - **Held work above an heir's start is not brought back by accepting it.** *Accept held work* admits changes above a
   cut, but the rules keep a removed device's decisions above its heir's start held in the order. Naming a new heir
   with a higher start is the only way, and it does not undo what the first heir wrote.
