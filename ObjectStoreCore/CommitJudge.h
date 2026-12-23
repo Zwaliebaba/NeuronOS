@@ -37,11 +37,16 @@ struct Refusal
 /// Manifests by their names.
 using ManifestsByName = std::map<Crypto::Hash256, std::vector<std::uint8_t>>;
 
+/// What the broker says of its own writes as an heir (ADR-077): for a change, by its name, the last entry of its
+/// object's order, which it has to follow.
+using InheritedHeads = std::map<Crypto::Hash256, Crypto::Hash256>;
+
 /// Whether a commit only takes away, so that a store that is full takes it too.
 [[nodiscard]] bool IsDrop(const Encoding::StoreCommit& _commit) noexcept;
 
 /// Judges a commit against what the index holds, and against `_manifests`, which are to be taken before it.
 [[nodiscard]] std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit,
-                                                               CommitOrigin _origin, const ManifestsByName& _manifests) noexcept;
+                                                               CommitOrigin _origin, const ManifestsByName& _manifests,
+                                                               const InheritedHeads& _inheritedHeads = {}) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

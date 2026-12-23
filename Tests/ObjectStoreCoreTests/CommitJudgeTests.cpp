@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <format>
 #include <initializer_list>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -29,7 +30,7 @@ struct Bench
   [[nodiscard]] std::expected<std::size_t, Refusal> Put(const StoreCommit& _commit, const ManifestsByName& _manifests = {},
                                                         CommitOrigin _origin = CommitOrigin::Own)
   {
-    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests);
+    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests, inheritedHeads);
     if (!judged)
     {
       return std::unexpected(std::move(judged.error()));
@@ -73,7 +74,8 @@ struct Bench
   }
 
   StoreIndex index;
-  bool hasEpochs = true; // the record of each written object's epoch is here before its first write
+  ObjectStoreCore::InheritedHeads inheritedHeads; // what the broker states with the commits that follow
+  bool hasEpochs = true;                          // the record of each written object's epoch is here before its first write
 };
 
 void RequireTaken(const std::expected<std::size_t, Refusal>& _put)
@@ -158,6 +160,63 @@ public:
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{Name(0x22)});
     RequireTaken(bench.Put({creation}));
     RequireRefused(StoreFault::NotDecidedHere, bench.Put({device.Write(creation.name, {creation.name}, {bench.KeepChunk("one")})}));
+  }
+
+  TEST_METHOD(AnHeirWritesAfterTheEntryItsBrokerNames)
+  {
+    Bench bench;
+    DeviceChain removed(0x11);
+    DeviceChain heir(0x22);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    RequireTaken(bench.Put({creation}));
+    const MadeChange last = removed.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({last}));
+
+    // Without the broker's word a store knows of no heir.
+    const auto start = heir.Last();
+    const MadeChange first = heir.Write(creation.name, {last.name}, {chunk});
+    RequireRefused(StoreFault::NotDecidedHere, bench.Put({first}));
+
+    // With it, the write follows the one entry that is named and no other.
+    bench.inheritedHeads = {{first.name, creation.name}};
+    const auto refusal = RequireRefused(StoreFault::HeadsMoved, bench.Put({first}));
+    Assert::IsTrue(refusal.present.heads == std::vector{last.name});
+    bench.inheritedHeads = {{first.name, last.name}};
+    RequireTaken(bench.Put({first}));
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{first.name});
+
+    // A second write after the same entry would be a second order.
+    const MadeChange again = heir.Write(creation.name, {last.name}, {chunk});
+    bench.inheritedHeads = {{again.name, last.name}};
+    RequireRefused(StoreFault::HeadsMoved, bench.Put({again}));
+    heir.GoBackTo(start);
+    static_cast<void>(heir.Write(creation.name, {last.name}, {chunk}));
+    const MadeChange next = heir.Write(creation.name, {first.name}, {chunk});
+    bench.inheritedHeads = {{next.name, first.name}};
+    RequireTaken(bench.Put({next}));
+  }
+
+  TEST_METHOD(TwoWritesOfAnHeirInOneCommitFollowEachOther)
+  {
+    Bench bench;
+    DeviceChain removed(0x11);
+    DeviceChain heir(0x22);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    RequireTaken(bench.Put({creation}));
+    const auto start = heir.Last();
+    const MadeChange first = heir.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange beside = heir.Write(creation.name, {creation.name}, {chunk});
+    bench.inheritedHeads = {{first.name, creation.name}, {beside.name, creation.name}};
+    RequireRefused(StoreFault::HeadsMoved, bench.Put({first, beside}));
+    Assert::IsNull(bench.index.FindChain(heir.Device()));
+
+    heir.GoBackTo(start);
+    const MadeChange one = heir.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange two = heir.Write(creation.name, {one.name}, {chunk});
+    bench.inheritedHeads = {{one.name, creation.name}, {two.name, one.name}};
+    RequireTaken(bench.Put({one, two}));
   }
 
   TEST_METHOD(AMergedObjectHasSeveralHeads)

@@ -32,6 +32,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeRecordBytes(_archive, _entry.change, CHANGE_BYTES_MAX);
   _archive.Bytes(_entry.manifest, 0, MANIFEST_BYTES_MAX);
+  _archive.Optional(_entry.inheritedHead, [&_archive](auto& _head) { DescribeName(_archive, _head); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitKeyEvent>& _entry) noexcept
@@ -149,6 +150,37 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _read.epoch);
   DescribeName(_archive, _read.keyGroup);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadWrites>& _read) noexcept
+{
+  DescribeName(_archive, _read.object);
+  _archive.U64(_read.start);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadHeldThrough>& _read) noexcept
+{
+  DescribeName(_archive, _read.device);
+  _archive.U64(_read.upTo);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StateOrderHead>& _state) noexcept
+{
+  DescribeName(_archive, _state.object);
+  DescribeName(_archive, _state.head);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WritesRead>& _read) noexcept
+{
+  _archive.List(_read.changes, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _change) { DescribeRecordBytes(_archive, _change, CHANGE_BYTES_MAX); });
+  _archive.U64(_read.count);
+  _archive.Flag(_read.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HeldThroughRead>& _read) noexcept
+{
+  Describe(_archive, _read.through);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochsListed>& _listed) noexcept

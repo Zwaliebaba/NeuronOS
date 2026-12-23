@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <map>
 #include <optional>
 #include <span>
 #include <variant>
@@ -32,6 +33,10 @@ namespace Neuron::ObjectStoreCore
 /// How much may be taken and not yet handed to the port (AGENTS.md R16). It has room for the largest item several
 /// times over; what comes on top of it is told Busy.
 inline constexpr std::uint64_t WAITING_BYTES_MAX = std::uint64_t{64} << 20u;
+
+/// The heads a broker has stated that are kept at once (AGENTS.md R16). They are forgotten together when there would be
+/// more, and a broker states one again when a write of its own is refused for it.
+inline constexpr std::size_t STATED_HEADS_MAX = 4096;
 
 /// An epoch's record or a key grant, with which of the two it is.
 using KeyRecord = std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>;
@@ -74,7 +79,16 @@ public:
   /// `_keyRecords` are epochs' records and key grants that the commit puts on this device's chain. They are stored before
   /// it, as the manifests are, and each is one its reader takes.
   [[nodiscard]] std::expected<void, Refusal> Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
-                                                    CommitOrigin _origin, std::vector<KeyRecord> _keyRecords = {}) noexcept;
+                                                    CommitOrigin _origin, std::vector<KeyRecord> _keyRecords = {},
+                                                    const InheritedHeads& _inheritedHeads = {}) noexcept;
+
+  /// Where the order of an object ends that an heir decides, as this device's broker judges it (ADR-077). It is kept in
+  /// memory alone, and a write that an heir makes here moves it. Nothing is checked of it: a head that the object has no
+  /// such write for is not given to anybody.
+  void StateOrderHead(const Crypto::Hash256& _object, const Crypto::Hash256& _head) noexcept;
+  /// The changes of an object that nothing follows, or the one a broker stated in their place. Empty where no such
+  /// object is held.
+  [[nodiscard]] std::vector<Crypto::Hash256> HeadsFor(const Crypto::Hash256& _object) const noexcept;
 
   // ── Answering ──
 
@@ -95,6 +109,7 @@ private:
   std::optional<Platform::StoreId> m_store;
   std::optional<StorageFailure> m_failure;
   StoreIndex m_index;
+  std::map<Crypto::Hash256, Crypto::Hash256> m_statedHeads; // by object
   bool m_isOpen = false;
   bool m_isFull = false;
   bool m_isFlushing = false;

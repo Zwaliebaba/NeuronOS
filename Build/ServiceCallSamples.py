@@ -178,7 +178,7 @@ def runtime_and_placement():
 
 
 def broker_and_store():
-  entries = [u8(1) + sized(b"\x31") + sized(b"\x33"), u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
+  entries = [u8(1) + sized(b"\x31") + sized(b"\x33") + NO, u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
              u8(5) + name(0x11) + ENTRY_EIGHT, u8(6) + SERVED, u8(7) + u8(2) + name(0x01) + sized(b"\x0a"), u8(8) + name(0x05)]
   signatures = listed([sized(b"\x23"), sized(b"\x25\x26")])
   sync = listed([name(0x68), name(0x73)]) + listed([name(0x74)]) + sized(b"\x51")
@@ -188,7 +188,8 @@ def broker_and_store():
   return {
     ("BrokerToStore", False): {
       "CommitEntries": request(1, listed(entries)),
-      "CommitCreation": request(1, listed([u8(1) + sized(b"\x31") + sized(b"")])),
+      "CommitCreation": request(1, listed([u8(1) + sized(b"\x31") + sized(b"") + NO])),
+      "CommitAsHeir": request(1, listed([u8(1) + sized(b"\x31") + sized(b"\x33") + optional(name(0x69))])),
       "CommitDrop": request(1, listed([u8(9) + listed([name(0x41)]) + listed([name(0x42), name(0x43)])])),
       "ReadKeyEvents": request(2, u64(2)),
       "ReadStoredCredentials": request(3, u64(2)),
@@ -203,6 +204,9 @@ def broker_and_store():
       "KeepKeyGrant": request(9, sized(b"\x35")),
       "ListEpochs": request(10, name(0x68) + u64(3)),
       "ReadEpoch": request(11, name(0xA2) + name(0xC0)),
+      "ReadWrites": request(12, name(0x68) + u64(4)),
+      "ReadHeldThrough": request(13, name(0x14) + u64(9)),
+      "StateOrderHead": request(14, name(0x68) + name(0x69)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -220,6 +224,10 @@ def broker_and_store():
       "EpochsListed": done(10, listed([name(0xA2), name(0xA4)]) + YES),
       "EpochRead": done(11, sized(b"\x34") + sized(b"")),
       "EpochReadWithItsGrant": done(11, sized(b"\x34") + sized(b"\x35")),
+      "WritesRead": done(12, listed([sized(b"\x31"), sized(b"\x32")]) + u64(6) + YES),
+      "HeldThroughRead": done(13, link(9, 0x49)),
+      "NothingHeldThrough": done(13, link(0, 0)),
+      "OrderHeadStated": done(14),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

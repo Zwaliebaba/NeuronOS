@@ -13,6 +13,7 @@
 #include "BrokerCore/CredentialBook.h"
 #include "BrokerCore/Creations.h"
 #include "BrokerCore/KeyLog.h"
+#include "BrokerCore/Orders.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/Approval.h"
@@ -56,7 +57,7 @@ class Authority
 public:
   /// What it looks at outlives it.
   Authority(const KeyLog& _log, const CredentialBook& _credentials, Creations& _creations, const ChainBook& _chains,
-            const TrustedClock& _clock) noexcept;
+            const TrustedClock& _clock, Orders& _orders) noexcept;
 
   /// Whether a holder that acts on `_device` has a capability now, and with which rights.
   [[nodiscard]] std::expected<Encoding::GrantedCapability, Refusal> FindGrant(const Encoding::Principal& _holder,
@@ -110,7 +111,18 @@ public:
   /// Whether the device decides an object that one device decides or writes, or the object is of neither kind.
   [[nodiscard]] bool MayDecide(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device) const noexcept;
 
-  /// Whether a change counts, as every device that holds the same log and the same chains will say.
+  /// Whether the order of an object is judged write by write: one device decides or writes it, and that device has an
+  /// heir (ADR-077). Of any other object each change is judged by itself.
+  [[nodiscard]] bool IsInherited(const Encoding::CreateObject& _creation) const noexcept;
+
+  /// Where the order of an inherited object ends as it is held: its last write in order, or the object's own name
+  /// where none is. The creation is missing where the writes have to be read first (Orders::TakeMissing says which),
+  /// and it is not held where there are more than are judged.
+  [[nodiscard]] std::expected<Crypto::Hash256, Refusal> OrderHeadOf(const Crypto::Hash256& _object,
+                                                                    const Encoding::CreateObject& _creation) const noexcept;
+
+  /// Whether a change counts, as every device that holds the same log, the same chains and, of an inherited object,
+  /// the same writes will say.
   [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeChange(std::span<const std::uint8_t> _change) const noexcept;
 
   /// Whether an item that is no change counts as its signer's: the record of an epoch, or a grant of its key. It is on
@@ -153,11 +165,15 @@ private:
   /// Whether a device is in the line that decides, at any time, for whoever decided first.
   [[nodiscard]] bool IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept;
 
+  /// The order of an inherited object, judged over the writes that are held. None where they have to be read first.
+  [[nodiscard]] HeldOrder* JudgedOrderOf(const Crypto::Hash256& _object, const Crypto::Hash256& _firstDecider) const noexcept;
+
   const KeyLog& m_log;
   const CredentialBook& m_credentials;
   Creations& m_creations;
   const ChainBook& m_chains;
   const TrustedClock& m_clock;
+  Orders& m_orders;
 };
 
 /// The one device that decides an object or writes it, or none for a merge object.

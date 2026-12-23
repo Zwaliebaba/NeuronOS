@@ -290,7 +290,8 @@ private:
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
     m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
-    return {.name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest)}};
+    return {
+      .name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest), .inheritedHead = {}}};
   }
 
   Hash256 m_device{};

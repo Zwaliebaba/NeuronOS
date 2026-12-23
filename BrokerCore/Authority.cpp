@@ -41,12 +41,13 @@ const Crypto::Hash256* DeciderOf(const Encoding::CreateObject& _creation) noexce
 }
 
 Authority::Authority(const KeyLog& _log, const CredentialBook& _credentials, Creations& _creations, const ChainBook& _chains,
-                     const TrustedClock& _clock) noexcept
+                     const TrustedClock& _clock, Orders& _orders) noexcept
   : m_log(_log),
     m_credentials(_credentials),
     m_creations(_creations),
     m_chains(_chains),
-    m_clock(_clock)
+    m_clock(_clock),
+    m_orders(_orders)
 {
 }
 
@@ -646,6 +647,82 @@ bool Authority::IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Cry
   return false;
 }
 
+bool Authority::IsInherited(const Encoding::CreateObject& _creation) const noexcept
+{
+  const Crypto::Hash256* decider = DeciderOf(_creation);
+  return decider != nullptr && Rules::HeirOf(m_log.Judged(), *decider).isNamed;
+}
+
+HeldOrder* Authority::JudgedOrderOf(const Crypto::Hash256& _object, const Crypto::Hash256& _firstDecider) const noexcept
+{
+  HeldOrder* order = m_orders.Find(_object);
+  if (order == nullptr || order->judgedInPass == m_orders.Pass())
+  {
+    return order;
+  }
+  // Each write as the rules read it. One whose certificate is not here is left out: it is not judged yet, and neither
+  // is what follows it.
+  std::vector<Rules::OrderEntry> entries;
+  std::vector<const OrderWrite*> judged;
+  std::map<Crypto::Hash256, std::vector<Rules::ChainItem>> chainsHeld;
+  order->standings.clear();
+  for (const OrderWrite& write : order->writes)
+  {
+    const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(write.signer.certificate);
+    if (certificate == nullptr)
+    {
+      continue;
+    }
+    if (certificate->device != write.signer.device || !write.follows)
+    {
+      order->standings[write.name] = Rules::EntryStanding::Refused;
+      continue;
+    }
+    const Crypto::Hash256& device = write.signer.device;
+    if (!chainsHeld.contains(device))
+    {
+      chainsHeld.emplace(device, m_chains.ItemsOf(device));
+    }
+    entries.push_back({.id = write.name,
+                       .follows = *write.follows,
+                       .item = {.device = device,
+                                .link = {.number = write.place.number, .hash = Encoding::LinkOf(device, write.place, write.name)},
+                                .cites = write.position,
+                                .keyCertifiedAt = certificate->position}});
+    judged.push_back(&write);
+  }
+  std::vector<Rules::DeviceChain> chains;
+  chains.reserve(chainsHeld.size());
+  for (const auto& [device, items] : chainsHeld)
+  {
+    chains.push_back({.device = device, .items = items});
+  }
+  order->judgment = Rules::JudgeOrder(m_log.Judged(), _firstDecider, chains, entries);
+  for (std::size_t index = 0; index < judged.size(); ++index)
+  {
+    // A name that is there twice is one change that the store took twice, which it does not.
+    order->standings.try_emplace(judged[index]->name, order->judgment.standings[index]);
+  }
+  order->judgedInPass = m_orders.Pass();
+  return order;
+}
+
+std::expected<Crypto::Hash256, Refusal> Authority::OrderHeadOf(const Crypto::Hash256& _object,
+                                                               const Encoding::CreateObject& _creation) const noexcept
+{
+  const Crypto::Hash256* decider = DeciderOf(_creation);
+  const HeldOrder* order = decider != nullptr ? JudgedOrderOf(_object, *decider) : nullptr;
+  if (order == nullptr || order->readAt == 0)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  if (order->isTooLong)
+  {
+    return Refuse(Refusal::NotHeld);
+  }
+  return order->judgment.hasHead ? order->judgment.head : _object;
+}
+
 ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
                                         std::span<const Crypto::Hash256> _position, const Crypto::Hash256& _name) const noexcept
 {
@@ -752,7 +829,28 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
   }
 
   // What is written, and by whose authority. An object is created by a device alone, for now.
-  if (write != nullptr && DeciderOf(*object) != nullptr && !IsInDecidingLine(*DeciderOf(*object), device))
+  bool isHeldInOrder = false;
+  if (write != nullptr && IsInherited(*object))
+  {
+    // An heir decides after another device, so a write counts by where it stands among all the others (ADR-077).
+    const HeldOrder* order = JudgedOrderOf(write->object, *DeciderOf(*object));
+    if (order == nullptr)
+    {
+      return Refuse(Refusal::CreationMissing);
+    }
+    const auto found = order->standings.find(name);
+    const Rules::EntryStanding standing = found != order->standings.end() ? found->second : Rules::EntryStanding::Undecided;
+    if (order->isTooLong || standing == Rules::EntryStanding::Undecided)
+    {
+      return ChangeVerdict::NotYet;
+    }
+    if (standing == Rules::EntryStanding::Refused)
+    {
+      return ChangeVerdict::Refused;
+    }
+    isHeldInOrder = standing == Rules::EntryStanding::Held;
+  }
+  else if (write != nullptr && DeciderOf(*object) != nullptr && !IsInDecidingLine(*DeciderOf(*object), device))
   {
     return ChangeVerdict::Refused;
   }
@@ -779,7 +877,7 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
       return ChangeVerdict::Refused;
     }
   }
-  return admission == Rules::Admission::Held ? ChangeVerdict::Held : ChangeVerdict::Admitted;
+  return admission == Rules::Admission::Held || isHeldInOrder ? ChangeVerdict::Held : ChangeVerdict::Admitted;
 }
 
 } // namespace Neuron::BrokerCore

@@ -134,7 +134,8 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
 }
 
 std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& _commit, std::vector<std::vector<std::uint8_t>> _manifests,
-                                                   CommitOrigin _origin, std::vector<KeyRecord> _keyRecords) noexcept
+                                                   CommitOrigin _origin, std::vector<KeyRecord> _keyRecords,
+                                                   const InheritedHeads& _inheritedHeads) noexcept
 {
   ManifestsByName manifests;
   for (std::vector<std::uint8_t>& manifest : _manifests)
@@ -145,7 +146,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
       manifests.try_emplace(name, std::move(manifest));
     }
   }
-  auto judged = JudgeCommit(m_index, _commit, _origin, manifests);
+  auto judged = JudgeCommit(m_index, _commit, _origin, manifests, _inheritedHeads);
   if (!judged)
   {
     return std::unexpected(std::move(judged.error()));
@@ -199,7 +200,42 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
     m_index.TakeItem(Encoding::ItemKind::Manifest, name, std::move(manifest));
   }
   m_index.TakeCommit(std::move(*judged));
+  for (const auto& [name, head] : _inheritedHeads)
+  {
+    // The heir's write is where its order ends now, whatever else is held of the object or comes later.
+    if (const HeldChange* change = m_index.FindChange(name))
+    {
+      StateOrderHead(change->object, name);
+    }
+  }
   return {};
+}
+
+void ObjectStorage::StateOrderHead(const Crypto::Hash256& _object, const Crypto::Hash256& _head) noexcept
+{
+  if (m_statedHeads.size() >= STATED_HEADS_MAX && !m_statedHeads.contains(_object))
+  {
+    m_statedHeads.clear(); // each is stated again when it is needed
+  }
+  m_statedHeads[_object] = _head;
+}
+
+std::vector<Crypto::Hash256> ObjectStorage::HeadsFor(const Crypto::Hash256& _object) const noexcept
+{
+  const HeldObject* object = m_index.FindObject(_object);
+  if (object == nullptr)
+  {
+    return {};
+  }
+  if (const auto stated = m_statedHeads.find(_object); stated != m_statedHeads.end())
+  {
+    const HeldChange* change = m_index.FindChange(stated->second);
+    if (change != nullptr && change->object == _object)
+    {
+      return {stated->second};
+    }
+  }
+  return {object->heads.begin(), object->heads.end()};
 }
 
 const StoreIndex& ObjectStorage::Index() const noexcept

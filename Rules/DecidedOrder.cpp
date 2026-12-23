@@ -148,7 +148,16 @@ OrderJudgment JudgeOrder(const JudgedLog& _log, const Crypto::Hash256& _firstDec
     }
   }
 
-  // Then along the order, from the first entries on. An entry is settled once the entry it follows is.
+  // Then along the order, from the first entries on. An entry is settled once the entry it follows is. The entries are
+  // looked up by what they follow, each group in the order they were given, so that a long order is not read through
+  // once for every entry of it.
+  std::vector<std::size_t> byFollowed(entryCount);
+  for (std::size_t index = 0; index < entryCount; ++index)
+  {
+    byFollowed[index] = index;
+  }
+  std::stable_sort(byFollowed.begin(), byFollowed.end(),
+                   [&_entries](std::size_t _left, std::size_t _right) { return _entries[_left].follows < _entries[_right].follows; });
   std::vector<std::uint8_t> isSettled(entryCount, 0);
   std::vector<std::size_t> wave;
   std::vector<Crypto::Hash256> settledNow{NO_ENTRY};
@@ -162,11 +171,14 @@ OrderJudgment JudgeOrder(const JudgedLog& _log, const Crypto::Hash256& _firstDec
     for (std::size_t parent = 0; parent < settledNow.size(); ++parent)
     {
       wave.clear();
-      for (std::size_t index = 0; index < entryCount; ++index)
+      auto followers = std::lower_bound(byFollowed.begin(), byFollowed.end(), settledNow[parent],
+                                        [&_entries](std::size_t _index, const Crypto::Hash256& _followed)
+                                        { return _entries[_index].follows < _followed; });
+      for (; followers != byFollowed.end() && _entries[*followers].follows == settledNow[parent]; ++followers)
       {
-        if (isSettled[index] == 0 && _entries[index].follows == settledNow[parent] && _entries[index].id != NO_ENTRY)
+        if (isSettled[*followers] == 0 && _entries[*followers].id != NO_ENTRY)
         {
-          wave.push_back(index);
+          wave.push_back(*followers);
         }
       }
       // An entry follows one that the same device decided, or one that a device before it in the line decided.

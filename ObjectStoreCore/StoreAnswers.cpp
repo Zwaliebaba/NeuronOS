@@ -150,6 +150,10 @@ class CommitTranslation
 public:
   void Take(Encoding::CommitChange& _entry) noexcept
   {
+    if (_entry.inheritedHead)
+    {
+      inheritedHeads[Crypto::HashOf(Crypto::HashKind::Change, _entry.change)] = *_entry.inheritedHead;
+    }
     Add(Encoding::ChangeEntry{std::move(_entry.change)});
     if (!_entry.manifest.empty())
     {
@@ -246,6 +250,7 @@ public:
   std::vector<Crypto::Hash256> after; // what has to be here first
   std::vector<KeyRecord> keyRecords;
   std::vector<Crypto::Hash256> grantedEpochs; // whose records have to be here first
+  InheritedHeads inheritedHeads;
   bool isReadable = true;
 
 private:
@@ -275,8 +280,8 @@ private:
   {
     return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
   }
-  auto committed =
-    _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own, std::move(translation.keyRecords));
+  auto committed = _storage.Commit(translation.commit, std::move(translation.manifests), CommitOrigin::Own,
+                                   std::move(translation.keyRecords), translation.inheritedHeads);
   if (!committed)
   {
     auto answer = NotDone<BrokerToStoreAnswer>(OutcomeOf(committed.error().fault));
@@ -385,6 +390,65 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::CreationRead{creation->bytes});
 }
 
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadWrites& _request) noexcept
+{
+  const HeldObject* object = _storage.Index().FindObject(_request.object);
+  if (object == nullptr)
+  {
+    return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
+  }
+  Encoding::WritesRead result;
+  result.count = object->writes.size();
+  Part part;
+  std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_request.start, object->writes.size()));
+  for (; next != object->writes.size(); ++next)
+  {
+    const HeldChange* change = _storage.Index().FindChange(object->writes[next]);
+    if (change == nullptr)
+    {
+      continue; // a write is held for as long as its object names it
+    }
+    if (!part.Takes(change->bytes.size()))
+    {
+      break;
+    }
+    result.changes.push_back(change->bytes);
+  }
+  result.isLast = next == object->writes.size();
+  return Done<BrokerToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::StateOrderHead& _request) noexcept
+{
+  _storage.StateOrderHead(_request.object, _request.head);
+  return Done<BrokerToStoreAnswer>(Encoding::OrderHeadStated{});
+}
+
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadHeldThrough& _request) noexcept
+{
+  const StoreIndex& index = _storage.Index();
+  Encoding::HeldThroughRead result;
+  if (const HeldChain* chain = index.FindChain(_request.device))
+  {
+    Crypto::Hash256 previous{};
+    for (const Encoding::ChainEntry& entry : chain->line)
+    {
+      // What a store keeps of a chain: changes, key events, the records of epochs and the grants of their keys. An item
+      // that is none of them here ends it, since this store can't know that it is none of them anywhere.
+      const bool isHeld = index.FindChange(entry.item) != nullptr || index.HoldsRecord(entry.item) ||
+                          index.FindItem(Encoding::ItemKind::EpochRecord, entry.item) != nullptr ||
+                          index.FindItem(Encoding::ItemKind::KeyGrant, entry.item) != nullptr;
+      if (!isHeld || entry.number > _request.upTo)
+      {
+        break;
+      }
+      previous = LinkOf(_request.device, entry);
+      result.through = {.number = entry.number, .hash = previous};
+    }
+  }
+  return Done<BrokerToStoreAnswer>(result);
+}
+
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, Encoding::KeepKeyGrant& _request) noexcept
 {
   const auto grant = Encoding::ReadKeyGrant(_request.grant);
@@ -442,8 +506,8 @@ private:
   {
     return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
   }
-  return Done<RuntimeToStoreAnswer>(Encoding::ObjectRead{
-    .creation = creation->bytes, .heads = {object->heads.begin(), object->heads.end()}, .changeCount = object->writes.size()});
+  return Done<RuntimeToStoreAnswer>(
+    Encoding::ObjectRead{.creation = creation->bytes, .heads = _storage.HeadsFor(_request.object), .changeCount = object->writes.size()});
 }
 
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadChanges& _request) noexcept

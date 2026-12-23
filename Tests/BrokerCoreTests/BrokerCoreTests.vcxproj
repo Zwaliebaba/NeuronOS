@@ -138,6 +138,7 @@
     <ClCompile Include="AuthorityTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
+    <ClCompile Include="HeirTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />

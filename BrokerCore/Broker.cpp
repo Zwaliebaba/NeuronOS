@@ -37,7 +37,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                          std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
-    checks(_store, identity->creations),
+    checks(_store, identity->creations, identity->orders),
     sessions(_port, _gate, *identity, _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
     watch(_port, sessions),
     view(_runtime),
