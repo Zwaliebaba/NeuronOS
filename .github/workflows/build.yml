@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -136,17 +136,8 @@ jobs:
             Set-Item -Path "env:$($pair[0])" -Value $pair[1]
           }
           $env:NEURON_OLD_DLL = (Resolve-Path ..\old\x64\Release\CryptoTests.dll).Path
-          Write-Output "BINARY old"
-          & $vstest ..\old\x64\Release\CryptoTests.dll /Platform:x64 "/Logger:console;verbosity=detailed" "/Tests:DiagnoseTimes,NoPrimitiveTakes"
           foreach ($i in 1..3) {
             Write-Output "BINARY new"
             & $vstest x64\Release\CryptoTests.dll /Platform:x64 "/Logger:console;verbosity=detailed" "/Tests:DiagnoseLevels"
           }
-          exit 0
-      - name: Show the compiled code
-        if: ${{ matrix.n == 1 }}
-        shell: pwsh
-        run: |
-          Write-Output "CODE old"
-          python Build\ShowCode.py disasm-old.txt "Compress:|SecureWipe|memmove|memcpy"
           exit 0

@@ -408,6 +408,16 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
   return text + "\n";
 }
 
+// Zeros over the stack below the caller, further down than the work reaches.
+__declspec(noinline) void ScrubStack() noexcept
+{
+  volatile std::uint8_t area[16384];
+  for (std::size_t index = 0; index < sizeof(area); ++index)
+  {
+    area[index] = 0;
+  }
+}
+
 using ExpandFunction = bool (*)(Piece, Piece, std::span<std::uint8_t>) noexcept;
 
 // The library's code as an earlier build made it: the same instructions, at other addresses. The workflow says where.
@@ -512,10 +522,6 @@ public:
     static const OldCode old = LoadOldCode();
     std::vector<SecretOperation> operations;
     operations.push_back(MakeDiag<64>("expand200", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); }));
-    operations.push_back(MakeDiag<64>("hmac-key", [](auto& _b) {
-      const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
-      Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-    }));
     if (old.expand != nullptr)
     {
       // A known answer first: the old code is the code that is meant.
@@ -524,45 +530,57 @@ public:
       Assert::IsTrue(Crypto::HkdfExpand(FIXED_KEY, {}, mine));
       Assert::IsTrue(old.expand(FIXED_KEY, {}, theirs));
       Assert::IsTrue(mine == theirs, L"the old code is not HKDF");
-      operations.push_back(MakeDiag<64>("old-expand200", [](auto& _b) { _b.isDone = old.expand(_b.secret, {}, _b.output); }));
-      operations.push_back(
-        MakeDiag<64>("old-expand64", [](auto& _b) { _b.isDone = old.expand(_b.secret, {}, std::span(_b.output).first(64)); }));
-      operations.push_back(MakeDiag<64>("old-hmac-key", [](auto& _b) {
-        const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
-        old.hmac(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-      }));
-      operations.push_back(MakeDiag<64>("old-hmac-msg", [](auto& _b) {
-        const std::array<Piece, 3> message{Piece(_b.secret), Piece(), Piece(ONE)};
-        old.hmac(FIXED_KEY, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-      }));
-      // The same work done once before the time is taken, with the same key, and with another that is always the same.
+      // What is done before the time is taken: the same work with another key that is always the same (Other) or with the
+      // same key (Same), then zeros over the result's place (Clear) and over the stack the work uses (Scrub).
+      struct Before
+      {
+        bool other = false;
+        bool same = false;
+        bool clear = false;
+        bool scrub = false;
+        bool newCode = false;
+      };
+      const auto add = [&operations](std::string _name, Before _before)
       {
         auto buffers = std::make_shared<DiagBuffers<64>>();
-        operations.push_back({.name = "old-twice",
+        operations.push_back({.name = std::move(_name),
                               .secretBytes = 64,
                               .load =
-                                [buffers](std::span<const std::uint8_t> _secret)
+                                [buffers, _before](std::span<const std::uint8_t> _secret)
                               {
+                                if (_before.other)
+                                {
+                                  std::ranges::copy(FIXED_KEY, buffers->secret.begin());
+                                  buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
+                                                                    : old.expand(buffers->secret, {}, buffers->output);
+                                }
                                 std::ranges::copy(_secret, buffers->secret.begin());
-                                buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
+                                if (_before.same)
+                                {
+                                  buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
+                                }
+                                if (_before.clear)
+                                {
+                                  buffers->output.fill(0);
+                                }
+                                if (_before.scrub)
+                                {
+                                  ScrubStack();
+                                }
                               },
                               .run = [buffers] { buffers->isDone = old.expand(buffers->secret, {}, buffers->output); },
                               .special = {}});
-      }
-      {
-        auto buffers = std::make_shared<DiagBuffers<64>>();
-        operations.push_back({.name = "old-after-other",
-                              .secretBytes = 64,
-                              .load =
-                                [buffers](std::span<const std::uint8_t> _secret)
-                              {
-                                std::ranges::copy(FIXED_KEY, buffers->secret.begin());
-                                buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
-                                std::ranges::copy(_secret, buffers->secret.begin());
-                              },
-                              .run = [buffers] { buffers->isDone = old.expand(buffers->secret, {}, buffers->output); },
-                              .special = {}});
-      }
+      };
+      add("old-plain", {});
+      add("old-same", {.same = true});
+      add("old-other", {.other = true});
+      add("old-other-clear", {.other = true, .clear = true});
+      add("old-other-scrub", {.other = true, .scrub = true});
+      add("old-other-both", {.other = true, .clear = true, .scrub = true});
+      add("old-other-new", {.other = true, .newCode = true});
+      add("old-plain-clear", {.clear = true});
+      add("old-plain-scrub", {.scrub = true});
+      add("old-plain-both", {.clear = true, .scrub = true});
     }
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
