@@ -1,0 +1,173 @@
+# ADR-082 — The storage node, and who may use it
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23.
+The part "Who may read once every device is lost" decides who gets your backup's ciphertext, and is the one the owner
+should look at first.
+
+## Context
+
+Your objects are also backed up to a storage node that is trusted with nothing, and a second node holds a checkpoint
+(Design/Objects.md, "Off-site backup"). The design left open what such a node is, and "who may read, write and delete
+on one — including a new device that asks for the backup before it is in your key-event log" (the same document,
+"Deferred"). That last one is the hard part. After a fire the machine you restore to holds no key that any list
+names, and the only thing you still have is a root key and each node's address and key
+(Design/Identity.md, "Recovery from total loss").
+
+What is there to build on: a machine that is no device can be a peer by its key
+([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)), and a broker starts without an identity
+([ADR-125](ADR-125-a-broker-without-an-identity.md)).
+
+## Decision
+
+### What a storage node is
+
+**A storage node is an installation whose broker has no identity, and that was told whom it stores for.** It is not a
+device of yours or of anybody: it is in no key-event log and holds no key but its own machine key, which only says
+which machine it is.
+
+- **It has a store of its own**, in files of its own (`NodeCore`). It is not the object store in another mode. The
+  object store judges what it takes, by your log and the rules, and a node has nothing to judge with and must not
+  look as if it had.
+- **It stores for holdings.** A holding is everything it keeps for one identity, and is named by that identity's
+  name. Two holdings share nothing, also where two hold the same bytes.
+- **In a holding there are three things**: items, each under the hash that names it; chains, each a run of small
+  records under one name; and nothing else.
+- **It checks names.** An item is kept only if its bytes hash to its name under the kind it came as. A chain's record
+  is kept only as the next of its chain. It reads nothing of what it keeps, and what is in it is ciphertext, signed
+  records and the locked recovery key (Design/Execution.md, "Egress").
+- **It asks nobody anything.** A home device takes no request from a node
+  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the closed lists). Everything is a request to the
+  node and its answer.
+
+The checkpoint node is the same program. What makes it the checkpoint is what your devices send it: the head of each
+chain of backup manifests, your key-event log, and no chunk.
+
+### Who may write
+
+**The machines on the node's list, each into the holding the list gives it, and each up to its own room.**
+
+- The list is the node's, kept by whoever runs it (the broker's kept value 7): the machine's keys, the holding, and the
+  room in bytes. It has at most 16 entries, as the known machines have.
+- **Room is counted for each machine and not for the holding.** A laptop that was stolen stays on the list until
+  whoever runs the node takes it off, which may be days. With a room of its own it can fill that and no more, and the
+  other devices go on backing up.
+- An item that is already in the holding costs its sender nothing, and it is told that it is there. So a device learns
+  what the others of the same identity stored, which they are meant to share.
+- **A writer may also read its holding.** That is how a device asks back what it stored before it publishes a backup
+  manifest.
+
+### Who may delete
+
+**Nobody, in this first form. A node only grows.**
+
+What that costs:
+
+- A room fills up and never empties. A full room is said plainly on the device, as *backup is full*, and the backup
+  stops being current from then on. Getting room back means that whoever runs the node gives more or empties the
+  holding, after which each device stores everything again.
+- Old versions, pieces nothing refers to any more, and everything that an old recovery key opens stay for as long as
+  the node keeps them. Rotating the recovery key takes nothing back that is already there
+  (Design/Identity.md, "A disclosed recovery key").
+- On a rented node the bill follows.
+
+Deleting needs someone who may order it, and that someone must not be a device, since a device that was taken over
+would then delete your backup. It is designed with forgetting (P41), most likely as an order a root key signs.
+
+### Who may read once every device is lost
+
+**A root key signs a short permission, and the node checks it against the key-event log it holds.**
+
+The permission (`BackupPermit`) names the identity, the node's key, the keys of the machine that may read, and the time
+it is good for, at most 72 hours. It has a hash kind of its own (46), so a signature over it is a signature over
+nothing else.
+
+1. The machine you restore to has no identity. You give it the node's address and key, as you would on any device,
+   and it makes its own machine keys ([ADR-125](ADR-125-a-broker-without-an-identity.md)).
+2. A root key signs a permission for those keys and that node.
+3. The machine makes a session with the node. To the node it is a machine on no list, which is a peer of a kind of
+   its own with a small room of its own. The only thing the node takes from such a peer first is a permission.
+4. The node judges the holding's key-event log as any device would, and takes the permission if a root key that
+   stands in that log signed it, it names this node and this peer's keys, and the time is now. Anything else ends the
+   connection, and says nothing.
+5. From then on that session may read the holding and do nothing else. It can't write, and there is nothing it can
+   delete.
+
+**What the reader gets is what the node holds: ciphertext, signed records and the locked recovery key.** It opens
+nothing without the root key, and a root key is what the design already says is enough to get everything back.
+
+What this accepts, and it is the part to decide:
+
+- **A root key you removed can still read from a node that has not heard of the removal.** Your devices send the log
+  first in every backup, so on an honest node the gap is from the removal to the next backup. A node that keeps an old
+  log on purpose is the node itself, which has the ciphertext anyway. What the removed key gets is ciphertext, and
+  the recovery key as it was locked for it. So **a root key that was lost and not destroyed is a reason to rotate the
+  recovery key**, as the design says of a disclosed one, and removing a root key alone does not take back what it
+  could open.
+- **The node judges a key-event log**, which is the one place where it does more than check names. A fault in that
+  judging gives away ciphertext and nothing readable. It is the same code a device judges with.
+- **Whoever holds a root key and knows where the nodes are can fetch the ciphertext.** With a security key that takes
+  the key in the hand and a touch.
+- A permission is of no use on another machine, because it names the reader's keys, and of no use at another node.
+
+A node that runs for one household and is at nobody's hand needs nothing else. The other way was considered and is
+below.
+
+### What the checkpoint node learns and can do
+
+It is sent the head of every chain of backup manifests (the chain's device, a number and a hash, signed by that
+device) and the key-event log, which it needs to let a reader in.
+
+- **It learns** the identity's name, how many devices and root keys there are and when they changed, which machines
+  back up, when and from which address, and how often. It learns nothing of objects: no count, no size, no name.
+- **It can** withhold, which a restore shows as *freshness unknown*, or give an older head.
+- **Alone it can't make an old backup pass.** With an honest backup node, an older head only makes the backup newer
+  than its checkpoint, which is *verified*. With an honest checkpoint, an old backup is *stale*.
+- **Both together can.** If the two nodes give the same old state, the restore says *verified*. That is the limit the
+  design names. What you are shown beside it is the backup's age, so you can see that it is three weeks old when you
+  backed up yesterday.
+- It can't invent a head: a head is signed, and a restore judges signers by your log, cuts included.
+
+### Naming a node
+
+**You name a node at the screen of a home device, and it takes a click** (the owner's door, desk 5): its address, its
+key, and whether it holds the backup or the checkpoint. Only what is named there is ever sent a backup, and the
+broker's check for what leaves goes by that list.
+
+- It takes no security key. What a named node gets is unreadable, and a home device that was taken over holds the
+  keys already.
+- **Each home device is told for itself.** The names are not synced. A home device that was not told backs up nowhere
+  and says so.
+
+## Alternatives
+
+- **Whoever runs the node lets the new machine in**, by typing its key into the node's list. Nothing would be read on
+  a root key's word, and the node would judge nothing. But a rented node may offer no such thing, the person who runs
+  it becomes somebody who can keep you out of your own backup on the worst day, and somebody who can be talked into
+  letting another in. It stays possible beside the permission: a machine on the list reads its holding.
+- **Anyone who knows the identity's name may read.** It is all ciphertext. But it hands every stranger what the design
+  shows only to the node: sizes, counts and times, and the ciphertext to keep for the day a key or an algorithm fails.
+- **A secret for reading, kept on paper.** One more thing to lose, and what you have after a fire is by design the root
+  key and the two addresses.
+- **Let the log say who writes too.** Then a recovered device could back up again without the node's keeper. But a
+  stolen laptop would fill the holding's room until its removal arrives, and nobody deletes. The list and a room per
+  machine bound that.
+- **The object store as a node, in another mode.** It would carry every check it must not make and every index it
+  can't fill.
+
+## What this forecloses, and what is open
+
+- **After a recovery the new device backs up nowhere until whoever runs each node puts its key on the list.** A
+  permission to write, signed by a root key, would close that. It needs a bound on room that a root key can't raise.
+- **The session with a machine on no list** is a new kind of peer in files that belong to the sessions' thread
+  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)). Until it is agreed there, a reader is a machine the
+  node's keeper listed.
+- A node signs no receipt. A device asks back what it stored instead.
+- A node's keeper sets the list with a tool, and there is no screen for it.
+- How often a device backs up, and the format of a backup manifest, are in
+  [ADR-083](ADR-083-coming-back-from-nothing.md) and the code beside it.
+- Seventy-two hours is a guess: long enough for a large restore over a slow line, short enough that a permission left
+  on a machine is soon worth nothing.
+
+## How it was tested
+
+Not yet. This is written before the code, so that the decision on reading can be looked at first.
