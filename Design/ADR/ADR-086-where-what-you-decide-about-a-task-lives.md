@@ -199,7 +199,8 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, thro
   took no part is given every subset of what was made, forwards and backwards, at two times of day. Three runs: a
   task's sensitivity (10,000 histories), hosting with renewals (6,561), and a room for two withdrawals with a second
   matter (4,096); 363,296 looks in all, at -O2, about eight minutes together. That run is made by
-  hand. The build server runs three steps on every change, and two under the address sanitizer. Eight rules that were broken on purpose, one at a time, each failed here or in `ApprovalTests`.
+  hand whenever the rule changes. Three steps also passed on Windows in a Debug build, in 14 minutes. The build server runs
+  two on every change. Eight rules that were broken on purpose, one at a time, each failed here or in `ApprovalTests`.
 - `ApprovalTests`: a rented node is refused a sensitive task when this device signs, when it judges another's decision and
   when the runtime asks. A decision is refused after its approval's date, after a withdrawal, and once the key is
   removed. Three withdrawals in a row in every order, also without the middle one. Only a device's own withdrawals about
