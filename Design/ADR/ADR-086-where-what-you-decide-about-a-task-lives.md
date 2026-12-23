@@ -102,8 +102,9 @@ signature and added another could make an approval outlive its key.
 
 - Approvals and withdrawals are kinds 4 and 5 in a credentials record ([ADR-043](ADR-043-the-canonical-encodings.md)) and
   in what object stores show each other ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)).
-- A node is sent every approval and withdrawal, as it is sent every hosting decision ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)),
-  so that it can judge its own. It learns names of objects and tasks from them, and no content.
+- A node is sent every approval and withdrawal, as it is sent every hosting decision
+  ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)), so that it can judge its own. It learns names of objects and tasks
+  from them, and no content.
 - They are never dropped. A decision that ended is kept as well: it says why something stopped.
 
 ## What this forecloses
@@ -124,7 +125,7 @@ signature and added another could make an approval outlive its key.
 On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework.
 
 - `BrokerCoreTests`, `ApprovalTests`: every order of arrival of an approval, its withdrawal, a second approval and a
-  hosting decision gives the task one sensitivity, right after each step. A rented node is refused a sensitive task when this device
-  signs, when it judges another's decision and when the runtime asks. A decision is refused after its approval's date,
+  hosting decision gives the task one sensitivity, right after each step. A rented node is refused a sensitive task when
+  this device signs, when it judges another's decision and when the runtime asks. A decision is refused after its approval's date,
   after a withdrawal, and once the key is removed.
 - `EncodingTests` and `EncodingFuzz`: samples of each record from the second writer, and a reader's entry for each.
