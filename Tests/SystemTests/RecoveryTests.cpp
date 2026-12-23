@@ -780,14 +780,14 @@ public:
         const bool isManifest = link->device == names.centerDevice && link->link.kind == Encoding::LinkKind::BackupManifest;
         manifestNumber = isManifest ? std::max(manifestNumber, link->link.number) : manifestNumber;
       }
-      else if (const auto* held = std::get_if<Encoding::ChangeEntry>(&entry))
+      else if (const auto* stored = std::get_if<Encoding::ChangeEntry>(&entry))
       {
-        const auto change = Encoding::ReadChange(held->change);
+        const auto change = Encoding::ReadChange(stored->change);
         const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
         if (write != nullptr && write->object == names.centralObject && change->place.number > lastWriteNumber)
         {
           lastWriteNumber = change->place.number;
-          head = Crypto::HashOf(Crypto::HashKind::Change, held->change);
+          head = Crypto::HashOf(Crypto::HashKind::Change, stored->change);
         }
       }
     }
