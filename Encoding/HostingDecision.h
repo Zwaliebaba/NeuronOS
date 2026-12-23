@@ -3,6 +3,8 @@
 // What lets one machine act for one active object until it expires (Design/ActiveObjects.md, "Hosting"). It is signed
 // by the deciding device of the task that owns the object, presented by the host, and named by
 // HashOf(HashKind::HostingDecision, its bytes).
+//
+// A decision for a node names the approval it rests on (Encoding/Approval.h, ADR-086), and each renewal names it again.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -12,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -30,6 +33,7 @@ struct HostingDecision
   LogPosition position;
   std::uint64_t issuedAtNanoseconds = 0;
   std::uint64_t expiresAtNanoseconds = 0;
+  std::optional<Crypto::Hash256> approval; // none where the host is no node
 
   bool operator==(const HostingDecision&) const = default;
 };

@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/Approval.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -20,6 +21,7 @@
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tests/EncodingTests/SampleValues.h"
@@ -70,6 +72,9 @@ constexpr RoundTrip TOKEN = ReadAndWrite<Encoding::ReadToken, Encoding::WriteTok
 
 constexpr RoundTrip APP = ReadAndWrite<Encoding::ReadAppManifest, Encoding::WriteAppManifest>;
 constexpr RoundTrip PUBLICATION = ReadAndWrite<Encoding::ReadAppPublication, Encoding::WriteAppPublication>;
+constexpr RoundTrip APPROVAL = ReadAndWrite<Encoding::ReadApproval, Encoding::WriteApproval>;
+constexpr RoundTrip TASK_REQUEST = ReadAndWrite<Encoding::ReadTaskRequest, Encoding::WriteTaskRequest>;
+constexpr RoundTrip TASK_ANSWER = ReadAndWrite<Encoding::ReadTaskAnswer, Encoding::WriteTaskAnswer>;
 constexpr RoundTrip SERVICE_START = ReadAndWrite<Encoding::ReadServiceStart, Encoding::WriteServiceStart>;
 constexpr RoundTrip LAUNCHER_CALL = ReadAndWrite<Encoding::ReadLauncherCall, Encoding::WriteLauncherCall>;
 constexpr RoundTrip SERVICE_CALL = ReadAndWrite<Encoding::ReadServiceCall, Encoding::WriteServiceCall>;
@@ -136,6 +141,21 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
   Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
+  Sample{SAMPLE_HOSTING_ON_A_NODE, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
+  Sample{SAMPLE_ALLOW_HOSTING, APPROVAL},
+  Sample{SAMPLE_MARK_NOT_SENSITIVE, APPROVAL},
+  Sample{SAMPLE_WITHDRAWAL, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
+  Sample{SAMPLE_DRAFT_HOSTING, TASK_REQUEST},
+  Sample{SAMPLE_DRAFT_NOT_SENSITIVE, TASK_REQUEST},
+  Sample{SAMPLE_GIVE_APPROVAL, TASK_REQUEST},
+  Sample{SAMPLE_HOST_OBJECT, TASK_REQUEST},
+  Sample{SAMPLE_STOP_HOSTING, TASK_REQUEST},
+  Sample{SAMPLE_MARK_SENSITIVE, TASK_REQUEST},
+  Sample{SAMPLE_APPROVAL_DRAFTED, TASK_ANSWER},
+  Sample{SAMPLE_APPROVAL_GIVEN, TASK_ANSWER},
+  Sample{SAMPLE_OBJECT_HOSTED, TASK_ANSWER},
+  Sample{SAMPLE_HOSTING_STOPPED, TASK_ANSWER},
+  Sample{SAMPLE_TASK_MARKED_SENSITIVE, TASK_ANSWER},
 };
 
 } // namespace

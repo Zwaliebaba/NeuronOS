@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AppManifestTests.cpp" />
+    <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="BrokerGateCallsTests.cpp" />
     <ClCompile Include="BrokerStoreCallsTests.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />

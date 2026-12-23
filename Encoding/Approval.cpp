@@ -1,0 +1,48 @@
+// Encoding/Approval.cpp
+#include "pch.h"
+#include "Encoding/Approval.h"
+#include "Encoding/ApprovalLayouts.h"
+#include "Encoding/SharedLayouts.h"
+
+namespace Neuron::Encoding
+{
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Approval>& _approval) noexcept
+{
+  DescribeName(_archive, _approval.task);
+  DescribeName(_archive, _approval.approvedBy);
+  Describe(_archive, _approval.signer);
+  DescribeLogPosition(_archive, _approval.position, _approval.signer.device);
+  DescribeTime(_archive, _approval.issuedAtNanoseconds);
+  DescribeChoice(_archive, _approval.body);
+  const auto* allowed = std::get_if<AllowHosting>(&_approval.body);
+  _archive.Require(allowed == nullptr || _approval.issuedAtNanoseconds < allowed->expiresAtNanoseconds, EncodingFault::TimeOutOfRange);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept
+{
+  Describe(_archive, _withdrawal.signer);
+  DescribeNames(_archive, _withdrawal.names, 1, WITHDRAWN_NAMES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteApproval(const Approval& _approval) noexcept
+{
+  return WriteRecord(_approval, APPROVAL_VERSION, APPROVAL_BYTES_MAX);
+}
+
+std::expected<Approval, EncodingFault> ReadApproval(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<Approval>(_bytes, APPROVAL_VERSION, APPROVAL_BYTES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteApprovalWithdrawal(const ApprovalWithdrawal& _withdrawal) noexcept
+{
+  return WriteRecord(_withdrawal, WITHDRAWAL_VERSION, WITHDRAWAL_BYTES_MAX);
+}
+
+std::expected<ApprovalWithdrawal, EncodingFault> ReadApprovalWithdrawal(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<ApprovalWithdrawal>(_bytes, WITHDRAWAL_VERSION, WITHDRAWAL_BYTES_MAX);
+}
+
+} // namespace Neuron::Encoding

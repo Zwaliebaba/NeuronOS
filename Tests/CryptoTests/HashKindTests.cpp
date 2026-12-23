@@ -48,10 +48,11 @@ Crypto::Hash256 HashFromHex(std::string_view _hex)
 }
 
 constexpr std::initializer_list<HashKind> EVERY_KIND = {
-  HashKind::Blob,        HashKind::Chunk,           HashKind::Change,      HashKind::Manifest,   HashKind::KeyEvent,
-  HashKind::EpochRecord, HashKind::Component,       HashKind::Interface,   HashKind::KeyGroup,   HashKind::WorkingKeyCertificate,
-  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,        HashKind::Intent,     HashKind::Request,
-  HashKind::ChainLink,   HashKind::KeyGrant,        HashKind::WrapContext, HashKind::AppManifest};
+  HashKind::Blob,        HashKind::Chunk,           HashKind::Change,      HashKind::Manifest,    HashKind::KeyEvent,
+  HashKind::EpochRecord, HashKind::Component,       HashKind::Interface,   HashKind::KeyGroup,    HashKind::WorkingKeyCertificate,
+  HashKind::Token,       HashKind::HostingDecision, HashKind::Call,        HashKind::Intent,      HashKind::Request,
+  HashKind::ChainLink,   HashKind::KeyGrant,        HashKind::WrapContext, HashKind::AppManifest, HashKind::Approval,
+  HashKind::Withdrawal};
 
 } // namespace
 
@@ -81,6 +82,8 @@ public:
     Assert::AreEqual(std::uint32_t{20}, static_cast<std::uint32_t>(HashKind::KeyGrant));
     Assert::AreEqual(std::uint32_t{21}, static_cast<std::uint32_t>(HashKind::WrapContext));
     Assert::AreEqual(std::uint32_t{23}, static_cast<std::uint32_t>(HashKind::AppManifest));
+    Assert::AreEqual(std::uint32_t{28}, static_cast<std::uint32_t>(HashKind::Approval));
+    Assert::AreEqual(std::uint32_t{29}, static_cast<std::uint32_t>(HashKind::Withdrawal));
   }
 
   TEST_METHOD(KnownAnswers)

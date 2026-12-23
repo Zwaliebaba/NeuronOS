@@ -60,7 +60,11 @@ enum class ServiceDetail : std::uint32_t
   NoRoom = 203,          // the store holds as much as it may. The outcome is NotCommitted
   EpochMissing = 204,    // a manifest names an epoch whose record is not stored, or is another object's
   EpochEnded = 205,      // a version is under an epoch this device may not write under now. Finding one again helps
-  NoWrap = 206           // a reader has no key this build wraps for, or the log accepts no way of wrapping it knows
+  NoWrap = 206,          // a reader has no key this build wraps for, or the log accepts no way of wrapping it knows
+  // 207 to 212 are for the identity's life (ADR-076).
+  ApprovalNeeded = 213, // it takes an approval by a root key, and none that is in force allows it
+  TaskSensitive = 214,  // the task is sensitive, and a rented node hosts nothing of one, whatever was approved
+  AlreadyEnded = 215    // what is asked for again was given once and has been withdrawn
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
