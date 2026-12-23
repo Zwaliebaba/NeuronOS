@@ -130,7 +130,7 @@ struct Effects
             .capability = {.object = task, .delegation = {}},
             .interfaceHash = Encoding::EffectsInterface(),
             .operation = _operation,
-            .purpose = std::move(_purpose),
+            .purpose = _purpose,
             .evidence = Encoding::EvidencePolicy::Yours,
             .passedHandles = {},
             .values = std::move(_values),
@@ -201,7 +201,7 @@ struct Effects
   }
   [[nodiscard]] Encoding::SendCall Effect(const Encoding::EffectOrder& _order, Encoding::CallPurpose _purpose) const
   {
-    return Call(Encoding::EFFECT_OPERATION, *Encoding::WriteEffectOrder(_order), _order.caller, std::move(_purpose));
+    return Call(Encoding::EFFECT_OPERATION, *Encoding::WriteEffectOrder(_order), _order.caller, _purpose);
   }
 
   void Refused(const Encoding::RuntimeToBrokerAnswer& _answer, ServiceDetail _detail, Outcome _outcome = Outcome::Rejected) const

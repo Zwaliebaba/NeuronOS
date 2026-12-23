@@ -751,7 +751,12 @@ EffectsJournal::Judged EffectsJournal::CheckSpendingApproval(const Asked& _asked
   const LocalIdentity& identity = m_parts.identity;
   const auto refuse = [](std::uint32_t _detail) { return Judged(std::unexpected(Refused{.detail = _detail})); };
   const Encoding::EffectOrder& order = _asked.order;
-  const Encoding::Approval* approval = order.approval ? identity.credentials.FindApproval(*order.approval) : nullptr;
+  if (!order.approval)
+  {
+    return refuse(DetailOf(ServiceDetail::EffectNotApproved));
+  }
+  const Crypto::Hash256& named = *order.approval;
+  const Encoding::Approval* approval = identity.credentials.FindApproval(named);
   const auto* spending = approval != nullptr ? std::get_if<Encoding::AllowSpending>(&approval->body) : nullptr;
   if (spending == nullptr || approval->task != _asked.task || spending->who != order.caller ||
       spending->kind != static_cast<std::uint8_t>(order.kind) || spending->destination != order.destination ||
@@ -760,7 +765,7 @@ EffectsJournal::Judged EffectsJournal::CheckSpendingApproval(const Asked& _asked
     return refuse(DetailOf(ServiceDetail::EffectNotApproved));
   }
   // The root key that gave it is in force, the device that signed it decides the task, and it was not withdrawn.
-  if (const auto checked = identity.authority.CheckApproval(*order.approval); !checked)
+  if (const auto checked = identity.authority.CheckApproval(named); !checked)
   {
     return refuse(checked.error() == Refusal::Revoked ? DetailOf(Refusal::Revoked) : DetailOf(ServiceDetail::EffectNotApproved));
   }
@@ -869,12 +874,13 @@ void EffectsJournal::LoadTotals(const AskedPtr& _asked) noexcept
                  Reserve(_asked);
                }
              };
-             if (!_asked->isSpending)
+             if (!_asked->isSpending || !_asked->order.approval)
              {
                proceed();
                return;
              }
-             ReadKept(Encoding::SpendingTotalName(_asked->task, *_asked->order.approval),
+             const Crypto::Hash256& approval = *_asked->order.approval;
+             ReadKept(Encoding::SpendingTotalName(_asked->task, approval),
                       [this, _asked, take, proceed](Kept&& _ofApproval)
                       {
                         if (!take(_ofApproval, _asked->approvalTotal))
@@ -904,10 +910,10 @@ std::vector<Encoding::KeptValue> EffectsJournal::KeptOf(const Asked& _asked, boo
     isWhole =
       add(Encoding::SpendingTotalName(_asked.task, _asked.order.caller.name), Encoding::WriteSpendingTotal(_asked.principalTotal)) &&
       isWhole;
-    if (_asked.isSpending)
+    if (_asked.isSpending && _asked.order.approval)
     {
-      isWhole = add(Encoding::SpendingTotalName(_asked.task, *_asked.order.approval), Encoding::WriteSpendingTotal(_asked.approvalTotal)) &&
-                isWhole;
+      const Crypto::Hash256& approval = *_asked.order.approval;
+      isWhole = add(Encoding::SpendingTotalName(_asked.task, approval), Encoding::WriteSpendingTotal(_asked.approvalTotal)) && isWhole;
     }
   }
   if (_asked.start)

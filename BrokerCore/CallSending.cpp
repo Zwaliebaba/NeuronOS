@@ -245,6 +245,11 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
 
 void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept
 {
+  if (!_sending->data)
+  {
+    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+    return;
+  }
   const Encoding::EffectOrder& order = *_sending->data;
   const auto permit = Encoding::ReadExportPermit(_permit);
   const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
