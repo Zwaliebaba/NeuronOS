@@ -282,6 +282,12 @@ void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
       return;
     }
   }
+  else
+  {
+    // What is asked of a device's backup: a machine without an identity has nothing to back up, and names no node.
+    _onAnswer(Refused(static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));
+    return;
+  }
   Keep(std::move(served), std::move(_onAnswer));
 }
 

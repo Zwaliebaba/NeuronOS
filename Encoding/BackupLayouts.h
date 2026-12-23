@@ -6,6 +6,7 @@
 // This header is for the .cpp files of Encoding. Whoever uses a record includes the record's own header.
 #pragma once
 
+#include "Encoding/BackupBook.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/ServiceLayouts.h"
@@ -227,6 +228,41 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(previous < name, EncodingFault::NotInOrder);
                   previous = name;
                 });
+}
+
+template <> struct LastNumber<NodeRole>
+{
+  static constexpr NodeRole VALUE = NodeRole::Checkpoint;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NamedNode>& _node) noexcept
+{
+  Describe(_archive, _node.keys);
+  for (auto& octet : _node.address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_node.address.portNumber);
+  _archive.Require(_node.address.portNumber != 0, EncodingFault::Contradiction);
+  _archive.Enumerated(_node.role);
+}
+
+/// The nodes a device's person named: in ascending order of their keys' names, and at most one of each role.
+template <class Archive>
+void DescribeNamedNodes(Archive& _archive, typename Archive::template Field<std::vector<NamedNode>>& _nodes) noexcept
+{
+  Crypto::Hash256 previous{};
+  std::size_t backupCount = 0;
+  _archive.List(_nodes, 0, NAMED_NODES_MAX,
+                [&_archive, &previous, &backupCount](auto& _node)
+                {
+                  Describe(_archive, _node);
+                  const Crypto::Hash256 name = NameOf(_node.keys).value_or(Crypto::Hash256{});
+                  _archive.Require(previous < name, EncodingFault::NotInOrder);
+                  previous = name;
+                  backupCount += _node.role == NodeRole::Backup ? 1 : 0;
+                });
+  _archive.Require(backupCount <= 1 && _nodes.size() - backupCount <= 1, EncodingFault::Contradiction);
 }
 
 } // namespace Neuron::Encoding

@@ -13,6 +13,7 @@
 // stored is encrypted. The broker says so on the console each time it starts.
 #pragma once
 
+#include "BrokerCore/Backup.h"
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/EpochKeys.h"
@@ -82,6 +83,7 @@ private:
     StoreQuestions storeQuestions;
     OwnerDoor door;
     PairingDesk pairing;
+    Backup backup;
     LiftCarrier lifts;
   };
 

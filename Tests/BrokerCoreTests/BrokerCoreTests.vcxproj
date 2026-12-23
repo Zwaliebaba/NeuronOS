@@ -143,6 +143,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LiftTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
+    <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />

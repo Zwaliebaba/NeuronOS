@@ -59,6 +59,7 @@ struct StoreOfANode
       {
         return Encoding::NodePutAnswer{.status = Encoding::NodeStatus::NoRoom, .nextOffsetBytes = 0};
       }
+      ++putCount;
       Item& item = items[{put->holding, put->put.item}];
       item.bytes = put->put.bytes;
       item.senders.insert(put->sender);
@@ -71,9 +72,13 @@ struct StoreOfANode
       {
         return Encoding::NodeGetAnswer{.status = Encoding::NodeStatus::NotThere, .itemBytes = 0, .bytes = {}};
       }
-      return Encoding::NodeGetAnswer{.status = Encoding::NodeStatus::Done,
-                                     .itemBytes = static_cast<std::uint32_t>(found->second.bytes.size()),
-                                     .bytes = found->second.bytes};
+      Bytes bytes = found->second.bytes;
+      if (spoiledKind == get->get.item.kind)
+      {
+        bytes.back() ^= 1u; // a node whose disk, or whose runner, changed what it keeps
+      }
+      return Encoding::NodeGetAnswer{
+        .status = Encoding::NodeStatus::Done, .itemBytes = static_cast<std::uint32_t>(bytes.size()), .bytes = std::move(bytes)};
     }
     if (const auto* list = std::get_if<Encoding::NodeStoreList>(&_call))
     {
@@ -128,6 +133,9 @@ struct StoreOfANode
   std::map<Hash256, std::vector<Encoding::SignedRecord>> logs;
   std::vector<std::uint8_t> layers; // of every event that was kept, as they came
   bool isFailing = false;
+  std::size_t putCount = 0;
+  /// Items of this kind are given back with a bit changed.
+  std::optional<Encoding::NodeItemKind> spoiledKind;
 };
 
 [[nodiscard]] inline Bytes SignedByAll(const Hash256& _subject, std::vector<TestKey> _keys)

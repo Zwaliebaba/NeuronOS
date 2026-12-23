@@ -4,6 +4,7 @@
 // follow, and reads back what it holds. It outlives the machine that is switched off, and what it has taken is durable.
 #pragma once
 
+#include "Encoding/BackupReading.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -86,6 +87,9 @@ public:
   std::size_t commitCount = 0;
   /// What a storage node's store answers, in a test that has one (ADR-082).
   std::function<Encoding::BrokerToStoreAnswer(const Encoding::ServeNode&)> serveNode;
+  /// What the store answers a device's backup that asks what it holds. Without it the store holds nothing to back up.
+  std::function<Encoding::BackupAnswer(const Encoding::BackupQuestion&)> readForBackup;
+  std::size_t backupQuestionCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
@@ -468,6 +472,21 @@ private:
     return serveNode ? serveNode(_asked)
                      : StoreAnswer{
                          .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::BadValue), .results = {}};
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadForBackup& _asked)
+  {
+    const auto question = Encoding::ReadBackupQuestion(_asked.question);
+    if (!question)
+    {
+      return Rejected(Encoding::ServiceDetail::None);
+    }
+    ++backupQuestionCount;
+    Encoding::BackupPart nothing;
+    nothing.next.section = Encoding::BackupSection::End;
+    nothing.isLast = true;
+    auto answer = Encoding::WriteBackupAnswer(readForBackup ? readForBackup(*question) : Encoding::BackupAnswer{std::move(nothing)});
+    return answer ? Done(Encoding::BackupRead{std::move(*answer)}) : Rejected(Encoding::ServiceDetail::None);
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)

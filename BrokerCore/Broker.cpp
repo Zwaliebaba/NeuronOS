@@ -62,6 +62,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     storeQuestions(parts),
     door(parts),
     pairing(parts),
+    backup(parts),
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
@@ -83,6 +84,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   StateHeirs(parts);
   door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
                       { pairing.Serve(_body, std::move(_onAnswer)); });
+  door.SetBackupDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+                     { backup.Serve(_body, std::move(_onAnswer)); });
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
@@ -249,6 +252,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   }
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
   m_service->sessions.SetMachines(m_reader->Machines().machines);
+  m_service->backup.Start(m_reader->Machines().machines);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }
@@ -403,6 +407,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_service->watch.Turn();
     m_service->pairing.Turn();
+    m_service->backup.Turn();
     m_service->lifts.Turn();
     Maintain();
     m_service->committer.Turn();
@@ -665,7 +670,8 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(),
+                     m_service->backup.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {

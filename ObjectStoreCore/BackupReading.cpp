@@ -50,8 +50,7 @@ public:
     {
       return true; // what does not write as a record of a backup is in none: a restore then says what is missing
     }
-    if (!part.records.empty() &&
-        (part.records.size() == Encoding::BACKUP_PART_RECORDS_MAX || m_bytes + bytes->size() > m_bytesMax))
+    if (!part.records.empty() && (part.records.size() == Encoding::BACKUP_PART_RECORDS_MAX || m_bytes + bytes->size() > m_bytesMax))
     {
       return false;
     }
@@ -225,14 +224,16 @@ template <class Held, class Add>
   if (_cursor.section == BackupSection::Chains &&
       AddEach(
         _index.Chains(), _cursor, Encoding::BACKUP_CHAINS_MAX, [](const Encoding::BackupPart& _part) { return _part.chains.size(); },
-        filling, [&](const Crypto::Hash256& _device, const HeldChain& _chain) { return AddChain(_index, _device, _chain, _cursor, filling); }))
+        filling,
+        [&](const Crypto::Hash256& _device, const HeldChain& _chain) { return AddChain(_index, _device, _chain, _cursor, filling); }))
   {
     next(BackupSection::Objects);
   }
   if (_cursor.section == BackupSection::Objects &&
       AddEach(
         _index.Objects(), _cursor, Encoding::BACKUP_OBJECTS_MAX, [](const Encoding::BackupPart& _part) { return _part.objects.size(); },
-        filling, [&](const Crypto::Hash256& _name, const HeldObject& _object) { return AddObject(_index, _name, _object, _cursor, filling); }))
+        filling,
+        [&](const Crypto::Hash256& _name, const HeldObject& _object) { return AddObject(_index, _name, _object, _cursor, filling); }))
   {
     next(BackupSection::Items);
   }
@@ -246,7 +247,8 @@ template <class Held, class Add>
   return std::move(filling.part);
 }
 
-[[nodiscard]] Encoding::BackupItemPiece PieceOf(const StoreIndex& _index, const Encoding::AskBackupItem& _asked, ItemReading& _reading) noexcept
+[[nodiscard]] Encoding::BackupItemPiece PieceOf(const StoreIndex& _index, const Encoding::AskBackupItem& _asked,
+                                                ItemReading& _reading) noexcept
 {
   const HeldItem* item = _index.FindItem(_asked.kind, _asked.name);
   if (item == nullptr || _asked.offsetBytes >= item->itemBytes)

@@ -196,6 +196,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
+    <ClInclude Include="BackupBook.h" />
     <ClInclude Include="BackupDesk.h" />
     <ClInclude Include="BackupReading.h" />
     <ClInclude Include="BackupRecordLayouts.h" />

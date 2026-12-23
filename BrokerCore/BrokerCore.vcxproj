@@ -151,6 +151,8 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="Backup.cpp" />
+    <ClCompile Include="BackupEgress.cpp" />
     <ClCompile Include="BackupPermits.cpp" />
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
@@ -200,6 +202,8 @@
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="Backup.h" />
+    <ClInclude Include="BackupEgress.h" />
     <ClInclude Include="BackupPermits.h" />
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />

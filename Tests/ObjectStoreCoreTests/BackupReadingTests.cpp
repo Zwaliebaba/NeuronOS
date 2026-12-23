@@ -64,7 +64,8 @@ struct Listed
       else if (const auto* chain = std::get_if<Encoding::BackedChain>(&*read))
       {
         std::vector<Hash256>& items = listed.chains[chain->device];
-        Assert::AreEqual(static_cast<std::uint64_t>(items.size()), chain->stretch.start.number, L"a stretch does not follow the one before");
+        Assert::AreEqual(static_cast<std::uint64_t>(items.size()), chain->stretch.start.number,
+                         L"a stretch does not follow the one before");
         items.insert(items.end(), chain->stretch.items.begin(), chain->stretch.items.end());
       }
       else if (const auto* signatures = std::get_if<Encoding::BackedSignatures>(&*read))
@@ -156,8 +157,9 @@ public:
       Assert::IsTrue(end != listed.ends.end() && end->end == chain.end, L"a chain's end is not as the index has it");
       Assert::IsTrue(listed.signedLinks.contains(device), L"nothing a device signed is in the backup");
     }
-    Assert::IsTrue(std::ranges::any_of(listed.chains, [](const auto& _chain) { return _chain.second.size() > Encoding::BACKUP_CHAIN_ITEMS; }),
-                   L"no chain was longer than one stretch");
+    Assert::IsTrue(
+      std::ranges::any_of(listed.chains, [](const auto& _chain) { return _chain.second.size() > Encoding::BACKUP_CHAIN_ITEMS; }),
+      L"no chain was longer than one stretch");
 
     Assert::AreEqual(index->Items().size(), listed.items.size());
     for (const auto& [item, held] : index->Items())

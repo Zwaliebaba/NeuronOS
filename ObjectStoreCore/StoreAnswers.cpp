@@ -426,7 +426,8 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::OrderHeadStated{});
 }
 
-[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadForBackup& _request, ItemReading& _reading) noexcept
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadForBackup& _request,
+                                            ItemReading& _reading) noexcept
 {
   const auto question = Encoding::ReadBackupQuestion(_request.question);
   if (!question)

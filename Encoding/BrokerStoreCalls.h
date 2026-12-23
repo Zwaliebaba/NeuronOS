@@ -334,8 +334,7 @@ struct ReadForBackup
 
 using BrokerToStore =
   std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
-               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode,
-               ReadForBackup>;
+               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode, ReadForBackup>;
 
 struct EntriesCommitted
 {
@@ -450,8 +449,7 @@ struct BackupRead
 
 using BrokerToStoreAnswer = ServiceAnswer<
   std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
-               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed,
-               BackupRead>>;
+               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed, BackupRead>>;
 
 // ── The store asks the broker ──
 

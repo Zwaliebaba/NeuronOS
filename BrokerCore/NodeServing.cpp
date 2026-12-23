@@ -1,6 +1,7 @@
 // BrokerCore/NodeServing.cpp
 #include "pch.h"
 #include "BrokerCore/NodeServing.h"
+#include "BrokerCore/BackupEgress.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
@@ -30,26 +31,6 @@ using Encoding::RecordVerdict;
 {
   const auto event = Encoding::ReadKeyEvent(_event.record);
   return event && std::holds_alternative<Encoding::SuspendDevice>(event->body);
-}
-
-/// The rules' layer of an event that the log took, which says what part of the log's room it uses at the store.
-[[nodiscard]] std::uint8_t LayerOfEvent(const Encoding::SignedRecord& _event) noexcept
-{
-  const auto event = Encoding::ReadKeyEvent(_event.record);
-  Rules::KeyEventKind kind = Rules::KeyEventKind::AddDevice; // every kind not named here is in the layer of the devices
-  if (event && std::holds_alternative<Encoding::Inception>(event->body))
-  {
-    kind = Rules::KeyEventKind::Inception;
-  }
-  else if (event && std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
-  {
-    kind = Rules::KeyEventKind::Switch;
-  }
-  else if (event && std::holds_alternative<Encoding::ReplaceRootKey>(event->body))
-  {
-    kind = Rules::KeyEventKind::ReplaceRootKey;
-  }
-  return static_cast<std::uint8_t>(Rules::LayerOf(kind));
 }
 
 static_assert(Rules::KEY_EVENT_LAYER_COUNT == Encoding::NODE_LOG_LAYER_COUNT);
@@ -500,7 +481,7 @@ void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding,
     if (taken[index] == RecordVerdict::Taken && !_holding.kept.contains(name) && std::ranges::find(names, name) == names.end())
     {
       names.push_back(name);
-      keep.layers.push_back(LayerOfEvent(offered[index]));
+      keep.layers.push_back(LayerOfKeyEvent(offered[index]));
       keep.events.push_back(std::move(offered[index]));
     }
   }
