@@ -66,7 +66,10 @@ enum class StoreFault : std::uint32_t
   NotDecidedHere,     // a write of this device's to an object another device decides or writes
   IntentKnown,        // an intent that has a record already
   RestedOn,           // a key event that would be dropped, and that one which stays rests on
-  EpochMissing        // a manifest that names an epoch whose record is not here, or is another object's; or a grant of one
+  EpochMissing,       // a manifest that names an epoch whose record is not here, or is another object's; or a grant of one
+  IntentForgotten,    // an intent that ends no later than one this device has forgotten
+  IntentNotEnded,     // an intent that would be forgotten, and whose end the mark that comes with it does not cover
+  CopyOutOfPlace      // a record that begins a copy of a store or says that it is whole, where none can stand
 };
 
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
@@ -84,9 +87,18 @@ struct HeldItem
 {
   std::uint64_t firstRecord = 0;
   std::uint32_t itemBytes = 0;
+  /// Of a chunk: the look that found a change naming it (StoreIndex::MarkNamedChunks), or WANTED_FOR_LIFE. It says nothing
+  /// of where the item is, and is not written anywhere.
+  std::uint32_t wantedMark = 0;
 
-  bool operator==(const HeldItem&) const = default;
+  bool operator==(const HeldItem& _other) const noexcept
+  {
+    return firstRecord == _other.firstRecord && itemBytes == _other.itemBytes;
+  }
 };
+
+/// The mark of a chunk that somebody stored again while this process had the store: a program may be about to name it.
+inline constexpr std::uint32_t WANTED_FOR_LIFE = 0xFFFF'FFFF;
 
 /// What a commit that names a manifest is judged by, so that the manifest need not be read again for it.
 struct HeldManifest
@@ -99,6 +111,8 @@ struct HeldManifest
   /// version is whole, need not read the manifest.
   std::vector<Crypto::Hash256> chunks;
   std::vector<Crypto::Hash256> epochs;
+
+  bool operator==(const HeldManifest&) const = default;
 };
 
 /// A manifest as the index holds it.
@@ -112,6 +126,8 @@ struct HeldChange
   std::optional<Crypto::Hash256> intent;
   std::optional<Crypto::Hash256> manifest; // of a write
   std::vector<std::uint8_t> bytes;
+
+  bool operator==(const HeldChange&) const = default;
 };
 
 struct HeldObject
@@ -121,6 +137,8 @@ struct HeldObject
   /// The changes that nothing here follows. Where one device decides or writes the object, only the writes that count
   /// for its order do so here (StoreIndex::CountsForTheOrder).
   std::set<Crypto::Hash256> heads;
+
+  bool operator==(const HeldObject&) const = default;
 };
 
 struct HeldCredential
@@ -128,6 +146,8 @@ struct HeldCredential
   Encoding::CredentialKind kind = Encoding::CredentialKind::WorkingKeyCertificate;
   Crypto::Hash256 name{};
   std::vector<std::uint8_t> bytes;
+
+  bool operator==(const HeldCredential&) const = default;
 };
 
 struct HeldKeyEvent
@@ -136,6 +156,8 @@ struct HeldKeyEvent
   Crypto::Hash256 subject{};            // of its signatures: its link if it has a place on a chain, and otherwise its name
   std::vector<Crypto::Hash256> restsOn; // the key events that have to be here for as long as this one is
   std::vector<std::uint8_t> bytes;
+
+  bool operator==(const HeldKeyEvent&) const = default;
 };
 
 /// What is here of one device's signing chain.
@@ -149,6 +171,8 @@ struct HeldChain
   Encoding::ItemLink end;
   /// For each key group that signed, the link with the highest number that has its signature.
   std::map<Crypto::Hash256, Encoding::ItemLink> latestSigned;
+
+  bool operator==(const HeldChain&) const = default;
 };
 
 // What a judged commit adds, each as its reader read it.
@@ -185,8 +209,22 @@ struct DroppedChunks
   std::vector<Crypto::Hash256> names; // each of a chunk that is here
 };
 
+/// Signatures over links of key events that are gone, which stay while they are the last on their chains.
+struct KeptChainSignatures
+{
+  std::vector<Crypto::Hash256> subjects; // each a link that is here, with signatures
+};
+
+struct ForgottenIntents
+{
+  std::uint64_t forgottenThroughSeconds = 0;
+  std::vector<Crypto::Hash256> intents; // each here
+  std::vector<Crypto::Hash256> values;  // of the runtime's, each here
+};
+
 using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
-                                Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks>;
+                                Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures,
+                                ForgottenIntents>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.
@@ -213,9 +251,37 @@ public:
 
   void TakeCommit(JudgedCommit _commit) noexcept;
 
+  /// Notes an item whose records were written without being handed to TakeRecord: `_recordCount` of them, which follow the
+  /// records taken so far. It is what TakeRecord comes to for the same pieces, without hashing the item again.
+  void TakeCopiedItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::span<const std::uint8_t> _item,
+                      std::uint64_t _recordCount) noexcept;
+
   /// Who decides and writes in the place of which removed device, as the broker judges it (ADR-077). It takes the place of
   /// what was stated before, and the heads of the objects it is about are found anew.
   void StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept;
+
+  // ── A store that was written anew (ADR-114) ──
+
+  /// How often the store was written anew before it came to hold these records. 0 for one that never was.
+  [[nodiscard]] std::uint64_t Generation() const noexcept;
+  /// Whether the records began a copy of another store and have not said that it is whole. Then this is no store.
+  [[nodiscard]] bool IsHalfCopied() const noexcept;
+  /// The records TakeRecord and TakeCopiedItem were handed.
+  [[nodiscard]] std::uint64_t ReadCount() const noexcept;
+
+  /// Whether this holds what another index holds: every item, change, link, signature, key event, credential, intent and
+  /// kept value, each list in the same order. Where the items are is not compared, and neither is what heirs were stated.
+  [[nodiscard]] bool HoldsTheSameAs(const StoreIndex& _other) const noexcept;
+
+  // ── Chunks that no change names ──
+
+  /// Marks the chunks that the manifests of changes name, for the changes after `_after` in the order of their names, until
+  /// about `_nameCountMax` names were looked at. Gives the last change it looked at, or nothing once it has been through
+  /// all. From the first call on, every change that is taken marks its chunks too.
+  [[nodiscard]] std::optional<Crypto::Hash256> MarkNamedChunks(std::uint32_t _mark, const std::optional<Crypto::Hash256>& _after,
+                                                               std::size_t _nameCountMax) noexcept;
+  /// Marks one chunk, if it is here.
+  void MarkWanted(const Crypto::Hash256& _chunk, std::uint32_t _mark) noexcept;
 
   // ── What is here ──
 
@@ -269,6 +335,20 @@ public:
   [[nodiscard]] bool IsCacheStore() const noexcept;
   /// How large all chunks here are together.
   [[nodiscard]] std::uint64_t ChunkBytes() const noexcept;
+  /// How large all items here are together, and about how much of the store the rest of what is here takes.
+  [[nodiscard]] std::uint64_t ItemBytes() const noexcept;
+  [[nodiscard]] std::uint64_t HeldBytes() const noexcept;
+
+  /// The latest end of any intent that this device has forgotten (ADR-115). It never goes down.
+  [[nodiscard]] std::uint64_t ForgottenThroughSeconds() const noexcept;
+
+  // What whoever writes the store anew goes through (ObjectStoreCore/IndexRecords.h).
+  [[nodiscard]] const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& Items() const noexcept;
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldChange>& Changes() const noexcept;
+  [[nodiscard]] const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& Signatures() const noexcept;
+  [[nodiscard]] const std::set<Crypto::Hash256>& SignaturesKeptForChains() const noexcept;
+  [[nodiscard]] const std::map<Crypto::Hash256, Encoding::ServedIntent>& Intents() const noexcept;
+  [[nodiscard]] std::vector<Encoding::DeviceHeir> Heirs() const noexcept;
 
   /// Whether this much more may be held.
   [[nodiscard]] bool HasRoomFor(std::uint64_t _bytes) const noexcept;
@@ -284,6 +364,8 @@ private:
   };
 
   [[nodiscard]] std::expected<void, StoreFault> TakePiece(const Encoding::ItemPiece& _piece) noexcept;
+  /// Takes a record that begins a copy or says that it is whole. Nothing if the commit is neither.
+  [[nodiscard]] std::optional<std::expected<void, StoreFault>> TakeCopyMark(const Encoding::StoreCommit& _commit) noexcept;
 
   void TakePart(NewChange& _part) noexcept;
   void TakePart(NewKeyEvent& _part) noexcept;
@@ -295,6 +377,9 @@ private:
   void TakePart(DroppedKeyEvents& _part) noexcept;
   void TakePart(CacheStarted& _part) noexcept;
   void TakePart(DroppedChunks& _part) noexcept;
+  void TakePart(KeptChainSignatures& _part) noexcept;
+  void TakePart(ForgottenIntents& _part) noexcept;
+  void MarkChunksOf(const HeldChange& _change) noexcept;
 
   /// Moves an object's heads by a write to it, if the write counts.
   void MoveHeads(HeldObject& _object, const Crypto::Hash256& _name, const Encoding::Change& _change,
@@ -343,7 +428,12 @@ private:
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_runtimeValues;
   std::uint64_t m_heldBytes = 0;
   std::uint64_t m_chunkBytes = 0;
+  std::uint64_t m_itemBytes = 0;
   bool m_isCacheStore = false;
+  std::uint64_t m_forgottenThroughSeconds = 0;
+  std::uint64_t m_generation = 0;
+  bool m_isHalfCopied = false;
+  std::uint32_t m_marking = 0; // the mark that a change that is taken gives its chunks, or 0
 };
 
 } // namespace Neuron::ObjectStoreCore

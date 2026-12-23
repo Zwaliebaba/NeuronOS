@@ -97,12 +97,42 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _entry.names, 1, DROPPED_CHUNKS_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CopyBegunEntry>& _entry) noexcept
+{
+  _archive.U64(_entry.generation);
+  _archive.Require(_entry.generation != 0, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CopyWholeEntry>& _entry) noexcept
+{
+  _archive.U64(_entry.generation);
+  _archive.Require(_entry.generation != 0, EncodingFault::Contradiction);
+  _archive.U64(_entry.recordCount);
+  _archive.Require(_entry.recordCount != 0, EncodingFault::Contradiction); // the record that began the store, at the least
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainSignaturesKeptEntry>& _entry) noexcept
+{
+  DescribeNames(_archive, _entry.subjects, 1, KEPT_SIGNATURES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ForgetIntentsEntry>& _entry) noexcept
+{
+  _archive.U64(_entry.forgottenThroughSeconds);
+  DescribeNames(_archive, _entry.intents, 0, FORGOTTEN_NAMES_MAX);
+  DescribeNames(_archive, _entry.values, 0, FORGOTTEN_NAMES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
   RequireAlone<DropKeyEventsEntry>(_archive, _commit.entries);
   RequireAlone<CacheStoreEntry>(_archive, _commit.entries);
   RequireAlone<DropChunksEntry>(_archive, _commit.entries);
+  RequireAlone<CopyBegunEntry>(_archive, _commit.entries);
+  RequireAlone<CopyWholeEntry>(_archive, _commit.entries);
+  RequireAlone<ChainSignaturesKeptEntry>(_archive, _commit.entries);
+  RequireAlone<ForgetIntentsEntry>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept

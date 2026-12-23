@@ -64,7 +64,9 @@ enum class ServiceDetail : std::uint32_t
   ViewNotFresh = 207,     // this device has heard too little of your other devices lately to take what was asked (ADR-077)
   NobodySitsHere = 208,   // asked of a device nobody sits at, which may not do it (ADR-076)
   EventSpent = 209,       // a key event the log has no use for as it stands (ADR-033, ADR-076)
-  IdentityContested = 210 // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
+  IdentityContested = 210, // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
+  IntentForgotten = 248,   // the intent ends no later than one this device has forgotten, so its record may be gone (ADR-115)
+  IntentNotEnded = 249     // an intent was to be forgotten whose end the mark that came with it does not cover (ADR-115)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
