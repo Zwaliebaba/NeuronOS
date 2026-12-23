@@ -808,6 +808,12 @@ const Encoding::KeyGroup* KeyLog::FindWorkingKeys(const Crypto::Hash256& _group)
   return found == m_workingKeys.end() ? nullptr : &found->second;
 }
 
+const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _name) const noexcept
+{
+  const auto found = m_rootKeys.find(_name);
+  return found == m_rootKeys.end() ? nullptr : &found->second;
+}
+
 const Encoding::KeyGroup* KeyLog::FindDeviceKeys(const Crypto::Hash256& _group) const noexcept
 {
   const auto found = m_deviceKeys.find(_group);
