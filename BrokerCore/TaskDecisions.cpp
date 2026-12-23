@@ -327,9 +327,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
       return std::unexpected(hosting.error() == Refusal::CreationMissing ? CREATION_MISSING : DetailOf(ServiceDetail::AlreadyEnded));
     }
   }
-  // An old request that never got here is not carried out any more: you may have thought better of it since.
+  // An old request that never got here is not carried out any more: you may have thought better of it since. And one
+  // dated ahead would stand against a device that stops it today.
   const std::uint64_t now = identity.clock.NowNanoseconds();
-  if (identity.clock.IsTooFarAhead(issued) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
+  if ((issued > now && issued - now > REQUEST_AHEAD_NANOSECONDS_MAX) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
       _hosted.expiresAtNanoseconds - issued < HOSTING_NANOSECONDS_MIN || _hosted.expiresAtNanoseconds - issued > HOSTING_NANOSECONDS_MAX)
   {
     return std::unexpected(DetailOf(PCode::Detail::BadValue));
