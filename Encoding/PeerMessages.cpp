@@ -111,6 +111,26 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Bytes(_answered.answer, 1, PEER_BACKUP_BYTES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerAddresses>& _told) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_told.addresses, 1, PEER_ADDRESSES_MAX,
+                [&_archive, &previous](auto& _one)
+                {
+                  DescribeName(_archive, _one.device);
+                  _archive.Require(previous < _one.device, EncodingFault::NotInOrder);
+                  previous = _one.device;
+                  for (auto& octet : _one.address.ipv6)
+                  {
+                    _archive.U8(octet);
+                  }
+                  _archive.U16(_one.address.portNumber);
+                  _archive.Require(_one.address.portNumber != 0, EncodingFault::Contradiction);
+                });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerAddressesTaken>& /*_taken*/) noexcept {}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

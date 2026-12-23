@@ -15,6 +15,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
@@ -170,6 +171,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
+  Sample{SAMPLE_ADDRESSES_OF_DEVICES, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
+  Sample{SAMPLE_NO_ADDRESS_KNOWN, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OWNER_ASKS_PAIRING, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OPEN_PAIRING, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
@@ -224,6 +227,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
   Sample{SAMPLE_PEER_BACKUP, PEER_REQUEST},
   Sample{SAMPLE_PEER_BACKUP_ANSWER, PEER_ANSWER},
+  Sample{SAMPLE_PEER_ADDRESSES, PEER_REQUEST},
+  Sample{SAMPLE_PEER_ADDRESSES_TAKEN, PEER_ANSWER},
   Sample{SAMPLE_BACKUP_PERMIT, BACKUP_PERMIT},
   Sample{SAMPLE_BACKUP_PERMIT_WITH_FALLBACK, BACKUP_PERMIT},
   Sample{SAMPLE_ASK_NODE_HAVE, NODE_REQUEST},
