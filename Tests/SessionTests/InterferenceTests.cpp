@@ -551,7 +551,7 @@ public:
         std::set<Bytes> once;
         for (const Session::RequestArrived& arrived : link.machines[machine]->arrived)
         {
-          Assert::IsTrue(arrived.request[2] == machine && arrived.device == DeviceName(arrived.request[1]),
+          Assert::IsTrue(arrived.request[2] == machine && arrived.peer == DeviceName(arrived.request[1]),
                          L"it came to the wrong machine");
           Assert::IsTrue(once.insert(arrived.request).second, L"a request arrived twice");
         }

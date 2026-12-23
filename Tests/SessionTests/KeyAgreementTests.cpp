@@ -66,10 +66,10 @@ public:
     const Meeting meeting;
     const auto taken = meeting.TakeReply(meeting.answerer->Message());
     const Agreed& starters = Held(taken);
-    Assert::IsTrue(starters.device == DeviceName(1));
+    Assert::IsTrue(starters.peer == DeviceName(1));
     const auto finished = meeting.answerer->TakeFinish(starters.finish);
     const Agreed& answerers = Held(finished);
-    Assert::IsTrue(answerers.device == DeviceName(0) && answerers.finish.empty());
+    Assert::IsTrue(answerers.peer == DeviceName(0) && answerers.finish.empty());
     Assert::IsTrue(AreSame(starters.keys.sendKey.View(), answerers.keys.receiveKey.View()));
     Assert::IsTrue(AreSame(starters.keys.receiveKey.View(), answerers.keys.sendKey.View()));
     Assert::IsFalse(AreSame(starters.keys.sendKey.View(), starters.keys.receiveKey.View()));

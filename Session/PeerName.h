@@ -1,0 +1,81 @@
+// Session/PeerName.h
+//
+// Who is at the other end of a session, and what kind of machine that is to this one (ADR-124). A device of yours is
+// named by the event that added it. A machine that is in no key-event log this end reads is named by its key and by nothing
+// else: it is never given a device's name, and a device is never looked up among the machines.
+//
+// The kind is part of the name. So two names are the same peer only if this end came to both in the same way, and what
+// one kind of peer may ask is never handed to another kind by a mistake over 32 bytes.
+#pragma once
+
+#include "Crypto/Hash256.h"
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+
+namespace Neuron::Session
+{
+
+enum class PeerKind : std::uint8_t
+{
+  Device = 1, // a device your key-event log accepts, named by the event that added it
+  Machine = 2 // a machine this end was told the key of, named by its key group
+};
+
+struct PeerName
+{
+  PeerKind kind = PeerKind::Device;
+  Crypto::Hash256 name{};
+
+  auto operator<=>(const PeerName&) const = default;
+};
+
+/// What all the peers of one kind may take up at this end. Each kind has its own, so that no kind can use up another's:
+/// what your devices need is never shared with a machine that is not yours.
+struct KindBounds
+{
+  std::size_t connectionsMax = 0;
+  std::size_t connectionsPerPeerMax = 0;
+  std::size_t requestsPerPeerMax = 0;
+  std::size_t outgoingBytesMax = 0;
+  std::size_t incomingBytesMax = 0;
+};
+
+inline constexpr std::size_t REQUESTS_PER_DEVICE_MAX = 64;
+inline constexpr std::size_t CONNECTIONS_MAX = 64;
+/// So that one device can't keep the others out, whatever has become of it.
+inline constexpr std::size_t CONNECTIONS_PER_DEVICE_MAX = 8;
+/// The room for messages that wait or are on their way out, and for those that are half there, over all connections.
+inline constexpr std::size_t OUTGOING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
+inline constexpr std::size_t INCOMING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
+
+// The same for the machines that are known by their keys. There are few of them, and each needs a connection and a second
+// one while its keys are renewed.
+inline constexpr std::size_t MACHINE_CONNECTIONS_MAX = 16;
+inline constexpr std::size_t CONNECTIONS_PER_MACHINE_MAX = 4;
+inline constexpr std::size_t REQUESTS_PER_MACHINE_MAX = 16;
+inline constexpr std::size_t MACHINE_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t MACHINE_INCOMING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+
+[[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case PeerKind::Device:
+    return {.connectionsMax = CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_DEVICE_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_DEVICE_MAX,
+            .outgoingBytesMax = OUTGOING_BYTES_MAX,
+            .incomingBytesMax = INCOMING_BYTES_MAX};
+  case PeerKind::Machine:
+    return {.connectionsMax = MACHINE_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_MACHINE_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_MACHINE_MAX,
+            .outgoingBytesMax = MACHINE_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = MACHINE_INCOMING_BYTES_MAX};
+  }
+  return {}; // a kind this build does not know gets no room at all
+}
+
+} // namespace Neuron::Session

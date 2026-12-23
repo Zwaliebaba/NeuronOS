@@ -144,6 +144,7 @@
     <ClCompile Include="KeyAgreementTests.cpp" />
     <ClCompile Include="LossPatternTests.cpp" />
     <ClCompile Include="NewKeysTests.cpp" />
+    <ClCompile Include="PeerKindTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

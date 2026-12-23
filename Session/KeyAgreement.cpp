@@ -108,7 +108,7 @@ bool KeyAgreement::Begin(Crypto::HandshakeRole _role, const Crypto::SecretBytes<
 }
 
 std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _reply, Encoding::ConnectionId _answererId,
-                                              const Crypto::Hash256& _askedFor) noexcept
+                                              const PeerName& _askedFor) noexcept
 {
   const auto reply = AfterVersion(_reply, Crypto::REPLY_OVERHEAD_BYTES);
   if (!reply || IsOver())
@@ -126,7 +126,7 @@ std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _rep
   }
   const std::vector<std::uint8_t> ours = OwnIntroduction();
   std::optional<Shown> shown = ShownBy(attempt, theirs);
-  if (!shown || shown->device != _askedFor || ours.empty())
+  if (!shown || shown->peer != _askedFor || ours.empty())
   {
     return std::nullopt;
   }
@@ -141,7 +141,7 @@ std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _rep
   {
     return std::nullopt;
   }
-  return Agreed{.device = _askedFor, .proof = std::move(shown->proof), .keys = *std::move(keys), .finish = std::move(finish)};
+  return Agreed{.peer = _askedFor, .proof = std::move(shown->proof), .keys = *std::move(keys), .finish = std::move(finish)};
 }
 
 std::optional<Agreed> KeyAgreement::TakeFinish(std::span<const std::uint8_t> _finish) noexcept
@@ -166,7 +166,7 @@ std::optional<Agreed> KeyAgreement::TakeFinish(std::span<const std::uint8_t> _fi
   {
     return std::nullopt;
   }
-  return Agreed{.device = shown->device, .proof = std::move(shown->proof), .keys = *std::move(keys), .finish = {}};
+  return Agreed{.peer = shown->peer, .proof = std::move(shown->proof), .keys = *std::move(keys), .finish = {}};
 }
 
 std::vector<std::uint8_t> KeyAgreement::OwnIntroduction() const noexcept
@@ -184,12 +184,12 @@ std::optional<KeyAgreement::Shown> KeyAgreement::ShownBy(const Crypto::Handshake
   {
     return std::nullopt;
   }
-  const std::optional<Crypto::Hash256> device = m_identity.OwnerOf(*key, introduction->proof);
-  if (!device)
+  const std::optional<PeerName> peer = m_identity.OwnerOf(*key, introduction->proof);
+  if (!peer)
   {
     return std::nullopt;
   }
-  return Shown{.device = *device, .proof = std::move(introduction->proof)};
+  return Shown{.peer = *peer, .proof = std::move(introduction->proof)};
 }
 
 } // namespace Neuron::Session
