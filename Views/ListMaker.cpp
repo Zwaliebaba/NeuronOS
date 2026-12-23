@@ -140,7 +140,7 @@ std::int32_t LinesAtMost(std::string_view _text, std::int32_t _widthUnits, const
     }
     filled += letterWidth;
     sinceBreak += letterWidth;
-    if (isSpace || letter == "-" || letter == "\u2010")
+    if (isSpace || letter == "-" || letter == "\xE2\x80\x90")
     {
       sinceBreak = 0;
       hasBreak = true;

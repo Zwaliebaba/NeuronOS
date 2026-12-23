@@ -250,8 +250,8 @@ public:
         _queue.ReleaseKey(Key::Tab);
         _queue.ReleaseKey(Key::Shift);
         _queue.Type(U'h');
-        _queue.Type(U'é');
-        _queue.Type(U'😀');
+        _queue.Type(U'\u00E9');
+        _queue.Type(U'\U0001F600');
       });
     fixture.Do([](InputQueue& _queue) { _queue.TurnWheel(0, 240, 20, 400); });
     fixture.Run();
