@@ -1,0 +1,165 @@
+// RuntimeServiceCore/WorkspaceHost.h
+//
+// The workspace on the screen of this device (Design/Workspace.md; ADR-106, ADR-107): it reads the workspace and what
+// belongs to it, keeps the picture of it up to date, and carries out what the person asks for there.
+//
+// It touches no port and reads no clock, like the RuntimeCore beside it, whose calls it neither sees nor needs.
+//
+// Nothing here gives any authority. What the person approves is signed by a root key over bytes the broker made and the
+// question was worded from, and the broker checks it like anything that comes from another device (ADR-076).
+//
+// A task that no workspace lists is shown too: making one can be cut off before it is listed, and nothing of yours is to
+// be on a device without you seeing it.
+//
+// There may be more than one workspace: any device of yours can make one before it has heard of another. All are shown
+// as one, and what is new is written to one that every device picks alike.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/RuntimeScreenCalls.h"
+#include "Encoding/TaskRequests.h"
+#include "RuntimeServiceCore/CallBook.h"
+#include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/RootKeySigner.h"
+#include "Views/QuestionView.h"
+#include "Views/ShownWorkspace.h"
+#include "Views/WorkspaceView.h"
+#include "WorkspaceCore/MergeDocument.h"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Neuron::RuntimeServiceCore
+{
+
+class WorkspaceHost
+{
+public:
+  /// `_signer` outlives the host. Without one, what takes a root key can't be approved here.
+  explicit WorkspaceHost(RootKeySigner* _signer = nullptr) noexcept;
+  WorkspaceHost(const WorkspaceHost&) = delete;
+  WorkspaceHost& operator=(const WorkspaceHost&) = delete;
+
+  /// A screen is there, the first or a new one: it is shown everything. Before the first nothing is read.
+  void OnScreen(const Moment& _now) noexcept;
+  void OnScreenGone() noexcept;
+
+  void OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
+  void OnAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
+  void OnCallEnded(std::uint64_t _tag, const Moment& _now) noexcept;
+
+  /// What the store or the broker told the runtime, which the core answers.
+  void OnNotice(Neighbor _from, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
+
+  void OnTime(const Moment& _now) noexcept;
+  [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
+
+  [[nodiscard]] std::vector<Output> TakeOutputs() noexcept;
+
+  /// What is on the screen, for a test.
+  [[nodiscard]] const Views::ShownWorkspace& Shown() const noexcept;
+
+private:
+  using Then = std::function<void()>;
+  using ThenWith = std::function<void(const Crypto::Hash256&)>;
+  using OnIdentity = std::function<void(const Encoding::OwnerAnswer&, const Encoding::IdentityResult*)>;
+  using OnTask = std::function<void(const Encoding::OwnerAnswer&, const Encoding::TaskAnswer*)>;
+
+  struct SyncFacts
+  {
+    std::vector<Encoding::SyncStateRead> reads; // one at most: nothing until it was asked
+    std::vector<Crypto::Hash256> devices;       // that it was asked for
+    bool isAsked = false;
+    bool isStale = true;
+  };
+  struct OpenQuestion
+  {
+    Views::QuestionView view;
+    Then onApproved;
+  };
+
+  // ── What there is ──
+  void AskDevices() noexcept;
+  /// Asks the store for every workspace and every task it has.
+  void List() noexcept;
+  void ListAfter(std::uint32_t _objectType, const std::optional<Crypto::Hash256>& _after) noexcept;
+  void AskAboutTasks() noexcept;
+  void AskSyncOf(const Crypto::Hash256& _object) noexcept;
+  void OnObject(const Crypto::Hash256& _object) noexcept;
+  /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
+  void Gather() noexcept;
+  void AddStates(const Crypto::Hash256& _object, std::vector<Views::ShownState>& _outStates) noexcept;
+  [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
+  /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
+  [[nodiscard]] bool IsOfYourHands(const Crypto::Hash256& _device) const noexcept;
+  /// The workspaces that count, the one that is written to first.
+  [[nodiscard]] std::vector<Crypto::Hash256> Workspaces() const noexcept;
+  [[nodiscard]] std::vector<Crypto::Hash256> BodiesOf(const Crypto::Hash256& _task) const noexcept;
+
+  // ── What the person wants ──
+  void CarryOut(const Views::WorkspaceWish& _wish) noexcept;
+  void WithWorkspace(ThenWith _then) noexcept;
+  void Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept;
+  void Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept;
+  void CreateTask(const std::string& _goal) noexcept;
+  /// Gives a task its body, with this in it, and lists both in the workspace.
+  void CreateBody(const Crypto::Hash256& _task, WorkspaceCore::Edit _edit, Then _then) noexcept;
+  /// Writes the same into every body a task has, and makes one where it has none.
+  void WriteToTask(const Crypto::Hash256& _task, const std::function<bool(WorkspaceCore::Edit&)>& _write) noexcept;
+  void GiveName(const std::string& _name, const std::optional<Crypto::Hash256>& _target) noexcept;
+  void AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept;
+  void AskTask(const Encoding::TaskRequest& _request, OnTask _then) noexcept;
+  void PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept;
+  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
+  void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
+  void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
+  void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
+  /// The root key that signs here, or nothing after it was said that there is none.
+  [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  void SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
+
+  // ── The screen ──
+  void Show() noexcept;
+  void TakeInput(const Encoding::TakeInput& _taken) noexcept;
+
+  RootKeySigner* m_signer;
+  CallBook m_calls;
+  ObjectReader m_reader;
+  Views::WorkspaceView m_view;
+  Views::ShownWorkspace m_shown;
+  Views::Room m_room;
+
+  bool m_hasStarted = false;
+  bool m_hasScreen = false;
+  bool m_isDirty = true;        // what is on the screen is not what there is
+  bool m_isPictureOut = false;  // and the screen has not answered it yet
+  std::uint64_t m_lastPicture = 0;
+  std::uint64_t m_inputSince = 0; // the first picture without the last question: what was meant for that one goes nowhere
+  std::uint64_t m_lastQuestion = 0;
+  std::optional<OpenQuestion> m_question;
+
+  bool m_isListed = false; // the store was asked for both, to the end
+  bool m_isListing = false;
+  bool m_hasUnlisted = false; // something came that may be another
+  std::set<Crypto::Hash256> m_candidates; // to be a workspace
+  std::set<Crypto::Hash256> m_foundTasks;
+  std::optional<Encoding::DevicesKnown> m_devices;
+  bool m_isAskingDevices = false;
+  bool m_areDevicesStale = false;
+  std::map<Crypto::Hash256, Encoding::KnownTask> m_tasks;
+  std::vector<Encoding::KnownHosting> m_hostings;
+  std::vector<Crypto::Hash256> m_askedTasks;
+  bool m_isAskingTasks = false;
+  bool m_areTasksStale = false;
+  std::map<Crypto::Hash256, SyncFacts> m_sync;
+  std::uint64_t m_retryAtNanoseconds = 0;
+};
+
+} // namespace Neuron::RuntimeServiceCore

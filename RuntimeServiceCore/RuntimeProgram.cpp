@@ -7,6 +7,7 @@
 #include "Ipc/Frame.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -55,6 +56,8 @@ template <class Result> void Disregard(const Result& /*result*/) noexcept {}
   case Neighbor::Store:
   case Neighbor::Launcher:
     return NOTICE_WINDOW;
+  case Neighbor::Screen:
+    return SCREEN_WINDOW;
   case Neighbor::Placement:
     break;
   }
@@ -69,6 +72,8 @@ template <class Result> void Disregard(const Result& /*result*/) noexcept {}
     return static_cast<std::uint32_t>(Encoding::LAUNCHER_ANSWER_BYTES);
   case Neighbor::Placement:
     return PLACEMENT_ANSWER_BYTES;
+  case Neighbor::Screen:
+    return SCREEN_ANSWER_BYTES;
   case Neighbor::Broker:
   case Neighbor::Store:
   case Neighbor::Instance:
@@ -79,15 +84,40 @@ template <class Result> void Disregard(const Result& /*result*/) noexcept {}
 
 } // namespace
 
-RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings) noexcept
+RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings, RootKeySigner* _signer) noexcept
   : m_port(_port),
-    m_core(_settings)
+    m_core(_settings),
+    m_workspace(_signer)
 {
 }
 
 Moment RuntimeProgram::Now() const noexcept
 {
   return {.monotonicNanoseconds = m_port.MonotonicNanoseconds(), .wallNanoseconds = m_port.WallClockNanoseconds()};
+}
+
+void RuntimeProgram::TakeAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record) noexcept
+{
+  if ((_tag & WORKSPACE_TAG) != 0)
+  {
+    m_workspace.OnAnswer(_tag, _record, Now());
+  }
+  else
+  {
+    m_core.OnAnswer(_tag, _record, Now());
+  }
+}
+
+void RuntimeProgram::TakeEnd(std::uint64_t _tag, Ipc::CallEnd _end) noexcept
+{
+  if ((_tag & WORKSPACE_TAG) != 0)
+  {
+    m_workspace.OnCallEnded(_tag, Now());
+  }
+  else
+  {
+    m_core.OnCallEnded(_tag, _end, Now());
+  }
 }
 
 void RuntimeProgram::AddLink(const LinkKey& _key, Platform::ChannelId _channel) noexcept
@@ -113,7 +143,7 @@ void RuntimeProgram::DropLink(const LinkKey& _key) noexcept
     {
       if (const auto tag = link.tags.find(static_cast<std::uint64_t>(ended->call)); tag != link.tags.end())
       {
-        m_core.OnCallEnded(tag->second, ended->end, Now());
+        TakeEnd(tag->second, ended->end);
       }
     }
   }
@@ -121,7 +151,7 @@ void RuntimeProgram::DropLink(const LinkKey& _key) noexcept
   {
     if (!m_isEnding)
     {
-      m_core.OnCallEnded(call.tag, Ipc::CallEnd::NotSent, Now());
+      TakeEnd(call.tag, Ipc::CallEnd::NotSent);
     }
   }
   for (const auto& [own, number] : link.arrived)
@@ -156,6 +186,10 @@ Platform::NextTurn RuntimeProgram::Start() noexcept
     }
   }
   m_core.Start(Now());
+  if (m_links.contains({Neighbor::Screen, 0}))
+  {
+    m_workspace.OnScreen(Now());
+  }
   return EndTurn();
 }
 
@@ -170,6 +204,11 @@ Platform::NextTurn RuntimeProgram::OnEvent(const Platform::Event& _event) noexce
     if (handed->label == Encoding::LabelOf(Encoding::InstallationProcess::Placement))
     {
       AddLink({Neighbor::Placement, 0}, handed->channel);
+    }
+    else if (handed->label == Encoding::LabelOf(Encoding::InstallationProcess::Screen))
+    {
+      AddLink({Neighbor::Screen, 0}, handed->channel);
+      m_workspace.OnScreen(Now());
     }
     else if (handed->label != 0 && handed->label <= Encoding::INSTANCE_NUMBER_MAX && !m_isEnding && m_core.HasInstance(handed->label))
     {
@@ -219,7 +258,7 @@ bool RuntimeProgram::TakeEvents() noexcept
         {
           const std::uint64_t number = tag->second;
           link.tags.erase(tag);
-          m_core.OnAnswer(number, answered->record, Now());
+          TakeAnswer(number, answered->record);
         }
       }
       else if (const auto* ended = std::get_if<Ipc::CallEnded>(&*event))
@@ -228,7 +267,7 @@ bool RuntimeProgram::TakeEvents() noexcept
         {
           const std::uint64_t number = tag->second;
           link.tags.erase(tag);
-          m_core.OnCallEnded(number, ended->end, Now());
+          TakeEnd(number, ended->end);
         }
       }
       else if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
@@ -236,6 +275,15 @@ bool RuntimeProgram::TakeEvents() noexcept
         const std::uint64_t number = ++m_lastArrived;
         m_arrived[number] = {.key = key, .call = arrived->call};
         link.arrived[static_cast<std::uint64_t>(arrived->call)] = number;
+        if (key.first == Neighbor::Screen)
+        {
+          m_workspace.OnScreenCall(number, arrived->record, Now());
+          continue;
+        }
+        if (key.first == Neighbor::Store || key.first == Neighbor::Broker)
+        {
+          m_workspace.OnNotice(key.first, arrived->record, Now());
+        }
         m_core.OnCall(key.first, key.second, number, arrived->deadlineNanoseconds, arrived->record, Now());
       }
       else if (std::holds_alternative<Ipc::RoomAgain>(*event))
@@ -255,6 +303,10 @@ bool RuntimeProgram::TakeEvents() noexcept
     if (key.first == Neighbor::Instance && !m_isEnding)
     {
       m_core.OnInstanceGone(key.second, Now());
+    }
+    if (key.first == Neighbor::Screen)
+    {
+      m_workspace.OnScreenGone();
     }
     m_isLauncherGone = m_isLauncherGone || key.first == Neighbor::Launcher;
   }
@@ -281,7 +333,7 @@ void RuntimeProgram::TryWaiting(Link& _link) noexcept
     else
     {
       // Too large for the other end, or the connection is closed: nothing was sent.
-      m_core.OnCallEnded(tag, Ipc::CallEnd::NotSent, Now());
+      TakeEnd(tag, Ipc::CallEnd::NotSent);
     }
   }
 }
@@ -291,12 +343,12 @@ void RuntimeProgram::Call(OutgoingCall _call) noexcept
   const auto found = m_links.find({_call.to, _call.to == Neighbor::Instance ? _call.instance : 0});
   if (found == m_links.end())
   {
-    m_core.OnCallEnded(_call.tag, Ipc::CallEnd::NotSent, Now());
+    TakeEnd(_call.tag, Ipc::CallEnd::NotSent);
     return;
   }
   if (found->second.waiting.size() >= WAITING_CALLS_MAX)
   {
-    m_core.OnCallEnded(_call.tag, Ipc::CallEnd::NotStarted, Now());
+    TakeEnd(_call.tag, Ipc::CallEnd::NotStarted);
     return;
   }
   found->second.waiting.push_back(std::move(_call));
@@ -351,6 +403,10 @@ void RuntimeProgram::Answer(const OutgoingAnswer& _answer) noexcept
 bool RuntimeProgram::CarryOutputs() noexcept
 {
   std::vector<Output> outputs = m_core.TakeOutputs();
+  if (!m_isEnding)
+  {
+    std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
+  }
   for (Output& output : outputs)
   {
     if (const auto* answer = std::get_if<OutgoingAnswer>(&output); answer != nullptr && (!m_isEnding || answer->to == Neighbor::Launcher))
@@ -387,6 +443,10 @@ Platform::NextTurn RuntimeProgram::EndTurn() noexcept
     {
       m_core.OnTime(Now());
     }
+    if (!m_isEnding && m_workspace.NextDeadlineNanoseconds() <= m_port.MonotonicNanoseconds())
+    {
+      m_workspace.OnTime(Now());
+    }
     const bool hadOutputs = CarryOutputs();
     if (!hadEvents && !hadOutputs)
     {
@@ -394,7 +454,7 @@ Platform::NextTurn RuntimeProgram::EndTurn() noexcept
     }
   }
   Platform::NextTurn next;
-  next.deadlineNanoseconds = m_isEnding ? Ipc::NO_DEADLINE : m_core.NextDeadlineNanoseconds();
+  next.deadlineNanoseconds = m_isEnding ? Ipc::NO_DEADLINE : std::min(m_core.NextDeadlineNanoseconds(), m_workspace.NextDeadlineNanoseconds());
   for (auto& [key, link] : m_links)
   {
     link.link->SendWaiting();

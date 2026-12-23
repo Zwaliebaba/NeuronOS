@@ -345,9 +345,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .unwrappingKeys = centerUnwrapping.group}});
   names.edgeDevice = addEvent({.restsOn = {names.identity},
                                .hadSeen = {names.centerDevice},
-                               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                                           .nodePlace = Encoding::NodePlace::OnPremises,
-                                                           .isInteractive = false,
+                               .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+                                                           .nodePlace = _input.isEdgeHome
+                                                                          ? std::nullopt
+                                                                          : std::optional(Encoding::NodePlace::OnPremises),
+                                                           .isInteractive = _input.isEdgeHome,
                                                            .signingKeys = edgeKey.group,
                                                            .unwrappingKeys = edgeUnwrapping.group}});
   // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.

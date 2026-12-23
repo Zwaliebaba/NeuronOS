@@ -13,6 +13,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/ServiceParts.h"
 #include "Platform/Port.h"
+#include "RuntimeServiceCore/RootKeySigner.h"
 #include "Tools/FixtureCore/FixtureFault.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 
@@ -49,6 +50,20 @@ enum class FixtureRootKey : std::uint8_t
 
 /// The name of a fixture's root key, as a request to prepare an event states it.
 [[nodiscard]] std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, FixtureRootKey _key) noexcept;
+
+/// The software root keys of a fixture as what signs when the person at a screen says yes (ADR-107), for a test.
+class FixtureRootKeys final : public RuntimeServiceCore::RootKeySigner
+{
+public:
+  explicit FixtureRootKeys(FixtureSeed _seed) noexcept;
+
+  [[nodiscard]] std::vector<Crypto::Hash256> Keys() const noexcept override;
+  [[nodiscard]] bool IsStandIn() const noexcept override;
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _subject) noexcept override;
+
+private:
+  FixtureSeed m_seed;
+};
 
 /// A prepared key event with the signature of a fixture's root key, as it is submitted.
 [[nodiscard]] std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,

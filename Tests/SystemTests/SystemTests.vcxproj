@@ -143,6 +143,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="RealInstallationsTests.cpp" />
+    <ClCompile Include="ScreenTests.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -164,11 +165,23 @@
     <ProjectReference Include="..\..\PlacementCore\PlacementCore.vcxproj">
       <Project>{7003C48D-1D65-4A54-8900-E63611F342AC}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\ScreenCore\ScreenCore.vcxproj">
+      <Project>{4F6D1C0A-9B27-4E53-8A1F-C2D07E95B614}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\ObjectStoreCore\ObjectStoreCore.vcxproj">
       <Project>{8F226B3A-2ED6-401E-9EF6-E450EDA66AA4}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Views\Views.vcxproj">
+      <Project>{8C41E7D5-2F90-4B6A-A7D3-51B9E02C64F8}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\WorkspaceCore\WorkspaceCore.vcxproj">
+      <Project>{263F0479-1A6A-48C7-8542-031B38E355F9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Drawing\Drawing.vcxproj">
+      <Project>{7E0B9D52-3C6F-4F18-A2D7-9B51C4E8F603}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\InstanceCore\InstanceCore.vcxproj">
       <Project>{37A63AF8-013A-42DB-91CD-5882A2EFBA2B}</Project>

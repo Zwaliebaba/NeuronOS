@@ -96,6 +96,11 @@ ScreenProgram::ScreenProgram(Platform::Port& _port) noexcept
 {
 }
 
+const ShownPicture* ScreenProgram::OnScreen() const noexcept
+{
+  return m_onScreen ? &*m_onScreen : nullptr;
+}
+
 Platform::NextTurn ScreenProgram::Start() noexcept
 {
   const auto channels = m_port.StartupChannels();

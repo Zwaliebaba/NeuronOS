@@ -160,6 +160,7 @@ Platform::NextTurn Broker::Start() noexcept
       break;
     case InstallationProcess::Broker:
     case InstallationProcess::Placement:
+    case InstallationProcess::Screen:
       break; // nobody the broker speaks with
     }
   }

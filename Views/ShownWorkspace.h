@@ -1,0 +1,152 @@
+// Views/ShownWorkspace.h
+//
+// What there is to show of the workspace, gathered from the store and the broker and in no form of theirs (ADR-107).
+// The views draw this and nothing else, so what is on the screen can be tested without either.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/KeyEvent.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace Neuron::Views
+{
+
+/// How something stands that is not as it should be, or not yet (Design/Failure.md, "Showing it to you"). Each is shown
+/// on the thing it is about, and there is no list of them anywhere else.
+enum class StateKind : std::uint8_t
+{
+  NotYetSynced = 1,    // `count` changes that some other device of yours lacks
+  NotConfirmed,        // it waits for the device that decides it, which is `device`
+  WaitingForApproval,  // it waits for you
+  NotAvailableOffline, // it is not on this device
+  ReadyOffline,
+  NotReadyOffline,     // `count` pieces are not here
+  HeldForReview,       // `count` changes from a device that is suspended or removed
+  Suspended,
+  Removed,
+  Forked,              // two links of its chain with one number
+  WrongClock,
+  Pending,             // `count` intents to complete, which `device` hosts
+  NeedsChecking,       // `count` intents whose outcome is unknown and that are not sent again by themselves
+  Contested,           // your two root keys contradict each other
+  BackupAge,           // the last one was made at `timeNanoseconds`; zero for never
+  RestoreVerified,
+  RestoreStale,
+  RestoreIncomplete,
+  RestoreUnknown,      // whether it was the latest can't be told
+  Unreadable,          // it is here, and this device can't open it
+  Last = Unreadable
+};
+
+struct ShownState
+{
+  StateKind kind = StateKind::NotYetSynced;
+  std::uint64_t count = 0;
+  Crypto::Hash256 device{};
+  std::uint64_t timeNanoseconds = 0;
+
+  bool operator==(const ShownState&) const = default;
+};
+
+/// A device that may run an active object, by a decision that is in force.
+struct ShownHosting
+{
+  Crypto::Hash256 host{};
+  std::uint64_t expiresAtNanoseconds = 0;
+  bool isByApproval = false;
+
+  bool operator==(const ShownHosting&) const = default;
+};
+
+struct ShownObject
+{
+  Crypto::Hash256 object{};
+  std::uint32_t objectType = 0; // zero where the object is not on this device
+  bool isActive = false;        // it answers calls
+  std::optional<Crypto::Hash256> ownedBy; // another task, where this one only refers to it
+  std::vector<ShownHosting> hostings;
+  std::vector<ShownState> states;
+
+  bool operator==(const ShownObject&) const = default;
+};
+
+struct ShownTask
+{
+  Crypto::Hash256 task{};
+  std::vector<std::string> goals; // several where devices wrote them apart
+  bool isFinished = false;
+  bool isSensitive = true;
+  bool isDecidedHere = false;
+  Crypto::Hash256 decidedBy{};
+  std::vector<ShownObject> objects;
+  std::vector<Crypto::Hash256> apps;
+  std::vector<ShownState> states;
+
+  bool operator==(const ShownTask&) const = default;
+};
+
+/// What a name leads to. Two devices that gave it apart leave it with several, and nothing picks one.
+struct ShownName
+{
+  std::string name;
+  std::vector<Crypto::Hash256> targets;
+
+  bool operator==(const ShownName&) const = default;
+};
+
+struct ShownDevice
+{
+  Crypto::Hash256 device{};
+  Encoding::DeviceRole role = Encoding::DeviceRole::Home;
+  bool isInteractive = false;
+  bool isThisDevice = false;
+  bool isRemoved = false;
+  bool isSuspended = false;
+  std::vector<ShownState> states;
+
+  bool operator==(const ShownDevice&) const = default;
+};
+
+struct ShownWorkspace
+{
+  bool isLoaded = false; // all that this device has of it was read once
+  std::vector<ShownTask> tasks;
+  std::vector<ShownName> names; // in the order of their bytes
+  std::vector<ShownDevice> devices;
+  std::vector<Crypto::Hash256> rootKeys;
+  std::vector<ShownState> identityStates;
+  std::vector<ShownState> states; // of the workspace itself
+
+  bool operator==(const ShownWorkspace&) const = default;
+};
+
+[[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
+[[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
+
+// ── In words ──
+
+/// Eight hexadecimal digits in two groups: enough to tell your own things apart, and too few to go by when someone else
+/// made one of them.
+[[nodiscard]] std::string ShortWords(const Crypto::Hash256& _name) noexcept;
+/// Thirty-two digits in groups of four, for what is about to be signed.
+[[nodiscard]] std::string LongWords(const Crypto::Hash256& _name) noexcept;
+
+/// The names that lead to it, each in quotes, or nothing.
+[[nodiscard]] std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _target) noexcept;
+/// Its name, or what kind of thing it is with its short words.
+[[nodiscard]] std::string DeviceWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
+[[nodiscard]] std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept;
+[[nodiscard]] std::string TaskWords(const ShownTask& _task) noexcept;
+[[nodiscard]] std::string KindWords(const ShownObject& _object) noexcept;
+
+/// "not yet synced", with what a person needs beside it.
+[[nodiscard]] std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept;
+
+/// The day and the minute in UTC, since no time zone is known here.
+[[nodiscard]] std::string TimeWords(std::uint64_t _nanoseconds) noexcept;
+
+} // namespace Neuron::Views

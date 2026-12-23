@@ -1,0 +1,51 @@
+// Views/SigningText.h
+//
+// What a question of NeuronCore's says (ADR-107). Where something is to be signed, every word comes from the bytes that
+// get signed, and not from whoever asked for it: a record that this build can't say in full is not asked about.
+//
+// A name you gave stands beside the thing's own number, never in its place: names are yours to change on any device.
+#pragma once
+
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/TaskRequests.h"
+#include "Views/ShownWorkspace.h"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Neuron::Views
+{
+
+struct QuestionLine
+{
+  std::string label;
+  std::string text;
+
+  bool operator==(const QuestionLine&) const = default;
+};
+
+struct QuestionText
+{
+  std::string title;
+  std::vector<QuestionLine> lines;
+  std::string approveLabel;
+  bool isSigned = false; // it takes a root key, and not a press alone
+
+  bool operator==(const QuestionText&) const = default;
+};
+
+/// A key event that a root key is to sign. Nothing when the bytes are none, or of a kind that is not asked for here.
+[[nodiscard]] std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
+                                                         const ShownWorkspace& _workspace) noexcept;
+/// An approval that a root key is to sign.
+[[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval, const ShownWorkspace& _workspace) noexcept;
+
+/// What takes a press and no root key, because it only takes something away.
+[[nodiscard]] QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept;
+
+} // namespace Neuron::Views

@@ -54,6 +54,9 @@ public:
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
 
+  /// What the person has before them, or nothing yet. For a test that reads it as a person does.
+  [[nodiscard]] const ShownPicture* OnScreen() const noexcept;
+
 private:
   // ── The channels ──
   [[nodiscard]] std::optional<std::uint32_t> ServeRuntime() noexcept;

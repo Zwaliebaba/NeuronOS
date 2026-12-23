@@ -156,7 +156,7 @@ struct BandWords
 }
 
 /// Whether all of a question can be seen: no item reaches out of the room it has or of the item around it, and no text is
-/// cut, or longer or higher than its item.
+/// cut, or reaches out of the item it is in, where it could run over the next.
 [[nodiscard]] bool IsAllSeen(const Drawing::Scene& _scene) noexcept
 {
   const Drawing::Placement& place = _scene.Place();
@@ -179,7 +179,8 @@ struct BandWords
                                const std::int64_t left = _element.originXSteps + text->origin.x;
                                const PixelRectangle box =
                                  scale.BoxToPixels(left, top, std::max<std::int64_t>(text->widthSteps, STEPS_PER_UNIT), layout.HeightSteps());
-                               return !layout.IsCut() && layout.WidthSteps() <= text->widthSteps && isInside(box, _element.clip);
+                               return !layout.IsCut() && layout.WidthSteps() <= text->widthSteps && isInside(box, _element.clip) &&
+                                      isInside(box, _scene.Items()[_element.item].box);
                              });
 }
 
@@ -290,6 +291,46 @@ std::optional<std::uint64_t> ShownPicture::Question() const noexcept
 bool ShownPicture::IsQuestionWhole() const noexcept
 {
   return m_isQuestionWhole;
+}
+
+std::vector<DescribedItem> ShownPicture::Describe() const noexcept
+{
+  std::vector<DescribedItem> described;
+  const auto add = [&described](const std::optional<Drawing::Scene>& _scene, Encoding::ScreenLayer _layer)
+  {
+    if (!_scene)
+    {
+      return;
+    }
+    const std::size_t first = described.size();
+    for (const Drawing::SceneItem& item : _scene->Items())
+    {
+      const Drawing::BeginItem& command = _scene->ItemCommand(item);
+      described.push_back({.layer = _layer,
+                           .role = command.role,
+                           .states = command.states,
+                           .name = command.description.name,
+                           .value = command.description.value,
+                           .text = {},
+                           .visible = item.visible});
+    }
+    for (const Drawing::SceneElement& element : _scene->Elements())
+    {
+      if (const auto* block = std::get_if<Drawing::TextBlock>(&_scene->Commands()[element.command]))
+      {
+        std::string& text = described[first + element.item].text;
+        for (const Drawing::TextRun& run : block->runs)
+        {
+          text += run.text;
+        }
+        text += '\n';
+      }
+    }
+  };
+  add(m_workspace, Encoding::ScreenLayer::Workspace);
+  add(m_app, Encoding::ScreenLayer::App);
+  add(m_request, Encoding::ScreenLayer::Request);
+  return described;
 }
 
 void ShownPicture::Paint(Drawing::Surface& _surface) const noexcept

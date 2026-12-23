@@ -1,0 +1,1140 @@
+// Views/WorkspaceView.cpp
+#include "pch.h"
+#include "Views/WorkspaceView.h"
+
+#include "Drawing/Utf8.h"
+#include "Platform/Input.h"
+#include "WorkspaceCore/Names.h"
+#include "WorkspaceCore/Tasks.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <string_view>
+
+namespace Neuron::Views
+{
+namespace
+{
+
+using Drawing::ItemState;
+using Platform::Key;
+
+constexpr std::uint32_t WINDOW_PANEL = 1;
+constexpr std::uint32_t SIDE_PANEL = 2;
+constexpr std::uint32_t TASKS_PANEL = 3;
+constexpr std::uint32_t MAIN_PANEL = 4;
+
+constexpr std::int32_t ROOM_WIDTH_MIN = 480;
+constexpr std::int32_t ROOM_HEIGHT_MIN = 240;
+constexpr std::int32_t SIDE_WIDTH = 280;
+constexpr std::int32_t MARGIN = 24;
+constexpr std::int32_t CONTENT_WIDTH_MAX = 900;
+constexpr std::int32_t CARD_PADDING = 14;
+constexpr std::int32_t GAP = 10;
+constexpr std::int32_t TASK_ROW = 54;
+constexpr std::int32_t FRAME_HEIGHT = 340;
+constexpr std::int32_t NOTICE_UNITS = 40;
+
+constexpr TextLook TITLE{.sizeUnits = 24, .weight = 700, .color = Palette::INK};
+constexpr TextLook SECTION{.sizeUnits = 13, .weight = 700, .color = Palette::QUIET};
+constexpr TextLook BOLD{.sizeUnits = 15, .weight = 700, .color = Palette::INK};
+constexpr TextLook TEXT{.sizeUnits = 14, .weight = 400, .color = Palette::INK};
+constexpr TextLook QUIET{.sizeUnits = 13, .weight = 400, .color = Palette::QUIET};
+
+[[nodiscard]] ListMaker::Item Plain(Drawing::Role _role, std::string _name = {}, std::uint32_t _states = 0) noexcept
+{
+  return {.role = _role, .states = _states, .name = std::move(_name), .value = {}, .scrollUnits = 0, .contentUnits = 0};
+}
+
+struct Tones
+{
+  Drawing::Color ground;
+  Drawing::Color ink;
+};
+
+[[nodiscard]] Tones TonesOf(StateKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case StateKind::ReadyOffline:
+  case StateKind::RestoreVerified:
+    return {Palette::GOOD_SOFT, Palette::GOOD};
+  case StateKind::NotYetSynced:
+  case StateKind::NotConfirmed:
+  case StateKind::NotAvailableOffline:
+  case StateKind::NotReadyOffline:
+  case StateKind::Pending:
+  case StateKind::BackupAge:
+    return {Palette::NEUTRAL_SOFT, Palette::INK};
+  case StateKind::WaitingForApproval:
+    return {Palette::SOFT, Palette::ACTION};
+  case StateKind::HeldForReview:
+  case StateKind::Suspended:
+  case StateKind::Removed:
+  case StateKind::Forked:
+  case StateKind::WrongClock:
+  case StateKind::NeedsChecking:
+  case StateKind::Contested:
+  case StateKind::RestoreStale:
+  case StateKind::RestoreIncomplete:
+  case StateKind::RestoreUnknown:
+  case StateKind::Unreadable:
+    break;
+  }
+  return {Palette::DANGER_SOFT, Palette::DANGER};
+}
+
+/// Marks beside each other, and on the next row where there is no room. Returns the height they take.
+[[nodiscard]] std::int32_t DrawStates(ListMaker& _maker, const ShownWorkspace& _workspace, const std::vector<ShownState>& _states,
+                                      std::int32_t _x, std::int32_t _y, std::int32_t _width) noexcept
+{
+  if (_states.empty())
+  {
+    return 0;
+  }
+  std::int32_t x = 0;
+  std::int32_t y = 0;
+  for (const ShownState& state : _states)
+  {
+    const std::string words = StateWords(_workspace, state);
+    const std::int32_t width = WidthAtMost(words, 12, 700) + 16;
+    if (x != 0 && x + width > _width)
+    {
+      x = 0;
+      y += MARK_UNITS + 6;
+    }
+    const Tones tones = TonesOf(state.kind);
+    x += _maker.Mark(words, _x + x, _y + y, tones.ground, tones.ink) + 6;
+  }
+  return y + MARK_UNITS + 6;
+}
+
+/// Buttons beside each other, and on the next row where there is no room.
+class ButtonRow
+{
+public:
+  ButtonRow(ListMaker& _maker, std::int32_t _x, std::int32_t _y, std::int32_t _width) noexcept
+    : m_maker(_maker),
+      m_left(_x),
+      m_x(_x),
+      m_y(_y),
+      m_width(_width)
+  {
+  }
+
+  void Add(const Target& _target, std::string_view _label, ButtonLook _look = ButtonLook::Plain) noexcept
+  {
+    const std::int32_t width = WidthAtMost(_label, 14, 700) + 24;
+    if (m_x != m_left && m_x + width > m_left + m_width)
+    {
+      m_x = m_left;
+      m_y += BUTTON_UNITS + 8;
+    }
+    m_x += m_maker.Button(_target, _label, m_x, m_y, _look) + 8;
+  }
+  /// The first line below them.
+  [[nodiscard]] std::int32_t Below() const noexcept
+  {
+    return m_x == m_left ? m_y : m_y + BUTTON_UNITS + 8;
+  }
+
+private:
+  ListMaker& m_maker;
+  std::int32_t m_left;
+  std::int32_t m_x;
+  std::int32_t m_y;
+  std::int32_t m_width;
+};
+
+[[nodiscard]] bool IsField(Control _control) noexcept
+{
+  return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField;
+}
+
+[[nodiscard]] std::string_view RoleWords(const ShownDevice& _device) noexcept
+{
+  switch (_device.role)
+  {
+  case Encoding::DeviceRole::Cache:
+    return "Keeps a part of your work";
+  case Encoding::DeviceRole::Node:
+    return "A node: runs what you let it run";
+  case Encoding::DeviceRole::Home:
+    break;
+  }
+  return _device.isInteractive ? "Keeps all your work, and you sit at it" : "Keeps all your work";
+}
+
+[[nodiscard]] bool MayHost(const ShownDevice& _device) noexcept
+{
+  return !_device.isRemoved && !_device.isSuspended;
+}
+
+[[nodiscard]] std::string Trimmed(std::string_view _text) noexcept
+{
+  const std::size_t first = _text.find_first_not_of(' ');
+  return first == std::string_view::npos ? std::string() : std::string(_text.substr(first, _text.find_last_not_of(' ') - first + 1));
+}
+
+} // namespace
+
+void WorkspaceView::SetRoom(const Room& _room) noexcept
+{
+  // In a window that is smaller, the rest is outside it.
+  m_room = {.width = std::max(_room.width, ROOM_WIDTH_MIN), .height = std::max(_room.height, ROOM_HEIGHT_MIN)};
+}
+
+void WorkspaceView::Say(std::string _words, bool _isBad) noexcept
+{
+  m_words = std::move(_words);
+  m_isBadNews = _isBad;
+}
+
+void WorkspaceView::OpenTask(const Crypto::Hash256& _task) noexcept
+{
+  if (m_task != _task)
+  {
+    m_app.reset();
+  }
+  m_task = _task;
+  m_isTaskAwaited = true;
+  m_page = Page::Task;
+  m_main.at = 0;
+  StopTyping();
+}
+
+std::optional<WorkspaceWish> WorkspaceView::TakeWish() noexcept
+{
+  return std::exchange(m_wish, std::nullopt);
+}
+
+WorkspaceView::Scroll& WorkspaceView::ScrollOf(std::uint32_t _panel) noexcept
+{
+  return _panel == SIDE_PANEL || _panel == TASKS_PANEL ? m_side : m_main;
+}
+
+std::uint32_t WorkspaceView::NumberOfText(const std::string& _text) noexcept
+{
+  const auto found = std::ranges::find(m_texts, _text);
+  const auto number = static_cast<std::uint32_t>(found - m_texts.begin());
+  if (found == m_texts.end())
+  {
+    m_texts.push_back(_text);
+  }
+  return number;
+}
+
+const std::string* WorkspaceView::TextOf(std::uint32_t _number) const noexcept
+{
+  return _number < m_texts.size() ? &m_texts[_number] : nullptr;
+}
+
+// ── Drawing ──
+
+std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _workspace) noexcept
+{
+  if (m_task && FindTask(_workspace, *m_task) != nullptr)
+  {
+    m_isTaskAwaited = false;
+  }
+  else if (_workspace.isLoaded && !m_isTaskAwaited)
+  {
+    m_task.reset();
+  }
+  if (!m_task && !_workspace.tasks.empty())
+  {
+    m_task = _workspace.tasks.front().task;
+  }
+  // A second time where what is there now is shorter than what was scrolled to.
+  for (int pass = 0;; ++pass)
+  {
+    WorkspacePicture picture;
+    ListMaker maker(m_numbers);
+    maker.SetFocus(m_focus, m_pointed);
+    maker.Begin({.control = Control::Panel, .number = WINDOW_PANEL}, Units(0, 0, m_room.width, m_room.height),
+                Plain(Drawing::Role::Window, "Neuron OS"));
+    maker.Fill(Units(0, 0, m_room.width, m_room.height), 0, Palette::GROUND);
+    const std::int32_t side = std::min(SIDE_WIDTH, m_room.width / 2);
+    DrawSide(maker, _workspace, side);
+    DrawMain(maker, _workspace, side, picture);
+    maker.End();
+    m_stops = maker.Stops();
+    const std::int32_t sideMost = std::max(0, m_side.content - m_side.visible);
+    const std::int32_t mainMost = std::max(0, m_main.content - m_main.visible);
+    if (pass == 0 && (m_side.at > sideMost || m_main.at > mainMost))
+    {
+      m_side.at = std::min(m_side.at, sideMost);
+      m_main.at = std::min(m_main.at, mainMost);
+      continue;
+    }
+    auto list = maker.Take();
+    if (!list)
+    {
+      return std::nullopt;
+    }
+    picture.list = *std::move(list);
+    return picture;
+  }
+}
+
+void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  _maker.Begin({.control = Control::Panel, .number = SIDE_PANEL}, Units(0, 0, _width, m_room.height),
+               Plain(Drawing::Role::Group, "Your tasks", ItemState::CLIPS));
+  _maker.Fill(Units(0, 0, _width, m_room.height), 0, Palette::SIDE);
+  const std::int32_t inside = _width - 32;
+  _maker.Line("YOUR TASKS", 16, 18, inside, SECTION);
+  const Target field{.control = Control::NewTaskField};
+  constexpr std::string_view ADD = "Add";
+  const std::int32_t addWidth = WidthAtMost(ADD, 14, 700) + 24;
+  _maker.Field(field, m_fields[field], "A new task", Units(16, 42, inside - addWidth - 8, FIELD_UNITS));
+  _maker.Button({.control = Control::CreateTask}, ADD, 16 + inside - addWidth, 44, ButtonLook::Main);
+
+  const std::int32_t top = 92;
+  const std::int32_t foot = 2 * (BUTTON_UNITS + 8) + 16;
+  const std::int32_t height = std::max(0, m_room.height - top - foot);
+  m_side.top = top;
+  m_side.visible = height;
+  _maker.Begin({.control = Control::Panel, .number = TASKS_PANEL}, Units(0, top, _width, height),
+               {.role = Drawing::Role::List,
+                .states = ItemState::CLIPS,
+                .name = "Tasks",
+                .value = {},
+                .scrollUnits = m_side.at,
+                .contentUnits = 0});
+  std::int32_t y = 0;
+  for (const ShownTask& task : _workspace.tasks)
+  {
+    const Target target{.control = Control::OpenTask, .first = task.task};
+    const bool isOpen = m_page == Page::Task && m_task == task.task;
+    const std::string words = TaskWords(task);
+    _maker.Begin(target, Units(8, y, _width - 16, TASK_ROW),
+                 Plain(Drawing::Role::ListItem, words,
+                       ItemState::ACTIONABLE | ItemState::FOCUSABLE | (isOpen ? ItemState::SELECTED : 0u)));
+    if (isOpen || m_pointed == target)
+    {
+      _maker.Fill(Units(0, 0, _width - 16, TASK_ROW - 4), 8, isOpen ? Palette::CARD : Palette::SOFT);
+    }
+    _maker.Line(words, 10, 7, _width - 36, task.isFinished ? TextLook{.sizeUnits = 15, .weight = 400, .color = Palette::QUIET} : BOLD);
+    // The first thing that stands out on it. All of them are on the task itself.
+    std::string under = task.isFinished ? "Finished" : task.isSensitive ? "Sensitive" : "Not sensitive";
+    std::size_t marked = task.states.size();
+    for (const ShownObject& object : task.objects)
+    {
+      marked += object.states.size();
+    }
+    under += std::format(" · {} {}", task.objects.size(), task.objects.size() == 1 ? "object" : "objects");
+    if (marked != 0)
+    {
+      under += std::format(" · {} to look at", marked);
+    }
+    _maker.Line(under, 10, 28, _width - 36, QUIET);
+    if (m_focus == target)
+    {
+      _maker.Border(Units(0, 0, _width - 16, TASK_ROW - 4), 8, Palette::INK, 2);
+    }
+    _maker.End();
+    y += TASK_ROW;
+  }
+  // The list itself is an object like any other.
+  y += DrawStates(_maker, _workspace, _workspace.states, 16, y + 8, inside);
+  if (_workspace.tasks.empty())
+  {
+    y += _maker.Paragraph(_workspace.isLoaded ? "Nothing here yet. Write above what you want to get done." : "Reading your workspace …", 16, y + 8,
+                          inside, QUIET);
+  }
+  _maker.SetContent(y);
+  _maker.End();
+  m_side.content = y;
+
+  const std::int32_t footTop = m_room.height - foot + 8;
+  _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
+  _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
+                m_page == Page::Devices ? ButtonLook::Main : ButtonLook::Plain);
+  _maker.End();
+}
+
+void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _left, WorkspacePicture& _outPicture) noexcept
+{
+  const std::int32_t noticeHeight = m_words.empty() ? 0 : NOTICE_UNITS;
+  const std::int32_t panelWidth = m_room.width - _left;
+  const std::int32_t height = std::max(0, m_room.height - noticeHeight);
+  const std::int32_t width = std::min(panelWidth - 2 * MARGIN, CONTENT_WIDTH_MAX);
+  m_main.top = 0;
+  m_main.visible = height;
+  _maker.Begin({.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
+               {.role = Drawing::Role::Group,
+                .states = ItemState::CLIPS,
+                .name = {},
+                .value = {},
+                .scrollUnits = m_main.at,
+                .contentUnits = 0});
+  std::int32_t content = 0;
+  switch (m_page)
+  {
+  case Page::Names:
+    content = DrawNames(_maker, _workspace, width);
+    break;
+  case Page::Devices:
+    content = DrawDevices(_maker, _workspace, width);
+    break;
+  case Page::Task:
+    if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
+    {
+      content = DrawTask(_maker, _workspace, *task, width, _outPicture);
+    }
+    else if (_workspace.isLoaded && !m_task)
+    {
+      content = MARGIN + _maker.Paragraph("Your workspace is empty", MARGIN, MARGIN, width, TITLE);
+      content += _maker.Paragraph("A task holds what you want to get done, with everything that belongs to it. It is on all your devices.",
+                                  MARGIN, content + 8, width, TEXT);
+    }
+    break;
+  }
+  content += MARGIN;
+  _maker.SetContent(content);
+  _maker.End();
+  m_main.content = content;
+  if (noticeHeight != 0)
+  {
+    _maker.Begin({.control = Control::Label}, Units(_left, height, panelWidth, noticeHeight),
+                 Plain(m_isBadNews ? Drawing::Role::Alert : Drawing::Role::Status, m_words));
+    _maker.Fill(Units(0, 0, panelWidth, noticeHeight), 0, m_isBadNews ? Palette::DANGER_SOFT : Palette::SOFT);
+    _maker.Line(m_words, MARGIN, 10, panelWidth - 2 * MARGIN,
+                {.sizeUnits = 14, .weight = 700, .color = m_isBadNews ? Palette::DANGER : Palette::ACTION});
+    _maker.End();
+  }
+}
+
+std::int32_t WorkspaceView::DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
+                                       std::int32_t _y, std::int32_t _width) noexcept
+{
+  if (m_naming != _target)
+  {
+    return 0;
+  }
+  const Target field{.control = Control::NameField, .first = _target};
+  const std::int32_t fieldWidth = std::clamp(_width - 200, 120, 320);
+  _maker.Field(field, m_fields[field], "A name for it", Units(CARD_PADDING, _y, fieldWidth, FIELD_UNITS));
+  ButtonRow row(_maker, CARD_PADDING + fieldWidth + 8, _y + 2, _width - fieldWidth - 2 * CARD_PADDING - 8);
+  row.Add({.control = Control::SaveName, .first = _target}, "Save", ButtonLook::Main);
+  row.Add({.control = Control::Cancel}, "Cancel");
+  std::int32_t y = std::max(row.Below(), _y + FIELD_UNITS + 8);
+  ButtonRow old(_maker, CARD_PADDING, y, _width - 2 * CARD_PADDING);
+  for (const ShownName& name : _workspace.names)
+  {
+    if (std::ranges::contains(name.targets, _target))
+    {
+      old.Add({.control = Control::ClearName, .first = _target, .number = NumberOfText(name.name)}, std::format("Drop “{}”", name.name));
+    }
+  }
+  y = old.Below();
+  return y - _y;
+}
+
+std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task, std::int32_t _width,
+                                     WorkspacePicture& _outPicture) noexcept
+{
+  std::int32_t y = MARGIN;
+  const Target goalField{.control = Control::GoalField, .first = _task.task};
+  if (m_isChangingGoal)
+  {
+    _maker.Field(goalField, m_fields[goalField], "What do you want to get done?", Units(MARGIN, y, _width, FIELD_UNITS));
+    y += FIELD_UNITS + 8;
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::SaveGoal, .first = _task.task}, "Save", ButtonLook::Main);
+    row.Add({.control = Control::Cancel}, "Cancel");
+    y = row.Below();
+  }
+  else if (_task.goals.size() > 1)
+  {
+    // Written apart on two devices. Both stand here until one is chosen.
+    y += _maker.Paragraph("This goal was written on two devices while they were apart. Which one do you mean?", MARGIN, y, _width, TEXT) + 8;
+    const auto count = static_cast<std::int32_t>(std::min<std::size_t>(_task.goals.size(), 3));
+    const std::int32_t cardWidth = (_width - (count - 1) * GAP) / count;
+    std::int32_t tallest = 0;
+    for (const std::string& goal : _task.goals)
+    {
+      tallest = std::max(tallest, LinesAtMost(goal, cardWidth - 2 * CARD_PADDING, BOLD) * LineHeight(BOLD.sizeUnits));
+    }
+    const std::int32_t cardHeight = tallest + BUTTON_UNITS + 3 * CARD_PADDING;
+    for (std::uint32_t index = 0; index < _task.goals.size(); ++index)
+    {
+      const auto column = static_cast<std::int32_t>(index) % count;
+      const auto line = static_cast<std::int32_t>(index) / count;
+      _maker.Begin({.control = Control::Card, .first = _task.task, .number = index + 1},
+                   Units(MARGIN + column * (cardWidth + GAP), y + line * (cardHeight + GAP), cardWidth, cardHeight),
+                   Plain(Drawing::Role::Group, _task.goals[index]));
+      _maker.Fill(Units(0, 0, cardWidth, cardHeight), 10, Palette::CARD);
+      static_cast<void>(_maker.Paragraph(_task.goals[index], CARD_PADDING, CARD_PADDING, cardWidth - 2 * CARD_PADDING, BOLD));
+      _maker.Button({.control = Control::KeepGoal, .first = _task.task, .number = NumberOfText(_task.goals[index])}, "Keep this one", CARD_PADDING,
+                    cardHeight - CARD_PADDING - BUTTON_UNITS, ButtonLook::Plain);
+      _maker.End();
+    }
+    y += ((static_cast<std::int32_t>(_task.goals.size()) - 1) / count + 1) * (cardHeight + GAP);
+  }
+  else
+  {
+    y += _maker.Paragraph(TaskWords(_task), MARGIN, y, _width, TITLE) + 8;
+  }
+
+  // How the task stands, and what can be done with it.
+  const Tones tones =
+    _task.isSensitive ? Tones{Palette::SOFT, Palette::ACTION} : Tones{Palette::NEUTRAL_SOFT, Palette::INK};
+  std::int32_t x = MARGIN + _maker.Mark(_task.isSensitive ? "Sensitive" : "Not sensitive", MARGIN, y, tones.ground, tones.ink) + 6;
+  if (_task.isFinished)
+  {
+    x += _maker.Mark("Finished", x, y, Palette::GOOD_SOFT, Palette::GOOD) + 6;
+  }
+  if (!_task.isDecidedHere)
+  {
+    _maker.Line(std::format("Decided on {}", DeviceWords(_workspace, _task.decidedBy)), x + 4, y + 3, MARGIN + _width - x - 4, QUIET);
+  }
+  y += MARK_UNITS + 8;
+  y += DrawStates(_maker, _workspace, _task.states, MARGIN, y, _width);
+  ButtonRow row(_maker, MARGIN, y, _width);
+  if (_task.goals.size() < 2 && !m_isChangingGoal)
+  {
+    row.Add({.control = Control::StartGoal, .first = _task.task}, "Change the goal");
+  }
+  row.Add({.control = _task.isFinished ? Control::ReopenTask : Control::FinishTask, .first = _task.task},
+          _task.isFinished ? "Open it again" : "Mark finished");
+  if (_task.isDecidedHere)
+  {
+    row.Add({.control = _task.isSensitive ? Control::MarkNotSensitive : Control::MarkSensitive, .first = _task.task},
+            _task.isSensitive ? "Mark not sensitive …" : "Mark sensitive …");
+  }
+  y = row.Below() + 12;
+
+  _maker.Line("OBJECTS", MARGIN, y, _width, SECTION);
+  y += 24;
+  if (_task.objects.empty())
+  {
+    y += _maker.Paragraph("Nothing belongs to this task yet.", MARGIN, y, _width, QUIET) + 8;
+  }
+  for (const ShownObject& object : _task.objects)
+  {
+    y += DrawObject(_maker, _workspace, _task, object, y, _width) + GAP;
+  }
+
+  if (!_task.apps.empty())
+  {
+    y += 8;
+    _maker.Line("APPS", MARGIN, y, _width, SECTION);
+    y += 24;
+    ButtonRow apps(_maker, MARGIN, y, _width);
+    for (const Crypto::Hash256& app : _task.apps)
+    {
+      const std::string names = NamesOf(_workspace, app);
+      const std::string words = names.empty() ? std::format("App {}", ShortWords(app)) : names;
+      const bool isOpen = m_app == app;
+      apps.Add({.control = isOpen ? Control::CloseApp : Control::OpenApp, .first = app, .second = _task.task},
+               std::format("{} {}", isOpen ? "Close" : "Open", words));
+    }
+    y = apps.Below();
+  }
+  if (m_app && std::ranges::contains(_task.apps, *m_app))
+  {
+    const Target frame{.control = Control::AppFrame, .first = *m_app, .second = _task.task};
+    _maker.Fill(Units(MARGIN, y, _width, FRAME_HEIGHT), 0, Palette::CARD);
+    _maker.Border(Units(MARGIN - 1, y - 1, _width + 2, FRAME_HEIGHT + 2), 0, Palette::QUIET);
+    _maker.Begin(frame, Units(MARGIN, y, _width, FRAME_HEIGHT), Plain(Drawing::Role::Group, "An app", ItemState::CLIPS));
+    _maker.End();
+    _outPicture.frameItem = m_numbers.NumberOf(frame);
+    _outPicture.frame = {.width = _width, .height = FRAME_HEIGHT};
+    y += FRAME_HEIGHT + GAP;
+  }
+  return y;
+}
+
+std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task,
+                                       const ShownObject& _object, std::int32_t _y, std::int32_t _width) noexcept
+{
+  const std::int32_t inside = _width - 2 * CARD_PADDING;
+  const Target card{.control = Control::Card, .first = _object.object, .second = _task.task};
+  _maker.Begin(card, Units(MARGIN, _y, _width, 1), Plain(Drawing::Role::Group, ObjectWords(_workspace, _object)));
+  // Under everything on the card, whose height is known at the end.
+  const std::size_t ground = _maker.Reserve();
+  std::int32_t y = CARD_PADDING;
+  const bool hasName = !NamesOf(_workspace, _object.object).empty();
+  _maker.Line(ObjectWords(_workspace, _object), CARD_PADDING, y, inside, BOLD);
+  y += LineHeight(BOLD.sizeUnits) + 2;
+  std::string under = hasName ? std::format("{} {}", KindWords(_object), ShortWords(_object.object)) : std::string("It has no name yet");
+  if (_object.ownedBy)
+  {
+    const ShownTask* owner = FindTask(_workspace, *_object.ownedBy);
+    under += std::format(" · belongs to {}", owner != nullptr ? std::format("“{}”", TaskWords(*owner)) : "another task");
+  }
+  _maker.Line(under, CARD_PADDING, y, inside, QUIET);
+  y += LineHeight(QUIET.sizeUnits) + 8;
+  y += DrawStates(_maker, _workspace, _object.states, CARD_PADDING, y, inside);
+
+  for (const ShownHosting& hosting : _object.hostings)
+  {
+    constexpr std::string_view STOP = "Stop …";
+    const std::int32_t stopWidth = _task.isDecidedHere ? WidthAtMost(STOP, 14, 700) + 24 : 0;
+    _maker.Line(std::format("Runs on {} until {}{}", DeviceWords(_workspace, hosting.host), TimeWords(hosting.expiresAtNanoseconds),
+                            hosting.isByApproval ? ", as you approved" : ""),
+                CARD_PADDING, y + 6, inside - stopWidth - 8, TEXT);
+    if (stopWidth != 0)
+    {
+      _maker.Button({.control = Control::StopHosting, .first = _object.object, .second = hosting.host}, STOP,
+                    CARD_PADDING + inside - stopWidth, y, ButtonLook::Danger);
+    }
+    y += BUTTON_UNITS + 6;
+  }
+  const std::int32_t naming = DrawNaming(_maker, _workspace, _object.object, y, _width);
+  y += naming;
+  ButtonRow row(_maker, CARD_PADDING, y, inside);
+  if (naming == 0)
+  {
+    row.Add({.control = Control::StartNaming, .first = _object.object}, hasName ? "Names …" : "Give it a name");
+  }
+  if (_object.isActive && _task.isDecidedHere && !_object.ownedBy)
+  {
+    for (const ShownDevice& device : _workspace.devices)
+    {
+      if (MayHost(device) && !std::ranges::contains(_object.hostings, device.device, &ShownHosting::host))
+      {
+        row.Add({.control = Control::Host, .first = _object.object, .second = device.device},
+                std::format("Let {} run it{}", DeviceWords(_workspace, device.device),
+                            device.role == Encoding::DeviceRole::Node && _task.isSensitive ? " …" : ""));
+      }
+    }
+  }
+  y = row.Below() + CARD_PADDING - 8;
+  _maker.Resize(_width, y);
+  _maker.FillReserved(ground, Units(0, 0, _width, y), 10, Palette::CARD);
+  _maker.End();
+  return y;
+}
+
+std::int32_t WorkspaceView::DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  std::int32_t y = MARGIN + _maker.Paragraph("Names", MARGIN, MARGIN, _width, TITLE) + 4;
+  y += _maker.Paragraph("The names you gave, on every device of yours. A name says what something is to you, and allows nothing.", MARGIN, y,
+                        _width, QUIET) +
+       12;
+  const auto wordsOf = [&_workspace](const Crypto::Hash256& _target) -> std::string
+  {
+    if (const ShownDevice* device = FindDevice(_workspace, _target))
+    {
+      return std::format("{} {}", device->role == Encoding::DeviceRole::Node ? "Node" : "Device", ShortWords(_target));
+    }
+    if (const ShownTask* task = FindTask(_workspace, _target))
+    {
+      return std::format("Task: {}", TaskWords(*task));
+    }
+    for (const ShownTask& task : _workspace.tasks)
+    {
+      const auto found = std::ranges::find(task.objects, _target, &ShownObject::object);
+      if (found != task.objects.end())
+      {
+        return std::format("{} {} in “{}”", KindWords(*found), ShortWords(_target), TaskWords(task));
+      }
+      if (std::ranges::contains(task.apps, _target))
+      {
+        return std::format("App {} in “{}”", ShortWords(_target), TaskWords(task));
+      }
+    }
+    return std::format("Something that is in none of your tasks, {}", ShortWords(_target));
+  };
+  for (const ShownName& name : _workspace.names)
+  {
+    if (name.targets.size() == 1)
+    {
+      _maker.Line(std::format("“{}”", name.name), MARGIN, y, _width / 3 - 8, BOLD);
+      _maker.Line(wordsOf(name.targets.front()), MARGIN + _width / 3, y + 1, _width - _width / 3, TEXT);
+      y += 30;
+      continue;
+    }
+    // One name for several things, given apart. Side by side, and nothing is chosen for you.
+    y += 4;
+    y += _maker.Paragraph(std::format("“{}” leads to {} things. It was given on devices that were apart. Which one do you mean?", name.name,
+                                      name.targets.size()),
+                          MARGIN, y, _width, BOLD) +
+         8;
+    const auto count = static_cast<std::int32_t>(std::min<std::size_t>(name.targets.size(), 3));
+    const std::int32_t cardWidth = (_width - (count - 1) * GAP) / count;
+    std::int32_t tallest = 0;
+    for (const Crypto::Hash256& target : name.targets)
+    {
+      tallest = std::max(tallest, LinesAtMost(wordsOf(target), cardWidth - 2 * CARD_PADDING, TEXT) * LineHeight(TEXT.sizeUnits));
+    }
+    const std::int32_t cardHeight = tallest + BUTTON_UNITS + 3 * CARD_PADDING;
+    std::int32_t column = 0;
+    for (const Crypto::Hash256& target : name.targets)
+    {
+      if (column == count)
+      {
+        column = 0;
+        y += cardHeight + GAP;
+      }
+      _maker.Begin({.control = Control::Card, .first = target, .number = NumberOfText(name.name) + 1},
+                   Units(MARGIN + column * (cardWidth + GAP), y, cardWidth, cardHeight), Plain(Drawing::Role::Group, wordsOf(target)));
+      _maker.Fill(Units(0, 0, cardWidth, cardHeight), 10, Palette::CARD);
+      static_cast<void>(_maker.Paragraph(wordsOf(target), CARD_PADDING, CARD_PADDING, cardWidth - 2 * CARD_PADDING, TEXT));
+      _maker.Button({.control = Control::KeepTarget, .first = target, .number = NumberOfText(name.name)}, "It means this one", CARD_PADDING,
+                    cardHeight - CARD_PADDING - BUTTON_UNITS, ButtonLook::Plain);
+      _maker.End();
+      ++column;
+    }
+    y += cardHeight + 16;
+  }
+  if (_workspace.names.empty())
+  {
+    y += _maker.Paragraph("You gave no names yet.", MARGIN, y, _width, QUIET);
+  }
+  return y;
+}
+
+std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  std::int32_t y = MARGIN + _maker.Paragraph("Your devices", MARGIN, MARGIN, _width, TITLE) + 8;
+  y += DrawStates(_maker, _workspace, _workspace.identityStates, MARGIN, y, _width);
+  const std::int32_t inside = _width - 2 * CARD_PADDING;
+  for (const ShownDevice& device : _workspace.devices)
+  {
+    const bool hasName = !NamesOf(_workspace, device.device).empty();
+    _maker.Begin({.control = Control::Card, .first = device.device}, Units(MARGIN, y, _width, 1),
+                 Plain(Drawing::Role::Group, DeviceWords(_workspace, device.device)));
+    const std::size_t ground = _maker.Reserve();
+    std::int32_t inner = CARD_PADDING;
+    _maker.Line(std::format("{}{}", DeviceWords(_workspace, device.device), device.isThisDevice ? "  (this device)" : ""), CARD_PADDING, inner,
+                inside, BOLD);
+    inner += LineHeight(BOLD.sizeUnits) + 2;
+    _maker.Line(std::format("{}{}", RoleWords(device), hasName ? std::format(" · {}", ShortWords(device.device)) : ""), CARD_PADDING, inner,
+                inside, QUIET);
+    inner += LineHeight(QUIET.sizeUnits) + 8;
+    inner += DrawStates(_maker, _workspace, device.states, CARD_PADDING, inner, inside);
+    const std::int32_t naming = DrawNaming(_maker, _workspace, device.device, inner, _width);
+    inner += naming;
+    ButtonRow row(_maker, CARD_PADDING, inner, inside);
+    if (naming == 0)
+    {
+      row.Add({.control = Control::StartNaming, .first = device.device}, hasName ? "Names …" : "Give it a name");
+    }
+    if (!device.isRemoved && !device.isThisDevice)
+    {
+      if (device.isSuspended)
+      {
+        row.Add({.control = Control::LiftAndAccept, .first = device.device}, "End it, and accept its work …");
+        row.Add({.control = Control::Lift, .first = device.device}, "End it, without its work …");
+      }
+      else
+      {
+        row.Add({.control = Control::Suspend, .first = device.device}, "Suspend …", ButtonLook::Danger);
+      }
+      row.Add({.control = Control::Remove, .first = device.device}, "Remove …", ButtonLook::Danger);
+    }
+    inner = row.Below() + CARD_PADDING - 8;
+    _maker.Resize(_width, inner);
+    _maker.FillReserved(ground, Units(0, 0, _width, inner), 10, Palette::CARD);
+    _maker.End();
+    y += inner + GAP;
+  }
+  if (!_workspace.rootKeys.empty())
+  {
+    y += 8;
+    _maker.Line("ROOT KEYS THAT COUNT", MARGIN, y, _width, SECTION);
+    y += 24;
+    for (const Crypto::Hash256& key : _workspace.rootKeys)
+    {
+      _maker.Line(LongWords(key), MARGIN, y, _width, TEXT);
+      y += 24;
+    }
+  }
+  return y;
+}
+
+// ── Input ──
+
+TextField* WorkspaceView::FocusedField() noexcept
+{
+  if (!m_focus || !IsField(m_focus->control))
+  {
+    return nullptr;
+  }
+  return &m_fields[*m_focus];
+}
+
+void WorkspaceView::StopTyping() noexcept
+{
+  m_naming.reset();
+  m_isChangingGoal = false;
+  std::erase_if(m_fields, [](const auto& _field) { return _field.first.control != Control::NewTaskField; });
+  if (m_focus && m_focus->control != Control::NewTaskField && IsField(m_focus->control))
+  {
+    m_focus.reset();
+  }
+}
+
+void WorkspaceView::Focus(const Target& _target) noexcept
+{
+  m_focus = _target;
+  if (TextField* field = FocusedField())
+  {
+    field->caret = static_cast<std::uint32_t>(field->text.size());
+    field->anchor = field->caret;
+  }
+}
+
+void WorkspaceView::MoveFocus(bool _isBack) noexcept
+{
+  if (m_stops.empty())
+  {
+    return;
+  }
+  const auto found = m_focus ? std::ranges::find(m_stops, *m_focus, &ListMaker::Stop::target) : m_stops.end();
+  std::size_t next = _isBack ? m_stops.size() - 1 : 0;
+  if (found != m_stops.end())
+  {
+    const auto at = static_cast<std::size_t>(found - m_stops.begin());
+    next = (at + (_isBack ? m_stops.size() - 1 : 1)) % m_stops.size();
+  }
+  const ListMaker::Stop& stop = m_stops[next];
+  Focus(stop.target);
+  if (stop.panel == TASKS_PANEL || stop.panel == MAIN_PANEL)
+  {
+    Scroll& scroll = ScrollOf(stop.panel);
+    if (stop.top - scroll.top < scroll.at)
+    {
+      scroll.at = std::max(0, stop.top - scroll.top - GAP);
+    }
+    else if (stop.bottom - scroll.top > scroll.at + scroll.visible)
+    {
+      scroll.at = stop.bottom - scroll.top - scroll.visible + GAP;
+    }
+  }
+}
+
+bool WorkspaceView::TakeText(const std::vector<std::uint8_t>& _text) noexcept
+{
+  TextField* field = FocusedField();
+  const std::string text(_text.begin(), _text.end());
+  if (field == nullptr || !WorkspaceCore::IsPlainText(text))
+  {
+    return false;
+  }
+  const std::size_t most = m_focus->control == Control::NameField ? WorkspaceCore::NAME_BYTES_MAX : WorkspaceCore::GOAL_BYTES_MAX;
+  const auto [first, last] = std::minmax(field->anchor, field->caret);
+  if (field->text.size() - (last - first) + text.size() > most)
+  {
+    return false;
+  }
+  field->text.replace(first, last - first, text);
+  field->caret = first + static_cast<std::uint32_t>(text.size());
+  field->anchor = field->caret;
+  return true;
+}
+
+bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspace& _workspace) noexcept
+{
+  const Key key = static_cast<Key>(_key.key);
+  if (key == Key::Tab && !_key.hasControl && !_key.hasAlternate)
+  {
+    MoveFocus(_key.hasShift);
+    return true;
+  }
+  if (key == Key::Escape)
+  {
+    StopTyping();
+    m_words.clear();
+    return true;
+  }
+  if (TextField* field = FocusedField())
+  {
+    const auto before = [field](std::uint32_t _at)
+    {
+      while (_at != 0 && !Drawing::IsCodePointBoundary(field->text, --_at))
+      {
+      }
+      return _at;
+    };
+    const auto after = [field](std::uint32_t _at)
+    { return _at >= field->text.size() ? _at : _at + Drawing::CodePointAt(field->text, _at).byteCount; };
+    const auto [first, last] = std::minmax(field->anchor, field->caret);
+    const auto moveTo = [&](std::uint32_t _at)
+    {
+      field->caret = _at;
+      field->anchor = _key.hasShift ? field->anchor : _at;
+      return true;
+    };
+    const auto cut = [&](std::uint32_t _from, std::uint32_t _to)
+    {
+      field->text.erase(_from, _to - _from);
+      field->caret = _from;
+      field->anchor = _from;
+      return true;
+    };
+    switch (key)
+    {
+    case Key::Left:
+      return moveTo(first != last && !_key.hasShift ? first : before(field->caret));
+    case Key::Right:
+      return moveTo(first != last && !_key.hasShift ? last : after(field->caret));
+    case Key::Home:
+      return moveTo(0);
+    case Key::End:
+      return moveTo(static_cast<std::uint32_t>(field->text.size()));
+    case Key::Backspace:
+      return first != last ? cut(first, last) : cut(before(field->caret), field->caret);
+    case Key::Delete:
+      return first != last ? cut(first, last) : cut(field->caret, after(field->caret));
+    case Key::A:
+      if (_key.hasControl)
+      {
+        field->anchor = 0;
+        field->caret = static_cast<std::uint32_t>(field->text.size());
+        return true;
+      }
+      return false;
+    case Key::Enter:
+      if (!_key.isRepeated)
+      {
+        const Target target = *m_focus;
+        const Control act = target.control == Control::NewTaskField ? Control::CreateTask
+                            : target.control == Control::GoalField  ? Control::SaveGoal
+                                                                    : Control::SaveName;
+        Act({.control = act, .first = target.first}, _workspace);
+        return true;
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+  switch (key)
+  {
+  case Key::Enter:
+  case Key::Space:
+    if (m_focus && !_key.isRepeated)
+    {
+      Act(Target(*m_focus), _workspace);
+      return true;
+    }
+    return false;
+  case Key::Down:
+  case Key::Up:
+    MoveFocus(key == Key::Up);
+    return true;
+  case Key::PageDown:
+  case Key::PageUp:
+    m_main.at = std::clamp(m_main.at + (key == Key::PageDown ? 1 : -1) * m_main.visible * 3 / 4, 0,
+                           std::max(0, m_main.content - m_main.visible));
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool WorkspaceView::Take(const Encoding::ScreenInput& _input, const ShownWorkspace& _workspace) noexcept
+{
+  const auto targetAt = [this](const Encoding::ScreenPlace& _place)
+  { return _place.layer == Encoding::ScreenLayer::Workspace ? m_numbers.TargetOf(_place.item) : std::nullopt; };
+  const auto isStop = [this](const Target& _target) { return std::ranges::contains(m_stops, _target, &ListMaker::Stop::target); };
+  if (std::holds_alternative<Encoding::PressesLost>(_input))
+  {
+    m_pressed.reset();
+    return false;
+  }
+  if (const auto* key = std::get_if<Encoding::KeyPressed>(&_input))
+  {
+    return TakeKey(*key, _workspace);
+  }
+  if (const auto* typed = std::get_if<Encoding::TextTyped>(&_input))
+  {
+    return TakeText(typed->text);
+  }
+  if (const auto* moved = std::get_if<Encoding::PointerMoved>(&_input))
+  {
+    auto pointed = targetAt(moved->place);
+    if (pointed && !isStop(*pointed))
+    {
+      pointed.reset();
+    }
+    const bool isOther = pointed != m_pointed;
+    m_pointed = pointed;
+    return isOther;
+  }
+  if (const auto* scrolled = std::get_if<Encoding::Scrolled>(&_input))
+  {
+    const auto target = targetAt(scrolled->place);
+    const bool isSide = target && (target->control == Control::OpenTask ||
+                                   (target->control == Control::Panel && (target->number == TASKS_PANEL || target->number == SIDE_PANEL)));
+    Scroll& scroll = isSide ? m_side : m_main;
+    const std::int32_t at = std::clamp(scroll.at + scrolled->downSteps / Drawing::STEPS_PER_UNIT, 0, std::max(0, scroll.content - scroll.visible));
+    return std::exchange(scroll.at, at) != at;
+  }
+  if (const auto* pressed = std::get_if<Encoding::PointerPressed>(&_input))
+  {
+    const auto target = targetAt(pressed->place);
+    m_pressed.reset();
+    if (!target || !isStop(*target) || pressed->button != Encoding::ScreenButton::Primary)
+    {
+      return false;
+    }
+    m_pressed = target;
+    Focus(*target);
+    if (TextField* field = FocusedField(); field != nullptr && pressed->place.textOffset)
+    {
+      const auto at = static_cast<std::uint32_t>(std::min<std::size_t>(*pressed->place.textOffset, field->text.size()));
+      if (Drawing::IsCodePointBoundary(field->text, at))
+      {
+        field->caret = at;
+        field->anchor = at;
+      }
+    }
+    return true;
+  }
+  if (const auto* released = std::get_if<Encoding::PointerReleased>(&_input))
+  {
+    const auto pressedOn = std::exchange(m_pressed, std::nullopt);
+    if (pressedOn && released->button == Encoding::ScreenButton::Primary && targetAt(released->place) == pressedOn && isStop(*pressedOn))
+    {
+      Act(*pressedOn, _workspace);
+      return true;
+    }
+  }
+  return false;
+}
+
+void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace) noexcept
+{
+  const auto textOf = [this](const Target& _field) { return Trimmed(m_fields[_field].text); };
+  const ShownTask* task = FindTask(_workspace, _target.first);
+  const auto open = [this](Page _page)
+  {
+    StopTyping();
+    m_page = _page;
+    m_main.at = 0;
+  };
+  m_words.clear();
+  switch (_target.control)
+  {
+  case Control::OpenTask:
+    OpenTask(_target.first);
+    break;
+  case Control::OpenNames:
+    open(Page::Names);
+    break;
+  case Control::OpenDevices:
+    open(Page::Devices);
+    break;
+  case Control::CreateTask:
+    if (std::string goal = textOf({.control = Control::NewTaskField}); !goal.empty())
+    {
+      m_fields.erase({.control = Control::NewTaskField});
+      m_wish = CreateTaskWish{.goal = std::move(goal)};
+    }
+    else
+    {
+      Focus({.control = Control::NewTaskField});
+    }
+    break;
+  case Control::StartGoal:
+    if (task != nullptr)
+    {
+      const Target field{.control = Control::GoalField, .first = _target.first};
+      StopTyping();
+      m_isChangingGoal = true;
+      m_fields[field].text = task->goals.empty() ? std::string() : task->goals.front();
+      Focus(field);
+    }
+    break;
+  case Control::SaveGoal:
+    if (std::string goal = textOf({.control = Control::GoalField, .first = _target.first}); !goal.empty())
+    {
+      m_wish = SetGoalWish{.task = _target.first, .goal = std::move(goal)};
+      StopTyping();
+    }
+    break;
+  case Control::KeepGoal:
+    if (const std::string* goal = TextOf(_target.number))
+    {
+      m_wish = SetGoalWish{.task = _target.first, .goal = *goal};
+    }
+    break;
+  case Control::FinishTask:
+  case Control::ReopenTask:
+    m_wish = FinishWish{.task = _target.first, .isFinished = _target.control == Control::FinishTask};
+    break;
+  case Control::MarkSensitive:
+  case Control::MarkNotSensitive:
+    m_wish = MarkSensitiveWish{.task = _target.first, .isSensitive = _target.control == Control::MarkSensitive};
+    break;
+  case Control::StartNaming:
+    StopTyping();
+    m_naming = _target.first;
+    Focus({.control = Control::NameField, .first = _target.first});
+    break;
+  case Control::SaveName:
+    if (std::string name = textOf({.control = Control::NameField, .first = _target.first}); WorkspaceCore::IsName(name))
+    {
+      m_wish = GiveNameWish{.name = std::move(name), .target = _target.first};
+      StopTyping();
+    }
+    else
+    {
+      Say("That can’t be a name.", true);
+    }
+    break;
+  case Control::Cancel:
+    StopTyping();
+    break;
+  case Control::ClearName:
+    if (const std::string* name = TextOf(_target.number))
+    {
+      m_wish = ClearNameWish{.name = *name};
+    }
+    break;
+  case Control::KeepTarget:
+    if (const std::string* name = TextOf(_target.number))
+    {
+      m_wish = GiveNameWish{.name = *name, .target = _target.first};
+    }
+    break;
+  case Control::Host:
+    if (m_task)
+    {
+      m_wish = HostWish{.task = *m_task, .object = _target.first, .host = _target.second};
+    }
+    break;
+  case Control::StopHosting:
+    m_wish = StopHostingWish{.object = _target.first, .host = _target.second};
+    break;
+  case Control::Suspend:
+    m_wish = SuspendWish{.device = _target.first};
+    break;
+  case Control::Lift:
+  case Control::LiftAndAccept:
+    m_wish = LiftWish{.device = _target.first, .isWorkAccepted = _target.control == Control::LiftAndAccept};
+    break;
+  case Control::Remove:
+    m_wish = RemoveWish{.device = _target.first};
+    break;
+  case Control::OpenApp:
+    m_app = _target.first;
+    m_wish = ShowAppWish{.app = _target.first, .task = _target.second};
+    break;
+  case Control::CloseApp:
+    m_app.reset();
+    m_wish = ShowAppWish{.app = std::nullopt, .task = _target.second};
+    break;
+  case Control::Panel:
+  case Control::Card:
+  case Control::Label:
+  case Control::NewTaskField:
+  case Control::GoalField:
+  case Control::NameField:
+  case Control::AppFrame:
+  case Control::Approve:
+  case Control::Decline:
+  case Control::NextPage:
+  case Control::PreviousPage:
+    break;
+  }
+}
+
+} // namespace Neuron::Views

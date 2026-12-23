@@ -1,0 +1,190 @@
+// Views/WorkspaceView.h
+//
+// The workspace as a person sees it and works with it (Design/Workspace.md; ADR-107): the tasks at the side, and beside
+// them one task with its objects, or the names, or the devices. How something stands is said on the thing itself.
+//
+// It holds what is open, what is typed and where the keys go, and none of the workspace. What the person wants done
+// comes out as a wish, which the caller carries out and shows again.
+#pragma once
+
+#include "Encoding/RuntimeScreenCalls.h"
+#include "Views/ListMaker.h"
+#include "Views/QuestionView.h"
+#include "Views/ShownWorkspace.h"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Views
+{
+
+// ── What the person wants ──
+
+struct CreateTaskWish
+{
+  std::string goal;
+  bool operator==(const CreateTaskWish&) const = default;
+};
+struct SetGoalWish
+{
+  Crypto::Hash256 task{};
+  std::string goal;
+  bool operator==(const SetGoalWish&) const = default;
+};
+struct FinishWish
+{
+  Crypto::Hash256 task{};
+  bool isFinished = false;
+  bool operator==(const FinishWish&) const = default;
+};
+struct GiveNameWish
+{
+  std::string name;
+  Crypto::Hash256 target{};
+  bool operator==(const GiveNameWish&) const = default;
+};
+struct ClearNameWish
+{
+  std::string name;
+  bool operator==(const ClearNameWish&) const = default;
+};
+struct MarkSensitiveWish
+{
+  Crypto::Hash256 task{};
+  bool isSensitive = true;
+  bool operator==(const MarkSensitiveWish&) const = default;
+};
+struct HostWish
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  bool operator==(const HostWish&) const = default;
+};
+struct StopHostingWish
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  bool operator==(const StopHostingWish&) const = default;
+};
+struct SuspendWish
+{
+  Crypto::Hash256 device{};
+  bool operator==(const SuspendWish&) const = default;
+};
+struct LiftWish
+{
+  Crypto::Hash256 device{};
+  bool isWorkAccepted = false; // what it did while it was suspended
+  bool operator==(const LiftWish&) const = default;
+};
+struct RemoveWish
+{
+  Crypto::Hash256 device{};
+  bool operator==(const RemoveWish&) const = default;
+};
+/// The app to show in the frame from now on, or none.
+struct ShowAppWish
+{
+  std::optional<Crypto::Hash256> app;
+  Crypto::Hash256 task{};
+  bool operator==(const ShowAppWish&) const = default;
+};
+
+using WorkspaceWish = std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish,
+                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish, ShowAppWish>;
+
+struct WorkspacePicture
+{
+  std::vector<std::uint8_t> list;
+  std::optional<std::uint32_t> frameItem; // where an app goes, if one is open
+  Room frame;                             // its size
+};
+
+class WorkspaceView
+{
+public:
+  void SetRoom(const Room& _room) noexcept;
+
+  [[nodiscard]] std::optional<WorkspacePicture> Draw(const ShownWorkspace& _workspace) noexcept;
+
+  /// True when it has to be drawn again.
+  [[nodiscard]] bool Take(const Encoding::ScreenInput& _input, const ShownWorkspace& _workspace) noexcept;
+  /// What the person asked for by it. Taken once.
+  [[nodiscard]] std::optional<WorkspaceWish> TakeWish() noexcept;
+
+  /// Says at the bottom what became of a wish, until the next one. Empty for nothing.
+  void Say(std::string _words, bool _isBad) noexcept;
+
+  /// Opens a task, as after it was made. It may not be in the workspace yet.
+  void OpenTask(const Crypto::Hash256& _task) noexcept;
+
+private:
+  enum class Page : std::uint8_t
+  {
+    Task,
+    Names,
+    Devices
+  };
+  struct Scroll
+  {
+    std::int32_t at = 0;
+    std::int32_t content = 0;
+    std::int32_t visible = 0;
+    std::int32_t top = 0; // of the panel, in the window
+  };
+
+  // ── Drawing ──
+  void DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  void DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _left, WorkspacePicture& _outPicture) noexcept;
+  [[nodiscard]] std::int32_t DrawTask(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task, std::int32_t _width,
+                                      WorkspacePicture& _outPicture) noexcept;
+  [[nodiscard]] std::int32_t DrawObject(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task,
+                                        const ShownObject& _object, std::int32_t _y, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
+                                        std::int32_t _y, std::int32_t _width) noexcept;
+
+  // ── Input ──
+  [[nodiscard]] bool TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspace& _workspace) noexcept;
+  [[nodiscard]] bool TakeText(const std::vector<std::uint8_t>& _text) noexcept;
+  void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
+  void MoveFocus(bool _isBack) noexcept;
+  void Focus(const Target& _target) noexcept;
+  void StopTyping() noexcept;
+  [[nodiscard]] TextField* FocusedField() noexcept;
+  [[nodiscard]] Scroll& ScrollOf(std::uint32_t _panel) noexcept;
+
+  /// A number for a name or a goal that stays with it, so that a press is on what was read and not on what has come to
+  /// its place in the list since.
+  [[nodiscard]] std::uint32_t NumberOfText(const std::string& _text) noexcept;
+  [[nodiscard]] const std::string* TextOf(std::uint32_t _number) const noexcept;
+
+  Room m_room;
+  ItemNumbers m_numbers;
+  std::vector<std::string> m_texts;
+  Page m_page = Page::Task;
+  std::optional<Crypto::Hash256> m_task;
+  bool m_isTaskAwaited = false; // it was opened before the workspace had it
+  std::optional<Crypto::Hash256> m_app;    // in the frame of the open task
+  std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
+  bool m_isChangingGoal = false;
+  std::map<Target, TextField> m_fields;
+  std::optional<Target> m_focus;
+  std::optional<Target> m_pointed;
+  std::optional<Target> m_pressed;
+  std::vector<ListMaker::Stop> m_stops;
+  Scroll m_side;
+  Scroll m_main;
+  std::string m_words;
+  bool m_isBadNews = false;
+  std::optional<WorkspaceWish> m_wish;
+};
+
+} // namespace Neuron::Views

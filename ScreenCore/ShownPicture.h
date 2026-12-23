@@ -13,6 +13,7 @@
 // time, and the edge closes around the window, both where no app reaches.
 #pragma once
 
+#include "Drawing/DrawList.h"
 #include "Drawing/FontSet.h"
 #include "Drawing/Geometry.h"
 #include "Drawing/Scene.h"
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Neuron::ScreenCore
 {
@@ -46,6 +48,19 @@ struct WindowSize
 /// The room the workspace has in a window: all of it but the band.
 [[nodiscard]] Encoding::SurfaceChanged RoomIn(const WindowSize& _window) noexcept;
 
+/// One item of a picture as its list describes it, and where it can be pressed.
+/// R8: a public aggregate, so plain fields.
+struct DescribedItem
+{
+  Encoding::ScreenLayer layer = Encoding::ScreenLayer::None;
+  Drawing::Role role = Drawing::Role::None;
+  std::uint32_t states = 0;
+  std::string name;
+  std::string value;
+  std::string text; // what is written right in it, a line for each text
+  Drawing::PixelRectangle visible; // empty where nothing of it can be seen
+};
+
 class ShownPicture
 {
 public:
@@ -64,6 +79,9 @@ public:
 
   /// Draws all of it on a surface as large as the window.
   void Paint(Drawing::Surface& _surface) const noexcept;
+
+  /// Everything in the lists, in the order it is drawn. An app describes what it likes, and its layer says that it did.
+  [[nodiscard]] std::vector<DescribedItem> Describe() const noexcept;
 
   [[nodiscard]] Encoding::ScreenPlace PlaceAt(Drawing::PixelPoint _point) const noexcept;
 
