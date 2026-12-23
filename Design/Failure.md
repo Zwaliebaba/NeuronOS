@@ -122,6 +122,24 @@ different IDs. So retries rest on **intents**:
 - **Reads need no intent**, but only operations an interface **declares** free of side effects count
   as reads. Anything not declared as a read is treated as a write.
 
+### Looking an outcome up
+
+After *needs checking* no retry is allowed, and the caller can still ask what became of its write
+*(follows, [ADR-116](ADR/ADR-116-looking-an-outcome-up.md))*. A lookup never starts the work, also
+where the receiver has no record of it. It needs the same authority as a retry, checked afresh, and
+goes to the receiver the intent was first sent to. There are three answers:
+
+- **It happened**, with the reply that was given then.
+- **It did not, and never will.** Only that first receiver says so, and only when the intent's end
+  and the allowed skew have passed on its own clock, nothing of the work is still open, and it has
+  forgotten nothing that could have been this intent. It records the answer durably before it gives
+  it, so a late copy of the request finds it and is not started. The caller may then ask for the
+  same thing again, as a new intent.
+- **Still unknown**: everything else. An heir or another host that has no record gives this answer,
+  and so does a receiver nobody can reach.
+
+The first two resolve the intent. After the third the caller may ask again later, or you decide.
+
 ### Outside systems
 
 **No outside system is reachable in the first design.** NeuronCore speaks only its own protocol over

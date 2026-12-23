@@ -2600,11 +2600,13 @@ public:
     const std::string open = Header() + "NcResult JournalOpen(Journal* _journal, unsigned long _waitNanoseconds) [[nc::write]];\n";
     ExpectText(ShapeOf(open, "JournalOpen(__nc_import(Journal), 1)"), ShapeOf(open, "__nc_retry(JournalOpen(__nc_import(Journal), 1))"));
     ExpectText("struct NcResult", TypeOfFirst(open, "__nc_retry(JournalOpen(__nc_import(Journal), 1))"));
+    ExpectText(ShapeOf(open, "JournalOpen(__nc_import(Journal), 1)"), ShapeOf(open, "__nc_look_up(JournalOpen(__nc_import(Journal), 1))"));
   }
 
   TEST_METHOD(ARetryIsRefusedInAFunctionNothingReaches)
   {
     ExpectFault(CompileFault::BadRetry, 1, "int f(void); void g(void) { __nc_retry(f()); }");
+    ExpectFault(CompileFault::BadRetry, 1, "int f(void); void g(void) { __nc_look_up(f()); }");
   }
 
   TEST_METHOD(ImportOfANonInterfaceIsRefused)

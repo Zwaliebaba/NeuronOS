@@ -6,6 +6,11 @@
 namespace Neuron::Encoding
 {
 
+template <> struct LastNumber<PCode::CallAttempt>
+{
+  static constexpr PCode::CallAttempt VALUE = PCode::CallAttempt::LookUp;
+};
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<MemberImport>& _import) noexcept
 {
   _archive.U32(_import.memberIndex);
@@ -89,7 +94,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeHandle(_archive, _call.handle);
   _archive.U32(_call.operation);
-  _archive.Flag(_call.isRetry);
+  _archive.Enumerated(_call.attempt);
   _archive.U64(_call.entryNumber);
   _archive.U64(_call.callNumber);
   DescribeHandles(_archive, _call.passedHandles);

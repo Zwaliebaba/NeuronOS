@@ -138,7 +138,7 @@ public:
     world.served[INTENT].reply.back() =
       static_cast<std::uint8_t>(world.served[INTENT].reply.back() ^ 1U); // as another device's runtime would have written it
     Encoding::ServeCall again = call;
-    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
+    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND, .boundTo = EDGE};
     const CallerAnswer second = Ask(rig, again);
     Assert::IsTrue(second.outcome == PCode::Outcome::NeedsChecking, L"the intent was carried out, and what was answered is not known");
     Assert::IsTrue(world.VersionCount(TALLY) == 1 && world.ledger.total == 5, L"and nothing is done a second time");

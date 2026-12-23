@@ -5,11 +5,14 @@
 // below can reach in any order: the caller sends, is told nothing left the device, restarts or learns of the heir;
 // the network delivers any request any number of times, or never; each clock moves on, the receivers' clocks within
 // the skew the freshness rule allows; a receiver forgets a record; a time floor is lowered; the receiver is removed
-// and its heir takes over, from a start with or without the receiver's work. In every state the effect has happened
-// at most once in the object's order. A failure prints the steps that led to it.
+// and its heir takes over, from a start with or without the receiver's work. A caller that was told *needs checking*
+// looks the outcome up, as often as it likes and at the heir too (Rules/LookUp.h; ADR-116). In every state the effect has
+// happened at most once in the object's order, and what the caller was told about it is true. A failure prints the steps
+// that led to it.
 #include "pch.h"
 #include "Tests/RulesTests/LogWorld.h"
 #include "Rules/Intent.h"
+#include "Rules/LookUp.h"
 
 #include <array>
 #include <cstdint>
@@ -35,7 +38,8 @@ enum class CallerStatus : std::uint8_t
   Running,
   GaveUp,
   NeedsChecking,
-  Done
+  Done,
+  NeverHappened
 };
 
 enum class Handover : std::uint8_t
@@ -53,6 +57,9 @@ enum Message : std::size_t
   FirstToHeirAsBound,
   RetryToHeirAsBound,
   RetryToHeirForBound,
+  LookUpToBound,
+  LookUpToHeirAsBound,
+  LookUpToHeirForBound,
   MessageCount
 };
 
@@ -62,6 +69,7 @@ struct Receiver
   bool isLowered = false;
   bool hasRecord = false;
   bool hasForgotten = false;
+  bool isClosed = false; // its record says that the intent never happens
 };
 
 struct State
@@ -84,6 +92,9 @@ struct State
   std::array<bool, MessageCount> inFlight{};
   bool isDoneInFlight = false;
   bool isCheckInFlight = false;
+  bool isNeverInFlight = false;
+  // The bound receiver said that it never happens when it had an heir already, and did not know.
+  bool wasClosedAfterHandover = false;
 
   [[nodiscard]] std::uint64_t Pack() const noexcept
   {
@@ -91,7 +102,7 @@ struct State
     const auto put = [&bits](std::uint64_t _value, unsigned _width) { bits = (bits << _width) | _value; };
     put(callerNow, 2);
     put(wasSent ? 1 : 0, 1);
-    put(static_cast<std::uint64_t>(status), 2);
+    put(static_cast<std::uint64_t>(status), 3);
     put(knowsHeir ? 1 : 0, 1);
     put(isBoundToHeir ? 1 : 0, 1);
     for (const Receiver& receiver : receivers)
@@ -100,6 +111,7 @@ struct State
       put(receiver.isLowered ? 1 : 0, 1);
       put(receiver.hasRecord ? 1 : 0, 1);
       put(receiver.hasForgotten ? 1 : 0, 1);
+      put(receiver.isClosed ? 1 : 0, 1);
     }
     put(static_cast<std::uint64_t>(handover), 2);
     put(effects, 2);
@@ -113,6 +125,8 @@ struct State
     }
     put(isDoneInFlight ? 1 : 0, 1);
     put(isCheckInFlight ? 1 : 0, 1);
+    put(isNeverInFlight ? 1 : 0, 1);
+    put(wasClosedAfterHandover ? 1 : 0, 1);
     return bits;
   }
 };
@@ -125,6 +139,10 @@ struct Model
   // Whether a receiver keeps the mark of what it has forgotten (ADR-032), and whether a time floor may be lowered.
   bool keepsMark = true;
   bool mayLower = true;
+  // What a receiver holds to before it says that an intent never happens. Each can be taken away.
+  bool keepsClosed = true;
+  bool minsRole = true;
+  std::uint64_t lookUpSkew = SKEW;
 
   struct Reached
   {
@@ -167,6 +185,32 @@ struct Model
     return text;
   }
 
+  void DeliverLookUp(const State& _from, Message _message, std::size_t _at, const char* _step)
+  {
+    State next = _from;
+    Receiver& receiver = next.receivers[_at];
+    const bool isBound = (_at == HEIR) == (_message == LookUpToHeirAsBound);
+    const Rules::ReceiverRole role = isBound || !minsRole ? Rules::ReceiverRole::Bound : Rules::ReceiverRole::Heir;
+    const Rules::IntentTrace trace{.record = {.isHeld = receiver.hasRecord || receiver.isClosed, .fingerprint = {}}, .isOpen = false};
+    const Rules::ReceiverTime time{receiver.now, LONGEST_END, receiver.hasForgotten ? END : 0};
+    switch (Rules::JudgeLookUp({.fingerprint = {}, .endSeconds = END}, trace, role, true, time, lookUpSkew))
+    {
+    case Rules::LookUpDecision::AnswerFromRecord:
+      (receiver.isClosed ? next.isNeverInFlight : next.isDoneInFlight) = true;
+      break;
+    case Rules::LookUpDecision::CloseThenNever:
+      receiver.isClosed = keepsClosed;
+      next.isNeverInFlight = true;
+      next.wasClosedAfterHandover = next.wasClosedAfterHandover || (_at == BOUND && _from.handover != Handover::None);
+      break;
+    case Rules::LookUpDecision::StillUnknown: // it needs checking as before
+    case Rules::LookUpDecision::RejectCaller:
+    case Rules::LookUpDecision::RejectDifferent:
+      break;
+    }
+    Visit(_from, next, _step);
+  }
+
   void Deliver(const State& _from, Message _message, std::size_t _at, const char* _step)
   {
     State next = _from;
@@ -184,7 +228,7 @@ struct Model
     Rules::IntentRequest request;
     request.endSeconds = END;
     request.isMarkedRetry = _message == RetryToBound || _message == RetryToHeirAsBound || _message == RetryToHeirForBound;
-    const Rules::IntentRecord record{receiver.hasRecord, {}};
+    const Rules::IntentRecord record{receiver.hasRecord || receiver.isClosed, {}};
     const Rules::ReceiverTime receiverTime{receiver.now, LONGEST_END, receiver.hasForgotten ? END : 0};
     switch (Rules::JudgeRequest(request, record, role, true, receiverTime))
     {
@@ -206,7 +250,7 @@ struct Model
       next.isDoneInFlight = true;
       break;
     case Rules::IntentDecision::AnswerFromRecord:
-      next.isDoneInFlight = true;
+      (receiver.isClosed ? next.isNeverInFlight : next.isDoneInFlight) = true;
       break;
     case Rules::IntentDecision::NeedsChecking:
       next.isCheckInFlight = true;
@@ -280,11 +324,44 @@ struct Model
       }
     }
 
+    // A caller that was told *needs checking* asks what became of it. An answer to an earlier attempt is one too.
+    if (_state.status == CallerStatus::NeedsChecking)
+    {
+      State asked = _state;
+      asked.inFlight[_state.isBoundToHeir ? LookUpToHeirAsBound : LookUpToBound] = true;
+      Visit(_state, asked, "the caller looks it up at the receiver it is bound to");
+      if (_state.knowsHeir && !_state.isBoundToHeir)
+      {
+        asked = _state;
+        asked.inFlight[LookUpToHeirForBound] = true;
+        Visit(_state, asked, "the caller looks it up at the heir");
+      }
+      for (const bool isDone : {true, false})
+      {
+        if (isDone ? _state.isDoneInFlight : _state.isNeverInFlight)
+        {
+          State next = _state;
+          next.status = isDone ? CallerStatus::Done : CallerStatus::NeverHappened;
+          Visit(_state, next, isDone ? "the caller is told that it happened" : "the caller is told that it never happens");
+        }
+      }
+    }
+
     // The network: a request arrives, once more or for the first time. One that is never delivered is lost.
     for (std::size_t message = 0; message < MessageCount; ++message)
     {
       if (!_state.inFlight[message])
       {
+        continue;
+      }
+      if (message == LookUpToBound)
+      {
+        DeliverLookUp(_state, LookUpToBound, BOUND, "a lookup arrives at the bound receiver");
+        continue;
+      }
+      if (message == LookUpToHeirAsBound || message == LookUpToHeirForBound)
+      {
+        DeliverLookUp(_state, static_cast<Message>(message), HEIR, "a lookup arrives at the heir");
         continue;
       }
       const bool isForHeir = message != FirstToBound && message != RetryToBound;
@@ -313,10 +390,11 @@ struct Model
         ++next.receivers[at].now;
         Visit(_state, next, at == BOUND ? "the bound receiver's clock moves on" : "the heir's clock moves on");
       }
-      if (receiver.hasRecord && Rules::MayForget(END, receiver.now, SKEW))
+      if ((receiver.hasRecord || receiver.isClosed) && Rules::MayForget(END, receiver.now, SKEW))
       {
         State next = _state;
         next.receivers[at].hasRecord = false;
+        next.receivers[at].isClosed = false;
         next.receivers[at].hasForgotten = keepsMark && Rules::ForgottenThroughAfter(0, END) >= END;
         Visit(_state, next, at == BOUND ? "the bound receiver forgets its record" : "the heir forgets its record");
       }
@@ -337,6 +415,8 @@ struct Model
       State with = _state;
       with.handover = Handover::WithTheWork;
       with.receivers[HEIR].hasRecord = with.receivers[HEIR].hasRecord || _state.receivers[BOUND].hasRecord;
+      with.receivers[HEIR].isClosed =
+        !with.receivers[HEIR].hasRecord && (with.receivers[HEIR].isClosed || _state.receivers[BOUND].isClosed);
       with.receivers[HEIR].hasForgotten = with.receivers[HEIR].hasForgotten || _state.receivers[BOUND].hasForgotten;
       Visit(_state, with, "the heir takes over, from a start with the bound receiver's work");
       State without = _state;
@@ -377,12 +457,24 @@ struct Model
   return _state.effects > 1;
 }
 
+// Whether somebody was told that it never happens, and it did, work that is held for review included. Two times nobody can be held to that word. A receiver that
+// has an heir and does not know it speaks for its own work alone, as with a done that is taken back. And an heir that
+// starts without the receiver's work lacks the record too, so once a floor was lowered and no skew holds the two clocks
+// together, it may start a late copy. Outside this model it never gets one: no receiver takes a call that was signed for
+// another (Encoding/CallRecord.h, MachineRoute).
+[[nodiscard]] bool WasDenied(const State& _state) noexcept
+{
+  const bool isExcused = _state.wasClosedAfterHandover || (_state.handover == Handover::WithoutTheWork &&
+                                                           (_state.receivers[BOUND].isLowered || _state.receivers[HEIR].isLowered));
+  return _state.isNeverInFlight && _state.runs != 0 && !isExcused;
+}
+
 // The effect is in the order at most once. Outside the order it has run a second time only where the heir ran an
 // unmarked request meant for the bound receiver, which the heir cannot tell from a first send that never arrived:
 // the other run is then held work of the removed device, and is in no order. And what the caller was told is true:
 // it gives up only when nothing happened, and done means the effect is in the order once, except for the one done
 // the design says can be taken back.
-[[nodiscard]] bool IsBroken(const State& _state) noexcept
+[[nodiscard]] bool IsBrokenByARequest(const State& _state) noexcept
 {
   if (HappenedTwice(_state) || (_state.runs > 1 && !_state.hasHeirRunFirstSend))
   {
@@ -393,6 +485,19 @@ struct Model
     return true;
   }
   return _state.status == CallerStatus::Done && _state.effects != 1 && !_state.wasTakenBack;
+}
+
+[[nodiscard]] bool IsBroken(const State& _state) noexcept
+{
+  return IsBrokenByARequest(_state) || WasDenied(_state);
+}
+
+void ExpectDenied(Model& _model, const char* _without)
+{
+  State broken;
+  Assert::IsTrue(_model.Explore(&WasDenied, broken));
+  const std::string steps = std::string(_without) + ", the word that it never happens is false:" + _model.StepsTo(broken);
+  Logger::WriteMessage(steps.c_str());
 }
 
 } // namespace
@@ -433,16 +538,52 @@ public:
         return _state.status == CallerStatus::Done && _state.runs == 1 && _state.inFlight[RetryToBound] && !_state.inFlight[FirstToBound];
       }));
     Assert::IsTrue(isReached([](const State& _state) { return _state.hasHeirRunFirstSend && _state.effects == 1; }));
+    // And a lookup ends in either answer.
+    Assert::IsTrue(isReached([](const State& _state) { return _state.status == CallerStatus::NeverHappened && _state.runs == 0; }));
+    Assert::IsTrue(isReached([](const State& _state)
+                             { return _state.status == CallerStatus::Done && _state.inFlight[LookUpToBound] && _state.runs == 1; }));
+  }
+
+  // Each thing a receiver holds to before it says that an intent never happens, taken away alone: the answer is then
+  // false in some ordering (ADR-116).
+  TEST_METHOD(FindingAnEarlyWordThatItNeverHappensIsFalse)
+  {
+    Model model;
+    model.lookUpSkew = 0;
+    ExpectDenied(model, "Without the skew");
+  }
+
+  TEST_METHOD(FindingAWordThatIsNotKeptIsFalse)
+  {
+    Model model;
+    model.keepsClosed = false;
+    ExpectDenied(model, "Without a record that it never happens");
+  }
+
+  TEST_METHOD(FindingAnHeirsWordIsFalse)
+  {
+    Model model;
+    model.minsRole = false;
+    ExpectDenied(model, "Said by an heir");
+  }
+
+  TEST_METHOD(FindingAWordAboutWhatWasForgottenIsFalse)
+  {
+    Model model;
+    model.keepsMark = false;
+    model.mayLower = false;
+    ExpectDenied(model, "Without the mark of what was forgotten");
   }
 
   TEST_METHOD(WithoutLoweringTheDesignsOwnRulesAreEnough)
   {
-    // Failure.md as written, with no mark of what was forgotten, in a world where no time floor is ever lowered.
+    // Failure.md as written, with no mark of what was forgotten, in a world where no time floor is ever lowered. A lookup
+    // needs the mark there too, as the finding above it shows.
     Model model;
     model.keepsMark = false;
     model.mayLower = false;
     State broken;
-    if (model.Explore(&IsBroken, broken))
+    if (model.Explore(&IsBrokenByARequest, broken))
     {
       const std::string steps = "The steps:" + model.StepsTo(broken);
       Logger::WriteMessage(steps.c_str());

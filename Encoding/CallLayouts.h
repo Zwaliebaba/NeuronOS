@@ -29,6 +29,14 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _purpose.intent);
   DescribeTime(_archive, _purpose.endsAtNanoseconds);
+  DescribeName(_archive, _purpose.boundTo);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LookUp>& _purpose) noexcept
+{
+  DescribeName(_archive, _purpose.intent);
+  DescribeTime(_archive, _purpose.endsAtNanoseconds);
+  DescribeName(_archive, _purpose.boundTo);
 }
 
 template <class Archive> void DescribeHandle(Archive& _archive, typename Archive::template Field<std::uint64_t>& _handle) noexcept

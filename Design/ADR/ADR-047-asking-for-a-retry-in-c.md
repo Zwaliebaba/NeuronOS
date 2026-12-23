@@ -71,7 +71,8 @@ beside this one, as ADR-046, and the rules under "What a retry means" were agree
 
 - A retry through a pointer to a function. An operation of an import has no address in ncc.
 - Building such a program with another compiler. As with `NC_IMPORT`, `Nc.h` gives other compilers no `NC_RETRY`.
-- Looking an outcome up after *needs checking* is still open ([Components.md](../Components.md#deferred)).
+- Looking an outcome up after *needs checking* was left open here, and is `NC_LOOK_UP`
+  ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 
 ## How it was checked
 

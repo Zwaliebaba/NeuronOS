@@ -35,7 +35,7 @@ struct ImportBinding
   std::uint64_t tag = 0;            // Provided: whatever the embedding program tells two handles of one interface apart by
 };
 
-/// A write whose outcome is unknown, as `retryi` is held against it (Design/Failure.md, "Intents and safe retries").
+/// A write whose outcome is unknown, as `retryi` and `lookupi` are held against it (Design/Failure.md, "Intents and safe retries").
 /// The message is kept whole, so that two calls are the same when their bytes are and nothing rests on a hash.
 struct UnresolvedWrite
 {
@@ -44,7 +44,7 @@ struct UnresolvedWrite
   std::vector<std::uint64_t> endpointIds; // of the handles the call passed, in order
   std::uint64_t entryNumber = 0;          // which call into the instance it was made while serving
   std::uint64_t callNumber = 0;           // and its place among the calls made meanwhile
-  bool isRetryAllowed = true;             // false after *needs checking*
+  bool isRetryAllowed = true;             // false after *needs checking*, which leaves the lookup
   std::uint32_t detail = 0;               // of the last outcome
 };
 
@@ -54,7 +54,7 @@ struct Endpoint
   std::uint64_t id = 0; // unlike every other of the instance's, from 1
   ImportBinding binding;
   std::uint8_t state = 0;                      // of the protocol; STATE_CLOSED once it is closed
-  std::unique_ptr<UnresolvedWrite> unresolved; // null when there is none; otherwise the handle allows only a retry
+  std::unique_ptr<UnresolvedWrite> unresolved; // null when there is none; otherwise the handle allows only a retry or a lookup
   std::uint64_t heldBy = 0;                    // the endpoint with an unresolved write that passed this handle, or zero
 };
 

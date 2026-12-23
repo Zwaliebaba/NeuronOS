@@ -516,7 +516,7 @@ private:
   [[nodiscard]] Result<ExprId> ParseSizeof();
   [[nodiscard]] Result<ExprId> ParseAlignof();
   [[nodiscard]] Result<ExprId> ParseImport();
-  [[nodiscard]] Result<ExprId> ParseRetry();
+  [[nodiscard]] Result<ExprId> ParseAttempt(PCode::CallAttempt _attempt);
   [[nodiscard]] Result<ExprId> ParseGeneric();
   [[nodiscard]] Result<TextEncoding> StringEncodingAhead() const;
   [[nodiscard]] Result<ConstantValue> ParseConstantExpression();

@@ -40,7 +40,8 @@ DELEGATED = name(0x74) + optional(name(0x75) + optional(name(0x76)))
 GRANTED = PLAIN + u32(3) + NO
 GRANTED_UNTIL = DELEGATED + u32(4) + optional(u64(START + HOUR))
 FIRST_SEND = u8(2) + name(0x72) + u64(START + HOUR)
-RETRY = u8(3) + name(0x72) + u64(START + HOUR)
+RETRY = u8(3) + name(0x72) + u64(START + HOUR) + name(0x14)
+LOOK_UP = u8(4) + name(0x72) + u64(START + HOUR) + name(0x14)
 VALUES = sized(b"\x05\x00\x00\x00")
 KEPT = listed([name(0x01) + sized(b"\x0a"), name(0x02) + sized(b"")])
 SERVED = name(0x72) + DEVICE + name(0x78) + u64(START + HOUR) + sized(b"\x0b\x0c")
@@ -83,7 +84,8 @@ def runtime_and_instance():
       "EnteredAndFaulted": done(2, u8(3) + u32(5) + u32(1) + u32(12) + u32(34) + u32(0)),
     },
     ("InstanceToRuntime", False): {
-      "CallOut": request(1, u64(7) + u32(3) + YES + u64(2) + u64(5) + listed([u64(9), u64(4)]) + VALUES),
+      "CallOut": request(1, u64(7) + u32(3) + u8(2) + u64(2) + u64(5) + listed([u64(9), u64(4)]) + VALUES),
+      "CallOutToLookUp": request(1, u64(7) + u32(3) + u8(3) + u64(2) + u64(5) + listed([]) + VALUES),
     },
     ("InstanceToRuntime", True): {
       "CallOutDone": done(1, handles + VALUES),
@@ -129,7 +131,9 @@ def runtime_and_broker():
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
-      "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + listed([GRANTED]) + VALUES),
+      "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + YES + listed([GRANTED])
+                           + VALUES),
+      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
       "ViewChanged": request(2, u64(7)),
     },
     ("BrokerToRuntime", True): {

@@ -22,6 +22,7 @@
 #   define NC_BUILTIN [[nc::builtin]]
 #   define NC_IMPORT(type) __nc_import(type)
 #   define NC_RETRY(call) __nc_retry(call)
+#   define NC_LOOK_UP(call) __nc_look_up(call)
 #else
 #   define NC_INTERFACE(kind)
 #   define NC_FUSED
@@ -82,7 +83,10 @@ typedef enum NcDetail : uint32_t
   NcDetailCapabilityRevoked = 13,
   NcDetailFaulted = 14,
   NcDetailNotPublished = 15,
-  NcDetailLinkMismatch = 16
+  NcDetailLinkMismatch = 16,
+  NcDetailNeverHappened = 17,
+  NcDetailStillUnknown = 18,
+  NcDetailRetryAllowed = 19
 } NcDetail;
 
 constexpr uint32_t NC_DETAIL_FIRST = 256;

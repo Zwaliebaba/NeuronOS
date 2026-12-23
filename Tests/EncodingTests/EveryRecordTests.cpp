@@ -113,6 +113,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINE_READ, CALL},
   Sample{SAMPLE_MACHINE_FIRST_SEND, CALL},
   Sample{SAMPLE_MACHINE_RETRY, CALL},
+  Sample{SAMPLE_MACHINE_LOOK_UP, CALL},
   Sample{SAMPLE_ANSWER_DONE, ANSWER},
   Sample{SAMPLE_ANSWER_OWED, ANSWER},
   Sample{SAMPLE_CREDENTIALS_OF_EACH_KIND, ReadAndWrite<Encoding::ReadCredentials, Encoding::WriteCredentials>},

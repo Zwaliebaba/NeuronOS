@@ -65,11 +65,24 @@ public:
     RequireRequest(
       SAMPLE_ENTER_INSTANCE,
       Encoding::EnterInstance{.memberIndex = 1, .interfaceIndex = 2, .operation = 3, .handles = OneHandle(), .values = SomeValues()});
-    RequireSample(
-      SAMPLE_CALL_OUT,
-      Encoding::InstanceToRuntime{Encoding::CallOut{
-        .handle = 7, .operation = 3, .isRetry = true, .entryNumber = 2, .callNumber = 5, .passedHandles = {9, 4}, .values = SomeValues()}},
-      Encoding::WriteInstanceToRuntime, Encoding::ReadInstanceToRuntime);
+    RequireSample(SAMPLE_CALL_OUT,
+                  Encoding::InstanceToRuntime{Encoding::CallOut{.handle = 7,
+                                                                .operation = 3,
+                                                                .attempt = PCode::CallAttempt::Retry,
+                                                                .entryNumber = 2,
+                                                                .callNumber = 5,
+                                                                .passedHandles = {9, 4},
+                                                                .values = SomeValues()}},
+                  Encoding::WriteInstanceToRuntime, Encoding::ReadInstanceToRuntime);
+    RequireSample(SAMPLE_CALL_OUT_TO_LOOK_UP,
+                  Encoding::InstanceToRuntime{Encoding::CallOut{.handle = 7,
+                                                                .operation = 3,
+                                                                .attempt = PCode::CallAttempt::LookUp,
+                                                                .entryNumber = 2,
+                                                                .callNumber = 5,
+                                                                .passedHandles = {},
+                                                                .values = SomeValues()}},
+                  Encoding::WriteInstanceToRuntime, Encoding::ReadInstanceToRuntime);
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)

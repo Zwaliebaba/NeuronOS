@@ -103,7 +103,7 @@ public:
     const Encoding::ServeCall call = CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5));
     const CallerAnswer first = Ask(rig, call);
     Encoding::ServeCall again = call;
-    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
+    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND, .boundTo = EDGE};
     const CallerAnswer second = Ask(rig, again);
     const CallerAnswer third = Ask(rig, call);
     Assert::IsTrue(second.outcome == PCode::Outcome::Done && second.values == first.values, L"a marked retry gets the first answer");
@@ -174,7 +174,7 @@ public:
     Assert::IsTrue(world.VersionCount(TALLY) == 0 && world.ledger.total == 5, L"its own write is dropped, and the ledger's stands");
     // The caller asks again: the activation runs from the same start, sends the same post marked, and faults again.
     Encoding::ServeCall again = CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5));
-    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
+    again.purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND, .boundTo = EDGE};
     const CallerAnswer second = Ask(rig, again);
     Assert::IsTrue(second.outcome == PCode::Outcome::NeedsChecking, L"and is told the same again");
     Assert::IsTrue(world.ledger.total == 5 && world.ledger.posts.size() == 1, L"while the ledger is posted to once");

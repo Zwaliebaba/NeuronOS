@@ -19,6 +19,7 @@
 #include "Tools/NccCore/Source.h"
 #include "Tools/NccCore/TypeTable.h"
 
+#include "PCode/CallAttempt.h"
 #include "PCode/InterfaceEncoding.h"
 
 #include <cstdint>
@@ -137,7 +138,8 @@ struct Expr
   ExprKind kind = ExprKind::Integer;
   Operator op = Operator::None;
   bool isLvalue = false;
-  bool isRetry = false; // Call: `NC_RETRY` of it, a call of a write on a splittable interface (ADR-047)
+  /// Call: other than First under `NC_RETRY` or `NC_LOOK_UP`, which take a call of a write on a splittable interface (ADR-047, ADR-116).
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
   TypeId type = NO_TYPE;
   TypeId operationType = NO_TYPE; // CompoundAssign: see Operator. ImportHandle: the interface's struct type
   Place place;

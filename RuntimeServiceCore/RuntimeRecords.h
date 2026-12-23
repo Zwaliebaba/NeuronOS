@@ -40,13 +40,27 @@ struct StoredAnswer
   bool operator==(const StoredAnswer&) const = default;
 };
 
-/// A write an activation has sent across a splittable link: which call of the activation it was, what it asked, and
-/// the machine it is bound to (Design/Failure.md, "Intents and safe retries").
+/// An outcome that says that nothing happened, as the component was told it.
+struct NothingHappened
+{
+  PCode::Outcome outcome = PCode::Outcome::Unreachable;
+  std::uint32_t detail = 0;
+
+  bool operator==(const NothingHappened&) const = default;
+};
+
+/// A write an activation has made across a splittable link: which of its writes it was, what it asked, and the machine
+/// it is bound to (Design/Failure.md, "Intents and safe retries").
 struct SentNote
 {
   std::uint64_t callNumber = 0;
   Crypto::Hash256 fingerprint{};
-  Crypto::Hash256 receiver{};
+  std::optional<Crypto::Hash256> receiver; // none if it was never sent
+  /// The end it was first sent with. Every retry and every lookup of it names the same one (ADR-116).
+  std::uint64_t endsAtNanoseconds = 0;
+  /// Set once the component was told that nothing happened. It may then have done the work some other way, so a run that
+  /// serves the same call again tells it the same and does not send the write after all (ADR-116).
+  std::optional<NothingHappened> told;
 
   bool operator==(const SentNote&) const = default;
 };
@@ -60,7 +74,9 @@ struct ActivationRecord
   std::uint64_t startChangeCount = 0;
   std::vector<Crypto::Hash256> startHeads; // in ascending order; none for a program the installation starts
   std::vector<SentNote> sent;              // in ascending order of their numbers
-  std::optional<StoredAnswer> answer;      // what was answered, where no version of the object holds it
+  /// What was answered, where no version of the object holds it. That the intent never happens is an answer too, and
+  /// then the record may be of an activation that never started (ADR-116).
+  std::optional<StoredAnswer> answer;
 
   bool operator==(const ActivationRecord&) const = default;
 };

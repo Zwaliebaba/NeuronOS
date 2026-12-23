@@ -256,6 +256,8 @@ struct ServeCall
   CallPurpose purpose;
   EvidencePolicy evidence = EvidencePolicy::Yours;
   Crypto::Hash256 fingerprint{}; // FingerprintOf the call as it was signed
+  /// Whether this device is the one the intent is bound to, as the caller signed. Only a retry or a lookup can come elsewhere.
+  bool isBoundHere = true;
   std::vector<GrantedCapability> passedHandles;
   std::vector<std::uint8_t> values;
 

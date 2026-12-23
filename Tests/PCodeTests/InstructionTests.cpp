@@ -28,7 +28,7 @@ struct ExpectedInstruction
   std::string_view fields; // as the design's table shows them
 };
 
-constexpr std::array<ExpectedInstruction, 122> EXPECTED{{
+constexpr std::array<ExpectedInstruction, 123> EXPECTED{{
   {PCode::Opcode::Mov, 1, "mov", "a b"},
   {PCode::Opcode::Const32, 2, "const32", "a k"},
   {PCode::Opcode::Const64, 3, "const64", "a k"},
@@ -151,6 +151,7 @@ constexpr std::array<ExpectedInstruction, 122> EXPECTED{{
   {PCode::Opcode::F64ToI32U, 120, "f64toi32u", "a b"},
   {PCode::Opcode::F64ToI64S, 121, "f64toi64s", "a b"},
   {PCode::Opcode::F64ToI64U, 122, "f64toi64u", "a b"},
+  {PCode::Opcode::LookUpI, 123, "lookupi", "a k"},
 }};
 
 // The fields a row uses, spelled as the design's tables spell them: `n` is a number in the third field.
@@ -214,15 +215,15 @@ public:
       Assert::IsTrue(!hasConstant || (info->b == PCode::FieldUse::Unused && info->c == PCode::FieldUse::Unused));
       ++expectedNumber;
     }
-    Assert::IsTrue(expectedNumber == 123);
+    Assert::IsTrue(expectedNumber == 124);
   }
 
-  TEST_METHOD(ThereAre122AndZeroIsNotOne)
+  TEST_METHOD(ThereAre123AndZeroIsNotOne)
   {
     Assert::IsTrue(PCode::OPCODE_FIRST == 1);
-    Assert::IsTrue(PCode::OPCODE_LAST == 122);
+    Assert::IsTrue(PCode::OPCODE_LAST == 123);
     Assert::IsTrue(PCode::FindInstruction(0) == nullptr);
-    Assert::IsTrue(PCode::FindInstruction(123) == nullptr);
+    Assert::IsTrue(PCode::FindInstruction(124) == nullptr);
     Assert::IsTrue(PCode::FindInstruction(0xFFFF) == nullptr);
   }
 
@@ -288,7 +289,7 @@ public:
     {
       Assert::IsTrue(InfoOf(opcode).k == ConstantUse::Jump);
     }
-    for (const Opcode opcode : {Opcode::CallI, Opcode::RetryI})
+    for (const Opcode opcode : {Opcode::CallI, Opcode::RetryI, Opcode::LookUpI})
     {
       Assert::IsTrue(InfoOf(opcode).k == ConstantUse::Operation);
     }
@@ -300,7 +301,7 @@ public:
         ++constantCount;
       }
     }
-    Assert::AreEqual<std::uint32_t>(11u, constantCount);
+    Assert::AreEqual<std::uint32_t>(12u, constantCount);
   }
 
   TEST_METHOD(TheWordIsOpcodeThenThreeFields)

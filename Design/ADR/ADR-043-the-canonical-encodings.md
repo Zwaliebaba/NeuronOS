@@ -162,9 +162,9 @@ order of importer and interface: importer, index of four bytes; interface, name;
 **App publication**, the content of an app's first chunk: the manifest, as bytes; optionally the publisher's key group and
 its signature record, as bytes; and the size of each build in the manifest's order, eight bytes each.
 
-**Call**: interface, name; operation, four bytes; 1 a read, 2 the first send or 3 a retry of an intent, with its name
-and its end, time; evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; receiver, name; signed, time;
-time left, eight bytes of nanoseconds; the longest answer, four bytes; the capability, which is an object's name and
+**Call**: interface, name; operation, four bytes; 1 a read, 2 the first send of an intent, with its name
+and its end, time, or 3 a retry or 4 a lookup, each with name, end and the device the intent was first sent to, name;
+evidence: 1 yours, 2 attested, 3 signed; signer; for a first send, its place; receiver, name; signed, time; time left, eight bytes of nanoseconds; the longest answer, four bytes; the capability, which is an object's name and
 optionally a delegation; a list of the capabilities that are passed; the values. A call between two processes of one
 machine has other records ([ADR-111](ADR-111-the-calls-between-the-services.md)).
 

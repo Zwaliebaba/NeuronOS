@@ -17,6 +17,7 @@ namespace Neuron::Runtime
 namespace
 {
 
+using PCode::CallAttempt;
 using PCode::Detail;
 using PCode::FaultKind;
 using PCode::Outcome;
@@ -85,6 +86,14 @@ constexpr std::uint64_t MESSAGE_BYTES_BESIDE_THE_AREA = 8;
   default:
     return false;
   }
+}
+
+// True for the three answers a lookup has (ADR-116). Anything else either speaks of the attempt, or would leave the write
+// open to a retry that *needs checking* has ruled out.
+[[nodiscard]] constexpr bool AnswersALookUp(Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  return PCode::EffectOf(_outcome) == PCode::Effect::Done || _outcome == Outcome::NeedsChecking ||
+         (_outcome == Outcome::NotCommitted && _detail == static_cast<std::uint32_t>(Detail::NeverHappened));
 }
 
 // True unless the outcome promises that the request never left.
@@ -304,13 +313,13 @@ OutgoingCall Instance::PendingCall() const noexcept
                       .waitNanoseconds = call.waitNanoseconds,
                       .entryNumber = call.entryNumber,
                       .callNumber = call.callNumber,
-                      .isRetry = call.isRetry};
+                      .attempt = call.attempt};
 }
 
 void Instance::BeginServing(std::uint64_t _deadlineNanoseconds) noexcept
 {
   ++m_entryNumber;
-  m_callCount = 0;
+  m_writeCount = 0;
   m_hasSentWrite = false;
   m_deadlineNanoseconds = _deadlineNanoseconds;
 }
@@ -509,7 +518,7 @@ RunResult Instance::Run(std::uint64_t _stepBudget) noexcept
 }
 
 std::uint64_t Instance::RefusalBeforeValues(std::uint32_t _callerIndex, std::uint64_t _handleNumber, std::uint32_t _interfaceIndex,
-                                            std::uint32_t _operationIndex, bool _isRetry) noexcept
+                                            std::uint32_t _operationIndex, CallAttempt _attempt) noexcept
 {
   // In this order. The handle's number is a pointer's worth of bits, and all of them count.
   HandleTable& handles = m_handles[_callerIndex];
@@ -529,13 +538,18 @@ std::uint64_t Instance::RefusalBeforeValues(std::uint32_t _callerIndex, std::uin
   {
     return Refusal(Detail::Closed);
   }
-  if (_isRetry)
+  if (_attempt != CallAttempt::First)
   {
     if (endpoint.unresolved == nullptr)
     {
       return Refusal(Detail::NothingToRetry);
     }
-    if (!endpoint.unresolved->isRetryAllowed)
+    if (_attempt == CallAttempt::LookUp && endpoint.unresolved->isRetryAllowed)
+    {
+      // A retry gets the answer if there is one, and does the work if there is none. A lookup would do less.
+      return Refusal(Detail::RetryAllowed);
+    }
+    if (_attempt == CallAttempt::Retry && !endpoint.unresolved->isRetryAllowed)
     {
       // *Needs checking* means that the write is never sent again by itself, so asking again changes nothing.
       return PCode::MakeResultWord(Outcome::NeedsChecking, endpoint.unresolved->detail);
@@ -563,7 +577,7 @@ bool Instance::RepeatsUnresolvedWrite(std::uint32_t _callerIndex, const Endpoint
 }
 
 Detail Instance::CheckPassedHandles(std::uint32_t _callerIndex, std::uint32_t _interfaceIndex, const Endpoint& _called,
-                                    std::uint64_t _handleNumber, bool _isRetry) noexcept
+                                    std::uint64_t _handleNumber, bool _isOfUnresolvedWrite) noexcept
 {
   const Component& component = m_members[_callerIndex].Definition();
   const std::span<const ComponentInterface> interfaces = component.Interfaces();
@@ -593,8 +607,8 @@ Detail Instance::CheckPassedHandles(std::uint32_t _callerIndex, std::uint32_t _i
     {
       return Detail::Closed;
     }
-    // What the write that is asked for again held, it may pass again.
-    const bool isOfThisWrite = _isRetry && (endpoint.heldBy == _called.id || endpoint.id == _called.id);
+    // What the write that is asked for again, or about, held, it may pass again.
+    const bool isOfThisWrite = _isOfUnresolvedWrite && (endpoint.heldBy == _called.id || endpoint.id == _called.id);
     if (!isOfThisWrite && (endpoint.unresolved != nullptr || endpoint.heldBy != 0))
     {
       return Detail::Unresolved;
@@ -821,7 +835,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
 
   // What the runtime refuses before the call reaches anything.
   const std::uint64_t handleNumber = slots[_run.resultSlot + std::size_t{1}];
-  const std::uint64_t refusal = RefusalBeforeValues(callerIndex, handleNumber, interfaceIndex, operationIndex, _run.isRetry);
+  const std::uint64_t refusal = RefusalBeforeValues(callerIndex, handleNumber, interfaceIndex, operationIndex, _run.attempt);
   if (refusal != 0)
   {
     outcomeSlot = refusal;
@@ -831,8 +845,9 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   const std::shared_ptr<Endpoint> called = m_handles[callerIndex].Find(handleNumber)->endpoint;
 
   // From here the call is one the protocol allows. A refusal below is a call with no effect, and the handle goes
-  // to the state its protocol names for that. A retry that is refused leaves the handle as it was, since the write
-  // it asked for is as unknown as before.
+  // to the state its protocol names for that. A retry or a lookup that is refused leaves the handle as it was, since
+  // the write it asked for is as unknown as before.
+  const bool isOfUnresolvedWrite = _run.attempt != CallAttempt::First;
   const std::size_t firstValueSlot = ValueSlotOffset(isSplittable);
   const std::span<const std::uint64_t> values =
     slots.subspan(_run.resultSlot + firstValueSlot, entry.operationSlotCounts[operationIndex] - 1);
@@ -851,7 +866,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   call.tag = called->binding.tag;
   call.isSplittable = isSplittable;
   call.isWrite = operation.kind == PCode::OperationKind::Write;
-  call.isRetry = _run.isRetry;
+  call.attempt = _run.attempt;
   call.waitNanoseconds = isSplittable ? slots[_run.resultSlot + std::size_t{2}] : 0;
   call.hasCallee = called->binding.target == ImportTarget::Component;
 
@@ -875,12 +890,12 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   switch (fault)
   {
   case CallFault::None:
-    if (_run.isRetry && !RepeatsUnresolvedWrite(callerIndex, *called))
+    if (isOfUnresolvedWrite && !RepeatsUnresolvedWrite(callerIndex, *called))
     {
       detail = Detail::RetryDiffers;
       break;
     }
-    detail = CheckPassedHandles(callerIndex, interfaceIndex, *called, handleNumber, _run.isRetry);
+    detail = CheckPassedHandles(callerIndex, interfaceIndex, *called, handleNumber, isOfUnresolvedWrite);
     if (detail == Detail::None && !m_handles[callerIndex].HasRoomFor(ResultHandleCountMax(entry.description, operation, values)))
     {
       // As with the addresses of the results: room for what comes back is asked for before the other side runs.
@@ -896,8 +911,8 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   case CallFault::BadValue:
   case CallFault::TooLarge:
   case CallFault::ResultTooLarge:
-    // The write that is unresolved was none of these, so a retry that is one is another call.
-    detail = _run.isRetry ? Detail::RetryDiffers : DetailOf(fault);
+    // The write that is unresolved was none of these, so one that is asked about or for again is another call.
+    detail = isOfUnresolvedWrite ? Detail::RetryDiffers : DetailOf(fault);
     break;
   }
   for (const HandleValue& value : m_handleValues)
@@ -912,7 +927,7 @@ bool Instance::BeginCall(const MemberRun& _run, RunResult& _outResult) noexcept
   if (detail != Detail::None)
   {
     m_bytes.clear();
-    if (!_run.isRetry)
+    if (!isOfUnresolvedWrite)
     {
       MoveHandle(callerIndex, handleNumber, call.step.stateWhenNone);
     }
@@ -985,17 +1000,19 @@ void Instance::CallOut(CallRecord _call, const Endpoint& _called) noexcept
     const Endpoint& endpoint = *m_handles[_call.caller].Find(passed.callerNumber)->endpoint;
     m_outgoingHandles.push_back(PassedHandle{.binding = endpoint.binding, .state = endpoint.state});
   }
-  if (_call.isRetry)
+  if (_call.attempt != CallAttempt::First)
   {
-    // It is the call it repeats, and not a new one, so the calls after it are numbered as they would have been.
+    // It is the call it repeats or asks about, and not a new one, so the calls after it are numbered as they would have been.
     _call.entryNumber = _called.unresolved->entryNumber;
     _call.callNumber = _called.unresolved->callNumber;
   }
   else if (_call.isSplittable)
   {
     _call.entryNumber = m_entryNumber;
-    _call.callNumber = m_callCount;
-    ++m_callCount;
+    _call.callNumber = m_writeCount;
+    // How often a component reads or waits may differ when the same call is served again. Its writes must not get other
+    // numbers by that (ADR-116).
+    m_writeCount += _call.isWrite ? 1 : 0;
   }
   m_calls.push_back(std::move(_call));
   m_state = InstanceState::CallingOut;
@@ -1125,7 +1142,8 @@ AnswerStatus Instance::AnswerPending(Outcome _outcome, std::uint32_t _detail, st
     // After such an outcome a handle allows only what resolves it, and a fused link has nothing that does.
     return AnswerStatus::UnknownOnFused;
   }
-  if (call.isRetry && IsOnlyTheAttempt(_outcome, _detail))
+  if ((call.attempt == CallAttempt::Retry && IsOnlyTheAttempt(_outcome, _detail)) ||
+      (call.attempt == CallAttempt::LookUp && !AnswersALookUp(_outcome, _detail)))
   {
     return AnswerStatus::OnlyTheAttempt;
   }
@@ -1149,7 +1167,8 @@ AnswerStatus Instance::AnswerPending(Outcome _outcome, std::uint32_t _detail, st
       handle.holding = HandleHolding::Own;
     }
   }
-  const bool isSentWrite = call.isSplittable && call.isWrite && MayHaveBeenSent(_outcome);
+  // A lookup asks for no write. The one it asks about was counted when it was sent.
+  const bool isSentWrite = call.isSplittable && call.isWrite && call.attempt != CallAttempt::LookUp && MayHaveBeenSent(_outcome);
 
   // The detail is passed as it is: a provided interface is the runtime's own side, and may give NeuronCore's own
   // details as well as its interface's (ADR-009).

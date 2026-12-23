@@ -12,6 +12,7 @@
 #include "Crypto/SecureWipe.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "Rules/Intent.h"
+#include "Rules/LookUp.h"
 
 #include <algorithm>
 #include <array>
@@ -191,6 +192,34 @@ template <class Results, class Answer>
   return _outcome == PCode::Outcome::Unreachable;
 }
 
+/// What the store holds as answered under an intent, whichever of the two places holds it.
+[[nodiscard]] Rules::IntentRecord RecordOf(const std::optional<Encoding::ServedIntent>& _served, bool _hasRecord,
+                                           const ActivationRecord& _record) noexcept
+{
+  if (_served)
+  {
+    return {.isHeld = true, .fingerprint = _served->fingerprint};
+  }
+  return {.isHeld = _hasRecord && _record.answer.has_value(), .fingerprint = _record.fingerprint};
+}
+
+/// Whether an activation has a write that may have reached another machine.
+[[nodiscard]] bool HasSentOn(const ActivationRecord& _record) noexcept
+{
+  return std::ranges::any_of(_record.sent, [](const SentNote& _note) { return _note.receiver.has_value(); });
+}
+
+/// Whether an answer says for certain what became of a write that was asked of the store.
+[[nodiscard]] bool IsCertain(PCode::Outcome _outcome) noexcept
+{
+  return PCode::EffectOf(_outcome) != PCode::Effect::Unknown;
+}
+
+[[nodiscard]] StoredAnswer NeverHappenedAnswer() noexcept
+{
+  return {.outcome = PCode::Outcome::NotCommitted, .detail = DetailNumber(PCode::Detail::NeverHappened), .isWorkOwed = false, .values = {}};
+}
+
 /// What the change that created `_object` says, or nothing for any other change. An object is named by that change's
 /// hash, so which component an object runs is not the store's word.
 [[nodiscard]] std::optional<Encoding::CreateObject> ReadCreation(const Crypto::Hash256& _object,
@@ -286,6 +315,10 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
     if (Serving* serving = ServingOf(waiting.serving))
     {
       --serving->waitingCount;
+      if (_end && !IsNotSent(PCode::Outcome::Done, _end) && WritesToTheStore(*serving, waiting.what))
+      {
+        LeaveUnsettled(*serving);
+      }
       HandleServing(*serving, waiting.what, _record, _end);
     }
     return;
@@ -666,7 +699,6 @@ void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _
   serving.binding.app = _program.app;
   serving.binding.component = _program.component;
   serving.intent = ProgramIntent(_program, _number);
-  serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.programEndNanoseconds);
   serving.call.caller = _program.holder;
   serving.call.fingerprint = *serving.intent;
   serving.call.operation = PROGRAM_RUN;
@@ -694,6 +726,11 @@ void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanose
   {
     serving.intent = retry->intent;
     serving.endsAtNanoseconds = retry->endsAtNanoseconds;
+  }
+  else if (const auto* lookUp = std::get_if<Encoding::LookUp>(&_request.purpose))
+  {
+    serving.intent = lookUp->intent;
+    serving.endsAtNanoseconds = lookUp->endsAtNanoseconds;
   }
   serving.call = std::move(_request);
   Enqueue(std::move(serving));
@@ -783,26 +820,27 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
     Prepare(_serving);
     return;
   }
+  if (_serving.intent && (_serving.served || _serving.record.answer))
+  {
+    // Whatever was in doubt about the intent, the store has its answer now.
+    m_unsettled.erase(*_serving.intent);
+    m_closing.erase(*_serving.intent);
+  }
+  if (std::holds_alternative<Encoding::LookUp>(_serving.call.purpose))
+  {
+    JudgeLookUp(_serving);
+    return;
+  }
   const Rules::IntentRequest request{.fingerprint = _serving.call.fingerprint,
                                      .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND,
                                      .isMarkedRetry = std::holds_alternative<Encoding::Retry>(_serving.call.purpose)};
   const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
-                                 .forgottenThroughSeconds = 0};
-  // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and in the first stage
-  // no device is an heir, so this one is the receiver the intent is bound to.
-  Rules::IntentRecord record;
-  std::optional<StoredAnswer> stored;
-  if (_serving.served)
-  {
-    record = {.isHeld = true, .fingerprint = _serving.served->fingerprint};
-  }
-  else if (_serving.hasRecord && _serving.record.answer)
-  {
-    record = {.isHeld = true, .fingerprint = _serving.record.fingerprint};
-    stored = _serving.record.answer;
-  }
-  switch (Rules::JudgeRequest(request, record, Rules::ReceiverRole::Bound, true, time))
+                                 .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
+  // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and it says whether
+  // the intent was first sent here. If not, only a retry or a lookup comes, and neither starts the work.
+  const Rules::ReceiverRole role = _serving.call.isBoundHere ? Rules::ReceiverRole::Bound : Rules::ReceiverRole::Other;
+  switch (Rules::JudgeRequest(request, RecordOf(_serving.served, _serving.hasRecord, _serving.record), role, true, time))
   {
   case Rules::IntentDecision::Start:
     if (_serving.hasRecord && _serving.record.fingerprint != _serving.call.fingerprint)
@@ -810,23 +848,18 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
       FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
       return;
     }
+    if (_serving.intent && m_closing.contains(*_serving.intent))
+    {
+      // The record that it never happens may be stored or not. Until that is known it must not start.
+      FinishNone(_serving, PCode::Outcome::Busy);
+      return;
+    }
     // What an earlier run of this call noted as sent may have arrived, whatever this run goes on to do.
-    _serving.hasSentWrite = _serving.hasRecord && !_serving.record.sent.empty();
+    _serving.hasSentWrite = _serving.hasRecord && HasSentOn(_serving.record);
     ReadObject(_serving);
     return;
   case Rules::IntentDecision::AnswerFromRecord:
-    if (stored)
-    {
-      Finish(_serving, std::move(*stored));
-    }
-    else if (_serving.served)
-    {
-      AnswerFromStored(_serving, _serving.served->reply, _serving.served->fingerprint);
-    }
-    else
-    {
-      Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
-    }
+    AnswerFromRecord(_serving);
     return;
   case Rules::IntentDecision::RejectDifferent:
     FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
@@ -840,6 +873,140 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
     break;
   }
   FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+}
+
+void RuntimeCore::AnswerFromRecord(Serving& _serving) noexcept
+{
+  if (_serving.served)
+  {
+    AnswerFromStored(_serving, _serving.served->reply, _serving.served->fingerprint);
+  }
+  else if (_serving.record.answer)
+  {
+    Finish(_serving, *_serving.record.answer);
+  }
+  else
+  {
+    Finish(_serving, {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .isWorkOwed = false, .values = {}});
+  }
+}
+
+// ── Looking an outcome up ──
+
+bool RuntimeCore::WritesToTheStore(const Serving& _serving, What _what) noexcept
+{
+  // A first send does too: the note that it is sent is stored with it. A record of Close's is kept track of apart.
+  return _what == What::RecordStart || _what == What::Commit || _what == What::CommitKept ||
+         (_what == What::Send && _serving.callOut && _serving.callOut->isWrite && !_serving.callOut->isRetrySend &&
+          _serving.callOut->request.attempt != PCode::CallAttempt::LookUp);
+}
+
+void RuntimeCore::JudgeLookUp(Serving& _serving) noexcept
+{
+  if (!_serving.intent)
+  {
+    return;
+  }
+  const Crypto::Hash256& intent = *_serving.intent;
+  const Rules::LookUpRequest request{.fingerprint = _serving.call.fingerprint,
+                                     .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND};
+  Rules::IntentTrace trace{.record = RecordOf(_serving.served, _serving.hasRecord, _serving.record)};
+  if (!trace.record.isHeld && _serving.hasRecord && _serving.record.fingerprint != _serving.call.fingerprint)
+  {
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
+    return;
+  }
+  // An activation that noted a write as sent and has no answer stays open for good: what it sent may have happened.
+  trace.isOpen = HasSentOn(_serving.record) || m_hasLostTrack || m_unsettled.contains(intent) ||
+                 std::ranges::any_of(m_servings, [&_serving, &intent](const auto& _entry)
+                                     { return _entry.first != _serving.id && _entry.second.intent == intent; });
+  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+                                 .longestEndSeconds = m_settings.longestEndSeconds,
+                                 .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
+  // The broker checked the caller's authority afresh, as for a retry (ADR-111).
+  switch (Rules::JudgeLookUp(request, trace, _serving.call.isBoundHere ? Rules::ReceiverRole::Bound : Rules::ReceiverRole::Other, true,
+                             time, m_settings.skewSeconds))
+  {
+  case Rules::LookUpDecision::AnswerFromRecord:
+    AnswerFromRecord(_serving);
+    return;
+  case Rules::LookUpDecision::RejectDifferent:
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::RetryDiffers));
+    return;
+  case Rules::LookUpDecision::CloseThenNever:
+    Close(_serving);
+    return;
+  case Rules::LookUpDecision::RejectCaller:
+  case Rules::LookUpDecision::StillUnknown:
+    break;
+  }
+  FinishNone(_serving, PCode::Outcome::NeedsChecking, DetailNumber(PCode::Detail::StillUnknown));
+}
+
+void RuntimeCore::Close(Serving& _serving) noexcept
+{
+  if (!_serving.intent)
+  {
+    return;
+  }
+  const Crypto::Hash256& intent = *_serving.intent;
+  if (!m_closing.contains(intent) && m_closing.size() >= m_settings.unsettledIntentsMax)
+  {
+    FinishNone(_serving, PCode::Outcome::NeedsChecking, DetailNumber(PCode::Detail::StillUnknown));
+    return;
+  }
+  // A copy of the request may still arrive, after a restart and by a clock that was put back. So the answer is stored
+  // under the intent before anyone is told, and every later copy gets it.
+  m_closing.insert(intent);
+  _serving.stage = Stage::Committing;
+  _serving.answer = NeverHappenedAnswer();
+  _serving.record.answer = _serving.answer;
+  const Crypto::Hash256 name = ActivationRecordName(intent);
+  AskFor(_serving, Neighbor::Store,
+         Encoding::WriteRuntimeToStore(
+           Encoding::CommitKeptValues{.set = {{.name = name, .bytes = SealedRecord(name, _serving.record)}}, .forget = {}}),
+         What::Close);
+}
+
+void RuntimeCore::OnClosed(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
+{
+  const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+  const bool isStored = !_end && DoneResultsOf<Encoding::KeptValuesCommitted>(answer).has_value();
+  if (_serving.intent &&
+      (isStored || IsNotSent(PCode::Outcome::Done, _end) || (!_end && answer && PCode::EffectOf(answer->outcome) == PCode::Effect::None)))
+  {
+    m_closing.erase(*_serving.intent);
+  }
+  if (isStored)
+  {
+    Finish(_serving, std::move(_serving.answer));
+    return;
+  }
+  FinishNone(_serving, PCode::Outcome::NeedsChecking, DetailNumber(PCode::Detail::StillUnknown));
+}
+
+void RuntimeCore::LeaveUnsettled(const Serving& _serving) noexcept
+{
+  if (!_serving.intent || m_unsettled.contains(*_serving.intent))
+  {
+    return;
+  }
+  if (m_unsettled.size() >= m_settings.unsettledIntentsMax)
+  {
+    m_hasLostTrack = true;
+    return;
+  }
+  m_unsettled.insert(*_serving.intent);
+}
+
+void RuntimeCore::LeaveUnsettledWhatIsOut(const Serving& _serving) noexcept
+{
+  const std::uint64_t id = _serving.id;
+  if (std::ranges::any_of(m_waiting, [id, &_serving](const auto& _entry)
+                          { return _entry.second.serving == id && WritesToTheStore(_serving, _entry.second.what); }))
+  {
+    LeaveUnsettled(_serving);
+  }
 }
 
 void RuntimeCore::ReadObject(Serving& _serving) noexcept
@@ -1357,8 +1524,16 @@ void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _
     outcome = answer ? answer->outcome : outcome;
     detail = answer ? answer->detail : 0;
   }
+  if (!isDone && (!IsCertain(outcome) || outcome == PCode::Outcome::Done))
+  {
+    LeaveUnsettled(_serving);
+  }
   if (isDone)
   {
+    if (_serving.intent)
+    {
+      m_unsettled.erase(*_serving.intent);
+    }
     for (const KeptIntentRecord& kept : _serving.stagedKept)
     {
       TakeKept(kept);
@@ -1452,6 +1627,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
     }
   }
   const bool isPlain = !isProgram && _serving.programNumber == 0;
+  LeaveUnsettledWhatIsOut(_serving);
   std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id; });
   m_servings.erase(id);
   if (!isPlain)
@@ -1744,8 +1920,13 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::RecordStart:
     if (_serving.callOut)
     {
-      if (!DoneResultsOf<Encoding::KeptValuesCommitted>(Encoding::ReadRuntimeToStoreAnswer(_record)))
+      const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+      if (!DoneResultsOf<Encoding::KeptValuesCommitted>(answer))
       {
+        if (!_end && (!answer || PCode::EffectOf(answer->outcome) != PCode::Effect::None))
+        {
+          LeaveUnsettled(_serving);
+        }
         // The start could not be stored, so nothing is sent (Design/ActiveObjects.md, "Calls").
         AnswerCallOut(_serving, PCode::Outcome::Unreachable, 0);
         return;
@@ -1859,6 +2040,9 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::CommitKept:
     OnCommitted(_serving, _record, _end);
     return;
+  case What::Close:
+    OnClosed(_serving, _record, _end);
+    return;
   case What::Ignored:
   case What::KeepingKey:
   case What::ListKept:
@@ -1951,9 +2135,40 @@ void RuntimeCore::AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std:
   {
     return;
   }
+  if (PCode::EffectOf(_outcome) == PCode::Effect::None)
+  {
+    NoteThatNothingHappened(_serving, _outcome, _detail);
+  }
   const std::uint64_t call = _serving.callOut->call;
   _serving.callOut.reset();
   AnswerInstance(_serving.instance, call, _outcome, _detail, std::move(_values));
+}
+
+void RuntimeCore::NoteThatNothingHappened(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  // Only a write that got as far as having a fingerprint: what is refused before that is refused again in the next run.
+  if (!_serving.callOut || !_serving.callOut->isWrite || _serving.callOut->fingerprint == Crypto::Hash256{})
+  {
+    return;
+  }
+  const CallOutState& callOut = *_serving.callOut;
+  const std::uint64_t callNumber = callOut.request.callNumber;
+  auto found = std::ranges::lower_bound(_serving.record.sent, callNumber, {}, &SentNote::callNumber);
+  if (found == _serving.record.sent.end() || found->callNumber != callNumber)
+  {
+    if (_serving.record.sent.size() >= SENT_NOTES_MAX)
+    {
+      return;
+    }
+    found = _serving.record.sent.insert(found,
+                                        SentNote{.callNumber = callNumber, .fingerprint = callOut.fingerprint, .receiver = {}, .told = {}});
+  }
+  if (_serving.unsentCalls.contains(callNumber))
+  {
+    found->receiver.reset();
+  }
+  // It becomes durable with the next write that is sent, and before that nothing rests on it.
+  found->told = NothingHappened{.outcome = _outcome, .detail = _detail};
 }
 
 void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
@@ -2001,7 +2216,8 @@ void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::u
                                   .isWrite = false,
                                   .candidates = {},
                                   .nextCandidate = 0,
-                                  .isRetrySend = false};
+                                  .isRetrySend = false,
+                                  .endsAtNanoseconds = 0};
   ContinueCallOut(*serving);
 }
 
@@ -2012,7 +2228,12 @@ void RuntimeCore::AbandonCallOut(Serving& _serving) noexcept
     return;
   }
   const CallOutState& callOut = *_serving.callOut;
-  if (callOut.isWrite && std::holds_alternative<RemoteBinding>(_serving.handles[callOut.binding]))
+  if (callOut.request.attempt == PCode::CallAttempt::LookUp)
+  {
+    // It was a question, and changed nothing. What it asked about is no longer something to keep.
+    _serving.lastWrite.reset();
+  }
+  else if (callOut.isWrite && std::holds_alternative<RemoteBinding>(_serving.handles[callOut.binding]))
   {
     // The instance saw *timed out*. If the write has a note it was handed to the broker, and may still go out after
     // this: it stays with the receiver the note names, and whoever keeps it sends it there, marked.
@@ -2025,10 +2246,12 @@ void RuntimeCore::AbandonCallOut(Serving& _serving) noexcept
                                    .binding = callOut.binding,
                                    .operation = callOut.request.operation,
                                    .values = callOut.request.values,
-                                   .receiver = wasSent ? std::optional(note->receiver) : std::nullopt,
+                                   .receiver = wasSent ? note->receiver : std::nullopt,
+                                   .endsAtNanoseconds = wasSent ? note->endsAtNanoseconds : 0,
                                    .isKept = false};
   }
   // Whatever was asked for that call is answered to nobody: a late answer must not be taken for the next call's.
+  LeaveUnsettledWhatIsOut(_serving);
   const std::uint64_t id = _serving.id;
   const auto erased =
     std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id && _entry.second.what != What::Enter; });
@@ -2250,7 +2473,7 @@ void RuntimeCore::KeeperCall(Serving& _serving) noexcept
   kept.receiver = write.receiver;
   kept.wasSent = write.receiver.has_value();
   // Its end is set at the first attempt that is sent, and the activation's own attempt was one if it was sent.
-  kept.endsAtNanoseconds = kept.wasSent ? _serving.endsAtNanoseconds : 0;
+  kept.endsAtNanoseconds = write.endsAtNanoseconds;
   _serving.stagedKept.push_back(std::move(kept));
   write.isKept = true;
   AnswerCallOut(_serving, PCode::Outcome::Done, 0);
@@ -2304,34 +2527,101 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
         {.outcome = PCode::Outcome::NeedsChecking, .detail = DetailNumber(PCode::Detail::RetryDiffers), .isWorkOwed = false, .values = {}});
       return;
     }
+    if (request.attempt == PCode::CallAttempt::LookUp)
+    {
+      LookUpRemote(_serving, note);
+      return;
+    }
     if (note == nullptr && _serving.record.sent.size() >= SENT_NOTES_MAX)
     {
       AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
       return;
     }
   }
-  if (_serving.intent && !_serving.hasRecord)
+  if (request.attempt == PCode::CallAttempt::LookUp)
   {
-    // Where the activation started is stored before its first call out.
-    AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(
-             Encoding::CommitKeptValues{.set = {{.name = ActivationRecordName(*_serving.intent),
-                                                 .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)}},
-                                        .forget = {}}),
-           What::RecordStart);
+    // Nothing became of a read, so there is nothing to ask.
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
     return;
   }
-  if (note != nullptr && !_serving.unsentCalls.contains(request.callNumber))
+  if (note != nullptr && note->told)
+  {
+    // An earlier run told the component that nothing happened, and what it did next rests on that.
+    const NothingHappened told = *note->told;
+    _serving.lastWrite = LastWrite{.callNumber = request.callNumber,
+                                   .outcome = told.outcome,
+                                   .binding = callOut.binding,
+                                   .operation = request.operation,
+                                   .values = request.values,
+                                   .receiver = note->receiver,
+                                   .endsAtNanoseconds = note->endsAtNanoseconds,
+                                   .isKept = false};
+    AnswerCallOut(_serving, told.outcome, told.detail);
+    return;
+  }
+  if (_serving.intent && !_serving.hasRecord)
+  {
+    // Where the activation started is stored before its first call out, and within that call's time: a program the
+    // installation starts has no deadline of its own.
+    ++_serving.waitingCount;
+    Ask(Neighbor::Store, 0,
+        Encoding::WriteRuntimeToStore(
+          Encoding::CommitKeptValues{.set = {{.name = ActivationRecordName(*_serving.intent),
+                                              .bytes = SealedRecord(ActivationRecordName(*_serving.intent), _serving.record)}},
+                                     .forget = {}}),
+        callOut.deadlineNanoseconds, {.what = What::RecordStart, .serving = _serving.id, .kept = {}});
+    return;
+  }
+  if (note != nullptr && note->receiver && !_serving.unsentCalls.contains(request.callNumber))
   {
     // It was sent before, by this run or by an earlier one, and stays with its receiver.
-    callOut.candidates = {note->receiver};
+    callOut.candidates = {*note->receiver};
     callOut.isRetrySend = true;
+    callOut.endsAtNanoseconds = note->endsAtNanoseconds;
     SendRemote(_serving);
     return;
   }
   ++_serving.waitingCount;
   Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = remote.capability.object}),
       callOut.deadlineNanoseconds, {.what = What::Hosts, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::LookUpRemote(Serving& _serving, const SentNote* _note) noexcept
+{
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  CallOutState& callOut = *_serving.callOut;
+  if (_note == nullptr || !_note->receiver || _serving.unsentCalls.contains(callOut.request.callNumber))
+  {
+    // The runtime knows of no attempt that was sent, and the component says there was one. Nobody can be asked.
+    OnLookedUp(_serving, PCode::Outcome::NeedsChecking, 0, {});
+    return;
+  }
+  // The question goes to the receiver the first attempt went to and to nobody else, and says what was sent and when it
+  // was to end.
+  callOut.candidates = {*_note->receiver};
+  callOut.endsAtNanoseconds = _note->endsAtNanoseconds;
+  SendRemote(_serving);
+}
+
+void RuntimeCore::OnLookedUp(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept
+{
+  // It happened, or it never will: the write is settled either way, and there is nothing left that could be kept.
+  _serving.lastWrite.reset();
+  if (PCode::EffectOf(_outcome) == PCode::Effect::Done ||
+      (_outcome == PCode::Outcome::NotCommitted && _detail == DetailNumber(PCode::Detail::NeverHappened)))
+  {
+    AnswerCallOut(_serving, _outcome, _detail, std::move(_values));
+    return;
+  }
+  // Everything else says something of the question and nothing of the write. That the caller may no longer ask is said,
+  // because waiting does not help it.
+  const bool isCapability = _outcome == PCode::Outcome::Rejected && (_detail == DetailNumber(PCode::Detail::CapabilityInvalid) ||
+                                                                     _detail == DetailNumber(PCode::Detail::CapabilityExpired) ||
+                                                                     _detail == DetailNumber(PCode::Detail::CapabilityRevoked));
+  AnswerCallOut(_serving, PCode::Outcome::NeedsChecking, isCapability ? _detail : DetailNumber(PCode::Detail::StillUnknown));
 }
 
 void RuntimeCore::SendRemote(Serving& _serving) noexcept
@@ -2361,9 +2651,13 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   {
     const Crypto::Hash256 intent = *_serving.intent;
     const Crypto::Hash256 derived = Encoding::DeriveIntent(intent, callOut.request.callNumber);
-    if (callOut.isRetrySend)
+    if (callOut.request.attempt == PCode::CallAttempt::LookUp)
     {
-      send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
+      send.purpose = Encoding::LookUp{.intent = derived, .endsAtNanoseconds = callOut.endsAtNanoseconds, .boundTo = receiver};
+    }
+    else if (callOut.isRetrySend)
+    {
+      send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = callOut.endsAtNanoseconds, .boundTo = receiver};
     }
     else
     {
@@ -2374,8 +2668,14 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
         found = _serving.record.sent.insert(
           std::ranges::upper_bound(_serving.record.sent, callOut.request.callNumber, {}, &SentNote::callNumber), SentNote{});
       }
-      *found = {.callNumber = callOut.request.callNumber, .fingerprint = callOut.fingerprint, .receiver = receiver};
-      send.purpose = Encoding::FirstSend{.intent = derived, .endsAtNanoseconds = _serving.endsAtNanoseconds};
+      // Nobody waits for a program with a deadline, and it may run for longer than its writes may stay open.
+      const std::uint64_t end = _serving.program ? After(WallNanoseconds(), m_settings.programEndNanoseconds) : _serving.endsAtNanoseconds;
+      *found = {.callNumber = callOut.request.callNumber,
+                .fingerprint = callOut.fingerprint,
+                .receiver = receiver,
+                .endsAtNanoseconds = end,
+                .told = std::nullopt};
+      send.purpose = Encoding::FirstSend{.intent = derived, .endsAtNanoseconds = end};
       send.kept.push_back({.name = ActivationRecordName(intent), .bytes = SealedRecord(ActivationRecordName(intent), _serving.record)});
     }
   }
@@ -2408,6 +2708,16 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
     {
       outcome = PCode::Outcome::TimedOut; // an answer that says done and holds nothing says nothing
     }
+  }
+  if (callOut.request.attempt == PCode::CallAttempt::LookUp)
+  {
+    OnLookedUp(_serving, outcome, detail, std::move(values));
+    return;
+  }
+  if (!_end && !IsCertain(outcome) && WritesToTheStore(_serving, What::Send))
+  {
+    // The broker may not know either whether the note was stored.
+    LeaveUnsettled(_serving);
   }
   const bool isNotSent = IsNotSent(outcome, _end);
   const std::uint64_t callNumber = callOut.request.callNumber;
@@ -2448,7 +2758,8 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
                                    .binding = callOut.binding,
                                    .operation = callOut.request.operation,
                                    .values = callOut.request.values,
-                                   .receiver = wasSent ? std::optional(note->receiver) : std::nullopt,
+                                   .receiver = wasSent ? note->receiver : std::nullopt,
+                                   .endsAtNanoseconds = wasSent ? note->endsAtNanoseconds : 0,
                                    .isKept = false};
   }
   AnswerCallOut(_serving, outcome, detail, std::move(values));
@@ -2690,7 +3001,9 @@ void RuntimeCore::SendKept(Kept& _kept) noexcept
   const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
   if (_kept.record.wasSent)
   {
-    send.purpose = Encoding::Retry{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.record.endsAtNanoseconds};
+    send.purpose = Encoding::Retry{.intent = _kept.record.intent,
+                                   .endsAtNanoseconds = _kept.record.endsAtNanoseconds,
+                                   .boundTo = _kept.record.receiver.value_or(send.receiver)};
   }
   else
   {

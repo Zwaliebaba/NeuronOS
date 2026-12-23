@@ -67,7 +67,7 @@ enum class Effect : std::uint8_t
   return Effect::Unknown;
 }
 
-/// The details NeuronCore gives itself. Numbers 17 to 255 are kept for it, and an interface's own begin at 256.
+/// The details NeuronCore gives itself. Numbers 20 to 255 are kept for it, and an interface's own begin at 256.
 enum class Detail : std::uint32_t
 {
   None = 0,
@@ -85,8 +85,11 @@ enum class Detail : std::uint32_t
   CapabilityExpired = 12,
   CapabilityRevoked = 13,
   Faulted = 14,
-  NotPublished = 15, // no publication you signed holds the component
-  LinkMismatch = 16  // the app's links are not those its components declare
+  NotPublished = 15,  // no publication you signed holds the component
+  LinkMismatch = 16,  // the app's links are not those its components declare
+  NeverHappened = 17, // a lookup's: the write did not happen, and never will
+  StillUnknown = 18,  // a lookup's: what became of the write is not known yet, or not to whoever was asked
+  RetryAllowed = 19   // `lookupi` on a write that may still be retried, which finds out and carries it out
 };
 
 inline constexpr std::uint32_t DETAIL_FIRST_OF_AN_INTERFACE = 256;

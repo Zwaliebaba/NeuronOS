@@ -110,6 +110,14 @@ struct Scene
     return *Encoding::ReadAnswerRecord(lastAnswer.answer);
   }
 
+  /// The same call as a question about what became of it, where it was first sent to this device.
+  [[nodiscard]] Encoding::CallRecord LookUp(std::size_t _boundTo = CENTER) const
+  {
+    Encoding::CallRecord call = Call();
+    call.purpose = Encoding::LookUp{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = house.devices[_boundTo].name};
+    return call;
+  }
+
   void Refuses(const Encoding::PeerCall& _call, std::uint32_t _detail, Outcome _outcome = Outcome::Rejected)
   {
     const Encoding::AnswerRecord answer = Send(_call);
@@ -316,9 +324,13 @@ public:
           : scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}}, 1);
       const auto taken = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{event}});
       Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{Encoding::RecordVerdict::Taken});
-      // The session itself takes nothing from it any more, so the call ends without an answer.
-      const auto end = scene.machine.AskAsStranger(0, *Encoding::WritePeerRequest(scene.Sign(scene.Call())));
-      Assert::IsFalse(end.outcome == Session::RequestOutcome::Answered);
+      // The session itself takes nothing from it any more, so the call ends without an answer, and so does a question
+      // about what became of an earlier one.
+      for (const Encoding::CallRecord& call : {scene.Call(), scene.LookUp()})
+      {
+        const auto end = scene.machine.AskAsStranger(0, *Encoding::WritePeerRequest(scene.Sign(call)));
+        Assert::IsFalse(end.outcome == Session::RequestOutcome::Answered);
+      }
       Assert::IsTrue(scene.machine.At(0).served.empty());
       Assert::IsFalse(scene.machine.At(0).viewsTold.empty(), L"the runtime was not told");
     }
@@ -332,6 +344,37 @@ public:
     scene.token = scene.house.Token(CENTER, ObjectPrincipal(scene.house.starter), scene.house.counter, RIGHT_READ);
     scene.attached.back() = scene.token;
     scene.Refuses(scene.Call(), DetailOf(Detail::CapabilityInvalid));
+    scene.Refuses(scene.LookUp(), DetailOf(Detail::CapabilityInvalid));
+  }
+
+  TEST_METHOD(ALookupReachesTheRuntimeAsWhatItIs)
+  {
+    Scene scene;
+    Encoding::CallRecord first = scene.Call();
+    first.purpose = Encoding::FirstSend{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY};
+    first.route.place = Encoding::ChainPlace{.number = 1, .previous = {}};
+    Assert::IsTrue(scene.Send(scene.Sign(first)).outcome == Outcome::Done);
+    Assert::IsTrue(scene.Send(scene.Sign(scene.LookUp(CENTER))).outcome == Outcome::Done);
+    Assert::IsTrue(scene.Send(scene.Sign(scene.LookUp(LAPTOP))).outcome == Outcome::Done);
+    const auto& served = scene.machine.At(0).served;
+    Assert::AreEqual(std::size_t{3}, served.size());
+    Assert::IsTrue(served[1].purpose == scene.LookUp(CENTER).purpose && served[2].purpose == scene.LookUp(LAPTOP).purpose);
+    Assert::IsTrue(served[0].fingerprint == served[1].fingerprint, L"it is about the request that was sent");
+    Assert::IsTrue(served[0].isBoundHere && served[1].isBoundHere);
+    Assert::IsFalse(served[2].isBoundHere, L"the caller says that it was sent to another device");
+  }
+
+  TEST_METHOD(TheRuntimeIsToldWhetherARetryWasFirstSentHere)
+  {
+    for (const std::size_t boundTo : {std::size_t{CENTER}, std::size_t{LAPTOP}})
+    {
+      Scene scene;
+      Encoding::CallRecord retry = scene.Call();
+      retry.purpose =
+        Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[boundTo].name};
+      Assert::IsTrue(scene.Send(scene.Sign(retry)).outcome == Outcome::Done);
+      Assert::AreEqual(boundTo == CENTER, scene.machine.At(0).served.back().isBoundHere);
+    }
   }
 
   TEST_METHOD(ACallWhoseTokenIsNowhere)
@@ -438,7 +481,8 @@ public:
       call.route.answerBytesMax = 1010; // the runtime's answer fits in it, and the record of it does not
       if (!isRead)
       {
-        call.purpose = Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY};
+        call.purpose =
+          Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[CENTER].name};
       }
       const Encoding::AnswerRecord answer = scene.Send(scene.Sign(call));
       Assert::IsFalse(answer.outcome == Outcome::Done);

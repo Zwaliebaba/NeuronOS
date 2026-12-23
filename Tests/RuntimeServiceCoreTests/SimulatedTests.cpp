@@ -86,7 +86,7 @@ public:
       Encoding::CallPurpose purpose = Encoding::FirstSend{.intent = INTENT, .endsAtNanoseconds = end};
       if (attempt != 0)
       {
-        purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = end};
+        purpose = Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = end, .boundTo = EDGE};
       }
       const std::uint64_t number = attempt + 1;
       desk.toServe.push_back({.number = number,

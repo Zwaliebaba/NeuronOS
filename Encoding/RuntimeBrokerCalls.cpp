@@ -141,6 +141,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _call.purpose);
   _archive.Enumerated(_call.evidence);
   DescribeName(_archive, _call.fingerprint);
+  _archive.Flag(_call.isBoundHere);
+  _archive.Require(_call.isBoundHere || std::holds_alternative<Retry>(_call.purpose) || std::holds_alternative<LookUp>(_call.purpose),
+                   EncodingFault::Contradiction);
   DescribeGranted(_archive, _call.passedHandles);
   _archive.Bytes(_call.values, 0, REMOTE_VALUES_BYTES_MAX);
 }

@@ -38,12 +38,25 @@ public:
   std::uint64_t stepCount = 0;
   std::uint64_t crashCount = 0;
 
+  /// How long an instance waits for the answer to a call of its own.
+  std::uint64_t instanceWaitNanoseconds = 5 * ONE_SECOND;
+  /// How long after it was asked for something arrives that the world has as late.
+  std::uint64_t lateNanoseconds = 200 * ONE_SECOND;
+  /// How far the wall clock is put back whenever the installation ends and starts again.
+  std::uint64_t putBackAtCrashNanoseconds = 0;
+  void PutClockBack(std::uint64_t _nanoseconds) noexcept
+  {
+    m_putBack += _nanoseconds;
+  }
+
   /// A call for an active object here, as the broker hands it over. Answers with its number.
   std::uint64_t Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds);
   [[nodiscard]] const CallerAnswer* AnswerOf(std::uint64_t _call) const;
 
   /// Takes steps until nothing is queued and nothing is due before the horizon, which is counted from now.
   void Run(std::uint64_t _horizonNanoseconds = 0);
+  /// The same, and the time has passed also where nothing was due.
+  void PassQuietly(std::uint64_t _nanoseconds);
   void Crash();
 
   /// The store tells the runtime something, as it does when another device's word arrives.
@@ -55,12 +68,12 @@ public:
   }
   [[nodiscard]] std::uint64_t WallNanoseconds() const noexcept
   {
-    return WALL_START + m_now;
+    return WALL_START + m_now - m_putBack;
   }
 
-private:
   static constexpr std::uint64_t WALL_START = std::uint64_t{1'800'000'000} * ONE_SECOND;
 
+private:
   struct ToWorld
   {
     RuntimeServiceCore::OutgoingCall call;
@@ -89,12 +102,21 @@ private:
     FakeInstance fake;
     std::uint64_t enterTag = 0;
     std::uint64_t lastCall = 0;
+    std::uint64_t lastCallNumber = 0; // the number the component gave it
+  };
+  struct Late
+  {
+    std::uint64_t atNanoseconds = 0;
+    Item item;
+    bool isWrite = false; // to the store, so it ends with the installation; a call from elsewhere does not
   };
 
   [[nodiscard]] RuntimeServiceCore::Moment Moment() const;
   void StartCore();
   void Drain();
   void Take(Item _item);
+  /// Whether a call to a service is one of those whose answer does not come, or that arrive late.
+  [[nodiscard]] bool TakesFault(const RuntimeServiceCore::OutgoingCall& _call);
   void ToInstance(const RuntimeServiceCore::OutgoingCall& _call);
   void StepApp(std::uint64_t _number);
   bool PassTime(std::uint64_t _until);
@@ -108,6 +130,8 @@ private:
   std::map<std::uint64_t, CallerAnswer> m_answers;
   std::set<std::uint64_t> m_openCalls;
   std::map<std::uint64_t, std::uint64_t> m_localCalls; // calls the broker handed back to this machine, and the core's tag for each
+  std::deque<Late> m_late;
+  std::uint64_t m_putBack = 0;
   std::uint64_t m_lastCall = 0;
   std::uint64_t m_now = ONE_SECOND;
 };

@@ -56,7 +56,8 @@ static bool Read(Tally* _tally)
   return result.outcome == NcOutcomeDone;
 }
 
-static bool Record(Tally* _tally)
+/// Records the amount, and says in `_outNeverHappened` when it is known that this write never will.
+static bool RecordOnce(Tally* _tally, bool* _outNeverHappened)
 {
   int64_t value = 0;
   uint32_t isOwed = 0;
@@ -67,13 +68,28 @@ static bool Record(Tally* _tally)
     EndLine();
     result = NC_RETRY(TallyRecord(_tally, CALL_WAIT_NANOSECONDS, 1, &value, &isOwed));
   }
+  if (result.outcome == NcOutcomeNeedsChecking)
+  {
+    // It is not asked for again. What became of it can still be looked up.
+    PrintOutcome("record", result);
+    EndLine();
+    result = NC_LOOK_UP(TallyRecord(_tally, CALL_WAIT_NANOSECONDS, 1, &value, &isOwed));
+  }
   PrintOutcome("record", result);
   if (result.outcome == NcOutcomeDone)
   {
     printf(", the tally is %lld%s", (long long)value, isOwed != 0 ? ", the post is owed" : "");
   }
   EndLine();
+  *_outNeverHappened = result.outcome == NcOutcomeNotCommitted && result.detail == NcDetailNeverHappened;
   return result.outcome == NcOutcomeDone;
+}
+
+static bool Record(Tally* _tally)
+{
+  bool neverHappened = false;
+  // A write that never happened may be made again: it is another write, and can't be there twice.
+  return RecordOnce(_tally, &neverHappened) || (neverHappened && RecordOnce(_tally, &neverHappened));
 }
 
 /// Prints each state the object takes, until it owes nothing and is synced.
