@@ -118,6 +118,13 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
     _onAnswer(Refused(Outcome::Rejected, DetailOf(PCode::Detail::CapabilityInvalid)));
     return;
   }
+  // While the identity is contested nothing that rests on root authority counts, so no root key is asked to sign for
+  // nothing. A removal is the exception: it stays in force for what it voids (Design/Identity.md, "Root keys").
+  if (judged.isContested && !std::holds_alternative<Encoding::RemoveWish>(_asked.wish))
+  {
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::IdentityContested)));
+    return;
+  }
   const auto isKnown = [&judged](const Crypto::Hash256& _device) { return Rules::StandingOf(judged, _device).isYours; };
 
   if (const auto* added = std::get_if<Encoding::AddDevice>(&_asked.wish))

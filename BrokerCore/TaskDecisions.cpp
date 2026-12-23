@@ -126,6 +126,10 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
   {
     return std::unexpected(task.error());
   }
+  if (identity.log.Judged().isContested)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::IdentityContested)); // no approval counts now, so none is worth a touch
+  }
   Encoding::Approval approval{.task = _draft.task,
                               .approvedBy = _draft.rootKey,
                               .signer = identity.signer->Name(),
@@ -234,6 +238,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeGiven(const Enc
   if (const auto task = JudgeTask(approval->task); !task)
   {
     return std::unexpected(task.error());
+  }
+  if (identity.log.Judged().isContested)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::IdentityContested));
   }
   if (const auto checked = identity.authority.CheckApproval(*approval); !checked)
   {

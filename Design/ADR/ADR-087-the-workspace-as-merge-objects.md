@@ -109,6 +109,7 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
 |---|---|
 | *Waiting for approval*, 213 | a node, and no approval in force covers this |
 | *Rejected*, 207 | a node or an approval, and this device has not heard of your others within a day |
+| *Rejected*, 210 | an approval, and your two root keys contradict each other: none counts until that is settled |
 | *Rejected*, 214 | a rented node, and the task is sensitive |
 | *Rejected*, 215 | this very request was carried out, and has been withdrawn since |
 | *Rejected*, 198 | another device decides the task |

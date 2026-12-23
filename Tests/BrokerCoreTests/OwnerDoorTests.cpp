@@ -24,9 +24,20 @@ using PCode::Outcome;
 /// One broker with nothing else on the network.
 struct Desk
 {
-  explicit Desk(std::size_t _self)
-    : machine(house, {_self})
+  explicit Desk(std::size_t _self, const std::function<void(Household&)>& _prepare = {})
+    : house(Prepared(_prepare)),
+      machine(house, {_self})
   {
+  }
+
+  [[nodiscard]] static Household Prepared(const std::function<void(Household&)>& _prepare)
+  {
+    Household prepared;
+    if (_prepare)
+    {
+      _prepare(prepared);
+    }
+    return prepared;
   }
 
   void Start()
@@ -235,6 +246,40 @@ public:
     desk.machine.SetWallClock(WALL_START + 5 * HOUR);
     Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().timeNanoseconds >= WALL_START + 5 * HOUR; }, 600 * SECOND));
     Assert::IsTrue(kept().loweredToNanoseconds == LOWERED_TO_NANOSECONDS);
+  }
+
+  TEST_METHOD(WhileTheIdentityIsContestedNoRootKeyIsAskedToSign)
+  {
+    // Each root key replaces the other, neither knowing of the other's event.
+    Encoding::SignedRecord rival;
+    Desk desk(CENTER,
+              [&rival](Household& _house)
+              {
+                rival =
+                  _house.RootEvent(Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1);
+                _house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
+              });
+    desk.Start();
+    const auto taken = desk.machine.AskAsStore(0, Encoding::TakeKeyEvents{{rival}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{Encoding::RecordVerdict::Taken});
+    Assert::IsTrue(desk.Done<Encoding::DevicesKnown>(Encoding::AskDevices{}).isContested);
+
+    const Hash256 rootKey = desk.house.rootKeys[0].Name();
+    const Hash256 laptop = desk.house.devices[LAPTOP].name;
+    desk.Refuses(Encoding::AskPrepare{.rootKey = rootKey, .wish = Encoding::LowerTimeFloor{WALL_START}},
+                 DetailOf(ServiceDetail::IdentityContested));
+    desk.Refuses(
+      Encoding::AskPrepare{.rootKey = rootKey, .wish = Encoding::LiftWish{.device = laptop, .accepted = Encoding::AcceptNothing{}}},
+      DetailOf(ServiceDetail::IdentityContested));
+    // A removal is still prepared and taken, and it is in force: contesting the identity brings nothing back.
+    const auto prepared = desk.Done<Encoding::EventPrepared>(
+      Encoding::AskPrepare{.rootKey = rootKey, .wish = Encoding::RemoveWish{.device = laptop, .isInherited = false, .keeps = {}}});
+    Assert::IsTrue(desk.Done<Encoding::EventSubmitted>(Encoding::AskSubmit{desk.Sign(prepared)}).verdict == Encoding::RecordVerdict::Taken);
+    Assert::IsTrue(desk.Known(LAPTOP).isRemoved);
+    // What needs no root key carries on: the person at this device still suspends another.
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done),
+                     static_cast<std::uint32_t>(desk.Ask(Encoding::AskSuspend{desk.house.devices[EDGE].name}).outcome));
+    Assert::IsFalse(desk.Store().isBroken);
   }
 
   TEST_METHOD(AnEventNoRootKeySignedIsNotTaken)

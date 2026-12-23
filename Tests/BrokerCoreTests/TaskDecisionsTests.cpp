@@ -43,7 +43,8 @@ struct Talk
   };
   std::deque<Asked> asked;
   bool isReady = false;
-  bool hasHeardOfOthers = true; // of another device's key events, when it starts
+  bool hasHeardOfOthers = true;                   // of another device's key events, when it starts
+  std::vector<Encoding::SignedRecord> heard = {}; // the key events it hears of then
 };
 
 /// The one part of the broker under test, with what it needs around it and nothing else.
@@ -129,6 +130,7 @@ private:
   void HearOfOthers()
   {
     BrokerCore::LocalIdentity& identity = *m_service->identity;
+    static_cast<void>(identity.log.TakeEvents(m_talk.heard));
     if (m_talk.hasHeardOfOthers)
     {
       identity.syncs.Note(identity.PeerDevices().front(), identity.clock.NowNanoseconds());
@@ -468,6 +470,26 @@ public:
     office.talk.hasHeardOfOthers = true;
     office.Restart(WALL_START + 16 * DAY);
     Assert::IsTrue(office.machine.RunUntil([&] { return office.Store().credentials.size() == kept + 1; }), L"it was not renewed");
+  }
+
+  TEST_METHOD(WhileTheIdentityIsContestedNothingIsApproved)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    const Encoding::GiveApproval drafted = office.SignedDraft(MarkNotSensitive{});
+    // Each root key replaces the other, neither knowing of the other's event.
+    const Household& house = office.house;
+    office.talk.heard = {
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()}, 0),
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    office.Refused(
+      Encoding::DraftApproval{.task = house.otherTask, .rootKey = house.rootKeys[0].Name(), .body = office.ForThe(EDGE, {object})},
+      DetailOf(ServiceDetail::IdentityContested));
+    office.Refused(drafted, DetailOf(ServiceDetail::IdentityContested));
+    // What needs no root key carries on.
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(object, LAPTOP)));
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(object, LAPTOP)));
   }
 
   TEST_METHOD(WhatWasStoppedIsNotRenewed)
