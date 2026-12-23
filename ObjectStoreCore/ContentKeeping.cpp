@@ -380,13 +380,30 @@ void ContentKeeping::MakeRoom(std::uint64_t _nowNanoseconds, const ShownNumbers&
     const HeldObject* object = nullptr;
   };
   std::vector<Candidate> candidates;
+  std::set<Crypto::Hash256> inUse; // the chunks of those that were used a moment ago. Another object may name them too
+  const auto addInUse = [&index, &inUse](const HeldObject& _object)
+  {
+    for (const Crypto::Hash256& write : _object.writes)
+    {
+      const HeldChange* change = index.FindChange(write);
+      const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+      if (manifest != nullptr)
+      {
+        inUse.insert(manifest->chunks.begin(), manifest->chunks.end());
+      }
+    }
+  };
   bool isAnyInUse = false;
   for (const auto& [name, object] : index.Objects())
   {
     const auto used = m_usedNanoseconds.find(name);
     const std::uint64_t usedNanoseconds = used == m_usedNanoseconds.end() ? 0 : used->second;
     const bool isInUse = usedNanoseconds != 0 && _nowNanoseconds - usedNanoseconds < KEEPING_USED_NANOSECONDS;
-    isAnyInUse = isAnyInUse || isInUse;
+    if (isInUse)
+    {
+      isAnyInUse = true;
+      addInUse(object);
+    }
     if (object.writes.empty() || isInUse)
     {
       continue;
@@ -420,7 +437,8 @@ void ContentKeeping::MakeRoom(std::uint64_t _nowNanoseconds, const ShownNumbers&
       for (const Crypto::Hash256& chunk : manifest->chunks)
       {
         const HeldItem* held = index.FindItem(ItemKind::Chunk, chunk);
-        if (left > target && held != nullptr && !m_pinned.contains({ItemKind::Chunk, chunk}) && dropped.insert(chunk).second)
+        if (left > target && held != nullptr && !m_pinned.contains({ItemKind::Chunk, chunk}) && !inUse.contains(chunk) &&
+            dropped.insert(chunk).second)
         {
           left -= held->itemBytes;
         }

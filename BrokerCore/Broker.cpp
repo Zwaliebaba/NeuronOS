@@ -60,6 +60,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
 {
   parts.epochs = &epochs;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
+  // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);

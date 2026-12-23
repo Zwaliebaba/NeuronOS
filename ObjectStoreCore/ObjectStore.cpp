@@ -285,9 +285,17 @@ void ObjectStore::AdvanceReading() noexcept
       {
         return;
       }
-      if (Answer(open) != Waits::ForNothing)
+      const Waits waits = Answer(open);
+      if (waits == Waits::ForReading)
       {
         continue; // what it read says what to read next
+      }
+      if (waits == Waits::ForFetching)
+      {
+        // What it was to read gave way meanwhile. It is asked for in a turn of its own, since sync had its part of this one.
+        open.reading = {};
+        m_fetchingCalls.push_back(std::move(open));
+        m_isFetchToAsk = true;
       }
     }
     m_storage.StopReading();
@@ -409,7 +417,8 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
     // been taken above, so their deadlines are those of its calls.
     next.deadlineNanoseconds =
       std::min({m_sync.NextWakeNanoseconds(), m_broker->Calls().NextDeadlineNanoseconds(), m_runtime->Calls().NextDeadlineNanoseconds()});
-    if (!m_readingBack && m_openCalls.empty() && m_sync.Keeping().NextToReadBack())
+    const bool isReadBackDue = !m_readingBack && m_openCalls.empty() && m_sync.Keeping().NextToReadBack();
+    if (std::exchange(m_isFetchToAsk, false) || isReadBackDue)
     {
       next.deadlineNanoseconds = 0; // the next one is read back in a turn of its own
     }
