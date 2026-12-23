@@ -165,8 +165,10 @@ enum class Shape
   Barrier
 };
 
-template <Shape S> void LocalHmac(Piece _key, std::span<const Piece> _message, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
+volatile int g_tagSink = 0;
+template <Shape S, int Tag> __declspec(noinline) void LocalHmac(Piece _key, std::span<const Piece> _message, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
 {
+  g_tagSink = Tag;
   std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> innerPad{};
   if (_key.size() > innerPad.size())
   {
@@ -209,8 +211,9 @@ template <Shape S> void LocalHmac(Piece _key, std::span<const Piece> _message, s
   Crypto::SecureWipeObject(innerHash);
 }
 
-template <Shape S> bool LocalExpand(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
+template <Shape S, int Tag> __declspec(noinline) bool LocalExpand(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
 {
+  g_tagSink = Tag;
   std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
   Piece previousBytes;
   std::array<std::uint8_t, 1> counter{};
@@ -222,7 +225,7 @@ template <Shape S> bool LocalExpand(Piece _key, Piece _info, std::span<std::uint
     }
     ++counter[0];
     const std::array<Piece, 3> message{previousBytes, _info, counter};
-    LocalHmac<S>(_key, message, previous);
+    LocalHmac<S, Tag>(_key, message, previous);
     previousBytes = previous;
     const std::size_t takenBytes = std::min(_out.size(), previous.size());
     std::copy_n(previous.begin(), takenBytes, _out.begin());
@@ -237,8 +240,9 @@ template <Shape S> bool LocalExpand(Piece _key, Piece _info, std::span<std::uint
 }
 
 // HMAC of exactly three pieces, with no loop over them.
-void LocalHmac3(Piece _key, Piece _first, Piece _second, Piece _third, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
+template <int Tag> __declspec(noinline) void LocalHmac3(Piece _key, Piece _first, Piece _second, Piece _third, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
 {
+  g_tagSink = Tag;
   std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> innerPad{};
   std::ranges::copy(_key.first(std::min(_key.size(), innerPad.size())), innerPad.begin());
   std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> outerPad = innerPad;
@@ -263,15 +267,16 @@ void LocalHmac3(Piece _key, Piece _first, Piece _second, Piece _third, std::span
   Crypto::SecureWipeObject(innerHash);
 }
 
-bool LocalExpandFixed(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
+template <int Tag> __declspec(noinline) bool LocalExpandFixed(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
 {
+  g_tagSink = Tag;
   std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
   Piece previousBytes;
   std::array<std::uint8_t, 1> counter{};
   while (!_out.empty())
   {
     ++counter[0];
-    LocalHmac3(_key, previousBytes, _info, counter, previous);
+    LocalHmac3<Tag>(_key, previousBytes, _info, counter, previous);
     previousBytes = previous;
     const std::size_t takenBytes = std::min(_out.size(), previous.size());
     std::copy_n(previous.begin(), takenBytes, _out.begin());
@@ -606,10 +611,8 @@ public:
     };
     std::vector<Listed> operations;
     std::vector<SecretOperation> judged;
-    // The same key place every time, and the work in layers: one hash of the key, one HMAC with it, four HMACs as HKDF
-    // makes them, and HKDF as the library has it, as a copy of it here, with waits for speculation to end (Barrier) and
-    // with no loop over the pieces (Fixed).
-    static const std::array<std::uint8_t, 1> ONE_BYTE{1};
+    // HKDF as the library has it, and three shapes of a copy of it, each built at several places in the code: as it
+    // is (Copy), with waits for speculation to end (Barrier), and with no loop over the pieces (Fixed).
     const auto work = [&](const std::string& _name, bool _isJudged, auto _run)
     {
       auto buffers = std::make_shared<DiagBuffers<64>>();
@@ -622,37 +625,27 @@ public:
                 .special = {}};
       };
       operations.push_back({made(_name + "-byte0"), &byte0});
-      operations.push_back({made(_name + "-keys"), &keys});
       if (_isJudged)
       {
         judged.push_back(made("judged-" + _name));
       }
     };
     work("lib", true, [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); });
-    work("copy", true, [](auto& _b) { _b.isDone = LocalExpand<Shape::Plain>(_b.secret, {}, _b.output); });
-    work("barrier", true, [](auto& _b) { _b.isDone = LocalExpand<Shape::Barrier>(_b.secret, {}, _b.output); });
-    work("fixed", true, [](auto& _b) { _b.isDone = LocalExpandFixed(_b.secret, {}, _b.output); });
-    work("hash", false, [](auto& _b) { _b.isDone = Crypto::Blake2b(_b.secret, std::span(_b.output).first(64)); });
-    work("hmac", false,
-         [](auto& _b)
-         {
-           const std::array<Piece, 3> message{Piece(), Piece(), Piece(ONE_BYTE)};
-           Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-         });
-    work("hmac4", false,
-         [](auto& _b)
-         {
-           Piece previous;
-           std::array<std::uint8_t, 1> counter{};
-           for (std::size_t block = 0; block < 3; ++block)
-           {
-             ++counter[0];
-             const std::array<Piece, 3> message{previous, Piece(), Piece(counter)};
-             const auto out = std::span(_b.output).subspan(block * 64).template first<Crypto::HMAC_BYTES>();
-             Crypto::HmacBlake2b(_b.secret, message, out);
-             previous = out;
-           }
-         });
+    const auto shapes = [&]<int Tag>(std::integral_constant<int, Tag>)
+    {
+      const std::string tag = std::to_string(Tag);
+      work("copy" + tag, false, [](auto& _b) { _b.isDone = LocalExpand<Shape::Plain, Tag>(_b.secret, {}, _b.output); });
+      work("barrier" + tag, false, [](auto& _b) { _b.isDone = LocalExpand<Shape::Barrier, Tag>(_b.secret, {}, _b.output); });
+      work("fixed" + tag, false, [](auto& _b) { _b.isDone = LocalExpandFixed<Tag>(_b.secret, {}, _b.output); });
+    };
+    shapes(std::integral_constant<int, 1>{});
+    shapes(std::integral_constant<int, 2>{});
+    shapes(std::integral_constant<int, 3>{});
+    shapes(std::integral_constant<int, 4>{});
+    shapes(std::integral_constant<int, 5>{});
+    shapes(std::integral_constant<int, 6>{});
+    shapes(std::integral_constant<int, 7>{});
+    shapes(std::integral_constant<int, 8>{});
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
                                      reinterpret_cast<std::uint64_t>(&local), reinterpret_cast<std::uint64_t>(&PointerAndLength),
