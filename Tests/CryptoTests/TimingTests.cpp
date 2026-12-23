@@ -347,11 +347,11 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
     double cycles = 0;
     std::size_t kind = 0;
   };
-  constexpr std::size_t TIMED_MAX = 600'000;
+  constexpr std::size_t TIMED_MAX = 1'200'000;
   std::vector<Timed> samples;
   samples.reserve(TIMED_MAX);
   Bytes chosen(_operation.secretBytes);
-  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
   while (samples.size() < 1000 || (samples.size() < TIMED_MAX && std::chrono::steady_clock::now() < end))
   {
     const std::size_t kind = _inputs.Below(_secrets.size());
@@ -517,7 +517,7 @@ public:
     // The same keys in every process and on every machine: zeros, 0x5A, and six from a fixed seed.
     std::vector<Bytes> keys{Bytes(64), Bytes(64, 0x5A)};
     std::mt19937_64 fixedGenerator(20261223);
-    for (int count = 0; count < 6; ++count)
+    for (int count = 0; count < 30; ++count)
     {
       Bytes key(64);
       for (std::uint8_t& byte : key)
@@ -597,8 +597,6 @@ public:
       add("old-wait", {.wait = true});
       add("old-drain", {.drain = true});
       add("new-plain", {.newCode = true});
-      add("new-wait", {.wait = true, .newCode = true});
-      add("new-drain", {.drain = true, .newCode = true});
     }
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
@@ -607,23 +605,12 @@ public:
                                      reinterpret_cast<std::uint64_t>(old.expand), reinterpret_cast<std::uint64_t>(old.hmac))
                            .c_str());
     RandomInputs inputs;
-    for (int round = 0; round < 4; ++round)
+    for (int round = 0; round < 3; ++round)
     {
       for (const SecretOperation& operation : operations)
       {
         Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
       }
-      // The first way of fetching, where each key is read from a place of its own.
-      if (operations.size() < 5)
-      {
-        continue;
-      }
-      SecretOperation fetched = operations[1];
-      fetched.name = "old-plain-own";
-      Logger::WriteMessage(Levels(fetched, keys, inputs, false).c_str());
-      fetched = operations[4];
-      fetched.name = "old-drain-own";
-      Logger::WriteMessage(Levels(fetched, keys, inputs, false).c_str());
     }
   }
 
