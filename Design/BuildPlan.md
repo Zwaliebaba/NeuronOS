@@ -23,7 +23,7 @@ The work passes three milestones:
 | Milestone | What it shows | Packages |
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
-| **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, and the first step of P46 |
+| **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P48, and the first step of P46 |
 | **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, and the rest of P46 |
 
 ## The shape every package builds to
@@ -146,6 +146,7 @@ attacker. Its merge does not wait for that review, and M2 does.
 | **P25** | Off-site backup, the checkpoint, the storage node, recovery | `ObjectStoreCore`, `BrokerCore` | P22, P24, P46 | **Fable 5.2** | All devices lost, and everything comes back from a root key. Stale, incomplete and unknown backups each end read-only. A new machine that no list names can read the backup with a root key, and with nothing less |
 | **P26** | The second stage: an installation that can be carried to another machine and set up there | `Build/` | P21 | Sonnet 5.6 | **M2:** the owner runs the four steps on two machines, from written steps |
 | **P46** | Sessions with a machine that is not an accepted device: one known only by its key, a broker that starts without an identity, the messages of pairing by code, and a lift that reaches a suspended device by itself | `Session`, `GateCore`, `BrokerCore` | P21, P22 | **Fable 5.2** | An empty machine joins by a code, and somebody in the middle fails to. A flood of strangers stops neither a pairing nor your devices. A suspended device is told of its lift, gets no other item and hands over none. Each kind of session takes a closed list of messages |
+| **P48** | A link of a signing chain says what kind of item it is, inside its hash. An heir takes over up to the first item its store lacks, and no store keeps another device's sent calls, backup manifests or key grants. So today an heir gets nothing that a removed device wrote after the first of those ([ADR-077](ADR/ADR-077-who-decides-after-a-removal.md#what-this-leaves-open)) | `Encoding`, `Sync`, `ObjectStoreCore`, `BrokerCore` | P22, P25 | **Fable 5.2** | A device that sent calls, handed on a key and made backups is removed, and its heir's next write follows its last one. After a total loss the new device writes on in what a lost one decided. A change signed as another kind of item never counts. Someone who did not build it reviews it before the merge |
 
 ### Wave 5: the rest of the design
 
@@ -188,7 +189,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 
