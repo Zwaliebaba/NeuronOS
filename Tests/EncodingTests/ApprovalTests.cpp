@@ -119,7 +119,7 @@ public:
     RequireFault(EncodingFault::Contradiction, Encoding::WriteApproval(SampleApproval(Encoding::AllowSpending(spending))));
     spending = SampleSpending();
     spending.expiresAtNanoseconds = START_NANOSECONDS;
-    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteApproval(SampleApproval(std::move(spending))));
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteApproval(SampleApproval(spending)));
   }
 
   TEST_METHOD(WhatIsNamedIsInOrderAndNotTooMuch)
