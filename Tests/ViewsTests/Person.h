@@ -19,6 +19,16 @@
 namespace Neuron::ViewsTests
 {
 
+/// What an optional holds. A test that finds nothing there fails.
+template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
+{
+  if (!_optional.has_value())
+  {
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
+  }
+  return *_optional;
+}
+
 [[nodiscard]] inline Crypto::Hash256 Named(std::uint8_t _number)
 {
   Crypto::Hash256 name{};

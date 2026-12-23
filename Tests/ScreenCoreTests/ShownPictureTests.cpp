@@ -37,16 +37,14 @@ const Drawing::FontSet& Fonts()
 ShownPicture MakeShown(const Encoding::ShowPicture& _picture, const ScreenCore::WindowSize& _window = WINDOW)
 {
   auto shown = ShownPicture::Make(_picture, Fonts(), _window);
-  Assert::IsTrue(shown.has_value());
-  return *std::move(shown);
+  return std::move(Held(shown));
 }
 
 Drawing::Surface Painted(const ShownPicture& _shown, const ScreenCore::WindowSize& _window = WINDOW)
 {
   auto surface = Drawing::Surface::Make(_window.widthPixels, _window.heightPixels, Drawing::Color{0xFFFF00FF});
-  Assert::IsTrue(surface.has_value());
-  _shown.Paint(*surface);
-  return *std::move(surface);
+  _shown.Paint(Held(surface));
+  return std::move(Held(surface));
 }
 
 std::uint32_t PixelAt(const Drawing::Surface& _surface, std::int32_t _x, std::int32_t _y)
@@ -169,8 +167,7 @@ public:
     Assert::IsTrue(shown.IsAppLeftOut());
     // So is one with no frame.
     Encoding::ShowPicture frameless = PictureWithApp(1, GreedyAppList());
-    Assert::IsTrue(frameless.app.has_value());
-    frameless.app->frameItem = 77;
+    Held(frameless.app).frameItem = 77;
     Assert::IsTrue(MakeShown(frameless).IsAppLeftOut());
 
     Encoding::ShowPicture noWorkspace = Picture(1);
@@ -187,8 +184,7 @@ public:
     {
       static_cast<void>(Painted(MakeShown(PictureWithQuestion(1, 1), window), window));
       const auto waiting = ShownPicture::MakeWaiting(Fonts(), window);
-      Assert::IsTrue(waiting.has_value());
-      static_cast<void>(Painted(*waiting, window));
+      static_cast<void>(Painted(Held(waiting), window));
       static_cast<void>(ScreenCore::RoomIn(window));
     }
   }

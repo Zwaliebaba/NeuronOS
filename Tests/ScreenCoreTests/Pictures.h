@@ -30,6 +30,16 @@ inline constexpr std::uint32_t QUESTION_ITEM = 1;
 inline constexpr std::uint32_t APPROVE_ITEM = 2;
 inline constexpr ScreenCore::WindowSize WINDOW{.widthPixels = 640, .heightPixels = 480, .dotsPerInch = 96};
 
+/// What an optional holds. A test that finds nothing there fails.
+template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
+{
+  if (!_optional.has_value())
+  {
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
+  }
+  return *_optional;
+}
+
 inline Drawing::Rectangle Units(std::int32_t _x, std::int32_t _y, std::int32_t _width, std::int32_t _height)
 {
   return {.x = _x * STEPS, .y = _y * STEPS, .width = _width * STEPS, .height = _height * STEPS};

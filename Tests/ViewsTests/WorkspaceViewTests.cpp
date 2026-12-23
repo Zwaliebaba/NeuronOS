@@ -37,9 +37,7 @@ struct Seat
 
   [[nodiscard]] std::vector<std::uint8_t> Look()
   {
-    const auto picture = view.Draw(workspace);
-    Assert::IsTrue(picture.has_value());
-    return picture->list;
+    return Held(view.Draw(workspace)).list;
   }
   [[nodiscard]] std::uint32_t Find(std::string_view _button, std::size_t _which = 0)
   {
@@ -69,9 +67,8 @@ struct Seat
   template <class Wish> [[nodiscard]] Wish Wanted()
   {
     const auto wish = view.TakeWish();
-    Assert::IsTrue(wish.has_value(), L"nothing was wanted");
-    Assert::IsTrue(std::holds_alternative<Wish>(*wish), L"something else was wanted");
-    return std::get<Wish>(*wish);
+    Assert::IsTrue(std::holds_alternative<Wish>(Held(wish)), L"something else was wanted");
+    return std::get<Wish>(Held(wish));
   }
 
   Views::ShownWorkspace workspace;
