@@ -22,7 +22,8 @@ There are no paths and no files. All state is objects, of two kinds:
   ([Identity.md](Identity.md#device-lifecycle)) — and cites the position in your key-event log
   that its signer knew. Those two are what let every device judge it the same way
   ([Identity.md](Identity.md#held-for-review)). Its current value is whatever that history adds up
-  to. Every past version stays reachable until history is pruned (deferred).
+  to. A past version stays reachable for 90 days *(owner, 2026-12-23)*. Dropping older
+  ones is not built, so for now all of them stay.
 
 **A hash is BLAKE2b with a 32-byte result** (RFC 7693), wherever something is named by one: a blob,
 a chunk, a change, a component, an interface. It is written here and checked against the
@@ -471,8 +472,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   chunks ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)).
 - **The sync protocol** on the wire, and how devices find each other (*Networking* in
   [Vision.md](Vision.md#open-topics)).
-- **History.** How long old versions are kept, when history can be pruned while keeping the
-  snapshots and decoders still needed, and how unreachable chunks are collected — on your devices
+- **History.** Old versions are kept for 90 days, and then they are gone for good *(owner, 2026-12-23)*. Still
+  open: what that means for a merge object, whose value is all of its operations, when history can be pruned while
+  keeping the snapshots and decoders still needed, and how unreachable chunks are collected — on your devices
   and in the backup.
 - **The backup in detail.** Who runs the two storage nodes, how often each is written, whether a
   storage node signs a receipt for what it accepts, and who may read, write and delete on one —
