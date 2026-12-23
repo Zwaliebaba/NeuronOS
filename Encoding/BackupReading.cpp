@@ -1,16 +1,11 @@
 // Encoding/BackupReading.cpp
 #include "pch.h"
 #include "Encoding/BackupReading.h"
+#include "Encoding/BackupLayouts.h"
 #include "Encoding/BackupRecordLayouts.h"
 
 namespace Neuron::Encoding
 {
-
-// The same as in Encoding/StoreRecord.cpp, which has it to itself.
-template <> struct LastNumber<ItemKind>
-{
-  static constexpr ItemKind VALUE = ItemKind::KeyGrant;
-};
 
 template <> struct LastNumber<BackupSection>
 {
@@ -48,16 +43,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.List(_part.records, 0, BACKUP_PART_RECORDS_MAX,
                 [&_archive](auto& _record) { DescribeRecordBytes(_archive, _record, BACKUP_RECORD_BYTES_MAX); });
-  BackupItemName previous{};
-  bool isFirst = true;
   _archive.List(_part.items, 0, BACKUP_PART_ITEMS_MAX,
-                [&_archive, &previous, &isFirst](auto& _item)
+                [&_archive](auto& _item)
                 {
                   _archive.Enumerated(_item.kind);
                   DescribeName(_archive, _item.name);
-                  _archive.Require(isFirst || previous < _item, EncodingFault::NotInOrder);
-                  previous = _item;
-                  isFirst = false;
                 });
   DescribeObjects(_archive, _part.objects);
   DescribeChainEnds(_archive, _part.chains);

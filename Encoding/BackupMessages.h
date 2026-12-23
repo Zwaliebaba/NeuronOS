@@ -52,7 +52,8 @@ enum class NodeItemKind : std::uint8_t
   EpochRecord = 4,
   KeyGrant = 5,
   Record = 6, // a record of a backup (Encoding/BackupRecords.h): what a device signed, with its signatures
-  Head = 7    // the head of a device's chain of backup manifests, which is what a restore begins with
+  Head = 7,   // the head of a device's chain of backup manifests, which is what a restore begins with
+  Change = 8  // a change, under the name it has everywhere (Encoding/Change.h)
 };
 
 [[nodiscard]] Crypto::HashKind HashKindOf(NodeItemKind _kind) noexcept;

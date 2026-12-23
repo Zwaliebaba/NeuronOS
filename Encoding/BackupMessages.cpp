@@ -26,6 +26,8 @@ Crypto::HashKind HashKindOf(NodeItemKind _kind) noexcept
     return Crypto::HashKind::KeyGrant;
   case NodeItemKind::Record:
     return Crypto::HashKind::BackupRecord;
+  case NodeItemKind::Change:
+    return Crypto::HashKind::Change;
   case NodeItemKind::Head:
     break;
   }

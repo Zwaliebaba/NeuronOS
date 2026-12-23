@@ -25,10 +25,10 @@ namespace Neuron::Encoding
 inline constexpr std::size_t BACKED_CREDENTIAL_BYTES_MAX =
   std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX});
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedChange>& _change) noexcept
+template <> struct LastNumber<BackedLinkKind>
 {
-  DescribeRecordBytes(_archive, _change.change, CHANGE_BYTES_MAX);
-}
+  static constexpr BackedLinkKind VALUE = BackedLinkKind::Other;
+};
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedCredential>& _credential) noexcept
 {
@@ -37,18 +37,27 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeRecordBytes(_archive, _credential.credential.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedCredentialList>& _list) noexcept
+{
+  _archive.List(_list.credentials, 1, BACKUP_LISTED_CREDENTIALS_MAX,
+                [&_archive](auto& _place)
+                {
+                  _archive.Hash(_place.credential);
+                  _archive.Hash(_place.record);
+                });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedChain>& _chain) noexcept
 {
   DescribeName(_archive, _chain.device);
-  Describe(_archive, _chain.stretch);
-  _archive.Require(!_chain.stretch.items.empty() && _chain.stretch.items.size() <= BACKUP_CHAIN_ITEMS, EncodingFault::SizeOutOfRange);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedSignatures>& _signatures) noexcept
-{
-  DescribeName(_archive, _signatures.device);
-  DescribeItem(_archive, _signatures.link);
-  DescribeRecordBytes(_archive, _signatures.signatures, SIGNATURE_RECORD_BYTES_MAX);
+  Describe(_archive, _chain.start); // zeros where the stretch begins the chain
+  _archive.List(_chain.items, 1, BACKUP_CHAIN_ITEMS,
+                [&_archive](auto& _link)
+                {
+                  _archive.Hash(_link.name);
+                  _archive.Enumerated(_link.kind);
+                });
+  DescribeRecordBytes(_archive, _chain.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedObject>& _object) noexcept
@@ -61,6 +70,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _end.device);
   DescribeItem(_archive, _end.end);
+  _archive.List(_end.stretches, 1, BACKUP_STRETCHES_MAX, [&_archive](auto& _stretch) { DescribeName(_archive, _stretch); });
 }
 
 /// Objects with their heads, in ascending order, each once.
@@ -104,6 +114,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                    EncodingFault::BadLink);
   DescribeTime(_archive, _manifest.takenAtNanoseconds);
   DescribeNames(_archive, _manifest.logFrontier, 1, BACKUP_FRONTIER_MAX);
+  _archive.List(_manifest.credentialLists, 0, BACKUP_CREDENTIAL_LISTS_MAX, [&_archive](auto& _list) { DescribeName(_archive, _list); });
   DescribeChainEnds(_archive, _manifest.chains);
   DescribeObjects(_archive, _manifest.objects);
 }

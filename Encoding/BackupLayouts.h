@@ -22,7 +22,7 @@ namespace Neuron::Encoding
 
 template <> struct LastNumber<NodeItemKind>
 {
-  static constexpr NodeItemKind VALUE = NodeItemKind::Head;
+  static constexpr NodeItemKind VALUE = NodeItemKind::Change;
 };
 
 template <> struct LastNumber<RecordVerdict>

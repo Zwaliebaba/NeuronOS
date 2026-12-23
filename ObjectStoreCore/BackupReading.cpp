@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <set>
 #include <utility>
 #include <variant>
@@ -66,19 +67,60 @@ private:
   std::size_t m_bytes = 0;
 };
 
-/// The credentials from the cursor on. Whether the section ended.
+[[nodiscard]] Crypto::Hash256 NameOfRecord(const Encoding::BackupRecord& _record) noexcept
+{
+  const auto bytes = Encoding::WriteBackupRecord(_record);
+  return bytes ? Encoding::NameOfNodeItem(Encoding::NodeItemKind::Record, *bytes) : Crypto::Hash256{};
+}
+
+/// A credential as a backup holds it, if a restore could take it.
+[[nodiscard]] std::optional<Encoding::BackedCredential> BackedOf(const StoreIndex& _index, const HeldCredential& _credential) noexcept
+{
+  const std::vector<std::uint8_t>* signatures = _index.FindSignatures(_credential.name);
+  if (signatures == nullptr || signatures->empty())
+  {
+    return std::nullopt;
+  }
+  return Encoding::BackedCredential{{.kind = _credential.kind, .item = _credential.bytes, .signatures = *signatures}};
+}
+
+/// The lists that say where each credential is, in the order the store holds them.
+[[nodiscard]] std::vector<Encoding::BackedCredentialList> ListsOfCredentials(const StoreIndex& _index) noexcept
+{
+  std::vector<Encoding::BackedCredentialList> lists;
+  for (const HeldCredential& credential : _index.CredentialsHeld())
+  {
+    const auto backed = BackedOf(_index, credential);
+    if (!backed)
+    {
+      continue;
+    }
+    if (lists.empty() || lists.back().credentials.size() == Encoding::BACKUP_LISTED_CREDENTIALS_MAX)
+    {
+      lists.emplace_back();
+    }
+    lists.back().credentials.push_back({.credential = credential.name, .record = NameOfRecord(*backed)});
+  }
+  return lists;
+}
+
+/// The credentials from the cursor on, and after the last of them the lists. Whether the section ended.
 [[nodiscard]] bool AddCredentials(const StoreIndex& _index, BackupCursor& _cursor, Filling& _filling) noexcept
 {
   const std::vector<HeldCredential>& held = _index.CredentialsHeld();
   for (; _cursor.index < held.size(); ++_cursor.index)
   {
-    const HeldCredential& credential = held[static_cast<std::size_t>(_cursor.index)];
-    const std::vector<std::uint8_t>* signatures = _index.FindSignatures(credential.name);
-    if (signatures == nullptr || signatures->empty())
+    const auto backed = BackedOf(_index, held[static_cast<std::size_t>(_cursor.index)]);
+    if (backed && !_filling.Add(*backed))
     {
-      continue; // nothing would let a restore take it
+      return false;
     }
-    if (!_filling.Add(Encoding::BackedCredential{{.kind = credential.kind, .item = credential.bytes, .signatures = *signatures}}))
+  }
+  // An index past the credentials counts the lists that were in a part before.
+  const std::vector<Encoding::BackedCredentialList> lists = ListsOfCredentials(_index);
+  for (; _cursor.index - held.size() < lists.size(); ++_cursor.index)
+  {
+    if (!_filling.Add(lists[static_cast<std::size_t>(_cursor.index - held.size())]))
     {
       return false;
     }
@@ -86,51 +128,78 @@ private:
   return true;
 }
 
-/// One device's chain from the cursor on: its line in stretches, then what its working keys signed last, then its end.
+/// The stretch of a line that begins after `_first` items: as far as a stretch goes, and back from there to a link
+/// whose signature is here, as one store hands a stretch to another (ObjectStoreCore/SyncAnswers.cpp). None where no
+/// signature is in reach: what stands there is nobody's yet, and waits for the next backup.
+[[nodiscard]] std::optional<Encoding::BackedChain> StretchFrom(const StoreIndex& _index, const Crypto::Hash256& _device,
+                                                               const std::vector<Encoding::ChainEntry>& _line, std::size_t _first) noexcept
+{
+  std::size_t end = std::min(_line.size(), _first + Encoding::BACKUP_CHAIN_ITEMS);
+  const std::vector<std::uint8_t>* signatures = nullptr;
+  for (; end > _first; --end)
+  {
+    signatures = _index.FindSignatures(LinkOf(_device, _line[end - 1]));
+    if (signatures != nullptr && !signatures->empty())
+    {
+      break;
+    }
+  }
+  if (end == _first || signatures == nullptr)
+  {
+    return std::nullopt;
+  }
+  Encoding::BackedChain stretch{.device = _device, .start = {}, .items = {}, .signatures = *signatures};
+  if (_first != 0)
+  {
+    stretch.start = {.number = _line[_first - 1].number, .hash = LinkOf(_device, _line[_first - 1])};
+  }
+  for (std::size_t place = _first; place != end; ++place)
+  {
+    const Crypto::Hash256& item = _line[place].item;
+    stretch.items.push_back({.name = item,
+                             .kind = _index.FindChange(item) != nullptr ? Encoding::BackedLinkKind::Change
+                                     : _index.HoldsRecord(item)         ? Encoding::BackedLinkKind::KeyEvent
+                                                                        : Encoding::BackedLinkKind::Other});
+  }
+  return stretch;
+}
+
+/// One device's chain from the cursor on, in stretches, and after the last its end with the names of them all.
 [[nodiscard]] bool AddChain(const StoreIndex& _index, const Crypto::Hash256& _device, const HeldChain& _chain, BackupCursor& _cursor,
                             Filling& _filling) noexcept
 {
   const std::vector<Encoding::ChainEntry>& line = _chain.line;
-  while (_cursor.index < line.size())
-  {
-    const auto first = static_cast<std::size_t>(_cursor.index);
-    // A stretch ends where every backup ends it, so that the same items make the same record.
-    const std::size_t end = std::min(line.size(), (first / Encoding::BACKUP_CHAIN_ITEMS + 1) * Encoding::BACKUP_CHAIN_ITEMS);
-    Encoding::BackedChain stretch{.device = _device, .stretch = {.start = {}, .items = {}}};
-    if (first != 0)
-    {
-      stretch.stretch.start = {.number = line[first - 1].number, .hash = LinkOf(_device, line[first - 1])};
-    }
-    for (std::size_t place = first; place != end; ++place)
-    {
-      stretch.stretch.items.push_back(line[place].item);
-    }
-    if (!_filling.Add(stretch))
-    {
-      return false;
-    }
-    _cursor.index = end;
-  }
-  if (line.empty())
+  if (line.empty() || line.front().number != 1)
   {
     return true; // nothing of it is held from its beginning
   }
-  // The signatures and the end go with the last stretch or after it, and are small. One signed link is enough: the
-  // highest, from which the chain leads back to every item below it. What stands above it is nobody's yet.
-  for (std::size_t place = line.size(); place != 0; --place)
+  while (const auto stretch = StretchFrom(_index, _device, line, static_cast<std::size_t>(_cursor.index)))
   {
-    const Encoding::ItemLink link{.number = line[place - 1].number, .hash = LinkOf(_device, line[place - 1])};
-    const std::vector<std::uint8_t>* signatures = _index.FindSignatures(link.hash);
-    if (signatures != nullptr && !signatures->empty())
+    if (!_filling.Add(*stretch))
     {
-      if (!_filling.Add(Encoding::BackedSignatures{.device = _device, .link = link, .signatures = *signatures}))
-      {
-        return false; // the next part begins with it: the cursor stands behind the last stretch
-      }
-      break;
+      return false;
     }
+    _cursor.index += stretch->items.size();
   }
-  _filling.part.chains.push_back({.device = _device, .end = {.number = line.back().number, .hash = LinkOf(_device, line.back())}});
+  if (_cursor.index == 0)
+  {
+    return true;
+  }
+  // The end says which records make the chain, so they are named once more here. They are the same records: a stretch
+  // is a function of the line and of the signatures held.
+  const Encoding::ChainEntry& last = line[static_cast<std::size_t>(_cursor.index) - 1];
+  Encoding::BackedChainEnd end{.device = _device, .end = {.number = last.number, .hash = LinkOf(_device, last)}, .stretches = {}};
+  for (std::size_t first = 0; first < _cursor.index;)
+  {
+    const auto stretch = StretchFrom(_index, _device, line, first);
+    if (!stretch || end.stretches.size() == Encoding::BACKUP_STRETCHES_MAX)
+    {
+      return true; // a chain longer than a manifest names is in none
+    }
+    end.stretches.push_back(NameOfRecord(*stretch));
+    first += stretch->items.size();
+  }
+  _filling.part.chains.push_back(std::move(end));
   return true;
 }
 
@@ -140,11 +209,16 @@ private:
 {
   for (; _cursor.index < _object.writes.size(); ++_cursor.index)
   {
-    const HeldChange* change = _index.FindChange(_object.writes[static_cast<std::size_t>(_cursor.index)]);
-    if (change != nullptr && !_filling.Add(Encoding::BackedChange{change->bytes}))
+    const Crypto::Hash256& change = _object.writes[static_cast<std::size_t>(_cursor.index)];
+    if (_index.FindChange(change) == nullptr)
+    {
+      continue;
+    }
+    if (!_filling.HasRoomForName())
     {
       return false;
     }
+    _filling.part.items.push_back({.kind = Encoding::NodeItemKind::Change, .name = change});
   }
   if (!_object.heads.empty() && _object.heads.size() <= Encoding::BACKUP_OBJECT_HEADS_MAX)
   {
@@ -180,13 +254,15 @@ template <class Held, class Add>
 {
   const auto& items = _index.Items();
   auto item = _cursor.index == 0 ? items.begin() : items.upper_bound({static_cast<Encoding::ItemKind>(_cursor.index), _cursor.name});
+  // An item is the same thing on a node as here, under the same name and the same number of its kind.
   for (; item != items.end(); ++item)
   {
     if (!_filling.HasRoomForName())
     {
       return false;
     }
-    _filling.part.items.push_back({.kind = item->first.first, .name = item->first.second});
+    _filling.part.items.push_back(
+      {.kind = static_cast<Encoding::NodeItemKind>(static_cast<std::uint8_t>(item->first.first)), .name = item->first.second});
     _cursor.index = static_cast<std::uint64_t>(item->first.first);
     _cursor.name = item->first.second;
   }
@@ -250,14 +326,29 @@ template <class Held, class Add>
 [[nodiscard]] Encoding::BackupItemPiece PieceOf(const StoreIndex& _index, const Encoding::AskBackupItem& _asked,
                                                 ItemReading& _reading) noexcept
 {
-  const HeldItem* item = _index.FindItem(_asked.kind, _asked.name);
+  if (_asked.kind == Encoding::NodeItemKind::Change)
+  {
+    // A change is in the index whole, and smaller than a piece.
+    const HeldChange* change = _index.FindChange(_asked.name);
+    if (change == nullptr || _asked.offsetBytes != 0)
+    {
+      return {};
+    }
+    return {.itemBytes = static_cast<std::uint32_t>(change->bytes.size()), .bytes = change->bytes};
+  }
+  if (_asked.kind > Encoding::NodeItemKind::KeyGrant)
+  {
+    return {}; // a record of a backup is made here and never kept here
+  }
+  const auto kind = static_cast<Encoding::ItemKind>(static_cast<std::uint8_t>(_asked.kind));
+  const HeldItem* item = _index.FindItem(kind, _asked.name);
   if (item == nullptr || _asked.offsetBytes >= item->itemBytes)
   {
     return {};
   }
   const auto sizeBytes =
     std::min<std::uint32_t>(item->itemBytes - _asked.offsetBytes, static_cast<std::uint32_t>(Encoding::BACKUP_ITEM_PIECE_BYTES_MAX));
-  const std::vector<std::uint8_t>* bytes = _reading.FindPart(_asked.kind, _asked.name, *item, _asked.offsetBytes, sizeBytes);
+  const std::vector<std::uint8_t>* bytes = _reading.FindPart(kind, _asked.name, *item, _asked.offsetBytes, sizeBytes);
   // While it has not been read the answer is not sent, and the question comes again.
   return {.itemBytes = item->itemBytes, .bytes = bytes == nullptr ? std::vector<std::uint8_t>(1) : *bytes};
 }

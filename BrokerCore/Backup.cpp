@@ -34,9 +34,6 @@ constexpr std::size_t BACKUP_EVENT_BYTES_MAX = std::size_t{64} * 1024 * 1024;
 constexpr std::size_t LOG_PART_BYTES_MAX = std::size_t{1} * 1024 * 1024;
 constexpr std::uint32_t STORE_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::SYNC_BYTES_MAX + 4096);
 
-// An item is the same thing on a node as in the store, under the same name.
-static_assert(static_cast<std::uint8_t>(NodeItemKind::Chunk) == static_cast<std::uint8_t>(Encoding::ItemKind::Chunk));
-static_assert(static_cast<std::uint8_t>(NodeItemKind::KeyGrant) == static_cast<std::uint8_t>(Encoding::ItemKind::KeyGrant));
 
 [[nodiscard]] Encoding::OwnerAnswer Refused(std::uint32_t _detail) noexcept
 {
@@ -522,6 +519,12 @@ void Backup::ReadPart() noexcept
              for (std::vector<std::uint8_t>& record : part->records)
              {
                const NodeItemName name{.kind = NodeItemKind::Record, .name = Encoding::NameOfNodeItem(NodeItemKind::Record, record)};
+               // The lists of credentials are named in the manifest, in the order the store hands them over.
+               const auto read = Encoding::ReadBackupRecord(record);
+               if (read && std::holds_alternative<Encoding::BackedCredentialList>(*read))
+               {
+                 run.credentialLists.push_back(name.name);
+               }
                if (!seen.contains(name))
                {
                  run.wanted.push_back({.name = name, .bytes = std::move(record)});
@@ -529,7 +532,7 @@ void Backup::ReadPart() noexcept
              }
              for (const Encoding::BackupItemName& item : part->items)
              {
-               const NodeItemName name{.kind = static_cast<NodeItemKind>(static_cast<std::uint8_t>(item.kind)), .name = item.name};
+               const NodeItemName name{.kind = item.kind, .name = item.name};
                if (!seen.contains(name))
                {
                  run.wanted.push_back({.name = name, .bytes = {}});
@@ -545,7 +548,8 @@ void Backup::ReadPart() noexcept
                run.frontier = std::move(part->logFrontier);
              }
              run.cursor = part->next;
-             if (run.objects.size() > Encoding::BACKUP_OBJECTS_MAX || run.chains.size() > Encoding::BACKUP_CHAINS_MAX)
+             if (run.objects.size() > Encoding::BACKUP_OBJECTS_MAX || run.chains.size() > Encoding::BACKUP_CHAINS_MAX ||
+                 run.credentialLists.size() > Encoding::BACKUP_CREDENTIAL_LISTS_MAX)
              {
                Fail(BackupTrouble::TooLarge);
                return;
@@ -630,9 +634,7 @@ void Backup::ReadItem(std::vector<std::uint8_t>&& _read, OnDone&& _onDone) noexc
 {
   const NodeItemName name = m_run->wanted[m_run->nextWanted].name;
   const auto offsetBytes = static_cast<std::uint32_t>(_read.size());
-  AskStore(Encoding::AskBackupItem{.kind = static_cast<Encoding::ItemKind>(static_cast<std::uint8_t>(name.kind)),
-                                   .name = name.name,
-                                   .offsetBytes = offsetBytes},
+  AskStore(Encoding::AskBackupItem{.kind = name.kind, .name = name.name, .offsetBytes = offsetBytes},
            [this, name, read = std::move(_read), onDone = std::move(_onDone)](Encoding::BackupAnswer&& _answer) mutable
            {
              auto* piece = std::get_if<Encoding::BackupItemPiece>(&_answer);
@@ -760,6 +762,7 @@ void Backup::SignManifest() noexcept
                                                                            .place = _place,
                                                                            .takenAtNanoseconds = m_parts.identity.clock.NowNanoseconds(),
                                                                            .logFrontier = run.frontier,
+                                                                           .credentialLists = run.credentialLists,
                                                                            .chains = run.chains,
                                                                            .objects = run.objects});
       if (!manifest)

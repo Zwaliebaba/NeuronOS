@@ -64,12 +64,12 @@ struct Scene
   {
     MakeNode(BACKUP_NODE, backup);
     MakeNode(CHECKPOINT_NODE, checkpoint);
-    // What the center's store holds: one change, and one item of 3,000 bytes that is not a record.
+    // What the center's store holds: one record, and one item of 3,000 bytes that is not a record.
     machine.At(CENTER).store.readForBackup = [this](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       if (const auto* item = std::get_if<Encoding::AskBackupItem>(&_question))
       {
-        const bool isThere = item->kind == Encoding::ItemKind::Component && item->name == ItemName().name && item->offsetBytes == 0;
+        const bool isThere = item->kind == NodeItemKind::Component && item->name == ItemName().name && item->offsetBytes == 0;
         return Encoding::BackupItemPiece{.itemBytes = isThere ? static_cast<std::uint32_t>(ITEM.size()) : 0,
                                          .bytes = isThere ? ITEM : Bytes{}};
       }
@@ -82,7 +82,7 @@ struct Scene
         part.next.section = Encoding::BackupSection::Items;
         return part;
       }
-      part.items = {{.kind = Encoding::ItemKind::Component, .name = ItemName().name}};
+      part.items = {{.kind = NodeItemKind::Component, .name = ItemName().name}};
       part.objects = {{.object = OBJECT, .heads = {Encoding::NameOfNodeItem(NodeItemKind::Record, records.at(0))}}};
       part.logFrontier = {Crypto::HashOf(Crypto::HashKind::KeyEvent, house.events.back().record)};
       part.next.section = Encoding::BackupSection::End;
@@ -249,7 +249,9 @@ struct Scene
   static inline const Hash256 OBJECT = TestKey(90).Name();
 
   Household house;
-  std::vector<Bytes> records{*Encoding::WriteBackupRecord(Encoding::BackedChange{.change = Bytes(200, 0x11)})};
+  /// A list of credentials, which the manifest has to name.
+  std::vector<Bytes> records{*Encoding::WriteBackupRecord(
+    Encoding::BackedCredentialList{.credentials = {{.credential = TestKey(93).Name(), .record = TestKey(94).Name()}}})};
   NodeAt backup{.key = TestKey(50), .store = {}};
   NodeAt checkpoint{.key = TestKey(51), .store = {}};
   Machine machine;
@@ -273,7 +275,7 @@ public:
     Assert::IsTrue(state.doneAtNanoseconds >= WALL_START);
     Assert::AreEqual(std::size_t{2}, state.nodes.size());
 
-    // The backup node has the change, the item, the key events, and a manifest that names what the store listed.
+    // The backup node has the record, the item, the key events, and a manifest that names what the store listed.
     const StoreOfANode& node = scene.backup.store;
     Assert::IsTrue(node.items.contains({scene.house.identity, Scene::ItemName()}));
     Assert::IsTrue(std::ranges::contains(scene.Kept(scene.backup, NodeItemKind::Record), scene.records[0]));
@@ -286,6 +288,7 @@ public:
     Assert::AreEqual(std::size_t{1}, manifest.objects.size());
     Assert::IsTrue(manifest.objects[0].object == Scene::OBJECT);
     Assert::AreEqual(std::size_t{1}, manifest.logFrontier.size());
+    Assert::IsTrue(manifest.credentialLists == std::vector{Encoding::NameOfNodeItem(NodeItemKind::Record, scene.records[0])});
 
     // Its head is a link on the center's own chain, signed with its working key, and the center's store holds that link.
     const auto heads = scene.Heads(scene.backup);
@@ -432,7 +435,8 @@ public:
                                     .doneGeneration = 0,
                                     .doneAtNanoseconds = 0};
     const Household house;
-    const Bytes record = *Encoding::WriteBackupRecord(Encoding::BackedChange{.change = Bytes(20, 1)});
+    const Bytes record = *Encoding::WriteBackupRecord(
+      Encoding::BackedCredentialList{.credentials = {{.credential = TestKey(93).Name(), .record = TestKey(94).Name()}}});
     const auto written = Encoding::WriteBackupHead({.device = house.devices[CENTER].name,
                                                     .generation = 1,
                                                     .entry = {.number = 1, .item = TestKey(91).Name(), .previous = {}},
@@ -462,6 +466,7 @@ public:
     const Bytes plain(100, 0x41);
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), put(NodeItemKind::Record, plain), plain));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), put(NodeItemKind::Chunk, plain), plain));
+    Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), put(NodeItemKind::Change, plain), plain));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), put(NodeItemKind::Head, record), record));
     // Key events: all of them to the backup node, those of the root keys to the checkpoint.
     Assert::IsTrue(MayLeaveForBackup(book, backup.Name(), Encoding::NodeLogPut{.events = house.events}, {}));

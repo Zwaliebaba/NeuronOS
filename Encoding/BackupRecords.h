@@ -33,22 +33,21 @@ inline constexpr std::uint16_t BACKUP_HEAD_VERSION = 1;
 /// As large as the largest item a node keeps.
 inline constexpr std::size_t BACKUP_RECORD_BYTES_MAX = NODE_ITEM_BYTES_MAX;
 inline constexpr std::size_t BACKUP_HEAD_BYTES_MAX = SIGNATURE_RECORD_BYTES_MAX + 4096;
-/// A device's chain is cut into stretches that end at multiples of this, so that the same items give the same record
-/// at every backup, and only the last, unfinished stretch is stored anew.
-inline constexpr std::size_t BACKUP_CHAIN_ITEMS = 256;
+/// A stretch of a device's chain holds at most this many items, as many as a store hands another in one stretch
+/// (Sync/SyncMessage.h), so that a restore can hand a stretch on as it is.
+inline constexpr std::size_t BACKUP_CHAIN_ITEMS = SERVICE_LIST_MAX;
 /// How many objects, chains and names one manifest holds. The record's size bounds them together before these do.
 inline constexpr std::size_t BACKUP_OBJECTS_MAX = 65536;
 inline constexpr std::size_t BACKUP_OBJECT_HEADS_MAX = 1024;
 inline constexpr std::size_t BACKUP_CHAINS_MAX = 4096;
+inline constexpr std::size_t BACKUP_STRETCHES_MAX = 65536; // of one chain
 inline constexpr std::size_t BACKUP_FRONTIER_MAX = 4096;
+inline constexpr std::size_t BACKUP_LISTED_CREDENTIALS_MAX = 1024; // in one list
+inline constexpr std::size_t BACKUP_CREDENTIAL_LISTS_MAX = 1024;
 
-/// A change. It is signed as every item of a chain is: by the signature over a link at or above its own.
-struct BackedChange
-{
-  std::vector<std::uint8_t> change;
-
-  bool operator==(const BackedChange&) const = default;
-};
+// Everything else a backup holds is on the node under the name it has everywhere: a change, a chunk, a manifest of
+// chunks, a component, an epoch record, a key grant (Encoding/BackupMessages.h, NodeItemKind). The records here are
+// what has no such name, or is found only through one.
 
 /// A certificate, a token or a hosting decision, with the signatures over it.
 struct BackedCredential
@@ -58,25 +57,51 @@ struct BackedCredential
   bool operator==(const BackedCredential&) const = default;
 };
 
-/// Items of a device's signing chain that follow each other. A restore works the links out of them and holds them
-/// against what the device signed, as it would a stretch another device hands it (Encoding/SigningChain.h).
+/// Where a credential is: its own name, and the name of the record that holds it.
+struct BackedCredentialPlace
+{
+  Crypto::Hash256 credential{};
+  Crypto::Hash256 record{};
+
+  bool operator==(const BackedCredentialPlace&) const = default;
+};
+
+/// Credentials in the order the device's store lists them, in which each stands after what it had seen.
+struct BackedCredentialList
+{
+  std::vector<BackedCredentialPlace> credentials; // at least one
+
+  bool operator==(const BackedCredentialList&) const = default;
+};
+
+/// What stands behind a link, as the device held it. The numbers are those one store tells another
+/// (Sync/SyncMessage.h, LinkedKind).
+enum class BackedLinkKind : std::uint8_t
+{
+  Change = 1,
+  KeyEvent = 2,
+  Other = 3 // nothing a store keeps, such as a call or a backup manifest
+};
+
+struct BackedLink
+{
+  Crypto::Hash256 name{};
+  BackedLinkKind kind = BackedLinkKind::Other;
+
+  bool operator==(const BackedLink&) const = default;
+};
+
+/// Items of a device's signing chain that follow each other, ending at a link a working key of the device signed. A
+/// restore works the links out of them and holds the last against the signature, as it would a stretch another device
+/// hands it (Encoding/SigningChain.h).
 struct BackedChain
 {
   Crypto::Hash256 device{};
-  ChainStretch stretch; // at least one item
+  ItemLink start;                       // the link the first of them follows
+  std::vector<BackedLink> items;        // at least one
+  std::vector<std::uint8_t> signatures; // the SignatureRecord over the last one's link
 
   bool operator==(const BackedChain&) const = default;
-};
-
-/// The signatures of a working key over a link of a device's chain: the latest that key signed. Every item the chain
-/// leads back to from there is that device's.
-struct BackedSignatures
-{
-  Crypto::Hash256 device{};
-  ItemLink link;
-  std::vector<std::uint8_t> signatures;
-
-  bool operator==(const BackedSignatures&) const = default;
 };
 
 struct BackedObject
@@ -87,10 +112,12 @@ struct BackedObject
   bool operator==(const BackedObject&) const = default;
 };
 
+/// One device's chain as the backup holds it: from its first item to `end` without a gap.
 struct BackedChainEnd
 {
   Crypto::Hash256 device{};
-  ItemLink end; // the last link of that device's chain that the backup holds without a gap
+  ItemLink end;                           // the last link, which is signed
+  std::vector<Crypto::Hash256> stretches; // the names of the BackedChain records, in order; at least one
 
   bool operator==(const BackedChainEnd&) const = default;
 };
@@ -105,14 +132,16 @@ struct BackupManifest
   std::optional<Crypto::Hash256> previous; // the record name of the manifest before; none for generation 1 alone
   ChainPlace place;
   std::uint64_t takenAtNanoseconds = 0;
-  std::vector<Crypto::Hash256> logFrontier; // the key events the device held that none of its others rests on
-  std::vector<BackedChainEnd> chains;       // in ascending order of their devices
-  std::vector<BackedObject> objects;        // in ascending order
+  std::vector<Crypto::Hash256> logFrontier;     // the key events the device held that none of its others rests on
+  std::vector<Crypto::Hash256> credentialLists; // the names of the BackedCredentialList records, in order
+  std::vector<BackedChainEnd> chains;           // in ascending order of their devices
+  std::vector<BackedObject> objects;            // in ascending order
 
   bool operator==(const BackupManifest&) const = default;
 };
 
-using BackupRecord = std::variant<BackedChange, BackedCredential, BackedChain, BackedSignatures, BackupManifest>;
+/// A record's kind is its place in this list, counted from 1.
+using BackupRecord = std::variant<BackedCredential, BackedCredentialList, BackedChain, BackupManifest>;
 
 /// The head of a device's chain of backup manifests: where a restore begins, and all that a checkpoint node keeps.
 /// `entry.item` is the manifest's record name; the signatures are over the link the entry makes on the device's chain.

@@ -37,6 +37,8 @@ namespace
     return Encoding::IsItemWellFormed(Encoding::ItemKind::KeyGrant, _wholeItem);
   case Encoding::NodeItemKind::Record:
     return Encoding::ReadBackupRecord(_wholeItem).has_value();
+  case Encoding::NodeItemKind::Change:
+    return Encoding::ReadChange(_wholeItem).has_value();
   case Encoding::NodeItemKind::Head:
     return Encoding::ReadBackupHead(_wholeItem).has_value();
   }

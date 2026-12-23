@@ -63,7 +63,7 @@ struct AskBackupPart
 /// A piece of an item, from a multiple of BACKUP_ITEM_PIECE_BYTES_MAX on.
 struct AskBackupItem
 {
-  ItemKind kind = ItemKind::Chunk;
+  NodeItemKind kind = NodeItemKind::Chunk;
   Crypto::Hash256 name{};
   std::uint32_t offsetBytes = 0;
 
@@ -74,7 +74,7 @@ using BackupQuestion = std::variant<AskBackupPart, AskBackupItem>;
 
 struct BackupItemName
 {
-  ItemKind kind = ItemKind::Chunk;
+  NodeItemKind kind = NodeItemKind::Chunk;
   Crypto::Hash256 name{};
 
   auto operator<=>(const BackupItemName&) const = default;
@@ -83,7 +83,7 @@ struct BackupItemName
 struct BackupPart
 {
   std::vector<std::vector<std::uint8_t>> records; // BackupRecords, in an order a store can take them back in
-  std::vector<BackupItemName> items;              // items that are here
+  std::vector<BackupItemName> items;              // items and changes that are here, by the kind a node keeps them as
   std::vector<BackedObject> objects;              // the objects whose changes ended in this part
   std::vector<BackedChainEnd> chains;             // the chains that ended in this part
   std::vector<Crypto::Hash256> logFrontier;       // in the last part: the key events none of the others rests on

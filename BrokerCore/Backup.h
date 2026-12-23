@@ -87,6 +87,7 @@ private:
     std::size_t nextWanted = 0;
     std::vector<Encoding::BackedObject> objects;
     std::vector<Encoding::BackedChainEnd> chains;
+    std::vector<Crypto::Hash256> credentialLists; // the names of the lists, as the store handed them over
     std::vector<Crypto::Hash256> frontier;
   };
 
