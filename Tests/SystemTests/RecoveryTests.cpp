@@ -418,8 +418,9 @@ public:
         std::format("{:12.6f} {} {}\n", static_cast<double>(line.timeNanoseconds) / static_cast<double>(SECOND), spoken, line.text)
           .c_str());
     }
-    Assert::Fail(std::wstring(_what.begin(), _what.end()).c_str());
-    std::abort(); // Assert::Fail does not return
+    // Not Assert::Fail: the compiler knows that one does not return, and refuses what follows it as unreachable.
+    Assert::IsTrue(false, std::wstring(_what.begin(), _what.end()).c_str());
+    std::abort();
   }
 
   // ── What the person asks at a screen ──

@@ -136,6 +136,31 @@ Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _input
 }
 
 // Whether every round found a difference, and the same one.
+// AMD's family 19h is Zen 3 and Zen 4. Its number is the base family 15 and the extended family 10 added up.
+bool IsAmdFamily19h()
+{
+  int registers[4]{};
+  __cpuid(registers, 0);
+  // "AuthenticAMD", in the order EBX, EDX, ECX.
+  if (registers[1] != 0x68747541 || registers[3] != 0x69746E65 || registers[2] != 0x444D4163)
+  {
+    return false;
+  }
+  __cpuid(registers, 1);
+  const unsigned int signature = static_cast<unsigned int>(registers[0]);
+  const unsigned int baseFamily = (signature >> 8) & 0xFu;
+  const unsigned int extendedFamily = (signature >> 20) & 0xFFu;
+  return baseFamily == 0xFu && baseFamily + extendedFamily == 0x19u;
+}
+
+// On EPYC 7763 and 9V74 the time of HKDF follows a few bits of its key although its steps are the same for every key,
+// and whether a build shows it is a matter of where its code came to lie (ADR-101). Stefan decided on 2026-12-23 that
+// there, and for HKDF alone, the test says so and doesn't fail. Everything else fails everywhere.
+bool IsKnownOfThisProcessor(const SecretOperation& _operation)
+{
+  return _operation.name == "HKDF" && IsAmdFamily19h();
+}
+
 bool IsLeaking(const SecretOperation& _operation, RandomInputs& _inputs)
 {
   int slowerCount = 0;
@@ -187,12 +212,28 @@ public:
   {
     RandomInputs inputs;
     std::wstring leaking;
+    std::string reported;
     for (const SecretOperation& operation : MakeSecretOperations())
     {
-      if (IsLeaking(operation, inputs))
+      if (!IsLeaking(operation, inputs))
+      {
+        continue;
+      }
+      if (IsKnownOfThisProcessor(operation))
+      {
+        reported += operation.name + "; ";
+      }
+      else
       {
         leaking += std::wstring(operation.name.begin(), operation.name.end()) + L"; ";
       }
+    }
+    if (!reported.empty())
+    {
+      Logger::WriteMessage(std::format("A TIME THAT DEPENDS ON THE SECRET WAS SEEN AND DID NOT FAIL THE TEST: {}this processor is of "
+                                       "AMD's family 19h, where that is known and unexplained (ADR-101).\n",
+                                       reported)
+                             .c_str());
     }
     Assert::IsTrue(leaking.empty(), (L"the time depends on the secret of: " + leaking).c_str());
   }
