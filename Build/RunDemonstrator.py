@@ -164,7 +164,7 @@ def exemption_command(option, sid):
 
 
 def is_exempt(sid):
-  listed = subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-s"], stdin=subprocess.DEVNULL, capture_output=True, check=False)
+  listed = subprocess.run(["CheckNetIsolation.exe", "LoopbackExempt", "-s"], capture_output=True, check=False)
   return sid.lower().encode("ascii") in listed.stdout.replace(b"\0", b"").lower()
 
 
@@ -179,7 +179,7 @@ def exempt_gates(sides):
                   f"{commands}")
   added = []
   for sid in missing:
-    subprocess.run(exemption_command("-a", sid), stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    subprocess.run(exemption_command("-a", sid), capture_output=True, check=False)
     if not is_exempt(sid):
       remove_exemptions(added)
       raise Failure(f"Windows did not allow a gate to use the loopback interface ({sid}). A company's policy may forbid it")
@@ -189,7 +189,7 @@ def exempt_gates(sides):
 
 def remove_exemptions(sids):
   for sid in sids:
-    subprocess.run(exemption_command("-d", sid), stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    subprocess.run(exemption_command("-d", sid), capture_output=True, check=False)
     if is_exempt(sid):
       print("An exemption is still there. To remove it: " + " ".join(exemption_command("-d", sid)))
 

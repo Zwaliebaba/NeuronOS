@@ -33,8 +33,8 @@ The job's first run (GitHub Actions run 51440757425, `windows-11-vs2026-arm`) bu
 any source that ships: the ARM64 ncc made the four apps' components byte for byte as the x64 ncc did, the 1,882 tests of
 the nine suites passed, the demonstrator passed, and `CryptoTests` passed in Release, 175 of 175. In the timing tests the
 comparison that stops early was seen (|t| over 4,300), so the counter resolves enough, and no primitive's |t| was over
-2.3. The two-machine rehearsal failed in its own script, which let PowerShell inherit a
-pipe.
+2.3. The two-machine rehearsal failed on its own time limit: it gave a part 60 s to start, and
+on this runner the part's firewall rules alone take about that.
 
 ## Memory order
 

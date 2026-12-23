@@ -190,6 +190,10 @@ def prepare(configuration, output, is_arm64_too):
 
 # ── The rehearsal ──
 
+# A part sets firewall rules before it starts anything and removes them after, each through a PowerShell of its own. On
+# some PCs each takes half a minute, so every wait for a part allows this much on top of what its programs may take.
+FIREWALL_SECONDS_MAX = 300
+
 
 class Child:
   """One part, run as a person on that machine would run it, and the lines it writes."""
@@ -222,7 +226,7 @@ class Child:
       self.changed.wait_for(lambda: found() >= count or None in self.lines, seconds)
       return found() >= count
 
-  def finish(self, word=None, seconds=demonstrator.STEP_SECONDS_MAX):
+  def finish(self, word=None, seconds=demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
     if word is not None and self.process.poll() is None:
       self.process.stdin.write(f"{word}\n".encode("ascii"))
       self.process.stdin.flush()
@@ -257,10 +261,10 @@ def rehearse(archive):
         return children[-1]
 
       center = start(center_side, [])
-      if not center.wait_for("Now start the edge", demonstrator.START_SECONDS_MAX):
+      if not center.wait_for("Now start the edge", demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
         raise Failure("the center did not start")
       edge = start(edge_side, ["--unattended"])
-      if not edge.wait_for("the link is whole", demonstrator.START_SECONDS_MAX + demonstrator.STEP_SECONDS_MAX):
+      if not edge.wait_for("the link is whole", demonstrator.START_SECONDS_MAX + demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
         raise Failure("the edge did not come to restoring the link")
       # The center's own caller posts at once. The edge's post is the second, and only the whole link lets it through.
       if link.dropped_count == 0 or any(line is not None and "ledger: posted 1, total 2" in line for line in center.lines):
@@ -282,13 +286,13 @@ def rehearse(archive):
         return children[-1]
 
       nodes = part(folders[1], "nodes", second, first)
-      if not nodes.wait_for("serve the center's device", 2 * demonstrator.START_SECONDS_MAX):
+      if not nodes.wait_for("serve the center's device", 2 * demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
         raise Failure("the two storage nodes did not start")
       if not nodes.wait_for("serves the center's device now", demonstrator.STEP_SECONDS_MAX, 2):
         raise Failure("the two nodes were not both told to serve the center")
-      if part(folders[0], "backup", first, second).finish(seconds=installation.BACKUP_SECONDS_MAX) != 0:
+      if part(folders[0], "backup", first, second).finish(seconds=installation.BACKUP_SECONDS_MAX + FIREWALL_SECONDS_MAX) != 0:
         raise Failure("the backup failed")
-      if part(folders[0], "recover", first, second).finish(seconds=installation.RECOVERY_SECONDS_MAX) != 0:
+      if part(folders[0], "recover", first, second).finish(seconds=installation.RECOVERY_SECONDS_MAX + FIREWALL_SECONDS_MAX) != 0:
         raise Failure("the recovery failed")
       if nodes.finish("stop") != 0:
         raise Failure("the nodes' part failed")
