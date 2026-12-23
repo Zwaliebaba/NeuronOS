@@ -1,9 +1,8 @@
 # ADR-086 — Where what you decide about a task lives
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23
-(package P27). Two points are open with the owner and are built as [ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)
-recommends: [whether a touch without the PIN is enough, and whether an approval ends when its key is
-removed](#two-checks-that-are-open).
+(package P27). Two points in it are the owner's own, decided the same day: [a touch without the PIN is enough, and an
+approval ends when its key is removed](#two-checks-that-the-owner-decided).
 
 ## Context
 
@@ -123,12 +122,13 @@ are not in that log. So a write by a node whose approval has ended is still admi
 node loses is its hosting: it is handed no key, no call and no new version. A deciding device that was taken over could
 sign a decision without an approval and have a node's writes counted. It could make the same writes itself.
 
-### Two checks that are open
+### Two checks that the owner decided
 
-**The owner has not confirmed either answer.** They are built so that the work can go on while nothing real is stored.
-Both stand in one function each in `BrokerCore/ApprovalRules.h`. Another answer changes that function and its tests.
+Both were decided on 2026-12-23 ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)), after they were built this way. Each
+stands in one function in `BrokerCore/ApprovalRules.h`. That an approval ends for a replaced key too follows from the
+second. That none counts while the identity is contested was chosen here.
 
-| Open | Built as recommended | Function |
+| Question | Answer | Function |
 |---|---|---|
 | Is a touch without the PIN enough for a sensitive approval? | Yes | `IsEnoughToApprove` |
 | Does an approval end when the root key that gave it is removed? | Yes. It ends for a replaced key too, and while the identity is contested no approval counts | `IsApproverInForce` |

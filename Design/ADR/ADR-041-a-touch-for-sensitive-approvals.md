@@ -1,10 +1,11 @@
 # ADR-041 — A touch for sensitive approvals
 
 **Status:** that a sensitive approval needs a security key, and every other one a click, is the
-owner's decision, 2026-12-23, and so is the list of which approvals are sensitive. What is marked
-*(proposed)* was chosen while recording it, and is for the owner to confirm: that a touch is enough
-without the PIN, that there is no way around a missing key, when an approval ends, and what replacing
-a key does to the approvals it gave.
+owner's decision, 2026-12-23. So are the list of which approvals are sensitive, that a touch is enough
+without the PIN, and that removing a key ends the approvals it gave. What is marked *(proposed)* was
+chosen while recording it, and is for the owner to confirm: that renewing takes no touch until an
+approval's end date or its withdrawal, that there is no way around a missing key, and that having one
+key left is shown.
 
 ## Context
 
@@ -55,13 +56,13 @@ machine you had taken out by naming the old approval. So an approval to host end
 - **The key signs the hash of the exact approval**, as it does for a root-key event, and the approval
   is recorded with that signature. The device that acts on it checks the signature, so a click with
   nothing behind it is refused there and not only on the screen.
-- **It is one of your two root keys, touched, without its PIN** *(proposed)*. The keys are in your log
+- **It is one of your two root keys, touched, without its PIN** *(owner)*. The keys are in your log
   already, so there is no new kind of key and no new event. A security key's signature says whether the PIN was given. **A key event signed without it
   counts for nothing**, so a touch can approve and can never change which devices are yours.
 - **An approval's hash has a kind of its own**, apart from the one for key events. A touch given for an
   approval then can't be passed off as a key event, even if the check on the PIN has a fault.
-- **This is an exception to "every use of a root key needs its PIN"**, and that rule stands as it is
-  until the owner confirms it.
+- **This is the one exception to "every use of a root key needs its PIN"**
+  ([Identity.md](../Identity.md#principals)).
 - The approval is signed by a device of yours as well. A found key is therefore no use without one of
   your unlocked devices.
 
@@ -73,11 +74,13 @@ the event too, and gains little over checking whether the PIN was given.
 
 ### Replacing a key ends the approvals it gave
 
-*(proposed)* Once a root key is removed, nothing it approved counts any more. An app it approved does
+*(owner)* Once a root key is removed, nothing it approved counts any more. An app it approved does
 not start, hosting it approved is not renewed, spending it approved stops, and a task it marked not
 sensitive is sensitive again, until the other key or the new one approves it. What has already left or
 been paid does not come back. The
-request to replace a key lists what will stop, before you sign, and what is waiting afterwards. If the
+request to replace a key lists what will stop, before you sign, and what is waiting afterwards. That list is
+not built yet, and neither is replacing a key on the screen (P37's second part in the
+[build plan](../BuildPlan.md)). If the
 key is broken or in your hand, approve those again with the other key first and nothing stops. If it
 may have been stolen, remove it first.
 
@@ -145,9 +148,8 @@ A device that is removed in the second stage is therefore removed with a softwar
 rules at work, and nothing about a touch.
 
 The formats in this section were proposed from reading the code. P27's part is built as
-[ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. It is built on
-two of the proposals above that the owner has not confirmed: a touch without the PIN is enough, and an approval ends with
-its key. Each is one function in `BrokerCore/ApprovalRules.h`. The rest has not been built or tested.
+[ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. A touch without
+the PIN is enough there, and an approval ends with its key. Each is one function in `BrokerCore/ApprovalRules.h`. The rest has not been built or tested.
 
 ## What this forecloses
 
