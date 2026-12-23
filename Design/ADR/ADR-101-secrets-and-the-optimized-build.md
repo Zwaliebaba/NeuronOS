@@ -28,6 +28,13 @@ my code constant time?", 2017). This is for what the steps don't show: an instru
 on its numbers. It fails when |t| is above 10 in all three rounds with the same sign, so that a busy machine
 doesn't turn a build red.
 
+*Changed 2026-12-23, not yet reviewed by the owner.* Both kinds of secret are now fetched the same way, into one
+buffer and without a branch. Before, each kind lay in memory of its own. One run then gave HKDF a t of -14, -12 and
+-20, a difference of 5 cycles in 17,200, and failed. Another had given -6 and -7. Three other runs of the same
+code, one of them on a processor as fast, stayed below 2.5, and the recorder saw the same steps for every secret. A time that depended on the
+secret would show in every run. What differed from run to run was likely where the secrets lay, which was not proven:
+the container did not show the difference either way.
+
 **3. Both are shown to work, in every run.** A branch, a table and a division that depend on a secret have to
 be found, and so has a comparison that stops at the first difference, by its time.
 
