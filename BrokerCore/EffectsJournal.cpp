@@ -766,16 +766,32 @@ void EffectsJournal::LoadApproval(const AskedPtr& _asked) noexcept
 {
   const Encoding::EffectOrder& order = _asked->order;
   const Crypto::Hash256 name = order.approval.value_or(Crypto::Hash256{});
-  if (const Encoding::Approval* approval = m_parts.identity.credentials.FindApproval(name); approval != nullptr)
+  if (m_parts.identity.credentials.FindApproval(name) != nullptr)
   {
-    if (const auto approved = CheckSpendingApproval(*_asked); !approved)
-    {
-      Stop(_asked, approved.error().outcome, approved.error().detail);
-      return;
-    }
-    _asked->isSpending = true;
-    _asked->approvedMicrocents = std::get<Encoding::AllowSpending>(approval->body).costMicrocentsMax;
-    LoadTotals(_asked);
+    // A root key's, with an amount. Whether you ended it here is kept under its name.
+    ReadKept(name,
+             [this, _asked, name](Kept&& _kept)
+             {
+               if (!_kept)
+               {
+                 Stop(_asked, Outcome::NotCommitted, 0);
+                 return;
+               }
+               if (_kept->has_value())
+               {
+                 Stop(_asked, Outcome::Rejected, DetailOf(Refusal::Revoked));
+                 return;
+               }
+               if (const auto approved = CheckSpendingApproval(*_asked); !approved)
+               {
+                 Stop(_asked, approved.error().outcome, approved.error().detail);
+                 return;
+               }
+               const Encoding::Approval* approval = m_parts.identity.credentials.FindApproval(name);
+               _asked->isSpending = true;
+               _asked->approvedMicrocents = std::get<Encoding::AllowSpending>(approval->body).costMicrocentsMax;
+               LoadTotals(_asked);
+             });
     return;
   }
   ReadKept(name,
@@ -1286,19 +1302,13 @@ void EffectsJournal::ServeEnding(const AskedPtr& _asked) noexcept
     Refuse(_asked, Outcome::Rejected, DetailOf(PCode::Detail::BadValue));
     return;
   }
-  if (const Encoding::Approval* approval = m_parts.identity.credentials.FindApproval(*name); approval != nullptr)
-  {
-    // An approval to spend, which a root key signed and every device of yours holds: it is withdrawn as any approval is.
-    if (approval->task != _asked->task || !std::holds_alternative<Encoding::AllowSpending>(approval->body) || !m_parts.endApproval)
-    {
-      Refuse(_asked, Outcome::Rejected, DetailOf(ServiceDetail::NotHere));
-      return;
-    }
-    m_parts.endApproval(*name, [this, _asked](bool _isKept) { Refuse(_asked, _isKept ? Outcome::Done : Outcome::NotCommitted, 0); });
-    return;
-  }
+  // An approval to spend is a root key's, and every device of yours holds it. It is used here and nowhere else, so
+  // the mark that this device keeps under its name ends it. Marking the task sensitive ends it everywhere.
+  const Encoding::Approval* spending = m_parts.identity.credentials.FindApproval(*name);
+  const bool isSpending =
+    spending != nullptr && spending->task == _asked->task && std::holds_alternative<Encoding::AllowSpending>(spending->body);
   ReadKept(*name,
-           [this, _asked, name = *name](Kept&& _kept)
+           [this, _asked, name = *name, isSpending](Kept&& _kept)
            {
              if (!_kept)
              {
@@ -1308,7 +1318,7 @@ void EffectsJournal::ServeEnding(const AskedPtr& _asked) noexcept
              const auto done = [this, _asked] { Refuse(_asked, Outcome::Done, 0); };
              // Only a decision or an approval of this task is ended here, and only one that is held: nobody is told
              // that something ended of which this device knows nothing.
-             bool isOfTask = false;
+             bool isOfTask = isSpending;
              if (_kept->has_value() && IsEndedMark(**_kept))
              {
                done(); // ended before, and ending again changes nothing

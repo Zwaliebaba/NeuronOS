@@ -341,7 +341,7 @@ std::expected<void, Refusal> Authority::CheckHosting(const Crypto::Hash256& _dec
   {
     return Refuse(Refusal::NotHeld);
   }
-  return _basis == Basis::Now && m_credentials.IsWithdrawn(_decision) ? Refuse(Refusal::Revoked) : JudgeHosting(*held, _basis);
+  return JudgeHosting(*held, _basis);
 }
 
 std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision) const noexcept
@@ -353,7 +353,20 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
 {
   // What an approval allows, and what was withdrawn, is for now alone. Whether a change counts is judged alike on every
   // device whatever it has learned since, so there neither is looked at.
-  if (_basis == Basis::Now && _decision.renewalOf && m_credentials.IsWithdrawn(*_decision.renewalOf))
+  if (_basis == Basis::Now && _decision.renewalOf)
+  {
+    // The first one says when you decided it, and so which withdrawals end it.
+    const Encoding::HostingDecision* first = m_credentials.FindHostingDecision(*_decision.renewalOf);
+    if (first == nullptr)
+    {
+      return Refuse(Refusal::NotHeld);
+    }
+    if (first->object != _decision.object || first->host != _decision.host || first->renewalOf)
+    {
+      return Refuse(Refusal::Invalid);
+    }
+  }
+  if (_basis == Basis::Now && m_credentials.IsEnded(_decision))
   {
     return Refuse(Refusal::Revoked);
   }
@@ -444,11 +457,15 @@ std::expected<void, Refusal> Authority::CheckApproval(const Crypto::Hash256& _ap
   {
     return Refuse(Refusal::NotHeld);
   }
-  return m_credentials.IsWithdrawn(_approval) ? Refuse(Refusal::Revoked) : CheckApproval(*approval);
+  return CheckApproval(*approval);
 }
 
 std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& _approval) const noexcept
 {
+  if (m_credentials.IsEnded(_approval))
+  {
+    return Refuse(Refusal::Revoked);
+  }
   const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
   const auto* spending = std::get_if<Encoding::AllowSpending>(&_approval.body);
   const std::uint64_t endNanoseconds = hosting != nullptr    ? hosting->expiresAtNanoseconds

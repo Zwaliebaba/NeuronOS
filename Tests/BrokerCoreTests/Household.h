@@ -141,6 +141,7 @@ struct Terms
   std::optional<Principal> issuer = {}; // where that is not the signing device
   std::optional<Hash256> approval = {}; // for a hosting decision on a node: the household's own unless this names one
   std::optional<Hash256> renewalOf = {};
+  Encoding::GivenAfter after = {};
   bool isUnapproved = false; // it names none at all
 };
 
@@ -280,6 +281,7 @@ public:
                                                    .position = position,
                                                    .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
                                                    .expiresAtNanoseconds = _terms.expiresAtNanoseconds,
+                                                   .after = _terms.after,
                                                    .approval = approval,
                                                    .renewalOf = _terms.renewalOf}),
                   signer.workingKey);
@@ -287,7 +289,8 @@ public:
 
   /// An approval with both its signatures: by a root key, and by the device that says it decides the task.
   [[nodiscard]] Credential Approved(const Hash256& _task, const Encoding::ApprovalBody& _body, std::size_t _rootKey = 0,
-                                    std::size_t _signer = CENTER, std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR) const
+                                    std::size_t _signer = CENTER, std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR,
+                                    const Encoding::GivenAfter& _after = {}) const
   {
     const Device& signer = devices[_signer];
     Credential credential{.kind = Encoding::CredentialKind::Approval,
@@ -296,6 +299,7 @@ public:
                                                             .signer = signer.Signer(),
                                                             .position = position,
                                                             .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                            .after = _after,
                                                             .body = _body}),
                           .signatures = {}};
     credential.signatures = SignedByBoth(Encoding::NameOf(credential), rootKeys[_rootKey], signer.workingKey);
@@ -309,12 +313,14 @@ public:
     return *Encoding::WriteSignatureRecord(record);
   }
 
-  [[nodiscard]] Credential Withdrawn(std::size_t _signer, std::vector<Hash256> _names) const
+  [[nodiscard]] Credential Withdrawn(std::size_t _signer, const Encoding::WithdrawnMatter& _matter,
+                                     std::uint64_t _issuedAtNanoseconds = WALL_START) const
   {
-    std::ranges::sort(_names);
     const Device& signer = devices[_signer];
-    return Signed(Encoding::CredentialKind::Withdrawal,
-                  *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .names = std::move(_names)}), signer.workingKey);
+    return Signed(
+      Encoding::CredentialKind::Withdrawal,
+      *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .issuedAtNanoseconds = _issuedAtNanoseconds, .matter = _matter}),
+      signer.workingKey);
   }
 
   [[nodiscard]] static Encoding::Credentials Together(std::vector<Credential> _items)
@@ -486,7 +492,7 @@ private:
                                                      .signingKeys = node.deviceKey.Group(),
                                                      .unwrappingKeys = Household::Wrapping(62)});
   house.Certify(node, WALL_START - DAY, WALL_START + 365 * DAY);
-  house.devices[LAPTOP] = node;
+  house.devices[LAPTOP] = std::move(node);
   house.chains[LAPTOP] = {};
   return house;
 }

@@ -35,8 +35,19 @@ using Encoding::RecordVerdict;
 
 } // namespace
 
-CredentialBook::CredentialBook(KeyLog& _log) noexcept
-  : m_log(_log)
+MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept
+{
+  if (const auto* stopped = std::get_if<Encoding::ObjectIsStopped>(&_matter); stopped != nullptr)
+  {
+    return {stopped->object, stopped->host};
+  }
+  const auto* sensitive = std::get_if<Encoding::TaskIsSensitive>(&_matter);
+  return {sensitive == nullptr ? Crypto::Hash256{} : sensitive->task, {}};
+}
+
+CredentialBook::CredentialBook(KeyLog& _log, const TrustedClock& _clock) noexcept
+  : m_log(_log),
+    m_clock(_clock)
 {
 }
 
@@ -58,9 +69,10 @@ CredentialBook::Taken CredentialBook::Take(const Encoding::Credentials& _credent
       }
       const Encoding::Credential& item = _credentials.items[index];
       const Crypto::Hash256 name = Encoding::NameOf(item);
-      const bool isNew = !m_items.contains(name);
+      const auto isHeld = [this, &name] { return m_items.contains(name) || m_withdrawalNames.contains(name); };
+      const bool isNew = !isHeld();
       taken.verdicts[index] = TakeOne(name, item);
-      if (taken.verdicts[index] == RecordVerdict::Taken && isNew)
+      if (taken.verdicts[index] == RecordVerdict::Taken && isNew && isHeld())
       {
         taken.added.items.push_back(item);
       }
@@ -71,20 +83,26 @@ CredentialBook::Taken CredentialBook::Take(const Encoding::Credentials& _credent
   return taken;
 }
 
+void CredentialBook::Limit(const Limits& _limits) noexcept
+{
+  m_limits = _limits;
+}
+
 bool CredentialBook::HasRoomFor(const Encoding::Credential& _item) const noexcept
 {
   const std::size_t itemBytes = _item.item.size() + _item.signatures.size();
-  const bool isWithdrawal = _item.kind == CredentialKind::Withdrawal;
-  const std::size_t itemsMax = CREDENTIALS_HELD_MAX - (isWithdrawal ? 0 : CREDENTIALS_FOR_WITHDRAWALS);
-  const std::size_t bytesMax = CREDENTIAL_BYTES_HELD_MAX - (isWithdrawal ? 0 : CREDENTIAL_BYTES_FOR_WITHDRAWALS);
-  return m_items.size() < itemsMax && m_bytes <= bytesMax && itemBytes <= bytesMax - m_bytes;
+  return m_items.size() < m_limits.itemsMax && itemBytes <= CREDENTIAL_BYTES_HELD_MAX - m_bytes;
 }
 
 RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
 {
-  if (m_items.contains(_name))
+  if (m_items.contains(_name) || m_withdrawalNames.contains(_name))
   {
     return RecordVerdict::Taken;
+  }
+  if (_item.kind == CredentialKind::Withdrawal)
+  {
+    return TakeSigned(_name, _item);
   }
   if (!HasRoomFor(_item))
   {
@@ -149,28 +167,72 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
     }
     break;
   case CredentialKind::Withdrawal:
-    if (const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item); withdrawal)
-    {
-      verdict = JudgeSigner(withdrawal->signer, *workingKeys);
-      if (verdict == RecordVerdict::Taken && !MayWithdraw(withdrawal->signer.device))
-      {
-        // A node may not, and what is not known yet may still turn out to be a device that may.
-        verdict = m_log.FindDevice(withdrawal->signer.device) == nullptr ? RecordVerdict::NotYet : RecordVerdict::Refused;
-      }
-      if (verdict == RecordVerdict::Taken)
-      {
-        for (const Crypto::Hash256& ended : withdrawal->names)
-        {
-          m_withdrawn[ended].insert(withdrawal->signer.device);
-        }
-      }
-    }
-    break;
+    return TakeWithdrawal(_name, _item, *workingKeys);
   case CredentialKind::WorkingKeyCertificate:
   case CredentialKind::Approval:
     break; // taken elsewhere
   }
   return verdict;
+}
+
+RecordVerdict CredentialBook::TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
+                                             const Encoding::KeyGroup& _workingKeys) noexcept
+{
+  const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item);
+  if (!withdrawal)
+  {
+    return RecordVerdict::Refused;
+  }
+  const Crypto::Hash256& device = withdrawal->signer.device;
+  if (const RecordVerdict verdict = JudgeSigner(withdrawal->signer, _workingKeys); verdict != RecordVerdict::Taken)
+  {
+    return verdict;
+  }
+  if (!MayWithdraw(device))
+  {
+    // A node may not, and what is not known yet may still turn out to be a device that may.
+    return m_log.FindDevice(device) == nullptr ? RecordVerdict::NotYet : RecordVerdict::Refused;
+  }
+  // Otherwise one that is dated years ahead would end whatever you approve until then.
+  if (m_clock.IsTooFarAhead(withdrawal->issuedAtNanoseconds))
+  {
+    return RecordVerdict::NotYet;
+  }
+  Withdrawal latest{
+    .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds, .name = _name, .bytes = _item.item.size() + _item.signatures.size()};
+  const auto matter = m_withdrawals.find(KeyOf(withdrawal->matter));
+  if (matter != m_withdrawals.end())
+  {
+    const auto held = matter->second.find(device);
+    if (held != matter->second.end())
+    {
+      // Two of the same time are told apart by their names, so that every device holds the same one.
+      if (std::pair(held->second.issuedAtNanoseconds, held->second.name) >= std::pair(latest.issuedAtNanoseconds, latest.name))
+      {
+        return RecordVerdict::Taken; // it says nothing that the later one doesn't
+      }
+      Room& room = m_roomTaken[device];
+      if (latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - held->second.bytes))
+      {
+        return RecordVerdict::NotYet;
+      }
+      room.bytes += latest.bytes - held->second.bytes;
+      m_withdrawalNames.erase(held->second.name);
+      m_withdrawalNames.insert(_name);
+      held->second = latest;
+      return RecordVerdict::Taken;
+    }
+  }
+  Room& room = m_roomTaken[device];
+  if (room.count >= m_limits.withdrawalsPerDeviceMax || latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - room.bytes)
+  {
+    return RecordVerdict::NotYet;
+  }
+  ++room.count;
+  room.bytes += latest.bytes;
+  m_withdrawals[KeyOf(withdrawal->matter)].emplace(device, latest);
+  m_withdrawalNames.insert(_name);
+  return RecordVerdict::Taken;
 }
 
 RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,
@@ -274,10 +336,96 @@ const std::map<Crypto::Hash256, Encoding::Approval>& CredentialBook::Approvals()
 
 bool CredentialBook::IsWithdrawn(const Crypto::Hash256& _name) const noexcept
 {
-  // Asked of the log each time, which may forget an event that never counted.
-  const auto found = m_withdrawn.find(_name);
-  return found != m_withdrawn.end() &&
-         std::ranges::any_of(found->second, [this](const Crypto::Hash256& _device) { return MayWithdraw(_device); });
+  if (const Encoding::Approval* approval = FindApproval(_name); approval != nullptr)
+  {
+    return IsEnded(*approval);
+  }
+  const Encoding::HostingDecision* decision = FindHostingDecision(_name);
+  return decision != nullptr && IsEnded(*decision);
+}
+
+bool CredentialBook::IsEnded(const Encoding::Approval& _approval) const noexcept
+{
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  if (hosting == nullptr)
+  {
+    return IsEnded(MatterKey{_approval.task, {}}, _approval.issuedAtNanoseconds, _approval.after);
+  }
+  return std::ranges::any_of(hosting->objects, [&](const Crypto::Hash256& _object)
+                             { return IsEnded(MatterKey{_object, hosting->host}, _approval.issuedAtNanoseconds, _approval.after); });
+}
+
+bool CredentialBook::IsEnded(const Encoding::HostingDecision& _decision) const noexcept
+{
+  // You decided when the first one was made. A renewal says nothing about what you wanted since.
+  const Encoding::HostingDecision* first = _decision.renewalOf ? FindHostingDecision(*_decision.renewalOf) : &_decision;
+  return first == nullptr || IsEnded(MatterKey{_decision.object, _decision.host}, first->issuedAtNanoseconds, first->after);
+}
+
+bool CredentialBook::IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNanoseconds,
+                             const Encoding::GivenAfter& _after) const noexcept
+{
+  const auto isKnownToIt = [&_after](const Crypto::Hash256& _name) { return std::ranges::binary_search(_after, _name); };
+  const auto found = m_withdrawals.find(_matter);
+  if (found == m_withdrawals.end())
+  {
+    return false;
+  }
+  for (const auto& [device, latest] : found->second)
+  {
+    const bool isClearlyLater =
+      _issuedAtNanoseconds > latest.issuedAtNanoseconds && _issuedAtNanoseconds - latest.issuedAtNanoseconds > WITHDRAWAL_DOUBT_NANOSECONDS;
+    // Asked of the log each time, which may forget an event that never counted.
+    if (!isClearlyLater && !isKnownToIt(latest.name) && MayWithdraw(device) && std::ranges::none_of(m_log.RemovalsOf(device), isKnownToIt))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<Encoding::GivenAfter> CredentialBook::WhatIsKnownToEnd(std::span<const Encoding::WithdrawnMatter> _matters) const noexcept
+{
+  std::set<Crypto::Hash256> names;
+  std::set<Crypto::Hash256> removed;
+  // A device that was removed may have signed withdrawals that nobody has seen yet. They end nothing given from here on.
+  for (const Crypto::Hash256& device : m_log.DevicesThatWithdraw())
+  {
+    const std::vector<Crypto::Hash256> removals = m_log.RemovalsOf(device);
+    if (!removals.empty())
+    {
+      removed.insert(device);
+      names.insert(removals.begin(), removals.end());
+    }
+  }
+  for (const Encoding::WithdrawnMatter& matter : _matters)
+  {
+    if (const auto found = m_withdrawals.find(KeyOf(matter)); found != m_withdrawals.end())
+    {
+      for (const auto& [device, latest] : found->second)
+      {
+        if (!removed.contains(device))
+        {
+          names.insert(latest.name);
+        }
+      }
+    }
+  }
+  return names.size() > Encoding::GIVEN_AFTER_MAX ? std::nullopt : std::optional(Encoding::GivenAfter(names.begin(), names.end()));
+}
+
+std::optional<std::uint64_t> CredentialBook::LastWithdrawnNanoseconds(const Encoding::WithdrawnMatter& _matter) const noexcept
+{
+  const auto found = m_withdrawals.find(KeyOf(_matter));
+  std::optional<std::uint64_t> last;
+  if (found != m_withdrawals.end())
+  {
+    for (const auto& [device, latest] : found->second)
+    {
+      last = std::max(last.value_or(0), latest.issuedAtNanoseconds);
+    }
+  }
+  return last;
 }
 
 std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash256& _certificate,
@@ -302,6 +450,16 @@ std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash2
       }
       names.insert(*next.hostingDecision);
       names.insert(decision->signer.certificate);
+      if (decision->renewalOf)
+      {
+        const Encoding::HostingDecision* first = FindHostingDecision(*decision->renewalOf);
+        if (first == nullptr)
+        {
+          return std::nullopt;
+        }
+        names.insert(*decision->renewalOf);
+        names.insert(first->signer.certificate);
+      }
       if (decision->approval)
       {
         const Encoding::Approval* approval = FindApproval(*decision->approval);

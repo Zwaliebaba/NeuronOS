@@ -130,15 +130,17 @@ held; holder, as the issuer; target: 1 object, 2 component, and name; rights, fo
 caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a budget of eight bytes in microcents, and
 3 *nothing sensitive*.
 
-**Hosting decision**: object, host and task, names; signer; position; issued, time; expires, time; optionally the approval
-it rests on, name; optionally the decision it renews, name
+**Hosting decision**: object, host and task, names; signer; position; issued, time; expires, time; given after, 0 to 128
+names in ascending order; optionally the approval it rests on, name; optionally the decision it renews, name
 ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)).
 
-**Approval** (hash kind 28): task and root key, names; signer; position; issued, time; and 1 letting a node host: the host,
+**Approval** (hash kind 28): task and root key, names; signer; position; issued, time; given after,
+0 to 128 names in ascending order; and 1 letting a node host: the host,
 name, the objects, 1 to 64 names in ascending order, and expires, time; or 2 marking the task not sensitive, which holds
 nothing more.
 
-**Withdrawal** (hash kind 29): signer; what it ends, 1 to 256 names in ascending order.
+**Withdrawal** (hash kind 29): signer; issued, time; and 1 the task is sensitive: the task, name; or 2 an object is stopped:
+the object and the host, names.
 
 **Device screen**, the content of a device's screen object: the open views from front to back, 0 to 1,024, each a task and
 an app, names; left and top, four bytes each in two's complement, at most a million either way; width and height, four

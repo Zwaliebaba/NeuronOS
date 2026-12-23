@@ -7,8 +7,10 @@
 // that decides the task. The kind of the hash is its own, so a signature that was given for an approval never passes for
 // one on a key event.
 //
-// A withdrawal names what it ends, by name and for good. So it says the same whenever it arrives, before what it ends or
-// after, once or twice, and there is no order between the two to be kept.
+// A withdrawal says what it is about and when it was made, and ends everything of the kind that was given before, also
+// what the device that made it had not heard of. Clocks differ, so what was given up to a day after it is ended too,
+// unless it names the withdrawal among those it was given after. So a withdrawal says the same whenever it arrives, before
+// what it ends or after, once or twice, and where it is in doubt which of the two came first, nothing is allowed.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -34,7 +36,6 @@ inline constexpr std::size_t WITHDRAWAL_BYTES_MAX = std::size_t{16} * 1024;
 
 /// What one approval may let a node host: an active object with its app, say, for which you touch the key once.
 inline constexpr std::size_t APPROVED_OBJECTS_MAX = 64;
-inline constexpr std::size_t WITHDRAWN_NAMES_MAX = 256;
 
 /// A node on your premises may host these objects of a sensitive task, until the approval ends.
 struct AllowHosting
@@ -76,16 +77,39 @@ struct Approval
   SigningDevice signer;         // the device that decides the task
   LogPosition position;
   std::uint64_t issuedAtNanoseconds = 0;
+  GivenAfter after;
   ApprovalBody body;
 
   bool operator==(const Approval&) const = default;
 };
 
+/// The task is sensitive: ends every approval that marked it not sensitive.
+struct TaskIsSensitive
+{
+  Crypto::Hash256 task{};
+
+  bool operator==(const TaskIsSensitive&) const = default;
+};
+
+/// The device hosts the object no more: ends every decision that it does, with their renewals, and every approval that
+/// lets it, each as a whole.
+struct ObjectIsStopped
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+
+  bool operator==(const ObjectIsStopped&) const = default;
+};
+
+/// What a withdrawal is about. A new kind goes at the end, with a new version.
+using WithdrawnMatter = std::variant<TaskIsSensitive, ObjectIsStopped>;
+
 /// Ends approvals and hosting decisions.
 struct ApprovalWithdrawal
 {
   SigningDevice signer;
-  std::vector<Crypto::Hash256> names; // in ascending order
+  std::uint64_t issuedAtNanoseconds = 0;
+  WithdrawnMatter matter;
 
   bool operator==(const ApprovalWithdrawal&) const = default;
 };

@@ -5,8 +5,8 @@
 // HashOf(HashKind::HostingDecision, its bytes).
 //
 // A decision for a node names the approval it rests on (Encoding/Approval.h, ADR-086), and each renewal names it again.
-// A renewal names the decision you made as well. To withdraw that one ends every renewal of it, also one that whoever
-// withdrew it had not heard of.
+// A renewal names the decision you made as well, and is worth nothing without it: that one says when you decided, and so
+// which withdrawals end it.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -35,6 +35,7 @@ struct HostingDecision
   LogPosition position;
   std::uint64_t issuedAtNanoseconds = 0;
   std::uint64_t expiresAtNanoseconds = 0;
+  GivenAfter after;
   std::optional<Crypto::Hash256> approval;  // none where the host is no node
   std::optional<Crypto::Hash256> renewalOf; // the decision this one goes back to, through every renewal between
 

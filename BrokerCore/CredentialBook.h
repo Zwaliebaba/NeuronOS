@@ -10,6 +10,7 @@
 #pragma once
 
 #include "BrokerCore/KeyLog.h"
+#include "BrokerCore/TrustedClock.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/Approval.h"
 #include "Encoding/BrokerStoreCalls.h"
@@ -24,6 +25,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace Neuron::BrokerCore
@@ -32,15 +35,30 @@ namespace Neuron::BrokerCore
 /// What the book holds at most (AGENTS.md R16). An item beyond it is left with whoever offered it.
 inline constexpr std::size_t CREDENTIALS_HELD_MAX = 16384;
 inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{64} * 1024 * 1024;
-/// Of that, what only a withdrawal may take. So whoever can fill the book can't keep you from ending what you approved.
-inline constexpr std::size_t CREDENTIALS_FOR_WITHDRAWALS = 1024;
-inline constexpr std::size_t CREDENTIAL_BYTES_FOR_WITHDRAWALS = std::size_t{8} * 1024 * 1024;
+/// Beside that, what each device's withdrawals may take. Every device has its own room, so no other one can fill it and
+/// keep you from ending what you approved. Of a device's withdrawals about one matter only the latest is held.
+inline constexpr std::size_t WITHDRAWALS_PER_DEVICE_MAX = 4096;
+inline constexpr std::size_t WITHDRAWAL_BYTES_PER_DEVICE_MAX = std::size_t{2} * 1024 * 1024;
+/// How long after a withdrawal something may be dated that was given before it. No clock may be further ahead of
+/// another than this (TrustedClock::IsTooFarAhead).
+inline constexpr std::uint64_t WITHDRAWAL_DOUBT_NANOSECONDS = FRESHNESS_NANOSECONDS;
+
+/// A matter as a map finds it: the task and zeros, which name nothing, or the object and its host.
+using MatterKey = std::pair<Crypto::Hash256, Crypto::Hash256>;
+[[nodiscard]] MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept;
 
 class CredentialBook
 {
 public:
-  /// The log outlives the book.
-  explicit CredentialBook(KeyLog& _log) noexcept;
+  /// What a book holds at most. A test takes less, since to fill one for real takes minutes.
+  struct Limits
+  {
+    std::size_t itemsMax = CREDENTIALS_HELD_MAX;
+    std::size_t withdrawalsPerDeviceMax = WITHDRAWALS_PER_DEVICE_MAX;
+  };
+
+  /// Both outlive the book. The clock may be made after it.
+  CredentialBook(KeyLog& _log, const TrustedClock& _clock) noexcept;
 
   struct Taken
   {
@@ -57,9 +75,18 @@ public:
   [[nodiscard]] const Encoding::Approval* FindApproval(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::Approval>& Approvals() const noexcept;
 
-  /// Whether a device of yours has ended an approval or a hosting decision. Any home or cache device may, whatever became
-  /// of it since, because all it can do so is take away: that is what lets a withdrawal mean the same whenever it arrives.
+  /// Whether a device of yours has ended an approval or a hosting decision: one that is held, by its name, or one that is
+  /// not. Any home or cache device may, whatever became of it since, because all it can do so is take away: that is what
+  /// lets a withdrawal mean the same whenever it arrives. A renewal ends with the decision it goes back to.
   [[nodiscard]] bool IsWithdrawn(const Crypto::Hash256& _name) const noexcept;
+  [[nodiscard]] bool IsEnded(const Encoding::Approval& _approval) const noexcept;
+  [[nodiscard]] bool IsEnded(const Encoding::HostingDecision& _decision) const noexcept;
+
+  /// What something about these matters has to name so that nothing this device has heard of ends it. None when it is more
+  /// than one record names.
+  [[nodiscard]] std::optional<Encoding::GivenAfter> WhatIsKnownToEnd(std::span<const Encoding::WithdrawnMatter> _matters) const noexcept;
+  /// When a matter was last withdrawn, by the clock of the device that did. None when it never was.
+  [[nodiscard]] std::optional<std::uint64_t> LastWithdrawnNanoseconds(const Encoding::WithdrawnMatter& _matter) const noexcept;
 
   /// Whether a device may end what was approved: a home or cache device that the log ever added.
   [[nodiscard]] bool MayWithdraw(const Crypto::Hash256& _device) const noexcept;
@@ -78,7 +105,29 @@ public:
   /// The first time after `_nowNanoseconds` at which something in the book runs out, or none.
   [[nodiscard]] std::optional<std::uint64_t> NextExpiryNanoseconds(std::uint64_t _nowNanoseconds) const noexcept;
 
+  /// What is held beyond a lower limit stays.
+  void Limit(const Limits& _limits) noexcept;
+
+  /// Whether there is room for one that is not a withdrawal. Those have a room of their own.
+  [[nodiscard]] bool HasRoomFor(const Encoding::Credential& _item) const noexcept;
+
 private:
+  struct Withdrawal
+  {
+    std::uint64_t issuedAtNanoseconds = 0;
+    Crypto::Hash256 name{};
+    std::size_t bytes = 0;
+  };
+  struct Room
+  {
+    std::size_t count = 0;
+    std::size_t bytes = 0;
+  };
+
+  [[nodiscard]] Encoding::RecordVerdict TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
+                                                       const Encoding::KeyGroup& _workingKeys) noexcept;
+  [[nodiscard]] bool IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNanoseconds,
+                             const Encoding::GivenAfter& _after) const noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,
@@ -86,15 +135,18 @@ private:
   /// Whether the device that an item says signed it is the one these working keys are certified for.
   [[nodiscard]] Encoding::RecordVerdict JudgeSigner(const Encoding::SigningDevice& _signer,
                                                     const Encoding::KeyGroup& _workingKeys) const noexcept;
-  [[nodiscard]] bool HasRoomFor(const Encoding::Credential& _item) const noexcept;
 
   KeyLog& m_log;
+  const TrustedClock& m_clock;
+  Limits m_limits;
   std::map<Crypto::Hash256, Encoding::Credential> m_items; // as they came, to hand on
   std::map<Crypto::Hash256, Encoding::Token> m_tokens;
   std::map<Crypto::Hash256, Encoding::HostingDecision> m_hostingDecisions;
   std::map<Crypto::Hash256, Encoding::Approval> m_approvals;
-  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_withdrawn; // the devices that ended it, by the name of what they ended
-  std::size_t m_bytes = 0;
+  std::map<MatterKey, std::map<Crypto::Hash256, Withdrawal>> m_withdrawals; // the latest of each device
+  std::set<Crypto::Hash256> m_withdrawalNames;                              // of those
+  std::map<Crypto::Hash256, Room> m_roomTaken;                              // by the withdrawals of a device
+  std::size_t m_bytes = 0;                                                  // of what is in m_items
 };
 
 } // namespace Neuron::BrokerCore

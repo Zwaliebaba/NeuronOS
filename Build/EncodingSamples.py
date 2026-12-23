@@ -226,15 +226,17 @@ def signature_record(subject):
 def approvals():
   """What a root key approved, and what takes it back, from ADR-086."""
   head = VERSION + name(0x93) + group_name(ROOT_ONE) + SIGNER + POSITION + u64(START)
-  return {"AllowHosting": head + u8(1) + allow_hosting(), "MarkNotSensitive": head + u8(2)}
+  after = listed([name(0x95), name(0x96)])
+  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2)}
 
 
 def allow_hosting():
   return name(0x92) + listed([name(0x91), name(0x94)]) + u64(START + HOUR)
 
 
-def withdrawal():
-  return VERSION + SIGNER + listed([name(0x95), name(0x96)])
+def withdrawals():
+  head = VERSION + SIGNER + u64(START)
+  return {"TaskIsSensitive": head + u8(1) + name(0x93), "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92)}
 
 
 def task_records():
@@ -381,15 +383,15 @@ def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
   certificate = VERSION + name(0x11) + POSITION + PAIR + LIFETIME
-  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + u8(0) + u8(0)
-  approved = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + optional(name(0x95)) + \
-    optional(name(0x98))
+  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + listed([]) + u8(0) + u8(0)
+  approved = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + \
+    listed([name(0x96), name(0x97)]) + optional(name(0x95)) + optional(name(0x98))
   found.append(("Certificate", "WorkingKeyCertificate", KIND_CERTIFICATE, certificate))
   found += [(sample, "Token", KIND_TOKEN, data) for sample, data in tokens().items()]
   found.append(("Hosting", "HostingDecision", KIND_HOSTING, hosting))
   found.append(("HostingOnANode", "HostingDecision", KIND_HOSTING, approved))
   found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
-  found.append(("Withdrawal", "ApprovalWithdrawal", KIND_WITHDRAWAL, withdrawal()))
+  found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
   found += [(sample, record, None, data) for sample, record, data in task_records()]
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
@@ -413,7 +415,7 @@ def samples():
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
-           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawal())]
+           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"])]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
