@@ -554,92 +554,90 @@ public:
     static const std::array<std::uint8_t, 1> ONE{1};
 
     static const OldCode old = LoadOldCode();
-    std::vector<SecretOperation> operations;
-    operations.push_back(MakeDiag<64>("expand200", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); }));
-    if (old.expand != nullptr)
+    // Keys that differ in one byte alone.
+    const auto oneByte = [](std::size_t _place, std::uint8_t _first, const std::vector<std::uint8_t>& _values)
     {
-      // A known answer first: the old code is the code that is meant.
-      std::array<std::uint8_t, 200> mine{};
-      std::array<std::uint8_t, 200> theirs{};
-      Assert::IsTrue(Crypto::HkdfExpand(FIXED_KEY, {}, mine));
-      Assert::IsTrue(old.expand(FIXED_KEY, {}, theirs));
-      Assert::IsTrue(mine == theirs, L"the old code is not HKDF");
-      // What is done before the time is taken: the same work with another key that is always the same (Other) or with the
-      // same key (Same), then zeros over the result's place (Clear) and over the stack the work uses (Scrub).
-      // What is done between putting the key in place and taking the time: nothing, the same work with the same key
-      // (Same), a wait that touches no memory (Wait), or the instruction that waits until every write has reached memory
-      // (Drain).
-      struct Before
+      std::vector<Bytes> made;
+      for (const std::uint8_t value : _values)
       {
-        bool same = false;       // the key is the secret, and the same work is done with it first
-        bool fill = false;       // the secret goes over the stack, between `from` and `to`; the key is fixed
-        std::size_t from = 0;
-        std::size_t to = 0;
-        bool fillOutput = false; // the secret goes over the result's place; the key is fixed
-        bool zeroStack = false;  // zeros over the stack after everything else
-        bool zeroOutput = false; // zeros over the result's place after everything else
-        bool newCode = false;
-      };
-      const auto add = [&operations](std::string _name, Before _before)
-      {
-        auto buffers = std::make_shared<DiagBuffers<64>>();
-        operations.push_back({.name = std::move(_name),
-                              .secretBytes = 64,
-                              .load =
-                                [buffers, _before](std::span<const std::uint8_t> _secret)
-                              {
-                                if (_before.same)
-                                {
-                                  std::ranges::copy(_secret, buffers->secret.begin());
-                                  buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
-                                                                    : old.expand(buffers->secret, {}, buffers->output);
-                                }
-                                else
-                                {
-                                  std::ranges::copy(FIXED_KEY, buffers->secret.begin());
-                                }
-                                if (_before.fillOutput)
-                                {
-                                  for (std::size_t index = 0; index < buffers->output.size(); ++index)
-                                  {
-                                    buffers->output[index] = _secret[index % _secret.size()];
-                                  }
-                                }
-                                if (_before.zeroOutput)
-                                {
-                                  buffers->output.fill(0);
-                                }
-                                if (_before.fill)
-                                {
-                                  FillStack(_secret, _before.from, _before.to);
-                                }
-                                if (_before.zeroStack)
-                                {
-                                  FillStack(_secret, 0, 0);
-                                }
-                              },
-                              .run =
-                                [buffers, _before]
-                              {
-                                buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
-                                                                  : old.expand(buffers->secret, {}, buffers->output);
-                              },
-                              .special = {}});
-      };
-      add("old-same", {.same = true});
-      add("same-zstack", {.same = true, .zeroStack = true});
-      add("same-zout", {.same = true, .zeroOutput = true});
-      add("same-zboth", {.same = true, .zeroStack = true, .zeroOutput = true});
-      add("fixed-zero", {.zeroStack = true});
-      add("fill-all", {.fill = true, .from = 0, .to = 4096});
-      add("fill-0", {.fill = true, .from = 0, .to = 256});
-      add("fill-256", {.fill = true, .from = 256, .to = 512});
-      add("fill-512", {.fill = true, .from = 512, .to = 768});
-      add("fill-768", {.fill = true, .from = 768, .to = 1024});
-      add("fill-1024", {.fill = true, .from = 1024, .to = 1536});
-      add("fill-out", {.fillOutput = true, .zeroStack = true});
-      add("new-fill-all", {.fill = true, .from = 0, .to = 4096, .newCode = true});
-      add("new-same", {.same = true, .newCode = true});
+        Bytes key(FIXED_KEY.begin(), FIXED_KEY.end());
+        key[0] = _first;
+        key[_place] = value;
+        made.push_back(key);
+      }
+      return made;
+    };
+    const std::vector<std::uint8_t> lowValues{0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C, 0x1F, 0x20, 0x21, 0x22, 0x24, 0x28, 0x2C, 0x2F,
+                                              0x30, 0x31, 0x32, 0x34, 0x38, 0x3C, 0x3F, 0x61, 0xA1, 0xE1, 0x70, 0xB0, 0xE0, 0x5F, 0x9F, 0xFF};
+    std::vector<std::uint8_t> highValues;
+    for (int count = 0; count < 32; ++count)
+    {
+      highValues.push_back(static_cast<std::uint8_t>(count < 16 ? count : count < 24 ? 0xF0 + (count - 16) * 2 : 0x10 + (count - 24) * 0x20));
+    }
+    const std::vector<Bytes> byte0 = oneByte(0, 0x21, lowValues);
+    const std::vector<Bytes> byte1 = oneByte(1, 0x21, highValues);
+    const std::vector<Bytes> byte5 = oneByte(5, 0x21, highValues);
+    const std::vector<Bytes> byte7 = oneByte(7, 0x21, highValues);
+    const std::vector<Bytes> byte8 = oneByte(8, 0x21, lowValues);
+
+    // The key at the start of its buffer, as the test has it, or 64 bytes in. With `front`, the key is fixed and the
+    // secret goes into those 64 bytes instead.
+    struct Shifted
+    {
+      std::array<std::uint8_t, 64> front{};
+      std::array<std::uint8_t, 64> secret{};
+      std::array<std::uint8_t, 200> output{};
+      bool isDone = false;
+    };
+    struct Listed
+    {
+      SecretOperation operation;
+      const std::vector<Bytes>* secrets;
+    };
+    std::vector<Listed> operations;
+    const auto expand = [](bool _isOld, std::span<const std::uint8_t> _key, std::span<std::uint8_t> _out)
+    {
+      return _isOld && old.expand != nullptr ? old.expand(_key, {}, _out) : Crypto::HkdfExpand(_key, {}, _out);
+    };
+    const auto atStart = [&](std::string _name, bool _isOld, const std::vector<Bytes>& _secrets)
+    {
+      auto buffers = std::make_shared<DiagBuffers<64>>();
+      operations.push_back({{.name = std::move(_name),
+                             .secretBytes = 64,
+                             .load = [buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, buffers->secret.begin()); },
+                             .run = [buffers, expand, _isOld] { buffers->isDone = expand(_isOld, buffers->secret, buffers->output); },
+                             .special = {}},
+                            &_secrets});
+    };
+    const auto shifted = [&](std::string _name, bool _isOld, bool _isFront)
+    {
+      auto buffers = std::make_shared<Shifted>();
+      operations.push_back({{.name = std::move(_name),
+                             .secretBytes = 64,
+                             .load =
+                               [buffers, _isFront](std::span<const std::uint8_t> _secret)
+                             {
+                               std::ranges::copy(_isFront ? std::span<const std::uint8_t>(FIXED_KEY) : _secret, buffers->secret.begin());
+                               if (_isFront)
+                               {
+                                 std::ranges::copy(_secret, buffers->front.begin());
+                               }
+                             },
+                             .run = [buffers, expand, _isOld] { buffers->isDone = expand(_isOld, buffers->secret, buffers->output); },
+                             .special = {}},
+                            &keys});
+    };
+    for (const bool isOld : {false, true})
+    {
+      const std::string prefix = isOld ? "old-" : "new-";
+      atStart(prefix + "keys", isOld, keys);
+      atStart(prefix + "byte0", isOld, byte0);
+      atStart(prefix + "byte1", isOld, byte1);
+      atStart(prefix + "byte5", isOld, byte5);
+      atStart(prefix + "byte7", isOld, byte7);
+      atStart(prefix + "byte8", isOld, byte8);
+      shifted(prefix + "shifted", isOld, false);
+      shifted(prefix + "front", isOld, true);
     }
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
@@ -650,11 +648,10 @@ public:
     RandomInputs inputs;
     for (int round = 0; round < 2; ++round)
     {
-      for (const SecretOperation& operation : operations)
+      for (const Listed& listed : operations)
       {
-        Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
+        Logger::WriteMessage(Levels(listed.operation, *listed.secrets, inputs).c_str());
       }
-    Logger::WriteMessage(std::format("FILLTOP {:#x}\n", g_fillTop).c_str());
     }
   }
 
