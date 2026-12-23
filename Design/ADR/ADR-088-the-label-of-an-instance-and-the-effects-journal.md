@@ -122,6 +122,10 @@ holds it, after the deciding device's permit
 does not provide yet: a broker without one answers *not committed*, detail 235. Tests provide a stand-in. Real outside
 systems and mocks are P30.
 
+**The off-site backup is a third place, with a rule of its own** and no export decision
+([Execution.md](../Execution.md#egress)): `MayLeaveForBackup` in `BrokerCore/BackupEgress.h`, which ADR-082 describes.
+It goes to a storage node you named, over the session, and not through `Outside`.
+
 ## What was tested
 
 On Linux with g++ 13, on simulated machines (`Tests/BrokerCoreTests/EffectsTests.cpp`); not on Windows before CI.
