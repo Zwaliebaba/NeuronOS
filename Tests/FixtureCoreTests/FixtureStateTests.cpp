@@ -4,6 +4,7 @@
 // Crypto::VerifySignature, and every record by the object store's own index and judge.
 #include "pch.h"
 #include "Tests/FixtureCoreTests/FixtureWorld.h"
+#include "Crypto/HashBasedSigningKey.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/Signature.h"
@@ -545,6 +546,18 @@ public:
                                                   .callerComponent = {},
                                                   .helperComponents = {}});
     Assert::IsTrue(!state && state.error() == FixtureCore::FixtureFault::ComponentRefused);
+  }
+
+  TEST_METHOD(TheFallbackKeyIsTheOneItsSecretMakes)
+  {
+    // The public half is written out beside the secret half, so that making a fixture makes no hash-based key.
+    const Crypto::HashBasedSigningKey key(FixtureCore::FIXTURE_FALLBACK_SECRET);
+    const Crypto::PublicKeyView view = key.PublicKey();
+    Assert::IsTrue(std::ranges::equal(view.bytes, FixtureCore::FIXTURE_FALLBACK_PUBLIC_KEY));
+    const Encoding::KeyGroup group = FixtureCore::FallbackKeyGroup();
+    Assert::AreEqual(std::size_t{1}, group.keys.size());
+    Assert::AreEqual(static_cast<std::uint32_t>(key.Algorithm()), group.keys.front().algorithm);
+    Assert::IsTrue(std::ranges::equal(group.keys.front().bytes, view.bytes));
   }
 };
 

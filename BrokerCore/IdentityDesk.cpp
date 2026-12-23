@@ -2,8 +2,10 @@
 #include "pch.h"
 #include "BrokerCore/IdentityDesk.h"
 #include "BrokerCore/PairingDesk.h"
+#include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/Keys.h"
 #include "Encoding/SigningChain.h"
 #include "Rules/DecidedOrder.h"
 #include "Rules/KeyEventLog.h"
@@ -90,6 +92,69 @@ using PCode::Outcome;
   return _key != Crypto::Hash256{} && std::ranges::find(_log.rootKeys, _key) != _log.rootKeys.end();
 }
 
+[[nodiscard]] std::vector<Crypto::Hash256> RootKeysOf(const Rules::JudgedLog& _log) noexcept
+{
+  std::vector<Crypto::Hash256> keys;
+  for (const Crypto::Hash256& key : _log.rootKeys)
+  {
+    if (_log.hasInception && key != Crypto::Hash256{})
+    {
+      keys.push_back(key);
+    }
+  }
+  std::ranges::sort(keys);
+  return keys;
+}
+
+/// What a switch would do to the log as it is held here: `_after` is that log judged with the switch.
+[[nodiscard]] Encoding::SwitchPrepared WhatChanges(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after) noexcept
+{
+  Encoding::SwitchPrepared changes;
+  changes.endsContest = _before.isContested && !_after.isContested;
+  changes.rootKeys = RootKeysOf(_after);
+  for (const Crypto::Hash256& key : RootKeysOf(_before))
+  {
+    if (!std::ranges::binary_search(changes.rootKeys, key))
+    {
+      changes.rootKeysEnded.push_back(key);
+    }
+  }
+  // The events are in ascending order of their names, and so is each list.
+  for (std::size_t index = 0; index < _before.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = _before.events[index];
+    const bool stood = _before.standings[index] == Rules::EventStanding::Counts || Rules::IsRemovalInForce(_before, index);
+    const std::size_t later = Rules::FindEvent(_after, event.id);
+    const bool counts = later != Rules::NO_EVENT && _after.standings[later] == Rules::EventStanding::Counts;
+    if (stood && !counts && changes.eventsVoided.size() < Encoding::SWITCH_NAMES_MAX)
+    {
+      changes.eventsVoided.push_back(event.id);
+    }
+    if (event.kind != Rules::KeyEventKind::AddDevice)
+    {
+      continue;
+    }
+    const Rules::DeviceStanding was = Rules::StandingOf(_before, event.id);
+    const Rules::DeviceStanding is = Rules::StandingOf(_after, event.id);
+    if (was.isYours && !was.isRemoved && !is.isYours && changes.devicesLost.size() < Encoding::KNOWN_DEVICES_MAX)
+    {
+      changes.devicesLost.push_back(event.id);
+    }
+    if (was.isYours && was.isRemoved && is.isYours && !is.isRemoved && changes.devicesBack.size() < Encoding::KNOWN_DEVICES_MAX)
+    {
+      changes.devicesBack.push_back(event.id);
+    }
+  }
+  return changes;
+}
+
+/// Whether every algorithm of a group is in a list that is in ascending order.
+[[nodiscard]] bool AreAllIn(const Encoding::KeyGroup& _group, const std::vector<std::uint32_t>& _algorithms) noexcept
+{
+  return !_group.keys.empty() && std::ranges::all_of(_group.keys, [&_algorithms](const Encoding::PublicKey& _key)
+                                                     { return std::ranges::binary_search(_algorithms, _key.algorithm); });
+}
+
 } // namespace
 
 IdentityDesk::IdentityDesk(ServingParts& _parts) noexcept
@@ -117,6 +182,14 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   {
     Suspend(*suspend, std::move(_onAnswer));
   }
+  else if (auto* change = std::get_if<Encoding::AskSubmitSwitch>(&*request))
+  {
+    SubmitSwitch(std::move(*change), std::move(_onAnswer));
+  }
+  else if (std::holds_alternative<Encoding::AskEvents>(*request))
+  {
+    ListEvents(_onAnswer);
+  }
   else
   {
     ListDevices(_onAnswer);
@@ -129,6 +202,19 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
 {
   const LocalIdentity& identity = m_parts.identity;
   const Rules::JudgedLog& judged = identity.log.Judged();
+  // A device that is no device of yours any more prepares nothing: whoever sits at it is to learn that first.
+  if (!Rules::StandingOf(judged, identity.Self()).isYours)
+  {
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::DeviceNotYours)));
+    return;
+  }
+  // A switch is judged by its own past, in which its root key may be one that is none now, and it is what ends a
+  // contest (Design/Identity.md, "Concurrent identity events", rules 6 and 7).
+  if (const auto* change = std::get_if<Encoding::SwitchWish>(&_asked.wish))
+  {
+    PrepareSwitch(_asked.rootKey, *change, _onAnswer);
+    return;
+  }
   // An event of a key that is no root key here would count for nothing, and whoever signs it should learn so now.
   if (!IsRootKey(judged, _asked.rootKey))
   {
@@ -275,6 +361,91 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
   {
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
+  else if (const auto* stated = std::get_if<Encoding::SetAlgorithms>(&_asked.wish))
+  {
+    // To withdraw an algorithm only takes authority away, so nothing could bring back what a list locks out but an event
+    // that somebody can still sign.
+    if (!LeavesSigners(stated->algorithms))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::AlgorithmsLockOut)));
+      return;
+    }
+    PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*stated}, _onAnswer);
+  }
+}
+
+bool IdentityDesk::LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const Encoding::WorkingKeyCertificate* certificate = identity.log.FindCertificate(identity.signer->Name().certificate);
+  const Encoding::AddDevice* self = identity.log.FindDevice(identity.Self());
+  // This device signs with its working key, and is handed keys that are wrapped for its unwrapping key.
+  if (certificate == nullptr || self == nullptr || !AreAllIn(certificate->workingKeys, _algorithms.signing) ||
+      !AreAllIn(self->unwrappingKeys, _algorithms.wrapping))
+  {
+    return false;
+  }
+  // Any one root key acts alone, so one that can still sign is enough.
+  return std::ranges::any_of(RootKeysOf(identity.log.Judged()),
+                             [&](const Crypto::Hash256& _key)
+                             {
+                               const Encoding::KeyGroup* group = identity.log.FindRootKey(_key);
+                               return group != nullptr && AreAllIn(*group, _algorithms.signing);
+                             });
+}
+
+// ── A switch, for the fallback key and a root key to sign ──
+
+void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish,
+                                 const OnAnswer& _onAnswer) const noexcept
+{
+  constexpr std::size_t ROOT_KEYS_JUDGED = 2; // the rules judge two root keys, and the encoding has room for more
+  const LocalIdentity& identity = m_parts.identity;
+  const Rules::JudgedLog& judged = identity.log.Judged();
+  if (_wish.rootKeys.size() != ROOT_KEYS_JUDGED)
+  {
+    _onAnswer(BadValue());
+    return;
+  }
+  // What is to be left unnamed has to be an event that is held here and that a root key signed. Anything else is a
+  // mistake in the list, and a switch is not made from a list with a mistake in it.
+  for (const Crypto::Hash256& name : _wish.notYours)
+  {
+    const std::size_t index = Rules::FindEvent(judged, name);
+    if (index == Rules::NO_EVENT || judged.events[index].kind == Rules::KeyEventKind::Inception ||
+        judged.events[index].kind == Rules::KeyEventKind::Suspend)
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
+      return;
+    }
+  }
+  const Encoding::KeyEvent event =
+    identity.log.WithLists({.restsOn = {},
+                            .hadSeen = {},
+                            .body = Encoding::SwitchRootKeys{.fallbackKey = _wish.fallbackKey,
+                                                             .rootKeys = _wish.rootKeys,
+                                                             .nextFallbackCommitment = _wish.nextFallbackCommitment}},
+                           _rootKey, _wish.notYours);
+  auto bytes = Encoding::WriteKeyEvent(event);
+  if (!bytes)
+  {
+    _onAnswer(BadValue());
+    return;
+  }
+  // The rules that will judge the switch on every device judge it here first, with the log as this device holds it.
+  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, *bytes);
+  const Rules::JudgedLog after = identity.log.JudgedWith(event, name, _rootKey);
+  const std::size_t index = Rules::FindEvent(after, name);
+  if (index == Rules::NO_EVENT || after.standings[index] != Rules::EventStanding::Counts)
+  {
+    // The fallback key is not the one that was committed to, or the root key is none in the past the switch names.
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::SwitchWouldNotCount)));
+    return;
+  }
+  Encoding::SwitchPrepared prepared = WhatChanges(judged, after);
+  prepared.event = std::move(*bytes);
+  prepared.isViewFresh = identity.IsViewFresh();
+  _onAnswer(With(Outcome::Done, 0, prepared));
 }
 
 void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept
@@ -328,10 +499,55 @@ void IdentityDesk::Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) no
     _onAnswer(BadValue());
     return;
   }
-  LocalIdentity& identity = m_parts.identity;
+  if (std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  {
+    // A switch is handed in with its own request, which asks that its root keys were shown.
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::RootKeyNotShown)));
+    return;
+  }
+  Take(std::move(_asked.event), std::move(_onAnswer));
+}
+
+void IdentityDesk::SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _onAnswer) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_asked.event.record);
+  const auto* change = event ? std::get_if<Encoding::SwitchRootKeys>(&event->body) : nullptr;
+  const auto signatures = Encoding::ReadSignatureRecord(_asked.event.signatures);
+  const auto shown = _asked.shown.empty() ? std::expected<Encoding::SignatureRecord, Encoding::EncodingFault>(Encoding::SignatureRecord{})
+                                          : Encoding::ReadSignatureRecord(_asked.shown);
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _asked.event.record);
+  if (change == nullptr || !signatures || !shown || (!_asked.shown.empty() && shown->subject != name))
+  {
+    _onAnswer(BadValue());
+    return;
+  }
+  // After a switch only the root keys it names change your identity again. If nobody holds one of them, half of that is
+  // gone, and if nobody holds either, all of it. So each has signed this switch: beside the fallback key, or to be shown.
+  for (const Encoding::KeyGroup& rootKey : change->rootKeys)
+  {
+    const Crypto::Hash256 group = Encoding::NameOf(rootKey).value_or(Crypto::Hash256{});
+    const auto signs = [&](const Encoding::SignatureRecord& _record)
+    {
+      return _record.subject == name &&
+             std::ranges::any_of(
+               _record.groups, [&](const Encoding::GroupSignature& _signature)
+               { return _signature.keyGroup == group && CheckGroup(rootKey, name, _signature) == SignatureVerdict::Holds; });
+    };
+    if (!signs(*signatures) && !signs(*shown))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::RootKeyNotShown)));
+      return;
+    }
+  }
+  Take(std::move(_asked.event), std::move(_onAnswer));
+}
+
+void IdentityDesk::Take(Encoding::SignedRecord&& _signed, OnAnswer&& _onAnswer) noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _signed.record);
   const std::uint64_t before = identity.log.Revision();
-  const std::vector<Encoding::RecordVerdict> verdicts = identity.log.TakeEvents({&_asked.event, 1});
+  const std::vector<Encoding::RecordVerdict> verdicts = identity.log.TakeEvents({&_signed, 1});
   const Encoding::RecordVerdict verdict = verdicts.empty() ? Encoding::RecordVerdict::Refused : verdicts.front();
   if (identity.log.Revision() != before)
   {
@@ -358,7 +574,7 @@ void IdentityDesk::Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) no
   // The log acts on the event from here on, as it does on one that another device sent. So it has to become durable: a
   // store that will not keep it leaves this broker knowing what its next start would not, and it ends instead.
   m_parts.committer.Commit(
-    [event = std::make_shared<Encoding::SignedRecord>(std::move(_asked.event))](const Encoding::ChainPlace&)
+    [event = std::make_shared<Encoding::SignedRecord>(std::move(_signed))](const Encoding::ChainPlace&)
     {
       CommitPlan plan;
       plan.entries.emplace_back(Encoding::CommitKeyEvent{std::move(event->record)});
@@ -470,6 +686,25 @@ void IdentityDesk::Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAns
 }
 
 // ── What this device knows ──
+
+void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
+{
+  const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
+  Encoding::EventsKnown known;
+  known.isContested = judged.isContested;
+  // In ascending order of their names already. The kinds of the rules are in the order of the bodies of an event.
+  for (std::size_t index = 0; index < judged.events.size() && known.events.size() < Encoding::SWITCH_NAMES_MAX; ++index)
+  {
+    const Rules::KeyEvent& event = judged.events[index];
+    known.events.push_back({.event = event.id,
+                            .kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(event.kind) + 1u),
+                            .signer = event.signer,
+                            .subject = event.kind == Rules::KeyEventKind::AddDevice ? event.id : event.subject,
+                            .counts = judged.standings[index] == Rules::EventStanding::Counts,
+                            .isKept = judged.standings[index] == Rules::EventStanding::Kept});
+  }
+  _onAnswer(With(Outcome::Done, 0, known));
+}
 
 void IdentityDesk::ListDevices(const OnAnswer& _onAnswer) const noexcept
 {

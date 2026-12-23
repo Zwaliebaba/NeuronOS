@@ -72,7 +72,9 @@ holder of a root key can sign. So:
 | 4 devices | every device of yours with its role, standing, chain end and heir; the root keys; whether the identity is contested | anyone |
 
 The wishes are: add a device, lift a suspension, remove a device, name an heir, accept held work, lower the time floor,
-replace a root key. The switch, the accepted algorithms and the recovery key are other packages'.
+replace a root key. The switch to new root keys, with requests 5 and 6, is in
+[ADR-078](ADR-078-the-switch-through-the-owners-door.md), and the accepted algorithms are in
+[ADR-079](ADR-079-stating-the-accepted-algorithms.md). The recovery key is another package's.
 
 **A device is suspended by the device that is asked, and only one you sit at does it.** The suspension is the only item
 of its commit, so it is the last link of the signer's chain when it is durable, and it is in force here from that
