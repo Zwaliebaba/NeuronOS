@@ -46,7 +46,7 @@ private:
                               .delegation = {},
                               .intent = {},
                               .body = Encoding::WriteObject{.object = house.ledger, .follows = {_follows}, .manifest = Filled(0x61)}});
-    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change));
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change), Encoding::LinkKind::Change);
     return change;
   }
 };

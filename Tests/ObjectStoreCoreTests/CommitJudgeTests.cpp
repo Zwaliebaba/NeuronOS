@@ -551,7 +551,7 @@ public:
     Bench bench;
     RequireRefused(StoreFault::SubjectMissing, bench.Put({.entries = {Encoding::SignatureEntry{SignaturesOver(Name(0x42))}}}));
     DeviceChain device(0x11);
-    const auto link = device.Link(0x42);
+    const auto link = device.Link(0x42, Encoding::LinkKind::Call);
     const Hash256 subject = ObjectStoreCore::LinkOf(link.device, link.entry);
     RequireTaken(bench.Put({.entries = {Encoding::ChainLinkEntry{.device = link.device, .link = link.entry},
                                         Encoding::SignatureEntry{SignaturesOver(subject)}}}));

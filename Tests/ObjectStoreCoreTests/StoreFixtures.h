@@ -291,8 +291,8 @@ public:
     return Next(Encoding::WriteObject{.object = _object, .follows = std::move(_follows), .manifest = name}, std::move(bytes), _intent);
   }
 
-  /// A link whose item the store does not hold: a call that the device sent, unless it is said to be something else.
-  [[nodiscard]] Encoding::CommitLink Link(std::uint8_t _item, Encoding::LinkKind _kind = Encoding::LinkKind::Call)
+  /// A link whose item the store does not hold. What the item is has to be said, since it is in the link.
+  [[nodiscard]] Encoding::CommitLink Link(std::uint8_t _item, Encoding::LinkKind _kind)
   {
     const Encoding::ChainEntry entry{.number = m_last.number + 1, .kind = _kind, .item = Name(_item), .previous = m_last.hash};
     m_last = {.number = entry.number, .hash = ObjectStoreCore::LinkOf(m_device, entry)};

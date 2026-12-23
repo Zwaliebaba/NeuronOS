@@ -55,6 +55,23 @@ template <class Answer> [[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> 
     });
 }
 
+/// Has a store be told that this item of a chain is of another kind than the one its device signed.
+[[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> SaidToBe(const Hash256& _item, Encoding::LinkKind _kind)
+{
+  return Rewriting<Sync::ChainsCompared>(
+    [_item, _kind](Sync::ChainsCompared& _compared)
+    {
+      for (Sync::Stretch& stretch : _compared.stretches)
+      {
+        for (Sync::StretchItem& item : stretch.items)
+        {
+          item.kind = item.name == _item ? _kind : item.kind;
+          item.isGiven = item.name != _item && item.isGiven;
+        }
+      }
+    });
+}
+
 [[nodiscard]] Bytes ForgedSignaturesOver(const Hash256& _subject)
 {
   return Written(Encoding::WriteSignatureRecord(
@@ -200,6 +217,32 @@ public:
     Assert::IsTrue(index->FindObject(pair.object) != nullptr && index->FindObject(pair.object)->writes.size() == 3);
     Assert::AreEqual(std::size_t{1}, fetchCount, L"a refused record was fetched again");
     pair.RequireUp();
+  }
+
+  // The kind of an item is in its link, which its device signed. A store that says a change is a call, so that an
+  // heir would pass over it, gives a chain whose signatures do not hold from that item on.
+  TEST_METHOD(AnItemSaidToBeOfAnotherKindBreaksTheSignature)
+  {
+    SyncWorld world(41, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    const Hash256 first = world.MustCreate(0);
+    const Hash256 second = world.MustCreate(0);
+    world.NodeAt(1).rewriteAnswer = SaidToBe(second, Encoding::LinkKind::Call);
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    {
+      const auto index = world.Index(1);
+      const ObjectStoreCore::HeldChain* chain = index->FindChain(world.NodeAt(0).device);
+      Assert::IsTrue(chain == nullptr || chain->line.size() < 2, L"a link was kept under a kind its device did not sign");
+      Assert::IsTrue(index->FindChange(second) == nullptr);
+      // The links that follow from what was said are not the ones that were signed, which the round sees by itself.
+      Assert::IsTrue(world.NodeAt(1).chainsShown.empty(), L"a stretch whose signature is over another link went to the broker");
+    }
+    // Told the truth, it takes everything.
+    world.NodeAt(1).rewriteAnswer = nullptr;
+    Assert::IsTrue(world.RunUntilSame(10 * MINUTE), world.Difference().c_str());
+    Assert::IsTrue(world.Index(1)->FindChange(first) != nullptr && world.Index(1)->FindChange(second) != nullptr);
   }
 
   TEST_METHOD(ChainItemsWithoutASignatureThatHoldsAreNotKept)

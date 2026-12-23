@@ -58,7 +58,7 @@ void Committer::Turn() noexcept
     std::optional<Encoding::ItemLink> link;
     if (plan->item)
     {
-      link = Encoding::ItemLink{.number = place.number, .hash = Encoding::LinkOf(m_signer.Name().device, place, *plan->item)};
+      link = Encoding::ItemLink{.number = place.number, .hash = Encoding::LinkOf(m_signer.Name().device, place, plan->item->kind, plan->item->name)};
     }
     auto record = Encoding::WriteBrokerToStore(Encoding::CommitEntries{std::move(plan->entries)});
     if (!record)

@@ -258,12 +258,69 @@ public:
     DeviceChain removed(0x11);
     const Bytes chunk = ChunkOf("one");
     const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
-    const Encoding::CommitLink call = removed.Link(0x42);
+    const Encoding::CommitLink call = removed.Link(0x42, Encoding::LinkKind::Call);
     const MadeChange write = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({call}),
                              Commit({write.entry}), BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}});
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(4).through == Encoding::ItemLink{.number = 3, .hash = write.link},
                    L"the heir gets nothing that was written after the first call");
+  }
+
+  // And so it does past a grant of a key and past the manifest of a backup, which stand on the chain as a call does.
+  TEST_METHOD(AnHeirsStartPassesOverAKeyGrantAndABackupManifest)
+  {
+    DeviceChain removed(0x11);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    const Encoding::CommitLink grant = removed.Link(0x43, Encoding::LinkKind::KeyGrant);
+    const Encoding::CommitLink manifest = removed.Link(0x44, Encoding::LinkKind::BackupManifest);
+    const Encoding::CommitLink record = removed.Link(0x45, Encoding::LinkKind::EpochRecord);
+    const MadeChange write = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({grant, manifest, record}),
+                             Commit({write.entry}), BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}});
+    Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(4).through == Encoding::ItemLink{.number = 5, .hash = write.link},
+                   L"the heir gets nothing that was written after a grant or a backup");
+  }
+
+  // A change that no store here can show still ends the start: what it did to an object is not known, so the heir
+  // does not write over it. The device that holds it has to show it, or the owner cuts the chain below it.
+  TEST_METHOD(AnHeirsStartEndsAtAChangeThatNobodyShows)
+  {
+    DeviceChain removed(0x11);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    const Encoding::CommitLink lacked = removed.Link(0x42, Encoding::LinkKind::Change);
+    const MadeChange write = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({lacked}),
+                             Commit({write.entry}), BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}});
+    Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(4).through == Encoding::ItemLink{.number = 1, .hash = creation.link},
+                   L"the heir started above a change that it was never shown");
+  }
+
+  // A device that signs a change as if it were a call does not get it past the heir: the heir starts above the link,
+  // and the change has no place on the chain afterwards, because its link is another one.
+  TEST_METHOD(AChangeThatWasSignedAsACallNeverCounts)
+  {
+    DeviceChain removed(0x11);
+    DeviceChain honest = removed;
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    static_cast<void>(honest.Create(Encoding::DecidedByOneDevice{removed.Device()}));
+    // What the device would have signed had it said what the item is, which it does not show yet.
+    const MadeChange hidden = honest.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const Encoding::ChainEntry asCall{
+      .number = 2, .kind = Encoding::LinkKind::Call, .item = hidden.name, .previous = creation.link};
+    const Hash256 link = ObjectStoreCore::LinkOf(removed.Device(), asCall);
+    Assert::IsTrue(link != hidden.link, L"the kind is not in the link");
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
+                             Commit({Encoding::CommitLink{.device = removed.Device(), .entry = asCall}}),
+                             BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}, Commit({hidden.entry}),
+                             RuntimeToStore{Encoding::ReadObject{creation.name}},
+                             BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}});
+    Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(3).through == Encoding::ItemLink{.number = 2, .hash = link});
+    RequireAnswered(Outcome::Rejected, ServiceDetail::ChainMoved, talk.machine.Told().brokerAnswers.at(4));
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{creation.name}, L"the change counts after all");
+    Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(5).through == Encoding::ItemLink{.number = 2, .hash = link});
   }
 
   TEST_METHOD(WhoeverReadsIsGivenTheHeirsVersionOnceTheHeirIsStated)
@@ -308,7 +365,7 @@ public:
   TEST_METHOD(ACommitThatIsLargerThanARecordUsesNoNumber)
   {
     DeviceChain device(0x11);
-    const Encoding::CommitLink link = device.Link(0x42);
+    const Encoding::CommitLink link = device.Link(0x42, Encoding::LinkKind::Call);
     std::vector<Encoding::CommitEntry> entries{link};
     for (std::uint8_t name = 1; name <= 4; ++name)
     {

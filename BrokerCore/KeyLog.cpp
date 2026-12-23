@@ -391,7 +391,7 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   }
   auto event = Encoding::ReadKeyEvent(_event.record);
   const auto* suspension = event ? std::get_if<Encoding::SuspendDevice>(&event->body) : nullptr;
-  if (suspension == nullptr || Encoding::LinkOf(suspension->signer.device, suspension->place, _name) != _signatures.subject)
+  if (suspension == nullptr || Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, _name) != _signatures.subject)
   {
     return RecordVerdict::Refused;
   }

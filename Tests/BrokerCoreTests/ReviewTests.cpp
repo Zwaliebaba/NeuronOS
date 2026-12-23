@@ -135,7 +135,7 @@ struct VoidLift
                             .delegation = {},
                             .intent = {},
                             .body = Encoding::WriteObject{.object = _house.ledger, .follows = {_follows}, .manifest = Filled(0x61)}});
-  _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, change));
+  _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, change), Encoding::LinkKind::Change);
   return change;
 }
 
@@ -389,8 +389,8 @@ public:
     const auto extend = [&house](Household::Chain& _chain, const Hash256& _item)
     {
       const Encoding::ChainPlace place{.number = _chain.end.number + 1, .previous = _chain.end.hash};
-      _chain.items.push_back(_item);
-      _chain.end = {.number = place.number, .hash = Encoding::LinkOf(house.devices[CENTER].name, place, _item)};
+      _chain.items.push_back({.kind = Encoding::LinkKind::Change, .name = _item});
+      _chain.end = {.number = place.number, .hash = Encoding::LinkOf(house.devices[CENTER].name, place, Encoding::LinkKind::Change, _item)};
       _chain.signatures = house.devices[CENTER].workingKey.Sign(_chain.end.hash);
     };
     Household::Chain thiefs = honest;

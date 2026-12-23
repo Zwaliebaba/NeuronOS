@@ -91,7 +91,7 @@ void RequireRefused(const Sync::SyncAnswer& _answer, EncodingFault _fault)
 
 [[nodiscard]] Sync::Stretch SomeStretch()
 {
-  return {.device = Name(0x14), .start = {}, .items = {{.name = Name(0x62), .kind = Sync::LinkedKind::Change}}, .signatures = {0x25}};
+  return {.device = Name(0x14), .start = {}, .items = {{.name = Name(0x62), .kind = Encoding::LinkKind::Change, .isGiven = true}}, .signatures = {0x25}};
 }
 
 } // namespace
@@ -139,9 +139,9 @@ public:
     RequireAnswer(SAMPLE_CHAINS_COMPARED,
                   Sync::ChainsCompared{.stretches = {{.device = Name(0x11),
                                                       .start = {.number = 7, .hash = Name(0x47)},
-                                                      .items = {{.name = Name(0x61), .kind = Sync::LinkedKind::Change},
-                                                                {.name = Name(0x21), .kind = Sync::LinkedKind::KeyEvent},
-                                                                {.name = Name(0x99), .kind = Sync::LinkedKind::Other}},
+                                                      .items = {{.name = Name(0x61), .kind = Encoding::LinkKind::Change, .isGiven = true},
+                                                                {.name = Name(0x21), .kind = Encoding::LinkKind::KeyEvent, .isGiven = true},
+                                                                {.name = Name(0x99), .kind = Encoding::LinkKind::Call, .isGiven = false}},
                                                       .signatures = {0x23, 0x24}},
                                                      SomeStretch()},
                                        .isLast = false});
@@ -277,7 +277,7 @@ public:
     stretch.items.clear();
     RequireRefused(Sync::ChainsCompared{.stretches = {stretch}, .isLast = true}, EncodingFault::CountOutOfRange);
     stretch = SomeStretch();
-    stretch.items.assign(Sync::STRETCH_ITEMS_MAX + 1, {.name = Name(1), .kind = Sync::LinkedKind::Other});
+    stretch.items.assign(Sync::STRETCH_ITEMS_MAX + 1, {.name = Name(1), .kind = Encoding::LinkKind::Call, .isGiven = false});
     RequireRefused(Sync::ChainsCompared{.stretches = {stretch}, .isLast = true}, EncodingFault::CountOutOfRange);
     stretch = SomeStretch();
     stretch.signatures.clear();
@@ -359,10 +359,10 @@ public:
     const Sync::Stretch stretch{
       .device = Name(0x11),
       .start = {.number = 7, .hash = Name(0x47)},
-      .items = {{.name = Name(0x61), .kind = Sync::LinkedKind::Change}, {.name = Name(0x62), .kind = Sync::LinkedKind::Other}},
+      .items = {{.name = Name(0x61), .kind = Encoding::LinkKind::Change, .isGiven = true}, {.name = Name(0x62), .kind = Encoding::LinkKind::Call, .isGiven = false}},
       .signatures = {1}};
     const auto links = Sync::LinksOf(stretch);
-    const std::vector<Hash256> items{Name(0x61), Name(0x62)};
+    const std::vector<Encoding::LinkedItem> items{{.kind = Encoding::LinkKind::Change, .name = Name(0x61)}, {.kind = Encoding::LinkKind::Call, .name = Name(0x62)}};
     const auto end = Encoding::FollowChain(stretch.device, stretch.start, items);
     if (!links || links->size() != 2 || !end)
     {
@@ -371,7 +371,7 @@ public:
     }
     Assert::IsTrue(links->back() == *end);
     Assert::IsTrue((*links)[0] == Encoding::ItemLink{
-                                    .number = 8, .hash = Encoding::LinkOf(Name(0x11), {.number = 8, .previous = Name(0x47)}, Name(0x61))});
+                                    .number = 8, .hash = Encoding::LinkOf(Name(0x11), {.number = 8, .previous = Name(0x47)}, Encoding::LinkKind::Change, Name(0x61))});
     // Past the last number there is, a stretch has no links.
     Sync::Stretch last = stretch;
     last.start.number = ~std::uint64_t{0} - 1;

@@ -208,7 +208,7 @@ bool CallSending::Sign(Sending& _sending, const std::optional<Encoding::ChainPla
   }
 
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, *call);
-  const Crypto::Hash256 subject = _place ? Encoding::LinkOf(identity.Self(), *_place, name) : name;
+  const Crypto::Hash256 subject = _place ? Encoding::LinkOf(identity.Self(), *_place, Encoding::LinkKind::Call, name) : name;
   _sending.signedCall = {
     .place = _place, .call = std::move(*call), .signatures = identity.signer->Sign(subject), .credentials = std::move(*credentials)};
   return true;
@@ -224,9 +224,12 @@ void CallSending::CommitAndSend(const std::shared_ptr<Sending>& _sending) noexce
         return std::nullopt;
       }
       const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, _sending->signedCall.call);
-      CommitPlan plan{.entries = {}, .item = name};
+      CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::Call, .name = name}};
       plan.entries.emplace_back(Encoding::CommitLink{.device = m_parts.identity.Self(),
-                                                     .entry = {.number = _place.number, .item = name, .previous = _place.previous}});
+                                                     .entry = {.number = _place.number,
+                                                               .kind = Encoding::LinkKind::Call,
+                                                               .item = name,
+                                                               .previous = _place.previous}});
       plan.entries.emplace_back(Encoding::CommitSignatures{_sending->signedCall.signatures});
       for (Encoding::KeptValue& value : _sending->asked.kept)
       {

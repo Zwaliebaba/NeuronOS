@@ -399,7 +399,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                   .body = _body};
     const std::vector<std::uint8_t> bytes = builder.Take(Encoding::WriteChange(change));
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
-    _chain.end = {.number = change.place.number, .hash = Encoding::LinkOf(_chain.signer.device, change.place, name)};
+    _chain.end = {.number = change.place.number, .hash = Encoding::LinkOf(_chain.signer.device, change.place, Encoding::LinkKind::Change, name)};
     // A signature on an item with a place is made over its link (ADR-043).
     builder.Commit(
       both, {Encoding::ChangeEntry{.change = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(_chain.key, _chain.end.hash)}});
@@ -485,8 +485,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   // The record is an item of its signer's chain, as a change is: the store holds its link and the signature over it.
   const Encoding::ChainLinkEntry epochLink{
     .device = publisher.signer.device,
-    .link = {.number = epoch.head.place.number, .item = epochName, .previous = epoch.head.place.previous}};
-  publisher.end = {.number = epoch.head.place.number, .hash = Encoding::LinkOf(publisher.signer.device, epoch.head.place, epochName)};
+    .link = {.number = epoch.head.place.number, .kind = Encoding::LinkKind::EpochRecord, .item = epochName, .previous = epoch.head.place.previous}};
+  publisher.end = {.number = epoch.head.place.number, .hash = Encoding::LinkOf(publisher.signer.device, epoch.head.place, Encoding::LinkKind::EpochRecord, epochName)};
   builder.Commit(both, {epochLink, Encoding::SignatureEntry{.signatures = builder.Sign(publisher.key, publisher.end.hash)}});
   Encoding::Manifest version{.object = names.app,
                              .device = publisher.signer.device,

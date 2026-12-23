@@ -221,7 +221,7 @@ public:
   TEST_METHOD(ItsOwnChainWithALinkItDidNotSign)
   {
     Scene scene(CENTER);
-    scene.Store().chains[scene.Store().self].items.push_back(Filled(1));
+    scene.Store().chains[scene.Store().self].items.push_back({.kind = Encoding::LinkKind::Change, .name = Filled(1)});
     EndsWith(scene, "signing chain");
   }
 
@@ -688,7 +688,8 @@ public:
     Assert::IsTrue(wasKept);
     const Encoding::PeerCall sent = scene.LastCall();
     Assert::IsTrue(sent.place.has_value() && sent.place->number == before + 1);
-    Assert::IsTrue(scene.Store().chains.at(scene.Store().self).items.back() == Crypto::HashOf(Crypto::HashKind::Call, sent.call));
+    Assert::IsTrue(scene.Store().chains.at(scene.Store().self).items.back() ==
+                   Encoding::LinkedItem{.kind = Encoding::LinkKind::Call, .name = Crypto::HashOf(Crypto::HashKind::Call, sent.call)});
 
     Encoding::SendCall retry = scene.Send();
     retry.purpose =
@@ -945,12 +946,12 @@ public:
     Scene scene(CENTER);
     scene.Start();
     const std::uint64_t before = scene.house.chains[LAPTOP].end.number;
-    scene.house.Extend(LAPTOP, Filled(1));
+    scene.house.Extend(LAPTOP, Filled(1), Encoding::LinkKind::Change);
     const Hash256 laptop = scene.house.devices[LAPTOP].name;
     const auto take = [&scene](const Hash256& _device, const Bytes& _signatures)
     {
       return scene.machine.AskAsStore(
-        0, Encoding::TakeChain{.device = _device, .stretch = {.start = {}, .items = {Filled(1)}}, .signatures = Only(_signatures)});
+        0, Encoding::TakeChain{.device = _device, .stretch = {.start = {}, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, .signatures = Only(_signatures)});
     };
     Assert::AreEqual(before, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[CENTER].signatures)).signedUpTo);
     Assert::AreEqual(before + 1, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[LAPTOP].signatures)).signedUpTo);
