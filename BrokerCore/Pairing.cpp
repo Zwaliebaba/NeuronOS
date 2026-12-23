@@ -26,13 +26,14 @@ std::optional<Crypto::Hash256> PairingCommitmentOf(const PairingOpening& _openin
   return Crypto::HashOf(Crypto::HashKind::PairingCommitment, bytes);
 }
 
-std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity, const PairingNonce& _approverNonce,
-                            const PairingNonce& _joinerNonce) noexcept
+std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity, const Crypto::Hash256& _approverKeys,
+                            const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept
 {
-  // Four parts of a fixed length each.
-  std::array<std::uint8_t, 2 * Crypto::HASH256_BYTES + 2 * PAIRING_NONCE_BYTES> bytes{};
+  // Five parts of a fixed length each.
+  std::array<std::uint8_t, 3 * Crypto::HASH256_BYTES + 2 * PAIRING_NONCE_BYTES> bytes{};
   auto next = std::ranges::copy(_commitment, bytes.begin()).out;
   next = std::ranges::copy(_identity, next).out;
+  next = std::ranges::copy(_approverKeys, next).out;
   next = std::ranges::copy(_approverNonce, next).out;
   std::ranges::copy(_joinerNonce, next);
   const Crypto::Hash256 hash = Crypto::HashOf(Crypto::HashKind::PairingCode, bytes);
@@ -41,12 +42,14 @@ std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const Crypto::Ha
 }
 
 std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
-                                    const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept
+                                    const Crypto::Hash256& _approverKeys, const PairingNonce& _approverNonce,
+                                    const PairingNonce& _joinerNonce) noexcept
 {
-  // The same four parts under a kind of its own, so the one number says nothing about the other.
-  std::array<std::uint8_t, 2 * Crypto::HASH256_BYTES + 2 * PAIRING_NONCE_BYTES> bytes{};
+  // The same five parts under a kind of its own, so the one number says nothing about the other.
+  std::array<std::uint8_t, 3 * Crypto::HASH256_BYTES + 2 * PAIRING_NONCE_BYTES> bytes{};
   auto next = std::ranges::copy(_commitment, bytes.begin()).out;
   next = std::ranges::copy(_identity, next).out;
+  next = std::ranges::copy(_approverKeys, next).out;
   next = std::ranges::copy(_approverNonce, next).out;
   std::ranges::copy(_joinerNonce, next);
   const Crypto::Hash256 hash = Crypto::HashOf(Crypto::HashKind::PairingConfirmation, bytes);
@@ -72,13 +75,15 @@ const Crypto::Hash256& PairingJoiner::Commitment() const noexcept
   return m_commitment ? *m_commitment : NONE;
 }
 
-const PairingOpening* PairingJoiner::TakeChallenge(const Crypto::Hash256& _identity, const PairingNonce& _approverNonce) noexcept
+const PairingOpening* PairingJoiner::TakeChallenge(const Crypto::Hash256& _identity, const Crypto::Hash256& _approverKeys,
+                                                   const PairingNonce& _approverNonce) noexcept
 {
   if (!m_commitment || m_approverNonce)
   {
     return nullptr;
   }
   m_identity = _identity;
+  m_approverKeys = _approverKeys;
   m_approverNonce = _approverNonce;
   return &m_opening;
 }
@@ -94,7 +99,7 @@ std::optional<std::uint32_t> PairingJoiner::Code() const noexcept
   {
     return std::nullopt;
   }
-  return PairingCodeOf(*m_commitment, *m_identity, *m_approverNonce, m_opening.joinerNonce);
+  return PairingCodeOf(*m_commitment, *m_identity, m_approverKeys, *m_approverNonce, m_opening.joinerNonce);
 }
 
 std::optional<Crypto::Hash256> PairingJoiner::Identity() const noexcept
@@ -108,7 +113,7 @@ PairingStep PairingJoiner::TypeConfirmation(std::uint32_t _confirmation) noexcep
   {
     return PairingStep::Ended;
   }
-  if (_confirmation == PairingConfirmationOf(*m_commitment, *m_identity, *m_approverNonce, m_opening.joinerNonce))
+  if (_confirmation == PairingConfirmationOf(*m_commitment, *m_identity, m_approverKeys, *m_approverNonce, m_opening.joinerNonce))
   {
     m_isConfirmed = true;
     return PairingStep::Matches;
@@ -124,10 +129,11 @@ bool PairingJoiner::IsConfirmed() const noexcept
 
 // ── The approving device ──
 
-PairingApprover::PairingApprover(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity, const PairingNonce& _approverNonce,
-                                 std::uint64_t _endsAtNanoseconds) noexcept
+PairingApprover::PairingApprover(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity, const Crypto::Hash256& _approverKeys,
+                                 const PairingNonce& _approverNonce, std::uint64_t _endsAtNanoseconds) noexcept
   : m_commitment(_commitment),
     m_identity(_identity),
+    m_approverKeys(_approverKeys),
     m_approverNonce(_approverNonce),
     m_endsAtNanoseconds(_endsAtNanoseconds)
 {
@@ -172,7 +178,7 @@ PairingStep PairingApprover::TypeCode(std::uint32_t _code, std::uint64_t _nowNan
     // wrong, and nothing can be compared: the pairing goes on, and no attempt is used.
     return PairingStep::Waiting;
   }
-  if (_code == PairingCodeOf(m_commitment, m_identity, m_approverNonce, m_opening->joinerNonce))
+  if (_code == PairingCodeOf(m_commitment, m_identity, m_approverKeys, m_approverNonce, m_opening->joinerNonce))
   {
     m_hasMatched = true;
     return PairingStep::Matches;
@@ -204,7 +210,7 @@ std::optional<std::uint32_t> PairingApprover::Confirmation(std::uint64_t _nowNan
   {
     return std::nullopt;
   }
-  return PairingConfirmationOf(m_commitment, m_identity, m_approverNonce, admitted->joinerNonce);
+  return PairingConfirmationOf(m_commitment, m_identity, m_approverKeys, m_approverNonce, admitted->joinerNonce);
 }
 
 } // namespace Neuron::BrokerCore

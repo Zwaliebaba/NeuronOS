@@ -2,7 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/LiftCarrier.h"
 #include "Crypto/HashKind.h"
-#include "Encoding/BrokerStoreCalls.h"
+#include "BrokerCore/StoredKeyEvents.h"
 #include "Encoding/KeyEvent.h"
 #include "Platform/Program.h"
 #include "Rules/KeyEventLog.h"
@@ -22,7 +22,6 @@ namespace
 
 constexpr std::uint64_t SECOND = 1'000'000'000;
 constexpr std::uint64_t MESSAGE_NANOSECONDS = 30 * SECOND;
-constexpr std::uint32_t EVENTS_ANSWER_BYTES_MAX = std::uint32_t{16} * 1024 * 1024;
 
 [[nodiscard]] Crypto::Hash256 NameOf(const Encoding::SignedRecord& _event) noexcept
 {
@@ -145,9 +144,7 @@ void LiftCarrier::Turn() noexcept
     }
     {
       carried.isBusy = true;
-      auto reading = std::make_shared<Reading>();
-      reading->device = device;
-      Read(std::move(reading));
+      Read(device);
     }
   }
 }
@@ -165,40 +162,24 @@ std::uint64_t LiftCarrier::NextWakeNanoseconds() const noexcept
   return next;
 }
 
-void LiftCarrier::Read(std::shared_ptr<Reading> _reading) noexcept
+void LiftCarrier::Read(const Crypto::Hash256& _device) noexcept
 {
   // The events with their signatures are the store's: the log here holds what they say, and not their bytes.
-  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeyEvents{_reading->events.size()}});
-  m_parts.store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), EVENTS_ANSWER_BYTES_MAX,
-                     m_parts.port.MonotonicNanoseconds() + MESSAGE_NANOSECONDS,
-                     [this, reading = std::move(_reading)](CallResult&& _result) mutable
-                     {
-                       const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-                       auto answer = bytes != nullptr ? Encoding::ReadBrokerToStoreAnswer(*bytes)
-                                                      : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
-                                                          std::unexpected(Encoding::EncodingFault::Truncated));
-                       auto* read = answer && answer->outcome == PCode::Outcome::Done && answer->results
-                                      ? std::get_if<Encoding::KeyEventsRead>(&*answer->results)
-                                      : nullptr;
-                       if (read == nullptr || (read->events.empty() && !read->isLast) ||
-                           reading->events.size() + read->events.size() > CARRIED_LOG_EVENTS_MAX)
-                       {
-                         End(reading->device, false);
-                         return;
-                       }
-                       std::ranges::move(read->events, std::back_inserter(reading->events));
-                       if (!read->isLast)
-                       {
-                         Read(std::move(reading));
-                         return;
-                       }
-                       const auto carried = m_devices.find(reading->device);
-                       if (carried == m_devices.end())
-                       {
-                         return; // the log has changed since: it is no lifted device any more
-                       }
-                       Send(reading->device, LiftMessages(reading->events, carried->second.lifts));
-                     });
+  ReadStoredKeyEvents(m_parts.port, m_parts.store, CARRIED_LOG_EVENTS_MAX, CARRIED_LOG_BYTES_MAX,
+                      [this, _device](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                      {
+                        const auto carried = m_devices.find(_device);
+                        if (carried == m_devices.end())
+                        {
+                          return; // the log has changed since: it is no lifted device any more
+                        }
+                        if (!_events)
+                        {
+                          End(_device, false);
+                          return;
+                        }
+                        Send(_device, LiftMessages(*_events, carried->second.lifts));
+                      });
 }
 
 void LiftCarrier::Send(const Crypto::Hash256& _device, std::deque<Encoding::PeerKeyEvents>&& _messages) noexcept

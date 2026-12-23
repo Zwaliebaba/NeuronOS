@@ -9,6 +9,7 @@
 #include "CppUnitTest.h"
 #include "Crypto/KeyWrap.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -168,6 +169,13 @@ struct Scene
                    L"the event that adds the machine does not count");
     return name;
   }
+  /// The approving device's store hands an event over and then holds it, as it does with what sync brought.
+  void Hear(const Encoding::SignedRecord& _event)
+  {
+    const auto answer = machine.AskAsStore(approver, Encoding::TakeKeyEvents{{_event}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(answer).verdicts == std::vector{Encoding::RecordVerdict::Taken});
+    machine.At(approver).store.events.push_back(_event);
+  }
   /// At the joining machine, which takes the number once the other device has taken what it opened.
   [[nodiscard]] bool Confirm(std::uint32_t _confirmation)
   {
@@ -306,7 +314,7 @@ public:
     {
       Assert::IsFalse(scene.Confirm(guess));
     }
-    Assert::IsTrue(scene.machine.HasSaid("wrong three times"));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("wrong three times"); }, SECOND));
     Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskConfirmJoin{0}).outcome == Outcome::Rejected);
     static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
     Assert::AreEqual(std::size_t{0}, fetchCount);
@@ -350,9 +358,10 @@ public:
       Assert::IsTrue(scene.machine.RunUntil([&opening] { return opening.has_value(); }));
       const Hash256 commitment = *BrokerCore::PairingCommitmentOf(
         {.signingKeys = opening->signingKeys, .unwrappingKeys = opening->unwrappingKeys, .joinerNonce = opening->joinerRandom});
-      Assert::AreEqual(BrokerCore::PairingCodeOf(commitment, _named, Nonce(0x44), opening->joinerRandom), code);
+      Assert::AreEqual(BrokerCore::PairingCodeOf(commitment, _named, scene.attacker.Name(), Nonce(0x44), opening->joinerRandom), code);
       // As if the code had matched somewhere, and the person had brought the number.
-      Assert::IsTrue(scene.Confirm(BrokerCore::PairingConfirmationOf(commitment, _named, Nonce(0x44), opening->joinerRandom)));
+      Assert::IsTrue(
+        scene.Confirm(BrokerCore::PairingConfirmationOf(commitment, _named, scene.attacker.Name(), Nonce(0x44), opening->joinerRandom)));
       const bool hasEnded = scene.machine.RunUntil(
         [&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value() || scene.machine.HasSaid("was not added"); });
       Assert::IsTrue(hasEnded, L"the machine neither joined nor gave up");
@@ -508,6 +517,150 @@ public:
       Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Pairing, request));
       Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Pairing, request));
     }
+  }
+
+  TEST_METHOD(ReviewWhoeverAnswersInsteadOfTheApproverHidesNoRemoval)
+  {
+    // The edge was removed before the machine was added. When both numbers were typed somebody else answers at the
+    // approving device's address, with that device's own events but the removal.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const Hash256 edge = scene.house.devices[EDGE].name;
+    const Encoding::SignedRecord removal =
+      scene.house.RootEvent(Encoding::RemoveDevice{.device = edge, .cut = {}, .heir = {}, .keeps = {}});
+    scene.house.Show(removal);
+    scene.Hear(removal);
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+
+    Stranger& stranger = Held(scene.machine.around.stranger);
+    std::vector<Encoding::SignedRecord> shown;
+    std::size_t fetchCount = 0;
+    stranger.answer = [&](const Session::RequestArrived& _arrived) -> std::optional<Bytes>
+    {
+      const auto request = Encoding::ReadPeerRequest(_arrived.request);
+      if (!request || !std::holds_alternative<Encoding::PairingFetch>(*request))
+      {
+        return std::nullopt;
+      }
+      ++fetchCount;
+      return *Encoding::WritePeerAnswer(Encoding::PairingLog{.isAdded = true, .events = shown, .isLast = true});
+    };
+    stranger.standsAt = scene.approver;
+    static_cast<void>(scene.Add(*typed.admitted));
+    shown = scene.machine.At(scene.approver).store.events;
+    Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(shown, removal));
+    std::erase(shown, removal);
+
+    static_cast<void>(
+      scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }, 6 * Machine::MINUTE));
+    Assert::IsTrue(!scene.machine.At(scene.joiner).exitStatus || std::ranges::count(scene.JoinerStore().events, removal) == 1,
+                   L"the machine became a device by the log of somebody else, and takes a removed device for one of yours");
+    Assert::AreEqual(std::size_t{0}, fetchCount, L"the machine asked somebody else for the log");
+  }
+
+  TEST_METHOD(ReviewANewDeviceIsNoPeerOfASuspendedOne)
+  {
+    // The edge is with a thief, and suspended. The new device was handed that suspension with the log.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    Stranger& thief = Held(scene.machine.around.stranger);
+    thief.device = EDGE;
+    thief.machineKey.reset();
+    thief.alsoPeers.clear();
+    scene.Start();
+    const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
+    scene.house.Show(suspension);
+    scene.Hear(suspension);
+    Assert::IsFalse(scene.machine.ReachAsStranger(scene.approver));
+
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    const Hash256 device = scene.Add(Held(typed.admitted));
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
+    scene.machine.At(scene.joiner).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
+
+    const Session::PeerName joined{.kind = Session::PeerKind::Device, .name = device};
+    thief.alsoPeers = {joined};
+    Assert::IsFalse(scene.machine.ReachAsStranger(scene.joiner, joined), L"the new device takes a suspended device for a peer");
+  }
+
+  TEST_METHOD(ADeviceThatWasToldWhoIsSuspendedGoesByItsOwnLogAfterItsFirstSync)
+  {
+    Scene scene({CENTER, LAPTOP}, 0, 1);
+    scene.Start();
+    const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
+    scene.house.Show(suspension);
+    scene.Hear(suspension);
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    static_cast<void>(scene.Add(Held(typed.admitted)));
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
+
+    // The names are kept by the commit that made it a device, and the suspension itself is not: the store has no place
+    // for it without its signer's chain.
+    StoreStandIn& store = scene.JoinerStore();
+    const auto withheld = Encoding::ReadWithheldDevices(store.brokerValues.at(Encoding::KEPT_WITHHELD_DEVICES));
+    Assert::IsTrue(withheld && withheld->devices == std::vector{scene.house.devices[EDGE].name});
+    Assert::AreEqual(std::ptrdiff_t{0}, std::ranges::count(store.events, suspension));
+
+    // After a round that read the approving device's log to its end it holds what that device holds, and forgets the list.
+    scene.machine.At(scene.joiner).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
+    Assert::IsTrue(store.brokerValues.contains(Encoding::KEPT_WITHHELD_DEVICES));
+    scene.machine.ReadLogOf(scene.joiner, scene.house.devices[CENTER].name);
+    Assert::IsTrue(scene.machine.RunUntil([&store] { return !store.brokerValues.contains(Encoding::KEPT_WITHHELD_DEVICES); }),
+                   L"the list outlived the first sync");
+    Assert::IsFalse(store.isBroken);
+    Assert::IsFalse(scene.machine.At(scene.joiner).exitStatus.has_value());
+  }
+
+  TEST_METHOD(ADeviceThatIsSuspendedMeanwhileApprovesNothingMore)
+  {
+    Scene scene;
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const std::uint32_t code = scene.Code();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.TypeOnce(0).verdict != Encoding::CodeVerdict::Waiting; }),
+                   L"the opening never arrived");
+    // Another device suspends the one that the person sits at. The right code now shows no second number.
+    const auto heard = scene.machine.AskAsStore(scene.approver, Encoding::TakeKeyEvents{{scene.house.Suspension(LAPTOP, CENTER, {})}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(heard).verdicts == std::vector{Encoding::RecordVerdict::Taken});
+    const Encoding::CodeTyped typed = scene.TypeOnce(code);
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Ended && !typed.admitted, L"a suspended device approved a pairing");
+  }
+
+  TEST_METHOD(AnEventThatTheStoreDropsMeanwhileLeavesNoGapInWhatIsHandedOver)
+  {
+    // The store of the approving device holds a suspension early in its order, and drops it between two parts of the
+    // reading. Asked on by a count alone, the next part would begin one event too far.
+    Scene scene;
+    scene.Start();
+    const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
+    scene.house.Show(suspension);
+    scene.Hear(suspension);
+    StoreStandIn& store = scene.machine.At(scene.approver).store;
+    std::rotate(store.events.begin() + 1, store.events.end() - 1, store.events.end());
+    Assert::IsTrue(store.events[1] == suspension);
+
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    const Hash256 device = scene.Add(Held(typed.admitted));
+    store.keyEventReadCount = 0;
+    store.droppedAfterFirstRead = 1;
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    for (const Encoding::SignedRecord& event : store.events)
+    {
+      Assert::IsTrue(event == suspension || std::ranges::count(scene.JoinerStore().events, event) == 1,
+                     L"an event of the log was not handed over");
+    }
+    Assert::IsTrue(std::ranges::any_of(scene.JoinerStore().events, [&device](const Encoding::SignedRecord& _event)
+                                       { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record) == device; }));
   }
 };
 

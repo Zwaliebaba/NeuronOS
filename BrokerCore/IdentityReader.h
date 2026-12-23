@@ -52,6 +52,7 @@ public:
 
 private:
   void ReadMachines() noexcept;
+  void ReadWithheld() noexcept;
   void ReadKeys() noexcept;
   void ReadMachineKeys() noexcept;
   void ReadFloor() noexcept;
@@ -72,6 +73,7 @@ private:
   OnRead m_onRead;
   std::optional<Encoding::DeviceKeys> m_keys;
   Encoding::KnownMachines m_machines;
+  std::vector<Crypto::Hash256> m_withheld; // devices that this one was told are suspended when it joined
   std::optional<Encoding::MachineKeys> m_machineKeys;
   bool m_hasNoDeviceKeys = false;
   std::unique_ptr<LocalIdentity> m_identity;

@@ -142,11 +142,19 @@ can tell it.
    the commitment, and ends the pairing where they differ.
 4. The joining machine **asks for the key events**. It is answered *not yet* until the code matched and an event that
    counts adds a device with exactly the keys it opened. Then it is handed the events as the device's store holds
-   them, 64 at a time.
+   them, 64 at a time. The device reads its store once for the pairing and hands the parts over from that reading. The
+   store drops spent events and moves the later ones up, so each part it is asked for begins with the last event of
+   the part before; where it does not, the reading begins again (`BrokerCore/StoredKeyEvents`, finding 16).
 
-**The code** is the hash (kind 25) of the commitment, the identity and both devices' random bytes, its first eight
-bytes taken as a number modulo one million. **The second number** is the hash of the same four parts under a kind of its
-own (26), so the one says nothing about the other.
+**The code** is the hash (kind 25) of the commitment, the identity, the name of the approving device's signing keys and
+both devices' random bytes, its first eight bytes taken as a number modulo one million. **The second number** is the
+hash of the same five parts under a kind of its own (26), so the one says nothing about the other.
+
+**The keys in the code are those the session showed** (finding 13). The approving device puts in its own. The joining
+machine puts in the keys of whoever answered it. So somebody who stands between with two sessions of its own, and
+passes every message on unchanged, gives the two ends different codes. And the joining machine holds on to those keys:
+from the first answer until the asking ends, nobody who shows other keys is its peer, at that address or any other.
+Without this, whoever answered the last question handed over the log, and could leave a removal out of it.
 
 **Who may send these messages.** A stranger is a peer of the approving device only while a pairing is open, only when
 it dials, and only as a peer of the kind *pairing*, which takes these messages and no other
@@ -162,7 +170,9 @@ is named by.
 - A pairing ends five minutes after it was opened, or after three wrong codes. Then nothing of it is answered, a code
   that matched admits nothing any more (finding 10), and nobody is a peer of the kind. A code typed before the opening
   has arrived is answered *waiting* and uses no attempt.
-- Only a device that is yours, is not suspended and is one you sit at opens a pairing.
+- Only a device that is yours, is not suspended and is one you sit at opens a pairing. It is asked again each time
+  the pairing is touched: a device that was suspended or removed meanwhile ends its pairing, shows no second number
+  and hands no log over (finding 15).
 
 **What the joining machine takes** (finding 9).
 
@@ -170,7 +180,7 @@ is named by.
   itself would show its keys to whoever answers.
 - **It asks for no key events before you have brought it the second number.** Whoever answered it may be anybody. An
   attacker that answers in the device's place names an identity of its own and can hand over a log that truly adds the
-  machine's keys to it. But then the four parts differ from those at your device, so the number your device shows is
+  machine's keys to it. But then the five parts differ from those at your device, so the number your device shows is
   not the one the machine expects. And where no code matched, there is no number to bring. Three wrong numbers end it.
 - **It takes the log of the identity that the code was of, and no other.** It judges the events itself, from the
   inception event of that name, and takes them only if an event that counts adds a device with its own keys.

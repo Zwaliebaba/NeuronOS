@@ -36,6 +36,7 @@ namespace Neuron::BrokerCore
 /// How many key events of its store a device reads to find a lift and what it rests on. A log that is longer hands no
 /// lift over by itself yet: the lifted device is then told at its own screen.
 inline constexpr std::size_t CARRIED_LOG_EVENTS_MAX = 4096;
+inline constexpr std::size_t CARRIED_LOG_BYTES_MAX = std::size_t{16} * 1024 * 1024;
 inline constexpr std::uint64_t LIFT_FIRST_WAIT_NANOSECONDS = std::uint64_t{60} * 1'000'000'000;
 inline constexpr std::uint64_t LIFT_LAST_WAIT_NANOSECONDS = std::uint64_t{15} * 60 * 1'000'000'000;
 
@@ -67,14 +68,8 @@ private:
     std::uint64_t waitNanoseconds = LIFT_FIRST_WAIT_NANOSECONDS;
     bool isBusy = false;
   };
-  struct Reading
-  {
-    Crypto::Hash256 device{};
-    std::vector<Encoding::SignedRecord> events;
-  };
-
   void FindLifted() noexcept;
-  void Read(std::shared_ptr<Reading> _reading) noexcept;
+  void Read(const Crypto::Hash256& _device) noexcept;
   void Send(const Crypto::Hash256& _device, std::deque<Encoding::PeerKeyEvents>&& _messages) noexcept;
   void End(const Crypto::Hash256& _device, bool _isDelivered) noexcept;
   void SubmitNext(const std::shared_ptr<std::deque<Encoding::SignedRecord>>& _events, const std::shared_ptr<OnDone>& _onDone) noexcept;

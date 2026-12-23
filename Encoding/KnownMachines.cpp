@@ -35,4 +35,19 @@ std::expected<KnownMachines, EncodingFault> ReadKnownMachines(std::span<const st
   return ReadRecord<KnownMachines>(_bytes, KNOWN_MACHINES_VERSION, KNOWN_MACHINES_BYTES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WithheldDevices>& _devices) noexcept
+{
+  DescribeNames(_archive, _devices.devices, 1, WITHHELD_DEVICES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteWithheldDevices(const WithheldDevices& _devices) noexcept
+{
+  return WriteRecord(_devices, WITHHELD_DEVICES_VERSION, WITHHELD_DEVICES_BYTES_MAX);
+}
+
+std::expected<WithheldDevices, EncodingFault> ReadWithheldDevices(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<WithheldDevices>(_bytes, WITHHELD_DEVICES_VERSION, WITHHELD_DEVICES_BYTES_MAX);
+}
+
 } // namespace Neuron::Encoding
