@@ -111,6 +111,7 @@ def runtime_and_broker():
       "FindEpoch": request(8, name(0x68) + NO),
       "FindEpochByName": request(8, name(0x68) + optional(name(0xA2))),
       "FindKeepingKey": request(9),
+      "OwnerAsks": request(10, sized(b"\x36\x37")),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -124,6 +125,7 @@ def runtime_and_broker():
       "DeviceReached": done(7),
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "OwnerAnswered": done(10, sized(b"\x38")),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
