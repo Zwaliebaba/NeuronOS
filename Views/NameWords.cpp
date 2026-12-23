@@ -68,23 +68,66 @@ constexpr std::array CYRILLIC_LETTERS{Range{0x400, 0x45F}, Range{0x490, 0x4BF}, 
 
 /// Signs beside those of ASCII that are written as themselves. Every other one is like one of these or of ASCII, or it
 /// is rare enough in a name to be spelled out.
-constexpr std::u32string_view SIGNS = U"’–—€£§°¿¡";
+constexpr std::u32string_view SIGNS = U"\u2019\u2013\u2014\u20AC\u00A3\u00A7\u00B0\u00BF\u00A1"; // ’–—€£§°¿¡
 
 /// Letters of different alphabets, and a few digits, that are the same drawing or nearly so in our letters. The first of
 /// each row stands for the others in a trace. A word with a letter in no row can be read in one alphabet only.
 constexpr std::array<std::u32string_view, 45> ALIKE{
-  U"AΑАΆΛӒӐ",  U"BΒВБ",     U"CСЄҪ",    U"EΕЕΈЀЁӖ", U"HΗНΉҢҤ",  U"IΙІΊЇΪӀ", U"JЈ",      U"KΚКҚҞЌ",      U"MΜМ",
-  U"NΝ",       U"OΟОΌΘӨѲӦ", U"PΡР",     U"SЅ",      U"TΤТҬ",    U"UЏ",      U"XΧХҲ",    U"YΥҮҰΎУЎΫӰӲӮ", U"ZΖ",
-  U"aаӑӓα",    U"cсҫєς",    U"eеёѐӗεέ", U"hһ",      U"iіїίϊΐι", U"jј",      U"kκкқҝќҟ", U"lӏ",          U"nпηή",
-  U"oοоσόөѳӧ", U"pрρ",      U"rгґѓғӷ",  U"sѕ",      U"tτтҭ",    U"uυύϋΰџ",  U"vνѵ",     U"xхҳ",         U"yуўӯӱӳүұγ",
-  U"3ЗҘӞЭ",    U"6б",       U"ΓГҐҒЃӶ",  U"ΠП",      U"ΦФ",      U"ħћђ",     U"əәэ",     U"ÆӔ",          U"æӕ",
+  // clang-format off
+  U"A\u0391\u0410\u0386\u039B\u04D2\u04D0", // AΑАΆΛӒӐ
+  U"B\u0392\u0412\u0411", // BΒВБ
+  U"C\u0421\u0404\u04AA", // CСЄҪ
+  U"E\u0395\u0415\u0388\u0400\u0401\u04D6", // EΕЕΈЀЁӖ
+  U"H\u0397\u041D\u0389\u04A2\u04A4", // HΗНΉҢҤ
+  U"I\u0399\u0406\u038A\u0407\u03AA\u04C0", // IΙІΊЇΪӀ
+  U"J\u0408", // JЈ
+  U"K\u039A\u041A\u049A\u049E\u040C", // KΚКҚҞЌ
+  U"M\u039C\u041C", // MΜМ
+  U"N\u039D", // NΝ
+  U"O\u039F\u041E\u038C\u0398\u04E8\u0472\u04E6", // OΟОΌΘӨѲӦ
+  U"P\u03A1\u0420", // PΡР
+  U"S\u0405", // SЅ
+  U"T\u03A4\u0422\u04AC", // TΤТҬ
+  U"U\u040F", // UЏ
+  U"X\u03A7\u0425\u04B2", // XΧХҲ
+  U"Y\u03A5\u04AE\u04B0\u038E\u0423\u040E\u03AB\u04F0\u04F2\u04EE", // YΥҮҰΎУЎΫӰӲӮ
+  U"Z\u0396", // ZΖ
+  U"a\u0430\u04D1\u04D3\u03B1", // aаӑӓα
+  U"c\u0441\u04AB\u0454\u03C2", // cсҫєς
+  U"e\u0435\u0451\u0450\u04D7\u03B5\u03AD", // eеёѐӗεέ
+  U"h\u04BB", // hһ
+  U"i\u0456\u0457\u03AF\u03CA\u0390\u03B9", // iіїίϊΐι
+  U"j\u0458", // jј
+  U"k\u03BA\u043A\u049B\u049D\u045C\u049F", // kκкқҝќҟ
+  U"l\u04CF", // lӏ
+  U"n\u043F\u03B7\u03AE", // nпηή
+  U"o\u03BF\u043E\u03C3\u03CC\u04E9\u0473\u04E7", // oοоσόөѳӧ
+  U"p\u0440\u03C1", // pрρ
+  U"r\u0433\u0491\u0453\u0493\u04F7", // rгґѓғӷ
+  U"s\u0455", // sѕ
+  U"t\u03C4\u0442\u04AD", // tτтҭ
+  U"u\u03C5\u03CD\u03CB\u03B0\u045F", // uυύϋΰџ
+  U"v\u03BD\u0475", // vνѵ
+  U"x\u0445\u04B3", // xхҳ
+  U"y\u0443\u045E\u04EF\u04F1\u04F3\u04AF\u04B1\u03B3", // yуўӯӱӳүұγ
+  U"3\u0417\u0498\u04DE\u042D", // 3ЗҘӞЭ
+  U"6\u0431", // 6б
+  U"\u0393\u0413\u0490\u0492\u0403\u04F6", // ΓГҐҒЃӶ
+  U"\u03A0\u041F", // ΠП
+  U"\u03A6\u0424", // ΦФ
+  U"\u0127\u045B\u0452", // ħћђ
+  U"\u0259\u04D9\u044D", // əәэ
+  U"\u00C6\u04D4", // ÆӔ
+  U"\u00E6\u04D5", // æӕ
+  // clang-format on
 };
 
 /// The letter under the accents, for the ranges that have them, and ? where there is none.
 constexpr Range PLAIN_LATIN{0xC0, 0x17F};
 constexpr std::u32string_view PLAIN_LATIN_LETTERS =
-  U"AAAAAAÆCEEEEIIIIDNOOOOO?OUUUUYÞßaaaaaaæceeeeiiiiðnooooo?ouuuuyþy"
-  U"AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHħIiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoŒœRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzſ";
+  U"AAAAAA\u00C6CEEEEIIIIDNOOOOO?OUUUUY\u00DE\u00DFaaaaaa\u00E6ceeeeiiii\u00F0nooooo?ouuuuy\u00FEy" // ÆÞßæðþ
+  U"AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhH\u0127IiIiIiIiIiJjJjKkkLlLlLlLlLlNnNnNnnNnOoOoOo\u0152\u0153RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYy"
+  U"YZzZzZz\u017F"; // ħŒœſ
 constexpr Range PLAIN_VIETNAMESE{0x1EA0, 0x1EF9};
 constexpr std::u32string_view PLAIN_VIETNAMESE_LETTERS =
   U"AaAaAaAaAaAaAaAaAaAaAaAaEeEeEeEeEeEeEeEeIiIiOoOoOoOoOoOoOoOoOoOoOoOoUuUuUuUuUuUuUuYyYyYyYy";

@@ -94,26 +94,54 @@ std::string OutlineOf(const Drawing::Glyph& _glyph)
 }
 
 /// Not the same outline, but the same to a reader: seen in the drawings by comparing the areas of all of them.
-constexpr std::array<std::u32string_view, 23> NEARLY_ALIKE{U"⸺⸻", U"ĂӐ",  U"ăӑ", U"ĔӖ", U"ĕӗ",  U"γү",  U"vνѵ", U"VѴ",
-                                                           U"óό", U"ΘӨѲ", U"өѳ", U"µμ", U"П∏Π", U"–−‒", U"ģġ",  U"ĸκ",
-                                                           U"ȘṢ", U"șṣ",  U"ȚṬ", U"țṭ", U"ŅṆ",  U"ĻḶ",  U"—―"};
+constexpr std::array<std::u32string_view, 23> NEARLY_ALIKE{
+  // clang-format off
+  U"\u2E3A\u2E3B", // ⸺⸻
+  U"\u0102\u04D0", // ĂӐ
+  U"\u0103\u04D1", // ăӑ
+  U"\u0114\u04D6", // ĔӖ
+  U"\u0115\u04D7", // ĕӗ
+  U"\u03B3\u04AF", // γү
+  U"v\u03BD\u0475", // vνѵ
+  U"V\u0474", // VѴ
+  U"\u00F3\u03CC", // óό
+  U"\u0398\u04E8\u0472", // ΘӨѲ
+  U"\u04E9\u0473", // өѳ
+  U"\u00B5\u03BC", // µμ
+  U"\u041F\u220F\u03A0", // П∏Π
+  U"\u2013\u2212\u2012", // –−‒
+  U"\u0123\u0121", // ģġ
+  U"\u0138\u03BA", // ĸκ
+  U"\u0218\u1E62", // ȘṢ
+  U"\u0219\u1E63", // șṣ
+  U"\u021A\u1E6C", // ȚṬ
+  U"\u021B\u1E6D", // țṭ
+  U"\u0145\u1E46", // ŅṆ
+  U"\u013B\u1E36", // ĻḶ
+  U"\u2014\u2015", // —―
+  // clang-format on
+};
 
 /// One code point is drawn like these several.
-constexpr std::array<std::pair<char32_t, std::u32string_view>, 15> LIKE_SEVERAL{{{U'"', U"''"},
-                                                                                 {U'”', U"’’"},
-                                                                                 {U'“', U"‘‘"},
-                                                                                 {U'„', U"‚‚"},
-                                                                                 {U'»', U"››"},
-                                                                                 {U'«', U"‹‹"},
-                                                                                 {U'″', U"′′"},
-                                                                                 {U'…', U"..."},
-                                                                                 {U'‼', U"!!"},
-                                                                                 {U'⁇', U"??"},
-                                                                                 {U'‖', U"||"},
-                                                                                 {U'ﬁ', U"fi"},
-                                                                                 {U'ﬂ', U"fl"},
-                                                                                 {U'ŉ', U"’n"},
-                                                                                 {U'ĳ', U"ij"}}};
+constexpr std::array<std::pair<char32_t, std::u32string_view>, 15> LIKE_SEVERAL{{
+  // clang-format off
+  {U'"', U"''"}, // "
+  {U'\u201D', U"\u2019\u2019"}, // ”
+  {U'\u201C', U"\u2018\u2018"}, // “
+  {U'\u201E', U"\u201A\u201A"}, // „
+  {U'\u00BB', U"\u203A\u203A"}, // »
+  {U'\u00AB', U"\u2039\u2039"}, // «
+  {U'\u2033', U"\u2032\u2032"}, // ″
+  {U'\u2026', U"..."}, // …
+  {U'\u203C', U"!!"}, // ‼
+  {U'\u2047', U"??"}, // ⁇
+  {U'\u2016', U"||"}, // ‖
+  {U'\uFB01', U"fi"}, // ﬁ
+  {U'\uFB02', U"fl"}, // ﬂ
+  {U'\u0149', U"\u2019n"}, // ŉ
+  {U'\u0133', U"ij"}, // ĳ
+  // clang-format on
+}};
 
 /// For each code point the lowest one that a reader could take it for, in any face that ships.
 const std::map<char32_t, char32_t>& LooksLike()
@@ -251,10 +279,12 @@ public:
     Assert::AreEqual(std::string("сосо‹Cyrillic›"), Unmistakable("сосо"));         // from end to end
     Assert::AreEqual(std::string("Орех и Диплом"), Unmistakable("Орех и Диплом")); // a word beside it tells
     Assert::AreEqual(std::string("Диплом Cap‹Latin›"), Unmistakable("Диплом Cap"));
-    Assert::AreEqual(std::string("a‹U+200B›b"), Unmistakable("a\u200Bb"));
-    Assert::AreEqual(std::string("a‹U+200B›b"), Readable("a\u200Bb"));
+    Assert::AreEqual(std::string("a‹U+200B›b"), Unmistakable("a\xE2\x80\x8B"
+                                                             "b"));
+    Assert::AreEqual(std::string("a‹U+200B›b"), Readable("a\xE2\x80\x8B"
+                                                         "b"));
     Assert::AreEqual(std::string("‹U+1F600›"), Readable("😀"));
-    Assert::AreEqual(std::string("e‹U+0301›"), Unmistakable("e\u0301"));
+    Assert::AreEqual(std::string("e‹U+0301›"), Unmistakable("e\xCC\x81"));
     Assert::AreEqual(std::string("‹space›a‹space›‹space›b"), Unmistakable(" a  b"));
     Assert::AreEqual(std::string("a‹U+201D›, ‹U+201C›b"), Unmistakable("a”, “b"));
     Assert::AreEqual(std::string("‹U+2039›U+200B‹U+203A›"), Unmistakable("‹U+200B›"));
@@ -268,7 +298,8 @@ public:
     Assert::IsTrue(pairs.size() > 80);
     for (const auto& [one, other] : pairs)
     {
-      for (const std::u32string_view around : {U"", U"p", U"Thesis", U"Диплом", U"Διπλ", U"со"})
+      for (const std::u32string_view around : {U"", U"p", U"Thesis", U"\u0414\u0438\u043F\u043B\u043E\u043C", U"\u0394\u03B9\u03C0\u03BB",
+                                               U"\u0441\u043E"}) // Диплом, Διπλ, со
       {
         const auto within = [around](char32_t _letter)
         {
@@ -291,8 +322,8 @@ public:
   {
     for (const auto& [one, other] : Pairs())
     {
-      const auto first = QuestionsAbout(Utf8(std::u32string(U"со") + one));
-      const auto second = QuestionsAbout(Utf8(std::u32string(U"со") + other));
+      const auto first = QuestionsAbout(Utf8(std::u32string(U"\u0441\u043E") + one));    // со
+      const auto second = QuestionsAbout(Utf8(std::u32string(U"\u0441\u043E") + other)); // со
       for (std::size_t question = 0; question < first.size(); ++question)
         Assert::IsTrue(PictureOf(first[question]) != PictureOf(second[question]));
     }
@@ -302,7 +333,9 @@ public:
   {
     // Every name of up to three of these, which stand for each rule: letters of one drawing in two or three alphabets,
     // letters of one alphabet that tell it, pairs in one alphabet, quotes, spaces, what can't be seen, and the marks.
-    constexpr std::u32string_view TRICKY = U"aаoоοcсpрΑAАDДΔvνÐĐıĳijġģ'\"’”“‹›»-‐ \u00A0\u200B\u0301\u202E😀中.…0U+1";
+    constexpr std::u32string_view TRICKY =
+      U"a\u0430o\u043E\u03BFc\u0441p\u0440\u0391A\u0410D\u0414\u0394v\u03BD\u00D0\u0110\u0131\u0133ij\u0121\u0123'"
+      U"\"\u2019\u201D\u201C\u2039\u203A\u00BB-\u2010 \u00A0\u200B\u0301\u202E\U0001F600\u4E2D.\u20260U+1";
     std::map<std::u32string, std::u32string> shown;
     const auto show = [&shown](const std::u32string& _name)
     {
@@ -357,7 +390,7 @@ public:
       const auto [found, isNew] = shown.emplace(lines, _name);
       Assert::IsTrue(isNew || found->second == _name, L"the end of a line hides a space");
     };
-    for (const std::string_view letter : {"W", "i", "o", "-", "\u200B"})
+    for (const std::string_view letter : {"W", "i", "o", "-", "\xE2\x80\x8B"})
     {
       for (std::size_t length = 1; length < 150 / letter.size(); ++length)
       {
@@ -411,8 +444,9 @@ public:
         workspace.names = {{.name = _name, .targets = {copy, Named(201)}}};
       return Views::TextOfStop({.object = copy, .host = host}, workspace);
     };
-    for (const std::string_view name :
-         {"Cаlendar", "Calendar", "Сalendar", "calendar", "Ca1endar", "Calen dar", "Calendár", "Calen\u200Bdar"})
+    const std::string hidden = Utf8(U"Calen\u200Bdar");
+    for (const std::string_view name : std::initializer_list<std::string_view>{"Cаlendar", "Calendar", "Сalendar", "calendar", "Ca1endar",
+                                                                               "Calen dar", "Calendár", hidden})
     {
       const auto text = ask(std::string(name));
       Assert::IsTrue(WarningsIn(text) >= 1, L"a copy is not told apart");
