@@ -86,8 +86,9 @@ def check_processor(programs):
   built, here = program_machine(programs / "Launcher.exe"), native_machine()
   if built != here:
     built_name, here_name = (MACHINE_NAMES.get(value, f"machine {value:#x}") for value in (built, here))
-    raise Failure(f"these programs are built for {built_name}, and this PC is {here_name}. NeuronCore's confined services "
-                  f"do not start under emulation. Use an {built_name} PC for this part")
+    why = " NeuronCore's confined services do not start under emulation." if here_name == "ARM64" else ""
+    raise Failure(f"these programs are built for {built_name}, and this PC is {here_name}.{why} "
+                  f"Use an {built_name} PC for this part")
 
 
 def read_endpoint(text):
