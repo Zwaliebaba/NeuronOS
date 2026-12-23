@@ -195,6 +195,43 @@ public:
     }
   }
 
+  TEST_METHOD(AStoreSaysWhetherItHoldsWhatABackupNames)
+  {
+    SyncWorld world(3, 2);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    for (int write = 0; write < 5; ++write)
+    {
+      Assert::IsTrue(world.Write(0, object));
+      world.RunFor(SECOND / 20);
+    }
+    Assert::IsTrue(world.RunUntilSame(60 * SECOND), L"the two do not hold the same");
+    const auto index = world.Index(1);
+    ObjectStoreCore::ItemReading reading;
+    // Everything the store lists as a change it holds whole, and its key events it holds.
+    Encoding::AskBackupHeld asked;
+    for (const Encoding::BackupItemName& item : ListAll(*index, ObjectStoreCore::ANSWER_PART_BYTES_MAX).items)
+    {
+      if (item.kind == Encoding::NodeItemKind::Change)
+      {
+        asked.changes.push_back(item.name);
+      }
+    }
+    Assert::IsTrue(asked.changes.size() >= 2);
+    for (const auto& event : index->KeyEvents())
+    {
+      asked.records.push_back(event.name);
+    }
+    Assert::IsTrue(std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, asked, reading)).missingCount == 0);
+    // A change and a record that are not here are counted, each once.
+    asked.changes.push_back(Hash256{7});
+    asked.records.push_back(Hash256{8});
+    Assert::IsTrue(std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, asked, reading)).missingCount == 2);
+    // A record is no change: a name is held as what it is asked as.
+    Assert::IsTrue(std::get<Encoding::BackupHeld>(
+                     ObjectStoreCore::AnswerForBackup(*index, Encoding::AskBackupHeld{.changes = asked.records, .records = {}}, reading))
+                     .missingCount == asked.records.size());
+  }
   TEST_METHOD(AnItemThatIsNotHereIsSaidNotToBe)
   {
     SyncWorld world(2, 1);

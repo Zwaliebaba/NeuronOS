@@ -27,6 +27,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StartedPrograms.h"
@@ -105,6 +106,7 @@ constexpr RoundTrip BACKUP_HEAD = ReadAndWrite<Encoding::ReadBackupHead, Encodin
 constexpr RoundTrip BACKUP_QUESTION = ReadAndWrite<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>;
 constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>;
 constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
+constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -270,6 +272,16 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NODES_CHANGED, BACKUP_RESULT},
   Sample{SAMPLE_BACKUP_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_BACKUP_BEGUN, BACKUP_RESULT},
+  Sample{SAMPLE_ASK_BACKUP_HELD, BACKUP_QUESTION},
+  Sample{SAMPLE_BACKUP_HELD, BACKUP_ANSWER},
+  Sample{SAMPLE_ASK_BEGIN_RECOVERY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_READ_BACKUP, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_RECOVERY_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_RECOVER, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_CONTINUE_FROM_BACKUP, BACKUP_REQUEST},
+  Sample{SAMPLE_RECOVERY_BEGUN, BACKUP_RESULT},
+  Sample{SAMPLE_RECOVERY_STATE_SHOWN, BACKUP_RESULT},
+  Sample{SAMPLE_NOTE_OF_A_RECOVERY, RECOVERY_NOTE},
 };
 
 } // namespace

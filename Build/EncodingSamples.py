@@ -44,7 +44,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
            "ServedMachines", "BackupRequest", "BackupResult",
-           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook"]
+           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote"]
 
 
 def u8(value):
@@ -501,6 +501,7 @@ def backup_records(certificate):
   questions = [
     ("AskBackupPart", u8(1) + cursor(2, 0x11, 256)),
     ("AskBackupItem", u8(2) + u8(1) + name(0xD1) + u32(2 * 1024 * 1024)),
+    ("AskBackupHeld", u8(3) + listed([name(0x69)]) + listed([name(0x71)])),
   ]
   # The items are in no order: a change (kind 8) stands before a chunk.
   part = listed([sized(VERSION + credential_list)]) + listed([u8(8) + name(0xD3), u8(1) + name(0xD1)]) + listed([backed_object]) \
@@ -508,6 +509,7 @@ def backup_records(certificate):
   answered = [
     ("BackupPartAnswered", u8(1) + part),
     ("BackupItemAnswered", u8(2) + u32(3) + sized(b"\x64\x65\x66")),
+    ("BackupHeld", u8(3) + u32(2)),
   ]
 
   # A node for the backup and one for the checkpoint, in the order of their keys' names.
@@ -532,7 +534,31 @@ def backup_records(certificate):
   found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
   found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START)))
   found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
+  found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
   return found
+
+
+def recovery_records(address):
+  """What the person asks to come back from a backup and is answered, and what the device keeps of it (ADR-083)."""
+  backup_node, checkpoint_node = ROOT_ONE + address + u8(1), PAIR + address + u8(2)
+  permit = backup_permits()["BackupPermit"]
+  shown = sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))
+  event = key_events()["AddHomeDevice"]
+  # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
+  devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
+  # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
+  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)])
+  return [
+    ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
+    ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
+    ("AskRecoveryState", "BackupRequest", u8(10)),
+    ("AskRecover", "BackupRequest", u8(11) + signed_record(event, signature_record(hash_of(KIND_KEY_EVENT, event)))),
+    ("AskContinueFromBackup", "BackupRequest", u8(12)),
+    ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
+    ("RecoveryStateShown", "BackupResult", u8(7) + state),
+    # Each node with its permission, the verdict NotYet, and read-only.
+    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1)),
+  ]
 
 
 def samples():

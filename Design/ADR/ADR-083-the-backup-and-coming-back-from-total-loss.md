@@ -92,6 +92,86 @@ older than it is, never newer.
 A backup does **not** hold: intents that are being served, records of activations, and drafts that were not written.
 Whoever shows "backed up" must not say it of those.
 
+### Coming back
+
+*Not yet reviewed by the owner.*
+
+Every device is lost. The person has a root key, and the addresses and keys of the storage nodes.
+
+**A machine without an identity becomes a device again** (`BrokerCore/Recovering.h`). At its backup desk the person
+names the identity, the root key and the nodes. The machine writes one permission to read for each node (ADR-082):
+for its own keys, at that node, for three days. The root key signs them somewhere else. With them the machine reads
+the identity's key events at the nodes and judges them by the identity's name alone, so a node can hold events back
+and can add none. It then writes the event that adds its own keys as a home device, the root key signs that too, and
+the machine keeps the log, its keys as a device's and a note of where the backup is, in the way a machine that joins
+by a code does (`BrokerCore/Adopting.h`, which is the joiner's last steps in a file of their own). Nothing is durable
+before that last step: a power cut loses a conversation. The last step is commits in parts, and one that was cut short
+is begun again from the start and skips what the store holds.
+
+**The device only reads until the backup is judged** (`BrokerCore/Restoring.h`). While the note says so, it asks no
+device and answers none, the runtime's writes and sends are refused, its view of the log is never fresh, and it makes
+no backup of its own. The flag is read before the broker serves anything, and it changes only after the store has
+kept the new note.
+
+**The backup of a lost device answers as that device's store would.** The new device's object store runs its rounds
+of sync as with any device (ADR-062). The broker, asked to carry a message to a lost device, answers it from what the
+node holds: the key events from the node's log, the credentials from the lists the manifest names, the chains from
+the stretches the manifest names, changes and items under their own names. So recovery takes nothing that sync would
+not take. Every key event, credential and stretch goes through the broker's own checks, and every item is held
+against its hash by the store. This is why the broker now reads sync messages, which it otherwise carries unread:
+`BrokerCore` depends on `Sync` (`Build/CheckProjectFiles.py`).
+
+The manifest's own link is the last thing a chain gets: it follows the end of the device's chain as the manifest
+names it, and the head is the device's signature over it. So a backup is given up, and tried again soon, if the
+device wrote between the store's listing and the manifest (`BackupTrouble::Changing`).
+
+**What is judged.**
+
+- *Whose it is.* A manifest counts once its link is on its device's chain as the broker took the chain. Heads are
+  tried from the newest down. A head above a cut of its device is passed over: what a removed or suspended device
+  signed above its cut says nothing, here and at the checkpoint. That is why a removed laptop with a high number does
+  not make the backup look old.
+- *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
+  credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
+  whose items it lacks.
+- *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered.
+  One beyond the chain, signed by a working key of its device: a later backup that is not here.
+
+| What was found | Verdict | The device |
+|---|---|---|
+| every backup whole, every checkpoint head covered, at least one | verified | may write |
+| a signed checkpoint head beyond what came back | stale | reads only |
+| a head, a manifest or something a manifest names is missing or is not what its name says | incomplete | reads only |
+| the checkpoint did not answer, holds nothing that counts, or holds a head that can't be checked | unknown | reads only |
+
+Two devices that backed up apart both count: each has its own heads, each backup answers as its own device, and the
+store takes the union as it does from two devices. Anything but verified stays read-only, over power cuts too, until
+the person says at the desk to go on from the backup as it is (`AskContinueFromBackup`). Nothing else ends it.
+
+**The lost devices are removed afterwards**, by the person, at the identity desk as any device is (ADR-076), with the
+new device as heir. The recovery's state lists them. A lost device that turns up later is then a removed device.
+
+### Limits of coming back
+
+- A contested identity is not served: the permission the machine writes names no fallback key (ADR-082), so a node
+  refuses it. The person would need the fallback key beside the root key.
+- The private half of the recovery key is not brought back yet, so the new device can read no object whose epoch keys
+  it was not granted. See "The recovery key" below. Until that is built, a recovery brings back everything and can
+  open nothing that was encrypted for the lost devices.
+- Everything has to be read within the permission's three days. After that the person begins again.
+- A node that withholds the newest key events makes the machine judge an older log. The other devices are gone, so
+  nothing can contradict it. A root key that was removed, together with a node that helps it, could come back this
+  way; it would still open nothing without the recovery key.
+- A storage node now lets the device that a reading machine became read on under its working key
+  (`BrokerCore/SessionProofs.cpp`). It is named by the same keys as before, and is told nothing without a permission.
+- A suspended device's own backup is not read: the store syncs with no device that is not accepted. What the other
+  devices' backups hold of its chain comes back.
+- The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
+- The heads of one node are read to at most 1,024, the stretches of all chains to 65,536.
+- A chain link whose item no store keeps (the first send of an intent, a manifest) ends "held through" as the store
+  answers it for an heir (ADR-077). This was so before backups; a backup adds one such link an hour.
+- Built by g++ with sanitizers on Linux only. Never built by MSVC, never run against a real socket.
+
 ## Alternatives
 
 - **One archive per backup.** Simple to judge, and every backup would send everything again.
@@ -116,10 +196,17 @@ Whoever shows "backed up" must not say it of those.
 
 ## How it was tested
 
+Coming back, in the same suite: a machine becomes a device from a root key and two nodes and nothing before the
+second signature is kept; wrong signatures and another event are refused; the test, as the new device's store, takes
+the center's chain and the manifest's link back and the verdict is verified; an older copy is stale and stays
+read-only until the person goes on; a missing and a changed manifest are incomplete; a silent checkpoint leaves it
+unknown; a head of a removed laptop far up its chain changes nothing, and the same head of a laptop that is still a
+device makes it stale.
+
 `Tests/BrokerCoreTests/BackupTests.cpp`: the center as a whole broker with two machines without an identity as its
 nodes. A backup ends with the change, the item and the key events on the backup node, a manifest that names them, a
 head that is a signed link of the center's chain, and on the checkpoint node the head and the root keys' events alone;
-the second backup sends two things. A node that gives back other bytes gets no manifest, and one that changes the
+the second backup sends three things: the last stretch of the chain, which grew by the first manifest's link, the manifest and its head. A node that gives back other bytes gets no manifest, and one that changes the
 manifest gets no head at either node. A node that does not serve the device is told nothing. Only a home device names
 a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` is tested line by line.
 `Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
