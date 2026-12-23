@@ -11,6 +11,9 @@
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
+#include "Encoding/OwnerRequest.h"
+
+#include <array>
 #include <map>
 #include <set>
 
@@ -102,6 +105,10 @@ struct Effects
   {
     machine.Start();
     Assert::IsTrue(machine.RunUntil([this] { return machine.HasSaid("is ready"); }), L"the broker did not start");
+    HearOfTheOthers();
+  }
+  void HearOfTheOthers()
+  {
     // An effect takes a fresh view: each broker has heard of a device that is not the one that asks.
     for (std::size_t place = 0; place != machine.around.installations.size(); ++place)
     {
@@ -111,7 +118,7 @@ struct Effects
 
   [[nodiscard]] Principal Center() const
   {
-    return DevicePrincipal(house.devices[CENTER].name);
+    return DevicePrincipal(house.devices[decider].name);
   }
 
   /// A call to the task's object, as the runtime of a device sends one.
@@ -119,7 +126,7 @@ struct Effects
                                         Encoding::CallPurpose _purpose = Encoding::ReadPurpose{}) const
   {
     return {.caller = _caller,
-            .receiver = house.devices[CENTER].name,
+            .receiver = house.devices[decider].name,
             .capability = {.object = task, .delegation = {}},
             .interfaceHash = Encoding::EffectsInterface(),
             .operation = _operation,
@@ -134,7 +141,7 @@ struct Effects
   [[nodiscard]] Encoding::ExportDecision Decision() const
   {
     return {.task = task,
-            .decidedBy = house.devices[CENTER].name,
+            .decidedBy = house.devices[decider].name,
             .issuedAtNanoseconds = WALL_START - MINUTE,
             .expiresAtNanoseconds = WALL_START + DAY,
             .destination = outside.destination,
@@ -145,7 +152,7 @@ struct Effects
   [[nodiscard]] Encoding::EffectApproval Approval(const Principal& _who) const
   {
     return {.task = task,
-            .decidedBy = house.devices[CENTER].name,
+            .decidedBy = house.devices[decider].name,
             .issuedAtNanoseconds = WALL_START - MINUTE,
             .expiresAtNanoseconds = WALL_START + DAY,
             .who = _who,
@@ -189,7 +196,7 @@ struct Effects
   }
   [[nodiscard]] Encoding::CallPurpose Again(std::uint8_t _intent) const
   {
-    return Encoding::Retry{.intent = Filled(_intent), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = house.devices[CENTER].name};
+    return Encoding::Retry{.intent = Filled(_intent), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = house.devices[decider].name};
   }
   [[nodiscard]] Encoding::SendCall Effect(const Encoding::EffectOrder& _order, Encoding::CallPurpose _purpose) const
   {
@@ -217,11 +224,161 @@ struct Effects
 
   const Prepared& prepared;
   const Household& house = prepared.house;
+  std::size_t decider = CENTER; // the device that decides the task, which is the first broker of the machine
   Hash256 task = prepared.job;
   OutsideStandIn outside;
   Hash256 decision = Filled(0x7A);
   Hash256 approval = Filled(0x7B);
   Machine machine;
+};
+
+/// Two instances of the worker, at the center and at the laptop, that ask for one effect under one intent, with the
+/// power failing after a number of steps.
+struct Siblings
+{
+  Siblings(const Prepared& _prepared, std::uint64_t _seed, bool _honorsIntentKey)
+    : effects(_prepared, {CENTER, LAPTOP}, _seed)
+  {
+    effects.outside.honorsIntentKey = _honorsIntentKey;
+    effects.Start();
+    effects.DecideAll(ObjectPrincipal(_prepared.worker));
+    order = effects.Order(ObjectPrincipal(_prepared.worker));
+  }
+
+  void AskBoth(const Encoding::CallPurpose& _purpose)
+  {
+    for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
+    {
+      effects.machine.At(place).runtimeAsked.emplace_back(
+        RuntimeAsked{.request = effects.Effect(order, _purpose), .timeLeftNanoseconds = 20 * SECOND});
+    }
+  }
+  [[nodiscard]] bool HaveBothEnded() const
+  {
+    return std::ranges::all_of(std::array{0, 1},
+                               [this](int _place)
+                               {
+                                 return std::ranges::all_of(effects.machine.At(static_cast<std::size_t>(_place)).runtimeAsked,
+                                                            [](const RuntimeAsked& _one) { return _one.end.index() != 0; });
+                               });
+  }
+  /// What outlives a power cut: what the stores hold, and what has left.
+  [[nodiscard]] std::array<std::size_t, 3> Lasting() const
+  {
+    return {effects.machine.At(0).store.commitCount, effects.machine.At(1).store.commitCount, effects.outside.sent.size()};
+  }
+
+  /// Lets the power fail after this many steps and has both ask again. False when both had their answer before.
+  [[nodiscard]] bool CrashAfter(std::size_t _stepCount)
+  {
+    AskBoth(Effects::First(5));
+    for (std::size_t step = 0; step < _stepCount; ++step)
+    {
+      static_cast<void>(effects.machine.Simulation().Step());
+      if (HaveBothEnded())
+      {
+        return false;
+      }
+    }
+    effects.machine.CutPower();
+    for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
+    {
+      effects.machine.At(place).runtimeAsked.clear();
+    }
+    effects.machine.Start();
+    effects.HearOfTheOthers();
+    // Each instance sends again what it may have sent, marked as a retry.
+    AskBoth(effects.Again(5));
+    Assert::IsTrue(effects.machine.RunUntil([this] { return HaveBothEnded(); }), L"it did not go on after the crash");
+    Check();
+    return true;
+  }
+
+  void Check() const
+  {
+    const auto done = effects.outside.doneCount.find(Filled(5));
+    const std::size_t doneCount = done == effects.outside.doneCount.end() ? 0 : done->second;
+    Assert::IsTrue(doneCount <= 1, L"one effect was caused twice");
+    for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
+    {
+      for (const RuntimeAsked& asked : effects.machine.At(place).runtimeAsked)
+      {
+        const auto* answer = std::get_if<Encoding::RuntimeToBrokerAnswer>(&asked.end);
+        Assert::IsTrue(answer != nullptr, L"a call ended without an answer");
+        // Nobody is told that it was done unless it was, and nobody that nothing happened if something did.
+        const PCode::Effect effect = PCode::EffectOf(answer->outcome);
+        Assert::IsTrue(effect != PCode::Effect::Done || doneCount == 1);
+        Assert::IsTrue(effect != PCode::Effect::None || doneCount == 0);
+      }
+    }
+    Assert::IsFalse(effects.machine.around.isBroken || effects.machine.At(0).store.isBroken || effects.machine.At(1).store.isBroken);
+    // One write says that the intent was taken, however often it was asked for.
+    const auto writes = effects.machine.At(0).store.writes.find(effects.task);
+    Assert::IsTrue(writes == effects.machine.At(0).store.writes.end() || writes->second.size() == 1);
+  }
+
+  Effects effects;
+  Encoding::EffectOrder order;
+};
+
+/// The laptop after the center, which decided the task and took one intent, was removed with the laptop as its heir.
+struct Inherited
+{
+  explicit Inherited(Prepared& _prepared)
+    : taken(CenterTook(_prepared, 5)),
+      effects(Released(_prepared), {LAPTOP})
+  {
+    effects.decider = LAPTOP;
+    effects.machine.At(0).store.writes[_prepared.job] = {taken};
+  }
+
+  /// What the center approved ends with it, so a root key says for the laptop too that the task is not sensitive.
+  [[nodiscard]] static const Prepared& Released(Prepared& _prepared)
+  {
+    _prepared.credentials.push_back(_prepared.house.Approved(_prepared.job, Encoding::MarkNotSensitive{}, 0, LAPTOP));
+    return _prepared;
+  }
+
+  /// A write of the center's to the task's object that names an intent, as the center's journal makes one.
+  [[nodiscard]] static Bytes CenterTook(Prepared& _prepared, std::uint8_t _intent)
+  {
+    Household& house = _prepared.house;
+    const Household::Chain& chain = house.chains[CENTER];
+    Bytes change = *Encoding::WriteChange(
+      {.signer = house.devices[CENTER].Signer(),
+       .place = {.number = chain.end.number + 1, .previous = chain.end.hash},
+       .position = house.position,
+       .delegation = {},
+       .intent = Filled(_intent),
+       .body = Encoding::WriteObject{.object = _prepared.job, .follows = {_prepared.job}, .manifest = Filled(0x61)}});
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change));
+    return change;
+  }
+
+  [[nodiscard]] Encoding::IdentityResult Ask(const Encoding::IdentityRequest& _request)
+  {
+    const Bytes request =
+      *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = *Encoding::WriteIdentityRequest(_request)});
+    const auto answer = effects.machine.Ask(0, Encoding::OwnerAsks{request});
+    const auto read = Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(read->outcome));
+    return *Encoding::ReadIdentityResult(read->body);
+  }
+  /// Removes the center with this device as its heir, as the person at the screen does with a root key.
+  void Inherit()
+  {
+    const Household& house = effects.house;
+    const auto prepared = std::get<Encoding::EventPrepared>(
+      Ask(Encoding::AskPrepare{.rootKey = house.rootKeys[0].Name(),
+                               .wish = Encoding::RemoveWish{.device = house.devices[CENTER].name, .isInherited = true, .keeps = {}}}));
+    const Encoding::SignedRecord removal{
+      .record = prepared.event, .signatures = house.rootKeys[0].Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))};
+    const auto submitted = std::get<Encoding::EventSubmitted>(Ask(Encoding::AskSubmit{removal}));
+    Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts);
+  }
+
+  Bytes taken;
+  Effects effects;
 };
 
 } // namespace
@@ -545,6 +702,86 @@ public:
     const auto ofWorker = effects.machine.Ask(0, Encoding::FindHosts{.object = prepared.worker});
     Assert::IsTrue(ResultOf<Encoding::HostsFound>(ofWorker).sensitivity == Encoding::TaskSensitivity::NotSensitive);
     Assert::AreEqual(std::size_t{2}, ResultOf<Encoding::HostsFound>(ofWorker).hosts.size());
+  }
+  /// Two instances ask for one effect under one intent, the power fails, and both ask again. Tried for every step after
+  /// which a store holds more or more has left than before, in two orders of events, with a destination that knows an
+  /// intent again and with one that does not: the effect is caused once at most, and no answer says otherwise.
+  TEST_METHOD(TwoInstancesCauseOneEffectOnceAcrossAPowerCut)
+  {
+    const Prepared prepared;
+    for (const bool honorsIntentKey : {false, true})
+    {
+      for (std::uint64_t seed = 1; seed <= 2; ++seed)
+      {
+        // Without a cut first, and with it the steps that are worth cutting after.
+        std::vector<std::size_t> steps{0};
+        {
+          Siblings siblings(prepared, seed, honorsIntentKey);
+          siblings.AskBoth(Effects::First(5));
+          auto before = siblings.Lasting();
+          for (std::size_t step = 1; !siblings.HaveBothEnded(); ++step)
+          {
+            Assert::IsTrue(step < 100000, L"it did not end");
+            static_cast<void>(siblings.effects.machine.Simulation().Step());
+            if (const auto now = siblings.Lasting(); now != before)
+            {
+              steps.push_back(step);
+              before = now;
+            }
+          }
+          siblings.Check();
+          Assert::AreEqual(std::size_t{1}, siblings.effects.outside.doneCount.at(Filled(5)));
+        }
+        for (const std::size_t step : steps)
+        {
+          Siblings siblings(prepared, seed, honorsIntentKey);
+          static_cast<void>(siblings.CrashAfter(step));
+        }
+      }
+    }
+  }
+
+  TEST_METHOD(AnHeirSendsNothingThatMayHaveBeenSent)
+  {
+    Prepared prepared;
+    Inherited inherited(prepared);
+    Effects& effects = inherited.effects;
+    effects.Start();
+    inherited.Inherit();
+    effects.HearOfTheOthers();
+    const Principal laptop = effects.Center();
+    // What the center decided ended with it, and the laptop decides anew.
+    Encoding::ExportDecision old = effects.Decision();
+    old.decidedBy = prepared.house.devices[CENTER].name;
+    Assert::AreEqual(DetailOf(PCode::Detail::BadValue),
+                     effects.machine.Ask(0, effects.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(old), laptop)).detail);
+    effects.DecideAll(laptop);
+    const Encoding::EffectOrder order = effects.Order(laptop);
+
+    // The intent the center took is not sent again, by whatever name it comes.
+    const auto taken = effects.machine.Ask(0, effects.Effect(order, Effects::First(5)));
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::NeedsChecking), static_cast<std::uint32_t>(taken.outcome));
+    // An intent the laptop can't tell from one the center took after its last write came here.
+    effects.Refused(effects.machine.Ask(0, effects.Effect(order, Effects::First(6))), ServiceDetail::PredecessorUnknown, Outcome::NeedsChecking);
+    // A retry of something first sent to the center.
+    const Encoding::CallPurpose retry =
+      Encoding::Retry{.intent = Filled(7), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = prepared.house.devices[CENTER].name};
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::NeedsChecking),
+                     static_cast<std::uint32_t>(effects.machine.Ask(0, effects.Effect(order, retry)).outcome));
+    Assert::IsTrue(effects.outside.sent.empty());
+
+    // You say that nothing of the center's has to be waited for. What it is known to have taken stays unsent.
+    const auto accepted = effects.machine.Ask(0, effects.Call(Encoding::ACCEPT_GAP_OPERATION, {}, laptop));
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(accepted.outcome));
+    effects.Done(effects.machine.Ask(0, effects.Effect(order, Effects::First(6))));
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::NeedsChecking),
+                     static_cast<std::uint32_t>(effects.machine.Ask(0, effects.Effect(order, Effects::First(5))).outcome));
+    Assert::AreEqual(std::size_t{1}, effects.outside.sent.size());
+    // The laptop's write follows the center's, and says so to the store.
+    const StoreStandIn& store = effects.machine.At(0).store;
+    Assert::AreEqual(std::size_t{2}, store.writes.at(effects.task).size());
+    Assert::IsTrue(store.inheritedHeads.size() == 1 && store.inheritedHeads.front() == Crypto::HashOf(Crypto::HashKind::Change, inherited.taken));
+    Assert::IsFalse(store.isBroken || effects.machine.around.isBroken);
   }
 };
 
