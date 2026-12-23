@@ -542,6 +542,26 @@ public:
     Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == false);
   }
 
+  // An approval names the laptop's removal, and the other root key, which had not seen that removal, then replaces the key
+  // that signed it. The removal is void and the laptop is yours again, so what it withdrew counts again too.
+  TEST_METHOD(ReviewARemovalThatBecameVoidSavesNothing)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    const auto removal =
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}, 1);
+    scene.books.Hold(house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}));
+    scene.books.TakeEvent(removal);
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, removal.record);
+    scene.books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {name}));
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == false);
+    scene.books.TakeEvent(
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()}));
+    Assert::IsFalse(scene.books.identity->log.Judged().isContested);
+    Assert::IsTrue(scene.books.identity->log.RemovalsOf(house.devices[LAPTOP].name).empty());
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == true, L"the laptop was never removed");
+  }
+
   TEST_METHOD(AnApprovalNeedsBothSignatures)
   {
     const Household house;
