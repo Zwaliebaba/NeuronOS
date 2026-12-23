@@ -125,7 +125,7 @@ nothing else.
   permission needs two signatures: one of a root key the judged log gives, and one of the fallback key, which the
   permission shows and the log has committed to from the inception. That is what a switch to new root keys asks for
   too ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)), and a contested identity needs that switch anyway. *This
-  is the reviewer's recommendation, built as the coordinator asked, and not yet confirmed by the owner.* It is in one
+  is the reviewer's recommendation, and the owner chose it on 2026-12-23: a security key alone is refused.* It is in one
   place in the code (`BrokerCore/BackupPermits`). What it costs: a thief with a removed root key can keep you out of
   the quick way in for as long as the contest lasts, and you need the paper with the fallback key. The other choice
   lets that thief copy the ciphertext for good.
