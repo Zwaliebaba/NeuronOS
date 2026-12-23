@@ -233,6 +233,10 @@ struct RecoveryState
   /// The devices of the identity other than this one that are not removed. They are lost, and the root key removes
   /// each at the identity desk with this device as its heir, once the stage is Done.
   std::vector<Crypto::Hash256> toRemove;
+  /// Of those, the devices that another device suspended and no root key removed, in ascending order. What such a device
+  /// backed up above the suspension is not read, and the backup is not called verified while one of them has more there:
+  /// a suspension is any device's word, and the person lifts it or goes on without.
+  std::vector<Crypto::Hash256> suspended;
 
   bool operator==(const RecoveryState&) const = default;
 };

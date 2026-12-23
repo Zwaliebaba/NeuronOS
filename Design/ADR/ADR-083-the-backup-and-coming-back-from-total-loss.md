@@ -45,7 +45,8 @@ one that was cut off is simply made again.
 
 ### A manifest promises only what was read back
 
-**Nothing counts as stored until the node has given every byte of it back.** The order of one backup:
+**Nothing counts as stored until the node has given every byte of it back.** That holds once for each item, when it is
+sent, and not once for each backup: what a node says it already has is not read again. The order of one backup:
 
 1. The key events, to the backup node and (those of the root keys) to the checkpoint node.
 2. Every item and record the node does not have: sent, read back, compared.
@@ -129,8 +130,12 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
 
 - *Whose it is.* A manifest counts once its link is on its device's chain as the broker took the chain. Heads are
   tried from the newest down. A head above a cut of its device is passed over: what a removed or suspended device
-  signed above its cut says nothing, here and at the checkpoint. That is why a removed laptop with a high number does
-  not make the backup look old.
+  signed above its cut is not read. That is why a removed laptop with a high number does not make the backup look
+  old. **A removal is a root key's word and a suspension is any device's**, so what is passed over for a suspension
+  alone is never passed over silently: while a device that is suspended and not removed has a head above its cut, on
+  either node, the verdict is unknown, and the recovery's state names that device (`RecoveryState::suspended`). A
+  stolen laptop that suspends the others below their backups does not get its own backup called verified. The
+  person lifts the suspension, removes the device, or goes on.
 - *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
   credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
   whose items it lacks.
@@ -143,6 +148,10 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
 | a signed checkpoint head beyond what came back | stale | reads only |
 | a head, a manifest or something a manifest names is missing or is not what its name says | incomplete | reads only |
 | the checkpoint did not answer, holds nothing that counts, or holds a head that can't be checked | unknown | reads only |
+| the checkpoint lists a head and can't give it, or gives other bytes | unknown | reads only |
+| the checkpoint holds a head of a device that the log that came back does not know | unknown | reads only |
+| a node's list of heads is longer than is read | unknown | reads only |
+| a device that is suspended and not removed has a head above its suspension | unknown | reads only |
 
 Two devices that backed up apart both count: each has its own heads, each backup answers as its own device, and the
 store takes the union as it does from two devices. Anything but verified stays read-only, over power cuts too, until
@@ -169,7 +178,26 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - A suspended device's own backup is not read: the store syncs with no device that is not accepted. What the other
   devices' backups hold of its chain comes back.
 - The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
-- The heads of one node are read to at most 1,024, the stretches of all chains to 65,536.
+- The heads of one node are read to at most 16,384, each fetched by itself, and of each device the 64 with the highest
+  chain numbers are kept; the stretches of all chains to 65,536. Head names are hashes, so a list that is cut short
+  lacks heads at random and on both nodes alike: it is never taken as whole (unknown). With one home device and a
+  backup every hour the bound is reached after about 22 months; from then on every recovery is unknown until the
+  person goes on. Reading them all is also slow over a far link. **Open:** a node that hands out a device's heads with
+  the highest chain number first, or a writer that may take back its own older heads. A node's order need not be
+  trusted for that, since the checkpoint's is compared with the backup's.
+- The checkpoint node is sent the root keys' events and not those that add or remove devices. So a head there of a
+  device the log does not know gives unknown and not stale, and a removal that the backup node withholds does not
+  show. **Open:** send it those events too.
+- At the first reading the checkpoint's events go before the backup node's, and what is no key event is dropped, so a
+  backup node can't fill the log's 4,096 places and push out what the checkpoint says. The device that the machine
+  becomes still reads the backup node's log only, and a checkpoint that did not answer at the first reading is not
+  asked for its log again. **Open.**
+- The cut of a device does not know work of it that was accepted above the cut (ADR-077). A head there is passed
+  over like any other above the cut.
+- A round of the store that a backup answered never makes this view fresh, also when it ends after the verdict: the
+  devices a backup answered for are remembered until the broker starts again.
+- A reading machine that became a device and was then removed is told nothing more by a node, also before its
+  permission ends.
 - A chain link whose item no store keeps (the first send of an intent, a manifest) ends "held through" as the store
   answers it for an heir (ADR-077). So once a device has backed up, an heir's start on its chain is at or below its
   first manifest. A device that came back and is then named heir of the lost ones can read what they decided and
@@ -204,6 +232,15 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - Nothing checks later that the node still has what it had. A periodic check that reads back a sample is open.
 - The store drops nothing because of a backup, and a node only grows (ADR-082).
 - Every manifest takes a number of the signing chain: 24 a day for each home device that backs up.
+
+## What the attack review changed
+
+Findings 22 to 27 of `/review/p25-recovery-findings.md` (2026-12-23, at 72a276b), all on the verdict: nothing got in
+and no content leaked, but an old backup could be called verified, which opens the device for writing. Changed as
+said above: a list of heads that is cut short (22), a checkpoint head of an unknown device (23), a checkpoint head
+that can't be read (24) and a suspension without a removal (25) each give unknown; the checkpoint's events go first
+(26); freshness and a removed reader (27). The reviewer's five tests are in `Tests/BrokerCoreTests/BackupTests.cpp`.
+Not yet reviewed again, and not yet reviewed by the owner.
 
 ## How it was tested
 

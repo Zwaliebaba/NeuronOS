@@ -132,6 +132,7 @@ void Backup::Use(Encoding::BackupBook&& _book) noexcept
   m_book = std::move(_book);
   // A named node is a peer by its keys, beside the machines this device was told of otherwise.
   std::vector<Encoding::KnownMachine> machines;
+  machines.reserve(m_book.nodes.size());
   for (const Encoding::NamedNode& node : m_book.nodes)
   {
     machines.push_back({.keys = node.keys, .address = node.address});
@@ -275,9 +276,9 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
     book.nodes.push_back(name->node);
     std::ranges::sort(book.nodes, {}, NameOfNode);
   }
-  else
+  else if (const auto* forget = std::get_if<Encoding::AskForgetNode>(&*request))
   {
-    const Crypto::Hash256& node = std::get<Encoding::AskForgetNode>(*request).node;
+    const Crypto::Hash256& node = forget->node;
     if (std::erase_if(book.nodes, [&node](const Encoding::NamedNode& _node) { return NameOfNode(_node) == node; }) == 0)
     {
       _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
@@ -344,6 +345,7 @@ void Backup::Begin() noexcept
                     .nextWanted = 0,
                     .objects = {},
                     .chains = {},
+                    .credentialLists = {},
                     .frontier = {}});
   ReadStoredKeyEvents(m_parts.port, m_parts.store, BACKUP_EVENTS_MAX, BACKUP_EVENT_BYTES_MAX,
                       [this, number = m_run->number](StoredKeyEvents&& _events)
@@ -377,6 +379,10 @@ void Backup::Begin() noexcept
 void Backup::Send(const Encoding::NamedNode& _node, const Encoding::NodeRequest& _request, std::span<const std::uint8_t> _wholeItem,
                   OnNodeAnswer&& _onAnswer) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   const Crypto::Hash256 node = NameOfNode(_node);
   // The check for what leaves, for every request and before anything else is done with it.
   if (!MayLeaveForBackup(m_book, node, _request, _wholeItem))
@@ -422,6 +428,10 @@ void Backup::Send(const Encoding::NamedNode& _node, const Encoding::NodeRequest&
 
 void Backup::AskStore(const Encoding::BackupQuestion& _question, std::function<void(Encoding::BackupAnswer&&)>&& _onAnswer) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   auto question = Encoding::WriteBackupQuestion(_question);
   auto record = question ? Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadForBackup{std::move(*question)}})
                          : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(question.error()));
@@ -452,6 +462,10 @@ void Backup::AskStore(const Encoding::BackupQuestion& _question, std::function<v
 
 void Backup::SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone&& _onDone) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   const Crypto::Hash256 node = NameOfNode(_node);
   std::set<Crypto::Hash256>& sent = m_sentEvents[node];
   Encoding::NodeLogPut put;
@@ -503,6 +517,10 @@ void Backup::SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone
 
 void Backup::ReadPart() noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   AskStore(Encoding::AskBackupPart{m_run->cursor},
            [this](Encoding::BackupAnswer&& _answer)
            {
@@ -560,6 +578,10 @@ void Backup::ReadPart() noexcept
 
 void Backup::AskWhatIsThere(std::size_t _from) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   Run& run = *m_run;
   if (_from >= run.wanted.size())
   {
@@ -602,6 +624,10 @@ void Backup::AskWhatIsThere(std::size_t _from) noexcept
 
 void Backup::SendNextWanted() noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   Run& run = *m_run;
   if (run.nextWanted >= run.wanted.size())
   {
@@ -632,6 +658,10 @@ void Backup::SendNextWanted() noexcept
 
 void Backup::ReadItem(std::vector<std::uint8_t>&& _read, OnDone&& _onDone) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   const NodeItemName name = m_run->wanted[m_run->nextWanted].name;
   const auto offsetBytes = static_cast<std::uint32_t>(_read.size());
   AskStore(Encoding::AskBackupItem{.kind = name.kind, .name = name.name, .offsetBytes = offsetBytes},
@@ -735,6 +765,10 @@ void Backup::ReadBack(const Encoding::NamedNode& _node, const NodeItemName& _nam
 
 void Backup::SignManifest() noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   struct Made
   {
     Encoding::BackupHead head;
@@ -821,6 +855,10 @@ void Backup::SignManifest() noexcept
 
 void Backup::Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept
 {
+  if (!m_run)
+  {
+    return;
+  }
   auto head = Encoding::WriteBackupHead(_head);
   if (!head)
   {

@@ -45,10 +45,22 @@ inline constexpr std::uint64_t ROOM_BYTES = std::uint64_t{64} << 20u;
   return name;
 }
 
-const Crypto::Hash256 HOLDING = Named(0x11);
-const Crypto::Hash256 OTHER_HOLDING = Named(0x12);
-const Crypto::Hash256 LAPTOP = Named(0x21);
-const Crypto::Hash256 CENTER = Named(0x22);
+[[nodiscard]] Crypto::Hash256 Holding()
+{
+  return Named(0x11);
+}
+[[nodiscard]] Crypto::Hash256 OtherHolding()
+{
+  return Named(0x12);
+}
+[[nodiscard]] Crypto::Hash256 Laptop()
+{
+  return Named(0x21);
+}
+[[nodiscard]] Crypto::Hash256 Center()
+{
+  return Named(0x22);
+}
 
 [[nodiscard]] Bytes Content(std::size_t _size, std::uint8_t _seed)
 {
@@ -66,7 +78,7 @@ const Crypto::Hash256 CENTER = Named(0x22);
                                               std::uint8_t _layer = 2)
 {
   std::vector<std::uint8_t> layers(_events.size(), _layer);
-  return {.holding = HOLDING, .events = std::move(_events), .layers = std::move(layers), .dropped = std::move(_dropped)};
+  return {.holding = Holding(), .events = std::move(_events), .layers = std::move(layers), .dropped = std::move(_dropped)};
 }
 
 [[nodiscard]] NodeItemName NameOf(NodeItemKind _kind, const Bytes& _item)
@@ -107,25 +119,32 @@ public:
   {
     const std::uint64_t token = ++m_token;
     m_keeper->Serve(token, std::move(_call));
-    for (int turn = 0; turn < 10'000; ++turn)
+    Encoding::NodeStoreAnswer answer{};
+    bool isAnswered = false;
+    for (int turn = 0; turn < 10'000 && !isAnswered; ++turn)
     {
       m_keeper->Turn();
-      for (NodeKeeper::Served& served : m_keeper->TakeServed())
+      std::vector<NodeKeeper::Served> served = m_keeper->TakeServed();
+      if (!served.empty())
       {
-        Assert::IsTrue(served.token == token, L"an answer came for another call");
-        return std::move(served.answer);
+        Assert::IsTrue(served.front().token == token, L"an answer came for another call");
+        answer = std::move(served.front().answer);
+        isAnswered = true;
       }
-      Assert::IsFalse(m_keeper->Failure().has_value(), L"the node's store failed");
-      const Platform::Event event = m_port->Wait(Platform::WAIT_FOREVER);
-      Assert::IsTrue(m_keeper->Handle(event), L"an event was not the store's");
+      else
+      {
+        Assert::IsFalse(m_keeper->Failure().has_value(), L"the node's store failed");
+        const Platform::Event event = m_port->Wait(Platform::WAIT_FOREVER);
+        Assert::IsTrue(m_keeper->Handle(event), L"an event was not the store's");
+      }
     }
-    Assert::Fail(L"the node did not answer");
-    return {};
+    Assert::IsTrue(isAnswered, L"the node did not answer");
+    return answer;
   }
 
   /// Sends an item whole, piece by piece, and says how the last piece was answered.
   [[nodiscard]] Encoding::NodePutAnswer Put(const Crypto::Hash256& _sender, const NodeItemName& _name, const Bytes& _item,
-                                            std::uint64_t _roomBytes = ROOM_BYTES, const Crypto::Hash256& _holding = HOLDING)
+                                            std::uint64_t _roomBytes = ROOM_BYTES, const Crypto::Hash256& _holding = Holding())
   {
     Encoding::NodePutAnswer answer;
     for (std::size_t offset = 0; offset < _item.size(); offset += Encoding::NODE_PIECE_BYTES_MAX)
@@ -148,7 +167,7 @@ public:
     return answer;
   }
 
-  [[nodiscard]] bool Has(const Crypto::Hash256& _sender, const NodeItemName& _name, const Crypto::Hash256& _holding = HOLDING)
+  [[nodiscard]] bool Has(const Crypto::Hash256& _sender, const NodeItemName& _name, const Crypto::Hash256& _holding = Holding())
   {
     return std::get<Encoding::NodeHaveAnswer>(Ask(Encoding::NodeStoreHave{.holding = _holding, .sender = _sender, .items = {_name}}))
       .isThere.at(0);
@@ -161,7 +180,7 @@ public:
     for (std::uint32_t offset = 0;; offset += static_cast<std::uint32_t>(Encoding::NODE_PIECE_BYTES_MAX))
     {
       const auto answer = std::get<Encoding::NodeGetAnswer>(
-        Ask(Encoding::NodeStoreGet{.holding = HOLDING, .sender = _sender, .get = {.item = _name, .offsetBytes = offset}}));
+        Ask(Encoding::NodeStoreGet{.holding = Holding(), .sender = _sender, .get = {.item = _name, .offsetBytes = offset}}));
       if (answer.status != NodeStatus::Done)
       {
         return std::nullopt;
@@ -176,13 +195,13 @@ public:
 
   [[nodiscard]] std::vector<Crypto::Hash256> Listed(NodeItemKind _kind, const std::optional<Crypto::Hash256>& _after = std::nullopt)
   {
-    return std::get<Encoding::NodeListAnswer>(Ask(Encoding::NodeStoreList{.holding = HOLDING, .list = {.kind = _kind, .after = _after}}))
+    return std::get<Encoding::NodeListAnswer>(Ask(Encoding::NodeStoreList{.holding = Holding(), .list = {.kind = _kind, .after = _after}}))
       .names;
   }
 
   [[nodiscard]] std::vector<Encoding::SignedRecord> Log()
   {
-    return std::get<Encoding::NodeLogReadAnswer>(Ask(Encoding::NodeStoreReadLog{.holding = HOLDING, .after = {}})).events;
+    return std::get<Encoding::NodeLogReadAnswer>(Ask(Encoding::NodeStoreReadLog{.holding = Holding(), .after = {}})).events;
   }
 
   [[nodiscard]] std::vector<Bytes> Stored() const
@@ -237,11 +256,11 @@ public:
     Node node;
     const Bytes item = Content(Encoding::NODE_PIECE_BYTES_MAX * 2 + 4567, 3);
     const NodeItemName name = NameOf(NodeItemKind::Chunk, item);
-    Assert::IsFalse(node.Has(LAPTOP, name));
-    const auto put = node.Put(LAPTOP, name, item);
+    Assert::IsFalse(node.Has(Laptop(), name));
+    const auto put = node.Put(Laptop(), name, item);
     Assert::IsTrue(put.status == NodeStatus::Done && put.nextOffsetBytes == item.size());
-    Assert::IsTrue(node.Has(LAPTOP, name));
-    Assert::IsTrue(node.Get(LAPTOP, name) == item, L"the sender did not get back what it sent");
+    Assert::IsTrue(node.Has(Laptop(), name));
+    Assert::IsTrue(node.Get(Laptop(), name) == item, L"the sender did not get back what it sent");
     Assert::IsTrue(node.Get(std::nullopt, name) == item, L"a reader did not get the item");
     Assert::AreEqual(std::size_t{4}, node.Stored().size(), L"three pieces and who sent them");
   }
@@ -251,13 +270,13 @@ public:
     Node node;
     const Bytes item = Content(5000, 9);
     const NodeItemName name = NameOf(NodeItemKind::Record, item);
-    Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done);
-    Assert::IsFalse(node.Has(CENTER, name), L"the center was told what the laptop stored");
-    Assert::IsFalse(node.Get(CENTER, name).has_value(), L"the center read what the laptop stored");
-    Assert::IsFalse(node.Has(LAPTOP, name, OTHER_HOLDING), L"another holding has it too");
+    Assert::IsTrue(node.Put(Laptop(), name, item).status == NodeStatus::Done);
+    Assert::IsFalse(node.Has(Center(), name), L"the center was told what the laptop stored");
+    Assert::IsFalse(node.Get(Center(), name).has_value(), L"the center read what the laptop stored");
+    Assert::IsFalse(node.Has(Laptop(), name, OtherHolding()), L"another holding has it too");
     // Once it has sent the bytes itself it is told, and the node still keeps one copy.
-    Assert::IsTrue(node.Put(CENTER, name, item).status == NodeStatus::Done);
-    Assert::IsTrue(node.Has(CENTER, name) && node.Get(CENTER, name) == item);
+    Assert::IsTrue(node.Put(Center(), name, item).status == NodeStatus::Done);
+    Assert::IsTrue(node.Has(Center(), name) && node.Get(Center(), name) == item);
     Assert::AreEqual(std::size_t{3}, node.Stored().size(), L"the item was stored a second time");
   }
 
@@ -268,16 +287,16 @@ public:
     NodeItemName name = NameOf(NodeItemKind::Manifest, item);
     // The same bytes under another kind have another name.
     name.kind = NodeItemKind::Chunk;
-    Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::WrongName);
-    Assert::IsFalse(node.Has(LAPTOP, name));
+    Assert::IsTrue(node.Put(Laptop(), name, item).status == NodeStatus::WrongName);
+    Assert::IsFalse(node.Has(Laptop(), name));
     Assert::IsTrue(node.Stored().empty());
     // And nobody gets to count as a sender by naming an item whose bytes it does not have.
     const NodeItemName real = NameOf(NodeItemKind::Manifest, item);
-    Assert::IsTrue(node.Put(LAPTOP, real, item).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Laptop(), real, item).status == NodeStatus::Done);
     Bytes guess = item;
-    guess[17] ^= 1;
-    Assert::IsTrue(node.Put(CENTER, real, guess).status == NodeStatus::WrongName);
-    Assert::IsFalse(node.Has(CENTER, real));
+    guess[17] ^= 1u;
+    Assert::IsTrue(node.Put(Center(), real, guess).status == NodeStatus::WrongName);
+    Assert::IsFalse(node.Has(Center(), real));
   }
 
   TEST_METHOD(EachMachineFillsItsOwnRoomAndNoMore)
@@ -286,18 +305,18 @@ public:
     const Bytes first = Content(6000, 1);
     const Bytes second = Content(6000, 2);
     const std::uint64_t room = 10'000;
-    Assert::IsTrue(node.Put(LAPTOP, NameOf(NodeItemKind::Chunk, first), first, room).status == NodeStatus::Done);
-    Assert::IsTrue(node.Put(LAPTOP, NameOf(NodeItemKind::Chunk, second), second, room).status == NodeStatus::NoRoom,
+    Assert::IsTrue(node.Put(Laptop(), NameOf(NodeItemKind::Chunk, first), first, room).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Laptop(), NameOf(NodeItemKind::Chunk, second), second, room).status == NodeStatus::NoRoom,
                    L"the laptop went past its room");
     // What the laptop used is not the center's.
-    Assert::IsTrue(node.Put(CENTER, NameOf(NodeItemKind::Chunk, second), second, room).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Center(), NameOf(NodeItemKind::Chunk, second), second, room).status == NodeStatus::Done);
     // An item that is there is counted as a note and not by its size. Room is asked for all of it all the same, so that
     // the answer does not tell the center what the laptop sent.
-    Assert::IsTrue(node.Put(CENTER, NameOf(NodeItemKind::Chunk, first), first, room).status == NodeStatus::NoRoom);
-    Assert::IsTrue(node.Put(CENTER, NameOf(NodeItemKind::Chunk, first), first, 2 * room).status == NodeStatus::Done);
-    Assert::IsTrue(node.Has(CENTER, NameOf(NodeItemKind::Chunk, first)));
+    Assert::IsTrue(node.Put(Center(), NameOf(NodeItemKind::Chunk, first), first, room).status == NodeStatus::NoRoom);
+    Assert::IsTrue(node.Put(Center(), NameOf(NodeItemKind::Chunk, first), first, 2 * room).status == NodeStatus::Done);
+    Assert::IsTrue(node.Has(Center(), NameOf(NodeItemKind::Chunk, first)));
     Assert::AreEqual(ObjectStoreCore::NODE_ITEM_ENTRY_BYTES + 6000 + ObjectStoreCore::NODE_SENT_ENTRY_BYTES,
-                     node.Keeper().Index().UsedBytes(HOLDING, CENTER));
+                     node.Keeper().Index().UsedBytes(Holding(), Center()));
   }
 
   TEST_METHOD(APieceOutOfPlaceIsRefusedAndAFirstPieceBeginsAgain)
@@ -308,8 +327,8 @@ public:
     const auto piece = [&](std::size_t _offset)
     {
       const std::size_t size = std::min(Encoding::NODE_PIECE_BYTES_MAX, item.size() - _offset);
-      return Encoding::NodeStorePut{.holding = HOLDING,
-                                    .sender = LAPTOP,
+      return Encoding::NodeStorePut{.holding = Holding(),
+                                    .sender = Laptop(),
                                     .roomBytes = ROOM_BYTES,
                                     .put = {.item = name,
                                             .itemBytes = static_cast<std::uint32_t>(item.size()),
@@ -321,13 +340,13 @@ public:
     Assert::IsTrue(answer.status == NodeStatus::OutOfPlace && answer.nextOffsetBytes == 0, L"a second piece came first");
     answer = std::get<Encoding::NodePutAnswer>(node.Ask(piece(0)));
     Assert::IsTrue(answer.status == NodeStatus::Done && answer.nextOffsetBytes == Encoding::NODE_PIECE_BYTES_MAX);
-    Assert::IsFalse(node.Has(LAPTOP, name), L"half an item is there");
+    Assert::IsFalse(node.Has(Laptop(), name), L"half an item is there");
     // It begins again, and then goes to the end.
     answer = std::get<Encoding::NodePutAnswer>(node.Ask(piece(0)));
     Assert::IsTrue(answer.status == NodeStatus::Done);
     answer = std::get<Encoding::NodePutAnswer>(node.Ask(piece(Encoding::NODE_PIECE_BYTES_MAX)));
     Assert::IsTrue(answer.status == NodeStatus::Done && answer.nextOffsetBytes == item.size());
-    Assert::IsTrue(node.Get(LAPTOP, name) == item);
+    Assert::IsTrue(node.Get(Laptop(), name) == item);
   }
 
   TEST_METHOD(WhatWasAnsweredIsThereAfterThePowerWasCut)
@@ -335,15 +354,15 @@ public:
     Node node;
     const Bytes item = Content(Encoding::NODE_PIECE_BYTES_MAX + 9, 4);
     const NodeItemName name = NameOf(NodeItemKind::Chunk, item);
-    Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Laptop(), name, item).status == NodeStatus::Done);
     Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({Event(1)}, {}))).status == NodeStatus::Done);
     node.CutPower();
     node.SwitchOn();
-    Assert::IsTrue(node.Has(LAPTOP, name) && node.Get(LAPTOP, name) == item);
+    Assert::IsTrue(node.Has(Laptop(), name) && node.Get(Laptop(), name) == item);
     Assert::IsTrue(node.Log() == std::vector{Event(1)});
     // Its room is counted again from what is stored.
     const Bytes more = Content(500, 8);
-    Assert::IsTrue(node.Put(LAPTOP, NameOf(NodeItemKind::Chunk, more), more, item.size() + 300).status == NodeStatus::NoRoom);
+    Assert::IsTrue(node.Put(Laptop(), NameOf(NodeItemKind::Chunk, more), more, item.size() + 300).status == NodeStatus::NoRoom);
   }
 
   TEST_METHOD(AnItemThatACrashCutOffIsThereForNobody)
@@ -352,7 +371,7 @@ public:
     const Bytes item = Content(Encoding::NODE_PIECE_BYTES_MAX + 9, 6);
     const NodeItemName name = NameOf(NodeItemKind::Chunk, item);
     // Its first piece alone, and then one that is whole but that nobody is noted to have sent.
-    node.WriteByHand(Encoding::NodeItemPiece{.holding = HOLDING,
+    node.WriteByHand(Encoding::NodeItemPiece{.holding = Holding(),
                                              .item = name,
                                              .itemBytes = static_cast<std::uint32_t>(item.size()),
                                              .offsetBytes = 0,
@@ -361,14 +380,14 @@ public:
     const NodeItemName smallName = NameOf(NodeItemKind::Head, small);
     node.SwitchOn();
     node.WriteByHand(Encoding::NodeItemPiece{
-      .holding = HOLDING, .item = smallName, .itemBytes = static_cast<std::uint32_t>(small.size()), .offsetBytes = 0, .bytes = small});
+      .holding = Holding(), .item = smallName, .itemBytes = static_cast<std::uint32_t>(small.size()), .offsetBytes = 0, .bytes = small});
     node.SwitchOn();
-    Assert::IsFalse(node.Has(LAPTOP, name) || node.Get(std::nullopt, name).has_value(), L"half an item is given");
-    Assert::IsFalse(node.Has(LAPTOP, smallName));
+    Assert::IsFalse(node.Has(Laptop(), name) || node.Get(std::nullopt, name).has_value(), L"half an item is given");
+    Assert::IsFalse(node.Has(Laptop(), smallName));
     Assert::IsTrue(node.Listed(NodeItemKind::Head).empty(), L"an item nobody sent whole is listed");
     // Both can be sent again.
-    Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done && node.Get(LAPTOP, name) == item);
-    Assert::IsTrue(node.Put(LAPTOP, smallName, small).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Laptop(), name, item).status == NodeStatus::Done && node.Get(Laptop(), name) == item);
+    Assert::IsTrue(node.Put(Laptop(), smallName, small).status == NodeStatus::Done);
     Assert::IsTrue(node.Listed(NodeItemKind::Head) == std::vector{smallName.name});
   }
 
@@ -380,10 +399,10 @@ public:
     {
       const Bytes head = Content(100, seed);
       heads.push_back(Encoding::NameOfNodeItem(NodeItemKind::Head, head));
-      Assert::IsTrue(node.Put(LAPTOP, {.kind = NodeItemKind::Head, .name = heads.back()}, head).status == NodeStatus::Done);
+      Assert::IsTrue(node.Put(Laptop(), {.kind = NodeItemKind::Head, .name = heads.back()}, head).status == NodeStatus::Done);
     }
     const Bytes other = Content(100, 9);
-    Assert::IsTrue(node.Put(LAPTOP, NameOf(NodeItemKind::Record, other), other).status == NodeStatus::Done);
+    Assert::IsTrue(node.Put(Laptop(), NameOf(NodeItemKind::Record, other), other).status == NodeStatus::Done);
     std::ranges::sort(heads);
     Assert::IsTrue(node.Listed(NodeItemKind::Head) == heads);
     Assert::IsTrue(node.Listed(NodeItemKind::Head, heads[2]) == std::vector(heads.begin() + 3, heads.end()));
@@ -423,12 +442,12 @@ public:
     static_cast<void>(node.Ask(Kept({last}, {})));
 
     // A reader takes the first part, a device's events have the node drop a spent one, and the reader reads on.
-    auto part = std::get<Encoding::NodeLogReadAnswer>(node.Ask(Encoding::NodeStoreReadLog{.holding = HOLDING, .after = {}}));
+    auto part = std::get<Encoding::NodeLogReadAnswer>(node.Ask(Encoding::NodeStoreReadLog{.holding = Holding(), .after = {}}));
     Assert::IsFalse(part.isLast);
     std::vector<Encoding::SignedRecord> read = part.events;
     static_cast<void>(node.Ask(Kept({}, {first})));
     part = std::get<Encoding::NodeLogReadAnswer>(
-      node.Ask(Encoding::NodeStoreReadLog{.holding = HOLDING, .after = ObjectStoreCore::NameOfLogEvent(read.back())}));
+      node.Ask(Encoding::NodeStoreReadLog{.holding = Holding(), .after = ObjectStoreCore::NameOfLogEvent(read.back())}));
     read.insert(read.end(), part.events.begin(), part.events.end());
     Assert::IsTrue(!part.isLast || std::ranges::find(read, last) != read.end(), L"the reader was told that it has the whole log");
   }
@@ -439,7 +458,7 @@ public:
     Node node;
     for (std::uint8_t index = 0; index < 4; ++index)
     {
-      const Encoding::NodeStorePut begun{.holding = OTHER_HOLDING,
+      const Encoding::NodeStorePut begun{.holding = OtherHolding(),
                                          .sender = Named(static_cast<std::uint8_t>(0x31 + index)),
                                          .roomBytes = ROOM_BYTES,
                                          .put = {.item = {.kind = NodeItemKind::Chunk, .name = Named(0x77)},
@@ -449,7 +468,7 @@ public:
       Assert::IsTrue(std::get<Encoding::NodePutAnswer>(node.Ask(begun)).status == NodeStatus::Done);
     }
     const Bytes item = Content(5000, 9);
-    Assert::IsTrue(node.Put(LAPTOP, NameOf(NodeItemKind::Record, item), item).status == NodeStatus::Done,
+    Assert::IsTrue(node.Put(Laptop(), NameOf(NodeItemKind::Record, item), item).status == NodeStatus::Done,
                    L"a machine can store nothing because others stopped halfway");
   }
 
@@ -459,9 +478,9 @@ public:
     Node node;
     const Bytes item = Content(5000, 9);
     const NodeItemName name = NameOf(NodeItemKind::Record, item);
-    const auto absent = node.Put(CENTER, name, item, 1000);
-    Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done);
-    const auto held = node.Put(CENTER, name, item, 1000);
+    const auto absent = node.Put(Center(), name, item, 1000);
+    Assert::IsTrue(node.Put(Laptop(), name, item).status == NodeStatus::Done);
+    const auto held = node.Put(Center(), name, item, 1000);
     Assert::IsTrue(absent == held, L"the center learns that somebody else sent the item");
   }
 
@@ -470,7 +489,7 @@ public:
     // The index by itself, since it takes some hundred thousand items: no byte store is needed to count them.
     ObjectStoreCore::NodeIndex index;
     std::uint64_t count = 0;
-    while (index.HasRoomForItem(LAPTOP))
+    while (index.HasRoomForItem(Laptop()))
     {
       Crypto::Hash256 name{};
       for (std::size_t octet = 0; octet < sizeof(count); ++octet)
@@ -479,16 +498,16 @@ public:
       }
       const NodeItemName item{.kind = NodeItemKind::Record, .name = name};
       Assert::IsTrue(
-        index.Take(Encoding::NodeItemPiece{.holding = HOLDING, .item = item, .itemBytes = 1, .offsetBytes = 0, .bytes = {1}}, {}));
-      Assert::IsTrue(index.Take(Encoding::NodeItemSent{.holding = HOLDING, .sender = LAPTOP, .item = item}, {}));
+        index.Take(Encoding::NodeItemPiece{.holding = Holding(), .item = item, .itemBytes = 1, .offsetBytes = 0, .bytes = {1}}, {}));
+      Assert::IsTrue(index.Take(Encoding::NodeItemSent{.holding = Holding(), .sender = Laptop(), .item = item}, {}));
       ++count;
       Assert::IsTrue(count < 1'000'000, L"a machine's share has no end");
     }
-    Assert::IsTrue(index.HasRoomForItem(CENTER));
+    Assert::IsTrue(index.HasRoomForItem(Center()));
     const std::vector<Encoding::SignedRecord> events{Event(1)};
     const std::vector<std::uint8_t> layers{1};
-    Assert::IsTrue(index.HasRoomForEvents(HOLDING, events, layers, {}));
-    Assert::IsTrue(index.HasRoomForEvents(OTHER_HOLDING, events, layers, {}));
+    Assert::IsTrue(index.HasRoomForEvents(Holding(), events, layers, {}));
+    Assert::IsTrue(index.HasRoomForEvents(OtherHolding(), events, layers, {}));
   }
 
   TEST_METHOD(ReviewARemovalIsKeptWhenWhatItMakesSpentFilledTheLog)

@@ -15,22 +15,35 @@ namespace
 
 using Encoding::NodeStatus;
 
+/// Hands the variant's value to `_fn`, whatever its kind is. std::visit may throw, and nothing here does.
+template <class Variant, class Fn, std::size_t... Kinds>
+void ForKind(Variant& _variant, Fn&& _fn, std::index_sequence<Kinds...> /*_kinds*/) noexcept
+{
+  const auto apply = [&_fn](auto* _kind)
+  {
+    if (_kind != nullptr)
+    {
+      _fn(*_kind);
+    }
+  };
+  (apply(std::get_if<Kinds>(&_variant)), ...);
+}
+
 /// The store an event is about, if it is about one.
 [[nodiscard]] std::optional<Platform::StoreId> StoreOf(const Platform::Event& _event) noexcept
 {
-  return std::visit(
-    [](const auto& _one) -> std::optional<Platform::StoreId>
+  std::optional<Platform::StoreId> store;
+  ForKind(
+    _event,
+    [&store](const auto& _one)
     {
       if constexpr (requires { _one.store; })
       {
-        return _one.store;
-      }
-      else
-      {
-        return std::nullopt;
+        store = _one.store;
       }
     },
-    _event);
+    std::make_index_sequence<std::variant_size_v<Platform::Event>>{});
+  return store;
 }
 
 /// The answer to a call that is not carried out, of the kind its call asks for.
@@ -64,7 +77,11 @@ using Encoding::NodeStatus;
       return Encoding::NodeLogReadAnswer{.status = status, .events = {}, .isLast = false};
     }
   };
-  return std::visit(Maker{_status}, _call);
+  Encoding::NodeStoreAnswer refusal;
+  ForKind(
+    _call, [&refusal, _status](const auto& _one) { refusal = Maker{_status}(_one); },
+    std::make_index_sequence<std::variant_size_v<Encoding::NodeStoreCall>>{});
+  return refusal;
 }
 
 } // namespace
@@ -220,6 +237,10 @@ bool NodeKeeper::CarryOut(std::uint64_t _token, Encoding::NodeStoreCall& _call) 
     {
       Answer(_token, Encoding::NodeGetAnswer{.status = NodeStatus::NotThere, .itemBytes = 0, .bytes = {}});
       return true;
+    }
+    if (!m_store)
+    {
+      return false;
     }
     const auto asked = m_port.ReadRecord(*m_store, held->pieces[piece]);
     if (!asked)

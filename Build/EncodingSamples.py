@@ -585,7 +585,7 @@ def recovery_records(address):
   # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
-  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)])
+  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
   return [
     ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
     ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),

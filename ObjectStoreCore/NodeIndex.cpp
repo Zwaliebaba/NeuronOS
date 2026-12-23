@@ -41,7 +41,8 @@ bool NodeIndex::Take(const Encoding::NodeRecord& _record, Platform::RecordPlace 
   {
     return TakeEvent(*event);
   }
-  return TakeDrop(std::get<Encoding::NodeLogDrop>(_record));
+  const auto* drop = std::get_if<Encoding::NodeLogDrop>(&_record);
+  return drop != nullptr && TakeDrop(*drop);
 }
 
 bool NodeIndex::TakePiece(const Encoding::NodeItemPiece& _piece, Platform::RecordPlace _place) noexcept
