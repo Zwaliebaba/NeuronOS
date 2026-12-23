@@ -607,20 +607,19 @@ void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encodin
 bool TaskDecisions::End(const Encoding::WithdrawnMatter& _matter) noexcept
 {
   LocalIdentity& identity = m_parts.identity;
-  // Later than whatever is known here, also where another device's clock is ahead of this one, or this one went back.
-  std::uint64_t issued = std::max(identity.clock.NowNanoseconds(), identity.credentials.LastWithdrawnNanoseconds(_matter).value_or(0) + 1);
-  for (const auto& [name, approval] : KnownApprovals())
+  // Its number is greater than this device's last about the matter, so it takes that one's place everywhere. It ends
+  // whatever does not name it: no date is compared, and what the clock says now is only written down.
+  const auto number = identity.credentials.NextWithdrawalNumber(identity.Self(), _matter);
+  Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(),
+                                          .number = number.value_or(0),
+                                          .salt = {},
+                                          .issuedAtNanoseconds = identity.clock.NowNanoseconds(),
+                                          .matter = _matter};
+  // Random, so that nothing can name this withdrawal before it is made.
+  if (!number || !m_parts.port.FillRandom(withdrawal.salt))
   {
-    if (std::ranges::contains(MattersOf(approval), KeyOf(_matter), KeyOf))
-    {
-      issued = std::max(issued, approval.issuedAtNanoseconds);
-    }
+    return false;
   }
-  if (identity.clock.IsTooFarAhead(issued))
-  {
-    issued = identity.clock.NowNanoseconds();
-  }
-  const Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(), .issuedAtNanoseconds = issued, .matter = _matter};
   Encoding::Credential item{.kind = Encoding::CredentialKind::Withdrawal,
                             .item = Encoding::WriteApprovalWithdrawal(withdrawal).value_or(std::vector<std::uint8_t>{}),
                             .signatures = {}};

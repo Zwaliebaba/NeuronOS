@@ -39,9 +39,8 @@ inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{64} * 1024 
 /// keep you from ending what you approved. Of a device's withdrawals about one matter only the latest is held.
 inline constexpr std::size_t WITHDRAWALS_PER_DEVICE_MAX = 4096;
 inline constexpr std::size_t WITHDRAWAL_BYTES_PER_DEVICE_MAX = std::size_t{2} * 1024 * 1024;
-/// How long after a withdrawal something may be dated that was given before it. No clock may be further ahead of
-/// another than this (TrustedClock::IsTooFarAhead).
-inline constexpr std::uint64_t WITHDRAWAL_DOUBT_NANOSECONDS = FRESHNESS_NANOSECONDS;
+/// The highest number that a clock gives a withdrawal. Above it a device still counts on by one.
+inline constexpr std::uint64_t WITHDRAWAL_NUMBER_FROM_CLOCK_MAX = std::uint64_t{1} << 63;
 
 /// A matter as a map finds it: the task and zeros, which name nothing, or the object and its host.
 using MatterKey = std::pair<Crypto::Hash256, Crypto::Hash256>;
@@ -76,8 +75,10 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::Approval>& Approvals() const noexcept;
 
   /// Whether a device of yours has ended an approval or a hosting decision: one that is held, by its name, or one that is
-  /// not. Any home or cache device may, whatever became of it since, because all it can do so is take away: that is what
-  /// lets a withdrawal mean the same whenever it arrives. A renewal ends with the decision it goes back to.
+  /// not. A withdrawal ends everything about its matter that does not name it, or a removal of its device, in the list
+  /// `after`. Dates decide nothing, so the answer is the same in every order of arrival and whatever any clock said.
+  /// Any home or cache device may withdraw, whatever became of it since, because all it can do so is take away. A
+  /// renewal ends with the decision it goes back to.
   [[nodiscard]] bool IsWithdrawn(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] bool IsEnded(const Encoding::Approval& _approval) const noexcept;
   [[nodiscard]] bool IsEnded(const Encoding::HostingDecision& _decision) const noexcept;
@@ -85,8 +86,14 @@ public:
   /// What something about these matters has to name so that nothing this device has heard of ends it. None when it is more
   /// than one record names.
   [[nodiscard]] std::optional<Encoding::GivenAfter> WhatIsKnownToEnd(std::span<const Encoding::WithdrawnMatter> _matters) const noexcept;
-  /// When a matter was last withdrawn, by the clock of the device that did. None when it never was.
+  /// When a matter was last withdrawn, by the clock of the device that did, leaving out what is dated after this device's
+  /// own time. None when it never was. It is for refusing a request that is older than a withdrawal and got here late,
+  /// and never says what a withdrawal ends.
   [[nodiscard]] std::optional<std::uint64_t> LastWithdrawnNanoseconds(const Encoding::WithdrawnMatter& _matter) const noexcept;
+  /// The number for this device's next withdrawal about a matter: greater than that of the one it holds. None when no
+  /// number is left.
+  [[nodiscard]] std::optional<std::uint64_t> NextWithdrawalNumber(const Crypto::Hash256& _device,
+                                                                  const Encoding::WithdrawnMatter& _matter) const noexcept;
 
   /// Whether a device may end what was approved: a home or cache device that the log ever added.
   [[nodiscard]] bool MayWithdraw(const Crypto::Hash256& _device) const noexcept;
@@ -114,6 +121,7 @@ public:
 private:
   struct Withdrawal
   {
+    std::uint64_t number = 0;
     std::uint64_t issuedAtNanoseconds = 0;
     Crypto::Hash256 name{};
     std::size_t bytes = 0;
@@ -126,8 +134,7 @@ private:
 
   [[nodiscard]] Encoding::RecordVerdict TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
                                                        const Encoding::KeyGroup& _workingKeys) noexcept;
-  [[nodiscard]] bool IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNanoseconds,
-                             const Encoding::GivenAfter& _after) const noexcept;
+  [[nodiscard]] bool IsEnded(const MatterKey& _matter, const Encoding::GivenAfter& _after) const noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,

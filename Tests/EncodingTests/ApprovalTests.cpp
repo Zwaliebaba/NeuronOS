@@ -42,7 +42,7 @@ using Encoding::EncodingFault;
 
 [[nodiscard]] Encoding::ApprovalWithdrawal SampleWithdrawal(const Encoding::WithdrawnMatter& _matter)
 {
-  return {.signer = Signer(), .issuedAtNanoseconds = START_NANOSECONDS, .matter = _matter};
+  return {.signer = Signer(), .number = 3, .salt = Name(0x98), .issuedAtNanoseconds = START_NANOSECONDS, .matter = _matter};
 }
 
 [[nodiscard]] std::vector<Crypto::Hash256> Names(std::size_t _count)

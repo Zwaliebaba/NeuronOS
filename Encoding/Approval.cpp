@@ -34,6 +34,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept
 {
   Describe(_archive, _withdrawal.signer);
+  _archive.U64(_withdrawal.number);
+  _archive.Require(_withdrawal.number != 0, EncodingFault::UnknownNumber);
+  _archive.Hash(_withdrawal.salt);
   DescribeTime(_archive, _withdrawal.issuedAtNanoseconds);
   DescribeChoice(_archive, _withdrawal.matter);
 }

@@ -235,7 +235,7 @@ def allow_hosting():
 
 
 def withdrawals():
-  head = VERSION + SIGNER + u64(START)
+  head = VERSION + SIGNER + u64(3) + name(0x98) + u64(START)
   return {"TaskIsSensitive": head + u8(1) + name(0x93), "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92)}
 
 

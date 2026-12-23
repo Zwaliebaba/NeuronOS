@@ -6,6 +6,7 @@
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <span>
 #include <utility>
@@ -193,21 +194,21 @@ RecordVerdict CredentialBook::TakeWithdrawal(const Crypto::Hash256& _name, const
     // A node may not, and what is not known yet may still turn out to be a device that may.
     return m_log.FindDevice(device) == nullptr ? RecordVerdict::NotYet : RecordVerdict::Refused;
   }
-  // Otherwise one that is dated years ahead would end whatever you approve until then.
-  if (m_clock.IsTooFarAhead(withdrawal->issuedAtNanoseconds))
-  {
-    return RecordVerdict::NotYet;
-  }
-  Withdrawal latest{
-    .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds, .name = _name, .bytes = _item.item.size() + _item.signatures.size()};
+  // No clock is asked. What a withdrawal ends does not depend on its date, so one from a device whose clock is wrong is
+  // taken like any other, at a start too, and nothing waits for a time to come.
+  Withdrawal latest{.number = withdrawal->number,
+                    .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds,
+                    .name = _name,
+                    .bytes = _item.item.size() + _item.signatures.size()};
   const auto matter = m_withdrawals.find(KeyOf(withdrawal->matter));
   if (matter != m_withdrawals.end())
   {
     const auto held = matter->second.find(device);
     if (held != matter->second.end())
     {
-      // Two of the same time are told apart by their names, so that every device holds the same one.
-      if (std::pair(held->second.issuedAtNanoseconds, held->second.name) >= std::pair(latest.issuedAtNanoseconds, latest.name))
+      // A device gives each a greater number. Two of the same number are told apart by their names, so that every
+      // device holds the same one.
+      if (std::pair(held->second.number, held->second.name) >= std::pair(latest.number, latest.name))
       {
         return RecordVerdict::Taken; // it says nothing that the later one doesn't
       }
@@ -349,21 +350,20 @@ bool CredentialBook::IsEnded(const Encoding::Approval& _approval) const noexcept
   const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
   if (hosting == nullptr)
   {
-    return IsEnded(MatterKey{_approval.task, {}}, _approval.issuedAtNanoseconds, _approval.after);
+    return IsEnded(MatterKey{_approval.task, {}}, _approval.after);
   }
-  return std::ranges::any_of(hosting->objects, [&](const Crypto::Hash256& _object)
-                             { return IsEnded(MatterKey{_object, hosting->host}, _approval.issuedAtNanoseconds, _approval.after); });
+  return std::ranges::any_of(hosting->objects,
+                             [&](const Crypto::Hash256& _object) { return IsEnded(MatterKey{_object, hosting->host}, _approval.after); });
 }
 
 bool CredentialBook::IsEnded(const Encoding::HostingDecision& _decision) const noexcept
 {
   // You decided when the first one was made. A renewal says nothing about what you wanted since.
   const Encoding::HostingDecision* first = _decision.renewalOf ? FindHostingDecision(*_decision.renewalOf) : &_decision;
-  return first == nullptr || IsEnded(MatterKey{_decision.object, _decision.host}, first->issuedAtNanoseconds, first->after);
+  return first == nullptr || IsEnded(MatterKey{_decision.object, _decision.host}, first->after);
 }
 
-bool CredentialBook::IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNanoseconds,
-                             const Encoding::GivenAfter& _after) const noexcept
+bool CredentialBook::IsEnded(const MatterKey& _matter, const Encoding::GivenAfter& _after) const noexcept
 {
   const auto isKnownToIt = [&_after](const Crypto::Hash256& _name) { return std::ranges::binary_search(_after, _name); };
   const auto found = m_withdrawals.find(_matter);
@@ -373,10 +373,10 @@ bool CredentialBook::IsEnded(const MatterKey& _matter, std::uint64_t _issuedAtNa
   }
   for (const auto& [device, latest] : found->second)
   {
-    const bool isClearlyLater =
-      _issuedAtNanoseconds > latest.issuedAtNanoseconds && _issuedAtNanoseconds - latest.issuedAtNanoseconds > WITHDRAWAL_DOUBT_NANOSECONDS;
-    // Asked of the log each time, which may forget an event that never counted.
-    if (!isClearlyLater && !isKnownToIt(latest.name) && MayWithdraw(device) && std::ranges::none_of(m_log.RemovalsOf(device), isKnownToIt))
+    // The one rule (ADR-086): what does not name the withdrawal was not given in knowledge of it, and is ended. No date
+    // is looked at, of the withdrawal or of what it ends. The log is asked each time, since it may forget an event that
+    // never counted.
+    if (!isKnownToIt(latest.name) && MayWithdraw(device) && std::ranges::none_of(m_log.RemovalsOf(device), isKnownToIt))
     {
       return true;
     }
@@ -417,15 +417,41 @@ std::optional<Encoding::GivenAfter> CredentialBook::WhatIsKnownToEnd(std::span<c
 std::optional<std::uint64_t> CredentialBook::LastWithdrawnNanoseconds(const Encoding::WithdrawnMatter& _matter) const noexcept
 {
   const auto found = m_withdrawals.find(KeyOf(_matter));
+  const std::uint64_t now = m_clock.NowNanoseconds();
   std::optional<std::uint64_t> last;
   if (found != m_withdrawals.end())
   {
     for (const auto& [device, latest] : found->second)
     {
-      last = std::max(last.value_or(0), latest.issuedAtNanoseconds);
+      // One that says it was made in time to come is left out: a wrong clock would otherwise answer for days.
+      if (latest.issuedAtNanoseconds <= now)
+      {
+        last = std::max(last.value_or(0), latest.issuedAtNanoseconds);
+      }
     }
   }
   return last;
+}
+
+std::optional<std::uint64_t> CredentialBook::NextWithdrawalNumber(const Crypto::Hash256& _device,
+                                                                  const Encoding::WithdrawnMatter& _matter) const noexcept
+{
+  std::uint64_t held = 0;
+  if (const auto found = m_withdrawals.find(KeyOf(_matter)); found != m_withdrawals.end())
+  {
+    if (const auto latest = found->second.find(_device); latest != found->second.end())
+    {
+      held = latest->second.number;
+    }
+  }
+  if (held == std::numeric_limits<std::uint64_t>::max())
+  {
+    return std::nullopt;
+  }
+  // The clock only raises a number. If this device's store was put back to an older state, it has forgotten withdrawals
+  // that others hold, and a clock that is about right still takes the next one past them. A clock that is wrong does no
+  // harm: the number is greater than every one held either way. Half the numbers stay free above any clock.
+  return std::max(held + 1, std::min(m_clock.NowNanoseconds(), WITHDRAWAL_NUMBER_FROM_CLOCK_MAX));
 }
 
 std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash256& _certificate,

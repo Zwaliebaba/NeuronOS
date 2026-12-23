@@ -7,10 +7,14 @@
 // that decides the task. The kind of the hash is its own, so a signature that was given for an approval never passes for
 // one on a key event.
 //
-// A withdrawal says what it is about and when it was made, and ends everything of the kind that was given before, also
-// what the device that made it had not heard of. Clocks differ, so what was given up to a day after it is ended too,
-// unless it names the withdrawal among those it was given after. So a withdrawal says the same whenever it arrives, before
-// what it ends or after, once or twice, and where it is in doubt which of the two came first, nothing is allowed.
+// A withdrawal says what it is about, and ends everything about that matter that does not name it among those it was
+// given after: what the device that made it had heard of, and what it had not. No date decides. Only whoever held the
+// withdrawal can have named it, so what names it was given in knowledge of it, and everything else was given before it or
+// without knowing, and then nothing is allowed. So a withdrawal says the same whenever it arrives, before what it ends or
+// after, once or twice, and whatever any clock said.
+//
+// A device numbers its withdrawals about one matter. The one with the greatest number stands for all of them, so only
+// that one is held and has to be named. Numbers of two devices are never compared.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -94,6 +98,12 @@ using WithdrawnMatter = std::variant<TaskIsSensitive, ObjectIsStopped>;
 struct ApprovalWithdrawal
 {
   SigningDevice signer;
+  /// Greater than that of every withdrawal about this matter that its device made before. From 1.
+  std::uint64_t number = 0;
+  /// Random. Without it a withdrawal's name could be worked out before it is made, and a deciding device that was taken
+  /// over could have an approval name the withdrawals to come.
+  Crypto::Hash256 salt{};
+  /// When its device says it was made. It is there to be shown, and decides nothing about what is ended.
   std::uint64_t issuedAtNanoseconds = 0;
   WithdrawnMatter matter;
 

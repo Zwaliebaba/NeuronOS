@@ -11,6 +11,7 @@
 #include "Tests/BrokerCoreTests/Household.h"
 
 #include <array>
+#include <limits>
 #include <numeric>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -265,27 +266,44 @@ public:
     Assert::IsTrue(isRefusedWith(anew) == std::nullopt);
   }
 
-  // Clocks differ by up to a day. What is in doubt does not count.
-  TEST_METHOD(AWithdrawalEndsWhatMayHaveBeenGivenBefore)
+  // No date decides: only what names the withdrawal was given in knowledge of it.
+  TEST_METHOD(AWithdrawalEndsWhateverDoesNotNameIt)
   {
     Scene scene;
     const Household& house = scene.house;
     const auto isReleasedBy = [&](std::uint64_t _issuedAtNanoseconds, const Encoding::GivenAfter& _after)
     {
       Books books(house);
-      books.SetWallClock(WALL_START + 3 * DAY);
+      books.SetWallClock(WALL_START + 40 * DAY);
       books.Hold(house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}));
       books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, _issuedAtNanoseconds, _after));
       return books.identity->authority.IsSensitive(house.otherTask) == false;
     };
     const Encoding::GivenAfter known{Encoding::NameOf(house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}))};
-    Assert::IsFalse(isReleasedBy(WALL_START - HOUR, {}));
-    Assert::IsFalse(isReleasedBy(WALL_START + HOUR, {}), L"the laptop's clock may be behind");
-    Assert::IsFalse(isReleasedBy(WALL_START + DAY, {}));
-    Assert::IsTrue(isReleasedBy(WALL_START + DAY + 1, {}), L"clearly later");
-    Assert::IsTrue(isReleasedBy(WALL_START + HOUR, known), L"whoever gave it had heard");
-    Assert::IsTrue(isReleasedBy(WALL_START - HOUR, known), L"and that counts for more than clocks");
-    Assert::IsFalse(isReleasedBy(WALL_START + HOUR, {Filled(3)}));
+    for (const std::uint64_t issued : {WALL_START - HOUR, WALL_START + HOUR, WALL_START + DAY + 1, WALL_START + 30 * DAY})
+    {
+      Assert::IsFalse(isReleasedBy(issued, {}), L"its date says nothing: the clock that wrote it may be wrong");
+      Assert::IsTrue(isReleasedBy(issued, known), L"whoever gave it had heard");
+      Assert::IsFalse(isReleasedBy(issued, {Filled(3)}));
+    }
+  }
+
+  // The date a withdrawal bears is as little to go by as the one an approval bears.
+  TEST_METHOD(AWithdrawalEndsTheSameWhateverItsDate)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    for (const std::uint64_t issued : {std::uint64_t{1}, WALL_START - 400 * DAY, WALL_START, WALL_START + 400 * DAY})
+    {
+      Books books(house);
+      const Hash256 approval = books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}));
+      const Credential withdrawal = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, 1, issued);
+      Assert::IsTrue(books.identity->credentials.Take(Household::Together({withdrawal})).verdicts.front() == RecordVerdict::Taken);
+      Assert::IsTrue(books.identity->credentials.IsWithdrawn(approval));
+      const Encoding::GivenAfter known{Encoding::NameOf(withdrawal)};
+      books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, known));
+      Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == false, L"what is given after it works at once");
+    }
   }
 
   TEST_METHOD(AWithdrawalIsAboutOneMatter)
@@ -312,7 +330,7 @@ public:
     const auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
     Assert::IsTrue(after.has_value() && after->size() == 1);
     const Credential since = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, Held(after));
-    scene.books.Hold(house.Withdrawn(LAPTOP, matter, WALL_START + HOUR));
+    scene.books.Hold(house.Withdrawn(LAPTOP, matter, 7, WALL_START + HOUR));
     Assert::IsTrue(identity.credentials.IsWithdrawn(before), L"you may have withdrawn it with the device you then lost");
     scene.books.Hold(since);
     Assert::IsTrue(identity.authority.IsSensitive(house.otherTask) == false);
@@ -343,8 +361,9 @@ public:
   {
     const Household house;
     const Books books(house);
-    const Credential earlier = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, WALL_START - 2 * HOUR);
-    const Credential withdrawal = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask});
+    // The later one bears the earlier date: the device's clock went back in between.
+    const Credential earlier = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, 1, WALL_START + 2 * HOUR);
+    const Credential withdrawal = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, 2, WALL_START - 2 * HOUR);
     const Credential released = house.Approved(house.otherTask, MarkNotSensitive{});
     const Credential again = house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, {Encoding::NameOf(withdrawal)});
     const Credential decision = house.Hosting(CENTER, house.stranger, EDGE, house.otherTask, {.approval = Encoding::NameOf(released)});
@@ -373,22 +392,58 @@ public:
 
   // ── What the book takes ──
 
-  TEST_METHOD(OfADevicesWithdrawalsTheLatestIsHeld)
+  TEST_METHOD(OfADevicesWithdrawalsTheOneWithTheGreatestNumberIsHeld)
   {
     Scene scene;
     BrokerCore::CredentialBook& book = scene.books.identity->credentials;
-    const auto addedBy = [&](std::uint64_t _issuedAtNanoseconds)
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{scene.house.otherTask};
+    const auto addedBy = [&](std::uint64_t _number, std::uint64_t _issuedAtNanoseconds, std::uint8_t _salt = 1)
     {
-      const auto taken =
-        book.Take(Household::Together({scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask}, _issuedAtNanoseconds)}));
+      const auto taken = book.Take(Household::Together({scene.house.Withdrawn(LAPTOP, matter, _number, _issuedAtNanoseconds, _salt)}));
       Assert::IsTrue(taken.verdicts.front() == RecordVerdict::Taken);
       return taken.added.items.size();
     };
-    Assert::AreEqual(std::size_t{1}, addedBy(WALL_START));
-    Assert::AreEqual(std::size_t{0}, addedBy(WALL_START));
-    Assert::AreEqual(std::size_t{1}, addedBy(WALL_START + HOUR));
-    Assert::AreEqual(std::size_t{0}, addedBy(WALL_START), L"the later one says all that it does");
-    Assert::IsTrue(book.LastWithdrawnNanoseconds(TaskIsSensitive{scene.house.otherTask}) == WALL_START + HOUR);
+    Assert::AreEqual(std::size_t{1}, addedBy(1, WALL_START));
+    Assert::AreEqual(std::size_t{0}, addedBy(1, WALL_START));
+    Assert::AreEqual(std::size_t{1}, addedBy(2, WALL_START - HOUR), L"the number says which is later, and not the date");
+    Assert::AreEqual(std::size_t{0}, addedBy(1, WALL_START), L"the later one says all that it does");
+    Assert::IsTrue(book.LastWithdrawnNanoseconds(matter) == WALL_START - HOUR);
+    Assert::IsTrue(book.NextWithdrawalNumber(scene.house.devices[LAPTOP].name, matter) > std::uint64_t{2});
+    // Two of one number: a device whose store was put back. Every book holds the same one of them.
+    const Hash256 one = Encoding::NameOf(scene.house.Withdrawn(LAPTOP, matter, 3, WALL_START, 1));
+    const Hash256 other = Encoding::NameOf(scene.house.Withdrawn(LAPTOP, matter, 3, WALL_START, 2));
+    Assert::AreEqual(std::size_t{1}, addedBy(3, WALL_START, one < other ? 1 : 2));
+    Assert::AreEqual(std::size_t{1}, addedBy(3, WALL_START, one < other ? 2 : 1));
+    Assert::AreEqual(std::size_t{0}, addedBy(3, WALL_START, one < other ? 1 : 2));
+  }
+
+  // A date in time to come is no reason to wait, and blocks nothing.
+  TEST_METHOD(AWithdrawalDatedAheadIsNotWhenTheMatterWasLastWithdrawn)
+  {
+    Scene scene;
+    BrokerCore::CredentialBook& book = scene.books.identity->credentials;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{scene.house.otherTask};
+    scene.books.Hold(scene.house.Withdrawn(LAPTOP, matter, 1, WALL_START - HOUR));
+    scene.books.Hold(scene.house.Withdrawn(CENTER, matter, 1, WALL_START + 30 * DAY));
+    Assert::IsTrue(book.LastWithdrawnNanoseconds(matter) == WALL_START - HOUR);
+  }
+
+  // The clock only raises a number, and never past the half that is kept free.
+  TEST_METHOD(ADevicesNextNumberIsAboveItsLast)
+  {
+    Scene scene;
+    BrokerCore::CredentialBook& book = scene.books.identity->credentials;
+    const Hash256& laptop = scene.house.devices[LAPTOP].name;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{scene.house.otherTask};
+    Assert::IsTrue(book.NextWithdrawalNumber(laptop, matter) == WALL_START);
+    scene.books.Hold(scene.house.Withdrawn(LAPTOP, matter, WALL_START + 90 * DAY));
+    Assert::IsTrue(book.NextWithdrawalNumber(laptop, matter) == WALL_START + 90 * DAY + 1, L"its clock was ahead once, or went back");
+    Assert::IsTrue(book.NextWithdrawalNumber(scene.house.devices[CENTER].name, matter) == WALL_START, L"each device counts for itself");
+    const std::uint64_t last = std::numeric_limits<std::uint64_t>::max();
+    scene.books.Hold(scene.house.Withdrawn(LAPTOP, matter, last - 1));
+    Assert::IsTrue(book.NextWithdrawalNumber(laptop, matter) == last);
+    scene.books.Hold(scene.house.Withdrawn(LAPTOP, matter, last));
+    Assert::IsFalse(book.NextWithdrawalNumber(laptop, matter).has_value());
   }
 
   // A device that was taken over fills its own room and nobody else's.
@@ -398,29 +453,13 @@ public:
     const Household& house = scene.house;
     BrokerCore::CredentialBook& book = scene.books.identity->credentials;
     book.Limit({.itemsMax = 0, .withdrawalsPerDeviceMax = 2});
-    const auto take = [&](std::size_t _device, const Encoding::WithdrawnMatter& _matter, std::uint64_t _issuedAtNanoseconds = WALL_START)
-    { return book.Take(Household::Together({house.Withdrawn(_device, _matter, _issuedAtNanoseconds)})).verdicts.front(); };
+    const auto take = [&](std::size_t _device, const Encoding::WithdrawnMatter& _matter, std::uint64_t _number = 1)
+    { return book.Take(Household::Together({house.Withdrawn(_device, _matter, _number)})).verdicts.front(); };
     Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(1)}) == RecordVerdict::Taken);
     Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}) == RecordVerdict::Taken);
     Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(3)}) == RecordVerdict::NotYet);
-    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}, WALL_START + HOUR) == RecordVerdict::Taken, L"in place of the one before");
+    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}, 2) == RecordVerdict::Taken, L"in place of the one before");
     Assert::IsTrue(take(CENTER, TaskIsSensitive{Filled(3)}) == RecordVerdict::Taken);
-  }
-
-  TEST_METHOD(AWithdrawalFromTheFutureWaits)
-  {
-    Scene scene;
-    const Hash256 approval = scene.Approve(MarkNotSensitive{});
-    const auto offer = [&]
-    {
-      return scene.books.identity->credentials
-        .Take(Household::Together({scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask}, WALL_START + 30 * DAY)}))
-        .verdicts.front();
-    };
-    Assert::IsTrue(offer() == RecordVerdict::NotYet);
-    Assert::IsFalse(scene.books.identity->credentials.IsWithdrawn(approval));
-    scene.books.SetWallClock(WALL_START + 30 * DAY);
-    Assert::IsTrue(offer() == RecordVerdict::Taken);
   }
 
   TEST_METHOD(AnApprovalNeedsBothSignatures)
