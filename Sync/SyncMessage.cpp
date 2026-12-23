@@ -23,7 +23,7 @@ template <> struct LastNumber<Sync::NeededKind>
 
 template <> struct LastNumber<Sync::RecordKind>
 {
-  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::HostingDecision;
+  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::Withdrawal;
 };
 
 template <> struct LastNumber<Sync::LinkedKind>

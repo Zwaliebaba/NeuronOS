@@ -205,7 +205,9 @@ enum class RecordKind : std::uint8_t
   KeyEvent = 1,
   WorkingKeyCertificate = 2,
   Token = 3,
-  HostingDecision = 4
+  HostingDecision = 4,
+  Approval = 5,
+  Withdrawal = 6
 };
 
 struct FetchedRecord

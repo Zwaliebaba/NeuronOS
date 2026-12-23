@@ -3,6 +3,7 @@
 #include "ObjectStoreCore/CommitJudge.h"
 
 #include "Crypto/HashKind.h"
+#include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -45,6 +46,10 @@ using Verdict = std::expected<void, Refusal>;
     return Encoding::ReadToken(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::HostingDecision:
     return Encoding::ReadHostingDecision(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::Approval:
+    return Encoding::ReadApproval(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::Withdrawal:
+    return Encoding::ReadApprovalWithdrawal(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }
