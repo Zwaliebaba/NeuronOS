@@ -176,6 +176,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   previous = _device.device;
                 });
   DescribeNames(_archive, _state.toRemove, 0, RECOVERY_DEVICES_MAX);
+  DescribeNames(_archive, _state.suspended, 0, RECOVERY_DEVICES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept

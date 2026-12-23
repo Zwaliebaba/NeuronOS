@@ -75,8 +75,10 @@ struct BackedCredentialList
 };
 
 /// An item of a chain as the device held it: its name, the kind that is in its link (Encoding/SigningChain.h, ADR-129),
-/// and whether the device's store held the item itself when the backup was made. A call or the manifest of a backup is
-/// held by no store, and a change that the device had only the link of is not held either.
+/// and whether it is held: a change the device's store held, or a key event it held, when the backup was made. That is
+/// what a restore asks the node's answers to be whole for, and nothing else. A call or the manifest of a backup is held
+/// by no store, a change that the device had only the link of is not held, and neither is an epoch's record or a grant,
+/// which the store keeps elsewhere and a restore does not ask for by this.
 struct BackedLink
 {
   Crypto::Hash256 name{};

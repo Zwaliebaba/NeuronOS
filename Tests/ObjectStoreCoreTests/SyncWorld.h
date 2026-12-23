@@ -660,6 +660,13 @@ public:
 
   // ── What the stores hold ──
 
+  /// The bytes of an item that is durable on a machine, or none if its store has no such item.
+  [[nodiscard]] std::optional<Bytes> Item(std::size_t _node, Encoding::ItemKind _kind, const Hash256& _name) const
+  {
+    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+    return ItemIn(records, *Index(_node), _kind, _name);
+  }
+
   /// What is durable on a machine, read as the store reads it when it starts.
   [[nodiscard]] std::unique_ptr<ObjectStoreCore::StoreIndex> Index(std::size_t _node) const
   {

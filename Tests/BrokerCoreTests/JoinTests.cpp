@@ -244,7 +244,7 @@ public:
     static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
     scene.RequireStillNoDevice();
 
-    const Hash256 device = scene.Add(*typed.admitted);
+    const Hash256 device = scene.Add(Held(typed.admitted));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
                    L"the machine did not become a device");
     Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(scene.joiner).exitStatus));
@@ -278,7 +278,7 @@ public:
     const std::uint32_t number = scene.Open();
     const BrokerCore::PairingOpening forged{
       .signingKeys = scene.attacker.Group(), .unwrappingKeys = Household::Wrapping(77), .joinerNonce = Nonce(0x33)};
-    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, *BrokerCore::PairingCommitmentOf(forged)});
+    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, Held(BrokerCore::PairingCommitmentOf(forged))});
     Assert::IsTrue(committed.outcome == Session::RequestOutcome::Answered);
     const auto challenge = std::get<Encoding::PairingChallenge>(*Encoding::ReadPeerAnswer(committed.answer));
 
@@ -479,7 +479,7 @@ public:
     const std::uint32_t number = scene.Open();
     const BrokerCore::PairingOpening passedOn{
       .signingKeys = scene.own.Group(), .unwrappingKeys = Household::Wrapping(77), .joinerNonce = Nonce(0x33)};
-    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, *BrokerCore::PairingCommitmentOf(passedOn)});
+    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, Held(BrokerCore::PairingCommitmentOf(passedOn))});
     Assert::IsTrue(committed.outcome == Session::RequestOutcome::Answered);
     const auto opened = AskAsAttacker(scene, Encoding::PairingOpen{.signingKeys = passedOn.signingKeys,
                                                                    .unwrappingKeys = passedOn.unwrappingKeys,
@@ -558,7 +558,7 @@ public:
       return *Encoding::WritePeerAnswer(Encoding::PairingLog{.isAdded = true, .events = shown, .isLast = true});
     };
     stranger.standsAt = scene.approver;
-    static_cast<void>(scene.Add(*typed.admitted));
+    static_cast<void>(scene.Add(Held(typed.admitted)));
     shown = scene.machine.At(scene.approver).store.events;
     Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(shown, removal));
     std::erase(shown, removal);
@@ -587,7 +587,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     const Hash256 device = scene.Add(Held(typed.admitted));
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
     scene.machine.At(scene.joiner).isRestartAsked = true;
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
@@ -614,7 +614,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     const Hash256 device = scene.Add(Held(typed.admitted));
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
     scene.machine.At(scene.joiner).isRestartAsked = true;
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
@@ -645,7 +645,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     static_cast<void>(scene.Add(Held(typed.admitted)));
-    static_cast<void>(scene.Confirm(typed.admitted->confirmation));
+    static_cast<void>(scene.Confirm(Held(typed.admitted).confirmation));
     static_cast<void>(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
     Assert::IsFalse(scene.machine.HasSaid("more than one commit holds"), L"an identity with 30 more key events can't be joined");
     Assert::IsTrue(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS), L"the machine is no device");
@@ -661,7 +661,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     static_cast<void>(scene.Add(Held(typed.admitted)));
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
 
     // The names are kept by the commit that made it a device, and the suspension itself is not: the store has no place
@@ -720,7 +720,7 @@ public:
     const Hash256 device = scene.Add(Held(typed.admitted));
     store.keyEventReadCount = 0;
     store.droppedAfterFirstRead = 1;
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
                    L"the machine did not become a device");
     for (const Encoding::SignedRecord& event : store.events)
@@ -753,7 +753,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     static_cast<void>(scene.Add(Held(typed.admitted)));
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
                    L"the machine did not become a device");
     Assert::IsTrue(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
@@ -778,7 +778,7 @@ public:
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
     static_cast<void>(scene.Add(Held(typed.admitted)));
-    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("key events of an earlier try"); }));
     Assert::IsFalse(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
     Assert::IsFalse(scene.machine.At(scene.joiner).exitStatus.has_value());

@@ -72,9 +72,10 @@ private:
     std::vector<std::unique_ptr<NodeReader>> readers;
     Encoding::RecoveryStage stage = Encoding::RecoveryStage::AwaitingPermits;
     Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
-    std::vector<Encoding::SignedRecord> events; // what the nodes hold of the log, then what of it is kept
-    std::unique_ptr<KeyLog> log;                // judged from `events`
-    std::vector<std::uint8_t> addDevice;        // the event to sign
+    std::vector<Encoding::SignedRecord> events;                // what the nodes hold of the log, then what of it is kept
+    std::vector<std::vector<Encoding::SignedRecord>> eventsOf; // while reading: what each node gave, in the order of `readers`
+    std::unique_ptr<KeyLog> log;                               // judged from `events`
+    std::vector<std::uint8_t> addDevice;                       // the event to sign
   };
 
   void Begin(const Encoding::AskBeginRecovery& _asked, OnAnswer&& _onAnswer) noexcept;

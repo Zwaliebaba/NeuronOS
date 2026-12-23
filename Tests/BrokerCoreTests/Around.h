@@ -439,18 +439,23 @@ private:
   /// The machine that the test plays, with no session yet.
   void MakeStranger() noexcept
   {
-    m_state.stranger->isAnotherMachine = false;
+    if (!m_state.stranger)
+    {
+      return;
+    }
+    Stranger& stranger = *m_state.stranger;
+    stranger.isAnotherMachine = false;
     m_requests.clear();
     m_endpoint.reset();
-    Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.stranger->device].name};
-    if (m_state.stranger->machineKey)
+    Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[stranger.device].name};
+    if (stranger.machineKey)
     {
-      m_identity.emplace(*m_state.stranger->machineKey);
-      self = {.kind = Session::PeerKind::Machine, .name = m_state.stranger->machineKey->Name()};
+      m_identity.emplace(*stranger.machineKey);
+      self = {.kind = Session::PeerKind::Machine, .name = stranger.machineKey->Name()};
     }
     else
     {
-      m_identity.emplace(m_state.household, m_state.stranger->device);
+      m_identity.emplace(m_state.household, stranger.device);
     }
     m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
     SetStrangersPeers();
@@ -458,6 +463,10 @@ private:
 
   void SetStrangersPeers() noexcept
   {
+    if (!m_state.stranger)
+    {
+      return;
+    }
     std::vector<Session::PeerName> peers = m_state.stranger->alsoPeers;
     m_peerCount = peers.size();
     for (const Household::Device& device : m_state.household.devices)
@@ -592,9 +601,10 @@ private:
       TurnStranger();
       return;
     }
-    const bool isInItsStead = _datagram.from == m_ends.size() && m_state.stranger->standsAt;
-    const Encoding::MessageArrived arrived{.address = AddressOf(isInItsStead ? *m_state.stranger->standsAt : _datagram.from),
-                                           .datagrams = std::move(_message)};
+    const std::optional<std::size_t> standsAt = m_state.stranger ? m_state.stranger->standsAt : std::nullopt;
+    const Encoding::MessageArrived arrived{
+      .address = AddressOf(_datagram.from == m_ends.size() ? standsAt.value_or(_datagram.from) : _datagram.from),
+      .datagrams = std::move(_message)};
     static_cast<void>(CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {}));
   }
 

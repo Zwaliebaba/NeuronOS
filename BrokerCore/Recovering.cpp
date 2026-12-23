@@ -229,7 +229,9 @@ void Recovering::Begin(const Encoding::AskBeginRecovery& _asked, OnAnswer&& _onA
     _onAnswer(Refused(Outcome::Rejected, static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));
     return;
   }
-  Attempt attempt{.identity = _asked.identity, .rootKey = _asked.rootKey};
+  Attempt attempt;
+  attempt.identity = _asked.identity;
+  attempt.rootKey = _asked.rootKey;
   attempt.nodes.push_back(_asked.backup);
   if (_asked.checkpoint)
   {
@@ -304,38 +306,52 @@ void Recovering::ReadLogOf(std::size_t _node) noexcept
   }
   if (_node == m_attempt->readers.size())
   {
+    // The checkpoint's events go first. A backup node that fills its log up to the bound, with events or with rubbish,
+    // then leaves the checkpoint's word standing: that a root key was replaced, for one.
+    Attempt& attempt = *m_attempt;
+    for (std::size_t node = attempt.readers.size(); node-- > 0;)
+    {
+      for (Encoding::SignedRecord& event : attempt.eventsOf[node])
+      {
+        if (attempt.events.size() < PAIRING_LOG_EVENTS_MAX && Encoding::ReadKeyEvent(event.record) &&
+            std::ranges::find(attempt.events, event) == attempt.events.end())
+        {
+          attempt.events.push_back(std::move(event));
+        }
+      }
+    }
+    attempt.eventsOf.clear();
     Prepare();
     return;
   }
-  m_attempt->readers[_node]->ReadLog(
-    PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
-    [this, _node](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
-    {
-      if (!m_attempt || m_attempt->stage != RecoveryStage::Reading)
-      {
-        return;
-      }
-      if (!_events && _node == 0)
-      {
-        Fail(BackupTrouble::Unreachable, "The backup was not read: the storage node did not answer, or does not take the "
-                                         "permission it was shown. Check its address, its keys and this machine's clock.");
-        return;
-      }
-      // The checkpoint's part of the log is a help and no more: the backup is judged
-      // against the checkpoint later, by the device this machine becomes.
-      for (Encoding::SignedRecord& event : _events.value_or(std::vector<Encoding::SignedRecord>{}))
-      {
-        if (m_attempt->events.size() < PAIRING_LOG_EVENTS_MAX && std::ranges::find(m_attempt->events, event) == m_attempt->events.end())
-        {
-          m_attempt->events.push_back(std::move(event));
-        }
-      }
-      ReadLogOf(_node + 1);
-    });
+  m_attempt->readers[_node]->ReadLog(PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
+                                     [this, _node](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                                     {
+                                       if (!m_attempt || m_attempt->stage != RecoveryStage::Reading)
+                                       {
+                                         return;
+                                       }
+                                       if (!_events && _node == 0)
+                                       {
+                                         Fail(BackupTrouble::Unreachable,
+                                              "The backup was not read: the storage node did not answer, or does not take the "
+                                              "permission it was shown. Check its address, its keys and this machine's clock.");
+                                         return;
+                                       }
+                                       // The checkpoint's part of the log is a help and no more: the backup is judged
+                                       // against the checkpoint later, by the device this machine becomes.
+                                       m_attempt->eventsOf.resize(m_attempt->readers.size());
+                                       m_attempt->eventsOf[_node] = std::move(_events).value_or(std::vector<Encoding::SignedRecord>{});
+                                       ReadLogOf(_node + 1);
+                                     });
 }
 
 void Recovering::Prepare() noexcept
 {
+  if (!m_attempt)
+  {
+    return;
+  }
   Attempt& attempt = *m_attempt;
   // Judged here, by the identity the person named and by nothing a node says.
   SettledLog settled = SettleLog(attempt.identity, attempt.events);

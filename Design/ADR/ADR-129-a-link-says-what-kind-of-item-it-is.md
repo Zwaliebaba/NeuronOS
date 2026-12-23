@@ -52,6 +52,10 @@ added: a link is still a `ChainLink`.
 - **Where only the link is there, the kind is what was signed.** A stretch of a chain and a bare link carry the kind
   beside the name. A wrong one gives another link, which nobody signed.
 - **A kind that is not in the table is no link.** The readers refuse 0 and 7 upwards as an unknown number.
+- **A new kind has to reach every device before any device writes one.** A build that does not know kind 7 refuses
+  the whole stretch, commit or backup record that holds it. For that device the writer's chain stops below the first
+  such link, later changes and later suspensions included, until it runs a build that knows the kind. Whoever adds a
+  kind updates all devices and nodes first.
 
 ### An heir's start passes over every kind but a change that its store lacks
 

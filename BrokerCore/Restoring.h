@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <span>
@@ -48,7 +49,9 @@ namespace Neuron::BrokerCore
 {
 
 /// R16. What of the nodes is kept in memory while a backup is read.
-inline constexpr std::size_t RESTORE_HEADS_MAX = 1024;      // heads read from one node
+inline constexpr std::size_t RESTORE_HEADS_MAX = 16384;     // heads read from one node; a list that is longer is cut short
+inline constexpr std::size_t RESTORE_DEVICE_HEADS_MAX = 64; // of one device, the newest that are kept of what was read
+inline constexpr std::size_t RESTORE_KEPT_HEADS_MAX = 4096; // of all devices, also of those the log does not know
 inline constexpr std::size_t RESTORE_STRETCHES_MAX = 65536; // stretches of chains, over all backups
 inline constexpr std::size_t RESTORE_CREDENTIALS_MAX = std::size_t{1} << 18u;
 /// How many items one answer to the store fetches from the node at most.
@@ -78,6 +81,9 @@ public:
 
   /// Whether the backup is still being read or judged: then every device's sync is answered here or not at all.
   [[nodiscard]] bool IsReading() const noexcept;
+  /// Whether a backup answered the store in this device's place since this process started. A round with such a device
+  /// says nothing about how fresh this view is, also when it ends after the verdict.
+  [[nodiscard]] bool HasAnsweredFor(const Crypto::Hash256& _device) const noexcept;
   /// The nodes, which the sessions have to know by their keys while it reads.
   [[nodiscard]] std::vector<Encoding::KnownMachine> Nodes() const noexcept;
   /// A message of this device's store for a device, answered from that device's backup. Unreachable where there is none.
@@ -116,7 +122,8 @@ private:
     std::uint64_t retryAtNanoseconds = 0;    // a node did not answer: the same candidate again then
     bool isLoading = false;
     bool isLoaded = false;
-    bool isGone = false; // no head of it is left to try
+    bool isGone = false;   // no head of it is left to try
+    bool wasTried = false; // a head of it at or below its cut was tried, whatever came of it
     Encoding::BackupManifest manifest;
     Crypto::Hash256 manifestLink{}; // the link its place and name make on the device's chain
     std::vector<Encoding::BackedCredentialPlace> credentials;
@@ -131,8 +138,12 @@ private:
 
   [[nodiscard]] NodeReader& Backup() noexcept;
   void Open() noexcept;
+  void ListHeads(std::size_t _reader) noexcept;
   void ReadHeads(std::size_t _reader, std::vector<Crypto::Hash256>&& _names, std::size_t _next,
                  std::vector<Encoding::BackupHead>&& _heads) noexcept;
+  void KeepHead(std::vector<Encoding::BackupHead>& _heads, Encoding::BackupHead&& _head) noexcept;
+  [[nodiscard]] bool IsSuspendedOnly(const Crypto::Hash256& _device) const noexcept;
+  [[nodiscard]] bool IsAnyPassedOverForASuspension() const noexcept;
   void OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encoding::BackupHead>>&& _heads) noexcept;
   void LoadCandidate(const Crypto::Hash256& _device) noexcept;
   void LoadList(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
@@ -148,9 +159,10 @@ private:
   void Answer(Source& _source, const Sync::FetchChanges& _asked, OnCarried&& _onCarried) noexcept;
   void Answer(Source& _source, const Sync::FetchItems& _asked, OnCarried&& _onCarried) noexcept;
   struct Comparing;
-  void CompareNext(std::shared_ptr<Comparing> _comparing) noexcept;
-  void FetchNext(std::shared_ptr<Sync::FetchRecords> _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber, std::size_t _next,
-                 std::size_t _bytes, std::shared_ptr<Sync::RecordsFetched> _fetched, std::shared_ptr<OnCarried> _onCarried) noexcept;
+  void CompareNext(const std::shared_ptr<Comparing>& _comparing) noexcept;
+  void FetchNext(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber, std::size_t _next,
+                 std::size_t _bytes, const std::shared_ptr<Sync::RecordsFetched>& _fetched,
+                 const std::shared_ptr<OnCarried>& _onCarried) noexcept;
 
   void Judge() noexcept;
   void JudgeSource(const Crypto::Hash256& _device) noexcept;
@@ -177,6 +189,10 @@ private:
   std::vector<Crypto::Hash256> m_eventNames;
   std::map<Crypto::Hash256, Source> m_sources;
   std::optional<std::vector<Encoding::BackupHead>> m_checkpointHeads; // none: the checkpoint was not reached
+  /// A node's list of heads was longer than is read, or more heads came than are kept: the newest may not be among them.
+  bool m_isHeadListCut = false;
+  std::set<Crypto::Hash256> m_answeredFor; // devices a backup answered for; kept over the verdict
+  bool m_isCheckpointLacking = false;      // the checkpoint node listed a head and could not give it
   std::size_t m_stretchCount = 0;
   bool m_hadMissing = false; // a node did not hold, or held changed, something a head or a manifest names
   /// The store asked the backup for an item it did not give. That alone says nothing, since a store also asks for what

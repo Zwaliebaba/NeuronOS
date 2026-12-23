@@ -410,7 +410,8 @@ Encoding::BackupAnswer AnswerForBackup(const StoreIndex& _index, const Encoding:
   {
     return PartFrom(_index, part->from, _partBytesMax);
   }
-  return PieceOf(_index, std::get<Encoding::AskBackupItem>(_question), _reading);
+  const auto* item = std::get_if<Encoding::AskBackupItem>(&_question);
+  return item != nullptr ? PieceOf(_index, *item, _reading) : Encoding::BackupAnswer{};
 }
 
 } // namespace Neuron::ObjectStoreCore

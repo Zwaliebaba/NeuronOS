@@ -53,7 +53,8 @@ using PCode::Outcome;
 
 constexpr std::size_t BACKUP_NODE = 1; // the places of the machines that are nodes
 constexpr std::size_t CHECKPOINT_NODE = 2;
-constexpr std::size_t NEWCOMER = 3; // where there is one: a machine without an identity that comes back from the backup
+constexpr std::size_t REVIEW_LOG_EVENTS = 4096; // PAIRING_LOG_EVENTS_MAX
+constexpr std::size_t NEWCOMER = 3;             // where there is one: a machine without an identity that comes back from the backup
 
 struct NodeAt
 {
@@ -81,8 +82,8 @@ struct Scene
       if (const auto* item = std::get_if<Encoding::AskBackupItem>(&_question))
       {
         const bool isThere = item->kind == NodeItemKind::Component && item->name == ItemName().name && item->offsetBytes == 0;
-        return Encoding::BackupItemPiece{.itemBytes = isThere ? static_cast<std::uint32_t>(ITEM.size()) : 0,
-                                         .bytes = isThere ? ITEM : Bytes{}};
+        return Encoding::BackupItemPiece{.itemBytes = isThere ? static_cast<std::uint32_t>(Item().size()) : 0,
+                                         .bytes = isThere ? Item() : Bytes{}};
       }
       const Encoding::BackupCursor& from = std::get<Encoding::AskBackupPart>(_question).from;
       Encoding::BackupPart part;
@@ -104,7 +105,7 @@ struct Scene
       part.records = {*Encoding::WriteBackupRecord(stretch)};
       part.chains = {{.device = center, .end = chain.end, .stretches = {Encoding::NameOfNodeItem(NodeItemKind::Record, part.records[0])}}};
       part.items = {{.kind = NodeItemKind::Component, .name = ItemName().name}};
-      part.objects = {{.object = OBJECT, .heads = {Encoding::NameOfNodeItem(NodeItemKind::Record, records.at(0))}}};
+      part.objects = {{.object = Object(), .heads = {Encoding::NameOfNodeItem(NodeItemKind::Record, records.at(0))}}};
       part.logFrontier = {Crypto::HashOf(Crypto::HashKind::KeyEvent, house.events.back().record)};
       part.next.section = Encoding::BackupSection::End;
       part.isLast = true;
@@ -304,6 +305,7 @@ struct Scene
         const auto verdict = machine.AskAsStore(NEWCOMER, taken);
         Assert::IsTrue(verdict.outcome == Outcome::Done && ResultOf<Encoding::ChainTaken>(verdict).signedUpTo == end.number,
                        L"the broker did not take a stretch of the backup");
+        lastTaken = end.number;
         stated.chains = {{.device = center, .from = {}, .line = {{.number = end.number, .link = end.hash, .items = {}}}, .tips = {}}};
       }
       if (compared.stretches.empty())
@@ -345,7 +347,7 @@ struct Scene
 
   [[nodiscard]] static NodeItemName ItemName()
   {
-    return {.kind = NodeItemKind::Component, .name = Encoding::NameOfNodeItem(NodeItemKind::Component, ITEM)};
+    return {.kind = NodeItemKind::Component, .name = Encoding::NameOfNodeItem(NodeItemKind::Component, Item())};
   }
   /// What a node keeps of one kind, for the household.
   [[nodiscard]] std::vector<Bytes> Kept(const NodeAt& _node, NodeItemKind _kind) const
@@ -387,8 +389,14 @@ struct Scene
     return heads;
   }
 
-  static inline const Bytes ITEM = Bytes(3000, 0x5A);
-  static inline const Hash256 OBJECT = TestKey(90).Name();
+  [[nodiscard]] static Bytes Item()
+  {
+    return Bytes(3000, 0x5A);
+  }
+  [[nodiscard]] static Hash256 Object()
+  {
+    return TestKey(90).Name();
+  }
 
   /// Before any installation is made from the household.
   [[nodiscard]] bool Prepare(bool _isLaptopRemoved)
@@ -402,6 +410,7 @@ struct Scene
     return true;
   }
 
+  std::uint64_t lastTaken = 0; // how far the center's chain came back
   std::size_t brokerCount;
   Household house;
   bool isPrepared;
@@ -443,7 +452,7 @@ public:
     const Hash256 center = scene.house.devices[CENTER].name;
     Assert::IsTrue(manifest.device == center && manifest.generation == 1 && !manifest.previous);
     Assert::AreEqual(std::size_t{1}, manifest.objects.size());
-    Assert::IsTrue(manifest.objects[0].object == Scene::OBJECT);
+    Assert::IsTrue(manifest.objects[0].object == Scene::Object());
     Assert::AreEqual(std::size_t{1}, manifest.logFrontier.size());
     Assert::IsTrue(manifest.credentialLists == std::vector{Encoding::NameOfNodeItem(NodeItemKind::Record, scene.records[0])});
 
@@ -756,6 +765,7 @@ public:
                                                                [&first]
                                                                {
                                                                  std::vector<Encoding::LinkedItem> names;
+                                                                 names.reserve(first.items.size());
                                                                  for (const Sync::StretchItem& item : first.items)
                                                                  {
                                                                    names.push_back({.kind = item.kind, .name = item.name});
@@ -928,6 +938,366 @@ public:
       Assert::IsTrue(state.verdict == (isRemoved ? Encoding::BackupVerdict::Verified : Encoding::BackupVerdict::Stale));
       Assert::AreEqual(isRemoved ? std::size_t{2} : std::size_t{3}, state.toRemove.size());
     }
+  }
+
+  // ── What the attack review adds ──
+
+  TEST_METHOD(ReviewAFloodedLogDoesNotPushOutWhatTheCheckpointKnows)
+  {
+    // A root key was replaced, and both nodes were told. The backup node leaves that out and fills its log up to the bound
+    // with bytes that are no events. The checkpoint node is honest and holds the replacement.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    const Encoding::SignedRecord replacement =
+      scene.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = scene.house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()});
+    scene.checkpoint.store.logs[scene.house.identity].push_back(replacement);
+    std::vector<Encoding::SignedRecord>& log = scene.backup.store.logs[scene.house.identity];
+    for (std::uint32_t index = 0; log.size() < REVIEW_LOG_EVENTS; ++index)
+    {
+      log.push_back({.record = {1, static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(index >> 8u)}, .signatures = {1}});
+    }
+    scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+    const Encoding::RecoveryState read = scene.RecoveryAfterReading();
+    if (read.stage != Encoding::RecoveryStage::AwaitingSignature)
+    {
+      return; // it noticed, which is as good
+    }
+    const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, read.addDevice);
+    static_cast<void>(scene.Done<Encoding::RecoveryState>(
+      NEWCOMER, Encoding::AskRecover{{.record = read.addDevice, .signatures = scene.house.rootKeys[0].Sign(device)}}));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(NEWCOMER).exitStatus.has_value(); }));
+    Assert::IsTrue(std::ranges::contains(scene.machine.At(NEWCOMER).store.events, replacement),
+                   L"a root key that was replaced is one again, though the checkpoint node said that it was replaced");
+  }
+
+  TEST_METHOD(ReviewTheNewestOfManyHeadsIsFound)
+  {
+    // Every hour a head, and no node drops one: 1,024 of them are there after 43 days.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    std::vector<std::pair<Hash256, std::uint64_t>> names; // of the heads, by generation
+    const auto readNames = [&]
+    {
+      names.clear();
+      for (const Encoding::BackupHead& head : scene.Heads(scene.backup))
+      {
+        names.emplace_back(Encoding::NameOfNodeItem(NodeItemKind::Head, *Encoding::WriteBackupHead(head)), head.generation);
+      }
+    };
+    readNames();
+    // Until the newest has a name above an earlier one's, which it has as good as always when there are many.
+    while (names.size() < 2 || std::ranges::none_of(names, [&](const auto& _name) { return _name.first < names.back().first; }))
+    {
+      const std::uint64_t before = names.back().second;
+      static_cast<void>(scene.Done<Encoding::BackupBegun>(CENTER, Encoding::AskBackUpNow{}));
+      scene.Wait(5 * SECOND);
+      Assert::AreEqual(before + 1, scene.StateAfterTheRun().doneGeneration);
+      readNames();
+    }
+    const std::uint64_t newest = names.back().second;
+    std::ranges::sort(names);
+    const Hash256 upTo = std::ranges::find(names, newest, [](const auto& _name) { return _name.second; })->first;
+    const Hash256 from = names.front().first;
+    // The heads of other hours between them. What they say does not matter: each is the first one again, with other bytes.
+    const Encoding::BackupHead first = scene.Heads(scene.backup).front();
+    std::size_t count = 0;
+    for (std::uint32_t index = 0; count < 1100; ++index)
+    {
+      Encoding::BackupHead other = first;
+      other.signatures = {1, static_cast<std::uint8_t>(index), static_cast<std::uint8_t>(index >> 8u),
+                          static_cast<std::uint8_t>(index >> 16u)};
+      const Bytes bytes = *Encoding::WriteBackupHead(other);
+      const NodeItemName name{.kind = NodeItemKind::Head, .name = Encoding::NameOfNodeItem(NodeItemKind::Head, bytes)};
+      if (from < name.name && name.name < upTo)
+      {
+        scene.backup.store.items[{scene.house.identity, name}].bytes = bytes;
+        scene.checkpoint.store.items[{scene.house.identity, name}].bytes = bytes;
+        ++count;
+      }
+    }
+    scene.ComeBack();
+    scene.TakeBack();
+    const Encoding::RecoveryState state = scene.Verdict();
+    Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified || scene.lastTaken == scene.Heads(scene.backup).back().entry.number,
+                   L"an older backup is called verified, and both nodes are honest and hold a newer one");
+  }
+
+  TEST_METHOD(ReviewAHeadTheCheckpointHasLostIsNotPassedOver)
+  {
+    // The second backup's head is gone from the backup node. The checkpoint node still lists it, and its bytes are bad.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    static_cast<void>(scene.Done<Encoding::BackupBegun>(CENTER, Encoding::AskBackUpNow{}));
+    scene.Wait(5 * SECOND);
+    Assert::AreEqual(std::uint64_t{2}, scene.StateAfterTheRun().doneGeneration);
+    scene.Lose(scene.backup, NodeItemKind::Head, 2);
+    for (auto& [key, item] : scene.checkpoint.store.items)
+    {
+      if (key.second.kind == NodeItemKind::Head && Encoding::ReadBackupHead(item.bytes)->generation == 2)
+      {
+        item.bytes.back() ^= 1u;
+      }
+    }
+    scene.ComeBack();
+    scene.TakeBack();
+    Assert::IsTrue(scene.Verdict().verdict != Encoding::BackupVerdict::Verified,
+                   L"the checkpoint named a head that can't be read, and the older backup is called verified");
+  }
+
+  TEST_METHOD(ReviewAHeadOfADeviceThatWasLeftOutIsNotPassedOver)
+  {
+    // The laptop was replaced by another one long after the center was gone, and only that one made backups since. The backup
+    // node leaves out the event that added it and all it stored. The checkpoint node is honest and holds its head; it is not
+    // sent the events that add devices.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    const Encoding::SignedRecord added = scene.house.RootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                   .nodePlace = std::nullopt,
+                                                                                   .isInteractive = true,
+                                                                                   .signingKeys = TestKey(77).Group(),
+                                                                                   .unwrappingKeys = TestKey(78).Group()});
+    const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, added.record);
+    const Encoding::ChainPlace place{.number = 40, .previous = TestKey(95).Name()};
+    const Hash256 item = TestKey(96).Name();
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = device,
+       .generation = 30,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = item, .previous = place.previous},
+       .signatures = TestKey(79).Sign(Encoding::LinkOf(device, place, Encoding::LinkKind::BackupManifest, item))});
+    scene.checkpoint.store
+      .items[{scene.house.identity, {.kind = NodeItemKind::Head, .name = Encoding::NameOfNodeItem(NodeItemKind::Head, head)}}]
+      .bytes = head;
+    scene.ComeBack();
+    scene.TakeBack();
+    Assert::IsTrue(scene.Verdict().verdict != Encoding::BackupVerdict::Verified,
+                   L"the checkpoint holds the head of a device that the backup node left out, and the old backup is called verified");
+  }
+
+  TEST_METHOD(ReviewAThiefsSuspensionDoesNotHideTheOwnersBackup)
+  {
+    // The laptop is stolen and nobody has noticed. It suspends the center below its backup, and makes a backup of its own.
+    // Then every device is lost.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    const Household::Device& laptop = scene.house.devices[LAPTOP];
+    const Encoding::ItemLink cut = scene.house.chains[CENTER].end; // the last before the manifest
+    const Encoding::SignedRecord suspension = scene.house.Suspension(LAPTOP, CENTER, cut);
+    const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
+    scene.backup.store.logs[scene.house.identity].push_back(suspension);
+
+    std::vector<Encoding::LinkedItem> items = scene.house.chains[LAPTOP].items;
+    items.push_back({.kind = Encoding::LinkKind::KeyEvent, .name = suspensionName});
+    const Encoding::ItemLink end = *Encoding::FollowChain(laptop.name, {}, items);
+    Encoding::BackedChain stretch{.device = laptop.name, .start = {}, .items = {}, .signatures = suspension.signatures};
+    for (const Encoding::LinkedItem& item : items)
+    {
+      stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+    }
+    const auto keep = [&scene](NodeAt& _node, NodeItemKind _kind, const Bytes& _bytes)
+    {
+      const NodeItemName name{.kind = _kind, .name = Encoding::NameOfNodeItem(_kind, _bytes)};
+      _node.store.items[{scene.house.identity, name}].bytes = _bytes;
+      return name.name;
+    };
+    const Hash256 stretchName = keep(scene.backup, NodeItemKind::Record, *Encoding::WriteBackupRecord(stretch));
+    const Encoding::ChainPlace place{.number = end.number + 1, .previous = end.hash};
+    const Hash256 manifest = keep(
+      scene.backup, NodeItemKind::Record,
+      *Encoding::WriteBackupRecord(Encoding::BackupManifest{.device = laptop.name,
+                                                            .generation = 1,
+                                                            .previous = {},
+                                                            .place = place,
+                                                            .takenAtNanoseconds = 1,
+                                                            .logFrontier = {suspensionName},
+                                                            .credentialLists = {},
+                                                            .chains = {{.device = laptop.name, .end = end, .stretches = {stretchName}}},
+                                                            .objects = {}}));
+    const Bytes signedLink = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = laptop.name,
+       .generation = 1,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = manifest, .previous = place.previous},
+       .signatures = signedLink});
+    static_cast<void>(keep(scene.backup, NodeItemKind::Head, head));
+    static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, head));
+
+    scene.ComeBack();
+    // The new device's store takes the log and the laptop's chain, as it would in its rounds of sync.
+    Assert::IsTrue(scene.machine
+                     .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(
+                                             {.items = {scene.house.devices[CENTER].certificate, laptop.certificate}})})
+                     .outcome == Outcome::Done);
+    const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
+    Assert::IsTrue(took.outcome == Outcome::Done);
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) == Encoding::RecordVerdict::Taken);
+    Assert::IsTrue(scene.machine
+                     .AskAsStore(NEWCOMER, Encoding::TakeChain{.device = laptop.name,
+                                                               .stretch = {.start = {}, .items = items},
+                                                               .signatures = {suspension.signatures}})
+                     .outcome == Outcome::Done);
+    Assert::IsTrue(
+      scene.machine
+        .AskAsStore(NEWCOMER, Encoding::TakeChain{.device = laptop.name,
+                                                  .stretch = {.start = end,
+                                                              .items = {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}},
+                                                  .signatures = {signedLink}})
+        .outcome == Outcome::Done);
+    const Encoding::RecoveryState state = scene.Verdict();
+    Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified,
+                   L"the center's backup is on both nodes and was passed over, and the thief's is called verified");
+  }
+
+  TEST_METHOD(ReviewForgedHeadsDoNotPushOutTheOwnersHead)
+  {
+    CheckForgedHeads(64);
+  }
+
+  TEST_METHOD(ReviewWithoutForgedHeadsTheOwnersBackupIsWaitedFor)
+  {
+    CheckForgedHeads(0);
+  }
+
+private:
+  /// The laptop is stolen, and both nodes are honest and let it in. It backs up what it holds, the center's chain too, and
+  /// says of no link that it is a change. Beside that it puts heads under the center's name, with a number of that chain
+  /// above the center's own head: a node does not ask whose head it is given.
+  static void CheckForgedHeads(std::uint64_t _forgedCount)
+  {
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    const Household::Device& center = scene.house.devices[CENTER];
+    const Household::Device& laptop = scene.house.devices[LAPTOP];
+    const Encoding::BackupHead owners = scene.Heads(scene.backup).back();
+    const auto keep = [&scene](NodeAt& _node, NodeItemKind _kind, const Bytes& _bytes)
+    {
+      const NodeItemName name{.kind = _kind, .name = Encoding::NameOfNodeItem(_kind, _bytes)};
+      _node.store.items[{scene.house.identity, name}].bytes = _bytes;
+      return name.name;
+    };
+    const auto stretchOf = [](const Hash256& _device, const std::vector<Encoding::LinkedItem>& _items, const Bytes& _signatures)
+    {
+      Encoding::BackedChain stretch{.device = _device, .start = {}, .items = {}, .signatures = _signatures};
+      for (const Encoding::LinkedItem& item : _items)
+      {
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+      }
+      return *Encoding::WriteBackupRecord(stretch);
+    };
+
+    // The center went on after its backup, by one item, and the laptop has that from a sync.
+    std::vector<Encoding::LinkedItem> centerItems = scene.house.chains[CENTER].items;
+    centerItems.push_back({.kind = Encoding::LinkKind::BackupManifest, .name = owners.entry.item});
+    centerItems.push_back({.kind = Encoding::LinkKind::Call, .name = TestKey(91).Name()});
+    const Encoding::ItemLink centerEnd = *Encoding::FollowChain(center.name, {}, centerItems);
+    Assert::AreEqual(owners.entry.number + 1, centerEnd.number);
+    const Bytes centerSigned = center.workingKey.Sign(centerEnd.hash);
+    const std::vector<Encoding::LinkedItem> laptopItems{{.kind = Encoding::LinkKind::Call, .name = TestKey(92).Name()}};
+    const Encoding::ItemLink laptopEnd = *Encoding::FollowChain(laptop.name, {}, laptopItems);
+    const Bytes laptopSigned = laptop.workingKey.Sign(laptopEnd.hash);
+
+    std::vector<Encoding::BackedChainEnd> chains{
+      {.device = laptop.name,
+       .end = laptopEnd,
+       .stretches = {keep(scene.backup, NodeItemKind::Record, stretchOf(laptop.name, laptopItems, laptopSigned))}},
+      {.device = center.name,
+       .end = centerEnd,
+       .stretches = {keep(scene.backup, NodeItemKind::Record, stretchOf(center.name, centerItems, centerSigned))}}};
+    std::ranges::sort(chains, {}, &Encoding::BackedChainEnd::device);
+    const Encoding::ChainPlace place{.number = laptopEnd.number + 1, .previous = laptopEnd.hash};
+    const Hash256 manifest = keep(scene.backup, NodeItemKind::Record,
+                                  *Encoding::WriteBackupRecord(Encoding::BackupManifest{
+                                    .device = laptop.name,
+                                    .generation = 1,
+                                    .previous = {},
+                                    .place = place,
+                                    .takenAtNanoseconds = 1,
+                                    .logFrontier = {Crypto::HashOf(Crypto::HashKind::KeyEvent, scene.house.events.front().record)},
+                                    .credentialLists = {},
+                                    .chains = chains,
+                                    .objects = {}}));
+    const Bytes headSigned = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = laptop.name,
+       .generation = 1,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = manifest, .previous = place.previous},
+       .signatures = headSigned});
+    static_cast<void>(keep(scene.backup, NodeItemKind::Head, head));
+    static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, head));
+
+    // One manifest with a chain that is made up, and as many heads for it as push out the center's own.
+    std::vector<Encoding::LinkedItem> forgedItems = scene.house.chains[CENTER].items;
+    forgedItems.push_back({.kind = Encoding::LinkKind::Call, .name = TestKey(93).Name()});
+    const Encoding::ItemLink forgedEnd = *Encoding::FollowChain(center.name, {}, forgedItems);
+    const Encoding::ChainPlace forgedPlace{.number = forgedEnd.number + 1, .previous = forgedEnd.hash};
+    Assert::AreEqual(centerEnd.number, forgedPlace.number);
+    const Hash256 forgedStretch = keep(scene.backup, NodeItemKind::Record, stretchOf(center.name, forgedItems, centerSigned));
+    const Hash256 forged = keep(scene.backup, NodeItemKind::Record,
+                                *Encoding::WriteBackupRecord(Encoding::BackupManifest{
+                                  .device = center.name,
+                                  .generation = 2,
+                                  .previous = TestKey(95).Name(),
+                                  .place = forgedPlace,
+                                  .takenAtNanoseconds = 1,
+                                  .logFrontier = {TestKey(94).Name()},
+                                  .credentialLists = {},
+                                  .chains = {{.device = center.name, .end = forgedEnd, .stretches = {forgedStretch}}},
+                                  .objects = {}}));
+    for (std::uint64_t index = 0; index != _forgedCount; ++index)
+    {
+      const Bytes other = *Encoding::WriteBackupHead({.device = center.name,
+                                                      .generation = 2,
+                                                      .entry = {.number = forgedPlace.number,
+                                                                .kind = Encoding::LinkKind::BackupManifest,
+                                                                .item = forged,
+                                                                .previous = forgedPlace.previous},
+                                                      .signatures = {1, static_cast<std::uint8_t>(index)}});
+      static_cast<void>(keep(scene.backup, NodeItemKind::Head, other));
+      static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, other));
+    }
+
+    scene.ComeBack();
+    // The new device's store does not hold what the center's own backup names, and says so when it is asked.
+    const Hash256 lacked = Crypto::HashOf(Crypto::HashKind::KeyEvent, scene.house.events.back().record);
+    std::size_t askedCount = 0;
+    scene.machine.At(NEWCOMER).store.readForBackup = [&](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+      const bool isLacked = asked != nullptr && std::ranges::contains(asked->records, lacked);
+      askedCount += isLacked ? 1 : 0;
+      return Encoding::BackupHeld{.missingCount = isLacked ? 1u : 0u};
+    };
+    Assert::IsTrue(
+      scene.machine
+        .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials({.items = {center.certificate, laptop.certificate}})})
+        .outcome == Outcome::Done);
+    const auto take = [&scene](const Hash256& _device, const Encoding::ItemLink& _start, const std::vector<Encoding::LinkedItem>& _items,
+                               const Bytes& _signed)
+    {
+      const Encoding::ItemLink end = *Encoding::FollowChain(_device, _start, _items);
+      const auto taken = scene.machine.AskAsStore(
+        NEWCOMER, Encoding::TakeChain{.device = _device, .stretch = {.start = _start, .items = _items}, .signatures = {_signed}});
+      Assert::IsTrue(taken.outcome == Outcome::Done && ResultOf<Encoding::ChainTaken>(taken).signedUpTo == end.number);
+    };
+    take(center.name, {}, centerItems, centerSigned);
+    take(laptop.name, {}, laptopItems, laptopSigned);
+    take(laptop.name, laptopEnd, {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}, headSigned);
+    scene.Wait(300 * SECOND); // a head that does not hold is given up every two seconds
+    const auto state = scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified,
+                   L"the center's backup is on both nodes and was never looked at, and the backup is called verified");
+    Assert::IsTrue(_forgedCount != 0 || askedCount != 0, L"the center's own backup was not judged");
   }
 };
 

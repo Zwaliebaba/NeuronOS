@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <utility>
 #include <variant>
@@ -21,6 +22,20 @@ namespace Neuron::BrokerCore
 {
 namespace
 {
+
+/// Hands the variant's value to `_fn`, whatever its kind is. std::visit may throw, and nothing here does.
+template <class Variant, class Fn, std::size_t... Kinds>
+void ForKind(Variant& _variant, Fn&& _fn, std::index_sequence<Kinds...> /*_kinds*/) noexcept
+{
+  const auto apply = [&_fn](auto* _kind)
+  {
+    if (_kind != nullptr)
+    {
+      _fn(*_kind);
+    }
+  };
+  (apply(std::get_if<Kinds>(&_variant)), ...);
+}
 
 using Encoding::BackupVerdict;
 using Encoding::NodeItemKind;
@@ -171,7 +186,7 @@ void Restoring::Start(std::optional<Encoding::RecoveryNote>&& _note) noexcept
 {
   m_note = std::move(_note);
   m_parts.identity.isReadOnly = IsReading();
-  if (!IsReading())
+  if (!m_note || !m_note->isReadOnly)
   {
     return;
   }
@@ -183,6 +198,11 @@ void Restoring::Start(std::optional<Encoding::RecoveryNote>&& _note) noexcept
   m_openAtNanoseconds = m_parts.port.MonotonicNanoseconds();
 }
 
+bool Restoring::HasAnsweredFor(const Crypto::Hash256& _device) const noexcept
+{
+  return m_answeredFor.contains(_device);
+}
+
 bool Restoring::IsReading() const noexcept
 {
   return m_note && m_note->isReadOnly;
@@ -191,7 +211,7 @@ bool Restoring::IsReading() const noexcept
 std::vector<Encoding::KnownMachine> Restoring::Nodes() const noexcept
 {
   std::vector<Encoding::KnownMachine> nodes;
-  if (IsReading())
+  if (m_note && m_note->isReadOnly)
   {
     nodes.push_back({.keys = m_note->backup.node.keys, .address = m_note->backup.node.address});
     if (m_note->checkpoint)
@@ -278,17 +298,65 @@ void Restoring::Open() noexcept
                      {
                        m_eventNames.push_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record));
                      }
-                     Backup().List(NodeItemKind::Head, RESTORE_HEADS_MAX,
-                                   [this, later](std::optional<std::vector<Crypto::Hash256>>&& _names)
-                                   {
-                                     if (!_names)
-                                     {
-                                       later();
-                                       return;
-                                     }
-                                     ReadHeads(0, std::move(*_names), 0, {});
-                                   });
+                     m_isHeadListCut = false;
+                     m_isCheckpointLacking = false;
+                     ListHeads(0);
                    });
+}
+
+void Restoring::ListHeads(std::size_t _reader) noexcept
+{
+  // One more than is read, so that a list that was cut short shows.
+  m_readers[_reader]->List(NodeItemKind::Head, RESTORE_HEADS_MAX + 1,
+                           [this, _reader](std::optional<std::vector<Crypto::Hash256>>&& _names)
+                           {
+                             if (!_names)
+                             {
+                               OnHeadsRead(_reader, std::nullopt);
+                               return;
+                             }
+                             if (_names->size() > RESTORE_HEADS_MAX)
+                             {
+                               m_isHeadListCut = true;
+                               _names->resize(RESTORE_HEADS_MAX);
+                             }
+                             ReadHeads(_reader, std::move(*_names), 0, {});
+                           });
+}
+
+void Restoring::KeepHead(std::vector<Encoding::BackupHead>& _heads, Encoding::BackupHead&& _head) noexcept
+{
+  // Of one device the newest are kept, by the number its own chain gives: the names are hashes, so the heads come in no
+  // order, and a year of hourly backups is thousands of them.
+  // What a removed device signed above its cut is passed over anyway, and takes no place from what it signed below.
+  if (Rules::StandingOf(m_parts.identity.log.Judged(), _head.device).isRemoved && _head.entry.number > CutOf(_head.device))
+  {
+    return;
+  }
+  std::size_t count = 0;
+  Encoding::BackupHead* oldest = nullptr;
+  for (Encoding::BackupHead& held : _heads)
+  {
+    if (held.device == _head.device)
+    {
+      ++count;
+      oldest = oldest == nullptr || held.entry.number < oldest->entry.number ? &held : oldest;
+    }
+  }
+  if (count >= RESTORE_DEVICE_HEADS_MAX)
+  {
+    if (oldest->entry.number < _head.entry.number)
+    {
+      *oldest = std::move(_head);
+    }
+    return;
+  }
+  if (_heads.size() >= RESTORE_KEPT_HEADS_MAX)
+  {
+    m_isHeadListCut = true;
+    return;
+  }
+  _heads.push_back(std::move(_head));
 }
 
 void Restoring::ReadHeads(std::size_t _reader, std::vector<Crypto::Hash256>&& _names, std::size_t _next,
@@ -314,11 +382,15 @@ void Restoring::ReadHeads(std::size_t _reader, std::vector<Crypto::Hash256>&& _n
                     : std::expected<Encoding::BackupHead, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
       if (head)
       {
-        heads.push_back(std::move(*head));
+        KeepHead(heads, std::move(*head));
       }
       else if (_reader == 0)
       {
         m_hadMissing = true; // the backup node listed a head and does not have it
+      }
+      else
+      {
+        m_isCheckpointLacking = true; // it may be the newest, and then nothing says that the backup is old
       }
       ReadHeads(_reader, std::move(names), _next + 1, std::move(heads));
     });
@@ -356,16 +428,7 @@ void Restoring::OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encod
     }
     if (m_readers.size() == 2)
     {
-      m_readers[1]->List(NodeItemKind::Head, RESTORE_HEADS_MAX,
-                         [this](std::optional<std::vector<Crypto::Hash256>>&& _names)
-                         {
-                           if (!_names)
-                           {
-                             OnHeadsRead(1, std::nullopt);
-                             return;
-                           }
-                           ReadHeads(1, std::move(*_names), 0, {});
-                         });
+      ListHeads(1);
       return;
     }
   }
@@ -374,6 +437,7 @@ void Restoring::OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encod
   m_lastProgressNanoseconds = m_parts.port.MonotonicNanoseconds();
   m_judgeAtNanoseconds = m_lastProgressNanoseconds;
   std::vector<Crypto::Hash256> devices;
+  devices.reserve(m_sources.size());
   for (const auto& [device, source] : m_sources)
   {
     devices.push_back(device);
@@ -382,6 +446,26 @@ void Restoring::OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encod
   {
     LoadCandidate(device);
   }
+}
+
+bool Restoring::IsSuspendedOnly(const Crypto::Hash256& _device) const noexcept
+{
+  const Rules::DeviceStanding standing = Rules::StandingOf(m_parts.identity.log.Judged(), _device);
+  return standing.isSuspended && !standing.isRemoved;
+}
+
+bool Restoring::IsAnyPassedOverForASuspension() const noexcept
+{
+  // A removal is a root key's word and a suspension is any device's: a stolen device suspends the others below their
+  // backups, and its own would be the only one read. What is passed over for a suspension alone is said.
+  const auto isPassedOver = [this](const Encoding::BackupHead& _head)
+  { return _head.device != m_parts.identity.Self() && IsSuspendedOnly(_head.device) && _head.entry.number > CutOf(_head.device); };
+  if (m_checkpointHeads && std::ranges::any_of(*m_checkpointHeads, isPassedOver))
+  {
+    return true;
+  }
+  return std::ranges::any_of(m_sources,
+                             [&isPassedOver](const auto& _source) { return std::ranges::any_of(_source.second.heads, isPassedOver); });
 }
 
 std::uint64_t Restoring::CutOf(const Crypto::Hash256& _device) const noexcept
@@ -449,6 +533,7 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
     return;
   }
   source.isLoading = true;
+  source.wasTried = true;
   const Encoding::BackupHead& head = source.heads[source.candidate];
   Backup().ReadItem({.kind = NodeItemKind::Record, .name = head.entry.item},
                     [this, _device, number = source.loadNumber](Read _read, std::vector<std::uint8_t>&& _bytes)
@@ -612,13 +697,16 @@ void Restoring::Carry(const Crypto::Hash256& _device, std::span<const std::uint8
     _onCarried(Outcome::Unreachable, {}); // no backup of that device: it is as far away as a lost device is
     return;
   }
+  m_answeredFor.insert(_device);
   const auto request = Sync::ReadSyncRequest(_message);
   if (!request)
   {
     _onCarried(Outcome::Rejected, {});
     return;
   }
-  std::visit([this, &found, &_onCarried](const auto& _asked) { Answer(found->second, _asked, std::move(_onCarried)); }, *request);
+  ForKind(
+    *request, [this, &found, &_onCarried](const auto& _asked) { Answer(found->second, _asked, std::move(_onCarried)); },
+    std::make_index_sequence<std::variant_size_v<Sync::SyncRequest>>{});
 }
 
 void Restoring::Answer(Source& _source, const Sync::ListRecords& _asked, OnCarried&& _onCarried) noexcept
@@ -655,9 +743,9 @@ void Restoring::Answer(Source& _source, const Sync::FetchRecords& _asked, OnCarr
   Say(_onCarried, fetched);
 }
 
-void Restoring::FetchNext(std::shared_ptr<Sync::FetchRecords> _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber, std::size_t _next,
-                          std::size_t _bytes, std::shared_ptr<Sync::RecordsFetched> _fetched,
-                          std::shared_ptr<OnCarried> _onCarried) noexcept
+void Restoring::FetchNext(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber,
+                          std::size_t _next, std::size_t _bytes, const std::shared_ptr<Sync::RecordsFetched>& _fetched,
+                          const std::shared_ptr<OnCarried>& _onCarried) noexcept
 {
   Source* source = FindLoad(_device, _loadNumber);
   if (source == nullptr)
@@ -710,10 +798,10 @@ void Restoring::Answer(Source& _source, const Sync::CompareChains& _asked, OnCar
   comparing->loadNumber = _source.loadNumber;
   comparing->asked = _asked;
   comparing->onCarried = std::move(_onCarried);
-  CompareNext(std::move(comparing));
+  CompareNext(comparing);
 }
 
-void Restoring::CompareNext(std::shared_ptr<Comparing> _comparing) noexcept
+void Restoring::CompareNext(const std::shared_ptr<Comparing>& _comparing) noexcept
 {
   Comparing& comparing = *_comparing;
   Source* source = FindLoad(comparing.device, comparing.loadNumber);
@@ -837,7 +925,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchChanges& _asked, OnCarr
   fetching->asked = _asked;
   fetching->onCarried = std::move(_onCarried);
   static_cast<void>(_source);
-  fetching->goOn = [this](std::shared_ptr<Fetching> _fetching)
+  fetching->goOn = [this](const std::shared_ptr<Fetching>& _fetching)
   {
     Fetching& state = *_fetching;
     if (state.next == state.asked.names.size() || state.next == Sync::FETCHED_CHANGES_MAX || state.next == 4 * RESTORE_GETS_MAX ||
@@ -889,7 +977,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
   fetching->asked = _asked;
   fetching->onCarried = std::move(_onCarried);
   static_cast<void>(_source);
-  fetching->goOn = [this](std::shared_ptr<Fetching> _fetching)
+  fetching->goOn = [this](const std::shared_ptr<Fetching>& _fetching)
   {
     Fetching& state = *_fetching;
     if (state.next == state.asked.wanted.size() || state.next == Sync::WANTED_PIECES_MAX || state.next == RESTORE_GETS_MAX ||
@@ -1032,9 +1120,10 @@ void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
       continue;
     }
     Encoding::AskBackupHeld asked;
-    for (std::size_t place = list.firstIndex; place != list.firstIndex + list.count; ++place)
+    asked.records.reserve(list.count);
+    for (std::size_t listed = list.firstIndex; listed != list.firstIndex + list.count; ++listed)
     {
-      asked.records.push_back(source.credentials[place].credential);
+      asked.records.push_back(source.credentials[listed].credential);
     }
     source.isJudging = true;
     AskHeld(_device, number, std::move(asked), [index](Source& _source) { _source.lists[index].isHeld = true; });
@@ -1118,9 +1207,16 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
   for (const Encoding::BackupHead& head : *m_checkpointHeads)
   {
     const std::uint64_t cut = CutOf(head.device);
-    if (identity.log.FindDevice(head.device) == nullptr || head.device == identity.Self() || head.entry.number > cut)
+    if (identity.log.FindDevice(head.device) == nullptr)
     {
-      continue; // nobody's, or signed above a cut: a removed device's high number says nothing
+      // The checkpoint node took it from a machine its runner let in, and the log that came back does not know the
+      // device: the backup node may have left out the event that added it, and with it every newer backup.
+      isUnknown = true;
+      continue;
+    }
+    if (head.device == identity.Self() || head.entry.number > cut)
+    {
+      continue; // this device's own, or signed above a removal: a removed device's high number says nothing
     }
     const Crypto::Hash256 link = Encoding::LinkOf(head.device, {.number = head.entry.number, .previous = head.entry.previous},
                                                   Encoding::LinkKind::BackupManifest, head.entry.item);
@@ -1139,12 +1235,28 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
     {
       isStale = true; // a backup was made after the one that is here
     }
-    else if (cut == std::numeric_limits<std::uint64_t>::max())
+    else
     {
-      isUnknown = true; // perhaps under a working key whose certificate did not come back
+      // Perhaps under a working key whose certificate did not come back. Below a removal's cut too: many of these
+      // would else take the places of the one that says the backup is old.
+      isUnknown = true;
     }
   }
-  return isStale ? BackupVerdict::Stale : (isUnknown || coveredCount == 0 ? BackupVerdict::Unknown : BackupVerdict::Verified);
+  if (isStale)
+  {
+    return BackupVerdict::Stale; // known to be old, whatever else can't be said
+  }
+  // These turn verified into unknown and nothing else. A list that was cut short may lack the newest head on both
+  // nodes alike, a head the checkpoint can't give may be the newest, and what was passed over for a suspension may be
+  // the person's own. A device whose heads were tried and of whose backups none is whole: heads cost a writer nothing
+  // to make, and enough of them under another device's name take the places of that device's own.
+  const bool isAnyTriedInVain =
+    std::ranges::any_of(m_sources, [](const auto& _source) { return _source.second.wasTried && !_source.second.isComplete; });
+  if (isUnknown || coveredCount == 0 || m_isHeadListCut || m_isCheckpointLacking || isAnyTriedInVain || IsAnyPassedOverForASuspension())
+  {
+    return BackupVerdict::Unknown;
+  }
+  return BackupVerdict::Verified;
 }
 
 void Restoring::Judge() noexcept
@@ -1154,6 +1266,7 @@ void Restoring::Judge() noexcept
     return;
   }
   std::vector<Crypto::Hash256> devices;
+  devices.reserve(m_sources.size());
   for (const auto& [device, source] : m_sources)
   {
     devices.push_back(device);
@@ -1181,6 +1294,11 @@ void Restoring::Judge() noexcept
 
 void Restoring::KeepNote(std::function<void(bool)>&& _onKept) noexcept
 {
+  if (!m_note)
+  {
+    _onKept(false);
+    return;
+  }
   auto bytes = Encoding::WriteRecoveryNote(*m_note);
   if (!bytes)
   {
@@ -1205,6 +1323,10 @@ void Restoring::KeepNote(std::function<void(bool)>&& _onKept) noexcept
 
 void Restoring::Conclude(Encoding::BackupVerdict _verdict) noexcept
 {
+  if (!m_note)
+  {
+    return;
+  }
   const Encoding::RecoveryNote before = *m_note;
   m_note->verdict = _verdict;
   m_note->isReadOnly = _verdict != BackupVerdict::Verified;
@@ -1282,6 +1404,8 @@ Encoding::RecoveryState Restoring::State() const noexcept
     }
   }
   std::ranges::sort(state.toRemove);
+  std::ranges::copy_if(state.toRemove, std::back_inserter(state.suspended),
+                       [this](const Crypto::Hash256& _device) { return IsSuspendedOnly(_device); });
   return state;
 }
 
@@ -1292,7 +1416,7 @@ void Restoring::Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAns
     _onAnswer(Done(State()));
     return;
   }
-  if (!std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || !IsReading())
+  if (!std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || !m_note || !m_note->isReadOnly)
   {
     // A device is no machine that comes back, and one that is not reading has nothing to go on from.
     _onAnswer(Refused(static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));

@@ -111,6 +111,7 @@ public:
     world.StartAll();
     // Enough changes for several stretches of a chain, and chunks large enough for several parts.
     std::vector<Hash256> objects;
+    objects.reserve(3);
     for (int object = 0; object < 3; ++object)
     {
       objects.push_back(world.MustCreate(0));
@@ -130,10 +131,10 @@ public:
     }
   }
 
-  static void RequireEverything(const ObjectStoreCore::StoreIndex& _index, const Listed& listed, std::size_t _partBytesMax)
+  static void RequireEverything(const ObjectStoreCore::StoreIndex& _index, const Listed& _listed, std::size_t _partBytesMax)
   {
     const ObjectStoreCore::StoreIndex* index = &_index;
-    Assert::IsTrue(listed.partCount > 1 || _partBytesMax == ObjectStoreCore::ANSWER_PART_BYTES_MAX,
+    Assert::IsTrue(_listed.partCount > 1 || _partBytesMax == ObjectStoreCore::ANSWER_PART_BYTES_MAX,
                    L"everything went in one part, so the parts' ends were not tried");
 
     std::size_t changeCount = 0;
@@ -141,16 +142,16 @@ public:
     {
       changeCount += object.writes.size() + 1;
       // The change that made the object has the object's name. Without it no store takes the writes back in order.
-      Assert::IsTrue(listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = name}), L"an object's creation is in no part");
+      Assert::IsTrue(_listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = name}), L"an object's creation is in no part");
       for (const Hash256& write : object.writes)
       {
-        Assert::IsTrue(listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = write}), L"a change is in no part");
+        Assert::IsTrue(_listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = write}), L"a change is in no part");
       }
-      const auto told = std::ranges::find(listed.objects, name, &Encoding::BackedObject::object);
-      Assert::IsTrue(told != listed.objects.end(), L"an object's heads are in no part");
+      const auto told = std::ranges::find(_listed.objects, name, &Encoding::BackedObject::object);
+      Assert::IsTrue(told != _listed.objects.end(), L"an object's heads are in no part");
       Assert::IsTrue(std::ranges::equal(told->heads, object.heads));
     }
-    Assert::AreEqual(index->Objects().size(), listed.objects.size());
+    Assert::AreEqual(index->Objects().size(), _listed.objects.size());
 
     for (const auto& [device, chain] : index->Chains())
     {
@@ -158,41 +159,41 @@ public:
       {
         continue;
       }
-      const std::vector<Hash256>& items = listed.chains.at(device);
+      const std::vector<Hash256>& items = _listed.chains.at(device);
       Assert::AreEqual(chain.line.size(), items.size());
       for (std::size_t place = 0; place != items.size(); ++place)
       {
         Assert::IsTrue(items[place] == chain.line[place].item);
       }
-      const auto end = std::ranges::find(listed.ends, device, &Encoding::BackedChainEnd::device);
-      Assert::IsTrue(end != listed.ends.end() && end->end == chain.end, L"a chain's end is not as the index has it");
-      Assert::IsTrue(end->stretches == listed.stretches.at(device), L"a chain's end does not name the records of its stretches");
+      const auto end = std::ranges::find(_listed.ends, device, &Encoding::BackedChainEnd::device);
+      Assert::IsTrue(end != _listed.ends.end() && end->end == chain.end, L"a chain's end is not as the index has it");
+      Assert::IsTrue(end->stretches == _listed.stretches.at(device), L"a chain's end does not name the records of its stretches");
     }
     Assert::IsTrue(
-      std::ranges::any_of(listed.chains, [](const auto& _chain) { return _chain.second.size() > Encoding::BACKUP_CHAIN_ITEMS; }),
+      std::ranges::any_of(_listed.chains, [](const auto& _chain) { return _chain.second.size() > Encoding::BACKUP_CHAIN_ITEMS; }),
       L"no chain was longer than one stretch");
 
-    Assert::AreEqual(index->Items().size() + changeCount, listed.items.size());
+    Assert::AreEqual(index->Items().size() + changeCount, _listed.items.size());
     for (const auto& [item, held] : index->Items())
     {
       Assert::IsTrue(
-        listed.items.contains({.kind = static_cast<Encoding::NodeItemKind>(static_cast<std::uint8_t>(item.first)), .name = item.second}));
+        _listed.items.contains({.kind = static_cast<Encoding::NodeItemKind>(static_cast<std::uint8_t>(item.first)), .name = item.second}));
     }
     // Every credential is in a record, and the lists say where, in the order the store holds them.
-    Assert::AreEqual(listed.credentials.size(), listed.listedCredentials.size());
+    Assert::AreEqual(_listed.credentials.size(), _listed.listedCredentials.size());
     std::size_t place = 0;
     for (const auto& held : index->CredentialsHeld())
     {
-      if (listed.credentials.contains(held.name))
+      if (_listed.credentials.contains(held.name))
       {
-        Assert::IsTrue(listed.listedCredentials.at(place).credential == held.name);
-        Assert::IsTrue(listed.listedCredentials.at(place).record == listed.credentials.at(held.name));
+        Assert::IsTrue(_listed.listedCredentials.at(place).credential == held.name);
+        Assert::IsTrue(_listed.listedCredentials.at(place).record == _listed.credentials.at(held.name));
         ++place;
       }
     }
-    Assert::AreEqual(listed.credentials.size(), place);
-    Assert::IsFalse(listed.frontier.empty());
-    for (const Hash256& event : listed.frontier)
+    Assert::AreEqual(_listed.credentials.size(), place);
+    Assert::IsFalse(_listed.frontier.empty());
+    for (const Hash256& event : _listed.frontier)
     {
       Assert::IsTrue(index->HoldsRecord(event));
     }
