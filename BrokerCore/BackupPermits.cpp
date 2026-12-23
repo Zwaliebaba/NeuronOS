@@ -97,7 +97,8 @@ PermitVerdict JudgePermit(const KeyLog& _log, const Encoding::BackupPermit& _per
     // A key that was removed is told nothing more than a stranger.
     return isStanding ? PermitVerdict::Taken : PermitVerdict::Unknown;
   }
-  return isStanding && HoldsWhileContested(judged, _permit, permitName, fallbackSignature) ? PermitVerdict::Taken : PermitVerdict::Contested;
+  return isStanding && HoldsWhileContested(judged, _permit, permitName, fallbackSignature) ? PermitVerdict::Taken
+                                                                                           : PermitVerdict::Contested;
 }
 
 bool IsRemovedDevice(const KeyLog& _log, const Crypto::Hash256& _machine) noexcept

@@ -183,8 +183,9 @@ void NodeServing::CallStore(Open&& _open, Encoding::NodeStoreCall&& _call) noexc
 void NodeServing::ReadOn(const Crypto::Hash256& _holdingName, Holding& _holding) noexcept
 {
   _holding.isReading = true;
-  CallStore({.holding = _holdingName, .token = std::nullopt, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = true, .isKeepLog = false},
-            Encoding::NodeStoreReadLog{.holding = _holdingName, .start = _holding.readCount});
+  CallStore(
+    {.holding = _holdingName, .token = std::nullopt, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = true, .isKeepLog = false},
+    Encoding::NodeStoreReadLog{.holding = _holdingName, .start = _holding.readCount});
 }
 
 bool NodeServing::IsReadOrWaits(const Crypto::Hash256& _holdingName, Holding& _holding, Waiting& _asked) noexcept
@@ -271,10 +272,17 @@ void NodeServing::ServeWriter(const Encoding::ServedMachine& _entry, Holding& _h
   const bool isCheckpoint = _entry.right == Encoding::MachineRight::Checkpoint;
   const auto mayHold = [isCheckpoint](const Encoding::NodeItemName& _item)
   { return !isCheckpoint || _item.kind == Encoding::NodeItemKind::Head; };
-  Open open{.holding = _entry.holding, .token = _asked.token, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = false, .isKeepLog = false};
+  Open open{.holding = _entry.holding,
+            .token = _asked.token,
+            .verdicts = {},
+            .keptNames = {},
+            .spent = {},
+            .isStartRead = false,
+            .isKeepLog = false};
   if (auto* have = std::get_if<Encoding::NodeHave>(&_asked.request))
   {
-    CallStore(std::move(open), Encoding::NodeStoreHave{.holding = _entry.holding, .sender = _asked.machine, .items = std::move(have->items)});
+    CallStore(std::move(open),
+              Encoding::NodeStoreHave{.holding = _entry.holding, .sender = _asked.machine, .items = std::move(have->items)});
   }
   else if (auto* put = std::get_if<Encoding::NodePut>(&_asked.request))
   {
@@ -283,8 +291,9 @@ void NodeServing::ServeWriter(const Encoding::ServedMachine& _entry, Holding& _h
       Give(_asked.token, Encoding::NodePutAnswer{.status = NodeStatus::NotAllowed, .nextOffsetBytes = 0});
       return;
     }
-    CallStore(std::move(open), Encoding::NodeStorePut{
-                                 .holding = _entry.holding, .sender = _asked.machine, .roomBytes = _entry.roomBytes, .put = std::move(*put)});
+    CallStore(
+      std::move(open),
+      Encoding::NodeStorePut{.holding = _entry.holding, .sender = _asked.machine, .roomBytes = _entry.roomBytes, .put = std::move(*put)});
   }
   else if (const auto* get = std::get_if<Encoding::NodeGet>(&_asked.request))
   {
@@ -316,7 +325,8 @@ void NodeServing::ServeWriter(const Encoding::ServedMachine& _entry, Holding& _h
 
 void NodeServing::ServeReading(const Crypto::Hash256& _holdingName, Waiting&& _asked) noexcept
 {
-  Open open{.holding = _holdingName, .token = _asked.token, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = false, .isKeepLog = false};
+  Open open{
+    .holding = _holdingName, .token = _asked.token, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = false, .isKeepLog = false};
   if (const auto* get = std::get_if<Encoding::NodeGet>(&_asked.request))
   {
     CallStore(std::move(open), Encoding::NodeStoreGet{.holding = _holdingName, .sender = std::nullopt, .get = *get});
@@ -414,7 +424,8 @@ void NodeServing::ShowPermit(Waiting&& _asked) noexcept
   Give(_asked.token, Encoding::NodePermitAnswer{.status = status, .nodeTimeNanoseconds = _asked.nowNanoseconds});
 }
 
-void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding, std::uint64_t _token, const Encoding::NodeLogPut& _put) noexcept
+void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding, std::uint64_t _token,
+                         const Encoding::NodeLogPut& _put) noexcept
 {
   if (_holding.isKeeping)
   {

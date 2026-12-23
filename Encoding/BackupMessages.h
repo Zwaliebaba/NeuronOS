@@ -147,7 +147,7 @@ enum class NodeStatus : std::uint8_t
   Busy,       // more is on its way than the node holds at once: later it will be taken
   NotAllowed, // this machine may not ask this
   TimeWrong,  // a permission whose time is not now by the node's clock
-  Contested   // the identity is contested, and only its fallback key is let in
+  Contested   // the identity is contested, and a root key is let in only together with the fallback key
 };
 
 struct NodeHaveAnswer
@@ -203,7 +203,9 @@ struct NodeLogReadAnswer
 
 struct NodePermitAnswer
 {
-  NodeStatus status = NodeStatus::Done;  // Done, TimeWrong or Contested: anything else is not answered at all
+  /// Done; TimeWrong, Contested, or NotAllowed for a log the node can't judge whole, once a root key of the identity is
+  /// known to have signed; Busy when too many read already. Anybody else is not answered at all.
+  NodeStatus status = NodeStatus::Done;
   std::uint64_t nodeTimeNanoseconds = 0; // the node's clock, so that a wrong one can be seen
 
   bool operator==(const NodePermitAnswer&) const = default;
