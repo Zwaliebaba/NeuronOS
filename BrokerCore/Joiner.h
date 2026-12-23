@@ -13,11 +13,12 @@
 // events until it is handed them or the five minutes have passed.
 //
 // What it is handed, it judges by itself: the events have to be of the identity that the code was of, and an event
-// that counts among them has to add a device with this machine's keys. Then it draws a working key, signs its first
-// certificate with the keys it was added with, and commits the events, the certificate and its keys as a device's in
-// one commit. The broker starts again and finds an identity.
+// that counts among them has to add a device with this machine's keys. Then it keeps the log and becomes a device, in
+// the way BrokerCore/Adopting.h says, which a machine that comes back from a backup goes too. The broker starts again
+// and finds an identity.
 #pragma once
 
+#include "BrokerCore/Adopting.h"
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/Pairing.h"
@@ -39,12 +40,6 @@
 
 namespace Neuron::BrokerCore
 {
-
-/// How long the first certificate of a working key is in force. The device renews it as any other.
-inline constexpr std::uint64_t FIRST_CERTIFICATE_SECONDS = std::uint64_t{365} * 24 * 60 * 60;
-/// How much of a log goes into one commit of the store, which holds 64 entries: an event and its signatures are two.
-inline constexpr std::size_t COMMIT_PART_EVENTS_MAX = 30;
-inline constexpr std::size_t COMMIT_PART_BYTES_MAX = std::size_t{2} * 1024 * 1024;
 
 class Joiner
 {
@@ -75,15 +70,6 @@ private:
     Fetching,
     Adopting
   };
-  /// What the handed log comes to, once it was judged here.
-  struct Adoption
-  {
-    Crypto::Hash256 identity{};
-    Crypto::Hash256 device{};                          // this machine, by the event that adds it
-    Encoding::LogPosition position;                    // the lifts that its first certificate names
-    std::optional<std::vector<std::uint8_t>> withheld; // the record of the devices it was told are suspended
-    std::vector<Encoding::SignedRecord> events;        // what the store has yet to keep, in the order it takes them
-  };
   struct Attempt
   {
     PairingJoiner pairing;
@@ -95,7 +81,6 @@ private:
     std::uint64_t sendAtNanoseconds = 0; // when the next message goes, while none is on its way
     std::uint64_t waitNanoseconds = 0;   // how long after a message that was lost
     bool isAsking = false;
-    std::optional<Adoption> adoption;
   };
 
   [[nodiscard]] bool Begin(const Encoding::AskJoin& _join) noexcept;
@@ -105,16 +90,12 @@ private:
   /// False when the answer is not one this stage may get: then the join is over.
   [[nodiscard]] bool Take(Encoding::PeerAnswer&& _answer) noexcept;
   void Adopt() noexcept;
-  void CommitPart() noexcept;
-  void ReadKeys() noexcept;
-  void Finish(const Encoding::MachineKeys& _keys) noexcept;
   void GiveUp(std::string_view _why) noexcept;
 
   Platform::Port& m_port;
-  Neighbor& m_store;
   PeerSessions& m_sessions;
-  const TrustedClock& m_clock;
   const MachineSigner& m_signer;
+  Adopting m_adopting;
   std::optional<Attempt> m_attempt;
   std::uint64_t m_attemptNumber = 0; // so that what an earlier attempt asked is not taken for this one's
   bool m_hasEnded = false;

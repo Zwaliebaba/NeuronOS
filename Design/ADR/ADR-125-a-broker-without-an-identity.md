@@ -101,9 +101,15 @@ They are fixture-grade until key hardware seals them.
   stranger with new keys, and its old place in the log is lost with its keys. That was so before, and now it starts
   instead of ending.
 - The machine's own clock has no time floor: nothing signed has reached it.
-- **The joining was never run against the real object store.** The simulation plays the store, and was made to pair
-  each event with its own signatures and to forget a kept value, as the real one does. The first run of a whole
-  installation through a pairing needs a screen, or a tool that asks the runtime live.
+- **The joining runs between whole installations with the real object store**, simulated, since 2026-12-23
+  (`Tests/SystemTests/JoinedMachineTests`), with a stand-in for the screen. It was never run on two machines.
+- **An installation knows one address for all its other devices** (the launcher's `--peer`). So a third device joins,
+  but the three don't all reach each other: in the test the center is started with the new machine's address, and
+  does not reach the edge while it runs. A new machine also has to be started with the approving device's address,
+  beside typing it for the pairing, or it finds nobody after it has joined.
+- **Where a root key signed for the machine's keys before the second number is typed, the screen may get no answer to
+  that number**: the machine is a device at once, and its broker has started again. The screen has to ask what the
+  machine is, and not wait for the answer.
 - **Until it has synced with the device you sat at, the new device knows who is suspended only by name**, as that
   device told it. It
   takes none of them for a peer. It does not know of a suspension made after the log was read for it, as no device
@@ -128,3 +134,17 @@ handed over. `Tests/SystemTests/NewMachineTests`: a whole installation with an
 empty store starts with the real launcher, store, gate and runtime, stays up, stops when asked, and has the same
 keys after a restart and a power cut; beside the demonstrator's two installations it changes nothing. On Linux with g++
 and the sanitizers only: no Windows build has run it yet.
+
+`Tests/SystemTests/JoinedMachineTests`, between whole simulated installations with the real stores, gates and brokers,
+and the fixture's root key as the holder of the root key: after the demonstrator has run, a machine with an empty store
+joins the center by a code as a home device somebody sits at; before a root key has signed it holds nothing of the
+identity; then every change the center held comes to it by sync, and the certificate it signed goes to the center;
+after a restart of each, an event that a root key signs at the one reaches the other, both ways, which also shows that
+the new device's view of the log counts as fresh. With the link between the two cut after the joining, the test fails.
+With a log longer than one commit holds, the power is cut at the new machine when the first part is kept, when the
+record with its keys is first in its store, and when it has said that it is a device: each time it starts as nobody's
+machine with the keys it had, or as the device, and where it is nobody's a second pairing makes it the device without a
+second signature of the root key. One run, one seed, on Linux.
+
+The joining machine and the machine that comes back from a backup keep a log by the same code since then
+(`BrokerCore/Adopting`).

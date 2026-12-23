@@ -19,6 +19,8 @@
 #include "Encoding/SigningChain.h"
 #include "Platform/Port.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -26,6 +28,12 @@
 
 namespace Neuron::BrokerCore
 {
+
+/// How long the first certificate of a working key is in force. The device renews it as any other.
+inline constexpr std::uint64_t FIRST_CERTIFICATE_SECONDS = std::uint64_t{365} * 24 * 60 * 60;
+/// How much of a log goes into one commit of the store, which holds 64 entries: an event and its signatures are two.
+inline constexpr std::size_t COMMIT_PART_EVENTS_MAX = 30;
+inline constexpr std::size_t COMMIT_PART_BYTES_MAX = std::size_t{2} * 1024 * 1024;
 
 struct Adoption
 {

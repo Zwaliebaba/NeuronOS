@@ -1,0 +1,420 @@
+// Tests/SystemTests/JoinedMachineTests.cpp
+//
+// A machine with an empty store joins by a code (ADR-076, "Pairing by code"; ADR-125), between whole installations:
+// every object store, gate and broker runs as its own main runs it, and the stores are the real ones. The person is
+// played at both screens by the stand-in of Tests/SystemTests/Homes.h, and the holder of the root key by the fixture's
+// first root key.
+//
+// An installation knows one address at which it finds its other devices (the launcher's --peer). So the center is
+// started with the new machine's address, and the new machine with the center's. The edge stays the node it is and
+// reaches the center as before; the center does not reach the edge while this runs.
+#include "pch.h"
+#include "Tests/SystemTests/Homes.h"
+
+#include "BrokerCore/Adopting.h"
+#include "Crypto/KeyWrap.h"
+#include "Crypto/SigningKey.h"
+#include "Crypto/XWing.h"
+#include "Encoding/DeviceKeys.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
+
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::SystemTests
+{
+namespace
+{
+
+constexpr std::uint64_t FAR_AHEAD_SECONDS = 4'000'000'000; // the year 2096
+constexpr std::uint64_t NANOSECOND = 1;
+constexpr std::string_view NO_DEVICE_YET = "no device of anyone's yet";
+constexpr std::string_view CODE_LINE = "Pairing code: ";
+constexpr std::string_view IS_A_DEVICE_NOW = "This machine is a device of yours now";
+constexpr std::string_view BROKER_IS_READY = "The identity broker is ready. "; // as a device: a machine that is none says more
+
+/// The household at the moment a machine is to join: the center runs with the stand-in for the screen, and the new
+/// machine runs and is nobody's.
+struct Joining
+{
+  Homes homes{1};
+  std::size_t extraCount = 0;
+
+  /// The demonstrator has run first, so that the center holds an app's content and the edge's work.
+  void StartAfterTheDemonstrator()
+  {
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    homes.Stop(At::Center);
+    Start();
+  }
+  void Start()
+  {
+    homes.PutScreen(At::Center);
+    homes.SetPeer(At::Center, At::Newcomer);
+    homes.SetPeer(At::Newcomer, At::Center);
+    homes.Launch(At::Center);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, NO_DEVICE_YET, 60 * SECOND);
+  }
+
+  // ── The desks ──
+
+  template <class Result> [[nodiscard]] Result Pairing(At _at, const Encoding::PairingRequest& _request)
+  {
+    const Encoding::OwnerAnswer answer = homes.AskDesk(_at, Encoding::OwnerDesk::Pairing, *Encoding::WritePairingRequest(_request));
+    const auto result =
+      answer.outcome == PCode::Outcome::Done ? Encoding::ReadPairingResult(answer.body) : std::unexpected(Encoding::EncodingFault{});
+    if (!result || !std::holds_alternative<Result>(*result))
+    {
+      homes.Fail(std::format("the pairing desk did not do what it was asked: outcome {}, detail {}", static_cast<unsigned>(answer.outcome),
+                             answer.detail));
+    }
+    return std::get<Result>(*result);
+  }
+  template <class Result> [[nodiscard]] Result Identity(At _at, const Encoding::IdentityRequest& _request)
+  {
+    const Encoding::OwnerAnswer answer = homes.AskDesk(_at, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+    const auto result =
+      answer.outcome == PCode::Outcome::Done ? Encoding::ReadIdentityResult(answer.body) : std::unexpected(Encoding::EncodingFault{});
+    if (!result || !std::holds_alternative<Result>(*result))
+    {
+      homes.Fail(std::format("the identity desk did not do what it was asked: outcome {}, detail {}", static_cast<unsigned>(answer.outcome),
+                             answer.detail));
+    }
+    return std::get<Result>(*result);
+  }
+
+  // ── What the person does ──
+
+  /// The code the new machine shows last.
+  [[nodiscard]] std::uint32_t Code(std::size_t _shownBefore)
+  {
+    if (!homes.RunUntil([&] { return homes.LinesOf(At::Newcomer, CODE_LINE).size() > _shownBefore; }, 60 * SECOND))
+    {
+      homes.Fail("the joining machine showed no code");
+    }
+    const std::string line = homes.LinesOf(At::Newcomer, CODE_LINE).back();
+    const std::string_view digits = std::string_view(line).substr(line.find(CODE_LINE) + CODE_LINE.size(), 6);
+    std::uint32_t code = 0;
+    std::from_chars(digits.data(), digits.data() + digits.size(), code);
+    return code;
+  }
+  /// Everything the person types at both machines, up to the moment a root key is to sign. What the center admits.
+  [[nodiscard]] Encoding::AdmittedKeys TypeEverything()
+  {
+    const std::size_t shownBefore = homes.LinesOf(At::Newcomer, CODE_LINE).size();
+    const std::uint32_t number = Pairing<Encoding::PairingIsOpen>(At::Center, Encoding::AskOpenPairing{}).number;
+    static_cast<void>(Pairing<Encoding::JoinBegun>(At::Newcomer, Encoding::AskJoin{.address = AddressOf(At::Center), .number = number}));
+    const std::uint32_t code = Code(shownBefore);
+    // The machine shows its code before what it opened has arrived at the device, so a code typed at once may wait.
+    Encoding::CodeTyped typed = Pairing<Encoding::CodeTyped>(At::Center, Encoding::AskTypeCode{code});
+    for (int attempt = 0; attempt < 20 && typed.verdict == Encoding::CodeVerdict::Waiting; ++attempt)
+    {
+      homes.Wait(SECOND);
+      typed = Pairing<Encoding::CodeTyped>(At::Center, Encoding::AskTypeCode{code});
+    }
+    if (typed.verdict != Encoding::CodeVerdict::Matches || !typed.admitted)
+    {
+      homes.Fail(std::format("the code did not match: verdict {}", static_cast<unsigned>(typed.verdict)));
+    }
+    // The new machine takes the second number once the center has taken what it opened.
+    const Bytes confirm = *Encoding::WritePairingRequest(Encoding::AskConfirmJoin{typed.admitted->confirmation});
+    Encoding::OwnerAnswer answer = homes.AskDesk(At::Newcomer, Encoding::OwnerDesk::Pairing, confirm);
+    for (int attempt = 0; attempt < 20 && answer.outcome == PCode::Outcome::Rejected && !DeviceAt(At::Newcomer); ++attempt)
+    {
+      homes.Wait(SECOND);
+      answer = homes.AskDesk(At::Newcomer, Encoding::OwnerDesk::Pairing, confirm);
+    }
+    const auto confirmed =
+      answer.outcome == PCode::Outcome::Done ? Encoding::ReadPairingResult(answer.body) : std::unexpected(Encoding::EncodingFault{});
+    const auto* right = confirmed ? std::get_if<Encoding::JoinConfirmed>(&*confirmed) : nullptr;
+    // Where a root key has signed for its keys before, the machine is a device at once, and its broker has started
+    // again before the screen heard the answer.
+    if ((right == nullptr || !right->isRight) && !DeviceAt(At::Newcomer))
+    {
+      homes.Fail("the new machine did not take the second number");
+    }
+    return *typed.admitted;
+  }
+  /// The root key signs an event that the broker at one device prepared, and that device takes it. THE KEY IS NO SECRET.
+  Hash256 SignAt(At _at, const Encoding::KeyEventWish& _wish)
+  {
+    const Hash256 rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One).value_or(Hash256{});
+    const auto prepared = Identity<Encoding::EventPrepared>(_at, Encoding::AskPrepare{.rootKey = rootKey, .wish = _wish});
+    const auto event = FixtureCore::SignWithRootKey(FIXTURE_SEED, FixtureCore::FixtureRootKey::One, prepared.event);
+    Assert::IsTrue(event.has_value());
+    const auto submitted = Identity<Encoding::EventSubmitted>(_at, Encoding::AskSubmit{*event});
+    if (submitted.verdict != Encoding::RecordVerdict::Taken || !submitted.counts)
+    {
+      homes.Fail("an event that the root key signed does not count");
+    }
+    return Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event);
+  }
+  /// The event that adds the keys the code admitted, as a home device somebody sits at.
+  Hash256 Add(const Encoding::AdmittedKeys& _keys)
+  {
+    return SignAt(At::Center, Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                  .nodePlace = std::nullopt,
+                                                  .isInteractive = true,
+                                                  .signingKeys = _keys.signingKeys,
+                                                  .unwrappingKeys = _keys.unwrappingKeys});
+  }
+  /// One more event in the log: a node that is added and never runs. Its keys are no secret.
+  Hash256 AddANodeThatNeverRuns(At _at)
+  {
+    const std::string purpose = std::format("a node that never runs, {}", extraCount++);
+    const Hash256 seed = FixtureCore::FixtureSecret(FIXTURE_SEED, purpose);
+    const Crypto::SigningKey signing(seed);
+    const Crypto::PublicKeyView signingKey = signing.PublicKey();
+    const Crypto::XWingPrivateKey unwrapping{std::span<const std::uint8_t, Crypto::XWING_SEED_BYTES>(seed)};
+    const auto unwrappingKey = unwrapping.PublicKey();
+    return SignAt(_at, Encoding::AddDevice{
+                         .role = Encoding::DeviceRole::Node,
+                         .nodePlace = Encoding::NodePlace::OnPremises,
+                         .isInteractive = false,
+                         .signingKeys = {.keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519),
+                                                   .bytes = {signingKey.bytes.begin(), signingKey.bytes.end()}}}},
+                         .unwrappingKeys = {
+                           .keys = {{.algorithm = Crypto::WRAP_ALGORITHM_XWING, .bytes = {unwrappingKey.begin(), unwrappingKey.end()}}}}});
+  }
+
+  // ── What a machine is ──
+
+  /// The device the new machine's store says it is, if it says so.
+  [[nodiscard]] std::optional<Encoding::DeviceKeys> DeviceAt(At _at) const
+  {
+    const auto kept = homes.KeptAt(_at, Encoding::KEPT_DEVICE_KEYS);
+    const auto keys = kept ? Encoding::ReadDeviceKeys(*kept) : std::unexpected(Encoding::EncodingFault{});
+    return keys ? std::optional(*keys) : std::nullopt;
+  }
+  [[nodiscard]] bool HoldsEvent(At _at, const Hash256& _event) const
+  {
+    for (const Bytes& event : homes.KeyEventsAt(_at))
+    {
+      if (Crypto::HashOf(Crypto::HashKind::KeyEvent, event) == _event)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  /// Looks twice a second: reading a whole store at every step of the simulation would take the test's time.
+  [[nodiscard]] bool Becomes(const std::function<bool()>& _isSo, std::uint64_t _nanosecondsMax)
+  {
+    for (std::uint64_t waited = 0; waited < _nanosecondsMax; waited += SECOND / 2)
+    {
+      if (_isSo())
+      {
+        return true;
+      }
+      homes.Wait(SECOND / 2);
+    }
+    return _isSo();
+  }
+  void RequireEvent(At _at, const Hash256& _event, std::string_view _what)
+  {
+    if (!Becomes([&] { return HoldsEvent(_at, _event); }, 300 * SECOND))
+    {
+      homes.Fail(_what);
+    }
+  }
+  /// The new machine has become a device, and its installation runs again as one.
+  void RequireJoined(const Hash256& _device)
+  {
+    homes.RequireSaid(At::Newcomer, IS_A_DEVICE_NOW, 120 * SECOND);
+    const std::size_t readyBefore = homes.LinesOf(At::Newcomer, BROKER_IS_READY).size();
+    if (!homes.RunUntil([&] { return homes.LinesOf(At::Newcomer, BROKER_IS_READY).size() > readyBefore; }, 120 * SECOND))
+    {
+      homes.Fail("the new device's broker did not start again");
+    }
+    RequireIsTheDevice(_device);
+  }
+  void RequireIsTheDevice(const Hash256& _device)
+  {
+    const std::optional<Encoding::DeviceKeys> keys = DeviceAt(At::Newcomer);
+    if (!keys || keys->identity != Fixture().names.identity || keys->device != _device)
+    {
+      homes.Fail("the new machine's store does not say that it is the device that was added");
+    }
+    Assert::IsFalse(homes.KeptAt(At::Newcomer, Encoding::KEPT_MACHINE_KEYS).has_value(), L"it still holds its keys as nobody's machine");
+    Assert::IsTrue(HoldsEvent(At::Newcomer, _device), L"a device does not hold the event that adds it");
+  }
+  /// What the new device signed itself is at the center, and what a root key signs at the center now comes to it.
+  void RequireBothSync()
+  {
+    if (!Becomes(
+          [&]
+          {
+            const std::set<Bytes> there = homes.CredentialsAt(At::Center);
+            return std::ranges::all_of(homes.CredentialsAt(At::Newcomer), [&there](const Bytes& _held) { return there.contains(_held); });
+          },
+          300 * SECOND))
+    {
+      homes.Fail("the center does not hold the new device's certificate");
+    }
+    const Hash256 signedNow = AddANodeThatNeverRuns(At::Center);
+    RequireEvent(At::Newcomer, signedNow, "what a root key signed at the center did not reach the new device");
+  }
+};
+
+} // namespace
+
+TEST_CLASS(JoinedMachineTests)
+{
+public:
+  TEST_METHOD(AnEmptyInstallationJoinsTheCenterByACodeAndSyncsBothWays)
+  {
+    Joining joining;
+    joining.StartAfterTheDemonstrator();
+    Homes& homes = joining.homes;
+    const std::set<Hash256> held = homes.ChangesAt(At::Center);
+    Assert::IsTrue(held.size() >= 2, L"the center held nothing to hand on");
+
+    const Encoding::AdmittedKeys admitted = joining.TypeEverything();
+    Assert::IsTrue(admitted.signingKeys == homes.MachineKeysOf(At::Newcomer), L"the center admits other keys than the machine's");
+    // The code matched and the second number was typed, and that adds nothing: no root key has signed yet.
+    homes.Wait(10 * SECOND);
+    Assert::IsTrue(homes.KeyEventsAt(At::Newcomer).empty() && !joining.DeviceAt(At::Newcomer), L"it holds an identity before it was added");
+
+    const Hash256 device = joining.Add(admitted);
+    joining.RequireJoined(device);
+
+    // From the center to the new device: every key event, and every change the center held.
+    if (!joining.Becomes(
+          [&]
+          {
+            const std::set<Hash256> there = homes.ChangesAt(At::Newcomer);
+            return std::ranges::all_of(held, [&there](const Hash256& _change) { return there.contains(_change); });
+          },
+          300 * SECOND))
+    {
+      homes.Fail(std::format("the new device holds {} of the center's {} changes", homes.ChangesAt(At::Newcomer).size(), held.size()));
+    }
+    // From the new device to the center: the certificate of its working key, which it signed itself.
+    if (!joining.Becomes(
+          [&]
+          {
+            const std::set<Bytes> there = homes.CredentialsAt(At::Center);
+            return std::ranges::all_of(homes.CredentialsAt(At::Newcomer), [&there](const Bytes& _held) { return there.contains(_held); });
+          },
+          300 * SECOND))
+    {
+      homes.Fail("the center does not hold the new device's certificate");
+    }
+
+    // The new device is a home device somebody sits at: after a restart it prepares an event that a root key signs,
+    // which takes a view of the log that is fresh, and the center gets it.
+    homes.Stop(At::Newcomer);
+    homes.Launch(At::Newcomer);
+    const Hash256 atTheNewDevice = joining.AddANodeThatNeverRuns(At::Newcomer);
+    joining.RequireEvent(At::Center, atTheNewDevice, "what was signed at the new device after its restart did not reach the center");
+
+    // And the other way after the center started again.
+    homes.Stop(At::Center);
+    homes.Launch(At::Center);
+    const Hash256 atTheCenter = joining.AddANodeThatNeverRuns(At::Center);
+    joining.RequireEvent(At::Newcomer, atTheCenter, "what was signed at the center after its restart did not reach the new device");
+    Assert::IsTrue(homes.KeyEventsAt(At::Center) == homes.KeyEventsAt(At::Newcomer), L"the two devices hold different logs");
+  }
+
+  TEST_METHOD(APowerCutWhileItAdoptsLeavesAMachineThatIsNobodysOrADevice)
+  {
+    // The log is longer than one commit of the store holds, so the new machine keeps it in parts, and its keys as a
+    // device's with the last. The power goes at three moments of that.
+    enum class CutWhen : std::uint8_t
+    {
+      TheFirstPartIsKept,
+      TheKeysAreKept,
+      ItHasSaidSo
+    };
+    for (const CutWhen when : {CutWhen::TheFirstPartIsKept, CutWhen::TheKeysAreKept, CutWhen::ItHasSaidSo})
+    {
+      Joining joining;
+      joining.Start();
+      Homes& homes = joining.homes;
+      for (std::uint64_t count = 0; count <= BrokerCore::COMMIT_PART_EVENTS_MAX; ++count)
+      {
+        // An event that changes nothing here: no floor is lowered by a time that far ahead.
+        static_cast<void>(joining.SignAt(At::Center, Encoding::LowerTimeFloor{(FAR_AHEAD_SECONDS + count) * (SECOND / NANOSECOND)}));
+      }
+      const Hash256 device = joining.Add(joining.TypeEverything());
+      const bool wasReached = homes.RunUntil(
+        [&]
+        {
+          switch (when)
+          {
+          case CutWhen::TheFirstPartIsKept:
+            return !homes.KeyEventsAt(At::Newcomer).empty();
+          case CutWhen::TheKeysAreKept:
+            return homes.KeptAt(At::Newcomer, Encoding::KEPT_DEVICE_KEYS).has_value();
+          case CutWhen::ItHasSaidSo:
+            break;
+          }
+          return homes.HasSaid(At::Newcomer, IS_A_DEVICE_NOW);
+        },
+        120 * SECOND);
+      if (!wasReached)
+      {
+        homes.Fail("the new machine did not get as far as the power cut was meant for");
+      }
+      const std::size_t eventCount = homes.KeyEventsAt(At::Newcomer).size();
+      const std::size_t nobodysBefore = homes.LinesOf(At::Newcomer, NO_DEVICE_YET).size();
+      const std::size_t devicesBefore = homes.LinesOf(At::Newcomer, BROKER_IS_READY).size();
+      homes.CutPower(At::Newcomer);
+      homes.Launch(At::Newcomer);
+      if (!homes.RunUntil(
+            [&]
+            {
+              return homes.LinesOf(At::Newcomer, NO_DEVICE_YET).size() > nobodysBefore ||
+                     homes.LinesOf(At::Newcomer, BROKER_IS_READY).size() > devicesBefore;
+            },
+            120 * SECOND))
+      {
+        homes.Fail("after the power cut the new machine's broker did not start");
+      }
+      const bool isDevice = joining.DeviceAt(At::Newcomer).has_value();
+      Logger::WriteMessage(std::format("cut when {}: {} key events were kept, and it started as {}\n", static_cast<unsigned>(when),
+                                       eventCount, isDevice ? "a device" : "nobody's machine")
+                             .c_str());
+      if (isDevice)
+      {
+        Assert::IsTrue(homes.LinesOf(At::Newcomer, BROKER_IS_READY).size() > devicesBefore,
+                       L"it holds a device's keys and started as nobody's");
+      }
+      else
+      {
+        // Nobody's machine, with the keys it had: it serves nothing, and what it kept of the log makes it no device.
+        Assert::IsTrue(homes.LinesOf(At::Newcomer, NO_DEVICE_YET).size() > nobodysBefore,
+                       L"it holds no device's keys and started as a device");
+        Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_MACHINE_KEYS).has_value(), L"it lost the keys it is known by");
+        // The root key has signed for those keys already. The person types again, and it goes on from what it kept.
+        const std::size_t readyBefore = homes.LinesOf(At::Newcomer, BROKER_IS_READY).size();
+        static_cast<void>(joining.TypeEverything());
+        if (!homes.RunUntil([&] { return homes.LinesOf(At::Newcomer, BROKER_IS_READY).size() > readyBefore; }, 120 * SECOND))
+        {
+          homes.Fail("the second try did not make the machine a device");
+        }
+      }
+      joining.RequireIsTheDevice(device);
+      joining.RequireBothSync();
+    }
+  }
+};
+
+} // namespace Neuron::SystemTests
