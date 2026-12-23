@@ -1,9 +1,10 @@
 # ADR-041 — A touch for sensitive approvals
 
 **Status:** that a sensitive approval needs a security key, and every other one a click, is the
-owner's decision, 2026-12-23. What is marked *(proposed)* was chosen while recording it, and is for
-the owner to confirm: the list, that a touch is enough without the PIN, that there is no way around
-a missing key, when an approval ends, and what replacing a key does to the approvals it gave.
+owner's decision, 2026-12-23, and so is the list of which approvals are sensitive. What is marked
+*(proposed)* was chosen while recording it, and is for the owner to confirm: that a touch is enough
+without the PIN, that there is no way around a missing key, when an approval ends, and what replacing
+a key does to the approvals it gave.
 
 ## Context
 
@@ -24,16 +25,16 @@ is for approvals that a device of yours signs by itself today.
 | | Why | |
 |---|---|---|
 | **Every root-key event**: adding, removing or replacing, naming an heir, lifting a suspension, accepting held work, lowering the time floor, the accepted algorithms, rotating the recovery key, the switch, recovery | It already does, with the PIN | As it was |
-| **Marking a task not sensitive** | It releases everything the task ever held, and can't be undone once something has left | *(proposed)* |
-| **Letting a node host an active object of a sensitive task** | The node is handed keys, and can't be made to forget them | *(proposed)* |
-| **An approval that lets an agent spend money**, once for the approval and not for each payment under it | Money does not come back | *(proposed)* |
-| **Publishing or countersigning an app** | Its code then runs on your devices | *(proposed)* |
+| **Marking a task not sensitive** | It releases everything the task ever held, and can't be undone once something has left | Owner |
+| **Letting a node host an active object of a sensitive task** | The node is handed keys, and can't be made to forget them | Owner |
+| **An approval that lets an agent spend money**, once for the approval and not for each payment under it | Money does not come back | Owner |
+| **Publishing or countersigning an app** | Its code then runs on your devices | Owner |
 
-**Everything else takes a click** *(proposed)*. That includes letting an agent send what is not
+**Everything else takes a click** *(owner)*. That includes letting an agent send what is not
 sensitive, book without paying, or message somebody. These can do harm too. They are left out because
 they are frequent, and someone who touches a key many times a day stops reading what for.
 
-**What only takes authority away never needs the key** *(proposed)*: suspending a device, withdrawing
+**What only takes authority away never needs the key** *(follows)*: suspending a device, withdrawing
 an approval, marking a task sensitive, taking a machine out of a hosting set, switching off a revoker.
 These are what you do when something was stolen, and the key may be in the same bag. The price is the
 one [Identity.md](../Identity.md#held-for-review) already states: a thief can do them too.
