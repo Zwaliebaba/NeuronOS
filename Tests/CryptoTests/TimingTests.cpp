@@ -23,6 +23,7 @@
 #   include <chrono>
 #   include <cmath>
 #   include <cstdint>
+#   include <cstring>
 #   include <format>
 #   include <memory>
 #   include <random>
@@ -461,29 +462,12 @@ public:
 
     std::vector<SecretOperation> operations;
     operations.push_back(MakeDiag<64>("expand200", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); }));
-    operations.push_back(
-      MakeDiag<64>("expand64", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, std::span(_b.output).first(64)); }));
     operations.push_back(MakeDiag<64>("hmac-key", [](auto& _b) {
       const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
       Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
     }));
-    operations.push_back(MakeDiag<64>("hmac-message", [](auto& _b) {
-      const std::array<Piece, 3> message{Piece(_b.secret), Piece(), Piece(ONE)};
-      Crypto::HmacBlake2b(FIXED_KEY, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-    }));
-    operations.push_back(
-      MakeDiag<64>("blake2b", [](auto& _b) { _b.isDone = Crypto::Blake2b(_b.secret, std::span(_b.output).first(64)); }));
-    operations.push_back(
-      MakeDiag<64>("copy-plain", [](auto& _b) { _b.isDone = LocalExpand<Shape::Plain>(_b.secret, {}, _b.output); }));
-    operations.push_back(
-      MakeDiag<64>("copy-barrier", [](auto& _b) { _b.isDone = LocalExpand<Shape::Barrier>(_b.secret, {}, _b.output); }));
-    operations.push_back(MakeDiag<64>("copy-no-loop", [](auto& _b) { _b.isDone = LocalExpandFixed(_b.secret, {}, _b.output); }));
     operations.push_back(MakeDiag<64>("frame-adjacent", [](auto& _b) {
       AdjacentFrame frame;
-      _b.isDone = FrameExpand(frame, _b.secret, {}, _b.output);
-    }));
-    operations.push_back(MakeDiag<64>("frame-guarded", [](auto& _b) {
-      GuardedFrame frame;
       _b.isDone = FrameExpand(frame, _b.secret, {}, _b.output);
     }));
     // The work is the same whatever the secret is: the secret is sixteen bytes that lie behind the third piece and that
@@ -492,6 +476,50 @@ public:
       PlantedFrame frame;
       std::ranges::copy(_b.secret, frame.planted.begin());
       _b.isDone = FrameExpand(frame, FIXED_KEY, {}, _b.output);
+    });
+    // The same, but how many pieces there are is drawn anew for every call, from one to four, so that the processor can't
+    // know where the loop over them ends. The secret lies where the next piece would be. Nothing reads it.
+    const SecretOperation jitter = MakeDiag<16>("jitter", [](auto& _b) {
+      static std::uint64_t random = 88172645463325252u;
+      random ^= random << 13u;
+      random ^= random >> 7u;
+      random ^= random << 17u;
+      const std::size_t count = 1 + static_cast<std::size_t>((random >> 60u) % 4);
+      std::array<Piece, 6> slots{};
+      for (std::size_t index = 0; index < count; ++index)
+      {
+        slots[index] = Piece(ONE);
+      }
+      std::memcpy(static_cast<void*>(&slots[count]), _b.secret.data(), 16);
+      g_escape = &slots;
+      const HmacFunction hmac = g_hmac;
+      hmac(FIXED_KEY, std::span<const Piece>(slots.data(), count), std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+    });
+    // And with a loop written here, that reads one byte of each piece.
+    const SecretOperation jitterPlain = MakeDiag<16>("jitter-plain", [](auto& _b) {
+      static std::uint64_t random = 0x9E3779B97F4A7C15u;
+      random ^= random << 13u;
+      random ^= random >> 7u;
+      random ^= random << 17u;
+      const std::size_t count = 1 + static_cast<std::size_t>((random >> 60u) % 4);
+      std::array<Piece, 6> slots{};
+      for (std::size_t index = 0; index < count; ++index)
+      {
+        slots[index] = Piece(ONE);
+      }
+      std::memcpy(static_cast<void*>(&slots[count]), _b.secret.data(), 16);
+      g_escape = &slots;
+      const std::span<const Piece> pieces(static_cast<const Piece*>(g_escape), count);
+      std::uint32_t sum = 0;
+      for (const Piece piece : pieces)
+      {
+        if (!piece.empty())
+        {
+          sum += *static_cast<const volatile std::uint8_t*>(piece.data());
+        }
+      }
+      _b.output[0] = static_cast<std::uint8_t>(sum);
+      Crypto::HmacBlake2b(FIXED_KEY, pieces.first(1), std::span(_b.output).template first<Crypto::HMAC_BYTES>());
     });
     static std::vector<std::uint8_t> mapped(16384, 1);
     const std::uint64_t valid = reinterpret_cast<std::uint64_t>(mapped.data() + 8192);
@@ -511,13 +539,15 @@ public:
                                      reinterpret_cast<std::uint64_t>(static_cast<HmacFunction>(g_hmac)))
                            .c_str());
     RandomInputs inputs;
-    for (int round = 0; round < 3; ++round)
+    for (int round = 0; round < 4; ++round)
     {
       for (const SecretOperation& operation : operations)
       {
         Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
       }
       Logger::WriteMessage(Levels(planted, pointers, inputs).c_str());
+      Logger::WriteMessage(Levels(jitter, pointers, inputs).c_str());
+      Logger::WriteMessage(Levels(jitterPlain, pointers, inputs).c_str());
     }
   }
 

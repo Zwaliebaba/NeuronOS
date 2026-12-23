@@ -2,15 +2,12 @@
 import re
 import sys
 
-WANTED = re.compile(r"Hkdf|Hmac|Blake2bStream|Compress|SecureWipe|LocalExpand|FrameExpand|DiagnoseLevels")
+WANTED = re.compile(sys.argv[2] if len(sys.argv) > 2 else r"Hkdf|Hmac|Blake2bStream|Compress|SecureWipe|FrameExpand")
 blocks = []
 name = None
 lines = []
-with open(sys.argv[1], encoding="utf-16", errors="replace") as listing:
-    text = listing.read()
-if "\x00" in text or len(text) < 1000:
-    with open(sys.argv[1], encoding="utf-8", errors="replace") as listing:
-        text = listing.read()
+data = open(sys.argv[1], "rb").read()
+text = data.decode("utf-16") if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data.decode("utf-8", errors="replace")
 for line in text.splitlines():
     if line and not line.startswith(" ") and line.rstrip().endswith(":"):
         if name is not None:
