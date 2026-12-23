@@ -29,8 +29,15 @@ enum class SignatureAlgorithm : std::uint32_t
   SlhDsaSha2Small128 = 2,
   /// FIPS 186-5's ECDSA on P-256, checked only, for keys in a TPM (ADR-102). The hash is the digest itself: nothing hashes
   /// it again. A public key is SEC 1's uncompressed point, 65 bytes, and a signature is r and s, 64 bytes (ADR-103).
-  EcdsaP256 = 3
+  EcdsaP256 = 3,
+  /// What a security key signs, checked only, for root keys: ECDSA on P-256 over WebAuthn's authenticator data and client
+  /// data, which holds the hash (ADR-104). Crypto/SecurityKeySignature.h has the format, and says whether the key was
+  /// touched and had checked who touched it.
+  SecurityKeyP256 = 4
 };
+
+/// Whether this build can check `_algorithm`.
+[[nodiscard]] bool IsKnownSignatureAlgorithm(SignatureAlgorithm _algorithm) noexcept;
 
 // The ceilings a length from outside is checked against before anything is allocated for it (AGENTS.md R16, R28). They
 // are for the largest algorithm the design allows for, not for those above: ML-DSA-87's public key has 2,592 bytes, and
@@ -60,11 +67,13 @@ enum class SignatureFault : std::uint32_t
   /// "unsupported version" (Design/Failure.md), and never a no.
   UnsupportedAlgorithm,
   /// It did not: the signature is another key's, over another hash or of another algorithm than the key, or one of the
-  /// two is not a key or a signature at all.
+  /// two is not a key or a signature at all. VerifySignature also refuses a security key's signature that was made without
+  /// a touch or without the PIN (ADR-104).
   Refused
 };
 
-/// Whether `_signature` was made by `_publicKey` over `_hash`.
+/// Whether `_signature` was made by `_publicKey` over `_hash`, and, if the key is a security key, with a touch and its PIN.
+/// A caller for whom less is enough asks VerifySecurityKeySignature.
 [[nodiscard]] SignatureFault VerifySignature(const PublicKeyView& _publicKey, const Hash256& _hash,
                                              const SignatureView& _signature) noexcept;
 
