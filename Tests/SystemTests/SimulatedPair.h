@@ -22,6 +22,7 @@
 #include "Tests/SystemTests/DemonstratorComponents.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/FixtureCore/OwnerBox.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
 #include <algorithm>
@@ -143,6 +144,20 @@ public:
     m_simulation.AskToStop(Of(_side).launcher);
     static_cast<void>(m_simulation.RunUntil([&status] { return status().has_value(); }, 10 * SECOND));
     return status();
+  }
+
+  /// What the person at a machine's screen would ask, left for its identity broker by the fixture tool (ADR-076), and
+  /// what the broker answered before. The installation has to be stopped.
+  [[nodiscard]] FixtureCore::OwnerBoxes ExchangeOwnerBoxes(Side _side, const std::vector<std::vector<std::uint8_t>>& _requests)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    const auto boxes = FixtureCore::ExchangeOwnerBoxes(port, _requests, 30 * SECOND);
+    Assert::IsTrue(boxes.has_value(), L"the owner's requests must be left");
+    m_simulation.Crash(process);
+    return boxes.value_or(FixtureCore::OwnerBoxes{});
   }
 
   [[nodiscard]] SimulatedPlatform::Simulation& Simulation()
