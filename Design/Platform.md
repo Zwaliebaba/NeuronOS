@@ -309,7 +309,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Display and input**: the surface, the keys and the pointer as the contract states them. NeuronCore
   draws everything itself on that surface, and uses no controls of the platform *(owner's decision,
   2026-12-22)*. That is one code base for every platform, and is weak on accessibility and text input
-  at first.
+  at first. What is drawn there is settled
+  ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md),
+  [ADR-121](ADR/ADR-121-from-a-list-to-pixels.md)).
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
   or puts an old copy back. How a record is framed and made durable on Windows is settled
   (ADR-025, ADR-035), and so are damage in a store, which stops it from being opened
