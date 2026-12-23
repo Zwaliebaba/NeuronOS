@@ -5,7 +5,6 @@
     <ClCompile Include="CacheDeviceTests.cpp" />
     <ClCompile Include="CommitJudgeTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
-    <ClCompile Include="DayCountTests.cpp" />
     <ClCompile Include="ItemFetchingTests.cpp" />
     <ClCompile Include="ItemReadingTests.cpp" />
     <ClCompile Include="LargeStoreTests.cpp" />

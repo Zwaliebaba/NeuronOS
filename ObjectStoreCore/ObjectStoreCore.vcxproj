@@ -152,7 +152,6 @@
     </ClCompile>
     <ClCompile Include="ChainShape.cpp" />
     <ClCompile Include="CommitJudge.cpp" />
-    <ClCompile Include="DayCount.cpp" />
     <ClCompile Include="ContentKeeping.cpp" />
     <ClCompile Include="ItemFetching.cpp" />
     <ClCompile Include="IndexRecords.cpp" />
@@ -171,7 +170,6 @@
     <ClInclude Include="ChainShape.h" />
     <ClInclude Include="Choice.h" />
     <ClInclude Include="CommitJudge.h" />
-    <ClInclude Include="DayCount.h" />
     <ClInclude Include="ContentKeeping.h" />
     <ClInclude Include="ItemFetching.h" />
     <ClInclude Include="IndexRecords.h" />
