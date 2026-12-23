@@ -28,12 +28,24 @@ my code constant time?", 2017). This is for what the steps don't show: an instru
 on its numbers. It fails when |t| is above 10 in all three rounds with the same sign, so that a busy machine
 doesn't turn a build red.
 
-*Changed 2026-12-23, not yet reviewed by the owner.* Both kinds of secret are now fetched the same way, into one
-buffer and without a branch. Before, each kind lay in memory of its own. One run then gave HKDF a t of -14, -12 and
--20, a difference of 5 cycles in 17,200, and failed. Another had given -6 and -7. Three other runs of the same
-code, one of them on a processor as fast, stayed below 2.5, and the recorder saw the same steps for every secret. A time that depended on the
-secret would show in every run. What differed from run to run was likely where the secrets lay, which was not proven:
-the container did not show the difference either way.
+*Open since 2026-12-23, not yet reviewed by the owner.* **HKDF's time depends on its key by up to 17 cycles in 15,000,
+on two of the three processors measured, and nobody knows why.** The test failed for it on two CI runs. Both kinds of
+secret are now fetched the same way, into one buffer and without a branch, and that changed nothing. Then each kind was
+measured against each other kind, on four machines, three processes each:
+
+| HKDF, largest absolute t of six rounds a process | EPYC 7763 | EPYC 9V74 | EPYC 9V45 |
+|---|---|---|---|
+| The same key twice | 2.2 | 2.2 | 1.9 |
+| Two sets of 64 random keys | 3.1 | 2.9 | 2.6 |
+| One random key against another | 16.5 | 46.9 | 2.9 |
+| Zeros against 64 random keys | 26.8 | 6.9 | 2.7 |
+
+So the measurement is sound where the keys are alike, and single keys differ. The size and the sign change from process
+to process with the same code. The recorder saw the same instructions and addresses for every key it tried, so no step
+depends on the key, and what is left is something inside the processor. SHAKE256 showed nothing in the same runs. The
+content cipher reached a t of 10 on the EPYC 9V74 with the same key on both sides, so there the measurement itself is off
+by about 3 cycles. This is to be explained, or judged by the independent expert, before real secrets are stored. Until
+then the test can fail on some machines, for code that did not change.
 
 **3. Both are shown to work, in every run.** A branch, a table and a division that depend on a secret have to
 be found, and so has a comparison that stops at the first difference, by its time.
