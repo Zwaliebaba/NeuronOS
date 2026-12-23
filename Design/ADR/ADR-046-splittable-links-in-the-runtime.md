@@ -32,7 +32,8 @@ a retry may have, and who holds a handle given with a call that was not done.
   enters no slot, no memory and no step count.
 - **A call from outside across a splittable link must state its deadline**, or it is not entered.
 - **A call is named by two numbers**: which call into the instance is being served, from 1, and how
-  many calls across splittable links came before it meanwhile, from 0, reads included. The embedding
+  many writes across splittable links came before it meanwhile, from 0. Reads were counted too until
+  [ADR-116](ADR-116-looking-an-outcome-up.md) found a write repeated by it. The embedding
   program derives the intent from its record of the first and from the second. A retry carries the
   numbers of the call it repeats and takes none of its own, so the calls after it are numbered as
   they would have been. The hash that makes an intent's ID needs a kind of its own (AGENTS.md R28)
@@ -48,7 +49,8 @@ a retry may have, and who holds a handle given with a call that was not done.
   receiver's check is the one that counts.
 - **After *needs checking* a retry is answered inside the instance**, with *needs checking* and the
   same detail, and nothing goes out: that outcome means that the write is never sent again by
-  itself. Looking an outcome up is still deferred, so until then such a handle stays unresolved.
+  itself. The handle stays unresolved until the outcome is looked up
+  ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 - **Only a splittable link carries an unknown outcome.** Across a fused link one is still refused from
   a provided interface, and from a component still stops the instance as fault 8, because a fused
   link has no retry. A component in the middle resolves its write or says so in a result of its own.

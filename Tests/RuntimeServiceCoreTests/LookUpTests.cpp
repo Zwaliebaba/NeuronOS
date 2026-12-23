@@ -346,7 +346,11 @@ void CheckAnswers(Run& _run, const World& _world)
     }
   }
   rig.PassQuietly(2000 * ONE_SECOND);
-  Run run{.stepCount = rig.stepCount, .callCount = world.localSendCount, .postCount = world.sendCount, .writeCount = world.writeCount};
+  Run run{.stepCount = rig.stepCount,
+          .callCount = world.localSendCount,
+          .postCount = world.sendCount,
+          .writeCount = world.writeCount,
+          .broken = {}};
   Expect(run, world.instances.empty(), L"an instance was left running");
   const auto record = OpenedRecord(world.kept, RuntimeServiceCore::ActivationRecordName(world.programIntent));
   const auto* const program = record ? std::get_if<RuntimeServiceCore::ActivationRecord>(&*record) : nullptr;

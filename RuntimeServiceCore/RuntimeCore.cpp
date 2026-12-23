@@ -2160,7 +2160,8 @@ void RuntimeCore::NoteThatNothingHappened(Serving& _serving, PCode::Outcome _out
     {
       return;
     }
-    found = _serving.record.sent.insert(found, SentNote{.callNumber = callNumber, .fingerprint = callOut.fingerprint});
+    found = _serving.record.sent.insert(found,
+                                        SentNote{.callNumber = callNumber, .fingerprint = callOut.fingerprint, .receiver = {}, .told = {}});
   }
   if (_serving.unsentCalls.contains(callNumber))
   {

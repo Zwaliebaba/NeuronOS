@@ -189,6 +189,8 @@ outcomes (AGENTS.md R22). The ones a caller meets:
   record holds stops the instance, and the object shows *pending*: sent on, it would carry other
   contents under an ID already used, and be rejected for ever. This costs one durable write per
   activation that calls out, and it asks of a component that it is deterministic between calls.
+  Reads don't count among the calls that name a write, so a watch that ends a turn earlier changes
+  nothing ([ADR-116](ADR/ADR-116-looking-an-outcome-up.md)).
 - **An activation that faults is answered for by the runtime**: *not committed* if it had sent no
   write of its own, *needs checking* if it had
   ([Components.md](Components.md#components-and-links)).

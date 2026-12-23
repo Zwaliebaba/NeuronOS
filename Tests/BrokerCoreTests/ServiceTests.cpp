@@ -702,7 +702,7 @@ public:
     Assert::AreEqual(before + 1, scene.Store().Number()); // and neither has a question
     Assert::IsTrue(Encoding::ReadCallRecord(scene.LastCall().call)->purpose == lookUp.purpose);
     lookUp.kept = scene.FirstSend().kept;
-    Refused(scene.machine.Ask(0, lookUp), DetailOf(Detail::BadValue)); // which leaves nothing to keep
+    Assert::IsFalse(Encoding::WriteRuntimeToBroker(lookUp).has_value()); // which leaves nothing to keep, so none can be written
   }
 
   TEST_METHOD(ACallThatCannotLeaveUsesNoNumber)

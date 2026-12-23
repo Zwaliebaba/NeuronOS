@@ -273,7 +273,7 @@ decisions in [The P-code machine](#the-p-code-machine). What writing the interpr
 beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), and is for the owner to
 confirm. Nothing in it has been measured.
 
-- **There are 122 instructions, numbered from 1 in the order below.** Number 0 is never an
+- **There are 123 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
 - **`a`, `b` and `c` are slots**, the three 16-bit fields of the word in that order. **`k` is the
   32-bit constant** of the other form, which has room for one slot beside it. An instruction that
@@ -493,6 +493,14 @@ on the bits.
 | 120 | `f64toi32u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 32-bit integer, rounded towards zero and saturating |
 | 121 | `f64toi64s` | `a` `b` | `a` = the binary64 number `b` as a signed 64-bit integer, rounded towards zero and saturating |
 | 122 | `f64toi64u` | `a` `b` | `a` = the binary64 number `b` as an unsigned 64-bit integer, rounded towards zero and saturating |
+
+**Looking an outcome up**
+
+It is last because its number is the newest. It charges the step counter as `calli` does.
+
+| No. | Name | Fields | What it does |
+|---|---|---|---|
+| 123 | `lookupi` | `a` `k` | Ask what became of the write on that handle that *needs checking*, without asking for the work. The slots are as for `calli`, and hold the call the write was made with. *Rejected* if there is no such write, if the call differs from it, or if it may still be retried |
 
 ## The component file
 
@@ -792,8 +800,8 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
   interface takes a deadline, and every write on one belongs to an intent, so the link kind and
   the operation's kind already say so.
 - **The runtime makes every intent, and an app never sees one.** It derives a write's intent from
-  the call the instance is serving and from how many calls the instance has made while serving
-  it, and stores it before anything is sent (AGENTS.md R22). An app can't make one up, use one
+  the call the instance is serving and from how many writes the instance has sent across splittable
+  links while serving it, and stores it before anything is sent (AGENTS.md R22). An app can't make one up, use one
   twice or confuse two.
 - **A call that the runtime itself makes gets a fresh intent**: starting an app, a key press, a
   timer. Everything an instance does happens inside a call that entered it, so every write has a
@@ -804,6 +812,10 @@ kind for an interface in front ([Objects.md](Objects.md#what-an-object-is)).
   `NC_RETRY(call)` ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)), and the runtime uses
   the intent it stored. `retryi` does not count as a new call, so the calls after it derive the
   same intents as they would have.
+- **After *needs checking*, the app asks what became of the call with `lookupi`**, in C
+  `NC_LOOK_UP(call)` ([ADR-116](ADR/ADR-116-looking-an-outcome-up.md)). It gets the reply that was
+  given, or *not committed* with a detail that says it never happens, or *needs checking* with one
+  that says it is still unknown. The first two resolve the write.
 - **A handle has at most one write whose outcome is unknown** *(follows)*. Until it is resolved,
   the handle allows nothing else ([Handles and protocol state](#handles-and-protocol-state)). A
   read has no intent, so one that is not answered leaves nothing to resolve, and the app calls again
@@ -993,8 +1005,11 @@ attribute; for any other compiler, to nothing.
 | 14 | `NcDetailFaulted` | not committed, needs checking | The other side faulted while serving the call |
 | 15 | `NcDetailNotPublished` | rejected | No publication of the app that you signed holds the component ([ADR-096](ADR/ADR-096-publishing-an-app.md)) |
 | 16 | `NcDetailLinkMismatch` | rejected | The app's links are not those its components declare ([ADR-097](ADR/ADR-097-starting-an-app.md)) |
+| 17 | `NcDetailNeverHappened` | not committed | The write that was looked up did not happen, and never will |
+| 18 | `NcDetailStillUnknown` | needs checking | What became of the write that was looked up is not known, or not to whoever was asked. It may be asked again |
+| 19 | `NcDetailRetryAllowed` | rejected | `lookupi` on a write that may still be retried |
 
-Numbers 17 to 255 are kept for NeuronCore.
+Numbers 20 to 255 are kept for NeuronCore.
 
 **An example**
 
@@ -1324,7 +1339,8 @@ the calls in between.
 - **After *timed out*, the state is unknown** ([Failure.md](Failure.md#outcomes)). The call may or
   may not have taken effect, so the protocol can't say which state the handle is in. Until the
   intent is resolved, the only calls allowed are the ones that resolve it: retrying under the same
-  intent, or looking the outcome up.
+  intent, or, once it *needs checking*, looking the outcome up
+  ([Failure.md](Failure.md#looking-an-outcome-up)).
 - **The answer to a retry says what became of the write, not of the attempt** *(follows)*. A retry
   that could not be sent, or was turned away before the receiver looked for the intent, has shown
   nothing about the first attempt, so the app is told *timed out* and never *unreachable* or *busy*
@@ -1386,7 +1402,6 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
-- **Looking an outcome up** when a retry is no longer allowed.
 - **The verifier's rules**, written so that each can be tested.
 - **The rest of floating point**: the routines an app's library provides, such as rounding to a
   whole number.
