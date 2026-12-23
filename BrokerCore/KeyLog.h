@@ -104,8 +104,10 @@ public:
   [[nodiscard]] bool IsAccepted(const Crypto::Hash256& _device) const noexcept;
   /// Devices that this one was told are suspended before it held the suspensions (ADR-125): a machine that joined by a
   /// code, until its first sync. None of them is accepted, whatever the events say. An empty list ends it.
-  void Withhold(std::vector<Crypto::Hash256> _devices) noexcept;
+  /// `_teller` is the device that said so, and whose log holds the suspensions.
+  void Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept;
   [[nodiscard]] const std::vector<Crypto::Hash256>& Withheld() const noexcept;
+  [[nodiscard]] const Crypto::Hash256& WithheldBy() const noexcept;
 
   enum class Membership : std::uint8_t
   {
@@ -196,6 +198,7 @@ private:
   std::set<Crypto::Hash256> m_takenSince; // taken since the store last dropped, and still held
   std::uint64_t m_revision = 0;
   std::vector<Crypto::Hash256> m_withheld;
+  Crypto::Hash256 m_withheldBy{};
   bool m_isJudged = true;
   bool m_isTakingFromOutside = false;
 };

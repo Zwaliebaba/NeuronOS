@@ -62,7 +62,7 @@ public:
 
   TEST_METHOD(TheDevicesAMachineWasToldAreSuspendedReadAsTheSecondWriterWroteThem)
   {
-    Encoding::WithheldDevices devices{.devices = {Name(0x21), Name(0x22)}};
+    Encoding::WithheldDevices devices{.teller = Name(0x20), .devices = {Name(0x21), Name(0x22)}};
     RequireSample(SAMPLE_DEVICES_WITHHELD, devices, Encoding::WriteWithheldDevices, Encoding::ReadWithheldDevices);
     std::ranges::reverse(devices.devices);
     RequireFault(EncodingFault::NotInOrder, Encoding::WriteWithheldDevices(devices));

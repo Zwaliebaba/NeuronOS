@@ -122,6 +122,7 @@ void IdentityReader::ReadWithheld() noexcept
                                      Fail("the list of devices that were suspended when this one joined can't be read");
                                      return;
                                    }
+                                   m_withheldBy = withheld->teller;
                                    m_withheld = std::move(withheld->devices);
                                  }
                                  ReadKeys();
@@ -299,7 +300,7 @@ void IdentityReader::SettleLog() noexcept
   {
     std::erase(m_withheld, m_keys->device);
   }
-  m_identity->log.Withhold(std::move(m_withheld));
+  m_identity->log.Withhold(std::move(m_withheld), m_withheldBy);
   m_withheld.clear();
 
   std::string_view reason;

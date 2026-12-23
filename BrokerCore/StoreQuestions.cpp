@@ -130,12 +130,13 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
   {
     // The round's key events were shown to this broker before the store asked this.
     m_parts.identity.syncs.Note(_question.device, m_parts.identity.clock.NowNanoseconds());
-    if (!m_parts.identity.log.Withheld().empty())
+    if (!m_parts.identity.log.Withheld().empty() && _question.device == m_parts.identity.log.WithheldBy())
     {
-      // This device joined by a code and was told who is suspended. It has now read the log of a device that it
-      // accepts to its end, so it holds the suspensions themselves, and goes by them from here on (ADR-125). If the
-      // store does not forget the list, the next start reads it and the next sync ends it again.
-      m_parts.identity.log.Withhold({});
+      // This device joined by a code and was told who is suspended. It has now read the log of the device that told
+      // it to its end, so it holds the suspensions themselves, and goes by them from here on (ADR-125). A round with
+      // another device does not do: that one may be behind. If the store does not forget the list, the next start
+      // reads it and the next such round ends it again.
+      m_parts.identity.log.Withhold({}, {});
       OnKeyLogChanged(m_parts);
       m_parts.committer.Commit(
         [](const Encoding::ChainPlace&)

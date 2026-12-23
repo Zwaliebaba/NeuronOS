@@ -31,10 +31,6 @@
 namespace Neuron::BrokerCore
 {
 
-/// What a device reads of its store to hand a joining machine its log. A machine takes no more (BrokerCore/Joiner.h).
-inline constexpr std::size_t PAIRING_LOG_EVENTS_MAX = 4096;
-inline constexpr std::size_t PAIRING_LOG_BYTES_MAX = std::size_t{4} * 1024 * 1024;
-
 class PairingDesk
 {
 public:

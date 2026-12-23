@@ -278,7 +278,7 @@ def broker_records():
       [ROOT_ONE + bytes(15) + u8(1) + u16(4000), PAIR + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4001)],
       key=lambda machine: group_name(machine[:-18])))),
     ("NoMachineKnown", "KnownMachines", VERSION + listed([])),
-    ("DevicesWithheld", "WithheldDevices", VERSION + listed([name(0x21), name(0x22)])),
+    ("DevicesWithheld", "WithheldDevices", VERSION + name(0x20) + listed([name(0x21), name(0x22)])),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),

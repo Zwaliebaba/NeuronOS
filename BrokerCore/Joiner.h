@@ -40,10 +40,6 @@ namespace Neuron::BrokerCore
 
 /// How long the first certificate of a working key is in force. The device renews it as any other.
 inline constexpr std::uint64_t FIRST_CERTIFICATE_SECONDS = std::uint64_t{365} * 24 * 60 * 60;
-/// What a machine takes as the key events of the identity it joins. A log that is larger can't be joined by a code yet.
-inline constexpr std::size_t JOIN_EVENTS_MAX = 4096;
-inline constexpr std::size_t JOIN_EVENT_BYTES_MAX = std::size_t{3} * 1024 * 1024;
-
 class Joiner
 {
 public:

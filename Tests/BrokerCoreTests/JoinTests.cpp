@@ -324,11 +324,20 @@ public:
   TEST_METHOD(TheJoiningMachineTakesNoLogOfAnotherIdentity)
   {
     // Whoever answers the machine hands it a log that truly adds its keys. It is taken only if it is the log of the
-    // identity that the code was of. `_named` is the identity the answer names; the log is the household's.
-    const auto joins = [](const Hash256& _named)
+    // identity that the code was of, and if whoever answered is a device of that log. `_named` is the identity the
+    // answer names; the log is the household's.
+    const auto joins = [](const Hash256& _named, bool _isAnswererOfTheLog)
     {
       Scene scene({CENTER, LAPTOP}, 0, 1, true);
       Household log = scene.house;
+      if (_isAnswererOfTheLog)
+      {
+        static_cast<void>(log.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                               .nodePlace = {},
+                                                               .isInteractive = true,
+                                                               .signingKeys = scene.attacker.Group(),
+                                                               .unwrappingKeys = Household::Wrapping(77)}));
+      }
       std::optional<Encoding::PairingOpen> opening;
       Held(scene.machine.around.stranger).answer = [&](const Session::RequestArrived& _arrived) -> std::optional<Bytes>
       {
@@ -372,8 +381,9 @@ public:
       }
       return true;
     };
-    Assert::IsTrue(joins(Household().identity), L"the log of the identity it was told is not taken");
-    Assert::IsFalse(joins(Filled(0x77)), L"the log of another identity is taken");
+    Assert::IsTrue(joins(Household().identity, true), L"the log of the identity it was told is not taken");
+    Assert::IsFalse(joins(Filled(0x77), true), L"the log of another identity is taken");
+    Assert::IsFalse(joins(Household().identity, false), L"a log was taken from somebody who is no device of it");
   }
 
   TEST_METHOD(AFloodOfStrangersStopsNeitherThePairingNorYourDevices)
@@ -587,6 +597,36 @@ public:
     Assert::IsFalse(scene.machine.ReachAsStranger(scene.joiner, joined), L"the new device takes a suspended device for a peer");
   }
 
+  TEST_METHOD(ReviewASyncWithADeviceThatIsBehindEndsNoSuspension)
+  {
+    // The edge is with a thief, and suspended. The new device was handed that suspension with the log.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    Stranger& thief = Held(scene.machine.around.stranger);
+    thief.device = EDGE;
+    thief.machineKey.reset();
+    thief.alsoPeers.clear();
+    scene.Start();
+    const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
+    scene.house.Show(suspension);
+    scene.Hear(suspension);
+    Assert::IsFalse(scene.machine.ReachAsStranger(scene.approver));
+
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    const Hash256 device = scene.Add(Held(typed.admitted));
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
+    scene.machine.At(scene.joiner).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
+
+    const Session::PeerName joined{.kind = Session::PeerKind::Device, .name = device};
+    thief.alsoPeers = {joined};
+    // The laptop is yours, was off for a week and has not heard of the suspension. The new device reads its log first.
+    Assert::AreEqual(std::ptrdiff_t{0}, std::ranges::count(scene.JoinerStore().events, suspension));
+    scene.machine.ReadLogOf(scene.joiner, scene.house.devices[LAPTOP].name);
+    Assert::IsFalse(scene.machine.ReachAsStranger(scene.joiner, joined), L"the new device has forgotten who is suspended");
+  }
+
   TEST_METHOD(ADeviceThatWasToldWhoIsSuspendedGoesByItsOwnLogAfterItsFirstSync)
   {
     Scene scene({CENTER, LAPTOP}, 0, 1);
@@ -605,11 +645,16 @@ public:
     StoreStandIn& store = scene.JoinerStore();
     const auto withheld = Encoding::ReadWithheldDevices(store.brokerValues.at(Encoding::KEPT_WITHHELD_DEVICES));
     Assert::IsTrue(withheld && withheld->devices == std::vector{scene.house.devices[EDGE].name});
+    Assert::IsTrue(withheld->teller == scene.house.devices[CENTER].name);
     Assert::AreEqual(std::ptrdiff_t{0}, std::ranges::count(store.events, suspension));
 
     // After a round that read the approving device's log to its end it holds what that device holds, and forgets the list.
     scene.machine.At(scene.joiner).isRestartAsked = true;
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }));
+    Assert::IsTrue(store.brokerValues.contains(Encoding::KEPT_WITHHELD_DEVICES));
+    // Not after a round with another device, which may not have heard of the suspension.
+    scene.machine.ReadLogOf(scene.joiner, scene.house.devices[LAPTOP].name);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, SECOND));
     Assert::IsTrue(store.brokerValues.contains(Encoding::KEPT_WITHHELD_DEVICES));
     scene.machine.ReadLogOf(scene.joiner, scene.house.devices[CENTER].name);
     Assert::IsTrue(scene.machine.RunUntil([&store] { return !store.brokerValues.contains(Encoding::KEPT_WITHHELD_DEVICES); }),

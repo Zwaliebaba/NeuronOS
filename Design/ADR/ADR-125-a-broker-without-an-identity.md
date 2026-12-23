@@ -47,14 +47,20 @@ the machine without an identity does (`BrokerCore/Joiner`).*
 - **Suspensions are left out, and what rests on one.** A suspension is an item of its signer's signing chain, and the
   store takes it only with that chain. Those events come with the first sync. The log is judged without them, as it
   will be at each start until then.
-- **The devices that those suspensions name are kept beside the log** (finding 14), in broker kept value 7, written by
-  the same commit. None of them is an accepted device here, whatever the events say: no session, no sync, nothing that
-  counts for freshness. Otherwise the new device would take a stolen device for one of yours, which is the one thing
-  a suspension is for. The list ends, and is forgotten, when a round of sync has read the log of a device that is
-  accepted to its end: then this device holds the suspensions themselves and their lifts. The names are not checked
-  against signatures, which need certificates that come by sync too. A name that is there wrongly keeps one device out
-  until the first sync, and only the device you sat at could have put it there. A device that was suspended and
-  lifted before the pairing is kept out for that long as well.
+- **The devices that those suspensions name are kept beside the log** (findings 14 and 17), in broker kept value 9,
+  written by the same commit, with the name of the device that handed the log over. None of them is an accepted
+  device here, whatever the events say: no session, no sync, nothing that counts for freshness. Otherwise the new
+  device would take a stolen device for one of yours, which is the one thing a suspension is for.
+- **The list ends, and is forgotten, after a round of sync that has read the log of the device that told it to its
+  end.** Then this device holds the suspensions themselves and their lifts. A round with another device of yours does
+  not end it: that one may have been off since before the suspension and hold none of it. The device that told is the
+  one whose keys the code was of, and the machine joins only if the log it was handed names those keys as an accepted
+  device.
+- The names are not checked against signatures, which need certificates that come by sync too. A name that is there
+  wrongly keeps one device out until that round, and only the device you sat at could have put it there. A device
+  that was suspended and lifted before the pairing is kept out for that long as well. **If the device that told is
+  removed before such a round, the names stay withheld at the new device for good**: remove those devices, or remove
+  the new one and add it again at another device.
 - **It makes its first working key** from the platform's generator, and the certificate is signed by the keys the
   machine was added with. So `BrokerCore/MachineSigner` now signs a second thing: this one certificate. It is in force
   for 365 days, as the fixture tool's are.
@@ -90,7 +96,8 @@ They are fixture-grade until key hardware seals them.
 - **The joining was never run against the real object store.** The simulation plays the store, and was made to pair
   each event with its own signatures and to forget a kept value, as the real one does. The first run of a whole
   installation through a pairing needs a screen, or a tool that asks the runtime live.
-- **Until its first sync the new device knows who is suspended only by name**, as the device you sat at told it. It
+- **Until it has synced with the device you sat at, the new device knows who is suspended only by name**, as that
+  device told it. It
   takes none of them for a peer. It does not know of a suspension made after the log was read for it, as no device
   does before a sync. More than 256 suspended devices, and it does not join.
 - The new device's store holds no certificate but its own. It learns the others from session proofs and by sync.
@@ -107,7 +114,7 @@ keys it does not hold; a flood of strangers during a pairing stops neither the p
 the number no pairing begins; a machine dials only when asked, and both sides stop after five minutes; only a device
 somebody sits at opens a pairing. From the attack review of this package (`/review/p46-findings.md`, findings 13
 to 16): whoever answers in the approving device's place after both numbers were typed is asked for nothing; a new
-device is no peer of a device it was told is suspended, and forgets the list after its first sync; a device suspended
+device is no peer of a device it was told is suspended, and forgets the list after a sync with the device that told it, and after no other; a device suspended
 during its pairing approves nothing more; an event that the store drops between two parts leaves no gap in what is
 handed over. `Tests/SystemTests/NewMachineTests`: a whole installation with an
 empty store starts with the real launcher, store, gate and runtime, stays up, stops when asked, and has the same
