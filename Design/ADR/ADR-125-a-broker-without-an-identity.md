@@ -71,8 +71,9 @@ the machine without an identity does (`BrokerCore/Joiner`).*
   a log. A start may find events and no keys: that is a machine that is no device yet, and it serves nothing. Then
   the broker ends with status 3 and the launcher starts it again, as after a lift.
 - **A second try goes on from what an earlier one left.** Before it keeps anything, the machine reads which key
-  events its store holds, and keeps none of them twice. If one of them is not of the log it was handed, they are of
-  another identity, and the machine gives up: its store has to be erased first. That is found only after a root key
+  events its store holds, and keeps none of them twice. If one of them is not in the log it was handed, it is of
+  another identity, or the log has dropped it as spent since, and the machine gives up: its store has to be erased
+  first. That is found only after a root key
   has added the machine, since nothing says earlier which identity it will be.
 - **If the store does not say that it kept the commit**, the broker ends all the same, and the next start goes by what
   the store holds: a device, or the machine it was.

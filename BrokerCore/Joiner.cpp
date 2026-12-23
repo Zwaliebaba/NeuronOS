@@ -436,10 +436,10 @@ void Joiner::Adopt() noexcept
                               .events = std::move(kept)};
   attempt.events.clear();
   // An earlier try may have left key events in the store: it keeps them in parts, and the keys with the last. What is
-  // there and is of this log is not kept twice. Anything else is of another identity, and this machine can't join
-  // over it.
+  // there and is in this log is not kept twice. Anything else is of another identity, or was dropped from this one's
+  // log as spent since, and this machine can't join over it.
   ReadStoredKeyEvents(m_port, m_store, PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
-                      [this, number = m_attemptNumber](std::optional<std::vector<Encoding::SignedRecord>>&& _held)
+                      [this, number = m_attemptNumber](StoredKeyEvents&& _held)
                       {
                         if (!m_attempt || number != m_attemptNumber || !m_attempt->adoption)
                         {
@@ -456,7 +456,7 @@ void Joiner::Adopt() noexcept
                           if (std::erase(events, held) == 0)
                           {
                             GiveUp("This machine was not made a device: its store holds key events of an earlier try that are "
-                                   "not of this identity. Erase its store and begin again.");
+                                   "not in the log it was handed. Erase its store and begin again.");
                             return;
                           }
                         }
