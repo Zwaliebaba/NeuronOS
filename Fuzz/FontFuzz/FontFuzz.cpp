@@ -1,6 +1,6 @@
 // Fuzz/FontFuzz/FontFuzz.cpp
 //
-// The fuzz target of the reader of a font's file (AGENTS.md §3; ADR-130). An input is a file. The seeds are
+// The fuzz target of the reader of a font's file (AGENTS.md §3; ADR-132). An input is a file. The seeds are
 // Build/FontSamples.py's.
 //
 // A face that is read keeps to the bounds the reader states, and its letters are in order. When a font set takes it, a

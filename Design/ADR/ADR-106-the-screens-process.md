@@ -49,7 +49,7 @@ The records' readers are in `Encoding` and fuzzed with the others.
 ### Its letters
 
 They were drawn by hand until the owner chose a font. They are IBM Plex now, and the four files are part of the program
-([ADR-130](ADR-130-the-font.md)).
+([ADR-132](ADR-132-the-font.md)).
 
 ### What it ends with
 

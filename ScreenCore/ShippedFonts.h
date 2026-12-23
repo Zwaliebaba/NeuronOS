@@ -1,6 +1,6 @@
 // ScreenCore/ShippedFonts.h
 //
-// What NeuronCore writes with: IBM Plex Sans and IBM Plex Mono, the owner's choice (ADR-130). An I has its bars, an l
+// What NeuronCore writes with: IBM Plex Sans and IBM Plex Mono, the owner's choice (ADR-132). An I has its bars, an l
 // its hook and a 1 its foot, because names are read here before something is approved.
 #pragma once
 

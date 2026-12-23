@@ -128,5 +128,5 @@ list that is slow by accident is within its time limit.
 
 ## What is left open
 
-- **Which font**, and the reader of its file: settled since, in [ADR-130](ADR-130-the-font.md). The tests here draw with a
+- **Which font**, and the reader of its file: settled since, in [ADR-132](ADR-132-the-font.md). The tests here draw with a
   dozen glyphs made for them.

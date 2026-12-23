@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/FontSamples.py: a writer of small font files, from the tables of OpenType 1.9 (ADR-130).
+"""Build/FontSamples.py: a writer of small font files, from the tables of OpenType 1.9 (ADR-132).
 
 It shares no code with Drawing/FontFile, and the letters are made up here: nothing in them comes from a font. It has two
 uses, as Build/DrawingSamples.py has for the lists:

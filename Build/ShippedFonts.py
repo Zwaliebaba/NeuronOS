@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/ShippedFonts.py: writes the font files in Fonts/ into C++, which is how they get into Screen.exe (ADR-130).
+"""Build/ShippedFonts.py: writes the font files in Fonts/ into C++, which is how they get into Screen.exe (ADR-132).
 
 The bytes are those of the file, eight to a number with the first one lowest, and nothing is left out or converted: the
 license keeps the name Plex for files that nobody changed.

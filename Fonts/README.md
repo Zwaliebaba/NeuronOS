@@ -1,7 +1,7 @@
 # The fonts NeuronCore ships
 
 NeuronCore writes with IBM Plex Sans and IBM Plex Mono, each regular and bold (owner decision,
-2026-12-23; [ADR-130](../Design/ADR/ADR-130-the-font.md)). They are IBM's, under the SIL Open Font License 1.1, whose text
+2026-12-23; [ADR-132](../Design/ADR/ADR-132-the-font.md)). They are IBM's, under the SIL Open Font License 1.1, whose text
 is in [LICENSE.txt](LICENSE.txt). Nothing else in this repository is under that license, and no other
 font may be added without the owner's approval (AGENTS.md R14).
 

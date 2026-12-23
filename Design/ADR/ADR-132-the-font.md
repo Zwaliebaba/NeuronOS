@@ -1,4 +1,4 @@
-# ADR-130 — The font, and how it is read
+# ADR-132 — The font, and how it is read
 
 **Status:** which font was decided by the owner on 2026-12-23. The rest is not yet reviewed by the owner.
 

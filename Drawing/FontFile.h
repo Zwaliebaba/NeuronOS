@@ -1,7 +1,7 @@
 // Drawing/FontFile.h
 //
 // Reads the letters of a font out of its file: the TrueType outlines and the measures of OpenType 1.9, and nothing that
-// Drawing does not use. There are no hints, no kerning, no ligatures and no variations (ADR-130). Every number in the
+// Drawing does not use. There are no hints, no kerning, no ligatures and no variations (ADR-132). Every number in the
 // file is held to the file's size and to the bounds below before it is used, so a damaged file is refused.
 #pragma once
 

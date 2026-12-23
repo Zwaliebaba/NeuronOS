@@ -45,7 +45,7 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
   DrawingFuzz     the seeds are Build/DrawingSamples.py's: lists of what to draw, behind the bytes that say where they go
                   (ADR-120).
 
-  FontFuzz        the seeds are Build/FontSamples.py's: small font files with letters that are made up (ADR-130).
+  FontFuzz        the seeds are Build/FontSamples.py's: small font files with letters that are made up (ADR-132).
 
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
