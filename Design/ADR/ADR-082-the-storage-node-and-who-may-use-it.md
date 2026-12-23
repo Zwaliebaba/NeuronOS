@@ -63,7 +63,9 @@ chain of backup manifests, your key-event log, and no chunk.
   another through the node. A laptop that was stolen and is still on the list reads back what it sent and already
   has, and nothing that the others stored since.
 - **A machine whose keys the log names as a removed device is served nothing more**, whatever the list says. A removal
-  is signed by a root key, so a thief can't turn this against the other devices.
+  is signed by a root key, so a thief can't turn this against the other devices. Whether a removal counts is asked of
+  the rules (`Rules::IsRemovalInForce`), as everywhere else: a removal that was contested and voided removes nobody
+  here either.
 - Reading back is how a device asks back what it stored before it publishes a backup manifest.
 
 ### Who may delete
@@ -105,23 +107,32 @@ nothing else.
    arrives an hour later ends it then.
 6. Until the signature is known to be a root key's of this identity, a refusal says nothing and ends the connection.
    After that it says why: the time, or that the identity is contested. On the worst day a wrong clock must not look
-   like a dead node.
+   like a dead node. To say "contested" the node checks the signature against any key that is or was a root key in
+   the log it holds, since while contested it can't say which of them stands. So a removed root key learns that the
+   identity is contested, which it could bring about itself, and nothing else.
 
 **Which keys the log lets in:**
 
 - **A root key that stands, while the log was judged whole and the identity is not contested.** Whole means that no
   layer was over its ceiling and nothing was left unjudged.
-- **While the identity is contested, no root key.** A root key that you removed can sign an event that contests its
-  own removal, and get it into the holding by a laptop that is still on the list. The rules then void both sides, and
-  the removed key would stand again. *This is the reviewer's recommendation, built as the coordinator asked, and not
-  yet confirmed by the owner.* It is in one place in the code (`BrokerCore/BackupPermits`). What it costs: the same
-  thief can then keep you out of the quick way in, for as long as the contest lasts. The other choice lets a thief with
-  a removed root key copy the ciphertext for good.
-- **The fallback key, always.** The log commits to it from the inception, and no root key can contest it. A permission
-  it signed is taken also while the identity is contested. That shows the fallback key before the switch, which a
-  contested identity needs anyway ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)).
-- Beside both there is the keeper's list: a machine on it is let in as a writer, and whoever runs the node can copy
-  the holding out by hand.
+- **While the identity is contested, a root key together with the fallback key, and neither alone.** A root key that
+  you removed can sign an event that contests its own removal, and get it into the holding by a laptop that is still
+  on the list. The rules then void both sides, and the removed key would stand again. So while the log is contested a
+  permission needs two signatures: one of a root key the judged log gives, and one of the fallback key, which the
+  permission shows and the log has committed to from the inception. That is what a switch to new root keys asks for
+  too ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)), and a contested identity needs that switch anyway. *This
+  is the reviewer's recommendation, built as the coordinator asked, and not yet confirmed by the owner.* It is in one
+  place in the code (`BrokerCore/BackupPermits`). What it costs: a thief with a removed root key can keep you out of
+  the quick way in for as long as the contest lasts, and you need the paper with the fallback key. The other choice
+  lets that thief copy the ciphertext for good.
+- **The fallback key alone, never, and a fallback key that was shown, never again.** A switch shows the fallback key
+  to everyone who gets the log, and names the commitment to the next one. A fallback key that any switch in the held
+  log has shown is refused in a permission, whatever the judging says of that switch. While the identity is not
+  contested the fallback key is not asked for, so a permission does not spend it.
+- Beside both there is the keeper's list. A machine on it as a writer is let in as a writer. **The keeper can also
+  put a machine on it as a reader**: of one holding, until a date, and never to write. That is the way in when the
+  quick way is shut and the keeper is someone you can ask, and it replaces copying the holding out by hand. It rests
+  on the keeper alone, as the list does.
 
 **What the reader gets is what the node holds: ciphertext, signed records and the locked recovery key.** It opens
 nothing without the root key, and a root key is what the design already says is enough to get everything back.
@@ -130,7 +141,7 @@ What this accepts, and it is the part to decide:
 
 - **A root key you removed can still read from a node that was never sent the removal.** Your devices send the log
   first in every backup, so on an honest node that is from the removal to the next backup. Once the node has the
-  removal, the removed key is out, and what it does to contest that shuts every root key out and lets none in. A node
+  removal, the removed key is out, and what it does to contest that lets no root key in without the fallback key. A node
   that keeps an old log on purpose is the node itself, which has the ciphertext anyway. What the removed key gets is
   ciphertext, and the recovery key as it was locked for it. So **a root key that was lost and not destroyed is a
   reason to rotate the recovery key**, as the design says of a disclosed one. Nobody deletes, so what was locked for
@@ -208,9 +219,13 @@ broker's check for what leaves goes by that list.
 
 "Review security of device changes" read the first form of this before there was code
 (`/mnt/project-files/review/p25-adr082-findings.md`, eight findings). From it: key events are taken through the key
-log and are no items; no root key is let in while the identity is contested, and the fallback key is; a writer reads
+log and are no items; no root key alone is let in while the identity is contested; a writer reads
 only what it sent; a removed device is served nothing; a reading session ends with its permission and is judged again
 when the log changes; the order of the checks; a refusal that says why once the signer is known; and the PIN.
+
+A second look, at 03679f1, gave four more: while contested the fallback key counts only together with a root key; a
+fallback key that a switch has shown is never taken; the keeper can name a machine that may read one holding until a
+date; and how the node can say "contested" without knowing which root key stands.
 
 ## How it was tested
 
