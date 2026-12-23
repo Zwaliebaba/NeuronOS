@@ -691,9 +691,19 @@ public:
     Assert::IsTrue(scene.Store().chains.at(scene.Store().self).items.back() == Crypto::HashOf(Crypto::HashKind::Call, sent.call));
 
     Encoding::SendCall retry = scene.Send();
-    retry.purpose = Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY};
+    retry.purpose =
+      Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[CENTER].name};
     Assert::IsTrue(scene.machine.Ask(0, retry).outcome == Outcome::Done);
     Assert::AreEqual(before + 1, scene.Store().Number()); // a retry has no number of its own
+
+    Encoding::SendCall lookUp = scene.Send();
+    lookUp.purpose =
+      Encoding::LookUp{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[CENTER].name};
+    Assert::IsTrue(scene.machine.Ask(0, lookUp).outcome == Outcome::Done);
+    Assert::AreEqual(before + 1, scene.Store().Number()); // and neither has a question
+    Assert::IsTrue(Encoding::ReadCallRecord(scene.LastCall().call)->purpose == lookUp.purpose);
+    lookUp.kept = scene.FirstSend().kept;
+    Assert::IsFalse(Encoding::WriteRuntimeToBroker(lookUp).has_value()); // which leaves nothing to keep, so none can be written
   }
 
   TEST_METHOD(ACallThatCannotLeaveUsesNoNumber)
@@ -916,7 +926,8 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
-    const auto read = [&scene](const Hash256& _device) { return scene.machine.AskAsStore(0, Encoding::ReadSyncScope{_device}); };
+    const auto read = [&scene](const Hash256& _device)
+    { return scene.machine.AskAsStore(0, Encoding::ReadSyncScope{.device = _device, .hasReadLog = false}); };
     const auto home = read(scene.house.devices[LAPTOP].name);
     Assert::IsTrue(std::holds_alternative<Encoding::EveryObject>(ResultOf<Encoding::SyncScopeRead>(home).scope));
     // The creations are fetched from the store before the answer.

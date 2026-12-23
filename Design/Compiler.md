@@ -555,6 +555,8 @@ This section stands in for that ADR.
   retry of the write that is unresolved on its handle. The call is of a write on a splittable
   interface this component imports, and anything else is an error
   ([ADR-047](ADR/ADR-047-asking-for-a-retry-in-c.md)).
+- **`lookupi` is spelled `NC_LOOK_UP(call)`**, in the same way and under the same rules, and asks what
+  became of that write ([ADR-116](ADR/ADR-116-looking-an-outcome-up.md)).
 
 ## The stages
 

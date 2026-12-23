@@ -67,13 +67,18 @@ public:
   TEST_METHOD(TheRequestsAreTheKnownBytes)
   {
     const Encoding::CommitEntries everyKind{
-      .entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {0x33}}, Encoding::CommitKeyEvent{.event = {0x21}},
-                  Encoding::CommitCredentials{.credentials = {0x24}}, Encoding::CommitSignatures{.signatures = {0x23}},
-                  Encoding::CommitLink{.device = Name(0x11), .entry = SomeChainEntry()}, Encoding::CommitServedIntent{.served = Served()},
+      .entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {0x33}, .inheritedHead = {}},
+                  Encoding::CommitKeyEvent{.event = {0x21}}, Encoding::CommitCredentials{.credentials = {0x24}},
+                  Encoding::CommitSignatures{.signatures = {0x23}}, Encoding::CommitLink{.device = Name(0x11), .entry = SomeChainEntry()},
+                  Encoding::CommitServedIntent{.served = Served()},
                   Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Runtime, .value = TwoKeptValues()[0]},
                   Encoding::ForgetKeptValue{.name = Name(0x05)}}};
     RequireRequest(SAMPLE_COMMIT_ENTRIES, everyKind);
-    RequireRequest(SAMPLE_COMMIT_CREATION, Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {}}}});
+    RequireRequest(SAMPLE_COMMIT_CREATION,
+                   Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {}, .inheritedHead = {}}}});
+    RequireRequest(
+      SAMPLE_COMMIT_AS_HEIR,
+      Encoding::CommitEntries{.entries = {Encoding::CommitChange{.change = {0x31}, .manifest = {0x33}, .inheritedHead = Name(0x69)}}});
     RequireRequest(SAMPLE_COMMIT_DROP,
                    Encoding::CommitEntries{.entries = {Encoding::DropKeyEvents{.after = {Name(0x41)}, .names = {Name(0x42), Name(0x43)}}}});
     RequireRequest(SAMPLE_READ_KEY_EVENTS, Encoding::ReadKeyEvents{.start = 2});
@@ -95,6 +100,9 @@ public:
     RequireRequest(SAMPLE_KEEP_KEY_GRANT, Encoding::KeepKeyGrant{.grant = {0x35}});
     RequireRequest(SAMPLE_LIST_EPOCHS, Encoding::ListEpochs{.object = Name(0x68), .start = 3});
     RequireRequest(SAMPLE_READ_EPOCH, Encoding::ReadEpoch{.epoch = Name(0xA2), .keyGroup = Name(0xC0)});
+    RequireRequest(SAMPLE_READ_WRITES, Encoding::ReadWrites{.object = Name(0x68), .start = 4});
+    RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
+    RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -120,6 +128,10 @@ public:
     RequireAnswer(SAMPLE_EPOCHS_LISTED, Done<Answer>(Encoding::EpochsListed{.epochs = {Name(0xA2), Name(0xA4)}, .isLast = true}));
     RequireAnswer(SAMPLE_EPOCH_READ, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {}}));
     RequireAnswer(SAMPLE_EPOCH_READ_WITH_ITS_GRANT, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {0x35}}));
+    RequireAnswer(SAMPLE_WRITES_READ, Done<Answer>(Encoding::WritesRead{.changes = {{0x31}, {0x32}}, .count = 6, .isLast = true}));
+    RequireAnswer(SAMPLE_HELD_THROUGH_READ, Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49)}));
+    RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{}));
+    RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -131,7 +143,7 @@ public:
     RequireStoreRequest(SAMPLE_TAKE_CHAIN, SampleChain());
     RequireStoreRequest(SAMPLE_CARRY_SYNC,
                         Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
-    RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14)});
+    RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14), .hasReadLog = true});
     RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
     RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
     RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,

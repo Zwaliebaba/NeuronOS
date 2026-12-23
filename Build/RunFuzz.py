@@ -373,11 +373,13 @@ INSTANCE_SEED_STRINGS = 64
 INSTANCE_SEED_BYTES = 256
 
 # Programs for that component that random bytes seldom make: the calls member 0 makes, by the names of INSTANCE_CALLS and
-# with their parameters, each with how the calls that come out are answered. "again" is the call before it asked for
+# with their parameters, each with how the calls that come out are answered, a detail beside the outcome where it needs one.
+# "again" is the call before it asked for
 # again, and "serve" and "ask" are calls from outside of the operations it exports, with the bytes the target makes the
 # values from. Handles 1 and 2 are the tokens, 3 to 5 the journals, and those that arrive are numbered from 7. In the
 # bytes of a call from outside, a handle is 0 0 1: in its first state, and leading outside.
-DONE, NOT_CONFIRMED, BUSY, UNREACHABLE, REJECTED, TIMED_OUT, NEEDS_CHECKING = 1, 3, 8, 9, 10, 13, 14
+DONE, NOT_CONFIRMED, NOT_COMMITTED, BUSY, UNREACHABLE, REJECTED, TIMED_OUT, NEEDS_CHECKING = 1, 3, 6, 8, 9, 10, 13, 14
+NEVER, STILL_UNKNOWN = (NOT_COMMITTED, 17), (NEEDS_CHECKING, 18)
 ROOM, ROOM_COUNT = 0xDB, 0xDC  # what the target reads as the addresses 65624 and 65632
 # How many bytes of the input the results of a call take, where it is more than the one every answer takes.
 INSTANCE_RESULT_BYTES = {"Append": 2, "Read": 3, "Pass": 5, "PassAny": 5, "serve": 2, "ask": 2}
@@ -386,6 +388,12 @@ INSTANCE_SCRIPTS = (
   (("Append", (3,), TIMED_OUT), ("Open", (3,)), ("Append", (4,), DONE), ("Append", (3,)), ("RetryAppend", (3,), NOT_CONFIRMED),
    ("again", (), UNREACHABLE), ("Close", (3,))),
   (("Append", (3,), UNREACHABLE), ("Append", (3,), NEEDS_CHECKING), ("RetryAppend", (3,))),
+  # What became of it can then be asked for, and one of two answers frees the handle.
+  (("Append", (3,), TIMED_OUT), ("LookUpAppend", (3,)), ("RetryAppend", (3,), NEEDS_CHECKING), ("LookUpClose", (3,)),
+   ("LookUpAppend", (3,), STILL_UNKNOWN), ("LookUpAppend", (3,), UNREACHABLE), ("Append", (3,)), ("LookUpAppend", (3,), DONE),
+   ("LookUpAppend", (3,)), ("Append", (3,), DONE)),
+  (("Pass", (3, 3, 4, 5), NEEDS_CHECKING), ("LookUpPass", (3, 3, 4, 5), NOT_COMMITTED), ("Append", (4,)),
+   ("LookUpPass", (3, 3, 4, 5), NEVER), ("Append", (4,), DONE), ("Pass", (3, 3, 4, 5), DONE)),
   (("Open", (3,), TIMED_OUT), ("RetryClose", (3,)), ("RetryOpen", (3,), DONE)),
   (("PassAny", (3, 1, 3, 4, 5, 1, ROOM, 1, ROOM_COUNT), TIMED_OUT), ("RetryPassAny", (3, 1, 3, 4, 5, 0, ROOM, 1, ROOM_COUNT)),
    ("RetryPassAny", (3, 1, 3, 4, 5, 1, ROOM, 1, ROOM_COUNT), DONE)),
@@ -430,6 +438,7 @@ def instance_seed_text():
     text += function(f"Call{name}", "calli", place, operation, slots.split())
     if place == JOURNAL_PLACE:
       text += function(f"Retry{name}", "retryi", place, operation, slots.split())
+      text += function(f"LookUp{name}", "lookupi", place, operation, slots.split())
   return text
 
 
@@ -447,10 +456,11 @@ def script_bytes(script):
     elif name in ("serve", "ask"):
       program += bytes([0, 0, 1, 0 if name == "serve" else 1, *parameters])
     else:
-      program += bytes([6, 0, names.index(name if name.startswith("Retry") else f"Call{name}") + 1, *parameters])
-    called = called if name == "again" else name.removeprefix("Retry")
+      program += bytes([6, 0, names.index(name if name.startswith(("Retry", "LookUp")) else f"Call{name}") + 1, *parameters])
+    called = called if name == "again" else name.removeprefix("Retry").removeprefix("LookUp")
     for outcome in outcomes:
-      program += bytes([0, outcome, 0]) + bytes([1] * INSTANCE_RESULT_BYTES.get(called, 1) if outcome == DONE else [0])
+      outcome, detail = outcome if isinstance(outcome, tuple) else (outcome, 0)
+      program += bytes([0, outcome, detail]) + bytes([1] * INSTANCE_RESULT_BYTES.get(called, 1) if outcome == DONE else [0])
   return bytes(program)
 
 
@@ -641,10 +651,9 @@ def write_runtime_records(_arguments, seeds):
     "0100010a010000000000000000000000000000000000000000000000000000000000010b0100000000000000000000000000"
     "00000000000000000000000000000000010300000000000000020000000c0100000000000000000000000000000000000000"
     "00000000000000000000010c0200000000000000000000000000000000000000000000000000000000000102000000000000"
-    "00000000000d0100000000000000000000000000000000000000000000000000000000000101020000000000000000000000"
-    "0000000000000000000000000000000000000102000000000000000d02000000000000000000000000000000000000000000"
-    "0000000000000000010101000000000000000000000000000000000000000000000000000000000001010100000000010300"
-    "0000010203"
+    "00000000000d0100000000000000000000000000000000000000000000000000000000000101010200000000000000000000"
+    "00000000000000000000000000000000000000010000b49376e2fa180002000000000000000d020000000000000000000000"
+    "0000000000000000000000000000000000000100000000000000000001080e0000000101000000000103000000010203"
     ),
     "KeptIntent": b"\0" + bytes.fromhex(
     "01000202010000000000000000000000000000000000000000000000000000000000010a0200000000000000000000000000"

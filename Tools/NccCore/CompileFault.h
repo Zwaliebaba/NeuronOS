@@ -104,7 +104,7 @@ enum class CompileFault : std::uint32_t
   PartlyDefined = 903,   // a component defines some of an interface's operations and not all of them
   NotImported = 904,     // `NC_IMPORT` of an interface this component does not import
   CallOutOfOrder = 905,  // a call that no state its import's handle can be in where it stands allows (ADR-026)
-  BadRetry = 906,        // `NC_RETRY` of what is not a call of an import's write across a splittable link (ADR-047)
+  BadRetry = 906,        // `NC_RETRY` or `NC_LOOK_UP` of what is not a call of an import's write across a splittable link
 
   // Built in.
   BadBuiltIn = 1001, // a function marked as built in that ncc does not know, or a call of one it can't make

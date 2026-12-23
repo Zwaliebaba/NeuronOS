@@ -1,6 +1,6 @@
 // PCode/Opcode.h
 //
-// The instructions of P-code and their numbers (Design/Components.md, "The instructions"). There are 122, numbered
+// The instructions of P-code and their numbers (Design/Components.md, "The instructions"). There are 123, numbered
 // from 1 in the order of the design's tables, and number 0 is never an instruction. A number is part of this version
 // of P-code: changing one changes PCODE_VERSION, and PCodeTests holds every number written out a second time so that
 // a change here can't pass unnoticed.
@@ -149,10 +149,13 @@ enum class Opcode : std::uint16_t
   F64ToI32S = 119,
   F64ToI32U = 120,
   F64ToI64S = 121,
-  F64ToI64U = 122
+  F64ToI64U = 122,
+
+  // Calling, numbered last because it came last (ADR-116)
+  LookUpI = 123
 };
 
 inline constexpr std::uint16_t OPCODE_FIRST = 1;
-inline constexpr std::uint16_t OPCODE_LAST = 122;
+inline constexpr std::uint16_t OPCODE_LAST = 123;
 
 } // namespace Neuron::PCode

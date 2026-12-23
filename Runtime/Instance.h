@@ -20,6 +20,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "PCode/CallAttempt.h"
 #include "PCode/Fault.h"
 #include "PCode/Outcome.h"
 #include "Runtime/CallValues.h"
@@ -134,7 +135,7 @@ enum class AnswerStatus : std::uint32_t
   NoCallPending,  // the instance is not waiting for an answer
   NotAnOutcome,   // a number that is not one of the fixed outcomes
   UnknownOnFused, // an outcome that leaves the effect unknown, for a call of a fused interface
-  OnlyTheAttempt, // the call is a retry, and the outcome says that this attempt did nothing, not that the write did not
+  OnlyTheAttempt, // the call is a retry or a lookup, and the outcome says what became of the attempt, not of the write
   BadAnswer       // bytes and handles that are not the operation's results, or any with an outcome that has none
 };
 
@@ -171,11 +172,12 @@ struct OutgoingCall
   // The rest is for a call across a splittable link, and is zero for any other.
   std::uint64_t waitNanoseconds = 0; // how long the app will wait; PendingDeadline says until when
   // The two numbers that name the call, and that the embedding program derives a write's intent from: which call into
-  // the instance is being served, counted from 1, and how many calls across splittable links came before this one while
-  // serving it. A retry has the numbers of the call it repeats, which may have been made while serving an earlier one.
+  // the instance is being served, counted from 1, and how many writes across splittable links came before this one while
+  // serving it. A retry and a lookup have the numbers of the call they are about, which may have been made while serving
+  // an earlier one.
   std::uint64_t entryNumber = 0;
   std::uint64_t callNumber = 0;
-  bool isRetry = false; // `retryi`: the same write, asked for again under the intent it has
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
 };
 
 class Instance
@@ -228,11 +230,16 @@ public:
   /// included, since a provided interface is the runtime's own side. An answer that is refused changes nothing:
   /// the call is still pending, and the component never sees it.
   ///
-  /// An outcome that leaves the effect unknown is taken for a call across a splittable link only. After one a write is
-  /// unresolved, and its handle allows nothing but a retry. The answer to a retry speaks of the write and not of the
-  /// attempt: when an attempt could not be sent, or was turned away before the receiver looked for the intent, what
-  /// became of the write is as unknown as before, and *timed out* or *needs checking* is the answer. The outcomes that
-  /// can only be about the attempt are refused with OnlyTheAttempt (ADR-046).
+  /// An outcome that leaves the effect unknown is taken for a call across a splittable link only. After one a write
+  /// is unresolved, and its handle allows nothing but a retry, or a lookup after *needs checking*. The answer to a
+  /// retry speaks of the write and not of the attempt: when an attempt could not be sent, or was turned away before
+  /// the receiver looked for the intent, what became of the write is as unknown as before, and *timed out* or *needs
+  /// checking* is the answer. The outcomes that can only be about the attempt are refused with OnlyTheAttempt
+  /// (ADR-046).
+  ///
+  /// A lookup is answered in one of three ways and no other (ADR-116): an outcome whose effect is *done*, with the
+  /// results; *not committed* with the detail NeverHappened; or *needs checking*, after which the write is as unresolved
+  /// as it was.
   [[nodiscard]] AnswerStatus AnswerPending(PCode::Outcome _outcome, std::uint32_t _detail, std::span<const std::uint8_t> _answer,
                                            std::span<const PassedHandle> _handles = {}) noexcept;
 
@@ -293,7 +300,7 @@ private:
     std::uint64_t tag = 0;                  // of the binding, for a call of a provided interface
     bool isSplittable = false;
     bool isWrite = false;
-    bool isRetry = false;
+    PCode::CallAttempt attempt = PCode::CallAttempt::First;
     std::uint64_t waitNanoseconds = 0;
     std::uint64_t entryNumber = 0;
     std::uint64_t callNumber = 0;
@@ -320,14 +327,14 @@ private:
   [[nodiscard]] bool EnterFunction(std::uint32_t _componentIndex, std::uint32_t _functionNumber,
                                    std::span<const std::uint64_t> _arguments) noexcept;
 
-  // What a call or a retry on this handle is refused for before its values are looked at, as `calli` leaves it in a
+  // What a call, a retry or a lookup on this handle is refused for before its values are looked at, as `calli` leaves it in a
   // slot. Zero when it is not refused.
   [[nodiscard]] std::uint64_t RefusalBeforeValues(std::uint32_t _callerIndex, std::uint64_t _handleNumber, std::uint32_t _interfaceIndex,
-                                                  std::uint32_t _operationIndex, bool _isRetry) noexcept;
+                                                  std::uint32_t _operationIndex, PCode::CallAttempt _attempt) noexcept;
 
   // Whether the handles in m_handleValues may go with this call: None when they may.
   [[nodiscard]] PCode::Detail CheckPassedHandles(std::uint32_t _callerIndex, std::uint32_t _interfaceIndex, const Endpoint& _called,
-                                                 std::uint64_t _handleNumber, bool _isRetry) noexcept;
+                                                 std::uint64_t _handleNumber, bool _isOfUnresolvedWrite) noexcept;
 
   // True when the message and the handles in hand are those of the endpoint's unresolved write.
   [[nodiscard]] bool RepeatsUnresolvedWrite(std::uint32_t _callerIndex, const Endpoint& _called) noexcept;
@@ -375,7 +382,7 @@ private:
   std::uint64_t m_endpointCount = 0;
   std::uint64_t m_deadlineNanoseconds = DEADLINE_NONE; // of the call from outside that is being served
   std::uint64_t m_entryNumber = 0;                     // of that call, from 1
-  std::uint64_t m_callCount = 0;                       // the calls made across splittable links while serving it
+  std::uint64_t m_writeCount = 0;                      // the writes made across splittable links while serving it
   bool m_hasSentWrite = false;                         // and whether one of them was a write that may have been sent
   std::uint32_t m_current = 0;                         // the member that runs
   std::uint64_t m_stepCount = 0;

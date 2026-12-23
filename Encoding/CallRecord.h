@@ -48,11 +48,24 @@ struct Retry
 {
   Crypto::Hash256 intent{};
   std::uint64_t endsAtNanoseconds = 0;
+  Crypto::Hash256 boundTo{}; // the device the intent was first sent to. Another, an heir too, runs no retry it has no record of
 
   bool operator==(const Retry&) const = default;
 };
 
-using CallPurpose = std::variant<ReadPurpose, FirstSend, Retry>;
+/// A question about an intent that was sent, and no request for work: whoever gets it says what became of the intent, and
+/// starts nothing, whatever it knows (ADR-116). The call is otherwise the one that was sent, word for word, so that its
+/// fingerprint shows that the question is about this request.
+struct LookUp
+{
+  Crypto::Hash256 intent{};
+  std::uint64_t endsAtNanoseconds = 0;
+  Crypto::Hash256 boundTo{}; // the device the intent was first sent to, which alone can say that it never happens
+
+  bool operator==(const LookUp&) const = default;
+};
+
+using CallPurpose = std::variant<ReadPurpose, FirstSend, Retry, LookUp>;
 
 /// What the caller asks of a result (Design/Failure.md, "Evidence for results").
 enum class EvidencePolicy : std::uint8_t

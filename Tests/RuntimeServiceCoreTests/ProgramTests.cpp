@@ -63,7 +63,7 @@ struct Seen
                      .operation = RECORD,
                      .values = Bytes64(static_cast<std::uint64_t>(AMOUNT)),
                      .isSplittable = true,
-                     .isRetry = next != 0};
+                     .attempt = next != 0 ? PCode::CallAttempt::Retry : PCode::CallAttempt::First};
     }
     if (_replies[next].outcome != PCode::Outcome::TimedOut || retryCount == RETRY_COUNT_MAX)
     {
@@ -80,7 +80,7 @@ struct Seen
   {
     if (next == _replies.size())
     {
-      return AppCall{.handle = WATCH_HANDLE, .operation = 0, .values = Bytes64(version), .isSplittable = true, .isRetry = false};
+      return AppCall{.handle = WATCH_HANDLE, .operation = 0, .values = Bytes64(version), .isSplittable = true};
     }
     const AppReply& reply = _replies[next];
     if (reply.outcome == PCode::Outcome::TimedOut)

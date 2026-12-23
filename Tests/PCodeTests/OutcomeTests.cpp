@@ -75,6 +75,9 @@ public:
     Assert::AreEqual<std::uint32_t>(14u, static_cast<std::uint32_t>(Detail::Faulted));
     Assert::AreEqual<std::uint32_t>(15u, static_cast<std::uint32_t>(Detail::NotPublished));
     Assert::AreEqual<std::uint32_t>(16u, static_cast<std::uint32_t>(Detail::LinkMismatch));
+    Assert::AreEqual<std::uint32_t>(17u, static_cast<std::uint32_t>(Detail::NeverHappened));
+    Assert::AreEqual<std::uint32_t>(18u, static_cast<std::uint32_t>(Detail::StillUnknown));
+    Assert::AreEqual<std::uint32_t>(19u, static_cast<std::uint32_t>(Detail::RetryAllowed));
     Assert::AreEqual<std::uint32_t>(256u, PCode::DETAIL_FIRST_OF_AN_INTERFACE);
   }
 

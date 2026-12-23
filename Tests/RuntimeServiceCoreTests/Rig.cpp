@@ -54,7 +54,9 @@ void Rig::Crash()
   }
   m_openCalls.clear();
   m_localCalls.clear();
+  std::erase_if(m_late, [](const Late& _late) { return _late.isWrite; });
   m_world.Restart();
+  m_putBack += putBackAtCrashNanoseconds;
   // The launcher takes a moment, and no clock runs backwards over it.
   m_now += ONE_SECOND / 10;
   StartCore();
@@ -142,6 +144,10 @@ void Rig::Drain()
           {
             reply.values = std::get<Encoding::CallOutResults>(*read->results).values;
           }
+          if (found->second.fake.component == CALLER_COMPONENT)
+          {
+            m_world.toldToCaller[found->second.lastCallNumber].push_back(reply);
+          }
           found->second.fake.replies.push_back(std::move(reply));
           StepApp(answer->instance);
         }
@@ -165,10 +171,11 @@ void Rig::StepApp(std::uint64_t _number)
   if (const auto* callOut = std::get_if<Encoding::CallOut>(&move))
   {
     instance.lastCall = ++m_lastCall;
+    instance.lastCallNumber = callOut->callNumber;
     m_queue.emplace_back(CallToCore{.from = Neighbor::Instance,
                                     .instance = _number,
                                     .call = instance.lastCall,
-                                    .deadlineNanoseconds = m_now + 5 * ONE_SECOND,
+                                    .deadlineNanoseconds = m_now + instanceWaitNanoseconds,
                                     .record = Encoding::WriteInstanceToRuntime(*callOut).value_or(std::vector<std::uint8_t>{})});
     return;
   }
@@ -202,7 +209,57 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
   instance.fake.entered = std::get<Encoding::EnterInstance>(*request);
   instance.fake.replies.clear();
   instance.fake.splittableCount = 0;
+  instance.fake.lastNumbers.clear();
+  m_world.recordEnterCount += instance.fake.component == TALLY_COMPONENT && instance.fake.entered.interfaceIndex == TALLY_EXPORT &&
+                                  instance.fake.entered.operation == RECORD
+                                ? 1
+                                : 0;
   StepApp(_call.instance);
+}
+
+bool Rig::TakesFault(const RuntimeServiceCore::OutgoingCall& _call)
+{
+  bool isWrite = false;
+  if (_call.to == Neighbor::Store)
+  {
+    const auto request = Encoding::ReadRuntimeToStore(_call.record);
+    isWrite = request && std::holds_alternative<Encoding::CommitKeptValues>(*request);
+  }
+  else if (_call.to == Neighbor::Broker)
+  {
+    const auto request = Encoding::ReadRuntimeToBroker(_call.record);
+    isWrite = request && std::holds_alternative<Encoding::CommitVersion>(*request);
+  }
+  // One without a deadline waits for as long as the store runs, and a store that hangs is the launcher's to end.
+  if (!isWrite || _call.deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    return false;
+  }
+  // A service takes what one channel brings in the order it was sent, so an earlier write is made before this one.
+  for (const Late& late : m_late)
+  {
+    if (const auto* write = std::get_if<ToWorld>(&late.item); write != nullptr && write->call.to == _call.to)
+    {
+      Disregard(m_world.Serve(write->call.to, write->call.record));
+    }
+  }
+  std::erase_if(m_late, [&_call](const Late& _late)
+                { return std::holds_alternative<ToWorld>(_late.item) && std::get<ToWorld>(_late.item).call.to == _call.to; });
+  const std::uint64_t number = ++m_world.writeCount;
+  if (m_world.lateWrites.contains(number))
+  {
+    m_late.push_back({.atNanoseconds = m_now + lateNanoseconds, .item = ToWorld{_call}, .isWrite = true});
+  }
+  else if (m_world.lostWrites.contains(number))
+  {
+    Disregard(m_world.Serve(_call.to, _call.record));
+  }
+  else
+  {
+    return false;
+  }
+  m_unanswered[_call.tag] = _call.deadlineNanoseconds;
+  return true;
 }
 
 void Rig::Take(Item _item)
@@ -222,15 +279,35 @@ void Rig::Take(Item _item)
       if (const auto local = send != nullptr ? m_world.TakeLocalCall(*send) : std::nullopt)
       {
         const std::uint64_t number = ++m_lastCall;
-        m_openCalls.insert(number);
-        m_localCalls[number] = call.tag;
-        m_queue.emplace_back(CallToCore{.from = Neighbor::Broker,
-                                        .instance = 0,
-                                        .call = number,
-                                        .deadlineNanoseconds = call.deadlineNanoseconds,
-                                        .record = Encoding::WriteBrokerToRuntime(*local).value_or(std::vector<std::uint8_t>{})});
+        const bool isLate = m_world.lateLocalSends.contains(m_world.localSendCount);
+        CallToCore served{.from = Neighbor::Broker,
+                          .instance = 0,
+                          .call = number,
+                          .deadlineNanoseconds = isLate ? m_now + lateNanoseconds + 10 * ONE_SECOND : call.deadlineNanoseconds,
+                          .record = Encoding::WriteBrokerToRuntime(*local).value_or(std::vector<std::uint8_t>{})};
+        if (isLate || m_world.lostLocalReplies.contains(m_world.localSendCount))
+        {
+          m_unanswered[call.tag] = call.deadlineNanoseconds;
+        }
+        else
+        {
+          m_openCalls.insert(number);
+          m_localCalls[number] = call.tag;
+        }
+        if (isLate)
+        {
+          m_late.push_back({.atNanoseconds = m_now + lateNanoseconds, .item = std::move(served), .isWrite = false});
+        }
+        else
+        {
+          m_queue.emplace_back(std::move(served));
+        }
         return;
       }
+    }
+    if (TakesFault(call))
+    {
+      return;
     }
     bool isLate = false;
     if (call.to == Neighbor::Broker)
@@ -278,6 +355,12 @@ void Rig::Take(Item _item)
   }
   else if (const auto* call = std::get_if<CallToCore>(&_item))
   {
+    if (const auto request = call->from == Neighbor::Broker ? Encoding::ReadBrokerToRuntime(call->record)
+                                                            : std::unexpected(Encoding::EncodingFault::Truncated))
+    {
+      const auto* const serve = std::get_if<Encoding::ServeCall>(&*request);
+      m_world.startingCallCount += serve != nullptr && !std::holds_alternative<Encoding::LookUp>(serve->purpose) ? 1 : 0;
+    }
     m_core->OnCall(call->from, call->instance, call->call, call->deadlineNanoseconds, call->record, Moment());
   }
   else
@@ -293,6 +376,10 @@ bool Rig::PassTime(std::uint64_t _until)
   for (const auto& [tag, deadline] : m_unanswered)
   {
     next = std::min(next, deadline);
+  }
+  for (const Late& late : m_late)
+  {
+    next = std::min(next, late.atNanoseconds);
   }
   if (next == Ipc::NO_DEADLINE || next > _until)
   {
@@ -313,9 +400,34 @@ bool Rig::PassTime(std::uint64_t _until)
     m_core->OnCallEnded(tag, Ipc::CallEnd::TimedOut, Moment());
     Drain();
   }
+  for (std::size_t index = 0; index < m_late.size();)
+  {
+    if (m_late[index].atNanoseconds > m_now)
+    {
+      ++index;
+      continue;
+    }
+    const Late late = std::move(m_late[index]);
+    m_late.erase(m_late.begin() + static_cast<std::ptrdiff_t>(index));
+    if (const auto* write = std::get_if<ToWorld>(&late.item))
+    {
+      Disregard(m_world.Serve(write->call.to, write->call.record));
+    }
+    else
+    {
+      m_queue.push_back(late.item);
+    }
+  }
   m_core->OnTime(Moment());
   Drain();
   return true;
+}
+
+void Rig::PassQuietly(std::uint64_t _nanoseconds)
+{
+  const std::uint64_t until = m_now + _nanoseconds;
+  Run(_nanoseconds);
+  m_now = std::max(m_now, until);
 }
 
 void Rig::Run(std::uint64_t _horizonNanoseconds)

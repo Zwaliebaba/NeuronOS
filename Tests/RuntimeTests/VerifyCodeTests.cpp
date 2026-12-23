@@ -1,7 +1,7 @@
 // Tests/RuntimeTests/VerifyCodeTests.cpp
 //
 // The verifier's rules about instructions, against components written out as encoded instructions. The first tests
-// walk all 122 instructions with one table-driven component each; the rest are the instructions a row of the
+// walk all 123 instructions with one table-driven component each; the rest are the instructions a row of the
 // design's tables can't describe in full.
 #include "pch.h"
 #include "Crypto/HashKind.h"
@@ -159,6 +159,7 @@ bool ReadsSlotsAfter(std::uint32_t _opcode, char _field)
   case Opcode::CallPV:
   case Opcode::CallI:
   case Opcode::RetryI:
+  case Opcode::LookUpI:
     return _field == 'a';
   case Opcode::Compare:
     return _field == 'b';
@@ -172,7 +173,7 @@ bool ReadsSlotsAfter(std::uint32_t _opcode, char _field)
 TEST_CLASS(VerifyCodeTests)
 {
 public:
-  // ── All 122, by their rows ────────────────────────────────────────────────────────────────────────────────────
+  // ── All 123, by their rows ────────────────────────────────────────────────────────────────────────────────────
 
   TEST_METHOD(EveryInstructionIsAcceptedWithFieldsItsRowAllows)
   {
@@ -257,7 +258,7 @@ public:
 
   TEST_METHOD(ANumberThatIsNotAnInstructionIsRefused)
   {
-    for (const std::uint32_t opcode : {0u, 123u, 0x0100u, 0xFFFFu})
+    for (const std::uint32_t opcode : {0u, 124u, 0x0100u, 0xFFFFu})
     {
       ExpectFaultAt(VerifyFault::UnknownInstruction, 1, 0, WithCode({Fields(static_cast<Opcode>(opcode), 0, 0, 0), END_0}));
     }
@@ -449,7 +450,7 @@ public:
 
   TEST_METHOD(ACallAcrossAnInterfaceNamesOneInTheList)
   {
-    for (const Opcode call : {Opcode::CallI, Opcode::RetryI})
+    for (const Opcode call : {Opcode::CallI, Opcode::RetryI, Opcode::LookUpI})
     {
       ExpectAccepted(WithCode({Constant(call, 0, OperationOf(FUSED, 0)), END_0}));
       ExpectAccepted(WithCode({Constant(call, 0, OperationOf(FUSED, 1)), END_0}));
@@ -460,7 +461,7 @@ public:
 
   TEST_METHOD(ACallAcrossAnInterfaceNamesOneOfItsOperations)
   {
-    for (const Opcode call : {Opcode::CallI, Opcode::RetryI})
+    for (const Opcode call : {Opcode::CallI, Opcode::RetryI, Opcode::LookUpI})
     {
       ExpectFaultAt(VerifyFault::NoSuchOperation, 1, 0, WithCode({Constant(call, 0, OperationOf(FUSED, 2)), END_0}));
       ExpectFaultAt(VerifyFault::NoSuchOperation, 1, 0, WithCode({Constant(call, 0, OperationOf(FUSED, 0xFFFF)), END_0}));
@@ -473,6 +474,7 @@ public:
   {
     ExpectFaultAt(VerifyFault::InterfaceNotCallable, 1, 0, WithCode({Constant(Opcode::CallI, 0, OperationOf(SERVICE, 0)), END_0}));
     ExpectFaultAt(VerifyFault::InterfaceNotCallable, 1, 0, WithCode({Constant(Opcode::RetryI, 0, OperationOf(SERVICE, 0)), END_0}));
+    ExpectFaultAt(VerifyFault::InterfaceNotCallable, 1, 0, WithCode({Constant(Opcode::LookUpI, 0, OperationOf(SERVICE, 0)), END_0}));
     // An interface that is only named can be called: that is what its handles are for.
     ComponentBytes parts;
     const Bytes target = Join({Start(1, 1, 1, 0, "Target"), Operation("Go", 0, 0), Allowed()});
@@ -486,7 +488,7 @@ public:
 
   TEST_METHOD(ACallAcrossAnInterfaceHasItsArgumentsInTheFrame)
   {
-    for (const Opcode call : {Opcode::CallI, Opcode::RetryI})
+    for (const Opcode call : {Opcode::CallI, Opcode::RetryI, Opcode::LookUpI})
     {
       // Poke passes the handle and one number: two slots after a. In a frame of 8, a can be slot 5 and not slot 6.
       ExpectAccepted(WithCode({Constant(call, 5, OperationOf(FUSED, 0)), END_0}));

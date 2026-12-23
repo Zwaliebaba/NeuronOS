@@ -85,6 +85,13 @@ struct RuntimeSettings
   std::size_t waitingCallsMax = 16; // for one object; one more is *busy*
   /// The longest end of an intent this receiver accepts, counted from now.
   std::uint64_t longestEndSeconds = std::uint64_t{7} * 24 * 3600;
+  /// The skew the freshness rule allows between two of your devices. A lookup is told that an intent never happens only
+  /// once this much more than its end has passed (ADR-116). The broker's freshness period is as long.
+  std::uint64_t skewSeconds = std::uint64_t{24} * 3600;
+  /// The latest end of any intent this device has forgotten. Nothing is forgotten yet; what forgets will move it.
+  std::uint64_t forgottenThroughSeconds = 0;
+  /// Of how many intents the core remembers that a write of theirs may still arrive at the store.
+  std::size_t unsettledIntentsMax = 4096;
   /// The end a kept intent is given at the first attempt that is sent.
   std::uint64_t keptEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
   /// How long one wait for a device is, and the least time between two attempts of a kept intent.
@@ -92,7 +99,7 @@ struct RuntimeSettings
   std::uint64_t attemptGapNanoseconds = 1'000'000'000;
   /// The deadline of the call that tells an object what became of an intent it kept.
   std::uint64_t deliveryNanoseconds = std::uint64_t{30} * 1'000'000'000;
-  /// The end of the intents under which a program the installation starts writes, counted from its start.
+  /// The end of the intents under which a program the installation starts writes, counted from the first send of each.
   std::uint64_t programEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
 };
 
@@ -188,6 +195,7 @@ private:
     KeepChunk,
     Commit,
     CommitKept,
+    Close,
     Ignored,
     KeepingKey,
     ListKept,
@@ -282,6 +290,7 @@ private:
     std::vector<Crypto::Hash256> candidates;
     std::size_t nextCandidate = 0;
     bool isRetrySend = false;
+    std::uint64_t endsAtNanoseconds = 0; // of the intent, as the note of its first send has it
   };
 
   /// The last write an activation sent across a splittable link, which is what it may keep.
@@ -293,6 +302,7 @@ private:
     std::uint32_t operation = 0;
     std::vector<std::uint8_t> values;
     std::optional<Crypto::Hash256> receiver; // where it was sent, if it was
+    std::uint64_t endsAtNanoseconds = 0;     // and the end it was sent with
     bool isKept = false;
   };
 
@@ -388,6 +398,17 @@ private:
   void Admit(Serving& _serving) noexcept;
   void Begin(Serving& _serving) noexcept;
   void JudgeRecords(Serving& _serving) noexcept;
+  void AnswerFromRecord(Serving& _serving) noexcept;
+
+  // ── Looking an outcome up (ADR-116) ──
+  [[nodiscard]] static bool WritesToTheStore(const Serving& _serving, What _what) noexcept;
+  void JudgeLookUp(Serving& _serving) noexcept;
+  void Close(Serving& _serving) noexcept;
+  void OnClosed(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void LeaveUnsettled(const Serving& _serving) noexcept;
+  void LeaveUnsettledWhatIsOut(const Serving& _serving) noexcept;
+  void LookUpRemote(Serving& _serving, const SentNote* _note) noexcept;
+  void OnLookedUp(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept;
   void ReadObject(Serving& _serving) noexcept;
   void Prepare(Serving& _serving) noexcept;
   void Launch(Serving& _serving) noexcept;
@@ -421,6 +442,7 @@ private:
   void AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values = {}) noexcept;
   void AnswerInstance(std::uint64_t _instance, std::uint64_t _call, PCode::Outcome _outcome, std::uint32_t _detail,
                       std::vector<std::uint8_t> _values) noexcept;
+  void NoteThatNothingHappened(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
   void AbandonCallOut(Serving& _serving) noexcept;
   void ContinueCallOut(Serving& _serving) noexcept;
   void WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept;
@@ -468,6 +490,12 @@ private:
   std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
   std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
   EpochKeys m_epochKeys;
+  /// Intents of which a write to the store was asked for and got no answer: it may still arrive. A restart ends every
+  /// service together (ADR-057), and such a write with them, so this need not outlive the core.
+  std::set<Crypto::Hash256> m_unsettled;
+  bool m_hasLostTrack = false; // there were more than it remembers, so it says of no intent that it never happens
+  /// Intents of which the record that they never happen was asked for and may not have been stored. None is started.
+  std::set<Crypto::Hash256> m_closing;
   std::vector<std::uint64_t> m_early; // calls that came before the keeping key did
   static constexpr std::size_t EARLY_CALLS_MAX = 64;
 };

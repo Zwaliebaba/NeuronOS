@@ -10,6 +10,7 @@
     <ClCompile Include="KeyEpochTests.cpp" />
     <ClCompile Include="KeyEventLogTests.cpp" />
     <ClCompile Include="LogHarnessTests.cpp" />
+    <ClCompile Include="LookUpTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

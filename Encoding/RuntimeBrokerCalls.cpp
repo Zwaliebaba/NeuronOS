@@ -73,6 +73,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Optional(_find.epoch, [&_archive](auto& _epoch) { DescribeName(_archive, _epoch); });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OwnerAsks>& _asks) noexcept
+{
+  DescribeRecordBytes(_archive, _asks.request, OWNER_RECORD_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HostsFound>& _found) noexcept
 {
   _archive.List(_found.hosts, 0, HOSTS_MAX, [&_archive](auto& _host) { Describe(_archive, _host); });
@@ -121,6 +126,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Hash(_found.key);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OwnerAnswered>& _answered) noexcept
+{
+  DescribeRecordBytes(_archive, _answered.answer, OWNER_RECORD_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeCall>& _call) noexcept
 {
   DescribeName(_archive, _call.callerDevice);
@@ -131,6 +141,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _call.purpose);
   _archive.Enumerated(_call.evidence);
   DescribeName(_archive, _call.fingerprint);
+  _archive.Flag(_call.isBoundHere);
+  _archive.Require(_call.isBoundHere || std::holds_alternative<Retry>(_call.purpose) || std::holds_alternative<LookUp>(_call.purpose),
+                   EncodingFault::Contradiction);
   DescribeGranted(_archive, _call.passedHandles);
   _archive.Bytes(_call.values, 0, REMOTE_VALUES_BYTES_MAX);
 }

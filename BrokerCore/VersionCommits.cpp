@@ -13,6 +13,13 @@
 namespace Neuron::BrokerCore
 {
 
+namespace
+{
+
+constexpr std::uint32_t STATED_ANSWER_BYTES_MAX = 4096;
+
+} // namespace
+
 VersionCommits::VersionCommits(ServingParts& _parts) noexcept
   : m_parts(_parts)
 {
@@ -86,10 +93,58 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
   return std::expected<void, std::uint32_t>{};
 }
 
+VersionCommits::OrderStep VersionCommits::FollowOrder(Version& _version, bool _isLast) noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  const Crypto::Hash256& name = _version.asked.object;
+  const Encoding::CreateObject* object = identity.creations.Find(name);
+  _version.inheritedHead.reset();
+  if (object == nullptr || !identity.authority.IsInherited(*object))
+  {
+    return OrderStep::Follows;
+  }
+  const auto moved = [this, &_version](std::vector<Crypto::Hash256> _heads)
+  {
+    Say(_version,
+        {.outcome = PCode::Outcome::Conflict,
+         .detail = DetailOf(Encoding::ServiceDetail::HeadsMoved),
+         .results = Encoding::VersionCommitted{.change = {}, .refusal = {.heads = std::move(_heads), .knownIntent = {}, .chainEnd = {}}}});
+    return OrderStep::Answered;
+  };
+  const auto head = identity.authority.OrderHeadOf(name, *object);
+  if (!head && head.error() == Refusal::CreationMissing)
+  {
+    // At the last, the writes are not as they were read: this device has written since. Whoever asked reads again.
+    return _isLast ? moved({}) : OrderStep::NeedsWrites;
+  }
+  if (!head)
+  {
+    Reject(_version, DetailOf(head.error()));
+    return OrderStep::Answered;
+  }
+  HeldOrder* order = identity.orders.Find(name);
+  const bool isFollowed = _version.asked.follows.size() == 1 && _version.asked.follows.front() == *head;
+  if (order != nullptr && (order->statedHead != *head || !isFollowed))
+  {
+    // Whoever reads the object from the store is to find this head. It is said again whenever a version missed it,
+    // because a store that was started again knows nothing of it.
+    order->statedHead = *head;
+    auto record = Encoding::WriteBrokerToStore(Encoding::StateOrderHead{.object = name, .head = *head});
+    m_parts.store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), STATED_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
+                       [](CallResult&&) {});
+  }
+  if (!isFollowed)
+  {
+    return moved({*head});
+  }
+  _version.inheritedHead = *head;
+  return OrderStep::Follows;
+}
+
 void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& _version, std::uint64_t _deadlineNanoseconds) noexcept
 {
   auto version = std::make_shared<Version>(
-    Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}});
+    Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}, .inheritedHead = {}});
   m_parts.checks.Run(
     [this, version](bool _isLast)
     {
@@ -103,6 +158,15 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
         Reject(*version, judged->error());
         return CheckStep::Done;
       }
+      switch (FollowOrder(*version, _isLast))
+      {
+      case OrderStep::NeedsWrites:
+        return CheckStep::NeedsCreations;
+      case OrderStep::Answered:
+        return CheckStep::Done;
+      case OrderStep::Follows:
+        break;
+      }
       m_parts.committer.Commit([this, version](const Encoding::ChainPlace& _place) { return Build(*version, _place); },
                                [this, version](CommitEnd&& _end)
                                {
@@ -111,6 +175,11 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
                                  if (isDone)
                                  {
                                    committed.change = version->change;
+                                 }
+                                 if (version->inheritedHead)
+                                 {
+                                   // Done or not, what is held here of the object's writes is short of the store's.
+                                   m_parts.identity.orders.Outdate(version->asked.object);
                                  }
                                  Say(*version, {.outcome = _end.outcome, .detail = _end.detail, .results = std::move(committed)});
                                });
@@ -129,6 +198,11 @@ std::optional<CommitPlan> VersionCommits::Build(Version& _version, const Encodin
   if (const auto judged = Judge(_version.asked, true); !judged || !*judged)
   {
     Reject(_version, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
+    return std::nullopt;
+  }
+  m_parts.identity.orders.BeginPass();
+  if (FollowOrder(_version, true) != OrderStep::Follows)
+  {
     return std::nullopt;
   }
 
@@ -162,7 +236,8 @@ std::optional<CommitPlan> VersionCommits::Build(Version& _version, const Encodin
   _version.change = {.number = _place.number, .hash = name};
 
   CommitPlan plan{.entries = {}, .item = name};
-  plan.entries.emplace_back(Encoding::CommitChange{.change = std::move(*change), .manifest = std::move(*manifest)});
+  plan.entries.emplace_back(
+    Encoding::CommitChange{.change = std::move(*change), .manifest = std::move(*manifest), .inheritedHead = _version.inheritedHead});
   plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, name))});
   if (asked.served)
   {

@@ -204,6 +204,7 @@ void IdentityReader::SettleLog() noexcept
 
   std::string_view reason;
   m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;
+  m_identity->hasFixtureKeys = m_keys && m_keys->sealing == Encoding::KeySealing::Open;
   m_identity->unwrapper = m_keys && m_identity->signer ? Unwrapper::Open(*m_keys, m_identity->log, reason) : nullptr;
   m_keys.reset();
   if (m_identity->signer == nullptr || m_identity->unwrapper == nullptr)

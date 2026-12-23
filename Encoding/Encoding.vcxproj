@@ -167,6 +167,7 @@
     <ClCompile Include="Keys.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="OwnerRequest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="PeerMessages.cpp" />
     <ClCompile Include="RuntimeBrokerCalls.cpp" />
@@ -204,6 +205,7 @@
     <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
+    <ClInclude Include="OwnerRequest.h" />
     <ClInclude Include="PeerAddress.h" />
     <ClInclude Include="PieceAssembly.h" />
     <ClInclude Include="PeerMessages.h" />

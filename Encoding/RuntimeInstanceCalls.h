@@ -14,6 +14,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/ServiceAnswer.h"
+#include "PCode/CallAttempt.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -157,9 +158,9 @@ struct CallOut
 {
   std::uint64_t handle = 0;
   std::uint32_t operation = 0;
-  bool isRetry = false;
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
   std::uint64_t entryNumber = 0; // which call into the instance is being served, from 1; zero across a fused link
-  std::uint64_t callNumber = 0;  // how many calls across splittable links came before it meanwhile
+  std::uint64_t callNumber = 0;  // how many writes across splittable links came before it meanwhile
   std::vector<std::uint64_t> passedHandles;
   std::vector<std::uint8_t> values;
 

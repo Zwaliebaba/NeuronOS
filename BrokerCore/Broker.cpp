@@ -1,6 +1,7 @@
 // BrokerCore/Broker.cpp
 #include "pch.h"
 #include "BrokerCore/Broker.h"
+#include "BrokerCore/KeyRenewal.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
@@ -35,7 +36,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                          std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
-    checks(_store, identity->creations),
+    checks(_store, identity->creations, identity->orders),
     sessions(_port, _gate, *identity, _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
     watch(_port, sessions),
     view(_runtime),
@@ -54,7 +55,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     versions(parts),
     receiving(parts),
     sending(parts, receiving),
-    storeQuestions(parts)
+    storeQuestions(parts),
+    door(parts)
 {
   parts.epochs = &epochs;
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
@@ -65,6 +67,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   {
     watch.Look(peer);
   }
+  RenewWorkingKeyIfLifted(parts);
+  door.ReadInbox();
 }
 
 void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
@@ -214,6 +218,11 @@ Platform::NextTurn Broker::EndTurn() noexcept
       Say("The identity broker stops: it does not know what became of its last commit, and starts again from the store.");
       m_exitStatus = EXIT_LOST;
     }
+    else if (m_service->parts.hasNewKey && !m_store->IsClosed())
+    {
+      Say("The identity broker stops: a suspension of this device was lifted, and it starts again under a new working key.");
+      m_exitStatus = EXIT_RENEWED;
+    }
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   for (Neighbor* neighbor : {m_launcher.get(), m_gate.get(), m_store.get(), m_runtime.get()})
@@ -345,6 +354,10 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   else if (const auto* keeping = std::get_if<Encoding::FindKeepingKey>(&*request))
   {
     service.epochs.Serve(_call.call, *keeping);
+  }
+  else if (const auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
+  {
+    service.door.Serve(_call.call, *asked, _call.deadlineNanoseconds);
   }
 }
 

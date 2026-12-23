@@ -517,6 +517,7 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
 
     case Opcode::CallI:
     case Opcode::RetryI:
+    case Opcode::LookUpI:
     {
       // A call across an interface is the instance's to carry out: it knows what the handle leads to. The member
       // goes on after this instruction, whenever that is, and the instance looks at the budget, since this
@@ -525,7 +526,10 @@ MemberRun Member::Run(std::uint64_t _stepCount, std::uint64_t _pauseAtSteps) noe
       m_instruction = next;
       run.resultSlot = a;
       run.target = k;
-      run.isRetry = static_cast<Opcode>(PCode::OpcodeOf(word)) == Opcode::RetryI;
+      const auto opcode = static_cast<Opcode>(PCode::OpcodeOf(word));
+      run.attempt = opcode == Opcode::RetryI    ? PCode::CallAttempt::Retry
+                    : opcode == Opcode::LookUpI ? PCode::CallAttempt::LookUp
+                                                : PCode::CallAttempt::First;
       return run;
     }
 

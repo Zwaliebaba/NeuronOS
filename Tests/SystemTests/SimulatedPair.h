@@ -22,6 +22,7 @@
 #include "Tests/SystemTests/DemonstratorComponents.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/FixtureCore/OwnerBox.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
 #include <algorithm>
@@ -136,6 +137,12 @@ public:
     m_simulation.CutPower(Of(_side).machine);
   }
 
+  /// Moves a machine's wall clock to this many seconds since 1970, as if it had been off or had been set.
+  void SetWallClock(Side _side, std::uint64_t _seconds)
+  {
+    m_simulation.SetWallClock(Of(_side).machine, static_cast<std::int64_t>(_seconds * SECOND));
+  }
+
   /// Asks a launcher to stop, and gives the status it ends with, or nothing if it does not within ten seconds.
   [[nodiscard]] std::optional<std::uint32_t> Stop(Side _side)
   {
@@ -143,6 +150,20 @@ public:
     m_simulation.AskToStop(Of(_side).launcher);
     static_cast<void>(m_simulation.RunUntil([&status] { return status().has_value(); }, 10 * SECOND));
     return status();
+  }
+
+  /// What the person at a machine's screen would ask, left for its identity broker by the fixture tool (ADR-076), and
+  /// what the broker answered before. The installation has to be stopped.
+  [[nodiscard]] FixtureCore::OwnerBoxes ExchangeOwnerBoxes(Side _side, const std::vector<std::vector<std::uint8_t>>& _requests)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    const auto boxes = FixtureCore::ExchangeOwnerBoxes(port, _requests, 30 * SECOND);
+    Assert::IsTrue(boxes.has_value(), L"the owner's requests must be left");
+    m_simulation.Crash(process);
+    return boxes.value_or(FixtureCore::OwnerBoxes{});
   }
 
   [[nodiscard]] SimulatedPlatform::Simulation& Simulation()
@@ -223,6 +244,12 @@ public:
   [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
   {
     return m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+  }
+
+  /// How many writes the center has made to the ledger.
+  [[nodiscard]] std::size_t PostCount() const
+  {
+    return WritesOf(Side::Center, m_fixture.names.centralObject).size();
   }
 
   /// Whether what the caller asked for is there once, and everywhere it belongs: one write to the merge object at both,

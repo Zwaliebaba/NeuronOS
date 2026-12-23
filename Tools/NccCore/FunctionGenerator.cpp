@@ -1710,7 +1710,22 @@ private:
     }
   }
 
-  /// A call of an operation of an import: `calli` in place, or `retryi` for a retry, which reads the same slots (Design/Compiler.md, "Interfaces").
+  [[nodiscard]] static Opcode OpcodeOfAttempt(PCode::CallAttempt _attempt) noexcept
+  {
+    switch (_attempt)
+    {
+    case PCode::CallAttempt::First:
+      break;
+    case PCode::CallAttempt::Retry:
+      return Opcode::RetryI;
+    case PCode::CallAttempt::LookUp:
+      return Opcode::LookUpI;
+    }
+    return Opcode::CallI;
+  }
+
+  /// A call of an operation of an import: `calli` in place, or `retryi` or `lookupi`, which read the same slots
+  /// (Design/Compiler.md, "Interfaces").
   void InterfaceCall(const Expr& _expr, OperationPlace _place, std::uint32_t _target, std::uint32_t _depth) noexcept
   {
     const OperationShape& shape = m_layout.interfaces[_place.interfaceIndex].shape.operations[_place.operationIndex];
@@ -1726,7 +1741,7 @@ private:
     {
       EmitF(Opcode::Mov, static_cast<std::uint16_t>(answer + 1 + index), arguments[shape.slotParameters[index]], 0);
     }
-    EmitK(_expr.isRetry ? Opcode::RetryI : Opcode::CallI, answer, (_place.interfaceIndex << 16u) | _place.operationIndex);
+    EmitK(OpcodeOfAttempt(_expr.attempt), answer, (_place.interfaceIndex << 16u) | _place.operationIndex);
     // The outcome and its detail are the 8 bytes of the NcResult the call gives.
     const Location result{STACK_SLOT, AllocateTemporary(8)};
     Store(answer, result, m_types.Basic(TypeKind::UnsignedLong));

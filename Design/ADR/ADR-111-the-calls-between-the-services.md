@@ -20,7 +20,7 @@ build plan need the same list before any of them can be written.
 | Pair | Header in `Encoding` | Asked by the first | Asked by the second |
 |---|---|---|---|
 | Runtime, instance | `RuntimeInstanceCalls.h` | start, enter an operation | call out |
-| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch | serve a call, the view changed |
+| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch and the keeping key, carry what the owner asks | serve a call, the view changed |
 | Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; keep a chunk; commit kept values | an object changed, its sync state changed |
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
 | Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync; read the sync scope |
@@ -135,7 +135,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Call out | handle; operation, four bytes; retry, flag; entry and call number, eight bytes each; passed handles; values | a list of handles in; values |
+| 1 Call out | handle; operation, four bytes; attempt: 1 first, 2 retry, 3 lookup; entry and write number, eight bytes each; passed handles; values | a list of handles in; values |
 
 **Runtime to broker**
 
@@ -148,13 +148,15 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
-| 8 Find an epoch | object, name | the object's newest epoch, name; this device, name |
+| 8 Find an epoch | object, name; optionally the epoch's name | its record, name; this device, name; the key, 32 bytes |
+| 9 Find the keeping key | nothing | the key, 32 bytes |
+| 10 The owner asks | a request, bytes that the runtime doesn't read, at most 4 MiB and 16 | the answer, as unread and as large |
 
 **Broker to runtime**
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; a list of granted; values | work owed, flag; passed capabilities; values |
+| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; whether the intent is bound to this device, flag, unset with a retry or a lookup only; a list of granted; values | work owed, flag; passed capabilities; values |
 | 2 The view changed | view, eight bytes | none |
 
 **Runtime to store**
@@ -188,13 +190,16 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
+| 1 Commit entries | a list of: 1 a change and its manifest, and optionally the head an heir follows (ADR-077), 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
 | 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
 | 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
 | 5, 6 Kept values | as the runtime's 7 and 8 | the same |
 | 7 Serve sync | device, name; message, bytes; the sync scope | the objects it carries changes or items of, names; the objects it carries the creation of and nothing else, names; message, bytes |
 | 8 Read a creation | object, name | the change that created it, bytes |
+| 12 Read writes | object, name; how many to pass over | a list of changes, bytes, in the order the store took them; how many it holds, eight bytes; last, flag ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
+| 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which the item of every link is held |
+| 14 State where an order ends | object, name; a write of it or the object, name | nothing. The store gives this as the object's one head to whoever reads it, and keeps no record of it ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 
 **Store to broker**
 
@@ -204,7 +209,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 2 Take credentials | credentials, bytes | the same for each item |
 | 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
 | 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |
-| 5 Read the sync scope | device, name | the sync scope |
+| 5 Read the sync scope | device, name; whether the round read that device's key events to the end and holds them, flag | the sync scope |
 
 **The sync scope** is what this device and another share ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)). It is a
 choice: 1, a list of at most 4096 objects in ascending order of their names, each a name and how far it is shared (1 its

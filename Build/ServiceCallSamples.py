@@ -40,7 +40,8 @@ DELEGATED = name(0x74) + optional(name(0x75) + optional(name(0x76)))
 GRANTED = PLAIN + u32(3) + NO
 GRANTED_UNTIL = DELEGATED + u32(4) + optional(u64(START + HOUR))
 FIRST_SEND = u8(2) + name(0x72) + u64(START + HOUR)
-RETRY = u8(3) + name(0x72) + u64(START + HOUR)
+RETRY = u8(3) + name(0x72) + u64(START + HOUR) + name(0x14)
+LOOK_UP = u8(4) + name(0x72) + u64(START + HOUR) + name(0x14)
 VALUES = sized(b"\x05\x00\x00\x00")
 KEPT = listed([name(0x01) + sized(b"\x0a"), name(0x02) + sized(b"")])
 SERVED = name(0x72) + DEVICE + name(0x78) + u64(START + HOUR) + sized(b"\x0b\x0c")
@@ -83,7 +84,8 @@ def runtime_and_instance():
       "EnteredAndFaulted": done(2, u8(3) + u32(5) + u32(1) + u32(12) + u32(34) + u32(0)),
     },
     ("InstanceToRuntime", False): {
-      "CallOut": request(1, u64(7) + u32(3) + YES + u64(2) + u64(5) + listed([u64(9), u64(4)]) + VALUES),
+      "CallOut": request(1, u64(7) + u32(3) + u8(2) + u64(2) + u64(5) + listed([u64(9), u64(4)]) + VALUES),
+      "CallOutToLookUp": request(1, u64(7) + u32(3) + u8(3) + u64(2) + u64(5) + listed([]) + VALUES),
     },
     ("InstanceToRuntime", True): {
       "CallOutDone": done(1, handles + VALUES),
@@ -111,6 +113,7 @@ def runtime_and_broker():
       "FindEpoch": request(8, name(0x68) + NO),
       "FindEpochByName": request(8, name(0x68) + optional(name(0xA2))),
       "FindKeepingKey": request(9),
+      "OwnerAsks": request(10, sized(b"\x36\x37")),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -124,10 +127,13 @@ def runtime_and_broker():
       "DeviceReached": done(7),
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "OwnerAnswered": done(10, sized(b"\x38")),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
-      "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + listed([GRANTED]) + VALUES),
+      "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + YES + listed([GRANTED])
+                           + VALUES),
+      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
       "ViewChanged": request(2, u64(7)),
     },
     ("BrokerToRuntime", True): {
@@ -176,7 +182,7 @@ def runtime_and_placement():
 
 
 def broker_and_store():
-  entries = [u8(1) + sized(b"\x31") + sized(b"\x33"), u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
+  entries = [u8(1) + sized(b"\x31") + sized(b"\x33") + NO, u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
              u8(5) + name(0x11) + ENTRY_EIGHT, u8(6) + SERVED, u8(7) + u8(2) + name(0x01) + sized(b"\x0a"), u8(8) + name(0x05)]
   signatures = listed([sized(b"\x23"), sized(b"\x25\x26")])
   sync = listed([name(0x68), name(0x73)]) + listed([name(0x74)]) + sized(b"\x51")
@@ -186,7 +192,8 @@ def broker_and_store():
   return {
     ("BrokerToStore", False): {
       "CommitEntries": request(1, listed(entries)),
-      "CommitCreation": request(1, listed([u8(1) + sized(b"\x31") + sized(b"")])),
+      "CommitCreation": request(1, listed([u8(1) + sized(b"\x31") + sized(b"") + NO])),
+      "CommitAsHeir": request(1, listed([u8(1) + sized(b"\x31") + sized(b"\x33") + optional(name(0x69))])),
       "CommitDrop": request(1, listed([u8(9) + listed([name(0x41)]) + listed([name(0x42), name(0x43)])])),
       "ReadKeyEvents": request(2, u64(2)),
       "ReadStoredCredentials": request(3, u64(2)),
@@ -201,6 +208,9 @@ def broker_and_store():
       "KeepKeyGrant": request(9, sized(b"\x35")),
       "ListEpochs": request(10, name(0x68) + u64(3)),
       "ReadEpoch": request(11, name(0xA2) + name(0xC0)),
+      "ReadWrites": request(12, name(0x68) + u64(4)),
+      "ReadHeldThrough": request(13, name(0x14) + u64(9)),
+      "StateOrderHead": request(14, name(0x68) + name(0x69)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -218,13 +228,17 @@ def broker_and_store():
       "EpochsListed": done(10, listed([name(0xA2), name(0xA4)]) + YES),
       "EpochRead": done(11, sized(b"\x34") + sized(b"")),
       "EpochReadWithItsGrant": done(11, sized(b"\x34") + sized(b"\x35")),
+      "WritesRead": done(12, listed([sized(b"\x31"), sized(b"\x32")]) + u64(6) + YES),
+      "HeldThroughRead": done(13, link(9, 0x49)),
+      "NothingHeldThrough": done(13, link(0, 0)),
+      "OrderHeadStated": done(14),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),
       "TakeCredentials": request(2, sized(b"\x24")),
       "TakeChain": request(3, name(0x14) + STRETCH + signatures),
       "CarrySync": request(4, name(0x14) + carried),
-      "ReadSyncScope": request(5, name(0x14)),
+      "ReadSyncScope": request(5, name(0x14) + YES),
     },
     ("StoreToBroker", True): {
       "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),

@@ -168,7 +168,7 @@ inline constexpr std::uint32_t ATTEMPTS_MAX = 8;
     Encoding::CallPurpose purpose = Encoding::FirstSend{.intent = _intent, .endsAtNanoseconds = end};
     if (attempt != 0)
     {
-      purpose = Encoding::Retry{.intent = _intent, .endsAtNanoseconds = end};
+      purpose = Encoding::Retry{.intent = _intent, .endsAtNanoseconds = end, .boundTo = EDGE};
     }
     const std::uint64_t call = _rig.Serve(CallFor(_object, _interfaceHash, RECORD, purpose, _values), 10 * ONE_SECOND);
     _rig.Run(20 * ONE_SECOND);

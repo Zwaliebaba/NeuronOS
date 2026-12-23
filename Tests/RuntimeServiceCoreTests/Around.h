@@ -173,6 +173,7 @@ private:
         instance.fake.entered = *enter;
         instance.fake.replies.clear();
         instance.fake.splittableCount = 0;
+        instance.fake.lastNumbers.clear();
         StepInstance(_key.second);
       }
       return;

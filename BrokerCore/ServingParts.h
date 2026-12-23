@@ -43,6 +43,8 @@ struct ServingParts
   IdentityView& view;
   EpochKeys* epochs = nullptr;             // set once it is made, which takes the parts
   KeyLog::SpentEvents droppingKeyEvents{}; // what the commit under way has the store drop
+  bool isRenewingKey = false;              // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
+  bool hasNewKey = false;                  // and it is kept: the broker ends, and starts again under it
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.
@@ -70,6 +72,10 @@ void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreTo
 /// crash is offered again by whoever has a use for it.
 [[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts,
                                                                    const Encoding::Credentials& _credentials) noexcept;
+
+/// What follows at once when the key log holds other events than before, and before anything else is served: from here
+/// on a suspended device is refused, and what the runtime has judged is judged again.
+void OnKeyLogChanged(ServingParts& _parts) noexcept;
 
 /// Has the store drop the key events that the rules leave out (ADR-033). Called once the log was judged: at the start and
 /// after the store showed events. Nobody waits for it. If the store does not hold yet what was taken since, it drops

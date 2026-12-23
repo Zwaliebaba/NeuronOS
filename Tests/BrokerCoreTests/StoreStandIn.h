@@ -71,6 +71,10 @@ public:
   std::map<Hash256, Bytes> runtimeValues;
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
+  std::map<Hash256, std::vector<Bytes>> writes; // of each object, as they came; a test adds what other devices wrote
+  std::map<Hash256, Hash256> statedHeads;       // by object, as the broker stated them
+  std::vector<Hash256> inheritedHeads;          // of each write that came with one
+  std::map<Hash256, std::uint64_t> heldThrough; // by device: how far its items are held, where that is not all of them
   std::vector<Encoding::ServedIntent> served;
   std::map<Hash256, Bytes> epochs;                     // the records, by name
   std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
@@ -79,6 +83,7 @@ public:
   std::size_t commitCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
+  std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
@@ -136,6 +141,17 @@ private:
       {
         signatures = signedLink->signatures;
       }
+      else if (const auto* event = std::get_if<Encoding::CommitKeyEvent>(&entry))
+      {
+        // A suspension is an item of its signer's chain, at the place it states. No other key event is.
+        const auto read = Encoding::ReadKeyEvent(event->event);
+        isBroken = isBroken || !read;
+        if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
+        {
+          isBroken = isBroken || suspension->signer.device != self;
+          link = {suspension->place, Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)};
+        }
+      }
       else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))
       {
         if (key->kind == Encoding::KeyRecordKind::Epoch)
@@ -173,6 +189,20 @@ private:
     {
       return std::move(*refused);
     }
+    for (const Encoding::CommitEntry& entry : _commit.entries)
+    {
+      const auto* change = std::get_if<Encoding::CommitChange>(&entry);
+      if (auto refused = change != nullptr ? RefusalOf(*change) : std::nullopt; refused)
+      {
+        return std::move(*refused);
+      }
+    }
+    const bool holdsKeyEvent = std::ranges::any_of(_commit.entries, [](const Encoding::CommitEntry& _entry)
+                                                   { return std::holds_alternative<Encoding::CommitKeyEvent>(_entry); });
+    if (auto refused = holdsKeyEvent ? std::exchange(refusalOfKeyEvents, std::nullopt) : std::nullopt; refused)
+    {
+      return std::move(*refused);
+    }
     if (link && (link->first.number != chain.end.number + 1 || link->first.previous != chain.end.hash))
     {
       isBroken = true;
@@ -189,6 +219,15 @@ private:
     for (const Encoding::CommitEntry& entry : _commit.entries)
     {
       Keep(entry);
+      if (const auto* event = std::get_if<Encoding::CommitKeyEvent>(&entry))
+      {
+        // As the real store does: no key event without signatures beside it.
+        isBroken = isBroken || !signatures;
+        if (std::ranges::none_of(events, [event](const Encoding::SignedRecord& _held) { return _held.record == event->event; }))
+        {
+          events.push_back({.record = event->event, .signatures = signatures.value_or(Bytes{})});
+        }
+      }
     }
     ++commitCount;
     return Done(Encoding::EntriesCommitted{});
@@ -200,6 +239,15 @@ private:
     {
       changes.push_back(change->change);
       manifests.push_back(change->manifest);
+      const auto read = Encoding::ReadChange(change->change);
+      if (const auto* write = read ? std::get_if<Encoding::WriteObject>(&read->body) : nullptr)
+      {
+        writes[write->object].push_back(change->change);
+      }
+      if (change->inheritedHead)
+      {
+        inheritedHeads.push_back(*change->inheritedHead);
+      }
     }
     else if (const auto* intent = std::get_if<Encoding::CommitServedIntent>(&_entry))
     {
@@ -329,6 +377,73 @@ private:
     }
     const auto grant = grants.find({_asked.epoch, _asked.keyGroup});
     return Done(Encoding::EpochRead{.record = record->second, .grant = grant == grants.end() ? Bytes{} : grant->second});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadWrites& _asked) const
+  {
+    const auto held = writes.find(_asked.object);
+    if (held == writes.end() && !creations.contains(_asked.object))
+    {
+      return Rejected(Encoding::ServiceDetail::NotHere);
+    }
+    Encoding::WritesRead read;
+    read.count = held == writes.end() ? 0 : held->second.size();
+    std::size_t next = static_cast<std::size_t>(std::min<std::uint64_t>(_asked.start, read.count));
+    for (; next != read.count && read.changes.size() != PAGE; ++next)
+    {
+      read.changes.push_back(held->second[next]);
+    }
+    read.isLast = next == read.count;
+    return Done(std::move(read));
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadHeldThrough& _asked) const
+  {
+    Encoding::HeldThroughRead read;
+    const auto chain = chains.find(_asked.device);
+    const auto limit = heldThrough.find(_asked.device);
+    std::uint64_t last = chain == chains.end() ? 0 : std::min<std::uint64_t>(_asked.upTo, chain->second.items.size());
+    last = limit == heldThrough.end() ? last : std::min(last, limit->second);
+    Hash256 previous{};
+    for (std::uint64_t number = 1; number <= last; ++number)
+    {
+      previous = Encoding::LinkOf(_asked.device, {.number = number, .previous = previous}, chain->second.items[number - 1]);
+      read.through = {.number = number, .hash = previous};
+    }
+    return Done(read);
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::StateOrderHead& _asked)
+  {
+    statedHeads[_asked.object] = _asked.head;
+    return Done(Encoding::OrderHeadStated{});
+  }
+
+  /// What the real store refuses of a write to an object that another device was to decide (ADR-077).
+  [[nodiscard]] std::optional<StoreAnswer> RefusalOf(const Encoding::CommitChange& _entry) const
+  {
+    const auto change = Encoding::ReadChange(_entry.change);
+    const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+    const auto creation = write != nullptr ? creations.find(write->object) : creations.end();
+    const auto created =
+      creation != creations.end() ? Encoding::ReadChange(creation->second) : std::unexpected(Encoding::EncodingFault::Truncated);
+    const auto* object = created ? std::get_if<Encoding::CreateObject>(&created->body) : nullptr;
+    const auto* decided = object != nullptr ? std::get_if<Encoding::DecidedByOneDevice>(&object->mode) : nullptr;
+    if (decided == nullptr || decided->device == self)
+    {
+      return std::nullopt;
+    }
+    if (!_entry.inheritedHead)
+    {
+      return Rejected(Encoding::ServiceDetail::NotDecidedHere);
+    }
+    if (write->follows != std::vector{*_entry.inheritedHead})
+    {
+      return StoreAnswer{.outcome = PCode::Outcome::Conflict,
+                         .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::HeadsMoved),
+                         .results = Encoding::EntriesCommitted{}};
+    }
+    return std::nullopt;
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadCreation& _asked) const

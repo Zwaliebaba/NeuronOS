@@ -77,6 +77,11 @@ constexpr std::uint32_t OPERATION_COUNT = 5;
   return OPERATION_COUNT + _operation;
 }
 
+[[nodiscard]] constexpr std::uint32_t LookUpOf(std::uint32_t _operation) noexcept
+{
+  return (2 * OPERATION_COUNT) + _operation;
+}
+
 constexpr std::uint64_t JOURNAL_HANDLE = 1;
 constexpr std::uint64_t SECOND_HANDLE = 2;
 constexpr std::uint64_t WAIT = 1000;
@@ -84,22 +89,23 @@ constexpr std::uint64_t ENTRY = BASE;        // the bytes "entry one"
 constexpr std::uint64_t RESULT = BASE + 512; // where Append's number and Read's bytes go
 constexpr std::uint64_t COUNT = BASE + 768;
 
-// An app that holds two journals, with a function that calls each operation and one that asks for it again.
+// An app that holds two journals, with a function that calls each operation and one that asks for it again
+// and one that looks it up.
 [[nodiscard]] std::string AppText()
 {
   std::string text = ".version 1\n.memory 1024\n.frames 64\n" + std::string(JOURNAL) + std::string(JOURNAL) +
                      ".rodata\n.bytes \"entry one\"\n.data\n.bytes \"other one\"\n";
-  for (const std::string_view instruction : {std::string_view("calli"), std::string_view("retryi")})
+  for (const std::string_view instruction : {std::string_view("calli"), std::string_view("retryi"), std::string_view("lookupi")})
   {
-    const std::string word = instruction == "calli" ? "Call" : "Retry";
+    const std::string word = instruction == "calli" ? "Call" : instruction == "retryi" ? "Retry" : "LookUp";
     text += Stub(word + "Open", std::to_string(OPEN), 1, instruction);
     text += Stub(word + "Append", std::to_string(APPEND), 4, instruction);
     text += Stub(word + "Read", std::to_string(READ), 5, instruction);
     text += Stub(word + "Close", std::to_string(CLOSE), 1, instruction);
     text += Stub(word + "Skim", std::to_string(SKIM), 1, instruction);
   }
-  // Two calls in one: skims the first journal and opens the second. An operation is written as its number, since the
-  // interface is in the list twice.
+  // Two calls in one: skims the first journal and opens the second, and then a function that opens both. An operation is
+  // written as its number, since the interface is in the list twice.
   text += R"pasm(
 .function Both returns params 3 slots 9
     mov     s4, s0
@@ -110,11 +116,21 @@ constexpr std::uint64_t COUNT = BASE + 768;
     calli   s3, 0
     ret     s3
 .end
+.function OpenBoth returns params 3 slots 9
+    mov     s4, s0
+    mov     s5, s2
+    calli   s3, 0
+    mov     s4, s1
+    mov     s5, s2
+    calli   s3, 0
+    ret     s3
+.end
 )pasm";
   return text;
 }
 
-constexpr std::uint32_t BOTH = (2 * OPERATION_COUNT) + 1;
+constexpr std::uint32_t BOTH = (3 * OPERATION_COUNT) + 1;
+constexpr std::uint32_t OPEN_BOTH = BOTH + 1;
 
 [[nodiscard]] std::uint64_t Word(Outcome _outcome, Detail _detail = Detail::None)
 {
@@ -314,7 +330,7 @@ public:
     const Runtime::OutgoingCall call = app.Out(APPEND, {JOURNAL_HANDLE, 0x1234567890ABCDEFu, ENTRY, 9, RESULT});
     Assert::AreEqual(APPEND, call.operation);
     Assert::AreEqual(std::uint64_t{0x1234567890ABCDEFu}, call.waitNanoseconds);
-    Assert::IsFalse(call.isRetry);
+    Assert::IsTrue(call.attempt == PCode::CallAttempt::First);
     const Bytes expected = {9, 0, 0, 0, 'e', 'n', 't', 'r', 'y', ' ', 'o', 'n', 'e'};
     Assert::IsTrue(std::ranges::equal(expected, call.message), L"the time to wait is not in the message");
     // The frame of eleven slots, five `mov`, the `calli` and the thirteen bytes: the time to wait costs nothing.
@@ -415,7 +431,7 @@ public:
     for (const Outcome outcome : {Outcome::TimedOut, Outcome::NotConfirmed, Outcome::Done})
     {
       const Runtime::OutgoingCall again = app.Out(RetryOf(APPEND), {JOURNAL_HANDLE, 5 * WAIT, ENTRY, 9, RESULT + 8});
-      Assert::IsTrue(again.isRetry);
+      Assert::IsTrue(again.attempt == PCode::CallAttempt::Retry);
       Assert::AreEqual(5 * WAIT, again.waitNanoseconds);
       Assert::AreEqual(std::uint64_t{2}, again.entryNumber, L"it was made while serving the second call");
       Assert::AreEqual(std::uint64_t{0}, again.callNumber);
@@ -431,11 +447,23 @@ public:
     Assert::AreEqual(DONE, app.Answer(Outcome::Done));
   }
 
-  TEST_METHOD(CallsAreNumberedWithinTheCallBeingServed)
+  TEST_METHOD(AReadDoesNotMoveTheNumbersOfTheWritesAfterIt)
   {
+    // How often a component reads or waits may differ when the same call is served again after a crash (ADR-116).
     App app;
     app.Open();
     ExpectStatus(RunStatus::CallsOut, app.Whole().Call(0, BOTH, {JOURNAL_HANDLE, SECOND_HANDLE, WAIT}));
+    Assert::AreEqual(std::uint64_t{0}, app.Instance().PendingCall().callNumber);
+    ExpectAnswer(AnswerStatus::Delivered, app.Instance().AnswerPending(Outcome::Done, 0, {}));
+    ExpectStatus(RunStatus::CallsOut, app.Instance().Run(NO_BUDGET));
+    Assert::AreEqual(std::uint64_t{0}, app.Instance().PendingCall().callNumber);
+  }
+
+  TEST_METHOD(WritesAreNumberedWithinTheCallBeingServed)
+  {
+    App app;
+    Assert::AreEqual(RejectedFor(Detail::OutOfOrder), app.Inside(CLOSE, {JOURNAL_HANDLE, WAIT}));
+    ExpectStatus(RunStatus::CallsOut, app.Whole().Call(0, OPEN_BOTH, {JOURNAL_HANDLE, SECOND_HANDLE, WAIT}));
     Assert::AreEqual(std::uint64_t{2}, app.Instance().PendingCall().entryNumber);
     Assert::AreEqual(std::uint64_t{0}, app.Instance().PendingCall().callNumber);
     ExpectAnswer(AnswerStatus::Delivered, app.Instance().AnswerPending(Outcome::Done, 0, {}));
@@ -448,7 +476,7 @@ public:
     Assert::AreEqual(std::uint64_t{2}, again.entryNumber);
     Assert::AreEqual(std::uint64_t{1}, again.callNumber);
     Assert::AreEqual(DONE, app.Answer(Outcome::Done));
-    Assert::AreEqual(std::uint64_t{4}, app.Out(OPEN, {JOURNAL_HANDLE, WAIT}).entryNumber);
+    Assert::AreEqual(std::uint64_t{4}, app.Out(CLOSE, {JOURNAL_HANDLE, WAIT}).entryNumber);
     Assert::AreEqual(std::uint64_t{0}, app.Instance().PendingCall().callNumber);
   }
 
@@ -493,7 +521,7 @@ public:
     {
       app.Whole().Memory(0)[256 + index] = app.Whole().Memory(0)[index];
     }
-    Assert::IsTrue(app.Out(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, BASE + 256, 9, RESULT}).isRetry);
+    Assert::IsTrue(app.Out(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, BASE + 256, 9, RESULT}).attempt == PCode::CallAttempt::Retry);
     Assert::AreEqual(DONE, app.Answer(Outcome::Done, Detail::None, NumberSeven()));
   }
 
@@ -547,6 +575,102 @@ public:
     static_cast<void>(later.Out(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
     Assert::AreEqual(Word(Outcome::NeedsChecking), later.Answer(Outcome::NeedsChecking));
     Assert::AreEqual(Word(Outcome::NeedsChecking), later.Inside(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+  }
+
+  TEST_METHOD(ALookUpIsAboutTheSameCallUnderTheSameNumbers)
+  {
+    App app;
+    app.Open();
+    const Runtime::OutgoingCall first = app.Out(APPEND, {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT});
+    const Bytes message(first.message.begin(), first.message.end());
+    static_cast<void>(app.Answer(Outcome::NeedsChecking));
+
+    // It may be asked as often as the answer is that nobody knows yet, and each time the write stays unresolved.
+    for (std::uint32_t count = 0; count < 3; ++count)
+    {
+      const Runtime::OutgoingCall lookUp = app.Out(LookUpOf(APPEND), {JOURNAL_HANDLE, 5 * WAIT, ENTRY, 9, RESULT + 8});
+      Assert::IsTrue(lookUp.attempt == PCode::CallAttempt::LookUp);
+      Assert::AreEqual(5 * WAIT, lookUp.waitNanoseconds);
+      Assert::AreEqual(std::uint64_t{2}, lookUp.entryNumber, L"the write was made while serving the second call");
+      Assert::AreEqual(std::uint64_t{0}, lookUp.callNumber);
+      Assert::IsTrue(std::ranges::equal(message, lookUp.message));
+      Assert::AreEqual(Word(Outcome::NeedsChecking, Detail::StillUnknown), app.Answer(Outcome::NeedsChecking, Detail::StillUnknown));
+      app.ExpectUnresolved();
+      Assert::AreEqual(Word(Outcome::NeedsChecking, Detail::StillUnknown),
+                       app.Inside(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}), L"and is not retried either");
+    }
+    static_cast<void>(app.Out(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT + 8}));
+    Assert::AreEqual(DONE, app.Answer(Outcome::Done, Detail::None, NumberSeven()));
+    Assert::AreEqual(std::uint64_t{0}, app.Whole().U64At(0, RESULT));
+    Assert::AreEqual(std::uint64_t{7}, app.Whole().U64At(0, RESULT + 8), L"it happened, and this is the reply");
+    // Resolved, and a call made now has numbers of its own.
+    Assert::AreEqual(RejectedFor(Detail::NothingToRetry), app.Inside(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    Assert::AreEqual(std::uint64_t{0}, app.Out(CLOSE, {JOURNAL_HANDLE, WAIT}).callNumber);
+    Assert::AreEqual(DONE, app.Answer(Outcome::Done));
+  }
+
+  TEST_METHOD(AWriteThatNeverHappenedLeavesTheHandleAsItsProtocolSays)
+  {
+    // Close: with no effect the journal is shut and can be opened again.
+    App app;
+    app.Open();
+    static_cast<void>(app.Out(CLOSE, {JOURNAL_HANDLE, WAIT}));
+    static_cast<void>(app.Answer(Outcome::NeedsChecking));
+    static_cast<void>(app.Out(LookUpOf(CLOSE), {JOURNAL_HANDLE, WAIT}));
+    Assert::AreEqual(Word(Outcome::NotCommitted, Detail::NeverHappened), app.Answer(Outcome::NotCommitted, Detail::NeverHappened));
+    Assert::AreEqual(RejectedFor(Detail::OutOfOrder), app.Inside(CLOSE, {JOURNAL_HANDLE, WAIT}));
+    app.Open();
+  }
+
+  TEST_METHOD(ALookUpHasThreeAnswersAndNoOther)
+  {
+    App app;
+    app.LeaveAppendUnknown(Outcome::NeedsChecking);
+    static_cast<void>(app.Out(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    const std::uint64_t steps = app.Instance().StepCount();
+    // *Timed out* would allow a retry, and each that promises that nothing happened would free the handle.
+    for (std::uint32_t number = PCode::OUTCOME_FIRST; number <= PCode::OUTCOME_LAST; ++number)
+    {
+      const Outcome outcome = static_cast<Outcome>(number);
+      if (PCode::EffectOf(outcome) == PCode::Effect::Done || outcome == Outcome::NeedsChecking)
+      {
+        continue;
+      }
+      for (const Detail detail : {Detail::None, Detail::CapabilityRevoked, Detail::StillUnknown, Detail::NeverHappened})
+      {
+        if (outcome != Outcome::NotCommitted || detail != Detail::NeverHappened)
+        {
+          ExpectAnswer(AnswerStatus::OnlyTheAttempt, app.Instance().AnswerPending(outcome, static_cast<std::uint32_t>(detail), {}));
+        }
+      }
+    }
+    Assert::AreEqual(steps, app.Instance().StepCount());
+    // It may be told why nobody could say.
+    Assert::AreEqual(Word(Outcome::NeedsChecking, Detail::CapabilityRevoked),
+                     app.Answer(Outcome::NeedsChecking, Detail::CapabilityRevoked));
+    app.ExpectUnresolved();
+  }
+
+  TEST_METHOD(OnlyAWriteThatNeedsCheckingIsLookedUp)
+  {
+    App app;
+    app.Open();
+    Assert::AreEqual(RejectedFor(Detail::NothingToRetry), app.Inside(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    static_cast<void>(app.Out(APPEND, {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    static_cast<void>(app.Answer(Outcome::TimedOut));
+    // A retry gets the same answer, and does the work where there is none yet.
+    Assert::AreEqual(RejectedFor(Detail::RetryAllowed), app.Inside(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    app.ExpectUnresolved();
+    static_cast<void>(app.Out(RetryOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    static_cast<void>(app.Answer(Outcome::NeedsChecking));
+
+    // Another write is not this one, and asking about it moves nothing.
+    Assert::AreEqual(RejectedFor(Detail::RetryDiffers), app.Inside(LookUpOf(CLOSE), {JOURNAL_HANDLE, WAIT}));
+    Assert::AreEqual(RejectedFor(Detail::RetryDiffers), app.Inside(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY + 1, 9, RESULT}));
+    Assert::AreEqual(RejectedFor(Detail::RetryDiffers), app.Inside(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 100, RESULT}));
+    app.ExpectUnresolved();
+    static_cast<void>(app.Out(LookUpOf(APPEND), {JOURNAL_HANDLE, WAIT, ENTRY, 9, RESULT}));
+    Assert::AreEqual(DONE, app.Answer(Outcome::Done, Detail::None, NumberSeven()));
   }
 
   TEST_METHOD(AReadThatIsNotAnsweredLeavesNothingToResolve)

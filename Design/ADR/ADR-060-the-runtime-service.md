@@ -53,7 +53,8 @@ meet. This ADR does. What an instance is handed is in
   where no version of the object carries it. **It is stored before the activation's first call out**,
   so a run that starts again reads the object as the first run did.
 - **A write that is sent on carries `DeriveIntent(intent, n)`**, with `n` the number the instance
-  counts its calls across splittable links by. The note that it is sent, and to which machine, goes
+  counts its writes across splittable links by. The note that it is sent, to which machine and until
+  when it may be started, goes
   to the broker with the first send and becomes durable with the call's link, before anything leaves
   (ADR-111, `SendCall::kept`).
 - **A run that finds a note sends the same write marked as a retry, to the machine the note names.**
@@ -61,6 +62,8 @@ meet. This ADR does. What an instance is handed is in
   for other contents under a number that has a note, it is stopped and the call is answered *needs
   checking* with *retry differs*: what was sent stands, and the runtime will not send something else
   under its ID.
+- **A write the component was told did not happen is noted too**, and a later run is told the same
+  and does not send it ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 - **The answer to such a retry is the receiver's word on the write, or it is *timed out*.** Where
   the attempt found no way, or was turned away before the receiver looked for the intent, the
   component is not told *unreachable* or *busy*: the first attempt may have run, and the component
@@ -133,7 +136,8 @@ meet. This ADR does. What an instance is handed is in
   s`. A runtime that finds the end on record does not start the program again. One that faults, or
   whose imports do not fit its component, is reported with its outcome and started again with the
   next start of the installation.
-- **The intents of its writes end 24 hours after its start.**
+- **The intent of each of its writes ends 24 hours after its first send.** It was 24 hours after the
+  program's start until [ADR-116](ADR-116-looking-an-outcome-up.md).
 
 **The process**
 
@@ -190,9 +194,9 @@ keeps through a crash.
 
 ## Open
 
-- **This device is always taken as the receiver an intent is bound to.** `ServeCall` does not say
-  whether it is an heir, and what an heir may answer is among the findings of ADR-032 that the owner
-  is deciding. Nothing for them is built here.
+- **An heir reads none of what the removed device answered.** `ServeCall` says whether an intent was
+  first sent here, and a retry that was not is run by nobody without a record
+  ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 - **Nothing is forgotten.** Served intents and activation records stay for ever, and the rules are
   given a "forgotten through" of zero. Forgetting needs the time floor, which the runtime does not
   have: it reads the port's wall clock.
@@ -205,8 +209,9 @@ keeps through a crash.
 - **A started program has not run with the real component, broker or store.** The tests use a
   stand-in for `Apps/Caller` that makes its calls, and a broker that hands a call for an object on
   this machine straight back. P19 runs the real ones.
-- **A program whose intents have ended is not given new ones.** A program that is still unfinished
-  24 hours after its first start has its writes turned away by their receivers.
+- **A write whose intent has ended is not made anew by itself.** A program that is started again more
+  than 24 hours after it sent a write has it turned away, and can look its outcome up
+  ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 - **What the broker and the store must do for this to hold**, and the model does: refuse a commit
   that carries a served intent the store already has, with the record (`IntentKnown`); make
   `SendCall::kept` durable before the call leaves; answer *unreachable* only if nothing was sent.
