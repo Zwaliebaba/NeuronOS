@@ -435,6 +435,21 @@ __declspec(noinline) void ScrubStack() noexcept
   }
 }
 
+// A pattern over part of the stack below the caller, and zeros over the rest of the first 4096 bytes. `_from` and `_to`
+// count bytes down from the top of the area.
+std::uint64_t g_fillTop = 0;
+__declspec(noinline) void FillStack(std::span<const std::uint8_t> _pattern, std::size_t _from, std::size_t _to) noexcept
+{
+  constexpr std::size_t AREA = 4096;
+  volatile std::uint8_t area[AREA];
+  for (std::size_t distance = 0; distance < AREA; ++distance)
+  {
+    const bool isInside = distance >= _from && distance < _to;
+    area[AREA - 1 - distance] = isInside ? _pattern[distance % _pattern.size()] : static_cast<std::uint8_t>(0);
+  }
+  g_fillTop = reinterpret_cast<std::uint64_t>(&area[0]) + AREA;
+}
+
 using ExpandFunction = bool (*)(Piece, Piece, std::span<std::uint8_t>) noexcept;
 
 // The library's code as an earlier build made it: the same instructions, at other addresses. The workflow says where.
@@ -464,6 +479,8 @@ OldCode LoadOldCode()
   const std::uint64_t base = reinterpret_cast<std::uint64_t>(module);
   code.hmac = reinterpret_cast<HmacFunction>(base + std::wcstoull(hmacText, nullptr, 16));
   code.expand = reinterpret_cast<ExpandFunction>(base + std::wcstoull(expandText, nullptr, 16));
+#   else
+  code.expand = &Crypto::HkdfExpand;
 #   endif
   return code;
 }
@@ -554,9 +571,13 @@ public:
       // (Drain).
       struct Before
       {
-        bool same = false;
-        bool wait = false;
-        bool drain = false;
+        bool same = false;       // the key is the secret, and the same work is done with it first
+        bool fill = false;       // the secret goes over the stack, between `from` and `to`; the key is fixed
+        std::size_t from = 0;
+        std::size_t to = 0;
+        bool fillOutput = false; // the secret goes over the result's place; the key is fixed
+        bool zeroStack = false;  // zeros over the stack after everything else
+        bool zeroOutput = false; // zeros over the result's place after everything else
         bool newCode = false;
       };
       const auto add = [&operations](std::string _name, Before _before)
@@ -567,21 +588,34 @@ public:
                               .load =
                                 [buffers, _before](std::span<const std::uint8_t> _secret)
                               {
-                                std::ranges::copy(_secret, buffers->secret.begin());
                                 if (_before.same)
                                 {
-                                  buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
+                                  std::ranges::copy(_secret, buffers->secret.begin());
+                                  buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
+                                                                    : old.expand(buffers->secret, {}, buffers->output);
                                 }
-                                if (_before.wait)
+                                else
                                 {
-                                  for (int count = 0; count < 64; ++count)
+                                  std::ranges::copy(FIXED_KEY, buffers->secret.begin());
+                                }
+                                if (_before.fillOutput)
+                                {
+                                  for (std::size_t index = 0; index < buffers->output.size(); ++index)
                                   {
-                                    _mm_pause();
+                                    buffers->output[index] = _secret[index % _secret.size()];
                                   }
                                 }
-                                if (_before.drain)
+                                if (_before.zeroOutput)
                                 {
-                                  _mm_mfence();
+                                  buffers->output.fill(0);
+                                }
+                                if (_before.fill)
+                                {
+                                  FillStack(_secret, _before.from, _before.to);
+                                }
+                                if (_before.zeroStack)
+                                {
+                                  FillStack(_secret, 0, 0);
                                 }
                               },
                               .run =
@@ -592,11 +626,20 @@ public:
                               },
                               .special = {}});
       };
-      add("old-plain", {});
       add("old-same", {.same = true});
-      add("old-wait", {.wait = true});
-      add("old-drain", {.drain = true});
-      add("new-plain", {.newCode = true});
+      add("same-zstack", {.same = true, .zeroStack = true});
+      add("same-zout", {.same = true, .zeroOutput = true});
+      add("same-zboth", {.same = true, .zeroStack = true, .zeroOutput = true});
+      add("fixed-zero", {.zeroStack = true});
+      add("fill-all", {.fill = true, .from = 0, .to = 4096});
+      add("fill-0", {.fill = true, .from = 0, .to = 256});
+      add("fill-256", {.fill = true, .from = 256, .to = 512});
+      add("fill-512", {.fill = true, .from = 512, .to = 768});
+      add("fill-768", {.fill = true, .from = 768, .to = 1024});
+      add("fill-1024", {.fill = true, .from = 1024, .to = 1536});
+      add("fill-out", {.fillOutput = true, .zeroStack = true});
+      add("new-fill-all", {.fill = true, .from = 0, .to = 4096, .newCode = true});
+      add("new-same", {.same = true, .newCode = true});
     }
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
@@ -605,12 +648,13 @@ public:
                                      reinterpret_cast<std::uint64_t>(old.expand), reinterpret_cast<std::uint64_t>(old.hmac))
                            .c_str());
     RandomInputs inputs;
-    for (int round = 0; round < 3; ++round)
+    for (int round = 0; round < 2; ++round)
     {
       for (const SecretOperation& operation : operations)
       {
         Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
       }
+    Logger::WriteMessage(std::format("FILLTOP {:#x}\n", g_fillTop).c_str());
     }
   }
 
