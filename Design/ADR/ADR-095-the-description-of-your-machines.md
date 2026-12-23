@@ -59,7 +59,8 @@ not recorded is each placement that followed from it.
 - **Two machines chosen apart are both shown, and neither counts** until you choose again.
 - **Different weights set apart give way to the default.**
 - **Of two descriptions made apart, every device reads the one with the lower name.** What is only in the other is not
-  read. Whoever creates the first workspace creates the description with it, so that this stays rare.
+  read. The runtime creates an empty description right after the first workspace and lists it there
+  (`WorkspaceHost`), so that this stays rare. Where that is cut off, the workspace has none, and nothing makes one yet.
 
 ## What this forecloses
 
@@ -73,4 +74,5 @@ not recorded is each placement that followed from it.
 On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework.
 `WorkspaceCoreTests`: each entry written and read, values that don't read, and two copies that wrote apart and then met.
 `PlacementCoreTests`: the ranking over a description, and the node that praises itself. Both work on bytes in memory; no
-store and no second device took part.
+store and no second device took part. `SystemTests`: the first task at one of two simulated installations makes one description, and
+both hold it.
