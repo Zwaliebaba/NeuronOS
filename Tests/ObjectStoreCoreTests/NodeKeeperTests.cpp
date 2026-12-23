@@ -317,8 +317,9 @@ public:
     const Bytes item = Content(Encoding::NODE_PIECE_BYTES_MAX + 9, 4);
     const NodeItemName name = NameOf(NodeItemKind::Chunk, item);
     Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done);
-    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = {Event(1)}, .dropped = {}}))
-                     .status == NodeStatus::Done);
+    Assert::IsTrue(
+      std::get<Encoding::NodeLogKept>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = {Event(1)}, .dropped = {}}))
+        .status == NodeStatus::Done);
     node.CutPower();
     node.SwitchOn();
     Assert::IsTrue(node.Has(LAPTOP, name) && node.Get(LAPTOP, name) == item);

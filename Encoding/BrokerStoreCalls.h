@@ -313,9 +313,19 @@ struct StateHeirs
   bool operator==(const StateHeirs&) const = default;
 };
 
+/// What the broker of a storage node asks of the node's store (ADR-082): a NodeStoreCall (Encoding/NodeCalls.h), which
+/// this record carries and does not read. The store that takes it keeps a node's byte store beside its own, and opens it
+/// with the first of these. The answer is that store's, a NodeStoreAnswer, and is given once what it rests on is durable.
+struct ServeNode
+{
+  std::vector<std::uint8_t> call;
+
+  bool operator==(const ServeNode&) const = default;
+};
+
 using BrokerToStore =
   std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
-               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs>;
+               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode>;
 
 struct EntriesCommitted
 {
@@ -414,9 +424,16 @@ struct HeirsStated
   bool operator==(const HeirsStated&) const = default;
 };
 
+struct NodeServed
+{
+  std::vector<std::uint8_t> answer; // a NodeStoreAnswer
+
+  bool operator==(const NodeServed&) const = default;
+};
+
 using BrokerToStoreAnswer = ServiceAnswer<
   std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
-               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated>>;
+               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed>>;
 
 // ── The store asks the broker ──
 

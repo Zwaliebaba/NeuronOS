@@ -6,6 +6,9 @@
 namespace Neuron::Encoding
 {
 
+// A call is carried as the bytes of a ServeNode, which has this much room (Encoding/BrokerStoreCalls.cpp).
+static_assert(NODE_CALL_BYTES_MAX <= SYNC_BYTES_MAX);
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeStoreHave>& _have) noexcept
 {
   DescribeName(_archive, _have.holding);

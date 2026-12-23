@@ -13,6 +13,7 @@
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Ipc/ChannelLink.h"
 #include "ObjectStoreCore/ItemReading.h"
+#include "ObjectStoreCore/NodeKeeper.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/StoreSync.h"
 #include "Platform/Event.h"
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -103,6 +105,9 @@ private:
   void AdvanceReading() noexcept;
   /// Reads back an item that a pinned task needs, one in a turn and only while no call waits to be read for.
   void ReadBack() noexcept;
+  /// Hands a call to the store of a storage node, which answers it in its own time (ADR-082).
+  void ServeNode(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call, const Encoding::ServeNode& _request) noexcept;
+  void GiveNodeAnswers() noexcept;
   static void Refuse(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call) noexcept;
   static void GiveAnswer(HeldAnswer& _held) noexcept;
   void GiveAnswers() noexcept;
@@ -113,6 +118,10 @@ private:
   Platform::Port& m_port;
   ObjectStorage m_storage;
   StoreSync m_sync;
+  /// A storage node's store, which has a byte store of its own once a broker asks for it.
+  NodeKeeper m_node;
+  std::map<std::uint64_t, std::pair<Ipc::ChannelLink*, Ipc::IncomingCallId>> m_nodeCalls; // by the number each was handed over with
+  std::uint64_t m_nodeCallCount = 0;
   std::unique_ptr<Ipc::ChannelLink> m_launcher;
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::unique_ptr<Ipc::ChannelLink> m_runtime;

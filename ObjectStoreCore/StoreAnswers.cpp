@@ -425,6 +425,13 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::OrderHeadStated{});
 }
 
+/// A node's store answers these (ObjectStoreCore/NodeKeeper.h), and the object store hands them to it before they come
+/// here.
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& /*_storage*/, const Encoding::ServeNode& /*_request*/) noexcept
+{
+  return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, PCode::Detail::BadValue));
+}
+
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::StateHeirs& _request) noexcept
 {
   _storage.StateHeirs(_request.heirs);

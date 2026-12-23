@@ -92,8 +92,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _get.item);
   _archive.U32(_get.offsetBytes);
-  _archive.Require(_get.offsetBytes < NODE_ITEM_BYTES_MAX && _get.offsetBytes % NODE_PIECE_BYTES_MAX == 0,
-                   EncodingFault::SizeOutOfRange);
+  _archive.Require(_get.offsetBytes < NODE_ITEM_BYTES_MAX && _get.offsetBytes % NODE_PIECE_BYTES_MAX == 0, EncodingFault::SizeOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeList>& _list) noexcept

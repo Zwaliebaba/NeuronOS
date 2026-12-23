@@ -14,6 +14,7 @@
 #include "Tests/BrokerCoreTests/Household.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -82,6 +83,8 @@ public:
   std::map<std::pair<Hash256, Hash256>, Bytes> grants; // by epoch and key group
   std::vector<Encoding::DropKeyEvents> drops;          // as the broker asked for them, taken or not
   std::size_t commitCount = 0;
+  /// What a storage node's store answers, in a test that has one (ADR-082).
+  std::function<Encoding::BrokerToStoreAnswer(const Encoding::ServeNode&)> serveNode;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
@@ -418,6 +421,14 @@ private:
   {
     statedHeads[_asked.object] = _asked.head;
     return Done(Encoding::OrderHeadStated{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ServeNode& _asked)
+  {
+    // A test that plays a storage node says what its store answers.
+    return serveNode ? serveNode(_asked)
+                     : StoreAnswer{
+                         .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::BadValue), .results = {}};
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)

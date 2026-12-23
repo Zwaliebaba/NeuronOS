@@ -53,7 +53,8 @@ bool NodeIndex::TakePiece(const Encoding::NodeItemPiece& _piece, Platform::Recor
 {
   if (_piece.offsetBytes == 0)
   {
-    m_unfinished = Unfinished{.holding = _piece.holding, .item = _piece.item, .itemBytes = _piece.itemBytes, .nextOffsetBytes = 0, .pieces = {}};
+    m_unfinished =
+      Unfinished{.holding = _piece.holding, .item = _piece.item, .itemBytes = _piece.itemBytes, .nextOffsetBytes = 0, .pieces = {}};
   }
   else if (!m_unfinished || m_unfinished->holding != _piece.holding || m_unfinished->item != _piece.item ||
            m_unfinished->itemBytes != _piece.itemBytes || m_unfinished->nextOffsetBytes != _piece.offsetBytes)

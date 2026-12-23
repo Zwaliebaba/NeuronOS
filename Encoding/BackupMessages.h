@@ -210,8 +210,8 @@ struct NodePermitAnswer
 };
 
 /// An answer's kind is its place in this list, counted from 1, and is that of its request.
-using NodeAnswer = std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogPutAnswer, NodeLogReadAnswer,
-                                NodePermitAnswer>;
+using NodeAnswer =
+  std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogPutAnswer, NodeLogReadAnswer, NodePermitAnswer>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteNodeRequest(const NodeRequest& _request) noexcept;
 [[nodiscard]] std::expected<NodeRequest, EncodingFault> ReadNodeRequest(std::span<const std::uint8_t> _bytes) noexcept;
