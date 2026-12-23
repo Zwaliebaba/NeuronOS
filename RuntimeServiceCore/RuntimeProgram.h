@@ -99,6 +99,8 @@ private:
   /// False once nothing more came of it.
   [[nodiscard]] bool TakeEvents() noexcept;
   [[nodiscard]] bool CarryOutputs() noexcept;
+  /// Hands the core what the person did with an app's view. False when that was nothing.
+  [[nodiscard]] bool CarryOutViews() noexcept;
   /// Hands an answer, or an end without one, to the core or to the workspace, whichever made the call.
   void TakeAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record) noexcept;
   void TakeEnd(std::uint64_t _tag, Ipc::CallEnd _end) noexcept;

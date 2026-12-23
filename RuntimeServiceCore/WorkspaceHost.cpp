@@ -4,6 +4,8 @@
 
 #include "Crypto/HashKind.h"
 #include "Drawing/Geometry.h"
+#include "Drawing/Utf8.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Ipc/Frame.h"
 #include "PCode/Outcome.h"
@@ -112,6 +114,8 @@ void WorkspaceHost::OnScreenGone() noexcept
   m_hasScreen = false;
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
+  m_view.CloseApp();
+  m_app.Follow(std::nullopt, {}, m_lastPicture + 1);
 }
 
 void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -215,6 +219,38 @@ void WorkspaceHost::OnKeptIntents(std::span<const KeptIntentRecord* const> _reco
   {
     Gather();
   }
+}
+
+void WorkspaceHost::OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept
+{
+  if (_apps != m_appsWithViews)
+  {
+    m_appsWithViews = std::move(_apps);
+    if (m_hasStarted)
+    {
+      Gather();
+    }
+  }
+}
+
+void WorkspaceHost::OnViewShown(ViewShown _shown) noexcept
+{
+  m_isDirty = m_app.OnShown(std::move(_shown)) || m_isDirty;
+}
+
+void WorkspaceHost::OnViewEnded(const ViewEnded& _ended) noexcept
+{
+  if (m_app.OnEnded(_ended))
+  {
+    m_view.CloseApp();
+    m_view.Say("The app ended by itself.", false);
+    m_isDirty = true;
+  }
+}
+
+std::vector<ViewCommand> WorkspaceHost::TakeViewCommands() noexcept
+{
+  return m_app.TakeCommands();
 }
 
 void WorkspaceHost::OnTime(const Moment& _now) noexcept
@@ -617,6 +653,7 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
 void WorkspaceHost::Gather() noexcept
 {
   Views::ShownWorkspace shown;
+  shown.appsToOpen = m_appsWithViews;
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -701,7 +738,6 @@ void WorkspaceHost::Gather() noexcept
       finished += WorkspaceCore::IsFinished(*document) ? 1 : 0;
     }
     one.goals.assign(goals.begin(), goals.end());
-    one.apps.assign(apps.begin(), apps.end());
     one.isFinished = finished != 0 && finished == bodies.size();
     // What a device may run is shown whether the body lists it or not: the body is only a list for you.
     for (const Encoding::KnownHosting& hosting : m_hostings)
@@ -725,6 +761,14 @@ void WorkspaceHost::Gather() noexcept
         one.objects.back().ownedBy = owner;
       }
     }
+    for (const Views::ShownObject& object : one.objects)
+    {
+      if (object.objectType == Encoding::APP_OBJECT_TYPE)
+      {
+        apps.insert(object.object); // the task holds it, whether a body lists it as an app or not
+      }
+    }
+    one.apps.assign(apps.begin(), apps.end());
     shown.tasks.push_back(std::move(one));
   }
   // Open work first, then by its words, which is the same on every device.
@@ -988,6 +1032,7 @@ void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
   }
   m_question.emplace(OpenQuestion{.view = Views::QuestionView(std::move(_text), std::move(note), ++m_lastQuestion, m_room),
                                   .onApproved = std::move(_onApproved)});
+  m_app.LosePresses(); // it is covered now
   m_isDirty = true;
 }
 
@@ -1283,6 +1328,10 @@ void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
     {
       return; // it was meant for a question that is gone
     }
+    if (m_app.Take(_taken))
+    {
+      return;
+    }
     m_isDirty = m_view.Take(_taken.input, m_shown) || m_isDirty;
     if (const auto wish = m_view.TakeWish())
     {
@@ -1294,6 +1343,7 @@ void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
   if (std::holds_alternative<Encoding::PressesLost>(_taken.input))
   {
     static_cast<void>(m_view.Take(_taken.input, m_shown));
+    m_app.LosePresses();
   }
   m_lastQuestion = std::max(m_lastQuestion, m_question->view.LastNumber());
   if (const auto answer = m_question->view.Answer())
@@ -1341,11 +1391,35 @@ void WorkspaceHost::Show() noexcept
       picture.workspace = std::move(drawn->list);
     }
   }
+  m_app.Follow(drawn->app, drawn->frame, picture.number);
+  if (drawn->app && drawn->frameItem)
+  {
+    std::string name = Views::NamesOf(m_shown, *drawn->app);
+    if (name.empty())
+    {
+      name = Views::Filled("App {}", {Views::ShortWords(*drawn->app)});
+    }
+    if (name.size() > Encoding::SHOWN_NAME_BYTES_MAX)
+    {
+      std::size_t end = Encoding::SHOWN_NAME_BYTES_MAX;
+      while (!Drawing::IsCodePointBoundary(name, end))
+      {
+        --end;
+      }
+      name.resize(end);
+    }
+    picture.app = m_app.Picture(*drawn->frameItem, name);
+  }
   m_isDirty = false;
   m_isPictureOut = true;
   m_calls.AskScreen(picture,
-                    [this](std::optional<Encoding::RuntimeToScreenAnswer>&& /*answer*/)
+                    [this](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
                     {
+                      const auto* shown = _answer && _answer->results ? std::get_if<Encoding::PictureShown>(&*_answer->results) : nullptr;
+                      if (shown != nullptr && shown->isAppLeftOut)
+                      {
+                        m_app.OnLeftOut();
+                      }
                       // One that was refused is not sent again as it is. The next thing that happens makes another.
                       m_isPictureOut = false;
                     });

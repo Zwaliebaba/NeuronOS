@@ -19,6 +19,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/TaskRequests.h"
+#include "RuntimeServiceCore/AppFrame.h"
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
@@ -61,6 +62,13 @@ public:
 
   /// The intents that objects have kept on this device, all of them: they are shown on the objects they belong to.
   void OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept;
+
+  /// The apps whose view can be opened on this device.
+  void OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept;
+  void OnViewShown(ViewShown _shown) noexcept;
+  void OnViewEnded(const ViewEnded& _ended) noexcept;
+  /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
+  [[nodiscard]] std::vector<ViewCommand> TakeViewCommands() noexcept;
 
   void OnTime(const Moment& _now) noexcept;
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
@@ -145,6 +153,8 @@ private:
   CallBook m_calls;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
+  AppFrame m_app;
+  std::vector<Crypto::Hash256> m_appsWithViews;
   Views::ShownWorkspace m_shown;
   Views::Room m_room;
 

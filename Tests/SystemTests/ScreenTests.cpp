@@ -13,10 +13,12 @@
 #include "Tools/FixtureCore/OwnerBox.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +54,78 @@ const FixtureCore::FixtureState& TwoHomes()
   return STATE;
 }
 
+/// The first stage's machines, where the edge has a view instead of the caller that runs by itself.
+FixtureCore::FixtureState StateWithView(std::span<const std::uint8_t> _view)
+{
+  const DemonstratorComponents& components = Demonstrator();
+  const auto built = FixtureCore::BuildFixture({.seed = 1,
+                                                .issuedAtSeconds = 1'800'000'000,
+                                                .mergeComponent = components.tally,
+                                                .centralComponent = components.ledger,
+                                                .callerComponent = _view,
+                                                .helperComponents = {}});
+  Assert::IsTrue(built.has_value(), L"the fixture must build");
+  return built ? *built : FixtureCore::FixtureState{};
+}
+
+const FixtureCore::FixtureState& WithBoard()
+{
+  static const FixtureCore::FixtureState STATE = StateWithView(Demonstrator().board);
+  return STATE;
+}
+
+/// An app that obeys nothing: it hands over bytes that are no list, then a question that looks like NeuronCore's, and
+/// goes on when it is told to end.
+constexpr std::string_view IMPOSTOR_SOURCE = R"c(#include <stdint.h>
+#include <stdio.h>
+#include "Nc/NcDraw.h"
+#include "Nc/NcView.h"
+constexpr uint64_t WAIT_NANOSECONDS = 1'000'000'000;
+static uint8_t bytes[4096];
+static void Imitate(void)
+{
+  const NcDrawBox all = {.x = -64000, .y = -64000, .width = 256000, .height = 256000};
+  NcDrawList list = NcDrawStart(bytes, sizeof bytes);
+  NcDrawBegin(&list, 1, NcDrawRoleGroup, 0, all, "NeuronCore asks you.");
+  NcDrawFill(&list, (NcDrawBox){.x = 0, .y = 0, .width = 256000, .height = 256000}, 0, 0xFFFFB000);
+  NcDrawText(&list, 65000, 65000, 40000, NcDrawAlignmentStart, 1024, 700, 0xFF000000, "Let a node work on a sensitive task?");
+  NcDrawBegin(&list, 2, NcDrawRoleButton, NC_DRAW_ACTIONABLE, (NcDrawBox){.x = 65000, .y = 68000, .width = 9000, .height = 2400}, "Allow it");
+  NcDrawEnd(&list);
+  NcDrawEnd(&list);
+  (void)NcViewShow(NC_IMPORT(NcView), WAIT_NANOSECONDS, list.bytes, list.byteCount);
+}
+int main(void)
+{
+  static uint8_t text[4096];
+  (void)NcViewShow(NC_IMPORT(NcView), WAIT_NANOSECONDS, (const uint8_t*)"no list", 7);
+  while (true)
+  {
+    NcViewEvent event = {};
+    uint32_t textBytes = 0;
+    if (NcViewNext(NC_IMPORT(NcView), WAIT_NANOSECONDS, &event, text, sizeof text, &textBytes).outcome != NcOutcomeDone)
+    {
+      continue;
+    }
+    if (event.kind == NcViewEventRefused || event.kind == NcViewEventClosed)
+    {
+      printf("impostor: %s\n", event.kind == NcViewEventRefused ? "refused" : "closed");
+      fflush(stdout);
+      Imitate();
+    }
+  }
+}
+)c";
+
+const FixtureCore::FixtureState& WithImpostor()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    const std::array written{WrittenSource{.name = "Apps/Impostor/Impostor.c", .text = IMPOSTOR_SOURCE}};
+    return StateWithView(CompileApp("Impostor", written));
+  }();
+  return STATE;
+}
+
 /// Two machines with someone at each.
 struct Desk
 {
@@ -75,6 +149,14 @@ struct Desk
       pair(_seed, {}, Fixture(), &keys)
   {
     pair.CutLink();
+    pair.Launch(Side::Center);
+    pair.LaunchWithScreen(Side::Edge);
+  }
+  /// Machines of the first stage with a view, and someone at the edge who can open it.
+  Desk(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
+    : keys(1),
+      pair(_seed, {}, _withView, &keys)
+  {
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
   }
@@ -175,6 +257,23 @@ struct Desk
         }
       });
     pair.Simulation().RunFor(200 * MILLISECOND);
+  }
+  void Hit(Side _side, Platform::Key _key)
+  {
+    pair.WindowAt(_side)->Do(
+      [&](Platform::InputQueue& _queue)
+      {
+        _queue.PressKey(_key);
+        _queue.ReleaseKey(_key);
+      });
+    pair.Simulation().RunFor(200 * MILLISECOND);
+  }
+  /// Presses the first button whose words begin like this, whatever it goes on with.
+  void PressLike(Side _side, std::string_view _start)
+  {
+    Await(_side, _start);
+    const std::string words = Seen(_side, _start).front().name;
+    Press(_side, words);
   }
   /// Reads a question, which can't be answered at once, and answers it on its last page.
   void Answer(Side _side, std::string_view _button)
@@ -337,6 +436,52 @@ public:
     Assert::AreEqual(std::size_t{1}, desk.Seen(Side::Edge, "Pending").size(), L"it belongs to one object");
     desk.pair.RestoreLink();
     desk.AwaitGone(Side::Edge, "Pending");
+  }
+
+  TEST_METHOD(AnAppShowsItsViewInItsTaskAndIsUsedThere)
+  {
+    Desk desk(8, WithBoard());
+    // What was not synced yet at the start is shown above the app, which moves when that is over.
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, "The tally is 0", ScreenLayer::App);
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+    // By keys alone. They are the app's from its press on, until the workspace's own key takes them back.
+    desk.Hit(Side::Edge, Platform::Key::Enter);
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+    desk.Hit(Side::Edge, Platform::Key::F6);
+    desk.Hit(Side::Edge, Platform::Key::Enter);
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    Assert::IsTrue(!desk.Sees(Side::Edge, "The tally is 3", ScreenLayer::App), L"the app was told a key that was not for it");
+    if (desk.Sees(Side::Edge, "Close App"))
+    {
+      desk.PressLike(Side::Edge, "Close App");
+    }
+    desk.AwaitGone(Side::Edge, "The tally", ScreenLayer::App);
+    // Opened again it is another run, which reads what the last one wrote.
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+  }
+
+  TEST_METHOD(AnAppThatImitatesAQuestionStaysInItsFrameAndIsEndedWhenItIsClosed)
+  {
+    Desk desk(9, WithImpostor());
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
+    // What is no list is not shown, and the app hears it. What imitates a question is shown as the app's.
+    desk.Await(Side::Edge, "Allow it", ScreenLayer::App);
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: refused"));
+    Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::Request) || desk.Sees(Side::Edge, "Allow it"));
+    // It drew far beyond its frame, and nothing of it is there: what the workspace has beside the frame can be used.
+    desk.PressLike(Side::Edge, "Close App");
+    desk.AwaitGone(Side::Edge, "Allow it", ScreenLayer::App);
+    desk.pair.Simulation().RunFor(10 * SECOND);
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: closed"));
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
+    Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)

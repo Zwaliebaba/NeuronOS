@@ -84,6 +84,29 @@ holds the guess to the letters there are, and `Screen` checks the question itsel
 - **Goals and names written apart are all shown, side by side**, until you choose. The choice is written to every
   workspace and every body that has the others.
 
+### How an app's view is shown
+
+**An app hands over its list through an interface the runtime provides, `NcView`, and is told there what the person did.**
+`Show` puts a list in the frame, and `Next` waits for the next press, key, text, scroll or size of the frame, at most as
+long as it is told to. `Apps/Nc/NcDraw.h` writes a list in C. `Apps/Board` is the first app with a view: it shows the
+demonstrator's tally and records one more.
+
+- **A view is a program that is started when you open its app**, and not when the runtime starts. It is one that is handed
+  `NcView` in the installation's record of programs (`Encoding/StartedPrograms.h`), so what it may reach is in that record
+  like any program's. **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
+  last one, as a program that is started again does ([ADR-060](ADR-060-the-runtime-service.md)). What a view has to keep
+  is in objects.
+- **One view is open at a time, in the task it belongs to.** Opening another task closes it. A view that is closed is told
+  so, and is ended after 5 seconds if it goes on. From the moment it is closed nothing it shows is seen.
+- **The runtime doesn't read the list.** `Screen` does, which holds nothing worth taking
+  ([ADR-106](ADR-106-the-screens-process.md)). A list that breaks a rule is left out, and the app is told.
+- **Keys go to the app after a press in its frame, until a press beside it.** F6 goes there and back, and is never the
+  app's, so no app can keep the keyboard.
+- **A question of NeuronCore's takes everything.** The app hears that its presses are lost, and nothing else, until the
+  question is answered.
+- A press that was meant for what was there before the app opened is not the app's. At most 256 events wait for one. After
+  that they are dropped, and it is told that its presses are lost.
+
 ### Where a state is shown
 
 Each state of [Failure.md](../Failure.md#showing-it-to-you) is a mark on the card of its object, task or device, or on
@@ -112,8 +135,11 @@ What only a test says is drawn like the rest and never said wrongly: nothing in 
   elsewhere already. The view follows the broker, and shows nothing as decided because it was just asked for.
 - **Another program of your account** can open a window that looks like this one. NeuronCore can't stop that on Windows.
 - Lifting asks whether all of the work or none of it counts. Choosing up to where is not in the view.
-- **An app's view can't be opened yet.** Its frame, its layer and what it can't reach are built and tested. The interface
-  through which an app hands over its list is not, so a task names its apps and offers no way to open one.
+- **Only a view that is in the record of programs can be opened**, and only the fixture tool writes that record. Opening the
+  view of any app you publish needs a way to say in its manifest which component is the view, and to give it what it may
+  reach. One component is one or the other here, a view or the work, and an app has both.
+- **A state that comes or goes above the frame moves it.** A press that was under way then counts for nothing, because its
+  release is on something else.
 - The state of your own screen, what is open and where, is not kept yet (`DeviceScreen` of ADR-087).
 
 ## Tests
@@ -121,4 +147,7 @@ What only a test says is drawn like the rest and never said wrongly: nothing in 
 `Tests/ViewsTests` shows each state on its thing and on no other, holds that a changed byte is a changed question, and
 that nothing but the press above is a yes. `Tests/ScreenCoreTests` holds that no list reaches the mark, whatever it
 draws. `Tests/SystemTests/ScreenTests.cpp` has two installations show the same workspace, a name given apart, and each
-request of the table carried out by pressing.
+request of the table carried out by pressing. There too the board, compiled by ncc and run by the interpreter, is used by
+its button and by keys, and an app that hands over bytes that are no list, imitates a question, draws far beyond its
+frame and doesn't end when it is closed gets nowhere. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp` holds whose input
+is whose.

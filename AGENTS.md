@@ -263,7 +263,8 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Hello               ← the first app: references Ncc, which the solution runs on it, x64 only (ADR-027)
 ├── Tally               ← the demonstrator's merge object (ADR-069); references Ncc, as every app does
 ├── Ledger              ← the demonstrator's central object
-└── Caller              ← the demonstrator's caller
+├── Caller              ← the demonstrator's caller
+└── Board               ← the tally's view, which a person opens (ADR-107)
 ```
 
 `Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc` and `Fixture` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.

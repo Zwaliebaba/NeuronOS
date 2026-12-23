@@ -400,13 +400,37 @@ void RuntimeProgram::Answer(const OutgoingAnswer& _answer) noexcept
   }
 }
 
+bool RuntimeProgram::CarryOutViews() noexcept
+{
+  std::vector<ViewCommand> commands = m_workspace.TakeViewCommands();
+  for (ViewCommand& command : commands)
+  {
+    if (const auto* open = std::get_if<OpenViewCommand>(&command))
+    {
+      m_core.OpenView(open->app, open->widthSteps, open->heightSteps, Now());
+    }
+    else if (auto* event = std::get_if<ViewEvent>(&command))
+    {
+      m_core.OnViewEvent(std::move(*event), Now());
+    }
+    else
+    {
+      m_core.CloseView(Now());
+    }
+  }
+  return !commands.empty();
+}
+
 bool RuntimeProgram::CarryOutputs() noexcept
 {
+  bool wasAny = false;
   std::vector<Output> outputs = m_core.TakeOutputs();
   if (!m_isEnding)
   {
     m_workspace.OnKeptIntents(m_core.KeptIntents());
+    m_workspace.OnAppsWithViews(m_core.AppsWithViews());
     std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
+    wasAny = CarryOutViews(); // the core does it in the next round
   }
   for (Output& output : outputs)
   {
@@ -431,8 +455,16 @@ bool RuntimeProgram::CarryOutputs() noexcept
     {
       DropLink({Neighbor::Instance, dropped->instance});
     }
+    else if (auto* shown = std::get_if<ViewShown>(&output))
+    {
+      m_workspace.OnViewShown(std::move(*shown));
+    }
+    else if (const auto* ended = std::get_if<ViewEnded>(&output))
+    {
+      m_workspace.OnViewEnded(*ended);
+    }
   }
-  return !outputs.empty();
+  return wasAny || !outputs.empty();
 }
 
 Platform::NextTurn RuntimeProgram::EndTurn() noexcept

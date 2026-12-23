@@ -206,6 +206,10 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     {
       handed.emplace_back(Encoding::ConsoleImport{});
     }
+    else if (imported.name == "NcView")
+    {
+      handed.emplace_back(Encoding::ViewImport{});
+    }
     else if (imported.name == "NcWatch")
     {
       handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});

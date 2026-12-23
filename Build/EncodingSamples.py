@@ -427,7 +427,7 @@ def samples():
   found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
 
   capability = name(0x74) + optional(name(0x75) + optional(name(0x76)))
-  imports = [u8(1), u8(2) + capability + name(0x71), u8(3) + name(0x74)]
+  imports = [u8(1), u8(2) + capability + name(0x71), u8(3) + name(0x74), u8(4)]
   program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
   found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))

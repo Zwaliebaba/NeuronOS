@@ -88,21 +88,15 @@ struct RemoveWish
   Crypto::Hash256 device{};
   bool operator==(const RemoveWish&) const = default;
 };
-/// The app to show in the frame from now on, or none.
-struct ShowAppWish
-{
-  std::optional<Crypto::Hash256> app;
-  Crypto::Hash256 task{};
-  bool operator==(const ShowAppWish&) const = default;
-};
 
 using WorkspaceWish = std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish,
-                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish, ShowAppWish>;
+                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish>;
 
 struct WorkspacePicture
 {
   std::vector<std::uint8_t> list;
   std::optional<std::uint32_t> frameItem; // where an app goes, if one is open
+  std::optional<Crypto::Hash256> app;     // which one
   Room frame;                             // its size
 };
 
@@ -120,6 +114,9 @@ public:
 
   /// Says at the bottom what became of a wish, until the next one. Empty for nothing.
   void Say(std::string _words, bool _isBad) noexcept;
+
+  /// Closes the frame of the app that is open, as when the app ended.
+  void CloseApp() noexcept;
 
   /// Opens a task, as after it was made. It may not be in the workspace yet.
   void OpenTask(const Crypto::Hash256& _task) noexcept;

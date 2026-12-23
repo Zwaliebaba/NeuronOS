@@ -115,8 +115,8 @@ struct ShownDevice
 
 struct ShownWorkspace
 {
-  bool isLoaded = false;    // all that this device has of it was read once
-  bool canShowApps = false; // an app's view can be opened here
+  bool isLoaded = false;                   // all that this device has of it was read once
+  std::vector<Crypto::Hash256> appsToOpen; // those with a view that can be opened here
   std::vector<ShownTask> tasks;
   std::vector<ShownName> names; // in the order of their bytes
   std::vector<ShownDevice> devices;

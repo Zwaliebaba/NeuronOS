@@ -170,6 +170,7 @@ PROJECTS = {
   "SyncFuzz": "Fuzz/SyncFuzz",
   "DrawingFuzz": "Fuzz/DrawingFuzz",
   "Hello": "Apps/Hello",
+  "Board": "Apps/Board",
   "Caller": "Apps/Caller",
   "Ledger": "Apps/Ledger",
   "Tally": "Apps/Tally",
@@ -312,6 +313,7 @@ ALLOWED_DEPENDENCIES = {
   "Fixture": {"FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
+  "Board": {APP_COMPILER},
   "Caller": {APP_COMPILER},
   "Ledger": {APP_COMPILER},
   "Tally": {APP_COMPILER},

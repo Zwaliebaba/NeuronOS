@@ -192,6 +192,15 @@
     <Build Solution="Fuzz|*" Project="false" />
   </Project>
   <Folder Name="/Apps/">
+    <Project Path="Apps/Board/Board.vcxproj" Id="6c1d7e52-93ab-4f08-b2c4-1e70d95a3f86">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Apps/Caller/Caller.vcxproj" Id="0f260908-b4ed-5be3-a05e-8d3e19ae7a98">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Asan|*" Project="Debug" />

@@ -287,14 +287,13 @@ public:
     seat.workspace.tasks[0].apps = {Named(40)};
     seat.workspace.names.push_back({.name = "Calendar", .targets = {Named(40)}});
     Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("“Calendar”"));
-    seat.workspace.canShowApps = true;
+    seat.workspace.appsToOpen = {Named(40)};
     seat.Press("Open “Calendar”");
-    Assert::IsTrue(seat.Wanted<Views::ShowAppWish>() == Views::ShowAppWish{.app = Named(40), .task = Named(10)});
     const auto open = seat.view.Draw(seat.workspace);
-    Assert::IsTrue(open && open->frameItem && open->frame.width > 0 && open->frame.height > 0);
+    Assert::IsTrue(open && open->frameItem && open->app == Named(40) && open->frame.width > 0 && open->frame.height > 0);
     seat.Press("Paint the fence");
     const auto other = seat.view.Draw(seat.workspace);
-    Assert::IsTrue(other && !other->frameItem, L"the app of one task is shown in another");
+    Assert::IsTrue(other && !other->frameItem && !other->app, L"the app of one task is shown in another");
   }
 
   TEST_METHOD(EveryRoomThereCanBeIsDrawn)

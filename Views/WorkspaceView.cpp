@@ -184,6 +184,11 @@ void WorkspaceView::SetRoom(const Room& _room) noexcept
   m_room = {.width = std::max(_room.width, ROOM_WIDTH_MIN), .height = std::max(_room.height, ROOM_HEIGHT_MIN)};
 }
 
+void WorkspaceView::CloseApp() noexcept
+{
+  m_app.reset();
+}
+
 void WorkspaceView::Say(std::string _words, bool _isBad) noexcept
 {
   m_words = std::move(_words);
@@ -498,20 +503,9 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   }
   y = row.Below() + 12;
 
-  _maker.Line("OBJECTS", MARGIN, y, _width, SECTION);
-  y += 24;
-  if (_task.objects.empty())
-  {
-    y += _maker.Paragraph("Nothing belongs to this task yet.", MARGIN, y, _width, QUIET) + 8;
-  }
-  for (const ShownObject& object : _task.objects)
-  {
-    y += DrawObject(_maker, _workspace, _task, object, y, _width) + GAP;
-  }
-
+  // Before the objects: what someone opens a task for is mostly in here, and a frame below them is out of sight.
   if (!_task.apps.empty())
   {
-    y += 8;
     _maker.Line("APPS", MARGIN, y, _width, SECTION);
     y += 24;
     ButtonRow apps(_maker, MARGIN, y, _width);
@@ -519,7 +513,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     {
       const std::string names = NamesOf(_workspace, app);
       const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
-      if (!_workspace.canShowApps)
+      if (!std::ranges::contains(_workspace.appsToOpen, app))
       {
         _maker.Line(words, MARGIN, y, _width, TEXT);
         y += 24;
@@ -531,7 +525,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     }
     y = std::max(y, apps.Below());
   }
-  if (m_app && std::ranges::contains(_task.apps, *m_app))
+  if (m_app && std::ranges::contains(_task.apps, *m_app) && std::ranges::contains(_workspace.appsToOpen, *m_app))
   {
     const Target frame{.control = Control::AppFrame, .first = *m_app, .second = _task.task};
     _maker.Fill(Units(MARGIN, y, _width, FRAME_HEIGHT), 0, Palette::CARD);
@@ -539,8 +533,20 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     _maker.Begin(frame, Units(MARGIN, y, _width, FRAME_HEIGHT), Plain(Drawing::Role::Group, "An app", ItemState::CLIPS));
     _maker.End();
     _outPicture.frameItem = m_numbers.NumberOf(frame);
+    _outPicture.app = m_app;
     _outPicture.frame = {.width = _width, .height = FRAME_HEIGHT};
     y += FRAME_HEIGHT + GAP;
+  }
+
+  _maker.Line("OBJECTS", MARGIN, y, _width, SECTION);
+  y += 24;
+  if (_task.objects.empty())
+  {
+    y += _maker.Paragraph("Nothing belongs to this task yet.", MARGIN, y, _width, QUIET) + 8;
+  }
+  for (const ShownObject& object : _task.objects)
+  {
+    y += DrawObject(_maker, _workspace, _task, object, y, _width) + GAP;
   }
   return y;
 }
@@ -1122,11 +1128,9 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     break;
   case Control::OpenApp:
     m_app = _target.first;
-    m_wish = ShowAppWish{.app = _target.first, .task = _target.second};
     break;
   case Control::CloseApp:
     m_app.reset();
-    m_wish = ShowAppWish{.app = std::nullopt, .task = _target.second};
     break;
   case Control::Panel:
   case Control::Card:
