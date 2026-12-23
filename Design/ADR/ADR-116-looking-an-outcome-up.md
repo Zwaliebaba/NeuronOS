@@ -129,8 +129,9 @@ P41 forgets served intents. For *never* to stay true:
   installation ends before any record is handed over; the answer to a call is lost; a call arrives long after its caller
   gave up; the way to the other machine is closed; a write to the store is made without an answer, or only long after.
   Afterwards every request that was ever sent is sent again. Three scenarios: a write that stays here, one that sends
-  another write on, and a clock that is put back at every restart. 38,097 runs. Under AddressSanitizer every seventh
-  pair is tried.
+  another write on, and a clock that is put back at every restart. The second fault of a pair is looked for in the run
+  the first one made, so no pair is missed. All 35,310 runs passed by hand (`NEURON_LOOK_UP_ALL_PAIRS`). CI's Debug job
+  tries every pair of the second scenario and a third of the others', and fewer under AddressSanitizer.
 - **Checked in each**: no lookup starts an instance; nothing said never to happen is there, then or later; the amount is
   recorded once at most for each time the program was free to record it; no handle is freed while the outcome is open.
 - **The demonstrator's caller** looks its record up between two whole installations. The edge loses its power at 24

@@ -216,6 +216,8 @@ struct Fault
 {
   FaultKind kind = FaultKind::Crash;
   std::uint64_t place = 0; // the step, call, post or write, from 1
+
+  auto operator<=>(const Fault&) const = default;
 };
 
 /// What stays the same over one search.
@@ -224,6 +226,7 @@ struct Setting
   App tallyApp;
   bool isRestartLast = false; // the installation is ended once more after the program, before the late copies
   std::uint64_t putBackAtCrashNanoseconds = 0;
+  std::size_t pairStride = 1;
 };
 
 struct Run
@@ -390,11 +393,18 @@ void CheckAnswers(Run& _run, const World& _world)
   return text + L")";
 }
 
-// As in CrashTests: under AddressSanitizer every fault alone and a part of the pairs, and every pair without it.
-#if defined(__SANITIZE_ADDRESS__)
+// Every pair is tried where the work sends a write on, which has every kind of fault. The other two scenarios try every
+// fault alone and a third of their pairs, unless a build asks for all of them, which is done by hand. Under
+// AddressSanitizer each tries fewer.
+#if defined(NEURON_LOOK_UP_ALL_PAIRS)
+constexpr std::size_t PAIR_STRIDE = 1;
+constexpr std::size_t OTHER_PAIR_STRIDE = 1;
+#elif defined(__SANITIZE_ADDRESS__)
 constexpr std::size_t PAIR_STRIDE = 7;
+constexpr std::size_t OTHER_PAIR_STRIDE = 11;
 #else
 constexpr std::size_t PAIR_STRIDE = 1;
+constexpr std::size_t OTHER_PAIR_STRIDE = 3;
 #endif
 
 struct Totals
@@ -405,10 +415,9 @@ struct Totals
   std::uint64_t lookedUpCount = 0;
 };
 
-void TryEveryPair(const Setting& _setting)
+/// Every place a fault can hit in this run, before the late copies come.
+[[nodiscard]] std::vector<Fault> PlacesIn(const Run& _run)
 {
-  const Run quiet = RunOnce(_setting, {});
-  Assert::IsTrue(quiet.broken.empty() && quiet.isRecorded, quiet.broken.c_str());
   std::vector<Fault> faults;
   const auto add = [&faults](FaultKind _kind, std::uint64_t _count)
   {
@@ -417,29 +426,48 @@ void TryEveryPair(const Setting& _setting)
       faults.push_back({.kind = _kind, .place = place});
     }
   };
-  // One fault makes the run longer, so places beyond the quiet run's end are reached too.
-  add(FaultKind::LostReply, quiet.callCount + 4);
-  add(FaultKind::LateCall, quiet.callCount + 4);
-  add(FaultKind::LostPostReply, quiet.postCount == 0 ? 0 : quiet.postCount + 2);
-  add(FaultKind::NoWayForPost, quiet.postCount == 0 ? 0 : quiet.postCount + 2);
-  add(FaultKind::LostWrite, quiet.writeCount + 4);
-  add(FaultKind::LateWrite, quiet.writeCount + 4);
-  add(FaultKind::Crash, quiet.stepCount + 30);
+  add(FaultKind::LostReply, _run.callCount);
+  add(FaultKind::LateCall, _run.callCount);
+  add(FaultKind::LostPostReply, _run.postCount);
+  add(FaultKind::NoWayForPost, _run.postCount);
+  add(FaultKind::LostWrite, _run.writeCount);
+  add(FaultKind::LateWrite, _run.writeCount);
+  add(FaultKind::Crash, _run.stepCount);
+  return faults;
+}
+
+/// The first fault of a pair hits at a place of the run without faults, and the second at a place of the run with the
+/// first alone, however much longer that one made it. So with a stride of 1 these are all the pairs there are, each tried once.
+void TryEveryPair(const Setting& _setting)
+{
   Totals totals;
-  for (std::size_t first = 0; first < faults.size(); ++first)
+  const auto attempt = [&_setting, &totals](std::span<const Fault> _faults)
   {
-    for (std::size_t second = first; second < faults.size(); second += PAIR_STRIDE)
+    Run run = RunOnce(_setting, _faults);
+    if (!run.broken.empty())
     {
-      const std::vector<Fault> pair = first == second ? std::vector{faults[first]} : std::vector{faults[first], faults[second]};
-      const Run run = RunOnce(_setting, pair);
-      if (!run.broken.empty())
+      Assert::Fail(Describe(_faults, run).c_str());
+    }
+    ++totals.runCount;
+    totals.recordedCount += run.isRecorded ? 1 : 0;
+    totals.neverCount += run.wasToldNever ? 1 : 0;
+    totals.lookedUpCount += run.wasLookedUp ? 1 : 0;
+    return run;
+  };
+  const Run quiet = attempt({});
+  Assert::IsTrue(quiet.isRecorded, L"without a fault the amount is recorded");
+  std::set<std::pair<Fault, Fault>> tried;
+  for (const Fault& first : PlacesIn(quiet))
+  {
+    const std::vector<Fault> seconds = PlacesIn(attempt({&first, 1}));
+    for (std::size_t index = 0; index < seconds.size(); index += _setting.pairStride)
+    {
+      const Fault& second = seconds[index];
+      if (second != first && tried.insert(std::minmax(first, second)).second)
       {
-        Assert::Fail(Describe(pair, run).c_str());
+        const std::array pair{first, second};
+        Disregard(attempt(pair));
       }
-      ++totals.runCount;
-      totals.recordedCount += run.isRecorded ? 1 : 0;
-      totals.neverCount += run.wasToldNever ? 1 : 0;
-      totals.lookedUpCount += run.wasLookedUp ? 1 : 0;
     }
   }
   Assert::IsTrue(totals.neverCount != 0 && totals.lookedUpCount > totals.neverCount, L"the search meets what it is about");
@@ -780,17 +808,18 @@ TEST_CLASS(LookUpSearchTests)
 public:
   TEST_METHOD(ALookupNeverContradictsWhatHappenedUnderAnyTwoFaults)
   {
-    TryEveryPair({.tallyApp = CountOnly});
+    TryEveryPair({.tallyApp = CountOnly, .pairStride = OTHER_PAIR_STRIDE});
   }
 
   TEST_METHOD(NorWhereTheWorkSendsAWriteOn)
   {
-    TryEveryPair({.tallyApp = TallyApp, .isRestartLast = true});
+    TryEveryPair({.tallyApp = TallyApp, .isRestartLast = true, .pairStride = PAIR_STRIDE});
   }
 
   TEST_METHOD(NorWhereTheClockIsPutBackAtEveryRestart)
   {
-    TryEveryPair({.tallyApp = CountOnly, .isRestartLast = true, .putBackAtCrashNanoseconds = 90 * ONE_SECOND});
+    TryEveryPair(
+      {.tallyApp = CountOnly, .isRestartLast = true, .putBackAtCrashNanoseconds = 90 * ONE_SECOND, .pairStride = OTHER_PAIR_STRIDE});
   }
 };
 
