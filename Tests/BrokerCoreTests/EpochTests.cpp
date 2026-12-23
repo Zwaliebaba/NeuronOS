@@ -91,12 +91,13 @@ struct Home
   }
 
   /// Hands the broker the newest event of the household, as its store does when sync brought one.
-  void Tell(const Encoding::KeyEventBody& _body)
+  Hash256 Tell(const Encoding::KeyEventBody& _body)
   {
-    house.AddRootEvent(_body);
+    const Hash256 name = house.AddRootEvent(_body);
     Store().events.push_back(house.events.back()); // the store keeps what the broker took
     const auto taken = machine.AskAsStore(0, Encoding::TakeKeyEvents{{house.events.back()}});
     Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{Encoding::RecordVerdict::Taken});
+    return name;
   }
 
   Household house;
@@ -263,7 +264,8 @@ public:
     const Encoding::EpochFound first = home.Find(home.house.counter);
     Assert::IsTrue(home.machine.Ask(0, home.Version(home.house.counter, 2, first)).outcome == Outcome::Done);
 
-    home.Tell(Encoding::RemoveDevice{.device = home.house.devices[LAPTOP].name, .cut = {}, .heir = {}});
+    const Hash256 removal =
+      home.Tell(Encoding::RemoveDevice{.device = home.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
     // What was sealed before the removal came in is not signed any more: the runtime finds an epoch again.
     const std::uint64_t before = home.Store().Number();
     const auto late = home.machine.Ask(0, home.Version(home.house.counter, 2, first));
@@ -276,7 +278,7 @@ public:
     const Encoding::EpochRecord record = RecordOf(home.Store(), second.epoch);
     Assert::IsTrue(ReadersOf(record) == std::set{Household::UnwrappingGroup(CENTER)});
     Assert::IsFalse(OpenedBy(record, Household::UnwrappingNumber(LAPTOP)).has_value(), L"the removed device opens the new epoch");
-    Assert::IsTrue(record.head.position == home.house.position, L"the record does not cite the removal");
+    Assert::IsTrue(record.head.position == Encoding::LogPosition{removal}, L"the record cites the removal and nothing else");
     Assert::IsTrue(home.machine.Ask(0, home.Version(home.house.counter, 2, second)).outcome == Outcome::Done);
     // What it wrote before is still read, by whoever holds the old key.
     Assert::IsTrue(home.Find(home.house.counter, first.epoch).key == first.key);

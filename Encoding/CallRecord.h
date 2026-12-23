@@ -77,8 +77,7 @@ struct MachineRoute
 {
   SigningDevice signer;
   std::optional<ChainPlace> place; // of the first send of an intent, which is a link of the signer's chain, and of nothing else
-  LogPosition position;
-  Crypto::Hash256 receiver{}; // the machine this call is for, and no other
+  Crypto::Hash256 receiver{};      // the machine this call is for, and no other
   std::uint64_t signedAtNanoseconds = 0;
   std::uint64_t timeLeftNanoseconds = 0; // of the caller's deadline; never zero
   std::uint32_t answerBytesMax = 0;

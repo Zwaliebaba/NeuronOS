@@ -482,9 +482,9 @@ void SyncRound::AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcep
   }
   // An event that stays keeps what it rests on, void or not, so the broker may want now what it found spent before.
   // It is asked for by name from the store that offered the waiting event. This starts nothing over.
-  // Until an event says what it rests on apart from what it had seen, what it had seen is taken for it.
+  const std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(*event);
   std::size_t count = 0;
-  for (const Crypto::Hash256& name : event->seen)
+  for (const Crypto::Hash256& name : restsOn)
   {
     if (count == RESTED_ON_NAMES_MAX || m_restedOnAskedCount == RESTED_ON_ASKS_MAX)
     {

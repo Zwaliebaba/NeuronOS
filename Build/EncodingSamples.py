@@ -112,27 +112,33 @@ PAIR = group((1, 0x33, 32), (7, 0x34, 48))
 FALLBACK = group((2, 0x35, 32))
 
 
-def key_event(kind, body, seen=(0x21,)):
-  return VERSION + u8(kind) + listed([name(fill) for fill in seen]) + body
+def key_event(kind, body, rests_on=(0x21,), had_seen=()):
+  """An event that a root key signs. An inception and a suspension have neither list."""
+  return VERSION + u8(kind) + listed([name(fill) for fill in rests_on]) + listed([name(fill) for fill in had_seen]) + body
+
+
+def reaches(*signers):
+  return listed([name(fill) + u64(number) for fill, number in signers])
 
 
 def key_events():
   inception = by_name(ROOT_ONE, ROOT_TWO) + group_name(FALLBACK) + PAIR + algorithms([1, 2], [7])
   return {
-    "Inception": key_event(1, inception, seen=()),
+    "Inception": VERSION + u8(1) + inception,
     "AddHomeDevice": key_event(2, u8(1) + u8(1) + PAIR + ROOT_ONE),
-    "AddRentedNode": key_event(2, u8(3) + u8(2) + u8(0) + ROOT_ONE + PAIR, seen=(0x21, 0x22)),
-    "Suspend": key_event(3, SIGNER + link(7, 0x41) + name(0x42) + link(5, 0x43)),
-    "LiftAcceptingNothing": key_event(4, name(0x42) + u8(1)),
-    "LiftAcceptingEverything": key_event(4, name(0x42) + u8(2)),
-    "LiftAcceptingUpTo": key_event(4, name(0x42) + u8(3) + link(6, 0x44)),
-    "RemoveWithoutHeir": key_event(5, name(0x42) + link(0, 0) + u8(0)),
-    "RemoveWithHeir": key_event(5, name(0x42) + link(5, 0x43) + u8(1) + name(0x45) + link(4, 0x46)),
+    "AddRentedNode": key_event(2, u8(3) + u8(2) + u8(0) + ROOT_ONE + PAIR, (0x21, 0x22), (0x23, 0x24)),
+    "Suspend": VERSION + u8(3) + SIGNER + link(7, 0x41) + name(0x42) + link(5, 0x43),
+    "LiftAcceptingNothing": key_event(4, name(0x42) + u8(1) + reaches((0x11, 7))),
+    "LiftAcceptingEverything": key_event(4, name(0x42) + u8(2) + reaches((0x11, 7), (0x13, 2))),
+    "LiftAcceptingUpTo": key_event(4, name(0x42) + u8(3) + link(6, 0x44) + reaches((0x11, 7))),
+    "RemoveWithoutHeir": key_event(5, name(0x42) + link(0, 0) + u8(0) + listed([])),
+    "RemoveWithHeir": key_event(5, name(0x42) + link(5, 0x43) + u8(1) + name(0x45) + link(4, 0x46)
+                                + listed([name(0x49), name(0x4A)])),
     "NameHeir": key_event(6, name(0x42) + name(0x45) + link(4, 0x46)),
     "ReplaceRootKey": key_event(7, group_name(ROOT_ONE) + ROOT_TWO),
     "SwitchRootKeys": key_event(8, FALLBACK + by_name(ROOT_TWO, PAIR) + name(0x47)),
     "LowerTimeFloor": key_event(9, u64(START)),
-    "AcceptHeldWork": key_event(10, name(0x42) + link(9, 0x48)),
+    "AcceptHeldWork": key_event(10, name(0x42) + link(9, 0x48) + reaches((0x11, 7))),
     "SetAlgorithms": key_event(11, algorithms([2], [])),
     "RotateRecoveryKey": key_event(12, PAIR),
   }
@@ -143,8 +149,8 @@ def tokens():
   invoke = u8(1) + name(0x51) + u32(4)
   caveats = [u8(1) + name(0x52), u8(1) + name(0x53), u8(2) + u64(250_000), u8(3)]
   return {
-    "TokenFromDevice": VERSION + device + SIGNER + POSITION + u8(0) + u8(2) + name(0x54) + invoke + listed([]) + LIFETIME,
-    "TokenFromActiveObject": VERSION + u8(3) + name(0x55) + SIGNER + POSITION + u8(1) + name(0x56) + optional(name(0x57))
+    "TokenFromDevice": VERSION + device + SIGNER + u8(0) + u8(2) + name(0x54) + invoke + listed([]) + LIFETIME,
+    "TokenFromActiveObject": VERSION + u8(3) + name(0x55) + SIGNER + u8(1) + name(0x56) + optional(name(0x57))
                              + u8(3) + name(0x58) + u8(2) + name(0x59) + u32(7) + listed(caveats) + LIFETIME,
   }
 
@@ -153,7 +159,7 @@ def changes():
   head = VERSION + SIGNER
   first, later = link_place(1, None), link_place(8, 0x61)
   return {
-    "CreateCounter": head + first + POSITION + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
+    "CreateCounter": head + first + listed([]) + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
     "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
                           + optional(name(0x6C) + name(0x63) + name(0x64)),
     "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
@@ -172,7 +178,7 @@ def calls():
   intent = name(0x72) + u64(START + HOUR)
   plain = name(0x73) + u8(0)
   delegated = name(0x74) + optional(name(0x75) + optional(name(0x76)))
-  remote = POSITION + name(0x77) + u64(START) + u64(5_000_000_000) + u32(65536)
+  remote = name(0x77) + u64(START) + u64(5_000_000_000) + u32(65536)
   return {
     "MachineRead": VERSION + interface + u32(3) + u8(1) + u8(1) + SIGNER + remote + plain + listed([]) + values,
     "MachineFirstSend": VERSION + interface + u32(3) + u8(2) + intent + u8(1) + SIGNER + link_place(8, 0x61) + remote

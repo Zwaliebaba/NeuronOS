@@ -232,8 +232,7 @@ std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token
     {
       return Refuse(Refusal::Invalid);
     }
-    if (const auto issued = CheckIssued(token->signer, token->position, token->issuedAtNanoseconds, token->expiresAtNanoseconds, _basis);
-        !issued)
+    if (const auto issued = CheckIssued(token->signer, {}, token->issuedAtNanoseconds, token->expiresAtNanoseconds, _basis); !issued)
     {
       return issued;
     }

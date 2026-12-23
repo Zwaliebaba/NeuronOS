@@ -386,21 +386,24 @@ public:
     {
       Household house;
       const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, {});
-      const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
       Books books(house);
       const Hash256 token = books.Hold(house.Token(LAPTOP, ObjectPrincipal(house.starter), house.counter, RIGHT_INVOKE));
       const Hash256 hosting = books.Hold(house.Hosting(CENTER, house.starter, EDGE, house.task));
       books.TakeEvent(suspension);
-      house.position = {name};
-      house.AddRootEvent(Encoding::LiftSuspension{.device = house.devices[LAPTOP].name, .accepted = _accepted});
+      house.Show(suspension);
+      // The lift reaches the suspension, which the household has seen.
+      const Hash256 lift =
+        house.AddRootEvent(Encoding::LiftSuspension{.device = house.devices[LAPTOP].name, .accepted = _accepted, .reaches = {}});
       books.TakeEvent(house.events.back());
       Assert::IsTrue(books.identity->log.IsAccepted(house.devices[LAPTOP].name), L"the lift did not count");
       if (_isRenewed)
       {
-        house.position.push_back(Filled(0xEE)); // an event that is not here
+        // The new certificate names the lift it was made after. A name of what is not here is not there.
+        house.position = {lift, Filled(0xEE)};
         Assert::IsTrue(books.identity->log.IsCertifiedAfterLifts(house.devices[LAPTOP].name, house.position));
-        house.position.pop_back();
+        house.position = {lift};
         house.Certify(house.devices[LAPTOP], WALL_START - DAY, WALL_START + 365 * DAY);
+        house.position.clear();
         books.Hold(house.devices[LAPTOP].certificate);
       }
       const auto signer = books.identity->authority.CheckSigner(house.devices[LAPTOP].Signer());
@@ -421,7 +424,7 @@ public:
   TEST_METHOD(ARemovedSigner)
   {
     Household house;
-    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}});
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}});
     const Books books(house);
     Refused(books.identity->authority.CheckSigner(house.devices[EDGE].Signer()), Refusal::Revoked);
   }
@@ -540,13 +543,14 @@ public:
     static_cast<void>(Write(house, LAPTOP, house.counter));
     const Encoding::ItemLink cut = house.chains[LAPTOP].end;
     const Bytes after = Write(house, LAPTOP, house.counter);
-    const std::vector<Hash256> old = house.position;
-    const Hash256 removal = house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = cut, .heir = {}});
+    // Written by the second root key before it could know of either event that follows.
+    const Encoding::SignedRecord rival =
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1);
+    const Hash256 removal =
+      house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = cut, .heir = {}, .keeps = {}});
     house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
-    const Encoding::KeyEvent replacement{
-      .seen = old, .body = Encoding::ReplaceRootKey{.removedKey = house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}};
     Books books(house);
-    books.TakeEvent(house.RootSigned(replacement, house.rootKeys[1]));
+    books.TakeEvent(rival);
 
     const BrokerCore::LocalIdentity& identity = *books.identity;
     Assert::IsTrue(identity.log.Judged().isContested);

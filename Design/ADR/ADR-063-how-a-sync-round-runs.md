@@ -73,7 +73,8 @@ to leave that alone, and still bring an event back when it counts again.
 - **When the broker answers *not yet* for a key event, the store asks the same device by name for what that event
   rests on**, at most 16 names for an event and 256 in a round, also where it remembers them as spent. An event that
   stays keeps what it rests on, void or not, so the broker may take now what it found spent before. This starts
-  nothing over. Until an event says what it rests on apart from what it had seen, what it had seen is taken for it.
+  nothing over. What an event rests on is the list it carries, and for a suspension the events that added its
+  signer and the device it suspends (`Encoding::WhatItRestsOn`).
 - **A chain goes on over a key event.** A suspension is a link of its signer's chain. The store keeps that link with
   the stretch, whether it holds the event or not, so a spent or dropped suspension never holds up the changes behind
   it. The store that answers calls a dropped event *neither*.

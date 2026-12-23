@@ -267,21 +267,33 @@ public:
   TEST_METHOD(ASuspensionIsALinkOfItsSignersChain)
   {
     Bench bench;
-    DeviceChain device(0x11);
-    RequireTaken(bench.Put({device.Create(Encoding::MergeMode{})}));
     const Bytes root = Inception();
-    const Hash256 rootName = KeyEventName(root);
-    RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{root}, Encoding::SignatureEntry{SignaturesOver(rootName)}}}));
+    const Bytes signer = DeviceAddedAfter(KeyEventName(root), 0x61);
+    const Bytes suspended = DeviceAddedAfter(KeyEventName(root), 0x63);
+    DeviceChain device(KeyEventName(signer));
+    RequireTaken(bench.Put({device.Create(Encoding::MergeMode{})}));
+    RequireTaken(bench.Put(KeyEventAlone(root)));
 
-    const auto suspend = [&device, &rootName](std::uint64_t _number)
+    const auto suspend = [&device, &suspended](std::uint64_t _number)
     {
       return Written(
-        Encoding::WriteKeyEvent({.seen = {rootName},
+        Encoding::WriteKeyEvent({.restsOn = {},
+                                 .hadSeen = {},
                                  .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
                                                                  .place = {.number = _number, .previous = device.Last().hash},
-                                                                 .device = Name(0x22),
+                                                                 .device = KeyEventName(suspended),
                                                                  .cut = {}}}));
     };
+    // It rests on the events that added its signer and the device it suspends, and waits for both.
+    const Bytes early = suspend(2);
+    const Encoding::StoreCommit earlyCommit{
+      .entries = {Encoding::KeyEventEntry{early},
+                  Encoding::SignatureEntry{SignaturesOver(
+                    Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, KeyEventName(early)))}}};
+    RequireRefused(StoreFault::KeyEventMissing, bench.Put(earlyCommit));
+    RequireTaken(bench.Put(KeyEventAlone(signer)));
+    RequireRefused(StoreFault::KeyEventMissing, bench.Put(earlyCommit));
+    RequireTaken(bench.Put(KeyEventAlone(suspended)));
     const Bytes tooFar = suspend(3);
     RequireRefused(StoreFault::ChainMoved, bench.Put({.entries = {Encoding::KeyEventEntry{tooFar},
                                                                   Encoding::SignatureEntry{SignaturesOver(KeyEventName(tooFar))}}}));
@@ -332,13 +344,16 @@ public:
 
   TEST_METHOD(ASuspensionKeepsItsSignatureWhenLaterLinksAreSigned)
   {
-    DeviceChain device(0x11);
     const Bytes root = Inception();
+    const Bytes signer = DeviceAddedAfter(KeyEventName(root), 0x61);
+    const Bytes suspended = DeviceAddedAfter(KeyEventName(root), 0x63);
+    DeviceChain device(KeyEventName(signer));
     const Bytes event =
-      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+      Written(Encoding::WriteKeyEvent({.restsOn = {},
+                                       .hadSeen = {},
                                        .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
                                                                        .place = {.number = 1, .previous = {}},
-                                                                       .device = Name(0x22),
+                                                                       .device = KeyEventName(suspended),
                                                                        .cut = {}}}));
     const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 1, .previous = {}}, KeyEventName(event));
     const Encoding::ChainEntry next{.number = 2, .item = Name(0x42), .previous = link};
@@ -346,7 +361,7 @@ public:
     // Read as the store reads its records at a start.
     StoreIndex index;
     for (const Encoding::StoreCommit& commit :
-         {KeyEventAlone(root),
+         {KeyEventAlone(root), KeyEventAlone(signer), KeyEventAlone(suspended),
           Encoding::StoreCommit{.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}},
           Encoding::StoreCommit{.entries = {Encoding::ChainLinkEntry{.device = device.Device(), .link = next},
                                             Encoding::SignatureEntry{SignaturesOver(nextLink)}}}})
@@ -361,19 +376,27 @@ public:
   TEST_METHOD(ADroppedSuspensionLeavesItsLink)
   {
     Bench bench;
-    DeviceChain device(0x11);
+    const Bytes root = Inception();
+    const Bytes signer = DeviceAddedAfter(KeyEventName(root), 0x61);
+    const Bytes suspended = DeviceAddedAfter(KeyEventName(root), 0x63);
+    DeviceChain device(KeyEventName(signer));
     const MadeChange creation = device.Create(Encoding::MergeMode{});
     RequireTaken(bench.Put({creation}));
-    const Bytes root = Inception();
-    RequireTaken(bench.Put(KeyEventAlone(root)));
+    for (const Bytes& event : {root, signer, suspended})
+    {
+      RequireTaken(bench.Put(KeyEventAlone(event)));
+    }
     const Bytes event =
-      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+      Written(Encoding::WriteKeyEvent({.restsOn = {},
+                                       .hadSeen = {},
                                        .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
                                                                        .place = {.number = 2, .previous = device.Last().hash},
-                                                                       .device = Name(0x22),
+                                                                       .device = KeyEventName(suspended),
                                                                        .cut = {}}}));
     const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, KeyEventName(event));
     RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}));
+    // While it is here, the events it rests on stay.
+    RequireRefused(StoreFault::RestedOn, bench.Put(DropOf({KeyEventName(suspended)})));
     RequireTaken(bench.Put(DropOf({KeyEventName(event)})));
 
     // The chain goes on over it, and its signature is all there is for the links up to it.
@@ -399,10 +422,11 @@ public:
     Assert::AreEqual(std::size_t{3}, bench.index.FindChain(device.Device())->line.size());
     // The signature over that link says nothing of another suspension at the same place.
     const Bytes other =
-      Written(Encoding::WriteKeyEvent({.seen = {KeyEventName(root)},
+      Written(Encoding::WriteKeyEvent({.restsOn = {},
+                                       .hadSeen = {},
                                        .body = Encoding::SuspendDevice{.signer = {.device = device.Device(), .certificate = Name(0x12)},
                                                                        .place = {.number = 2, .previous = device.Last().hash},
-                                                                       .device = Name(0x23),
+                                                                       .device = KeyEventName(signer),
                                                                        .cut = {}}}));
     RequireRefused(StoreFault::Unsigned,
                    bench.Put({.entries = {Encoding::KeyEventEntry{other}}}, {}, ObjectStoreCore::CommitOrigin::Settled));

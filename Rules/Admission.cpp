@@ -81,14 +81,6 @@ Admission Admit(const JudgedLog& _log, std::span<const ChainItem> _chain, const 
     return Admission::Refused;
   }
   const LogPosition cited = PositionOf(_log, _item.cites);
-  if (!cited.isKnown)
-  {
-    return Admission::Undecided;
-  }
-  if (!Contains(cited, added))
-  {
-    return Admission::Refused;
-  }
   const LogPosition certified = PositionOf(_log, _item.keyCertifiedAt);
 
   Verdict verdict;
@@ -107,8 +99,8 @@ Admission Admit(const JudgedLog& _log, std::span<const ChainItem> _chain, const 
       return Admission::Refused;
     }
 
-    // The cut itself, and then every root-signed event that had seen this cut and accepts more: a lift, for a
-    // suspension, and an acceptance of held work, for either.
+    // The cut itself, and then every root-signed event that reaches this suspension or names this removal and accepts
+    // more: a lift, for a suspension, and an acceptance of held work, for either.
     Below best = IsAtOrBelow(_chain, _item.link, source.link);
     for (std::size_t later = 0; later < _log.events.size() && best != Below::Yes; ++later)
     {
@@ -125,9 +117,9 @@ Admission Admit(const JudgedLog& _log, std::span<const ChainItem> _chain, const 
       }
       if (accepting.kind == KeyEventKind::Lift && source.kind == KeyEventKind::Suspend)
       {
-        // Everything the device signed while it was suspended, or else its work from the first item that cites a
-        // position containing the lift and was made under a working key certified after it.
-        if (accepting.accepts == LiftAccepts::Everything || (Contains(cited, later) && Contains(certified, later)))
+        // Everything the device signed while it was suspended, or else its work under a working key whose certificate
+        // names the lift: that key was certified after the lift, and so was everything made under it (ADR-033).
+        if (accepting.accepts == LiftAccepts::Everything || Contains(certified, later))
         {
           accepted = Below::Yes;
         }

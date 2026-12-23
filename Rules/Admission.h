@@ -40,9 +40,12 @@ struct SignedItem
 {
   Crypto::Hash256 device{};
   ChainLink link{};
-  /// The position in the key-event log that its signer knew, as a frontier.
+  /// The key events its signer names as seen (ADR-033). Read for two things: a device that names its own removal, and
+  /// an heir, which names the event that made it one (Rules/DecidedOrder.h). The addition of the device is not among
+  /// them: `device` names it.
   std::span<const Crypto::Hash256> cites;
-  /// The position that the certificate of the working key it was made under cites.
+  /// The key events that the certificate of the working key it was made under names. Read for the lift a device
+  /// resumes after.
   std::span<const Crypto::Hash256> keyCertifiedAt;
 };
 
@@ -51,7 +54,7 @@ enum class Admission : std::uint8_t
   Admitted,
   /// It is above a cut. It is kept, shown for review and counts for nothing.
   Held,
-  /// Its signer was not a device of yours at the position it cites.
+  /// Its signer is not a device of yours, or names its own removal.
   Refused,
   /// The log or the chain is not held far enough to say. More of either settles it, and never the other way.
   Undecided

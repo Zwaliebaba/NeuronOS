@@ -41,7 +41,8 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
-  EpochKeys* epochs = nullptr; // set once it is made, which takes the parts
+  EpochKeys* epochs = nullptr;             // set once it is made, which takes the parts
+  KeyLog::SpentEvents droppingKeyEvents{}; // what the commit under way has the store drop
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.
@@ -69,5 +70,10 @@ void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreTo
 /// crash is offered again by whoever has a use for it.
 [[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts,
                                                                    const Encoding::Credentials& _credentials) noexcept;
+
+/// Has the store drop the key events that the rules leave out (ADR-033). Called once the log was judged: at the start and
+/// after the store showed events. Nobody waits for it. If the store does not hold yet what was taken since, it drops
+/// nothing, and the same events are named again the next time.
+void DropSpentKeyEvents(ServingParts& _parts) noexcept;
 
 } // namespace Neuron::BrokerCore

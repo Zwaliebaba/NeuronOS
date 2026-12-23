@@ -43,7 +43,7 @@ for every node that hosts the object at that moment, and for the device itself. 
 only of what is placed on it.
 
 The record names every hosting decision of the object that is in force, in ascending order, and the
-position names the withdrawals its signer had seen. ADR-033 allows
+position names every withdrawal in force that its signer had seen, and nothing else. [ADR-033](ADR-033-frontiers-in-layers.md) allows
 1,024 withdrawals in force, so the position of an epoch record may hold 1,024 names where ADR-049 said
 256. With 256, every write past that count would have started an epoch.
 
@@ -66,6 +66,9 @@ again under a new one (ADR-073).
 
 When two rotations of the recovery key are made at one moment, the one with the lowest name among
 those that count stands. Both devices then agree which epochs ended.
+
+When two devices of the log name the same unwrapping key, the one with the lowest name is taken to be
+the reader, in whatever order the two were learned.
 
 ### Handing a key out later
 

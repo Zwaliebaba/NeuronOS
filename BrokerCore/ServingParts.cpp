@@ -116,4 +116,40 @@ std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const
   return taken.verdicts;
 }
 
+void DropSpentKeyEvents(ServingParts& _parts) noexcept
+{
+  constexpr std::size_t DROPPED_NAMES_MAX = 1024;
+  KeyLog& log = _parts.identity.log;
+  if (!log.HasSpentEvents())
+  {
+    return;
+  }
+  // The commit is built when its turn comes, so that it names what is spent then.
+  _parts.committer.Commit(
+    [&_parts, &log](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
+    {
+      KeyLog::SpentEvents events = log.TakeSpentEvents(DROPPED_NAMES_MAX);
+      if (events.after.empty() && events.names.empty())
+      {
+        return std::nullopt;
+      }
+      _parts.droppingKeyEvents = events;
+      CommitPlan plan;
+      plan.entries.emplace_back(Encoding::DropKeyEvents{.after = std::move(events.after), .names = std::move(events.names)});
+      return plan;
+    },
+    [&_parts, &log](CommitEnd&& _end)
+    {
+      KeyLog::SpentEvents events = std::move(_parts.droppingKeyEvents);
+      _parts.droppingKeyEvents = {};
+      if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+      {
+        log.ReturnSpentEvents(std::move(events));
+        return;
+      }
+      // More than one commit holds: the rest follows.
+      DropSpentKeyEvents(_parts);
+    });
+}
+
 } // namespace Neuron::BrokerCore

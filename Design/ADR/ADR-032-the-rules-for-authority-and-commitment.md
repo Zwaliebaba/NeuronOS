@@ -1,7 +1,8 @@
 # ADR-032 — The rules for authority and commitment, and what the harness found
 
-**Status:** the owner settled findings 1, 2 and 3 on 2026-12-22, and their answers are in the text below. Finding 6 is
-with the signature work. The fifteen choices are not yet reviewed by the owner.
+**Status:** the owner settled findings 1, 2, 3, 6 and 7 on 2026-12-22, and their answers are in the text below.
+[ADR-033](ADR-033-frontiers-in-layers.md) changes how an event says what it had seen, and where the two differ
+ADR-033 holds. The fifteen choices are not yet reviewed by the owner.
 
 ## Context
 
@@ -195,11 +196,10 @@ clock is behind. Choice 14 closes it.
 
 **7. A stolen device can fill the log.** Found by the identity broker's work, from outside the harness. A device
 that is stolen while unlocked signs suspensions until the log holds 512 events, the ceiling. `JudgeLog` then refuses
-the log whole, and with it the removal of that device. *Open, a known limit.* The fix that fits the rules: judge the
-events that rest on root authority first and by themselves, under their own ceiling, since no suspension has any say
-in them; then take only the suspensions whose signer that judgment leaves in place. A removal then always gets
-through and clears the flood it was aimed at. It is a change to how the log is judged, and it is not made here.
+the log whole, and with it the removal of that device. *Settled by the owner: frontiers in layers.* [ADR-033](ADR-033-frontiers-in-layers.md) judges the log in layers with
+their own ceilings, so that the removal always gets through and clears the flood it was aimed at.
 
 **6. Two contradictory switches use the one-time fallback key twice.** Rule 7 handles them in the log. The fallback
-key's signature scheme must survive two signatures by the same key, or the second switch leaks it. This is a note for
-the signature work (ADR-030 and ADR-031, which are not merged yet).
+key's signature scheme must survive two signatures by the same key, or the second switch leaks it. *Settled by the
+owner: the fallback key is an SLH-DSA key*, which signs any number of times, in the signature work's own ADR. The
+switch that ends a contest between two switches is a third signature by that key.

@@ -240,8 +240,9 @@ jobs:
     name: Asan|x64
     runs-on: windows-2025-vs2026
     # NccCoreTests alone takes 21 to 27 minutes under the sanitizer, depending on the runner: most of it is compiling
-    # Libc once for each test that runs a program.
-    timeout-minutes: 90
+    # Libc once for each test that runs a program. All suites took 70 minutes on one runner and were not done after 84 on
+    # a slower one the same day (2026-12-22), so the limit leaves room for both.
+    timeout-minutes: 120
 
     env:
       CONFIGURATION: Asan

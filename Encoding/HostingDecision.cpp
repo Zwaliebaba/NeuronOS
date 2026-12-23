@@ -12,7 +12,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _decision.host);
   DescribeName(_archive, _decision.task);
   Describe(_archive, _decision.signer);
-  DescribeLogPosition(_archive, _decision.position);
+  DescribeLogPosition(_archive, _decision.position, _decision.signer.device);
   DescribeLifetime(_archive, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds);
 }
 

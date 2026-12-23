@@ -234,6 +234,58 @@ public:
     scene.RefusesToSend(scene.Send(), DetailOf(Detail::CapabilityRevoked));
   }
 
+  TEST_METHOD(TheStoreDropsWhatALaterEventMakesSpent)
+  {
+    Scene scene;
+    scene.Start();
+    const auto taken = [&scene](const Encoding::SignedRecord& _event)
+    {
+      const auto answer = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{_event}});
+      return ResultOf<Encoding::KeyEventsTaken>(answer).verdicts == std::vector{Encoding::RecordVerdict::Taken};
+    };
+    // The laptop suspends the center, and is then removed. The removal keeps nothing of what the laptop signed.
+    const Encoding::SignedRecord suspension = scene.house.Suspension(LAPTOP, CENTER, {});
+    Assert::IsTrue(taken(suspension));
+    scene.Store().events.push_back(suspension);
+    scene.RefusesToSend(scene.Send(), DetailOf(Detail::CapabilityRevoked));
+    Assert::IsTrue(scene.Store().drops.empty());
+
+    const Encoding::SignedRecord removal =
+      scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    const std::size_t before = scene.Store().events.size();
+    Assert::IsTrue(taken(removal));
+    // The store does not hold the removal yet, so it drops nothing: a crash now may not keep the drop without its cause.
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.Store().drops.size() == 1; }), L"the broker named nothing to drop");
+    Assert::AreEqual(before, scene.Store().events.size());
+
+    // Once it does, the same events are named again and go.
+    scene.Store().events.push_back(removal);
+    Assert::IsTrue(taken(removal));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.Store().drops.size() == 2; }), L"the broker did not name them again");
+    Assert::IsTrue(scene.Store().drops[0] == scene.Store().drops[1]);
+    Assert::IsTrue(scene.Store().drops[1].names == std::vector{Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record)});
+    Assert::AreEqual(before, scene.Store().events.size());
+    Assert::IsFalse(scene.Store().isBroken);
+    // And there it ends.
+    Assert::IsTrue(taken(removal));
+    Assert::IsFalse(scene.machine.RunUntil([&scene] { return scene.Store().drops.size() == 3; }, 10 * SECOND));
+  }
+
+  TEST_METHOD(ADropThatACrashKeptFromTheStoreIsMadeAtTheNextStart)
+  {
+    Scene scene;
+    const Encoding::SignedRecord suspension = scene.house.Suspension(LAPTOP, CENTER, {});
+    scene.Store().events.push_back(suspension);
+    scene.Store().events.push_back(
+      scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}));
+    const std::size_t before = scene.Store().events.size();
+    scene.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return !scene.Store().drops.empty(); }), L"the broker named nothing to drop");
+    Assert::IsTrue(scene.Store().drops.front().after.empty());
+    Assert::AreEqual(before - 1, scene.Store().events.size());
+    Assert::IsFalse(scene.Store().isBroken);
+  }
+
   TEST_METHOD(ItStopsWhenItIsAsked)
   {
     Scene scene;
@@ -720,9 +772,8 @@ public:
   {
     Scene scene;
     scene.Start();
-    const Encoding::SignedRecord removal = scene.house.RootSigned(
-      {.seen = scene.house.position, .body = Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}}},
-      scene.house.rootKeys[0]);
+    const Encoding::SignedRecord removal =
+      scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
     static_cast<void>(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{removal}}));
     Encoding::SendCall send = scene.FirstSend();
     send.receiver = scene.house.devices[LAPTOP].name;

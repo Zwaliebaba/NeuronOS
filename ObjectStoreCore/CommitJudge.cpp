@@ -117,11 +117,15 @@ public:
     {
       return {};
     }
-    if (!std::ranges::all_of(event->seen, [this](const Crypto::Hash256& _seen) { return HoldsRecord(_seen); }))
+    // What an event rests on has to be here before it, and stays as long as it does (ADR-033). What else it says it
+    // had seen may be anywhere. A suspension names what it rests on in its body: the events that added its signer and
+    // the device it suspends, which are those devices' names.
+    std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(*event);
+    if (!std::ranges::all_of(restsOn, [this](const Crypto::Hash256& _rested) { return HoldsRecord(_rested); }))
     {
       return Refuse(StoreFault::KeyEventMissing);
     }
-    NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = event->seen, .bytes = _entry.event}, .link = {}};
+    NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = std::move(restsOn), .bytes = _entry.event}, .link = {}};
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
       part.link = {.device = suspension->signer.device,

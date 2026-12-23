@@ -317,7 +317,8 @@ public:
       node.machine = m_simulation.AddMachine({&address, 1});
       m_simulation.AddInstallation(node.machine, INSTALLATION);
       node.addEvent = Written(
-        Encoding::WriteKeyEvent({.seen = {KeyEventName(m_inception)},
+        Encoding::WriteKeyEvent({.restsOn = {KeyEventName(m_inception)},
+                                 .hadSeen = {},
                                  .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
                                                              .nodePlace = {},
                                                              .isInteractive = true,
@@ -1213,9 +1214,10 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
     {
       taken.verdicts.push_back(Encoding::RecordVerdict::Refused);
     }
-    else if (!std::ranges::all_of(event->seen, [&node](const Hash256& _seen) { return node.knownKeyEvents.contains(_seen); }))
+    else if (const std::vector<Hash256> restsOn = Encoding::WhatItRestsOn(*event);
+             !std::ranges::all_of(restsOn, [&node](const Hash256& _rested) { return node.knownKeyEvents.contains(_rested); }))
     {
-      node.restedOnByWaiting.insert(event->seen.begin(), event->seen.end());
+      node.restedOnByWaiting.insert(restsOn.begin(), restsOn.end());
       taken.verdicts.push_back(Encoding::RecordVerdict::NotYet);
     }
     else if (spent != node.spentUntil.end() && !node.knownKeyEvents.contains(spent->second) && !node.restedOnByWaiting.contains(name))

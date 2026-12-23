@@ -32,15 +32,17 @@ namespace
 
 /// Has a machine's device suspend another: the one key event that is a link of a chain. Nothing if the machine went
 /// down over it.
-[[nodiscard]] std::optional<Hash256> Suspend(SyncWorld& _world, std::size_t _node, const std::vector<Hash256>& _seen)
+/// It rests on the events that added its signer and `_suspended`, and on nothing else.
+[[nodiscard]] std::optional<Hash256> Suspend(SyncWorld& _world, std::size_t _node, const Hash256& _suspended)
 {
   Author& author = _world.AuthorOf(_node);
   const Encoding::ItemLink before = author.Last();
   const Encoding::ChainPlace place{.number = before.number + 1, .previous = before.hash};
   const Bytes event = Written(Encoding::WriteKeyEvent(
-    {.seen = _seen,
+    {.restsOn = {},
+     .hadSeen = {},
      .body = Encoding::SuspendDevice{
-       .signer = {.device = author.Device(), .certificate = Name(0x12)}, .place = place, .device = Name(0x22), .cut = {}}}));
+       .signer = {.device = author.Device(), .certificate = Name(0x12)}, .place = place, .device = _suspended, .cut = {}}}));
   const Hash256 name = KeyEventName(event);
   const Hash256 link = Encoding::LinkOf(author.Device(), place, name);
   const auto committed = _world.Ask(_node, Encoding::BrokerToStore{Encoding::CommitEntries{
@@ -53,9 +55,9 @@ namespace
   return name;
 }
 
-[[nodiscard]] Hash256 MustSuspend(SyncWorld& _world, std::size_t _node, const std::vector<Hash256>& _seen)
+[[nodiscard]] Hash256 MustSuspend(SyncWorld& _world, std::size_t _node, const Hash256& _suspended)
 {
-  const auto name = Suspend(_world, _node, _seen);
+  const auto name = Suspend(_world, _node, _suspended);
   Assert::IsTrue(name.has_value(), L"the suspension was not committed");
   return name.value_or(Hash256{});
 }
@@ -142,7 +144,7 @@ public:
     Assert::AreEqual(std::uint64_t{1}, pair.ShownCount(KeyEventName(spent)), L"a spent event was fetched again while nothing changed");
 
     // A suspension brings nothing back, so a flood of them costs no round each.
-    const Hash256 suspension = MustSuspend(pair.world, 1, {pair.inception});
+    const Hash256 suspension = MustSuspend(pair.world, 1, pair.world.NodeAt(0).device);
     pair.world.RunFor(10 * MINUTE);
     Assert::IsTrue(pair.world.Index(0)->HoldsRecord(suspension));
     Assert::AreEqual(std::uint64_t{1}, pair.ShownCount(KeyEventName(spent)), L"a suspension had the spent event fetched again");
@@ -158,7 +160,7 @@ public:
     Strangers pair(32);
     const Hash256 object = pair.world.MustCreate(1);
     Assert::IsTrue(pair.world.Write(1, object));
-    const Hash256 suspension = MustSuspend(pair.world, 1, {pair.inception});
+    const Hash256 suspension = MustSuspend(pair.world, 1, pair.world.NodeAt(0).device);
     Assert::IsTrue(pair.world.Write(1, object));
     Assert::IsTrue(pair.world.Write(1, object));
     pair.world.NodeAt(0).spentUntil[suspension] = KeyEventName(pair.bringsBack);
@@ -181,7 +183,7 @@ public:
   {
     Strangers pair(33);
     const Hash256 object = pair.world.MustCreate(1);
-    const Hash256 suspension = MustSuspend(pair.world, 1, {pair.inception});
+    const Hash256 suspension = MustSuspend(pair.world, 1, pair.world.NodeAt(0).device);
     Assert::IsTrue(pair.world.Write(1, object));
     Assert::IsTrue(Drop(pair.world, 1, suspension));
     pair.Meet();
@@ -197,7 +199,7 @@ public:
   {
     Strangers pair(34);
     const Hash256 object = pair.world.MustCreate(1);
-    const Hash256 suspension = MustSuspend(pair.world, 1, {pair.inception});
+    const Hash256 suspension = MustSuspend(pair.world, 1, pair.world.NodeAt(0).device);
     Assert::IsTrue(pair.world.Write(1, object));
     pair.Meet();
     Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
@@ -217,15 +219,16 @@ public:
   TEST_METHOD(WhatAWaitingEventRestsOnIsFetchedThoughItWasFoundSpent)
   {
     Strangers pair(35);
-    const Bytes spent = KeyEventAfter({pair.inception}, 7);
+    // The adding of a third device, which the first finds spent.
+    const Bytes spent = DeviceAddedAfter(pair.inception, 0x71);
     Assert::IsTrue(CommitEvent(pair.world, 1, spent));
     pair.world.NodeAt(0).spentUntil[KeyEventName(spent)] = KeyEventName(pair.bringsBack);
     pair.Meet();
     pair.world.RunFor(5 * MINUTE);
     Assert::IsFalse(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
 
-    // A suspension starts nothing over, so only the fetch by name can bring what it rests on.
-    const Hash256 suspension = MustSuspend(pair.world, 1, {KeyEventName(spent)});
+    // A suspension of that device rests on its adding. It starts nothing over, so only the fetch by name can bring it.
+    const Hash256 suspension = MustSuspend(pair.world, 1, KeyEventName(spent));
     Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
     Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
     Assert::IsTrue(pair.world.Index(0)->HoldsRecord(suspension));
@@ -276,7 +279,7 @@ public:
         case 4:
           if (world.IsOn(0) && suspensions.size() < 12)
           {
-            if (const auto suspension = Suspend(world, 0, {inception}))
+            if (const auto suspension = Suspend(world, 0, world.NodeAt(1).device))
             {
               suspensions.push_back(*suspension);
               world.NodeAt(1).spentUntil[*suspension] = KeyEventName(bringsBack);

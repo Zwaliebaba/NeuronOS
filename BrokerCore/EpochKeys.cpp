@@ -598,9 +598,8 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
   Encoding::EpochHead head{.object = _writing.object,
                            .signer = identity.signer->Name(),
                            .place = _place,
-                           // Seam with the rules: the one place that fills an epoch's position. After ADR-033 it is
-                           // Rules::WithdrawalsSeen(identity.log.Judged()), which may be empty.
-                           .position = identity.log.Position(),
+                           // Seam with the rules: the one place that fills an epoch's position, which may be empty.
+                           .position = Rules::WithdrawalsSeen(identity.log.Judged()),
                            .hostingDecisions = {},
                            .keyCommitment = {}};
   for (const Host& host : hosts)
@@ -832,8 +831,8 @@ std::optional<CommitPlan> EpochKeys::BuildGrant(Granting& _granting, const Encod
   Encoding::KeyGrantHead head{.epoch = _granting.epoch,
                               .signer = identity.signer->Name(),
                               .place = _place,
-                              // Seam with the rules, as in BuildEpoch. Admission alone reads a grant's position.
-                              .position = identity.log.Position(),
+                              // Admission alone reads a grant's position, so it is what any item of this device cites.
+                              .position = identity.log.PositionOf(identity.Self()),
                               .hostingDecision = std::nullopt};
   if (reader->role == Encoding::DeviceRole::Node)
   {

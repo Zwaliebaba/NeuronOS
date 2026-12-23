@@ -38,9 +38,9 @@ void StoreQuestions::Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) no
 void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeKeyEvents& _question) noexcept
 {
   LocalIdentity& identity = m_parts.identity;
-  const Encoding::LogPosition before = identity.log.Position();
+  const std::uint64_t before = identity.log.Revision();
   Encoding::KeyEventsTaken taken{.verdicts = identity.log.TakeEvents(_question.events)};
-  if (identity.log.Position() != before)
+  if (identity.log.Revision() != before)
   {
     // At once, and before anything else is served: from here on a suspended device is refused.
     identity.clock.TakeLowering(identity.log.Judged());
@@ -48,6 +48,8 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeKeyEve
     m_parts.view.Bump();
   }
   Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(taken)});
+  // After the answer: the store commits what was taken before it is asked to drop what that made spent.
+  DropSpentKeyEvents(m_parts);
 }
 
 void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeCredentials& _question) noexcept

@@ -70,7 +70,6 @@ struct Scene
             .evidence = Encoding::EvidencePolicy::Yours,
             .route = {.signer = house.devices[EDGE].Signer(),
                       .place = {},
-                      .position = house.position,
                       .receiver = house.devices[CENTER].name,
                       .signedAtNanoseconds = WALL_START,
                       .timeLeftNanoseconds = 10 * SECOND,
@@ -314,9 +313,7 @@ public:
       const Encoding::SignedRecord event =
         isSuspended
           ? scene.house.Suspension(LAPTOP, EDGE, {})
-          : scene.house.RootSigned({.seen = scene.house.position,
-                                    .body = Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}}},
-                                   scene.house.rootKeys[1]);
+          : scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}}, 1);
       const auto taken = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{event}});
       Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{Encoding::RecordVerdict::Taken});
       // The session itself takes nothing from it any more, so the call ends without an answer.

@@ -3,6 +3,8 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/SharedLayouts.h"
 
+#include <algorithm>
+
 namespace Neuron::Encoding
 {
 
@@ -36,6 +38,42 @@ void DescribeAlgorithms(Archive& _archive, typename Archive::template Field<std:
   std::uint32_t previous = 0;
   _archive.List(_algorithms, _minCount, ACCEPTED_ALGORITHMS_MAX,
                 [&_archive, &previous](auto& _algorithm) { DescribeAlgorithm(_archive, _algorithm, previous); });
+}
+
+template <class Archive>
+void DescribeReaches(Archive& _archive, typename Archive::template Field<std::vector<SuspensionReach>>& _reaches,
+                     std::size_t _minCount) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_reaches, _minCount, SUSPENSION_REACHES_MAX,
+                [&_archive, &previous](auto& _reach)
+                {
+                  DescribeName(_archive, _reach.signer);
+                  _archive.Require(previous < _reach.signer, EncodingFault::NotInOrder);
+                  previous = _reach.signer;
+                  _archive.U64(_reach.number);
+                  _archive.Require(_reach.number != 0, EncodingFault::BadLink);
+                });
+}
+
+/// Whether two lists, each in ascending order, name an event both.
+[[nodiscard]] bool ShareAName(const std::vector<Crypto::Hash256>& _names, const std::vector<Crypto::Hash256>& _others) noexcept
+{
+  return std::ranges::any_of(_names, [&_others](const Crypto::Hash256& _name) { return std::ranges::binary_search(_others, _name); });
+}
+
+/// What a root key signs says what it rests on and what else its signer had seen. The reader finds both empty in any
+/// other event, where they have no bytes.
+template <class Archive> void DescribePast(Archive& _archive, typename Archive::template Field<KeyEvent>& _event) noexcept
+{
+  if (std::holds_alternative<Inception>(_event.body) || std::holds_alternative<SuspendDevice>(_event.body))
+  {
+    _archive.Require(_event.restsOn.empty() && _event.hadSeen.empty(), EncodingFault::Contradiction);
+    return;
+  }
+  DescribeNames(_archive, _event.restsOn, 1, RESTS_ON_EVENTS_MAX);
+  DescribeNames(_archive, _event.hadSeen, 0, HAD_SEEN_EVENTS_MAX);
+  _archive.Require(!ShareAName(_event.restsOn, _event.hadSeen), EncodingFault::Contradiction);
 }
 
 } // namespace
@@ -84,6 +122,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _lift.device);
   DescribeChoice(_archive, _lift.accepted);
+  // A lift that ends no suspension would do nothing.
+  DescribeReaches(_archive, _lift.reaches, 1);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Heir>& _heir) noexcept
@@ -105,6 +145,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                       _archive.Require(_heir.start.number < _removal.cut.number || _heir.start == _removal.cut,
                                        EncodingFault::Contradiction);
                     });
+  DescribeNames(_archive, _removal.keeps, 0, KEPT_SUSPENSIONS_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NameHeir>& _naming) noexcept
@@ -138,6 +179,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _acceptance.device);
   DescribeItem(_archive, _acceptance.last);
+  DescribeReaches(_archive, _acceptance.reaches, 0);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SetAlgorithms>& _change) noexcept
@@ -153,9 +195,24 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeyEvent>& _event) noexcept
 {
   _archive.ChoiceNumber(_event.body);
-  const bool isInception = std::holds_alternative<Inception>(_event.body);
-  DescribeNames(_archive, _event.seen, isInception ? 0 : 1, isInception ? 0 : LOG_POSITION_EVENTS_MAX);
+  DescribePast(_archive, _event);
   _archive.ChoiceBody(_event.body);
+}
+
+std::vector<Crypto::Hash256> WhatItRestsOn(const KeyEvent& _event)
+{
+  const auto* suspension = std::get_if<SuspendDevice>(&_event.body);
+  if (suspension == nullptr)
+  {
+    return _event.restsOn;
+  }
+  if (suspension->signer.device == suspension->device)
+  {
+    return {suspension->device};
+  }
+  std::vector<Crypto::Hash256> names{suspension->signer.device, suspension->device};
+  std::ranges::sort(names);
+  return names;
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteKeyEvent(const KeyEvent& _event) noexcept

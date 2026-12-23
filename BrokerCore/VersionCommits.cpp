@@ -147,7 +147,7 @@ std::optional<CommitPlan> VersionCommits::Build(Version& _version, const Encodin
   }
   auto change = Encoding::WriteChange({.signer = identity.signer->Name(),
                                        .place = _place,
-                                       .position = identity.log.Position(),
+                                       .position = identity.log.PositionOf(identity.Self()),
                                        .delegation = asked.delegation,
                                        .intent = asked.intent,
                                        .body = Encoding::WriteObject{.object = asked.object,
