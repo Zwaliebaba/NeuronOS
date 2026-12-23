@@ -575,18 +575,28 @@ public:
       highValues.push_back(static_cast<std::uint8_t>(count < 16 ? count : count < 24 ? 0xF0 + (count - 16) * 2 : 0x10 + (count - 24) * 0x20));
     }
     const std::vector<Bytes> byte0 = oneByte(0, 0x21, lowValues);
-    const std::vector<Bytes> byte1 = oneByte(1, 0x21, highValues);
-    const std::vector<Bytes> byte5 = oneByte(5, 0x21, highValues);
-    const std::vector<Bytes> byte7 = oneByte(7, 0x21, highValues);
-    const std::vector<Bytes> byte8 = oneByte(8, 0x21, lowValues);
 
-    // The key at the start of its buffer, as the test has it, or 64 bytes in. With `front`, the key is fixed and the
-    // secret goes into those 64 bytes instead.
-    struct Shifted
+    // Where the key lies: right behind the bookkeeping of its shared pointer, as the test has it (Shared), 16 or 64
+    // bytes further (Front16, Front64), behind the result (Tail), in a block of its own with the bookkeeping elsewhere
+    // (Separate), or not on the heap at all (Static).
+    struct Front16
+    {
+      std::array<std::uint8_t, 16> front{};
+      std::array<std::uint8_t, 64> secret{};
+      std::array<std::uint8_t, 200> output{};
+      bool isDone = false;
+    };
+    struct Front64
     {
       std::array<std::uint8_t, 64> front{};
       std::array<std::uint8_t, 64> secret{};
       std::array<std::uint8_t, 200> output{};
+      bool isDone = false;
+    };
+    struct Tail
+    {
+      std::array<std::uint8_t, 200> output{};
+      std::array<std::uint8_t, 64> secret{};
       bool isDone = false;
     };
     struct Listed
@@ -595,50 +605,28 @@ public:
       const std::vector<Bytes>* secrets;
     };
     std::vector<Listed> operations;
-    const auto expand = [](bool _isOld, std::span<const std::uint8_t> _key, std::span<std::uint8_t> _out)
+    std::vector<SecretOperation> judged;
+    const auto make = [](std::string _name, auto _buffers) -> SecretOperation
     {
-      return _isOld && old.expand != nullptr ? old.expand(_key, {}, _out) : Crypto::HkdfExpand(_key, {}, _out);
+      return {.name = std::move(_name),
+              .secretBytes = 64,
+              .load = [_buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, _buffers->secret.begin()); },
+              .run = [_buffers] { _buffers->isDone = Crypto::HkdfExpand(_buffers->secret, {}, _buffers->output); },
+              .special = {}};
     };
-    const auto atStart = [&](std::string _name, bool _isOld, const std::vector<Bytes>& _secrets)
+    const auto place = [&](const std::string& _name, auto _buffers)
     {
-      auto buffers = std::make_shared<DiagBuffers<64>>();
-      operations.push_back({{.name = std::move(_name),
-                             .secretBytes = 64,
-                             .load = [buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, buffers->secret.begin()); },
-                             .run = [buffers, expand, _isOld] { buffers->isDone = expand(_isOld, buffers->secret, buffers->output); },
-                             .special = {}},
-                            &_secrets});
+      operations.push_back({make(_name + "-keys", _buffers), &keys});
+      operations.push_back({make(_name + "-byte0", _buffers), &byte0});
+      judged.push_back(make("judged-" + _name, _buffers));
     };
-    const auto shifted = [&](std::string _name, bool _isOld, bool _isFront)
-    {
-      auto buffers = std::make_shared<Shifted>();
-      operations.push_back({{.name = std::move(_name),
-                             .secretBytes = 64,
-                             .load =
-                               [buffers, _isFront](std::span<const std::uint8_t> _secret)
-                             {
-                               std::ranges::copy(_isFront ? std::span<const std::uint8_t>(FIXED_KEY) : _secret, buffers->secret.begin());
-                               if (_isFront)
-                               {
-                                 std::ranges::copy(_secret, buffers->front.begin());
-                               }
-                             },
-                             .run = [buffers, expand, _isOld] { buffers->isDone = expand(_isOld, buffers->secret, buffers->output); },
-                             .special = {}},
-                            &keys});
-    };
-    for (const bool isOld : {false, true})
-    {
-      const std::string prefix = isOld ? "old-" : "new-";
-      atStart(prefix + "keys", isOld, keys);
-      atStart(prefix + "byte0", isOld, byte0);
-      atStart(prefix + "byte1", isOld, byte1);
-      atStart(prefix + "byte5", isOld, byte5);
-      atStart(prefix + "byte7", isOld, byte7);
-      atStart(prefix + "byte8", isOld, byte8);
-      shifted(prefix + "shifted", isOld, false);
-      shifted(prefix + "front", isOld, true);
-    }
+    static DiagBuffers<64> fixedPlace;
+    place("shared", std::make_shared<DiagBuffers<64>>());
+    place("front16", std::make_shared<Front16>());
+    place("front64", std::make_shared<Front64>());
+    place("tail", std::make_shared<Tail>());
+    place("separate", std::shared_ptr<DiagBuffers<64>>(new DiagBuffers<64>()));
+    place("static", std::shared_ptr<DiagBuffers<64>>(&fixedPlace, [](DiagBuffers<64>*) {}));
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
                                      reinterpret_cast<std::uint64_t>(&local), reinterpret_cast<std::uint64_t>(&PointerAndLength),
@@ -652,6 +640,11 @@ public:
       {
         Logger::WriteMessage(Levels(listed.operation, *listed.secrets, inputs).c_str());
       }
+    // The test's own judgement of the same work, for each place of the key.
+    for (const SecretOperation& operation : judged)
+    {
+      Logger::WriteMessage(std::format("JUDGED {} {}\n", operation.name, IsLeaking(operation, inputs) ? "leaks" : "passes").c_str());
+    }
     }
   }
 
