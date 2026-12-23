@@ -183,56 +183,6 @@ public:
     Assert::IsTrue(IsLeaking(operation, inputs));
   }
 
-  TEST_METHOD(DiagnoseTimes)
-  {
-    RandomInputs inputs;
-    for (const SecretOperation& operation : MakeSecretOperations())
-    {
-      if (operation.name != "HKDF" && operation.name != "Content cipher, opening" && operation.name != "SHAKE256")
-      {
-        continue;
-      }
-      for (int round = 0; round < 6; ++round)
-      {
-        const Bytes zeros(operation.secretBytes);
-        const Bytes ones(operation.secretBytes, 0x5A);
-        std::vector<Bytes> first;
-        std::vector<Bytes> second;
-        for (std::size_t count = 0; count < SECRET_COUNT; ++count)
-        {
-          first.push_back(inputs.Draw(operation.secretBytes));
-          second.push_back(inputs.Draw(operation.secretBytes));
-        }
-        const std::vector<Bytes> manyZeros(SECRET_COUNT, zeros);
-        const std::vector<Bytes> manyOnes(SECRET_COUNT, ones);
-        const std::vector<Bytes> oneFirst(SECRET_COUNT, first.front());
-        const std::vector<Bytes> oneSecond(SECRET_COUNT, second.front());
-        const auto measure = [&](const std::vector<Bytes>& _left, const std::vector<Bytes>& _right)
-        {
-          std::vector<Sample> samples;
-          samples.reserve(SAMPLES_MAX);
-          Bytes chosen(operation.secretBytes);
-          const auto end = std::chrono::steady_clock::now() + ROUND_TIME;
-          while (samples.size() < SAMPLES_MAX && std::chrono::steady_clock::now() < end)
-          {
-            const bool isFixed = inputs.Below(2) == 0;
-            const std::size_t index = inputs.Below(SECRET_COUNT);
-            Choose(isFixed, _left[index], _right[index], chosen);
-            samples.push_back({.cycles = SampleOnce(operation, chosen), .isFixed = isFixed});
-          }
-          const Measurement got = Compare(samples);
-          return std::format("{:6.1f} ({:+.1f})", got.t, got.fixedMean - got.randomMean);
-        };
-        Logger::WriteMessage(
-          std::format("DIAG {} zeros/pool {} | one/pool {} | pool/pool {} | one/other {} | zeros/one {} | 5A/one {} | zeros/zeros {}\n",
-                      operation.name, measure(manyZeros, first), measure(oneFirst, second), measure(first, second),
-                      measure(oneFirst, oneSecond), measure(manyZeros, oneFirst), measure(manyOnes, oneFirst),
-                      measure(manyZeros, manyZeros))
-            .c_str());
-      }
-    }
-  }
-
   TEST_METHOD(NoPrimitiveTakesATimeThatDependsOnItsSecret)
   {
     RandomInputs inputs;
