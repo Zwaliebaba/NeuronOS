@@ -51,6 +51,8 @@ std::uint32_t DetailOf(Refusal _refusal) noexcept
     return DetailOf(PCode::Detail::CapabilityExpired);
   case Refusal::Revoked:
     return DetailOf(PCode::Detail::CapabilityRevoked);
+  case Refusal::NotApproved:
+    return DetailOf(Encoding::ServiceDetail::ApprovalNeeded);
   case Refusal::NotAHost:
     break;
   }

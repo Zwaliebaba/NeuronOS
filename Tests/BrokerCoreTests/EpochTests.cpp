@@ -298,6 +298,7 @@ public:
     {
       home.Store().credentials.push_back(certificate);
     }
+    home.Store().credentials.push_back(home.house.released);
     home.Store().credentials.push_back(
       home.house.Hosting(CENTER, home.house.starter, EDGE, home.house.task, {.expiresAtNanoseconds = WALL_START + HOUR}));
     home.Start();

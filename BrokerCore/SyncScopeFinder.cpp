@@ -122,7 +122,7 @@ SyncScopeFinder::Reaches SyncScopeFinder::HostedBy(const Crypto::Hash256& _node,
     {
       continue;
     }
-    const auto reach = m_identity.authority.ReachOf(decision);
+    const auto reach = m_identity.authority.ReachOf(name);
     if (!reach)
     {
       _outIsCreationMissing = _outIsCreationMissing || reach.error() == Refusal::CreationMissing;
@@ -144,7 +144,7 @@ void SyncScopeFinder::Describe(Reaches& _reaches, bool& _outIsCreationMissing) c
   for (const auto& [name, decision] : m_identity.credentials.HostingDecisions())
   {
     // A decision that was checked names the task that the object's creation names.
-    if (_reaches.contains(decision.object) && m_identity.authority.ReachOf(decision))
+    if (_reaches.contains(decision.object) && m_identity.authority.ReachOf(name))
     {
       described.try_emplace(decision.task, ScopeReach::Described);
     }

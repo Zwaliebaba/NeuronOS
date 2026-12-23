@@ -1,14 +1,15 @@
 // BrokerCore/CredentialBook.cpp
 #include "pch.h"
 #include "BrokerCore/CredentialBook.h"
+#include "BrokerCore/ApprovalRules.h"
 #include "BrokerCore/SignatureCheck.h"
-#include "Encoding/Keys.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
 #include <set>
 #include <span>
 #include <utility>
+#include <variant>
 
 namespace Neuron::BrokerCore
 {
@@ -17,6 +18,20 @@ namespace
 
 using Encoding::CredentialKind;
 using Encoding::RecordVerdict;
+
+[[nodiscard]] RecordVerdict ToRecord(SignatureVerdict _verdict) noexcept
+{
+  switch (_verdict)
+  {
+  case SignatureVerdict::Holds:
+    return RecordVerdict::Taken;
+  case SignatureVerdict::Unsupported:
+    return RecordVerdict::NotYet;
+  case SignatureVerdict::Fails:
+    break;
+  }
+  return RecordVerdict::Refused;
+}
 
 } // namespace
 
@@ -56,79 +71,167 @@ CredentialBook::Taken CredentialBook::Take(const Encoding::Credentials& _credent
   return taken;
 }
 
+bool CredentialBook::HasRoomFor(const Encoding::Credential& _item) const noexcept
+{
+  const std::size_t itemBytes = _item.item.size() + _item.signatures.size();
+  const bool isWithdrawal = _item.kind == CredentialKind::Withdrawal;
+  const std::size_t itemsMax = CREDENTIALS_HELD_MAX - (isWithdrawal ? 0 : CREDENTIALS_FOR_WITHDRAWALS);
+  const std::size_t bytesMax = CREDENTIAL_BYTES_HELD_MAX - (isWithdrawal ? 0 : CREDENTIAL_BYTES_FOR_WITHDRAWALS);
+  return m_items.size() < itemsMax && m_bytes <= bytesMax && itemBytes <= bytesMax - m_bytes;
+}
+
 RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
 {
   if (m_items.contains(_name))
   {
     return RecordVerdict::Taken;
   }
-  const std::size_t itemBytes = _item.item.size() + _item.signatures.size();
-  if (m_items.size() >= CREDENTIALS_HELD_MAX || itemBytes > CREDENTIAL_BYTES_HELD_MAX - m_bytes)
+  if (!HasRoomFor(_item))
   {
     return RecordVerdict::NotYet;
   }
-  RecordVerdict verdict = RecordVerdict::Taken;
-  if (_item.kind == CredentialKind::WorkingKeyCertificate)
+  const RecordVerdict verdict =
+    _item.kind == CredentialKind::WorkingKeyCertificate ? m_log.TakeCertificate(_item.item, _item.signatures) : TakeSigned(_name, _item);
+  if (verdict == RecordVerdict::Taken)
   {
-    verdict = m_log.TakeCertificate(_item.item, _item.signatures);
+    m_items[_name] = _item;
+    m_bytes += _item.item.size() + _item.signatures.size();
   }
-  else
+  return verdict;
+}
+
+RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
+{
+  const auto signatures = Encoding::ReadSignatureRecord(_item.signatures);
+  if (!signatures || signatures->subject != _name)
   {
-    const auto signatures = Encoding::ReadSignatureRecord(_item.signatures);
-    if (!signatures || signatures->subject != _name || signatures->groups.size() != 1)
+    return RecordVerdict::Refused;
+  }
+  if (_item.kind == CredentialKind::Approval)
+  {
+    return TakeApproval(_name, _item, *signatures);
+  }
+  if (signatures->groups.size() != 1)
+  {
+    return RecordVerdict::Refused;
+  }
+  const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(signatures->groups[0].keyGroup);
+  if (workingKeys == nullptr)
+  {
+    return RecordVerdict::NotYet;
+  }
+  if (const RecordVerdict checked = ToRecord(CheckGroup(*workingKeys, _name, signatures->groups[0])); checked != RecordVerdict::Taken)
+  {
+    return checked;
+  }
+  // Who signed it is known, and now it is read. It has to say the same.
+  RecordVerdict verdict = RecordVerdict::Refused;
+  switch (_item.kind)
+  {
+  case CredentialKind::Token:
+    if (auto token = Encoding::ReadToken(_item.item); token)
     {
-      return RecordVerdict::Refused;
-    }
-    const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(signatures->groups[0].keyGroup);
-    if (workingKeys == nullptr)
-    {
-      return RecordVerdict::NotYet;
-    }
-    switch (CheckGroup(*workingKeys, _name, signatures->groups[0]))
-    {
-    case SignatureVerdict::Holds:
-      break;
-    case SignatureVerdict::Unsupported:
-      return RecordVerdict::NotYet;
-    case SignatureVerdict::Fails:
-      return RecordVerdict::Refused;
-    }
-    // Who signed it is known, and now it is read. It has to say the same.
-    const auto judgeSigner = [&](const Encoding::SigningDevice& _signer)
-    {
-      const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
-      if (certificate == nullptr)
-      {
-        return RecordVerdict::NotYet;
-      }
-      return certificate->device == _signer.device && certificate->workingKeys == *workingKeys ? RecordVerdict::Taken
-                                                                                               : RecordVerdict::Refused;
-    };
-    if (_item.kind == CredentialKind::Token)
-    {
-      auto token = Encoding::ReadToken(_item.item);
-      verdict = token ? judgeSigner(token->signer) : RecordVerdict::Refused;
+      verdict = JudgeSigner(token->signer, *workingKeys);
       if (verdict == RecordVerdict::Taken)
       {
         m_tokens[_name] = std::move(*token);
       }
     }
-    else
+    break;
+  case CredentialKind::HostingDecision:
+    if (auto decision = Encoding::ReadHostingDecision(_item.item); decision)
     {
-      auto decision = Encoding::ReadHostingDecision(_item.item);
-      verdict = decision ? judgeSigner(decision->signer) : RecordVerdict::Refused;
+      verdict = JudgeSigner(decision->signer, *workingKeys);
       if (verdict == RecordVerdict::Taken)
       {
         m_hostingDecisions[_name] = std::move(*decision);
       }
     }
-  }
-  if (verdict == RecordVerdict::Taken)
-  {
-    m_items[_name] = _item;
-    m_bytes += itemBytes;
+    break;
+  case CredentialKind::Withdrawal:
+    if (const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item); withdrawal)
+    {
+      verdict = JudgeSigner(withdrawal->signer, *workingKeys);
+      if (verdict == RecordVerdict::Taken && !MayWithdraw(withdrawal->signer.device))
+      {
+        // A node may not, and what is not known yet may still turn out to be a device that may.
+        verdict = m_log.FindDevice(withdrawal->signer.device) == nullptr ? RecordVerdict::NotYet : RecordVerdict::Refused;
+      }
+      if (verdict == RecordVerdict::Taken)
+      {
+        for (const Crypto::Hash256& ended : withdrawal->names)
+        {
+          m_withdrawn[ended].insert(withdrawal->signer.device);
+        }
+      }
+    }
+    break;
+  case CredentialKind::WorkingKeyCertificate:
+  case CredentialKind::Approval:
+    break; // taken elsewhere
   }
   return verdict;
+}
+
+RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,
+                                           const Encoding::SignatureRecord& _signatures) noexcept
+{
+  // One signature by a root key and one by a working key, in the order of their groups' names. Both are checked before
+  // the approval is read.
+  if (_signatures.groups.size() != 2)
+  {
+    return RecordVerdict::Refused;
+  }
+  const bool isRootFirst = m_log.FindRootKey(_signatures.groups[0].keyGroup) != nullptr;
+  const Encoding::GroupSignature& rootSignature = _signatures.groups[isRootFirst ? 0 : 1];
+  const Encoding::GroupSignature& workingSignature = _signatures.groups[isRootFirst ? 1 : 0];
+  const Encoding::KeyGroup* rootKey = m_log.FindRootKey(rootSignature.keyGroup);
+  const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(workingSignature.keyGroup);
+  if (rootKey == nullptr || workingKeys == nullptr)
+  {
+    return RecordVerdict::NotYet;
+  }
+  if (const RecordVerdict checked = ToRecord(CheckGroup(*workingKeys, _name, workingSignature)); checked != RecordVerdict::Taken)
+  {
+    return checked;
+  }
+  if (const RecordVerdict checked = ToRecord(CheckGroup(*rootKey, _name, rootSignature)); checked != RecordVerdict::Taken)
+  {
+    return checked;
+  }
+  // Every root key is software until P36 brings security keys, whose signature says how it was used (ADR-104).
+  if (!IsEnoughToApprove(KeyPresence::SoftwareKey))
+  {
+    return RecordVerdict::Refused;
+  }
+  auto approval = Encoding::ReadApproval(_item.item);
+  // The approval names its root key, so nobody can have the book hold it under another key's signature.
+  if (!approval || approval->approvedBy != rootSignature.keyGroup)
+  {
+    return RecordVerdict::Refused;
+  }
+  const RecordVerdict verdict = JudgeSigner(approval->signer, *workingKeys);
+  if (verdict == RecordVerdict::Taken)
+  {
+    m_approvals[_name] = std::move(*approval);
+  }
+  return verdict;
+}
+
+RecordVerdict CredentialBook::JudgeSigner(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys) const noexcept
+{
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
+  if (certificate == nullptr)
+  {
+    return RecordVerdict::NotYet;
+  }
+  return certificate->device == _signer.device && certificate->workingKeys == _workingKeys ? RecordVerdict::Taken : RecordVerdict::Refused;
+}
+
+bool CredentialBook::MayWithdraw(const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::AddDevice* device = m_log.FindDevice(_device);
+  return device != nullptr && device->role != Encoding::DeviceRole::Node;
 }
 
 const Encoding::Token* CredentialBook::FindToken(const Crypto::Hash256& _name) const noexcept
@@ -153,6 +256,25 @@ const std::map<Crypto::Hash256, Encoding::HostingDecision>& CredentialBook::Host
   return m_hostingDecisions;
 }
 
+const Encoding::Approval* CredentialBook::FindApproval(const Crypto::Hash256& _name) const noexcept
+{
+  const auto found = m_approvals.find(_name);
+  return found == m_approvals.end() ? nullptr : &found->second;
+}
+
+const std::map<Crypto::Hash256, Encoding::Approval>& CredentialBook::Approvals() const noexcept
+{
+  return m_approvals;
+}
+
+bool CredentialBook::IsWithdrawn(const Crypto::Hash256& _name) const noexcept
+{
+  // Asked of the log each time, which may forget an event that never counted.
+  const auto found = m_withdrawn.find(_name);
+  return found != m_withdrawn.end() &&
+         std::ranges::any_of(found->second, [this](const Crypto::Hash256& _device) { return MayWithdraw(_device); });
+}
+
 std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash256& _certificate,
                                                              const std::vector<Encoding::Delegation>& _delegations) const noexcept
 {
@@ -175,6 +297,16 @@ std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash2
       }
       names.insert(*next.hostingDecision);
       names.insert(decision->signer.certificate);
+      if (decision->approval)
+      {
+        const Encoding::Approval* approval = FindApproval(*decision->approval);
+        if (approval == nullptr)
+        {
+          return std::nullopt;
+        }
+        names.insert(*decision->approval);
+        names.insert(approval->signer.certificate);
+      }
     }
     const Encoding::Token* token = FindToken(next.token);
     if (token == nullptr)
@@ -225,6 +357,13 @@ std::optional<std::uint64_t> CredentialBook::NextExpiryNanoseconds(std::uint64_t
   for (const auto& [name, decision] : m_hostingDecisions)
   {
     consider(decision.expiresAtNanoseconds);
+  }
+  for (const auto& [name, approval] : m_approvals)
+  {
+    if (const auto* hosting = std::get_if<Encoding::AllowHosting>(&approval.body); hosting != nullptr)
+    {
+      consider(hosting->expiresAtNanoseconds);
+    }
   }
   return next;
 }

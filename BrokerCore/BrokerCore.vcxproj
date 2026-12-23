@@ -150,6 +150,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
@@ -179,6 +180,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />

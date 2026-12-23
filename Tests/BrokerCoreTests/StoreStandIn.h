@@ -37,6 +37,7 @@ public:
       chains[_household.devices[index].name] = _household.chains[index];
       credentials.push_back(_household.devices[index].certificate);
     }
+    credentials.push_back(_household.released);
     creations.insert(_household.creations.begin(), _household.creations.end());
     brokerValues[Encoding::KEPT_DEVICE_KEYS] = *Encoding::WriteDeviceKeys(_household.KeysOf(_self));
   }

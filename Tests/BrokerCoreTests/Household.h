@@ -3,6 +3,9 @@
 // An identity made for the tests, with every key in it: two root keys, a home machine at the center, a node at the edge
 // and a laptop, and one task whose objects they work on. It is made with the real encodings and real signatures, so a
 // test changes one thing and sees what the broker makes of it.
+//
+// The task is marked not sensitive, by a root key of the tests, so that the edge may host its objects. What becomes of a
+// task that is sensitive is for the tests of approvals.
 #pragma once
 
 #include "BrokerCore/KeyLog.h"
@@ -11,6 +14,7 @@
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
+#include "Encoding/Approval.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -135,6 +139,8 @@ struct Terms
   std::vector<Encoding::Caveat> caveats = {};
   std::optional<Encoding::Delegation> authority = {};
   std::optional<Principal> issuer = {}; // where that is not the signing device
+  std::optional<Hash256> approval = {}; // for a hosting decision on a node: the household's own unless this names one
+  bool isUnapproved = false;            // it names none at all
 };
 
 class Household
@@ -170,6 +176,7 @@ public:
       Certify(devices[index], WALL_START - DAY, WALL_START + 365 * DAY);
     }
     MakeObjects();
+    released = Approved(task, Encoding::MarkNotSensitive{});
   }
 
   // ── Key events ──
@@ -258,6 +265,12 @@ public:
                                    const Terms& _terms = {}) const
   {
     const Device& signer = devices[_signer];
+    std::optional<Hash256> approval = _terms.approval;
+    if (const Encoding::AddDevice* host = author->FindDevice(devices[_host].name);
+        host != nullptr && host->role == Encoding::DeviceRole::Node && !approval && !_terms.isUnapproved)
+    {
+      approval = Encoding::NameOf(released);
+    }
     return Signed(Encoding::CredentialKind::HostingDecision,
                   *Encoding::WriteHostingDecision({.object = _object,
                                                    .host = devices[_host].name,
@@ -265,8 +278,41 @@ public:
                                                    .signer = signer.Signer(),
                                                    .position = position,
                                                    .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
-                                                   .expiresAtNanoseconds = _terms.expiresAtNanoseconds}),
+                                                   .expiresAtNanoseconds = _terms.expiresAtNanoseconds,
+                                                   .approval = approval}),
                   signer.workingKey);
+  }
+
+  /// An approval with both its signatures: by a root key, and by the device that says it decides the task.
+  [[nodiscard]] Credential Approved(const Hash256& _task, const Encoding::ApprovalBody& _body, std::size_t _rootKey = 0,
+                                    std::size_t _signer = CENTER, std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR) const
+  {
+    const Device& signer = devices[_signer];
+    Credential credential{.kind = Encoding::CredentialKind::Approval,
+                          .item = *Encoding::WriteApproval({.task = _task,
+                                                            .approvedBy = rootKeys[_rootKey].Name(),
+                                                            .signer = signer.Signer(),
+                                                            .position = position,
+                                                            .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                            .body = _body}),
+                          .signatures = {}};
+    credential.signatures = SignedByBoth(Encoding::NameOf(credential), rootKeys[_rootKey], signer.workingKey);
+    return credential;
+  }
+  [[nodiscard]] static Bytes SignedByBoth(const Hash256& _subject, const TestKey& _one, const TestKey& _other)
+  {
+    Encoding::SignatureRecord record = *Encoding::ReadSignatureRecord(_one.Sign(_subject));
+    record.groups.push_back(std::move(Encoding::ReadSignatureRecord(_other.Sign(_subject))->groups.front()));
+    std::ranges::sort(record.groups, {}, &Encoding::GroupSignature::keyGroup);
+    return *Encoding::WriteSignatureRecord(record);
+  }
+
+  [[nodiscard]] Credential Withdrawn(std::size_t _signer, std::vector<Hash256> _names) const
+  {
+    std::ranges::sort(_names);
+    const Device& signer = devices[_signer];
+    return Signed(Encoding::CredentialKind::Withdrawal,
+                  *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .names = std::move(_names)}), signer.workingKey);
   }
 
   [[nodiscard]] static Encoding::Credentials Together(std::vector<Credential> _items)
@@ -370,6 +416,7 @@ public:
   Hash256 starter{};   // an active object of the task that calls the others
   Hash256 otherTask{}; // decided by the center too
   Hash256 stranger{};  // an object of the other task
+  Credential released; // marks the task not sensitive
 
 private:
   void MakeEvents()
