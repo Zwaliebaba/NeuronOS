@@ -91,8 +91,8 @@ struct Effects
   explicit Effects(const Prepared& _prepared, std::initializer_list<std::size_t> _devices = {CENTER}, std::uint64_t _seed = 1,
                    bool _hasOutside = true)
     : prepared(_prepared),
-      machine(house, _devices, false, _seed,
-              [this, _hasOutside](Platform::Port& _port) { return std::make_unique<BrokerCore::Broker>(_port, _hasOutside ? &outside : nullptr); })
+      machine(house, _devices, false, _seed, [this, _hasOutside](Platform::Port& _port)
+              { return std::make_unique<BrokerCore::Broker>(_port, _hasOutside ? &outside : nullptr); })
   {
     for (std::size_t place = 0; place != _devices.size(); ++place)
     {
@@ -196,7 +196,8 @@ struct Effects
   }
   [[nodiscard]] Encoding::CallPurpose Again(std::uint8_t _intent) const
   {
-    return Encoding::Retry{.intent = Filled(_intent), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = house.devices[decider].name};
+    return Encoding::Retry{
+      .intent = Filled(_intent), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = house.devices[decider].name};
   }
   [[nodiscard]] Encoding::SendCall Effect(const Encoding::EffectOrder& _order, Encoding::CallPurpose _purpose) const
   {
@@ -371,8 +372,8 @@ struct Inherited
     const auto prepared = std::get<Encoding::EventPrepared>(
       Ask(Encoding::AskPrepare{.rootKey = house.rootKeys[0].Name(),
                                .wish = Encoding::RemoveWish{.device = house.devices[CENTER].name, .isInherited = true, .keeps = {}}}));
-    const Encoding::SignedRecord removal{
-      .record = prepared.event, .signatures = house.rootKeys[0].Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))};
+    const Encoding::SignedRecord removal{.record = prepared.event,
+                                         .signatures = house.rootKeys[0].Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))};
     const auto submitted = std::get<Encoding::EventSubmitted>(Ask(Encoding::AskSubmit{removal}));
     Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts);
   }
@@ -427,7 +428,8 @@ public:
     Encoding::EffectOrder data = effects.Order(center);
     data.kind = EffectKind::SendData;
     data.approval.reset();
-    const auto sendData = [&] { return effects.machine.Ask(0, effects.Call(Encoding::EFFECT_OPERATION, *Encoding::WriteEffectOrder(data), center)); };
+    const auto sendData = [&]
+    { return effects.machine.Ask(0, effects.Call(Encoding::EFFECT_OPERATION, *Encoding::WriteEffectOrder(data), center)); };
 
     // Nothing was decided.
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(1))), ServiceDetail::DecisionNeeded);
@@ -439,8 +441,8 @@ public:
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(2))), ServiceDetail::EffectNotApproved);
 
     // Somebody else is approved, and for another kind of effect.
-    effects.approval =
-      effects.Decide(Encoding::APPROVE_EFFECT_OPERATION, *Encoding::WriteEffectApproval(effects.Approval(ObjectPrincipal(prepared.worker))));
+    effects.approval = effects.Decide(Encoding::APPROVE_EFFECT_OPERATION,
+                                      *Encoding::WriteEffectApproval(effects.Approval(ObjectPrincipal(prepared.worker))));
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(3))), ServiceDetail::EffectNotApproved);
     effects.approval = effects.Decide(Encoding::APPROVE_EFFECT_OPERATION, *Encoding::WriteEffectApproval(effects.Approval(center)));
     Encoding::EffectOrder order = effects.Order(center);
@@ -496,8 +498,9 @@ public:
     effects.Start();
     const Principal center = effects.Center();
     // Not even a decision is taken for it.
-    effects.Refused(effects.machine.Ask(0, effects.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(effects.Decision()), center)),
-                    ServiceDetail::EgressRefused);
+    effects.Refused(
+      effects.machine.Ask(0, effects.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(effects.Decision()), center)),
+      ServiceDetail::EgressRefused);
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(1))), ServiceDetail::EgressRefused);
     Encoding::EffectOrder data = effects.Order(center);
     data.kind = EffectKind::SendData;
@@ -617,12 +620,11 @@ public:
     Prepared prepared;
     Household& house = prepared.house;
     const Principal center = DevicePrincipal(house.devices[CENTER].name);
-    const Credential spending =
-      house.Approved(prepared.job, Encoding::AllowSpending{.who = center,
-                                                           .kind = static_cast<std::uint8_t>(EffectKind::Payment),
-                                                           .destination = Filled(0x70),
-                                                           .costMicrocentsMax = 100,
-                                                           .expiresAtNanoseconds = WALL_START + DAY});
+    const Credential spending = house.Approved(prepared.job, Encoding::AllowSpending{.who = center,
+                                                                                     .kind = static_cast<std::uint8_t>(EffectKind::Payment),
+                                                                                     .destination = Filled(0x70),
+                                                                                     .costMicrocentsMax = 100,
+                                                                                     .expiresAtNanoseconds = WALL_START + DAY});
     prepared.credentials.push_back(spending);
     Effects effects(prepared);
     effects.Start();
@@ -753,8 +755,9 @@ public:
     // What the center decided ended with it, and the laptop decides anew.
     Encoding::ExportDecision old = effects.Decision();
     old.decidedBy = prepared.house.devices[CENTER].name;
-    Assert::AreEqual(DetailOf(PCode::Detail::BadValue),
-                     effects.machine.Ask(0, effects.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(old), laptop)).detail);
+    Assert::AreEqual(
+      DetailOf(PCode::Detail::BadValue),
+      effects.machine.Ask(0, effects.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(old), laptop)).detail);
     effects.DecideAll(laptop);
     const Encoding::EffectOrder order = effects.Order(laptop);
 
@@ -762,7 +765,8 @@ public:
     const auto taken = effects.machine.Ask(0, effects.Effect(order, Effects::First(5)));
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::NeedsChecking), static_cast<std::uint32_t>(taken.outcome));
     // An intent the laptop can't tell from one the center took after its last write came here.
-    effects.Refused(effects.machine.Ask(0, effects.Effect(order, Effects::First(6))), ServiceDetail::PredecessorUnknown, Outcome::NeedsChecking);
+    effects.Refused(effects.machine.Ask(0, effects.Effect(order, Effects::First(6))), ServiceDetail::PredecessorUnknown,
+                    Outcome::NeedsChecking);
     // A retry of something first sent to the center.
     const Encoding::CallPurpose retry =
       Encoding::Retry{.intent = Filled(7), .endsAtNanoseconds = WALL_START + 10 * MINUTE, .boundTo = prepared.house.devices[CENTER].name};
@@ -780,7 +784,8 @@ public:
     // The laptop's write follows the center's, and says so to the store.
     const StoreStandIn& store = effects.machine.At(0).store;
     Assert::AreEqual(std::size_t{2}, store.writes.at(effects.task).size());
-    Assert::IsTrue(store.inheritedHeads.size() == 1 && store.inheritedHeads.front() == Crypto::HashOf(Crypto::HashKind::Change, inherited.taken));
+    Assert::IsTrue(store.inheritedHeads.size() == 1 &&
+                   store.inheritedHeads.front() == Crypto::HashOf(Crypto::HashKind::Change, inherited.taken));
     Assert::IsFalse(store.isBroken || effects.machine.around.isBroken);
   }
 };

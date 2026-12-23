@@ -167,7 +167,7 @@ enum class TaskSensitivity : std::uint8_t
 
 struct HostsFound
 {
-  std::vector<HostCandidate> hosts; // in the hosting set's order
+  std::vector<HostCandidate> hosts;                       // in the hosting set's order
   TaskSensitivity sensitivity = TaskSensitivity::Unknown; // of the object's task, for whoever plans where it runs
 
   bool operator==(const HostsFound&) const = default;

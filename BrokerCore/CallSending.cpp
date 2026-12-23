@@ -102,7 +102,8 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const 
     const Encoding::CreateObject* caller = creations.Find(_asked.caller.name);
     if (caller == nullptr)
     {
-      return _isLast ? std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Refusal::CreationMissing)))) : std::nullopt;
+      return _isLast ? std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Refusal::CreationMissing))))
+                     : std::nullopt;
     }
     if (label && caller->owningTask != label)
     {
@@ -197,7 +198,8 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
   }
   // Data is read out and changes nothing where it goes. Everything else is a write, under an intent.
   const bool isData = order->kind == Encoding::EffectKind::SendData;
-  if (isData != std::holds_alternative<Encoding::ReadPurpose>(_asked.purpose) || (!isData && _asked.operation != Encoding::EFFECT_OPERATION))
+  if (isData != std::holds_alternative<Encoding::ReadPurpose>(_asked.purpose) ||
+      (!isData && _asked.operation != Encoding::EFFECT_OPERATION))
   {
     return refuse(badValue);
   }
@@ -263,30 +265,30 @@ void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<c
     return;
   }
   // The one place where data leaves (BrokerCore/Outside.h).
-  outside->Send({.destination = order.destination,
-                 .intent = std::nullopt,
-                 .interfaceHash = order.interfaceHash,
-                 .operation = order.operation,
-                 .fields = order.fields,
-                 .costMicrocentsMax = 0,
-                 .deadlineNanoseconds = _sending->deadlineNanoseconds},
-                [this, _sending, isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _answer)
-                {
-                  if (std::exchange(*isAnswered, true))
-                  {
-                    return;
-                  }
-                  if (PCode::EffectOf(_answer.outcome) != PCode::Effect::Done)
-                  {
-                    // Nothing was changed anywhere, so whatever became of it, it may be sent again.
-                    End(*_sending, _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut : _answer.outcome,
-                        _answer.detail);
-                    return;
-                  }
-                  Say(*_sending, {.outcome = _answer.outcome,
-                                  .detail = _answer.detail,
-                                  .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
-                });
+  outside->Send(
+    {.destination = order.destination,
+     .intent = std::nullopt,
+     .interfaceHash = order.interfaceHash,
+     .operation = order.operation,
+     .fields = order.fields,
+     .costMicrocentsMax = 0,
+     .deadlineNanoseconds = _sending->deadlineNanoseconds},
+    [this, _sending, isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _answer)
+    {
+      if (std::exchange(*isAnswered, true))
+      {
+        return;
+      }
+      if (PCode::EffectOf(_answer.outcome) != PCode::Effect::Done)
+      {
+        // Nothing was changed anywhere, so whatever became of it, it may be sent again.
+        End(*_sending, _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut : _answer.outcome, _answer.detail);
+        return;
+      }
+      Say(*_sending, {.outcome = _answer.outcome,
+                      .detail = _answer.detail,
+                      .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
+    });
 }
 
 void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending, std::uint64_t _deadlineNanoseconds) noexcept

@@ -80,7 +80,8 @@ struct Scene
             .evidence = Encoding::EvidencePolicy::Yours,
             .passedHandles = {},
             .values = {1, 2, 3},
-            .kept = {}};
+            .kept = {},
+            .task = {}};
   }
   [[nodiscard]] Encoding::SendCall FirstSend(std::uint8_t _intent = 5) const
   {

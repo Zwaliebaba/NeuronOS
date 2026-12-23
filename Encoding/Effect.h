@@ -11,9 +11,8 @@
 // An export decision says which fields of a task may leave, and for where. The approval of an effect says who may cause
 // which kind of effect there. The device that decides the task makes both when you ask it to, keeps them, and is asked
 // each time something is to leave: neither is sent to your other devices as a credential, so no device acts on one it
-// heard of long ago. Each is named by the hash of its bytes, and a withdrawal ends either by that name
-// (Encoding/Approval.h). An approval that lets money be spent is an Approval with a root key's signature, and not one of
-// these.
+// heard of long ago. Each is named by the hash of its bytes, and is ended on that device by that name. An approval that
+// lets money be spent is an Approval with a root key's signature (Encoding/Approval.h), and not one of these.
 //
 // A journal entry is what the deciding device keeps of one intent. It is that device's own and is sent nowhere.
 #pragma once
@@ -96,10 +95,10 @@ struct EffectOrder
   Crypto::Hash256 destination{};
   Crypto::Hash256 interfaceHash{}; // of the destination's interface
   std::uint32_t operation = 0;
-  std::uint64_t costMicrocentsMax = 0; // the most it may spend; zero where it spends nothing
-  Crypto::Hash256 decision{};          // the export decision that lets its fields leave, by name
+  std::uint64_t costMicrocentsMax = 0;     // the most it may spend; zero where it spends nothing
+  Crypto::Hash256 decision{};              // the export decision that lets its fields leave, by name
   std::optional<Crypto::Hash256> approval; // what lets the caller cause it: an EffectApproval or, to spend, an Approval
-  std::vector<OrderField> fields;      // in ascending order of their numbers, each once
+  std::vector<OrderField> fields;          // in ascending order of their numbers, each once
 
   bool operator==(const EffectOrder&) const = default;
 };
@@ -169,10 +168,10 @@ struct JournalEntry
   Principal caller;
   EffectKind kind = EffectKind::Booking;
   Crypto::Hash256 destination{};
-  Crypto::Hash256 decision{};               // the export decision that let its fields leave
-  Crypto::Hash256 approval{};               // the approval that covered it, checked in the step that reserved
-  std::uint64_t reservedMicrocents = 0;     // what it may spend, taken from what the approval allows
-  std::uint64_t endsAtNanoseconds = 0;      // of the intent
+  Crypto::Hash256 decision{};           // the export decision that let its fields leave
+  Crypto::Hash256 approval{};           // the approval that covered it, checked in the step that reserved
+  std::uint64_t reservedMicrocents = 0; // what it may spend, taken from what the approval allows
+  std::uint64_t endsAtNanoseconds = 0;  // of the intent
   std::uint64_t dispatchedAtNanoseconds = 0;
   JournalStep step = JournalStep::Dispatching;
   // Of an entry that ended:

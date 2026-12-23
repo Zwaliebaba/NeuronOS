@@ -336,7 +336,8 @@ void EffectsJournal::Begin(const AskedPtr& _asked) noexcept
   switch (_asked->call.operation)
   {
   case Encoding::EFFECT_OPERATION:
-    ReadKept(Encoding::JournalEntryName(_asked->task, _asked->intent), [this, _asked](Kept&& _kept) { OnEntryRead(_asked, std::move(_kept)); });
+    ReadKept(Encoding::JournalEntryName(_asked->task, _asked->intent),
+             [this, _asked](Kept&& _kept) { OnEntryRead(_asked, std::move(_kept)); });
     return;
   case Encoding::EXPORT_OPERATION:
     ServePermit(_asked);
@@ -518,7 +519,8 @@ void EffectsJournal::OnEntryRead(const AskedPtr& _asked, Kept&& _kept) noexcept
 
 void EffectsJournal::ReadTaken(const AskedPtr& _asked, std::function<void()>&& _onRead) noexcept
 {
-  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadWrites{.object = _asked->task, .start = StateOf(_asked->task).readCount}});
+  auto record = Encoding::WriteBrokerToStore(
+    Encoding::BrokerToStore{Encoding::ReadWrites{.object = _asked->task, .start = StateOf(_asked->task).readCount}});
   if (!record)
   {
     Refuse(_asked, Outcome::NotCommitted, 0);
@@ -805,9 +807,10 @@ void EffectsJournal::LoadApproval(const AskedPtr& _asked) noexcept
              const Encoding::EffectOrder& asked = _asked->order;
              const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
              const bool isHeld = _kept->has_value() && !IsEndedMark(**_kept) && Encoding::EffectApprovalName(**_kept) == name;
-             const auto approval = isHeld ? Encoding::ReadEffectApproval(**_kept)
-                                          : std::expected<Encoding::EffectApproval, Encoding::EncodingFault>(
-                                              std::unexpected(Encoding::EncodingFault::Truncated));
+             const auto approval =
+               isHeld
+                 ? Encoding::ReadEffectApproval(**_kept)
+                 : std::expected<Encoding::EffectApproval, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
              // What you approve with a click spends nothing: an amount takes a root key's signature.
              if (!approval || approval->task != _asked->task || approval->decidedBy != m_parts.identity.Self() ||
                  approval->who != asked.caller || approval->kind != asked.kind || approval->destination != asked.destination ||
@@ -891,12 +894,13 @@ std::vector<Encoding::KeptValue> EffectsJournal::KeptOf(const Asked& _asked, boo
   bool isWhole = add(Encoding::JournalEntryName(_asked.task, _asked.intent), Encoding::WriteJournalEntry(_asked.entry));
   if (_hasTotals)
   {
-    isWhole = add(Encoding::SpendingTotalName(_asked.task, _asked.order.caller.name), Encoding::WriteSpendingTotal(_asked.principalTotal)) &&
-              isWhole;
+    isWhole =
+      add(Encoding::SpendingTotalName(_asked.task, _asked.order.caller.name), Encoding::WriteSpendingTotal(_asked.principalTotal)) &&
+      isWhole;
     if (_asked.isSpending)
     {
-      isWhole =
-        add(Encoding::SpendingTotalName(_asked.task, *_asked.order.approval), Encoding::WriteSpendingTotal(_asked.approvalTotal)) && isWhole;
+      isWhole = add(Encoding::SpendingTotalName(_asked.task, *_asked.order.approval), Encoding::WriteSpendingTotal(_asked.approvalTotal)) &&
+                isWhole;
     }
   }
   if (_asked.start)
@@ -1030,15 +1034,16 @@ std::optional<CommitPlan> EffectsJournal::BuildTaken(const AskedPtr& _asked, con
                                            .objectType = Encoding::TASK_OBJECT_TYPE,
                                            .contentVersion = Encoding::JOURNAL_CONTENT_VERSION,
                                            .chunks = {}});
-  auto change = manifest ? Encoding::WriteChange({.signer = identity.signer->Name(),
-                                                  .place = _place,
-                                                  .position = identity.log.PositionOf(identity.Self()),
-                                                  .delegation = std::nullopt,
-                                                  .intent = _asked->intent,
-                                                  .body = Encoding::WriteObject{.object = _asked->task,
-                                                                                .follows = _asked->follows,
-                                                                                .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, *manifest)}})
-                         : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+  auto change =
+    manifest ? Encoding::WriteChange({.signer = identity.signer->Name(),
+                                      .place = _place,
+                                      .position = identity.log.PositionOf(identity.Self()),
+                                      .delegation = std::nullopt,
+                                      .intent = _asked->intent,
+                                      .body = Encoding::WriteObject{.object = _asked->task,
+                                                                    .follows = _asked->follows,
+                                                                    .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, *manifest)}})
+             : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
   std::vector<Encoding::KeptValue> values = KeptOf(*_asked, true);
   if (!change || values.empty())
   {
@@ -1370,10 +1375,11 @@ void EffectsJournal::ServeTotal(const AskedPtr& _asked) noexcept
   ReadKept(Encoding::SpendingTotalName(_asked->task, *name),
            [this, _asked](Kept&& _kept)
            {
-             auto bytes = !_kept                ? std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(
-                                                    std::unexpected(Encoding::EncodingFault::Truncated))
-                          : _kept->has_value() ? std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::move(**_kept))
-                                               : Encoding::WriteSpendingTotal({});
+             auto bytes =
+               !_kept
+                 ? std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated))
+               : _kept->has_value() ? std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::move(**_kept))
+                                    : Encoding::WriteSpendingTotal({});
              if (!bytes)
              {
                Refuse(_asked, Outcome::NotCommitted, 0);
@@ -1409,7 +1415,8 @@ void EffectsJournal::ServeGap(const AskedPtr& _asked) noexcept
              start.isGapAccepted = true;
              auto bytes = Encoding::WriteJournalStart(start);
              std::vector<Encoding::KeptValue> values;
-             values.push_back({.name = Encoding::JournalStartName(_asked->task), .bytes = std::move(bytes).value_or(std::vector<std::uint8_t>{})});
+             values.push_back(
+               {.name = Encoding::JournalStartName(_asked->task), .bytes = std::move(bytes).value_or(std::vector<std::uint8_t>{})});
              CommitKept(_asked, std::move(values), false,
                         [this, _asked](bool _isKept) { Refuse(_asked, _isKept ? Outcome::Done : Outcome::NotCommitted, 0); });
            });

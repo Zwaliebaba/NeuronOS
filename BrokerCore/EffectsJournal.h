@@ -184,9 +184,9 @@ private:
 
   struct TaskState
   {
-    std::vector<Crypto::Hash256> heads;  // of the task's object, as the store last said; empty before it said
-    std::set<Crypto::Hash256> taken;     // intents in the writes of the task's object
-    std::uint64_t readCount = 0;         // how many of those writes were read
+    std::vector<Crypto::Hash256> heads;         // of the task's object, as the store last said; empty before it said
+    std::set<Crypto::Hash256> taken;            // intents in the writes of the task's object
+    std::uint64_t readCount = 0;                // how many of those writes were read
     std::uint64_t firstServedAtNanoseconds = 0; // as an heir, by this broker since it started
   };
   [[nodiscard]] TaskState& StateOf(const Crypto::Hash256& _task) noexcept;

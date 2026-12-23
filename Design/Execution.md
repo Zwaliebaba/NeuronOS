@@ -167,7 +167,8 @@ be for the real thing.
   sensitivity, which data may leave, for which destination and region, and which fields, are
   decided there, in order ([Workspace.md](Workspace.md#sensitivity)). A device with an out-of-date
   view can't act on it, because it must obtain the decision first; if the deciding device is
-  unreachable, the send fails as *not committed*.
+  unreachable, the send fails as *not committed*. How a decision is recorded and asked for is in
+  [ADR-089](ADR/ADR-089-export-decisions-approvals-of-effects-and-amounts.md) (not yet reviewed).
 - **The check sends only what was decided**: the fields that were approved, to the destination that
   was named, in a region that is allowed. It can check fields because whatever leaves does so
   through a typed interface, not as a stream of bytes.

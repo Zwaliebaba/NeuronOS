@@ -19,6 +19,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Datagram.h"
+#include "Encoding/Effect.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/EpochRecord.h"
@@ -97,7 +98,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 49> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -138,7 +139,14 @@ constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>,
                                        CheckRecord<Encoding::ReadTaskRequest, Encoding::WriteTaskRequest>,
                                        CheckRecord<Encoding::ReadTaskAnswer, Encoding::WriteTaskAnswer>,
-                                       CheckRecord<Encoding::ReadDeviceScreen, Encoding::WriteDeviceScreen>};
+                                       CheckRecord<Encoding::ReadDeviceScreen, Encoding::WriteDeviceScreen>,
+                                       CheckRecord<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>,
+                                       CheckRecord<Encoding::ReadExportDecision, Encoding::WriteExportDecision>,
+                                       CheckRecord<Encoding::ReadExportPermit, Encoding::WriteExportPermit>,
+                                       CheckRecord<Encoding::ReadEffectApproval, Encoding::WriteEffectApproval>,
+                                       CheckRecord<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>,
+                                       CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
+                                       CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

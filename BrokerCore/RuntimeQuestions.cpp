@@ -51,9 +51,9 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
       {
         return CheckStep::NeedsCreations;
       }
-      const std::optional<Crypto::Hash256> task = creation == nullptr                                    ? std::nullopt
-                                                  : IsTaskObject(*creation)                           ? std::optional(object)
-                                                                                                       : creation->owningTask;
+      const std::optional<Crypto::Hash256> task = creation == nullptr       ? std::nullopt
+                                                  : IsTaskObject(*creation) ? std::optional(object)
+                                                                            : creation->owningTask;
       if (task)
       {
         const auto sensitive = identity.authority.IsSensitive(*task);
@@ -69,7 +69,8 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         // The object of a task is hosted nowhere: the device that decides the task serves its calls (ADR-088).
         const Crypto::Hash256* decider = DeciderOf(*creation);
         bool isFrozen = false;
-        const Crypto::Hash256 deciding = decider != nullptr ? Rules::DecidingDevice(identity.log.Judged(), *decider, isFrozen) : Crypto::Hash256{};
+        const Crypto::Hash256 deciding =
+          decider != nullptr ? Rules::DecidingDevice(identity.log.Judged(), *decider, isFrozen) : Crypto::Hash256{};
         candidates.clear();
         const Encoding::AddDevice* added = decider != nullptr && !isFrozen ? identity.log.FindDevice(deciding) : nullptr;
         if (added != nullptr)

@@ -67,7 +67,8 @@ struct AllowSpending
   bool operator==(const AllowSpending&) const = default;
 };
 
-/// A new kind of approval goes at the end, with a new version.
+/// A new kind of approval goes at the end, with a new version. AllowSpending joined version 1 before any release had
+/// it (ADR-089).
 using ApprovalBody = std::variant<AllowHosting, MarkNotSensitive, AllowSpending>;
 
 struct Approval

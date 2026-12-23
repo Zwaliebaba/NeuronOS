@@ -65,7 +65,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(isData != _order.approval.has_value(), EncodingFault::Contradiction);
 }
 
-template <class Archive> void DescribeRegions(Archive& _archive, typename Archive::template Field<std::vector<std::uint32_t>>& _regions) noexcept
+template <class Archive>
+void DescribeRegions(Archive& _archive, typename Archive::template Field<std::vector<std::uint32_t>>& _regions) noexcept
 {
   std::uint32_t previousRegion = 0;
   _archive.List(_regions, 1, EXPORT_REGIONS_MAX,

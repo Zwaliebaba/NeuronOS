@@ -30,6 +30,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
+KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -40,7 +41,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "AppManifest", "AppPublication", "SecurityKeySignature",
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
-           "DeviceScreen"]
+           "DeviceScreen",
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart"]
 
 
 def u8(value):
@@ -69,6 +71,7 @@ def name(fill):
 
 
 ZEROS = bytes(32)
+REJECTED = 10  # PCode/Outcome.h
 VERSION = u16(1)
 START = 1_800_000_000_000_000_000  # nanoseconds since 1970, in 2027
 HOUR = 3_600_000_000_000
@@ -227,11 +230,17 @@ def approvals():
   """What a root key approved, and what takes it back, from ADR-086."""
   head = VERSION + name(0x93) + group_name(ROOT_ONE) + SIGNER + POSITION + u64(START)
   after = listed([name(0x95), name(0x96)])
-  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2)}
+  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2),
+          "AllowSpending": head + listed([]) + u8(3) + allow_spending()}
 
 
 def allow_hosting():
   return name(0x92) + listed([name(0x91), name(0x94)]) + u64(START + HOUR)
+
+
+def allow_spending():
+  agent = u8(2) + name(0x98)
+  return agent + u8(4) + name(0x99) + u64(5_000_000) + u64(START + HOUR)
 
 
 def withdrawals():
@@ -379,6 +388,47 @@ def app_manifests():
   return own, foreign
 
 
+def effects():
+  """What leaves your devices and what is kept of it, from ADR-088 and ADR-089: (sample, record, kind of its name, bytes)."""
+  instance, device = u8(2) + name(0x98), u8(1) + name(0x11)
+  send_data, booking, payment = u8(1), u8(2), u8(4)
+  regions = listed([u32(1), u32(0x0102)])
+
+  # Who asks, the kind, the destination and its interface, the operation, the most it may spend, the decision, the
+  # approval, and the fields by their numbers.
+  data_order = VERSION + instance + send_data + name(0xD1) + name(0x71) + u32(3) + u64(0) + name(0xD2) + optional(None) \
+    + listed([u32(0) + sized(b"\x01\x02\x03")])
+  booking_order = VERSION + device + booking + name(0xD1) + name(0x71) + u32(4) + u64(250_000) + name(0xD2) \
+    + optional(name(0xD3)) + listed([u32(1) + sized(b""), u32(2) + sized(b"\x04\x05")])
+
+  decision = VERSION + name(0x93) + name(0x11) + LIFETIME + name(0xD1) + regions + name(0x71) \
+    + listed([u32(3) + u32(0), u32(3) + u32(2), u32(4) + u32(1)])
+  permit = VERSION + name(0xD4) + u64(START + HOUR) + regions
+  approval = VERSION + name(0x93) + name(0x11) + LIFETIME + instance + payment + name(0xD1)
+
+  # The task, the intent, the call's fingerprint, then what was decided and reserved, and how far it has come. A journal
+  # entry of data has no approval: its name is zeros.
+  taken = VERSION + name(0x93) + name(0x72) + name(0x78) + instance
+  times = u64(START + HOUR) + u64(START + 1)
+  dispatching = taken + send_data + name(0xD1) + name(0xD2) + ZEROS + u64(0) + times + u8(1)
+  ended = taken + booking + name(0xD1) + name(0xD2) + name(0xD3) + u64(500_000) + times + u8(2) \
+    + u8(REJECTED) + u32(256) + u64(200_000) + u64(START + 2) + sized(b"\x06\x07")
+
+  total = VERSION + u64(500_000) + u64(200_000) + u64(3)
+  start = VERSION + u64(START) + u8(1)
+  return [
+    ("EffectOrderData", "EffectOrder", None, data_order),
+    ("EffectOrderBooking", "EffectOrder", None, booking_order),
+    ("ExportDecision", "ExportDecision", KIND_EXPORT_DECISION, decision),
+    ("ExportPermit", "ExportPermit", None, permit),
+    ("EffectApproval", "EffectApproval", KIND_EFFECT_APPROVAL, approval),
+    ("JournalDispatching", "JournalEntry", None, dispatching),
+    ("JournalEnded", "JournalEntry", None, ended),
+    ("SpendingTotal", "SpendingTotal", None, total),
+    ("JournalStart", "JournalStart", None, start),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -441,6 +491,7 @@ def samples():
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   found += [(sample, record, None, data) for sample, record, data in owner_records()]
+  found += effects()
   return found
 
 
@@ -458,7 +509,7 @@ def follow_chain(device, items):
 
 def named_values():
   """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, a chain's
-  links, and what a wrap is bound to."""
+  links, what a wrap is bound to, and the names the effects journal keeps things under."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
@@ -468,6 +519,10 @@ def named_values():
     "ThirdLink": follow_chain(name(0x11), [name(0xB1), name(0xB2), name(0xB3)]),
     "EpochContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_EPOCH) + epoch_head()),
     "GrantContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_KEY_GRANT) + grant_head()),
+    "EffectsInterface": hash_of(KIND_INTERFACE, b"NeuronCore effects journal 1"),
+    "JournalEntryName": hash_of(KIND_JOURNAL_ENTRY, name(0x93) + name(0x72)),
+    "JournalStartName": hash_of(KIND_JOURNAL_ENTRY, name(0x93) + ZEROS),
+    "SpendingTotalName": hash_of(KIND_SPENDING_TOTAL, name(0x93) + name(0xD3)),
   }
 
 
