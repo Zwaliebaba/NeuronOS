@@ -22,6 +22,8 @@
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/StandInProgram.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <algorithm>
 #include <array>
@@ -217,7 +219,7 @@ private:
 class RuntimeOrScreen final : public Platform::Program
 {
 public:
-  using Find = std::function<Desk*(const Platform::Port&)>;
+  using Find = std::function<Desk*(const Platform::Port&, bool&)>;
 
   RuntimeOrScreen(Platform::Port& _port, Find _find) noexcept
     : m_port(_port),
@@ -227,7 +229,13 @@ public:
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override
   {
-    if (Desk* desk = m_find(m_port))
+    bool isTestPackage = false;
+    Desk* desk = m_find(m_port, isTestPackage);
+    if (isTestPackage)
+    {
+      m_program = std::make_unique<FixtureCore::StandInProgram>(m_port);
+    }
+    else if (desk != nullptr)
     {
       m_program = std::make_unique<Screen>(m_port, *desk);
     }
@@ -285,9 +293,12 @@ public:
     Add<BrokerCore::Broker>("Broker");
     Add<PlacementCore::PlacementService>("Placement");
     Add<InstanceCore::InstanceProgram>("Instance");
-    m_simulation.AddProgram(
-      "RuntimeService", [this](Platform::Port& _port)
-      { return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking) { return DeskOf(_asking); }); });
+    m_simulation.AddProgram("RuntimeService",
+                            [this](Platform::Port& _port)
+                            {
+                              return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking, bool& _outIsStandIn)
+                                                                       { return DeskOf(_asking, _outIsStandIn); });
+                            });
     m_simulation.AddProgram("Fixture", {});
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -346,6 +357,32 @@ public:
   void PutScreen(At _at)
   {
     m_hasScreen[Index(_at)] = true;
+  }
+  /// From its next start on, the test package's stand-in runs there in the runtime's place, and asks what the fixture
+  /// tool leaves for it now. The installation is stopped, or was never started.
+  void PutStandIn(At _at, FixtureCore::StandInRole _role)
+  {
+    const auto script = FixtureCore::MakeStandInScript({.role = _role,
+                                                        .seed = FIXTURE_SEED,
+                                                        .identity = Fixture().names.identity,
+                                                        .backupAddress = AddressOf(At::BackupNode),
+                                                        .checkpointAddress = AddressOf(At::CheckpointNode)});
+    Assert::IsTrue(script.has_value());
+    OnStoppedStore(_at, [&script](Platform::Port& _port)
+                   { Assert::IsTrue(FixtureCore::LeaveStandInScript(_port, *script, 30 * SECOND).has_value()); });
+    m_hasStandIn[Index(_at)] = true;
+  }
+  [[nodiscard]] std::vector<Hash256> ChangeNamesOfStopped(At _at)
+  {
+    std::vector<Hash256> names;
+    OnStoppedStore(_at,
+                   [&names](Platform::Port& _port)
+                   {
+                     const auto read = FixtureCore::ReadChangeNames(_port, 30 * SECOND);
+                     Assert::IsTrue(read.has_value());
+                     names = *read;
+                   });
+    return names;
   }
   void Wait(std::uint64_t _nanoseconds)
   {
@@ -518,6 +555,15 @@ private:
   {
     m_simulation.AddProgram(_name, [](Platform::Port& _port) { return std::make_unique<Service>(_port); });
   }
+  template <class Use> void OnStoppedStore(At _at, const Use& _use)
+  {
+    const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const Bytes installation(HOME.begin(), HOME.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    _use(port);
+    m_simulation.Crash(process);
+  }
   void WriteFixture(At _at, const std::vector<Bytes>& _records)
   {
     const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
@@ -528,7 +574,7 @@ private:
     m_simulation.Crash(process);
   }
   /// The desk of the machine that process runs on, if the stand-in for the screen is to run there.
-  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port)
+  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port, bool& _outIsStandIn)
   {
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -536,6 +582,7 @@ private:
       {
         if (&m_simulation.PortOf(process) == &_port)
         {
+          _outIsStandIn = m_hasStandIn[index];
           return m_hasScreen[index] ? &m_desks[index] : nullptr;
         }
       }
@@ -548,6 +595,7 @@ private:
   std::array<SimulatedPlatform::MachineNumber, MACHINE_COUNT> m_machines{};
   std::array<SimulatedPlatform::ProcessNumber, MACHINE_COUNT> m_launchers{};
   std::array<bool, MACHINE_COUNT> m_hasScreen{};
+  std::array<bool, MACHINE_COUNT> m_hasStandIn{};
   std::array<Desk, MACHINE_COUNT> m_desks;
 };
 
@@ -703,6 +751,38 @@ public:
       homes.Fail(std::format("{} of {} changes did not come back", missingCount, held.size()));
     }
     Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_DEVICE_KEYS).has_value(), L"the machine has no device keys");
+  }
+
+  // The two-machine test (Design/Demonstrator.md): the same, with the program its package puts in the runtime's place.
+  TEST_METHOD(TheTwoMachinePackagesStandInBacksUpAndRecovers)
+  {
+    Homes homes{1};
+    for (const At node : {At::BackupNode, At::CheckpointNode})
+    {
+      homes.PutStandIn(node, node == At::BackupNode ? FixtureCore::StandInRole::BackupNode : FixtureCore::StandInRole::CheckpointNode);
+      homes.Launch(node);
+      homes.RequireSaid(node, "this node serves the center's device now", 60 * SECOND);
+    }
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    const std::vector<Hash256> held = homes.ChangeNamesOfStopped(At::Center);
+    Assert::IsTrue(held.size() >= 2, L"the center held nothing to lose");
+
+    homes.PutStandIn(At::Center, FixtureCore::StandInRole::Center);
+    homes.Launch(At::Center);
+    homes.RequireSaid(At::Center, "the backup is whole on the nodes", 300 * SECOND);
+    homes.Lose(At::Center);
+    homes.Lose(At::Edge);
+
+    homes.PutStandIn(At::Newcomer, FixtureCore::StandInRole::Recover);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, "recovered. The backup is verified, and this device may write", 600 * SECOND);
+    homes.Stop(At::Newcomer);
+    const std::vector<Hash256> back = homes.ChangeNamesOfStopped(At::Newcomer);
+    Assert::IsTrue(std::ranges::includes(back, held), L"a change the center held did not come back");
   }
 
   TEST_METHOD(WithoutTheCheckpointNodeTheBackupStaysUnknownAndReadOnly)

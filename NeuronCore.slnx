@@ -254,6 +254,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tools/StandIn/StandIn.vcxproj" Id="7c0e8b52-3d4a-4f6e-9b1d-5a2c6e8f9a10">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/CoreLibraryTests/CoreLibraryTests.vcxproj" Id="bfded071-6d9b-49b9-8326-239cae7a8597">
