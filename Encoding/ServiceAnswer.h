@@ -75,6 +75,7 @@ enum class ServiceDetail : std::uint32_t
   PredecessorUnknown = 234, // an heir can't tell whether the device that decided before it has sent this intent (ADR-088)
   NoWayOut = 235,           // nothing here reaches the destination, so nothing was sent
   NoMachineFits = 238,      // a constraint rules out every machine that was offered, and the answer says which (ADR-094)
+  PictureRefused = 240,     // a list of NeuronCore's own breaks a rule of ADR-120, so the screen shows what it did (ADR-106)
   NoIdentity = 242,         // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
   LogTooLongToJoin = 243    // the identity's key events are more than a machine that joins by a code takes (ADR-076)
 };

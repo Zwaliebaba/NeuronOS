@@ -266,11 +266,15 @@ def task_records():
     ("HostObject", "TaskRequest", VERSION + u8(3) + name(0x91) + name(0x92) + LIFETIME),
     ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
     ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
+    ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
     ("HostingStopped", "TaskAnswer", VERSION + u8(4) + listed([name(0x91), name(0x94)])),
     ("TaskMarkedSensitive", "TaskAnswer", VERSION + u8(5)),
+    ("TasksKnown", "TaskAnswer", VERSION + u8(6) + listed([name(0x93) + u8(0) + u8(1), name(0x98) + u8(1) + u8(0)])
+     + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR),
+               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])),
   ]
 
 
@@ -305,6 +309,7 @@ def launcher_records():
     ("StartGate", "ServiceStart", VERSION + u8(2) + listed([u8(1), u8(3)]) + ipv4 + u8(0)),
     ("StartBrokerWithPeer", "ServiceStart", VERSION + u8(3) + listed([u8(1), u8(2), u8(4), u8(5)]) + optional(ipv6)),
     ("StartPlacement", "ServiceStart", VERSION + u8(6) + listed([u8(1), u8(5)]) + u8(0)),
+    ("StartScreen", "ServiceStart", VERSION + u8(7) + listed([u8(1), u8(5)]) + u8(0)),
     ("LaunchInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
     ("EndInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
@@ -697,7 +702,7 @@ def samples():
   found.append(("Signatures", "SignatureRecord", None, signature_record(name(0x94))))
 
   capability = name(0x74) + optional(name(0x75) + optional(name(0x76)))
-  imports = [u8(1), u8(2) + capability + name(0x71), u8(3) + name(0x74)]
+  imports = [u8(1), u8(2) + capability + name(0x71), u8(3) + name(0x74), u8(4)]
   program = name(0xC1) + name(0x68) + u8(1) + name(0x11) + sized(b"ab") + listed(imports)
   found.append(("StartedProgram", "StartedPrograms", None, VERSION + listed([program])))
   found.append(("NoStartedProgram", "StartedPrograms", None, VERSION + listed([])))

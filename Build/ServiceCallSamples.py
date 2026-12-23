@@ -23,13 +23,15 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "ServiceSamples.h"
 # Who asks whom. A fuzzed input begins with a byte that says which reader the rest is for: twice the place in this
 # list, and one more for the answer (Fuzz/ServiceCallsFuzz/ServiceCallsFuzz.cpp).
 DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "BrokerToRuntime", "RuntimeToStore",
-              "StoreToRuntime", "RuntimeToPlacement", "BrokerToStore", "StoreToBroker", "BrokerToGate", "GateToBroker"]
+              "StoreToRuntime", "RuntimeToPlacement", "BrokerToStore", "StoreToBroker", "BrokerToGate", "GateToBroker",
+              "RuntimeToScreen", "ScreenToRuntime"]
 
 # PCode/Outcome.h and Encoding/ServiceAnswer.h.
 DONE, CONFLICT, REJECTED = 1, 7, 10
 NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
 NO_WRAP = 206
 NO_MACHINE_FITS = 238
+PICTURE_REFUSED = 240
 CAPABILITY_REVOKED = 13
 
 NO = u8(0)
@@ -116,6 +118,8 @@ def runtime_and_broker():
       "FindEpochByName": request(8, name(0x68) + optional(name(0xA2))),
       "FindKeepingKey": request(9),
       "OwnerAsks": request(10, sized(b"\x36\x37")),
+      "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
+      "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS) + u8(3)),
@@ -130,6 +134,7 @@ def runtime_and_broker():
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
       "OwnerAnswered": done(10, sized(b"\x38")),
+      "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
@@ -157,9 +162,11 @@ def runtime_and_store():
       "RuntimeReadsKeptValue": request(7, name(0x01)),
       "RuntimeListsKeptValues": request(8, name(0x01)),
       "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
-      "StatePinned": request(10, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
+      "ListObjects": request(10, u32(5) + NO),
+      "ListMoreObjects": request(10, u32(5) + optional(name(0x68))),
+      "StatePinned": request(11, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
                              + u64(1 << 28)),
-      "ReadOfflineState": request(11, name(0x71)),
+      "ReadOfflineState": request(12, name(0x71)),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -172,9 +179,10 @@ def runtime_and_store():
       "RuntimeKeptValueRead": done(7, optional(sized(b"\x0a"))),
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
       "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
-      "PinnedStated": done(10),
-      "ReadyOfflineRead": done(11, u8(1) + u64(7) + u64(7) + listed([])),
-      "KeyMissingOfflineRead": done(11, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
+      "ObjectsListed": done(10, listed([name(0x68), name(0x69)]) + YES),
+      "PinnedStated": done(11),
+      "ReadyOfflineRead": done(12, u8(1) + u64(7) + u64(7) + listed([])),
+      "KeyMissingOfflineRead": done(12, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
                                 "SyncStateChanged": request(2, name(0x68)),
@@ -210,6 +218,39 @@ def runtime_and_placement():
       "NoMachineFits": refused(REJECTED, NO_MACHINE_FITS, u8(1) + listed([]) + listed([name(0x11) + listed([u8(1)])])
                                + criteria(6, 1, 1, 1)),
     },
+  }
+
+
+def runtime_and_screen():
+  nowhere = u8(1) + u32(0) + NO
+  button = u8(4) + u32(7) + NO
+  field = u8(2) + u32(9) + optional(u32(3))
+
+  def took(picture, is_readable, number, body=b""):
+    return request(1, u64(picture) + is_readable + u8(number) + body)
+
+  return {
+    ("RuntimeToScreen", False): {
+      "ShowWorkspace": request(1, u64(1) + sized(b"\x51") + NO + NO),
+      "ShowEverything": request(1, u64(2) + sized(b"\x51") + optional(sized(b"\x52") + u32(6) + sized(b"Notes"))
+                                + optional(sized(b"\x53\x54") + u64(4))),
+    },
+    ("RuntimeToScreen", True): {
+      "PictureShown": done(1, NO),
+      "PictureShownWithoutApp": done(1, YES),
+      "PictureRefused": refused(REJECTED, PICTURE_REFUSED),
+    },
+    ("ScreenToRuntime", False): {
+      "SurfaceChanged": took(0, NO, 1, u32(81920) + u32(43520) + YES + NO),
+      "KeyPressed": took(2, YES, 2, u8(52) + YES + NO + NO + YES),
+      "TextTyped": took(1, NO, 3, sized("é".encode())),
+      "PointerPressed": took(2, YES, 4, button + u8(1)),
+      "PointerReleased": took(2, NO, 5, nowhere + u8(2)),
+      "PointerMoved": took(1, NO, 6, field),
+      "Scrolled": took(1, NO, 7, field + u32(64) + u32(0xFFFFFFC0)),
+      "PressesLost": took(1, NO, 8),
+    },
+    ("ScreenToRuntime", True): {"InputTaken": done(1)},
   }
 
 
@@ -303,7 +344,7 @@ def broker_and_gate():
 def samples():
   """Every sample: (its name, its direction, whether it is an answer, its bytes)."""
   pairs = [runtime_and_instance(), runtime_and_broker(), runtime_and_store(), runtime_and_placement(), broker_and_store(),
-           broker_and_gate()]
+           broker_and_gate(), runtime_and_screen()]
   return [(sample, direction, is_answer, data) for pair in pairs for (direction, is_answer), found in pair.items()
           for sample, data in found.items()]
 

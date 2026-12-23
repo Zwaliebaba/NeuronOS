@@ -5,20 +5,23 @@
 // sends what the core wants sent, and waits in no loop of its own.
 //
 // It is started with a ServiceStart record that names the launcher, the identity broker, the object store and the
-// placement scheduler, with the launcher first (ADR-056). An instance's channel is handed in later under the
-// instance's number.
+// placement scheduler, with the launcher first (ADR-056), and the screen where a person sits (ADR-106). An instance's
+// channel is handed in later under the instance's number.
 #pragma once
 
 #include "Ipc/ChannelLink.h"
 #include "Platform/Event.h"
 #include "Platform/Port.h"
 #include "Platform/Program.h"
+#include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
+#include "RuntimeServiceCore/WorkspaceHost.h"
 
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace Neuron::RuntimeServiceCore
@@ -49,12 +52,16 @@ inline constexpr Ipc::Window BROKER_WINDOW{.callCountMax = 64,
 /// The store and the launcher only tell the runtime things, in small records with small answers.
 inline constexpr Ipc::Window NOTICE_WINDOW{
   .callCountMax = 64, .callBytesMax = std::uint64_t{64} * 1024, .answerBytesMax = std::uint64_t{64} * 1024};
+/// The screen says what the person does, in small records, and what comes too fast it holds back itself.
+inline constexpr Ipc::Window SCREEN_WINDOW{
+  .callCountMax = 64, .callBytesMax = std::uint64_t{256} * 1024, .answerBytesMax = std::uint64_t{64} * 1024};
 /// Placement asks nothing.
 inline constexpr Ipc::Window NO_CALLS{};
 
 /// The room the runtime leaves for the answer to a call it makes.
 inline constexpr std::uint32_t RECORD_ANSWER_BYTES = static_cast<std::uint32_t>(Encoding::SERVICE_RECORD_BYTES_MAX);
 inline constexpr std::uint32_t PLACEMENT_ANSWER_BYTES = 64 * 1024;
+inline constexpr std::uint32_t SCREEN_ANSWER_BYTES = 1024;
 
 /// Calls that wait for room on one channel. One more ends as *busy*.
 inline constexpr std::size_t WAITING_CALLS_MAX = 1024;
@@ -62,7 +69,8 @@ inline constexpr std::size_t WAITING_CALLS_MAX = 1024;
 class RuntimeProgram final : public Platform::Program
 {
 public:
-  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}) noexcept;
+  /// `_signer` outlives the program, and is nothing in the product until a security key can sign (RootKeySigner.h).
+  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeySigner* _signer = nullptr) noexcept;
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
@@ -91,12 +99,18 @@ private:
   /// False once nothing more came of it.
   [[nodiscard]] bool TakeEvents() noexcept;
   [[nodiscard]] bool CarryOutputs() noexcept;
+  /// Hands the core what the person did with an app's view. False when that was nothing.
+  [[nodiscard]] bool CarryOutViews() noexcept;
+  /// Hands an answer, or an end without one, to the core or to the workspace, whichever made the call.
+  void TakeAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record) noexcept;
+  void TakeEnd(std::uint64_t _tag, Ipc::CallEnd _end) noexcept;
   void Call(OutgoingCall _call) noexcept;
   void TryWaiting(Link& _link) noexcept;
   void Answer(const OutgoingAnswer& _answer) noexcept;
 
   Platform::Port& m_port;
   RuntimeCore m_core;
+  WorkspaceHost m_workspace; // that a person at this device sees, where there is a screen
   std::map<LinkKey, Link> m_links;
   std::map<std::uint64_t, Arrived> m_arrived;
   std::uint64_t m_lastArrived = 0;

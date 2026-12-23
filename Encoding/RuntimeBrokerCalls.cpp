@@ -1,6 +1,7 @@
 // Encoding/RuntimeBrokerCalls.cpp
 #include "pch.h"
 #include "Encoding/RuntimeBrokerCalls.h"
+#include "Encoding/ChangeLayouts.h"
 #include "Encoding/ServiceLayouts.h"
 
 namespace Neuron::Encoding
@@ -136,6 +137,19 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OwnerAnswered>& _answered) noexcept
 {
   DescribeRecordBytes(_archive, _answered.answer, OWNER_RECORD_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitCreation>& _commit) noexcept
+{
+  Describe(_archive, _commit.creation);
+  _archive.Require(!_commit.creation.binding, EncodingFault::Contradiction);
+  DescribeKeptValues(_archive, _commit.kept);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectCreated>& _created) noexcept
+{
+  _archive.Optional(_created.change, [&_archive](auto& _change) { DescribeItem(_archive, _change); });
+  Describe(_archive, _created.refusal);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeCall>& _call) noexcept

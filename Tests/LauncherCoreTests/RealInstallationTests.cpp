@@ -52,12 +52,12 @@ namespace
 #endif
 
 constexpr std::string_view PROBE = "LauncherProbe";
-/// In the order of the plan.
-constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT> PROBE_PROGRAMS{
+/// In the order of the plan, without the screen, which is not started here.
+constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT - 1> PROBE_PROGRAMS{
   "LauncherProbeObjectStore", "LauncherProbeGate", "LauncherProbeBroker", "LauncherProbePlacement", "LauncherProbeRuntimeService"};
 constexpr std::string_view PROBE_INSTANCE_PROGRAM = "LauncherProbeInstance";
 /// Each planned channel both ways, and the runtime its instance.
-constexpr std::size_t GREETING_COUNT = 2 * LauncherCore::SERVICE_CHANNELS.size() + 1;
+constexpr std::size_t GREETING_COUNT = 2 * (LauncherCore::SERVICE_CHANNELS.size() - 1) + 1;
 /// Six processes start and answer in well under a second; this long is an installation that will not come up.
 constexpr std::uint64_t WAIT_NANOSECONDS = 30'000'000'000;
 constexpr std::uint64_t POLL_NANOSECONDS = 20'000'000;
@@ -68,7 +68,7 @@ constexpr UINT KILLED_STATUS = 7;
 [[nodiscard]] LauncherCore::InstallationPlan ProbePlan()
 {
   LauncherCore::InstallationPlan plan = LauncherCore::NEURONCORE_PLAN;
-  for (std::size_t index = 0; index < LauncherCore::SERVICE_COUNT; ++index)
+  for (std::size_t index = 0; index < PROBE_PROGRAMS.size(); ++index)
   {
     plan.services[index].program = PROBE_PROGRAMS[index];
   }

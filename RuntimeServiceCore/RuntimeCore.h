@@ -47,7 +47,8 @@ enum class Neighbor : std::uint8_t
   Store,
   Placement,
   Launcher,
-  Instance
+  Instance,
+  Screen // the runtime's view of the workspace has its calls, and the core none
 };
 
 /// The time, as the port gave it when something happened.
@@ -68,6 +69,7 @@ struct ProvidedInterfaces
   Crypto::Hash256 keeper{};
   Crypto::Hash256 kept{};    // exported by a component, and called by the runtime
   Crypto::Hash256 watch{};   // for a program the installation starts
+  Crypto::Hash256 view{};    // for one that is started when the person opens its app
   Crypto::Hash256 program{}; // exported by such a program, and entered by the runtime
 };
 
@@ -97,6 +99,8 @@ struct RuntimeSettings
   /// How long one wait for a device is, and the least time between two attempts of a kept intent.
   std::uint64_t awaitNanoseconds = std::uint64_t{30} * 1'000'000'000;
   std::uint64_t attemptGapNanoseconds = 1'000'000'000;
+  /// How long a view may go on once it was told that it is closed.
+  std::uint64_t viewEndNanoseconds = std::uint64_t{5} * 1'000'000'000;
   /// The deadline of the call that tells an object what became of an intent it kept.
   std::uint64_t deliveryNanoseconds = std::uint64_t{30} * 1'000'000'000;
   /// The end of the intents under which a program the installation starts writes, counted from the first send of each.
@@ -130,13 +134,62 @@ struct ConsoleText
   std::string text;
 };
 
+/// What an app's view shows from now on, in the frame of its app.
+/// R8: a public aggregate, so plain fields.
+struct ViewShown
+{
+  Crypto::Hash256 app{};
+  std::vector<std::uint8_t> list; // an app wrote it: only the confined screen reads it
+};
+
+/// The view that was open ended, whether it was asked to or not.
+struct ViewEnded
+{
+  Crypto::Hash256 app{};
+};
+
 /// The runtime has done with an instance's channel.
 struct InstanceDropped
 {
   std::uint64_t instance = 0;
 };
 
-using Output = std::variant<OutgoingCall, OutgoingAnswer, ConsoleText, InstanceDropped>;
+using Output = std::variant<OutgoingCall, OutgoingAnswer, ConsoleText, InstanceDropped, ViewShown, ViewEnded>;
+
+/// What NcView tells an app that the person did, by the numbers of Apps/Nc/NcView.h.
+enum class ViewEventKind : std::uint32_t
+{
+  Room = 1,
+  Pressed,
+  Released,
+  Scrolled,
+  Key,
+  Text,
+  Focus,
+  PressesLost,
+  Refused,
+  Closed
+};
+
+/// R8: a public aggregate, so plain fields.
+struct ViewEvent
+{
+  static constexpr std::uint32_t NO_TEXT = 0xFFFF'FFFFu;
+  static constexpr std::uint32_t SHIFT = 1;
+  static constexpr std::uint32_t CONTROL = 2;
+  static constexpr std::uint32_t ALTERNATE = 4;
+  static constexpr std::uint32_t REPEATED = 8;
+
+  ViewEventKind kind = ViewEventKind::PressesLost;
+  std::uint32_t item = 0;
+  std::uint32_t textOffset = NO_TEXT;
+  std::uint32_t button = 0;
+  std::uint32_t key = 0;
+  std::uint32_t modifiers = 0;
+  std::int32_t across = 0;
+  std::int32_t down = 0;
+  std::vector<std::uint8_t> text = {};
+};
 
 class RuntimeCore
 {
@@ -166,6 +219,24 @@ public:
 
   /// Whether a call is being served in the instance by this number. A channel for any other is nobody's.
   [[nodiscard]] bool HasInstance(std::uint64_t _instance) const noexcept;
+
+  /// The intents objects have kept here and have not been told the end of, by the name their record has in the store. They
+  /// are valid until the next call of this core.
+  [[nodiscard]] std::vector<const KeptIntentRecord*> KeptIntents() const noexcept;
+
+  /// The objects that something running here may have written since this was last asked, each once. The store announces
+  /// only what came from another device.
+  [[nodiscard]] std::vector<Crypto::Hash256> TakeWrittenObjects() noexcept;
+
+  /// The apps that have a view which can be opened on this device.
+  [[nodiscard]] std::vector<Crypto::Hash256> AppsWithViews() const noexcept;
+
+  /// Opens the view of an app in a frame of this size, in place of the one that is open. It is a new run each time.
+  void OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept;
+  /// Tells the open view to end, and ends it when it doesn't.
+  void CloseView(const Moment& _now) noexcept;
+  /// Something the person did in the frame of the view that is open.
+  void OnViewEvent(ViewEvent _event, const Moment& _now) noexcept;
 
   /// The launcher asked the service to stop, and the answer to that is among the outputs.
   [[nodiscard]] bool IsStopping() const noexcept;
@@ -257,7 +328,12 @@ private:
     bool isNotYetSynced = false;
     std::uint32_t pendingCount = 0;
   };
-  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding, WatchBinding>;
+  /// The frame of the app, with what the person did in it and the app has not been told yet.
+  struct ViewBinding
+  {
+    std::vector<ViewEvent> events; // never many, and a deque may throw when it is moved
+  };
+  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding, WatchBinding, ViewBinding>;
 
   /// The object's content as the activation started from it.
   struct StartContent
@@ -332,6 +408,7 @@ private:
     std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
     std::size_t nextTarget = 0;
     std::uint64_t instance = 0;
+    std::vector<ViewEvent> eventsBefore; // what a view is told first, once it is bound
     bool isLaunched = false;
     bool hasChannel = false;
     bool hasInstanceEnded = false;
@@ -392,7 +469,8 @@ private:
   [[nodiscard]] std::vector<std::uint8_t> SealedReply(const Crypto::Hash256& _intent, const StoredAnswer& _answer) const noexcept;
 
   // ── Serving a call ──
-  void StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept;
+  /// Starts one, and returns the number of its serving. `_intent` is the one it runs under.
+  std::uint64_t StartProgram(std::uint64_t _number, const Crypto::Hash256& _intent, Encoding::StartedProgram _program) noexcept;
   void OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept;
   void Enqueue(Serving _serving) noexcept;
   void Admit(Serving& _serving) noexcept;
@@ -454,6 +532,10 @@ private:
   void SendRemote(Serving& _serving) noexcept;
   void OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void WatchCall(Serving& _serving) noexcept;
+  void ViewCall(Serving& _serving) noexcept;
+  /// Answers a wait for the next event, if one is there.
+  void TellView(Serving& _serving) noexcept;
+  void AddViewEvent(Serving& _serving, ViewEvent _event) noexcept;
   void RefreshWatch(Serving& _serving) noexcept;
   void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
   void WakeWatchers(const Crypto::Hash256& _object) noexcept;
@@ -470,6 +552,8 @@ private:
   void Deliver(Kept& _kept) noexcept;
   void Later(Kept& _kept, std::uint64_t _afterNanoseconds) noexcept;
 
+  /// Whether a call through this binding may wait for something to happen.
+  [[nodiscard]] static bool IsWait(const Binding& _binding) noexcept;
   [[nodiscard]] Serving* ServingOf(std::uint64_t _id) noexcept;
   [[nodiscard]] Serving* ServingOfInstance(std::uint64_t _instance) noexcept;
   [[nodiscard]] std::uint64_t WallNanoseconds() const noexcept;
@@ -486,6 +570,14 @@ private:
   std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
   std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
+  struct ViewProgram
+  {
+    std::uint64_t number = 0; // its place in the record of programs
+    Encoding::StartedProgram program;
+  };
+  std::vector<ViewProgram> m_views;
+  std::vector<Crypto::Hash256> m_writtenObjects; // for `TakeWrittenObjects`
+  std::uint64_t m_openView = 0;                  // the serving of the one that is open, or zero
   bool m_isStopping = false;
   std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
   std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again

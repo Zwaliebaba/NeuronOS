@@ -328,6 +328,8 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     }
     return Encoding::WriteRuntimeToPlacementAnswer(answer).value_or(std::vector<std::uint8_t>{});
   }
+  case RuntimeServiceCore::Neighbor::Screen:
+    return std::nullopt; // nobody sits here
   case RuntimeServiceCore::Neighbor::Launcher:
     if (const auto call = Encoding::ReadLauncherCall(_record))
     {

@@ -177,12 +177,13 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, not all of them written yet ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)).
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, not all of them written yet ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)), and the library that draws what a view hands over ([ADR-120](Design/ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
 ├── Crypto              ← references CoreLibrary
 │   └── Rules           ← references Crypto, CoreLibrary: the rules for authority and commitment (ADR-032)
+├── Drawing             ← references CoreLibrary: a view's list of what to draw, as pixels and in words (ADR-120, ADR-121)
 ├── PCode               ← references CoreLibrary: what P-code is, as data
 │   └── Runtime         ← references PCode, Crypto, CoreLibrary: verifier, interpreter
 
@@ -193,6 +194,7 @@ Encoding                ← references PCode, Crypto, CoreLibrary: the canonical
 │                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
 │   └── WorkspaceCore   ← and Merge: the workspace, tasks and names as merge objects (ADR-087)
+│       └── Views       ← and Drawing, Platform's headers: what NeuronCore itself shows and asks, as lists to draw (ADR-107)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
@@ -200,9 +202,10 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 <Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
 ├── LauncherCore, GateCore, PlacementCore
+├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
 ├── BrokerCore          ← and Session, Rules
 ├── ObjectStoreCore     ← and Sync, Rules
-├── RuntimeServiceCore  ← and Runtime, Merge, Rules
+├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing
 └── InstanceCore        ← and Runtime: the program each instance runs in
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
@@ -221,12 +224,13 @@ Tests/
 │                       ← one suite per library; RuntimeTests and InstanceCoreTests may also use Assembler and ComponentWriter,
 │                         NccCoreTests Runtime, which runs what it compiles, PlatformTests the real port, the suites of
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
-│                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the one header of
+│                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the headers of
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
 │                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
 │                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
 │                         ObjectStoreCoreTests with stores that sync (ADR-087); PlacementCoreTests WorkspaceCore
-│                         and Merge (ADR-095)
+│                         and Merge (ADR-095); ViewsTests ScreenCore, which has the letters the views guess the
+│                         width of (ADR-107)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
@@ -249,9 +253,12 @@ Fuzz/
 ├── ServiceCallsFuzz    ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a call between the services
 │                         (ADR-111)
 ├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
-└── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
-                          to each other (ADR-062)
+├── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
+│                         to each other (ADR-062)
+├── DrawingFuzz         ← references Drawing, CoreLibrary: on a list of what to draw, read, drawn and traced (ADR-120)
+└── FontFuzz            ← references Drawing, CoreLibrary: on the reader of a font's file (ADR-132)
 
+Fonts/                  ← the fonts NeuronCore ships, as their makers made them, with the license; no project (ADR-132)
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project
 ├── Libc                ← the C library an app links, as C; no project
@@ -259,7 +266,8 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Hello               ← the first app: references Ncc, which the solution runs on it, x64 only (ADR-027)
 ├── Tally               ← the demonstrator's merge object (ADR-069); references Ncc, as every app does
 ├── Ledger              ← the demonstrator's central object
-└── Caller              ← the demonstrator's caller
+├── Caller              ← the demonstrator's caller
+└── Board               ← the tally's view, which a person opens (ADR-107)
 ```
 
 `Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc` and `Fixture` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.

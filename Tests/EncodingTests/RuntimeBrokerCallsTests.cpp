@@ -54,6 +54,12 @@ void RequireAnswer(std::string_view _hex, const Encoding::RuntimeToBrokerAnswer&
   return call;
 }
 
+[[nodiscard]] Encoding::CommitCreation SampleNote()
+{
+  return {.creation = {.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = Name(0x73), .binding = {}},
+          .kept = {{.name = Name(0x01), .bytes = {0x0a}}, {.name = Name(0x02), .bytes = {}}}};
+}
+
 [[nodiscard]] Encoding::CommitVersion PlainVersion()
 {
   return {.object = Name(0x68),
@@ -94,6 +100,12 @@ public:
     RequireRequest(SAMPLE_FIND_EPOCH_BY_NAME, Encoding::FindEpoch{.object = Name(0x68), .epoch = Name(0xA2)});
     RequireRequest(SAMPLE_FIND_KEEPING_KEY, Encoding::FindKeepingKey{});
     RequireRequest(SAMPLE_OWNER_ASKS, Encoding::OwnerAsks{.request = {0x36, 0x37}});
+    RequireRequest(SAMPLE_CREATE_NOTE, SampleNote());
+    RequireRequest(SAMPLE_CREATE_TASK, Encoding::CommitCreation{.creation = {.mode = Encoding::DecidedByOneDevice{Name(0x11)},
+                                                                             .objectType = Encoding::TASK_OBJECT_TYPE,
+                                                                             .owningTask = {},
+                                                                             .binding = {}},
+                                                                .kept = {}});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -120,6 +132,7 @@ public:
     RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
     RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
     RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
+    RequireAnswer(SAMPLE_OBJECT_CREATED, Done<Answer>(Encoding::ObjectCreated{.change = Link(8, 0x48), .refusal = {}}));
     RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }
 
@@ -192,6 +205,9 @@ public:
 
   TEST_METHOD(WhatThePersonAsksHasASizeOfItsOwn)
   {
+    Encoding::CommitCreation note = SampleNote();
+    note.creation.binding = Encoding::ActiveBinding{.app = Name(1), .component = Name(2), .exportedInterface = Name(3)};
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBroker(note));
     Encoding::OwnerAsks asks;
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(asks));
     asks.request.assign(Encoding::OWNER_RECORD_BYTES_MAX, 0);

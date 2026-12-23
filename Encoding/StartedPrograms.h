@@ -54,7 +54,14 @@ struct WatchImport
   bool operator==(const WatchImport&) const = default;
 };
 
-using ProgramImport = std::variant<ConsoleImport, ActiveObjectImport, WatchImport>;
+/// The frame on the screen that the program's app has. A program that is handed one is a view: it is started when the person
+/// opens its app, and not when the runtime starts (ADR-107).
+struct ViewImport
+{
+  bool operator==(const ViewImport&) const = default;
+};
+
+using ProgramImport = std::variant<ConsoleImport, ActiveObjectImport, WatchImport, ViewImport>;
 
 struct StartedProgram
 {

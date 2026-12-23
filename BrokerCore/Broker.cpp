@@ -61,6 +61,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     epochs(parts),
     runtimeQuestions(parts),
     versions(parts),
+    newObjects(parts),
     receiving(parts),
     sending(parts, receiving),
     storeQuestions(parts),
@@ -228,6 +229,7 @@ Platform::NextTurn Broker::Start() noexcept
       break;
     case InstallationProcess::Broker:
     case InstallationProcess::Placement:
+    case InstallationProcess::Screen:
       break; // nobody the broker speaks with
     }
   }
@@ -623,6 +625,10 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   else if (const auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
   {
     service.door.Serve(_call.call, *asked, _call.deadlineNanoseconds);
+  }
+  else if (auto* creation = std::get_if<Encoding::CommitCreation>(&*request))
+  {
+    service.newObjects.Serve(_call.call, std::move(*creation), _call.deadlineNanoseconds);
   }
 }
 

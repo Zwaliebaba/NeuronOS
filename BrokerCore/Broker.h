@@ -21,6 +21,7 @@
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/Joining.h"
 #include "BrokerCore/LiftCarrier.h"
+#include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
@@ -81,6 +82,7 @@ private:
     EpochKeys epochs;
     RuntimeQuestions runtimeQuestions;
     VersionCommits versions;
+    ObjectCreations newObjects;
     CallReceiving receiving;
     CallSending sending;
     StoreQuestions storeQuestions;

@@ -192,7 +192,8 @@ static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
 /// What the caller is handed for each thing it imports: the console, a watch on the merge object, and the merge object
 /// itself by its own interface. An import of anything else is one the fixture has nothing for.
 [[nodiscard]] std::expected<std::vector<Encoding::ProgramImport>, FixtureFault>
-CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names, const Crypto::Hash256& _mergeInterface) noexcept
+CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names, const Crypto::Hash256& _token,
+              const Crypto::Hash256& _mergeInterface) noexcept
 {
   const auto imports = ImportsOf(_caller);
   if (!imports)
@@ -206,6 +207,10 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     {
       handed.emplace_back(Encoding::ConsoleImport{});
     }
+    else if (imported.name == "NcView")
+    {
+      handed.emplace_back(Encoding::ViewImport{});
+    }
     else if (imported.name == "NcWatch")
     {
       handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});
@@ -213,8 +218,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     else if (imported.hash == _mergeInterface)
     {
       handed.emplace_back(Encoding::ActiveObjectImport{
-        .capability = {.object = _names.mergeObject,
-                       .delegation = Encoding::Delegation{.token = _names.callerToken, .hostingDecision = std::nullopt}},
+        .capability = {.object = _names.mergeObject, .delegation = Encoding::Delegation{.token = _token, .hostingDecision = std::nullopt}},
         .interfaceHash = _mergeInterface});
     }
     else
@@ -343,13 +347,14 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .isInteractive = true,
                                                              .signingKeys = centerKey.group,
                                                              .unwrappingKeys = centerUnwrapping.group}});
-  names.edgeDevice = addEvent({.restsOn = {names.identity},
-                               .hadSeen = {names.centerDevice},
-                               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                                           .nodePlace = Encoding::NodePlace::OnPremises,
-                                                           .isInteractive = false,
-                                                           .signingKeys = edgeKey.group,
-                                                           .unwrappingKeys = edgeUnwrapping.group}});
+  names.edgeDevice =
+    addEvent({.restsOn = {names.identity},
+              .hadSeen = {names.centerDevice},
+              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+                                          .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
+                                          .isInteractive = _input.isEdgeHome,
+                                          .signingKeys = edgeKey.group,
+                                          .unwrappingKeys = edgeUnwrapping.group}});
   // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.
   const Encoding::LogPosition position;
 
@@ -437,7 +442,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .issuedAtNanoseconds = issuedAt,
                                              .expiresAtNanoseconds = expiresAt,
                                              .after = {},
-                                             .approval = _device == names.edgeDevice ? std::optional(names.approval) : std::nullopt,
+                                             .approval = _device == names.edgeDevice && !_input.isEdgeHome ? std::optional(names.approval)
+                                                                                                           : std::nullopt,
                                              .renewalOf = std::nullopt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
                          builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
@@ -547,24 +553,41 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
 
-  // ── The caller, which the edge's runtime starts by itself ──
+  // ── The caller, which the edge's runtime starts by itself. With someone at each device, both have it ──
 
   if (!_input.callerComponent.empty())
   {
     names.callerComponent = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent);
-    auto imports = CallerImports(_input.callerComponent, names, *mergeInterface);
-    if (!imports)
+    const auto keepCaller = [&](Records& _store, const Crypto::Hash256& _device,
+                                const Crypto::Hash256& _token) noexcept -> std::optional<FixtureFault>
     {
-      return std::unexpected(imports.error());
+      auto imports = CallerImports(_input.callerComponent, names, _token, *mergeInterface);
+      if (!imports)
+      {
+        return imports.error();
+      }
+      const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
+                                                             .app = names.app,
+                                                             .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
+                                                             .arguments = {},
+                                                             .imports = std::move(*imports)}}};
+      builder.Commit({&_store}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
+                                                          .name = Encoding::STARTED_PROGRAMS_NAME,
+                                                          .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+      return std::nullopt;
+    };
+    if (const auto fault = keepCaller(edge, names.edgeDevice, names.callerToken))
+    {
+      return std::unexpected(*fault);
     }
-    const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
-                                                           .app = names.app,
-                                                           .holder = {.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice},
-                                                           .arguments = {},
-                                                           .imports = std::move(*imports)}}};
-    builder.Commit({&edge}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
-                                                      .name = Encoding::STARTED_PROGRAMS_NAME,
-                                                      .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+    if (_input.isEdgeHome)
+    {
+      const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
+      if (const auto fault = keepCaller(center, names.centerDevice, centerToken))
+      {
+        return std::unexpected(*fault);
+      }
+    }
   }
 
   // ── Each device's keys, which only its broker is shown ──

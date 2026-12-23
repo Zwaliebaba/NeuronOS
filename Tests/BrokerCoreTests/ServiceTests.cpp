@@ -518,6 +518,60 @@ public:
     Assert::IsTrue(ResultOf<Encoding::ChangesJudged>(judged).verdicts == std::vector{Encoding::ChangeVerdict::Admitted});
   }
 
+  TEST_METHOD(AnObjectIsCreatedAndWrittenAtOnce)
+  {
+    Scene scene(CENTER);
+    scene.Start();
+    const auto create = [&scene](const Encoding::CreateObject& _creation)
+    { return scene.machine.Ask(0, Encoding::CommitCreation{.creation = _creation, .kept = {{.name = Filled(1), .bytes = {7}}}}); };
+    const Encoding::DecidedByOneDevice byThis{scene.house.devices[CENTER].name};
+    const auto task = create({.mode = byThis, .objectType = Encoding::TASK_OBJECT_TYPE, .owningTask = {}, .binding = {}});
+    Assert::IsTrue(task.outcome == Outcome::Done);
+    const Hash256 taskName = Held(ResultOf<Encoding::ObjectCreated>(task).change).hash;
+    const StoreStandIn& store = scene.Store();
+    Assert::IsTrue(taskName == Crypto::HashOf(Crypto::HashKind::Change, store.changes.back()));
+    Assert::IsFalse(store.isBroken);
+    Assert::IsTrue(store.runtimeValues.contains(Filled(1)));
+
+    // The task was made a moment ago, and an object of it can be made and written before anything is read back.
+    const auto note = create({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = taskName, .binding = {}});
+    const Hash256 noteName = Held(ResultOf<Encoding::ObjectCreated>(note).change).hash;
+    Assert::IsTrue(scene.machine.Ask(0, scene.Version(noteName, 6)).outcome == Outcome::Done);
+    Assert::IsFalse(store.isBroken);
+  }
+
+  TEST_METHOD(NothingIsCreatedThatThisDeviceCouldNotWrite)
+  {
+    Scene scene(CENTER);
+    scene.Start();
+    const auto refused = [&scene](const Encoding::CreateObject& _creation)
+    {
+      const auto answer = scene.machine.Ask(0, Encoding::CommitCreation{.creation = _creation, .kept = {}});
+      Assert::IsTrue(answer.outcome == Outcome::Rejected);
+      return answer.detail;
+    };
+    const std::uint32_t type = Encoding::TASK_OBJECT_TYPE;
+    const Encoding::DecidedByOneDevice byEdge{scene.house.devices[EDGE].name};
+    const Encoding::DecidedByOneDevice byThis{scene.house.devices[CENTER].name};
+    Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::NotDecidedHere),
+                     refused({.mode = byEdge, .objectType = 6, .owningTask = {}, .binding = {}}));
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue),
+                     refused({.mode = Encoding::MergeMode{}, .objectType = type, .owningTask = {}, .binding = {}}));
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue),
+                     refused({.mode = byThis, .objectType = type, .owningTask = scene.house.task, .binding = {}}));
+    Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::NotHere),
+                     refused({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = Filled(9), .binding = {}}));
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue),
+                     refused({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = scene.house.counter, .binding = {}}));
+
+    Scene node(EDGE);
+    node.Start();
+    const auto answer = node.machine.Ask(
+      0,
+      Encoding::CommitCreation{.creation = {.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = {}, .binding = {}}, .kept = {}});
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::CapabilityInvalid), answer.detail);
+  }
+
   TEST_METHOD(ManyVersionsAtOnceFollowEachOther)
   {
     Scene scene(CENTER);
