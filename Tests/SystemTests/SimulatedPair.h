@@ -48,7 +48,10 @@ inline constexpr std::uint64_t SECOND = 1'000 * MILLISECOND;
 enum class Side : std::uint8_t
 {
   Center,
-  Edge
+  Edge,
+  /// A third machine whose installation holds nothing: no identity, no keys, no object. It is there in every simulation
+  /// and runs only where a test launches it (ADR-125).
+  Newcomer
 };
 inline constexpr std::array BOTH_SIDES{Side::Center, Side::Edge};
 
@@ -96,15 +99,19 @@ public:
       m_simulation.AddInstallation(Of(side).machine, INSTALLATION);
       WriteFixture(side);
     }
+    const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 3}, 0);
+    Of(Side::Newcomer).machine = m_simulation.AddMachine({&address, 1});
+    m_simulation.AddInstallation(Of(Side::Newcomer).machine, INSTALLATION);
   }
 
   // ── What happens to them ──
 
   void Launch(Side _side)
   {
-    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher",
-                                             _side == Side::Center ? "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200"
-                                                                   : "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100");
+    constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200",
+                                                        "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100",
+                                                        "--installation home --address 10.0.0.3:4300 --peer 10.0.0.1:4100"};
+    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", ARGUMENTS[static_cast<std::size_t>(_side)]);
   }
   void LaunchBoth()
   {
@@ -199,14 +206,23 @@ public:
     }
   }
 
-  /// Everything both machines wrote, and then what is wrong.
+  /// Whether a launcher has ended, and with what.
+  [[nodiscard]] std::optional<std::uint32_t> ExitStatus(Side _side) const
+  {
+    return m_simulation.ExitStatus(Of(_side).launcher);
+  }
+
+  /// Everything the machines wrote, and then what is wrong.
   void Fail(std::string_view _what) const
   {
     using Microsoft::VisualStudio::CppUnitTestFramework::Logger;
     for (const SimulatedPlatform::ConsoleLine& line : m_simulation.ConsoleLines())
     {
       Logger::WriteMessage(std::format("{:12.6f} {} {}\n", static_cast<double>(line.timeNanoseconds) / static_cast<double>(SECOND),
-                                       line.machine == Of(Side::Center).machine ? "center" : "edge  ", line.text)
+                                       line.machine == Of(Side::Center).machine ? "center"
+                                       : line.machine == Of(Side::Edge).machine ? "edge  "
+                                                                                : "new   ",
+                                       line.text)
                              .c_str());
     }
     Assert::Fail(std::wstring(_what.begin(), _what.end()).c_str());
@@ -298,7 +314,7 @@ private:
   const FixtureCore::FixtureState& m_fixture;
   SimulatedPlatform::SeededChoices m_choices;
   SimulatedPlatform::Simulation m_simulation;
-  std::array<Installation, 2> m_installations;
+  std::array<Installation, 3> m_installations;
 };
 
 } // namespace Neuron::SystemTests

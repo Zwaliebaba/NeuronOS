@@ -41,6 +41,18 @@ public:
     RequireSample(SAMPLE_FLOOR, floor, Encoding::WriteTimeFloor, Encoding::ReadTimeFloor);
   }
 
+  TEST_METHOD(TheKeysOfAMachineThatIsNoDeviceYet)
+  {
+    Encoding::MachineKeys keys{
+      .sealing = Encoding::KeySealing::Open, .signingKeys = {{1, Bytes(32, 0xC6)}}, .unwrappingKeys = {{257, Bytes(32, 0xC7)}}};
+    RequireSample(SAMPLE_KEYS_OF_MACHINE, keys, Encoding::WriteMachineKeys, Encoding::ReadMachineKeys);
+    // Neither record reads as the other: a machine is a device, or it is none.
+    Assert::IsFalse(Encoding::ReadDeviceKeys(BytesOf(SAMPLE_KEYS_OF_MACHINE)).has_value());
+    Assert::IsFalse(Encoding::ReadMachineKeys(BytesOf(SAMPLE_KEYS_OF_DEVICE)).has_value());
+    keys.unwrappingKeys.clear();
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteMachineKeys(keys));
+  }
+
   TEST_METHOD(EverySealingButTheOpenOneIsRefused)
   {
     Bytes bytes = BytesOf(SAMPLE_KEYS_OF_DEVICE);

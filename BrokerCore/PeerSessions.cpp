@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/PeerSessions.h"
 
+#include <algorithm>
 #include <utility>
 #include <variant>
 
@@ -29,13 +30,13 @@ bool PortRandomness::Fill(std::span<std::uint8_t> _outBytes) noexcept
   return m_port.FillRandom(_outBytes).has_value();
 }
 
-PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const LocalIdentity& _identity,
+PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const SessionSelf& _self,
                            const std::optional<Encoding::PeerAddress>& _peerAddress, OnRequest&& _onRequest) noexcept
   : m_port(_port),
     m_gate(_gate),
     m_randomness(_port),
-    m_proofs(_port, _identity),
-    m_endpoint(_identity.Self(), m_proofs, m_randomness),
+    m_proofs(_port, _self),
+    m_endpoint(_self.Name(), m_proofs, m_randomness),
     m_peerAddress(_peerAddress),
     m_onRequest(std::move(_onRequest))
 {
@@ -43,7 +44,42 @@ PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const LocalId
 
 void PeerSessions::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
 {
-  m_endpoint.SetPeers(_devices);
+  m_devices.assign(_devices.begin(), _devices.end());
+  TellEndpoint();
+}
+
+void PeerSessions::SetMachines(std::span<const Encoding::KnownMachine> _machines) noexcept
+{
+  std::vector<Encoding::KeyGroup> keys;
+  m_machineAddresses.clear();
+  for (const Encoding::KnownMachine& machine : _machines.first(std::min(_machines.size(), Encoding::KNOWN_MACHINES_MAX)))
+  {
+    if (const auto name = Encoding::NameOf(machine.keys))
+    {
+      m_machineAddresses[*name] = machine.address;
+      keys.push_back(machine.keys);
+    }
+  }
+  m_proofs.SetMachines(keys);
+  TellEndpoint();
+}
+
+void PeerSessions::TellEndpoint() noexcept
+{
+  // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.
+  const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
+  std::vector<Session::PeerName> peers;
+  peers.reserve(m_devices.size() + machines.size());
+  for (const Crypto::Hash256& device : m_devices)
+  {
+    peers.push_back({.kind = Session::PeerKind::Device, .name = device});
+  }
+  for (const Crypto::Hash256& machine : machines)
+  {
+    peers.push_back({.kind = Session::PeerKind::Machine, .name = machine});
+  }
+  m_endpoint.SetPeers(peers);
+  std::erase_if(m_there, [&peers](const Session::PeerName& _peer) { return std::ranges::find(peers, _peer) == peers.end(); });
   m_isDue = true;
 }
 
@@ -55,32 +91,53 @@ bool PeerSessions::HasAddress() const noexcept
 bool PeerSessions::Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                        OnEnded&& _onEnded) noexcept
 {
-  if (!m_peerAddress)
-  {
-    return false;
-  }
-  const auto asked = m_endpoint.Ask(_device, *m_peerAddress, std::move(_request), _deadlineNanoseconds, m_port.MonotonicNanoseconds());
-  if (!asked)
-  {
-    return false;
-  }
-  m_asked[*asked] = {_device, std::move(_onEnded)};
-  m_isDue = true;
-  return true;
+  return m_peerAddress && Ask({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, std::move(_request),
+                              _deadlineNanoseconds, std::move(_onEnded));
 }
 
 bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
 {
-  if (!m_peerAddress)
-  {
-    return false;
-  }
-  const auto asked = m_endpoint.Reach(_device, *m_peerAddress, _deadlineNanoseconds, m_port.MonotonicNanoseconds());
+  return m_peerAddress &&
+         Reach({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, _deadlineNanoseconds, std::move(_onReached));
+}
+
+bool PeerSessions::AskMachine(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                              OnEnded&& _onEnded) noexcept
+{
+  const auto address = m_machineAddresses.find(_machine);
+  return address != m_machineAddresses.end() && Ask({.kind = Session::PeerKind::Machine, .name = _machine}, address->second,
+                                                    std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
+}
+
+bool PeerSessions::ReachMachine(const Crypto::Hash256& _machine, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
+{
+  const auto address = m_machineAddresses.find(_machine);
+  return address != m_machineAddresses.end() &&
+         Reach({.kind = Session::PeerKind::Machine, .name = _machine}, address->second, _deadlineNanoseconds, std::move(_onReached));
+}
+
+bool PeerSessions::Ask(const Session::PeerName& _peer, const Encoding::PeerAddress& _address, std::vector<std::uint8_t>&& _request,
+                       std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept
+{
+  const auto asked = m_endpoint.Ask(_peer, _address, std::move(_request), _deadlineNanoseconds, m_port.MonotonicNanoseconds());
   if (!asked)
   {
     return false;
   }
-  m_reaching[*asked] = {_device, std::move(_onReached)};
+  m_asked[*asked] = {_peer, std::move(_onEnded)};
+  m_isDue = true;
+  return true;
+}
+
+bool PeerSessions::Reach(const Session::PeerName& _peer, const Encoding::PeerAddress& _address, std::uint64_t _deadlineNanoseconds,
+                         OnReached&& _onReached) noexcept
+{
+  const auto asked = m_endpoint.Reach(_peer, _address, _deadlineNanoseconds, m_port.MonotonicNanoseconds());
+  if (!asked)
+  {
+    return false;
+  }
+  m_reaching[*asked] = {_peer, std::move(_onReached)};
   m_isDue = true;
   return true;
 }
@@ -93,9 +150,20 @@ void PeerSessions::Answer(const Session::Exchange& _exchange, std::vector<std::u
   m_isDue = true;
 }
 
+void PeerSessions::End(const Session::Exchange& _exchange) noexcept
+{
+  m_endpoint.End(_exchange);
+  m_isDue = true;
+}
+
 bool PeerSessions::WasThere(const Crypto::Hash256& _device) const noexcept
 {
-  return m_there.contains(_device);
+  return m_there.contains({.kind = Session::PeerKind::Device, .name = _device});
+}
+
+bool PeerSessions::WasMachineThere(const Crypto::Hash256& _machine) const noexcept
+{
+  return m_there.contains({.kind = Session::PeerKind::Machine, .name = _machine});
 }
 
 void PeerSessions::Receive(const Encoding::MessageArrived& _message) noexcept
@@ -117,7 +185,7 @@ void PeerSessions::Turn() noexcept
 
 void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
 {
-  const auto note = [this](const Crypto::Hash256& _device, bool _isThere)
+  const auto note = [this](const Session::PeerName& _device, bool _isThere)
   {
     if (_isThere)
     {
@@ -130,7 +198,7 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
   };
   if (auto* arrived = std::get_if<Session::RequestArrived>(&_event))
   {
-    note(arrived->device, true);
+    note(arrived->peer, true);
     m_onRequest(std::move(*arrived));
   }
   else if (auto* ended = std::get_if<Session::RequestEnded>(&_event))
@@ -138,7 +206,7 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
     auto asked = m_asked.extract(ended->id);
     if (!asked.empty())
     {
-      note(asked.mapped().device, ended->outcome == Session::RequestOutcome::Answered);
+      note(asked.mapped().peer, ended->outcome == Session::RequestOutcome::Answered);
       asked.mapped().onEnded(ended->outcome, std::move(ended->answer));
     }
   }
@@ -147,7 +215,7 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
     auto reaching = m_reaching.extract(reached->id);
     if (!reaching.empty())
     {
-      note(reaching.mapped().device, reached->isReached);
+      note(reaching.mapped().peer, reached->isReached);
       reaching.mapped().onReached(reached->isReached);
     }
   }

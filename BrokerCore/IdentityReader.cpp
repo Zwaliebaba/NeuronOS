@@ -70,7 +70,64 @@ void IdentityReader::Fail(std::string_view _reason) noexcept
 
 void IdentityReader::Start() noexcept
 {
-  ReadKeys();
+  ReadMachines();
+}
+
+const Encoding::KnownMachines& IdentityReader::Machines() const noexcept
+{
+  return m_machines;
+}
+
+bool IdentityReader::HasNoDeviceKeys() const noexcept
+{
+  return m_hasNoDeviceKeys;
+}
+
+std::optional<Encoding::MachineKeys> IdentityReader::TakeMachineKeys() noexcept
+{
+  return std::exchange(m_machineKeys, std::nullopt);
+}
+
+void IdentityReader::ReadMachines() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_KNOWN_MACHINES},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto machines = Encoding::ReadKnownMachines(*_read.bytes);
+                                   if (!machines)
+                                   {
+                                     // Going on without them would look to the person like machines that are away.
+                                     Fail("the list of machines known by their keys can't be read");
+                                     return;
+                                   }
+                                   m_machines = std::move(*machines);
+                                 }
+                                 ReadKeys();
+                               });
+}
+
+void IdentityReader::ReadMachineKeys() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_MACHINE_KEYS},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto keys = Encoding::ReadMachineKeys(*_read.bytes);
+                                   Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
+                                   if (!keys)
+                                   {
+                                     // New ones in their place would be another machine than the one somebody was told of.
+                                     Fail("the machine's keys can't be read");
+                                     return;
+                                   }
+                                   m_machineKeys = std::move(*keys);
+                                 }
+                                 m_hasNoDeviceKeys = true;
+                                 Fail("this machine is no device of anyone's yet");
+                               });
 }
 
 void IdentityReader::ReadKeys() noexcept
@@ -80,7 +137,7 @@ void IdentityReader::ReadKeys() noexcept
                                {
                                  if (!_read.bytes)
                                  {
-                                   Fail("this installation has no device keys; the fixture tool makes them");
+                                   ReadMachineKeys();
                                    return;
                                  }
                                  auto keys = Encoding::ReadDeviceKeys(*_read.bytes);

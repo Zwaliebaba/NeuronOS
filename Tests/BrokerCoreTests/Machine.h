@@ -80,12 +80,23 @@ public:
     static_cast<void>(AskAsStore(_place, Encoding::ReadSyncScope{.device = _device, .hasReadLog = true}));
   }
   /// Asks a broker as the machine that the test plays, and waits for the end.
-  Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request)
+  Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request, const std::optional<Session::PeerName>& _peer = {})
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = std::move(_request)});
+    asked.peer = _peer;
     Assert::IsTrue(RunUntil([&asked] { return asked.end.has_value(); }), L"the request did not end");
     return Held(asked.end);
+  }
+  /// Makes a session with a broker as the machine that the test plays, and asks nothing. Whether there is one.
+  [[nodiscard]] bool ReachAsStranger(std::size_t _place, const std::optional<Session::PeerName>& _peer = {})
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = {}});
+    asked.peer = _peer;
+    asked.isReach = true;
+    Assert::IsTrue(RunUntil([&asked] { return asked.isReached.has_value(); }), L"the reaching did not end");
+    return Held(asked.isReached);
   }
 
   [[nodiscard]] SimulatedPlatform::Simulation& Simulation()

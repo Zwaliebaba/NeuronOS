@@ -7,6 +7,7 @@
 #include "Crypto/Hash256.h"
 #include "Crypto/Handshake.h"
 #include "Crypto/SecretBytes.h"
+#include "Session/PeerName.h"
 
 #include <cstdint>
 #include <memory>
@@ -36,14 +37,16 @@ public:
   /// keeps the key it began with when a later call gives another.
   [[nodiscard]] virtual std::shared_ptr<const OwnSessionKey> OwnKey() noexcept = 0;
 
-  /// The device that the proof shows this session key to belong to, or none when it shows nothing. The other end holds the
-  /// private half: the handshake has proved that. Whether the device is a peer is for the session to ask.
-  [[nodiscard]] virtual std::optional<Crypto::Hash256> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
-                                                               std::span<const std::uint8_t> _proof) noexcept = 0;
+  /// Whom the proof shows this session key to belong to, or none when it shows nothing. The other end holds the private
+  /// half: the handshake has proved that. Whether that is a peer is for the session to ask. The kind is the answerer's to
+  /// say: a proof never names its own, and one machine is of one kind at most (ADR-124).
+  [[nodiscard]] virtual std::optional<PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+                                                        std::span<const std::uint8_t> _proof) noexcept = 0;
 
-  /// Whether what OwnerOf took as this device's still stands. That it has run out since is no reason to say no: a session
-  /// ends by its own clock. That the device withdrew the key in it is.
-  [[nodiscard]] virtual bool StillStands(const Crypto::Hash256& _device, std::span<const std::uint8_t> _proof) noexcept = 0;
+  /// Whether what OwnerOf took as this peer's still stands. That it has run out since is no reason to say no: a session
+  /// ends by its own clock. That the peer withdrew the key in it is, and so is
+  /// that it is of another kind now.
+  [[nodiscard]] virtual bool StillStands(const PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept = 0;
 };
 
 } // namespace Neuron::Session

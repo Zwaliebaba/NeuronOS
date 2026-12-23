@@ -2,6 +2,9 @@
 #include "pch.h"
 #include "BrokerCore/Broker.h"
 #include "BrokerCore/KeyRenewal.h"
+#include "BrokerCore/TakenMessages.h"
+#include "Crypto/SecureWipe.h"
+#include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
@@ -37,7 +40,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
     checks(_store, identity->creations, identity->orders),
-    sessions(_port, _gate, *identity, _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
+    sessions(_port, _gate, SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock}, _peerAddress,
+             [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
     watch(_port, sessions),
     view(_runtime),
     parts{.port = _port,
@@ -84,21 +88,25 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
     }
   };
   auto request = Encoding::ReadPeerRequest(_request.request);
-  if (!request)
+  if (!request || !IsTaken(Standing::Device, _request.peer.kind, *request))
   {
-    return; // from another version, or from nobody that this broker speaks with. The asker times out
+    // Not on the list of this kind of session, or from another version: the connection ends, and nothing is said.
+    sessions.End(_request.exchange);
+    return;
   }
+  // Only a device asks what follows, and the session has named it by the event that added it.
+  const Crypto::Hash256& device = _request.peer.name;
   if (auto* call = std::get_if<Encoding::PeerCall>(&*request))
   {
-    receiving.Receive(_request.device, std::move(*call), [answer](Encoding::PeerCallAnswer&& _answer) { answer(std::move(_answer)); });
+    receiving.Receive(device, std::move(*call), [answer](Encoding::PeerCallAnswer&& _answer) { answer(std::move(_answer)); });
   }
   else if (auto* sync = std::get_if<Encoding::PeerSync>(&*request))
   {
-    storeQuestions.Receive(_request.device, std::move(*sync), [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
+    storeQuestions.Receive(device, std::move(*sync), [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
   }
   else if (const auto* key = std::get_if<Encoding::PeerKeyAsk>(&*request))
   {
-    epochs.Receive(_request.device, *key, [answer](Encoding::PeerKeyAnswer&& _answer) { answer(std::move(_answer)); });
+    epochs.Receive(device, *key, [answer](Encoding::PeerKeyAnswer&& _answer) { answer(std::move(_answer)); });
   }
 }
 
@@ -189,22 +197,121 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
 {
   if (_identity == nullptr)
   {
-    // A store that is gone ends the installation by itself, and says so itself.
-    if (!m_store->IsClosed())
+    if (m_reader->HasNoDeviceKeys())
     {
-      Say("The identity broker can't start: " + std::string(_reason) + ".");
-      m_exitStatus = EXIT_NOT_STARTED;
+      StartWithoutIdentity();
+    }
+    else
+    {
+      FailToStart(_reason);
     }
     return;
   }
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
+  m_service->sessions.SetMachines(m_reader->Machines().machines);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
+}
+
+void Broker::FailToStart(std::string_view _reason) noexcept
+{
+  // A store that is gone ends the installation by itself, and says so itself.
+  if (!m_store->IsClosed())
+  {
+    Say("The identity broker can't start: " + std::string(_reason) + ".");
+    m_exitStatus = EXIT_NOT_STARTED;
+  }
+}
+
+void Broker::StartWithoutIdentity() noexcept
+{
+  if (const auto kept = m_reader->TakeMachineKeys())
+  {
+    BeginJoining(*kept);
+    return;
+  }
+  // The first start of this machine. Its keys are made durable before anyone is shown them: a machine that came back
+  // with other keys would be another machine to whoever was told these.
+  auto keys = DrawMachineKeys(m_port);
+  if (!keys)
+  {
+    FailToStart("it has no keys and can make none");
+    return;
+  }
+  auto bytes = Encoding::WriteMachineKeys(*keys);
+  if (!bytes)
+  {
+    FailToStart("its keys could not be written");
+    return;
+  }
+  Encoding::BrokerToStore request{Encoding::CommitEntries{}};
+  auto* commit = std::get_if<Encoding::CommitEntries>(&request);
+  commit->entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                                         .value = {.name = Encoding::KEPT_MACHINE_KEYS, .bytes = std::move(*bytes)}});
+  auto record = Encoding::WriteBrokerToStore(request);
+  if (auto* kept = std::get_if<Encoding::CommitKeptValue>(&commit->entries.front()))
+  {
+    Crypto::SecureWipe(kept->value.bytes.data(), kept->value.bytes.size()); // AGENTS.md R15
+  }
+  if (!record)
+  {
+    FailToStart("its keys could not be written");
+    return;
+  }
+  m_store->Call(std::move(*record), 256, Ipc::NO_DEADLINE,
+                [this, keys = std::move(*keys)](CallResult&& _result)
+                {
+                  const auto* answered = std::get_if<std::vector<std::uint8_t>>(&_result);
+                  const auto answer = answered != nullptr ? Encoding::ReadBrokerToStoreAnswer(*answered)
+                                                          : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
+                                                              std::unexpected(Encoding::EncodingFault::Truncated));
+                  if (!answer || answer->outcome != PCode::Outcome::Done)
+                  {
+                    // Kept or not: the next start reads what the store holds, and draws again only if there is nothing.
+                    FailToStart("the object store did not keep this machine's keys");
+                    return;
+                  }
+                  BeginJoining(keys);
+                });
+}
+
+void Broker::BeginJoining(const Encoding::MachineKeys& _keys) noexcept
+{
+  std::unique_ptr<MachineSigner> signer = MachineSigner::Open(_keys);
+  if (signer == nullptr)
+  {
+    FailToStart("this build does not sign with the machine's keys");
+    return;
+  }
+  m_joining = std::make_unique<Joining>(m_port, *m_gate, std::move(signer), m_reader->Machines().machines);
+  Say("The identity broker is ready, and this machine is no device of anyone's yet. It signs nothing and serves nothing");
+  Say("until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
+}
+
+void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept
+{
+  // The same answer whatever was asked, and the call is not read: there is nothing to check it against.
+  if (&_neighbor == m_store.get())
+  {
+    Answer(_neighbor, _call,
+           Encoding::StoreToBrokerAnswer{
+             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::NoIdentity), .results = {}});
+  }
+  else
+  {
+    Answer(_neighbor, _call,
+           Encoding::RuntimeToBrokerAnswer{
+             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::NoIdentity), .results = {}});
+  }
 }
 
 Platform::NextTurn Broker::EndTurn() noexcept
 {
   TakeCalls();
+  if (m_joining && m_joining->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
+  {
+    m_joining->sessions.Turn();
+  }
   if (m_service)
   {
     if (m_service->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
@@ -262,13 +369,17 @@ void Broker::TakeCalls() noexcept
     m_held.emplace_back(m_runtime.get(), std::move(*call));
   }
   // What each may hold here at once is bounded by its window.
-  while (m_service && !m_held.empty())
+  while ((m_service || m_joining) && !m_held.empty())
   {
     auto [neighbor, call] = std::move(m_held.front());
     m_held.pop_front();
     if (call.deadlineNanoseconds <= m_port.MonotonicNanoseconds())
     {
       neighbor->Refuse(call.call);
+    }
+    else if (m_joining)
+    {
+      RefuseWithoutIdentity(*neighbor, call.call);
     }
     else if (neighbor == m_store.get())
     {
@@ -302,6 +413,10 @@ void Broker::TakeGateCall(const Ipc::CallArrived& _call) noexcept
   if (arrived != nullptr && m_service)
   {
     m_service->sessions.Receive(*arrived);
+  }
+  else if (arrived != nullptr && m_joining)
+  {
+    m_joining->sessions.Receive(*arrived);
   }
   auto answer = Encoding::WriteGateToBrokerAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::MessageTaken{}});
   if (!answer || !m_gate->Answer(_call.call, std::move(*answer)))
@@ -418,6 +533,12 @@ void Broker::Maintain() noexcept
     const std::uint64_t wall = identity.clock.NowNanoseconds();
     delay = std::min(delay, *m_nextExpiryNanoseconds > wall ? *m_nextExpiryNanoseconds - wall : 0);
   }
+  if (identity.clock.FloorToKeep() && m_nextFloorNanoseconds > now)
+  {
+    // A floor that waits for its turn is kept when that comes, and not at the next look at the clock: a root key may
+    // have lowered it, and until that is durable a start would bring the old one back.
+    delay = std::min(delay, m_nextFloorNanoseconds - now);
+  }
   m_nextMaintenanceNanoseconds = now + delay;
 }
 
@@ -460,6 +581,10 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
                      m_nextMaintenanceNanoseconds});
+  }
+  if (m_joining)
+  {
+    next = std::min(next, m_joining->sessions.NextWakeNanoseconds());
   }
   return next;
 }

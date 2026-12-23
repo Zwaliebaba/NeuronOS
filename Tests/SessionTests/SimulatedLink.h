@@ -36,11 +36,17 @@ inline constexpr std::uint64_t ONE_WAY_NANOSECONDS = 10 * MILLISECOND;
 
 using Bytes = std::vector<std::uint8_t>;
 
-[[nodiscard]] inline Crypto::Hash256 DeviceName(std::uint8_t _machine)
+[[nodiscard]] inline Session::PeerName DeviceName(std::uint8_t _machine)
 {
-  Crypto::Hash256 name{};
-  name.fill(static_cast<std::uint8_t>(_machine + 1));
-  return name;
+  Session::PeerName peer{.kind = Session::PeerKind::Device, .name = {}};
+  peer.name.fill(static_cast<std::uint8_t>(_machine + 1));
+  return peer;
+}
+
+/// The same machine as another end names it that knows it by its key and has no log with it in.
+[[nodiscard]] inline Session::PeerName MachineName(std::uint8_t _machine)
+{
+  return {.kind = Session::PeerKind::Machine, .name = DeviceName(_machine).name};
 }
 
 [[nodiscard]] inline Encoding::PeerAddress AddressOf(std::uint8_t _machine)
@@ -101,8 +107,9 @@ private:
   SeededNumbers m_numbers;
 };
 
-/// A proof is the device's name and its session key, and is good as it stands. What a real one has to show is the broker's to
-/// check, and tested there.
+/// A proof is the machine's name and its session key, and is good as it stands. What a real one has to show is the broker's to
+/// check, and tested there. Of what kind the machine is, is this end's own to say, as it is the broker's: `knownByKey` has
+/// the machines that are in no log of this end.
 class PlainIdentity : public Session::SessionIdentity
 {
 public:
@@ -119,7 +126,7 @@ public:
     std::ranges::fill(key->privateKey.Fill(), static_cast<std::uint8_t>(_generation * 16 + m_machine + 1));
     Crypto::SessionPublicKey publicKey{};
     Crypto::X25519PublicKey(key->privateKey.View(), publicKey);
-    const Crypto::Hash256 name = DeviceName(m_machine);
+    const Crypto::Hash256 name = DeviceName(m_machine).name;
     key->proof.assign(name.begin(), name.end());
     key->proof.insert(key->proof.end(), publicKey.begin(), publicKey.end());
     ownKey = std::move(key);
@@ -130,22 +137,25 @@ public:
     return ownKey;
   }
 
-  [[nodiscard]] std::optional<Crypto::Hash256> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
-                                                       std::span<const std::uint8_t> _proof) noexcept override
+  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+                                                         std::span<const std::uint8_t> _proof) noexcept override
   {
-    Crypto::Hash256 device{};
-    if (_proof.size() != device.size() + _sessionKey.size() || !std::ranges::equal(_proof.last(_sessionKey.size()), _sessionKey))
+    Session::PeerName peer;
+    if (_proof.size() != peer.name.size() + _sessionKey.size() || !std::ranges::equal(_proof.last(_sessionKey.size()), _sessionKey))
     {
       return std::nullopt;
     }
-    std::ranges::copy(_proof.first(device.size()), device.begin());
-    return device;
+    std::ranges::copy(_proof.first(peer.name.size()), peer.name.begin());
+    peer.kind = knownByKey.contains(peer.name) ? Session::PeerKind::Machine : Session::PeerKind::Device;
+    return peer;
   }
 
-  [[nodiscard]] bool StillStands(const Crypto::Hash256& /*_device*/, std::span<const std::uint8_t> _proof) noexcept override
+  [[nodiscard]] bool StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept override
   {
-    return !std::ranges::equal(_proof, withdrawn);
+    return !std::ranges::equal(_proof, withdrawn) && knownByKey.contains(_peer.name) == (_peer.kind == Session::PeerKind::Machine);
   }
+
+  std::set<Crypto::Hash256> knownByKey; // the machines this end takes for ones it knows by their keys
 
   Bytes withdrawn; // a proof that no longer stands
 
@@ -198,9 +208,9 @@ public:
     }
   }
 
-  [[nodiscard]] std::vector<Crypto::Hash256> EveryDevice() const
+  [[nodiscard]] std::vector<Session::PeerName> EveryDevice() const
   {
-    std::vector<Crypto::Hash256> devices(machines.size());
+    std::vector<Session::PeerName> devices(machines.size());
     for (std::size_t index = 0; index < devices.size(); ++index)
     {
       devices[index] = DeviceName(static_cast<std::uint8_t>(index));

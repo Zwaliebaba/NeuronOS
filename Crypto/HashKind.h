@@ -46,7 +46,8 @@ enum class HashKind : std::uint32_t
   SessionCertificate = 22,
   AppManifest = 23,
   PairingCommitment = 24,
-  PairingCode = 25
+  PairingCode = 25,
+  MachineSessionCertificate = 42
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

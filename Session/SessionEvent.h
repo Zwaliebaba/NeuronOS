@@ -6,6 +6,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/PeerAddress.h"
+#include "Session/PeerName.h"
 
 #include <cstdint>
 #include <variant>
@@ -36,7 +37,7 @@ struct Exchange
 struct RequestArrived
 {
   Exchange exchange;
-  Crypto::Hash256 device{}; // who asks, as far as the cipher proves it
+  PeerName peer; // who asks, as far as the cipher proves it
   std::vector<std::uint8_t> request;
 };
 
