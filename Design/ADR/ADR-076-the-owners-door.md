@@ -209,7 +209,8 @@ key exchange over one typed number, which needs cryptography that is not built a
 - Never run on two real machines, and never against the real object store: the simulation plays the store. A whole
   installation can't be driven through a pairing until a screen asks the runtime live, because a pairing does not
   outlast the stop that the stand-in below needs.
-- The joining machine takes at most 4,096 key events of 3 MiB together. An identity with a longer log can't be joined
+- The approving device hands over, and the joining machine takes, at most 4,096 key events of 64 MiB together, the
+  same at both ends. An identity with a longer log can't be joined
   by a code yet.
 - A flood of strangers can hold all eight connections of the kind. The one that has held a place longest then makes
   way for a newcomer, and the machine that sent the number makes way for nobody. A stranger that completes handshakes

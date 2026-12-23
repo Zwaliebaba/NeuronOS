@@ -759,13 +759,19 @@ bool KeyLog::IsAccepted(const Crypto::Hash256& _device) const noexcept
   return standing.isYours && !standing.isRemoved && !standing.isSuspended && std::ranges::find(m_withheld, _device) == m_withheld.end();
 }
 
-void KeyLog::Withhold(std::vector<Crypto::Hash256> _devices) noexcept
+void KeyLog::Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept
 {
+  m_withheldBy = _teller;
   if (m_withheld != _devices)
   {
     m_withheld = std::move(_devices);
     ++m_revision; // whoever goes by the devices that are accepted looks again
   }
+}
+
+const Crypto::Hash256& KeyLog::WithheldBy() const noexcept
+{
+  return m_withheldBy;
 }
 
 const std::vector<Crypto::Hash256>& KeyLog::Withheld() const noexcept

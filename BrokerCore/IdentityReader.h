@@ -73,6 +73,7 @@ private:
   OnRead m_onRead;
   std::optional<Encoding::DeviceKeys> m_keys;
   Encoding::KnownMachines m_machines;
+  Crypto::Hash256 m_withheldBy{};
   std::vector<Crypto::Hash256> m_withheld; // devices that this one was told are suspended when it joined
   std::optional<Encoding::MachineKeys> m_machineKeys;
   bool m_hasNoDeviceKeys = false;

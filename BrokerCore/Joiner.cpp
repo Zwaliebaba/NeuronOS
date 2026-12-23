@@ -298,7 +298,8 @@ bool Joiner::Take(Encoding::PeerAnswer&& _answer) noexcept
         attempt.eventBytes += event.record.size() + event.signatures.size();
         attempt.events.push_back(std::move(event));
       }
-      if (attempt.events.size() > JOIN_EVENTS_MAX || attempt.eventBytes > JOIN_EVENT_BYTES_MAX || (log->events.empty() && !log->isLast))
+      if (attempt.events.size() > PAIRING_LOG_EVENTS_MAX || attempt.eventBytes > PAIRING_LOG_BYTES_MAX ||
+          (log->events.empty() && !log->isLast))
       {
         return false;
       }
@@ -389,17 +390,6 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
     GiveUp("This machine was not added: more devices are suspended than it can keep in mind before its first sync.");
     return;
   }
-  std::optional<std::vector<std::uint8_t>> withheld;
-  if (!suspended.empty())
-  {
-    auto written = Encoding::WriteWithheldDevices({.devices = {suspended.begin(), suspended.end()}});
-    if (!written)
-    {
-      GiveUp("This machine was not added: it could not keep which devices are suspended.");
-      return;
-    }
-    withheld = std::move(*written);
-  }
   // R16: one log, for this one commit.
   const auto log = std::make_unique<KeyLog>(*identity);
   std::vector<Encoding::SignedRecord> kept;
@@ -436,6 +426,39 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   {
     GiveUp("This machine was not added: what it was handed does not add it to the identity whose code it showed.");
     return;
+  }
+  // Whoever handed the log over has to be a device of it: the one whose keys the code was of. Its name is kept with the
+  // names of the suspended devices, since only a round with that device ends the list. Another device of yours may be
+  // behind, and hold none of these suspensions.
+  const std::optional<Crypto::Hash256>& approverKeys = m_sessions.ApproverKeys();
+  std::optional<Crypto::Hash256> teller;
+  for (const Crypto::Hash256& member : log->Members())
+  {
+    const Encoding::AddDevice* added = log->FindDevice(member);
+    const auto name = added != nullptr
+                        ? Encoding::NameOf(added->signingKeys)
+                        : std::expected<Crypto::Hash256, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+    if (approverKeys && name && *name == *approverKeys && log->IsAccepted(member))
+    {
+      teller = member;
+    }
+  }
+  if (!teller)
+  {
+    GiveUp("This machine was not added: the device that answered it is no device of the identity whose code it showed.");
+    return;
+  }
+  suspended.erase(*device);
+  std::optional<std::vector<std::uint8_t>> withheld;
+  if (!suspended.empty())
+  {
+    auto written = Encoding::WriteWithheldDevices({.teller = *teller, .devices = {suspended.begin(), suspended.end()}});
+    if (!written)
+    {
+      GiveUp("This machine was not added: it could not keep which devices are suspended.");
+      return;
+    }
+    withheld = std::move(*written);
   }
   // The first working key, from the platform's generator (AGENTS.md R15), under a certificate that the keys this
   // machine was added with sign.

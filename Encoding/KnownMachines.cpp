@@ -37,6 +37,7 @@ std::expected<KnownMachines, EncodingFault> ReadKnownMachines(std::span<const st
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WithheldDevices>& _devices) noexcept
 {
+  DescribeName(_archive, _devices.teller);
   DescribeNames(_archive, _devices.devices, 1, WITHHELD_DEVICES_MAX);
 }
 

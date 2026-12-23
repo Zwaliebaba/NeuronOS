@@ -54,6 +54,12 @@ struct PairingOpening
   bool operator==(const PairingOpening&) const = default;
 };
 
+/// The key events of an identity as one device hands them to a machine that joins: what the one reads of its store
+/// and what the other takes, which are the same so that no log is handed over that can't be taken. Each end holds
+/// that much for one pairing. A log that is larger can't be joined by a code yet.
+inline constexpr std::size_t PAIRING_LOG_EVENTS_MAX = 4096;
+inline constexpr std::size_t PAIRING_LOG_BYTES_MAX = std::size_t{64} * 1024 * 1024;
+
 /// The commitment to an opening. Nothing where a key group does not encode.
 [[nodiscard]] std::optional<Crypto::Hash256> PairingCommitmentOf(const PairingOpening& _opening) noexcept;
 
