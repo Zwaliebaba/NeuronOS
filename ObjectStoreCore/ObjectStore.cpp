@@ -369,6 +369,7 @@ void ObjectStore::ReadBack() noexcept
 
 void ObjectStore::AdvanceRewrite() noexcept
 {
+  m_storage.CountDays(m_port.MonotonicNanoseconds(), m_port.WallClockNanoseconds());
   m_isRewriteToGoOn = !m_stopCall && m_storage.AdvanceRewrite(m_port.MonotonicNanoseconds());
   const auto report = m_storage.TakeRewriteReport();
   if (!report)
@@ -483,7 +484,7 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
     next.deadlineNanoseconds =
       std::min({m_sync.NextWakeNanoseconds(), m_broker->Calls().NextDeadlineNanoseconds(), m_runtime->Calls().NextDeadlineNanoseconds()});
     const bool isReadBackDue = !m_readingBack && m_openCalls.empty() && m_sync.Keeping().NextToReadBack();
-    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, m_storage.RewriteWakeNanoseconds());
+    next.deadlineNanoseconds = std::min({next.deadlineNanoseconds, m_storage.RewriteWakeNanoseconds(), m_storage.DaysWakeNanoseconds()});
     if (std::exchange(m_isFetchToAsk, false) || isReadBackDue || m_isRewriteToGoOn)
     {
       next.deadlineNanoseconds = 0; // the next one is read back in a turn of its own
