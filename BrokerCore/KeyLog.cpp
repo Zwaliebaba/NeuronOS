@@ -410,19 +410,25 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   return RecordVerdict::Taken;
 }
 
+bool KeyLog::IsCertificateRoomFull(const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::AddDevice* device = FindDevice(_device);
+  if (device == nullptr)
+  {
+    return false;
+  }
+  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
+  return count != m_certificateCounts.end() && count->second >= CERTIFICATES_PER_DEVICE_MAX;
+}
+
 bool KeyLog::CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept
 {
   if (m_certificates.contains(_certificate))
   {
     return true;
   }
-  const Encoding::AddDevice* device = FindDevice(_device);
-  if (device == nullptr)
-  {
-    return true; // the device itself may still come, and its room with it
-  }
-  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
-  return count == m_certificateCounts.end() || count->second < CERTIFICATES_PER_DEVICE_MAX;
+  // A device that is not known may still come, and its room with it.
+  return !IsCertificateRoomFull(_device);
 }
 
 bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept

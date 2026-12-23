@@ -124,6 +124,9 @@ public:
   [[nodiscard]] std::vector<Crypto::Hash256> DevicesThatWithdraw() const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
+  /// Whether the device's key has signed as many certificates as are held of one device. Its next one finds no place,
+  /// and neither does whatever it signs under that one.
+  [[nodiscard]] bool IsCertificateRoomFull(const Crypto::Hash256& _device) const noexcept;
   /// Whether a certificate is held or may still be taken: false when the device's room is full and it is not in it.
   /// What names such a certificate as its signer's is left aside and not waited for (ADR-076).
   [[nodiscard]] bool CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept;

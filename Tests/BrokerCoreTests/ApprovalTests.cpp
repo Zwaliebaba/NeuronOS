@@ -571,6 +571,60 @@ public:
     Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == false);
   }
 
+  // Whoever has a copy of the laptop's device key fills its room for certificates at the center. What the laptop then
+  // withdraws under its next certificate can't be checked there and is set aside, so the full room itself has to end
+  // what the laptop may end (review of P27, N5).
+  TEST_METHOD(ADeviceWhoseRoomForCertificatesIsFullEndsEverything)
+  {
+    Household house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Credential given = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {});
+    const auto certificate = [&house](std::uint64_t _count)
+    {
+      return Household::Signed(Encoding::CredentialKind::WorkingKeyCertificate,
+                               *Encoding::WriteWorkingKeyCertificate({.device = house.devices[LAPTOP].name,
+                                                                      .position = {},
+                                                                      .workingKeys = house.devices[LAPTOP].workingKey.Group(),
+                                                                      .issuedAtNanoseconds = WALL_START - HOUR + 1 + _count,
+                                                                      .expiresAtNanoseconds = WALL_START + 365 * DAY}),
+                               house.devices[LAPTOP].deviceKey);
+    };
+    std::vector<Credential> copies;
+    copies.reserve(BrokerCore::CERTIFICATES_PER_DEVICE_MAX);
+    for (std::size_t count = 0; count < BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      copies.push_back(certificate(count));
+    }
+    Household withNext = house;
+    withNext.devices[LAPTOP].certificate = certificate(BrokerCore::CERTIFICATES_PER_DEVICE_MAX);
+    withNext.devices[LAPTOP].certificateName = Encoding::NameOf(withNext.devices[LAPTOP].certificate);
+    const Credential withdrawn = withNext.Withdrawn(LAPTOP, matter);
+    const auto fill = [&copies](Books& _books)
+    {
+      const auto taken = _books.identity->credentials.Take(Household::Together(copies));
+      // The laptop's own certificate has a place, so the last copy finds none.
+      Assert::IsTrue(std::ranges::count(taken.verdicts, RecordVerdict::Taken) == BrokerCore::CERTIFICATES_PER_DEVICE_MAX - 1);
+    };
+    Books books(house);
+    books.Hold(given);
+    Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == false);
+    fill(books);
+    Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == true, L"the laptop's next withdrawal can't be checked here");
+    Assert::IsFalse(books.identity->credentials.WhatIsKnownToEnd({&matter, 1}).has_value(), L"nothing given now would count");
+    const auto aside = books.identity->credentials.Take(Household::Together({withNext.devices[LAPTOP].certificate, withdrawn}));
+    Assert::IsTrue(aside.verdicts == std::vector{RecordVerdict::Spent, RecordVerdict::Spent}, L"neither is kept or waited for");
+    // After a start the book holds what the store kept.
+    Books again(house);
+    again.Hold(given);
+    fill(again);
+    Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == true);
+    // Removing the device is the way out, and a new approval that names the removal.
+    again.TakeEvent(house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}));
+    const auto after = again.identity->credentials.WhatIsKnownToEnd({&matter, 1});
+    again.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, Held(after)));
+    Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == false);
+  }
+
   // An approval names the laptop's removal, and the other root key, which had not seen that removal, then replaces the key
   // that signed it. The removal is void and the laptop is yours again, so what it withdrew counts again too.
   TEST_METHOD(ReviewARemovalThatBecameVoidSavesNothing)

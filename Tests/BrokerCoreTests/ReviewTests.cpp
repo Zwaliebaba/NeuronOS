@@ -481,6 +481,38 @@ public:
     AreEqual(RecordVerdict::Spent, log->TakeEvent(house.Suspension(EDGE, LAPTOP, house.chains[LAPTOP].end)));
   }
 
+  // Fails: a device that was taken over shows one of your devices 64 certificates and another one 64 others. The first
+  // takes a token signed under one of its own and hands it on in good faith; the second answers "not yet" for good, so
+  // no round between the two honest devices counts as a sync, and removing the device changes nothing.
+  TEST_METHOD(ReviewATokenUnderACertificateWithoutAPlaceWaitsNowhere)
+  {
+    Household house;
+    const Household::Device edge = house.devices[EDGE];
+    const auto laptopLog = LogOf(house);
+    const auto centerLog = LogOf(house);
+    const Credential shown = CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY);
+    AreEqual(RecordVerdict::Taken, laptopLog->TakeCertificate(shown.item, shown.signatures));
+    for (std::size_t count = 1; count <= BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      const Credential other = CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY + count);
+      AreEqual(RecordVerdict::Taken, centerLog->TakeCertificate(other.item, other.signatures));
+    }
+    AreEqual(RecordVerdict::Spent, centerLog->TakeCertificate(shown.item, shown.signatures));
+    house.devices[EDGE].certificate = shown;
+    house.devices[EDGE].certificateName = Encoding::NameOf(shown);
+    const Encoding::Credentials token =
+      Household::Together({house.Token(EDGE, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE)});
+    BrokerCore::CredentialBook laptop(*laptopLog);
+    BrokerCore::CredentialBook center(*centerLog);
+    AreEqual(RecordVerdict::Taken, laptop.Take(token).verdicts.front());
+    const RecordVerdict before = center.Take(token).verdicts.front();
+    AreEqual(RecordVerdict::Taken,
+             centerLog->TakeEvent(house.RootEvent(Encoding::RemoveDevice{.device = edge.name, .cut = {}, .heir = {}, .keeps = {}})));
+    const RecordVerdict after = center.Take(token).verdicts.front();
+    Assert::IsTrue(after != RecordVerdict::NotYet, L"a removed device's token waits for a certificate that can't come");
+    Assert::IsTrue(before != RecordVerdict::NotYet, L"a token waits for a certificate that can't come");
+  }
+
   // Fails: the clock was still wrong when the first lowering was signed, and no right one is carried out after it.
   TEST_METHOD(ReviewALoweringToAWrongTimeIsPutRight)
   {
