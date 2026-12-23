@@ -420,11 +420,11 @@ void IdentityDesk::Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAns
       }
       made->name = Crypto::HashOf(Crypto::HashKind::KeyEvent, *bytes);
       made->event.record = std::move(*bytes);
-      made->event.signatures = local.signer->Sign(Encoding::LinkOf(local.Self(), _place, made->name));
+      made->event.signatures = local.signer->Sign(Encoding::LinkOf(local.Self(), _place, Encoding::LinkKind::KeyEvent, made->name));
       CommitPlan plan;
       plan.entries.emplace_back(Encoding::CommitKeyEvent{made->event.record});
       plan.entries.emplace_back(Encoding::CommitSignatures{made->event.signatures});
-      plan.item = made->name;
+      plan.item = Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyEvent, .name = made->name};
       return plan;
     },
     [this, made, onAnswer](CommitEnd&& _end)

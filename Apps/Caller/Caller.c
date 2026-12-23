@@ -3,8 +3,13 @@
 // The demonstrator's caller: it records one amount on the merge object, and prints each outcome and each change of the
 // object's state until the object owes nothing and is synced (Design/ActiveObjects.md, "The demonstrator"). The status
 // is 0 when it got there, and 1 when it did not.
+//
+// Where both machines write (the two-machine test, Design/Demonstrator.md), each runs it with one argument. "first"
+// records, and ends without waiting for the other machine, which may not be there yet. "second" also waits until the
+// tally it reads holds both records, which shows that the other machine's write arrived here.
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "Nc/NcWatch.h"
 #include "Tally/Tally.h"
@@ -43,7 +48,8 @@ static void EndLine(void)
   fflush(stdout);
 }
 
-static bool Read(Tally* _tally)
+/// Reads the tally into `_outValue`, which is left as it was when the call does not succeed.
+static bool Read(Tally* _tally, int64_t* _outValue)
 {
   int64_t value = 0;
   const NcResult result = TallyRead(_tally, CALL_WAIT_NANOSECONDS, &value);
@@ -51,6 +57,7 @@ static bool Read(Tally* _tally)
   if (result.outcome == NcOutcomeDone)
   {
     printf(", the tally is %lld", (long long)value);
+    *_outValue = value;
   }
   EndLine();
   return result.outcome == NcOutcomeDone;
@@ -92,8 +99,8 @@ static bool Record(Tally* _tally)
   return RecordOnce(_tally, &neverHappened) || (neverHappened && RecordOnce(_tally, &neverHappened));
 }
 
-/// Prints each state the object takes, until it owes nothing and is synced.
-static bool Watch(void)
+/// Prints each state the object takes, until it owes nothing, is synced and holds at least `_valueWanted`.
+static bool Watch(Tally* _tally, int64_t _valueWanted)
 {
   uint64_t version = 0;
   uint32_t quietCount = 0;
@@ -119,7 +126,11 @@ static bool Watch(void)
     EndLine();
     if (state.isNotYetSynced == 0 && state.pendingIntentCount == 0)
     {
-      return true;
+      int64_t value = 0;
+      if (_valueWanted == 0 || (Read(_tally, &value) && value >= _valueWanted))
+      {
+        return true;
+      }
     }
   }
   printf("caller: gave up waiting for a change");
@@ -127,13 +138,19 @@ static bool Watch(void)
   return false;
 }
 
-int main(void)
+int main(int _argumentCount, char** _arguments)
 {
+  const char* const part = _argumentCount > 0 ? _arguments[0] : "";
   Tally* const tally = NC_IMPORT(Tally);
-  if (!Read(tally) || !Record(tally) || !Read(tally))
+  int64_t value = 0;
+  if (!Read(tally, &value) || !Record(tally) || !Read(tally, &value))
   {
     return 1;
   }
-  const bool isSettled = Watch();
-  return Read(tally) && isSettled ? 0 : 1;
+  if (strcmp(part, "first") == 0)
+  {
+    return 0;
+  }
+  const bool isSettled = Watch(tally, strcmp(part, "second") == 0 ? 2 : 0);
+  return Read(tally, &value) && isSettled ? 0 : 1;
 }

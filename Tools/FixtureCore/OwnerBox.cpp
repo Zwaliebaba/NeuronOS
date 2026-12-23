@@ -159,23 +159,33 @@ std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, Fixt
   return *name;
 }
 
-std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
-                                                                    std::span<const std::uint8_t> _event) noexcept
+std::expected<std::vector<std::uint8_t>, FixtureFault> SignNameWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                           const Crypto::Hash256& _name) noexcept
 {
   const Crypto::SigningKey key(FixtureSecret(_seed, PurposeOf(_key)));
-  const auto name = Encoding::NameOf(GroupOf(key));
-  const Crypto::Hash256 subject = Crypto::HashOf(Crypto::HashKind::KeyEvent, _event);
+  const auto group = Encoding::NameOf(GroupOf(key));
   std::vector<std::uint8_t> signature(key.SignatureBytes());
-  if (!name || !key.Sign(subject, signature))
+  if (!group || !key.Sign(_name, signature))
   {
     return std::unexpected(FixtureFault::NotEncoded);
   }
-  Encoding::SignatureRecord record{.subject = subject, .groups = {}};
-  record.groups.push_back({.keyGroup = *name, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+  Encoding::SignatureRecord record{.subject = _name, .groups = {}};
+  record.groups.push_back({.keyGroup = *group, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
   auto signatures = Encoding::WriteSignatureRecord(record);
   if (!signatures)
   {
     return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(*signatures);
+}
+
+std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                    std::span<const std::uint8_t> _event) noexcept
+{
+  auto signatures = SignNameWithRootKey(_seed, _key, Crypto::HashOf(Crypto::HashKind::KeyEvent, _event));
+  if (!signatures)
+  {
+    return std::unexpected(signatures.error());
   }
   return Encoding::SignedRecord{.record = {_event.begin(), _event.end()}, .signatures = std::move(*signatures)};
 }

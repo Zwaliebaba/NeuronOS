@@ -22,6 +22,10 @@
 namespace Neuron::Encoding
 {
 
+template <> struct LastNumber<LinkKind>
+{
+  static constexpr LinkKind VALUE = LinkKind::BackupManifest;
+};
 template <> struct LastNumber<CredentialKind>
 {
   static constexpr CredentialKind VALUE = CredentialKind::Withdrawal;

@@ -121,6 +121,7 @@ PROJECTS = {
   "RuntimeService": "RuntimeService",
   "Instance": "Instance",
   "Fixture": "Tools/Fixture",
+  "StandIn": "Tools/StandIn",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
@@ -173,7 +174,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -294,6 +295,8 @@ ALLOWED_DEPENDENCIES = {
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Fixture": {"FixtureCore", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md).
+  "StandIn": {"FixtureCore", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Caller": {APP_COMPILER},

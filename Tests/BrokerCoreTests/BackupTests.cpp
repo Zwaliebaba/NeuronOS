@@ -103,9 +103,9 @@ struct Scene
       const Hash256 center = house.devices[CENTER].name;
       const Household::Chain& chain = machine.At(CENTER).store.chains.at(center);
       Encoding::BackedChain stretch{.device = center, .start = {}, .items = {}, .signatures = chain.signatures};
-      for (const Hash256& item : chain.items)
+      for (const Encoding::LinkedItem& item : chain.items)
       {
-        stretch.items.push_back({.name = item, .kind = Encoding::BackedLinkKind::Other});
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
       }
       part.records = {*Encoding::WriteBackupRecord(stretch)};
       part.chains = {{.device = center, .end = chain.end, .stretches = {Encoding::NameOfNodeItem(NodeItemKind::Record, part.records[0])}}};
@@ -304,7 +304,7 @@ struct Scene
           .device = stretch.device, .stretch = {.start = stretch.start, .items = {}}, .signatures = {stretch.signatures}};
         for (const Sync::StretchItem& item : stretch.items)
         {
-          taken.stretch.items.push_back(item.name);
+          taken.stretch.items.push_back({.kind = item.kind, .name = item.name});
         }
         const Encoding::ItemLink end = *Encoding::FollowChain(stretch.device, stretch.start, taken.stretch.items);
         const auto verdict = machine.AskAsStore(NEWCOMER, taken);
@@ -470,7 +470,7 @@ public:
     Assert::IsTrue(head.device == center && head.generation == 1);
     Assert::AreEqual(chain.end.number, head.entry.number);
     Assert::IsTrue(manifest.place.number == head.entry.number && manifest.place.previous == head.entry.previous);
-    const Hash256 link = Encoding::LinkOf(center, manifest.place, head.entry.item);
+    const Hash256 link = Encoding::LinkOf(center, manifest.place, Encoding::LinkKind::BackupManifest, head.entry.item);
     Assert::IsTrue(link == chain.end.hash);
     const auto signatures = Encoding::ReadSignatureRecord(head.signatures);
     Assert::IsTrue(signatures && signatures->subject == link);
@@ -610,10 +610,11 @@ public:
     const Household house;
     const Bytes record = *Encoding::WriteBackupRecord(
       Encoding::BackedCredentialList{.credentials = {{.credential = TestKey(93).Name(), .record = TestKey(94).Name()}}});
-    const auto written = Encoding::WriteBackupHead({.device = house.devices[CENTER].name,
-                                                    .generation = 1,
-                                                    .entry = {.number = 1, .item = TestKey(91).Name(), .previous = {}},
-                                                    .signatures = house.devices[CENTER].workingKey.Sign(TestKey(92).Name())});
+    const auto written = Encoding::WriteBackupHead(
+      {.device = house.devices[CENTER].name,
+       .generation = 1,
+       .entry = {.number = 1, .kind = Encoding::LinkKind::BackupManifest, .item = TestKey(91).Name(), .previous = {}},
+       .signatures = house.devices[CENTER].workingKey.Sign(TestKey(92).Name())});
     Assert::IsTrue(written.has_value());
     const Bytes& head = *written;
     const auto put = [](NodeItemKind _kind, const Bytes& _bytes)
@@ -759,7 +760,7 @@ public:
       Encoding::TakeChain taken{.device = center, .stretch = {.start = _stretch.start, .items = {}}, .signatures = {_stretch.signatures}};
       for (const Sync::StretchItem& item : _stretch.items)
       {
-        taken.stretch.items.push_back(item.name);
+        taken.stretch.items.push_back({.kind = item.kind, .name = item.name});
       }
       const auto answer = scene.machine.AskAsStore(NEWCOMER, taken);
       Assert::IsTrue(answer.outcome == Outcome::Done);
@@ -769,11 +770,11 @@ public:
     const Encoding::ItemLink firstEnd = *Encoding::FollowChain(center, first.start,
                                                                [&first]
                                                                {
-                                                                 std::vector<Hash256> names;
+                                                                 std::vector<Encoding::LinkedItem> names;
                                                                  names.reserve(first.items.size());
                                                                  for (const Sync::StretchItem& item : first.items)
                                                                  {
-                                                                   names.push_back(item.name);
+                                                                   names.push_back({.kind = item.kind, .name = item.name});
                                                                  }
                                                                  return names;
                                                                }());
@@ -1067,10 +1068,11 @@ public:
       const Household::Device& laptop = scene.house.devices[LAPTOP];
       const Encoding::ChainPlace place{.number = scene.house.chains[LAPTOP].end.number + 40, .previous = TestKey(95).Name()};
       const Hash256 item = TestKey(96).Name();
-      const Bytes head = *Encoding::WriteBackupHead({.device = laptop.name,
-                                                     .generation = 7,
-                                                     .entry = {.number = place.number, .item = item, .previous = place.previous},
-                                                     .signatures = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, item))});
+      const Bytes head = *Encoding::WriteBackupHead(
+        {.device = laptop.name,
+         .generation = 7,
+         .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = item, .previous = place.previous},
+         .signatures = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, item))});
       const NodeItemName name{.kind = NodeItemKind::Head, .name = Encoding::NameOfNodeItem(NodeItemKind::Head, head)};
       scene.checkpoint.store.items[{scene.house.identity, name}].bytes = head;
 
@@ -1209,10 +1211,11 @@ public:
     const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, added.record);
     const Encoding::ChainPlace place{.number = 40, .previous = TestKey(95).Name()};
     const Hash256 item = TestKey(96).Name();
-    const Bytes head = *Encoding::WriteBackupHead({.device = device,
-                                                   .generation = 30,
-                                                   .entry = {.number = place.number, .item = item, .previous = place.previous},
-                                                   .signatures = TestKey(79).Sign(Encoding::LinkOf(device, place, item))});
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = device,
+       .generation = 30,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = item, .previous = place.previous},
+       .signatures = TestKey(79).Sign(Encoding::LinkOf(device, place, Encoding::LinkKind::BackupManifest, item))});
     scene.checkpoint.store
       .items[{scene.house.identity, {.kind = NodeItemKind::Head, .name = Encoding::NameOfNodeItem(NodeItemKind::Head, head)}}]
       .bytes = head;
@@ -1236,13 +1239,13 @@ public:
     const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
     scene.backup.store.logs[scene.house.identity].push_back(suspension);
 
-    std::vector<Hash256> items = scene.house.chains[LAPTOP].items;
-    items.push_back(suspensionName);
+    std::vector<Encoding::LinkedItem> items = scene.house.chains[LAPTOP].items;
+    items.push_back({.kind = Encoding::LinkKind::KeyEvent, .name = suspensionName});
     const Encoding::ItemLink end = *Encoding::FollowChain(laptop.name, {}, items);
     Encoding::BackedChain stretch{.device = laptop.name, .start = {}, .items = {}, .signatures = suspension.signatures};
-    for (const Hash256& item : items)
+    for (const Encoding::LinkedItem& item : items)
     {
-      stretch.items.push_back({.name = item, .kind = Encoding::BackedLinkKind::Other});
+      stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
     }
     const auto keep = [&scene](NodeAt& _node, NodeItemKind _kind, const Bytes& _bytes)
     {
@@ -1263,11 +1266,12 @@ public:
                                                             .credentialLists = {},
                                                             .chains = {{.device = laptop.name, .end = end, .stretches = {stretchName}}},
                                                             .objects = {}}));
-    const Bytes signedLink = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, manifest));
-    const Bytes head = *Encoding::WriteBackupHead({.device = laptop.name,
-                                                   .generation = 1,
-                                                   .entry = {.number = place.number, .item = manifest, .previous = place.previous},
-                                                   .signatures = signedLink});
+    const Bytes signedLink = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = laptop.name,
+       .generation = 1,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = manifest, .previous = place.previous},
+       .signatures = signedLink});
     static_cast<void>(keep(scene.backup, NodeItemKind::Head, head));
     static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, head));
 
@@ -1287,8 +1291,10 @@ public:
                      .outcome == Outcome::Done);
     Assert::IsTrue(
       scene.machine
-        .AskAsStore(NEWCOMER,
-                    Encoding::TakeChain{.device = laptop.name, .stretch = {.start = end, .items = {manifest}}, .signatures = {signedLink}})
+        .AskAsStore(NEWCOMER, Encoding::TakeChain{.device = laptop.name,
+                                                  .stretch = {.start = end,
+                                                              .items = {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}},
+                                                  .signatures = {signedLink}})
         .outcome == Outcome::Done);
     const Encoding::RecoveryState state = scene.Verdict();
     Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified,
@@ -1369,24 +1375,24 @@ private:
       _node.store.items[{scene.house.identity, name}].bytes = _bytes;
       return name.name;
     };
-    const auto stretchOf = [](const Hash256& _device, const std::vector<Hash256>& _items, const Bytes& _signatures)
+    const auto stretchOf = [](const Hash256& _device, const std::vector<Encoding::LinkedItem>& _items, const Bytes& _signatures)
     {
       Encoding::BackedChain stretch{.device = _device, .start = {}, .items = {}, .signatures = _signatures};
-      for (const Hash256& item : _items)
+      for (const Encoding::LinkedItem& item : _items)
       {
-        stretch.items.push_back({.name = item, .kind = Encoding::BackedLinkKind::Other});
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
       }
       return *Encoding::WriteBackupRecord(stretch);
     };
 
     // The center went on after its backup, by one item, and the laptop has that from a sync.
-    std::vector<Hash256> centerItems = scene.house.chains[CENTER].items;
-    centerItems.push_back(owners.entry.item);
-    centerItems.push_back(TestKey(91).Name());
+    std::vector<Encoding::LinkedItem> centerItems = scene.house.chains[CENTER].items;
+    centerItems.push_back({.kind = Encoding::LinkKind::BackupManifest, .name = owners.entry.item});
+    centerItems.push_back({.kind = Encoding::LinkKind::Call, .name = TestKey(91).Name()});
     const Encoding::ItemLink centerEnd = *Encoding::FollowChain(center.name, {}, centerItems);
     Assert::AreEqual(owners.entry.number + 1, centerEnd.number);
     const Bytes centerSigned = center.workingKey.Sign(centerEnd.hash);
-    const std::vector<Hash256> laptopItems{TestKey(92).Name()};
+    const std::vector<Encoding::LinkedItem> laptopItems{{.kind = Encoding::LinkKind::Call, .name = TestKey(92).Name()}};
     const Encoding::ItemLink laptopEnd = *Encoding::FollowChain(laptop.name, {}, laptopItems);
     const Bytes laptopSigned = laptop.workingKey.Sign(laptopEnd.hash);
 
@@ -1410,17 +1416,18 @@ private:
                                     .credentialLists = {},
                                     .chains = chains,
                                     .objects = {}}));
-    const Bytes headSigned = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, manifest));
-    const Bytes head = *Encoding::WriteBackupHead({.device = laptop.name,
-                                                   .generation = 1,
-                                                   .entry = {.number = place.number, .item = manifest, .previous = place.previous},
-                                                   .signatures = headSigned});
+    const Bytes headSigned = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
+    const Bytes head = *Encoding::WriteBackupHead(
+      {.device = laptop.name,
+       .generation = 1,
+       .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = manifest, .previous = place.previous},
+       .signatures = headSigned});
     static_cast<void>(keep(scene.backup, NodeItemKind::Head, head));
     static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, head));
 
     // One manifest with a chain that is made up, and as many heads for it as push out the center's own.
-    std::vector<Hash256> forgedItems = scene.house.chains[CENTER].items;
-    forgedItems.push_back(TestKey(93).Name());
+    std::vector<Encoding::LinkedItem> forgedItems = scene.house.chains[CENTER].items;
+    forgedItems.push_back({.kind = Encoding::LinkKind::Call, .name = TestKey(93).Name()});
     const Encoding::ItemLink forgedEnd = *Encoding::FollowChain(center.name, {}, forgedItems);
     const Encoding::ChainPlace forgedPlace{.number = forgedEnd.number + 1, .previous = forgedEnd.hash};
     Assert::AreEqual(centerEnd.number, forgedPlace.number);
@@ -1438,11 +1445,13 @@ private:
                                   .objects = {}}));
     for (std::uint64_t index = 0; index != _forgedCount; ++index)
     {
-      const Bytes other =
-        *Encoding::WriteBackupHead({.device = center.name,
-                                    .generation = 2,
-                                    .entry = {.number = forgedPlace.number, .item = forged, .previous = forgedPlace.previous},
-                                    .signatures = {1, static_cast<std::uint8_t>(index)}});
+      const Bytes other = *Encoding::WriteBackupHead({.device = center.name,
+                                                      .generation = 2,
+                                                      .entry = {.number = forgedPlace.number,
+                                                                .kind = Encoding::LinkKind::BackupManifest,
+                                                                .item = forged,
+                                                                .previous = forgedPlace.previous},
+                                                      .signatures = {1, static_cast<std::uint8_t>(index)}});
       static_cast<void>(keep(scene.backup, NodeItemKind::Head, other));
       static_cast<void>(keep(scene.checkpoint, NodeItemKind::Head, other));
     }
@@ -1462,8 +1471,8 @@ private:
       scene.machine
         .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials({.items = {center.certificate, laptop.certificate}})})
         .outcome == Outcome::Done);
-    const auto take =
-      [&scene](const Hash256& _device, const Encoding::ItemLink& _start, const std::vector<Hash256>& _items, const Bytes& _signed)
+    const auto take = [&scene](const Hash256& _device, const Encoding::ItemLink& _start, const std::vector<Encoding::LinkedItem>& _items,
+                               const Bytes& _signed)
     {
       const Encoding::ItemLink end = *Encoding::FollowChain(_device, _start, _items);
       const auto taken = scene.machine.AskAsStore(
@@ -1472,7 +1481,7 @@ private:
     };
     take(center.name, {}, centerItems, centerSigned);
     take(laptop.name, {}, laptopItems, laptopSigned);
-    take(laptop.name, laptopEnd, {manifest}, headSigned);
+    take(laptop.name, laptopEnd, {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}, headSigned);
     scene.Wait(300 * SECOND); // a head that does not hold is given up every two seconds
     const auto state = scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
     Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified,
