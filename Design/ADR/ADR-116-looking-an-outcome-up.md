@@ -47,6 +47,10 @@ a component asks, who may answer what, and when the handle is freed.
 - **The broker checks it as it checks a retry**, afresh: signature, device, capability. A suspended or removed device
   learns nothing, not even that there is a record.
 - **The broker tells the runtime whether this device is the one the write was first sent to** (`isBoundHere`).
+- **A retry carries that device too.** A device it was not first sent to, the heir of a removed one above all, runs no
+  retry it has no record of, and answers *needs checking* ([Failure.md](../Failure.md#intents-and-safe-retries)). The
+  runtime took itself for the first receiver of every retry until now. Whether a device decides the object as an heir
+  would be the wrong question: a write first sent to the heir itself, and lost, is safe to run there.
 
 ### What a receiver answers
 

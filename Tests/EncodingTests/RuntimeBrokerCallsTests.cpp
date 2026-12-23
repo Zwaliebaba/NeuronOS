@@ -127,7 +127,8 @@ public:
                                    .capability = GrantedUntil(),
                                    .interfaceHash = Name(0x71),
                                    .operation = 3,
-                                   .purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS},
+                                   .purpose =
+                                     Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)},
                                    .evidence = Encoding::EvidencePolicy::Yours,
                                    .fingerprint = Name(0x78),
                                    .isBoundHere = true,
@@ -139,8 +140,10 @@ public:
     lookUp.isBoundHere = false;
     lookUp.passedHandles.clear();
     RequireSample(SAMPLE_SERVE_LOOK_UP, Encoding::BrokerToRuntime{lookUp}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
-    // Nothing else is served by a device the intent is not bound to.
+    // Beside these two, nothing is served by a device the intent is not bound to.
     lookUp.purpose = call.purpose;
+    Assert::IsTrue(Encoding::WriteBrokerToRuntime(lookUp).has_value());
+    lookUp.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToRuntime(lookUp));
     RequireSample(SAMPLE_VIEW_CHANGED, Encoding::BrokerToRuntime{Encoding::ViewChanged{.view = 7}}, Encoding::WriteBrokerToRuntime,
                   Encoding::ReadBrokerToRuntime);
@@ -155,7 +158,7 @@ public:
   TEST_METHOD(OnlyAFirstSendKeepsSomething)
   {
     Encoding::SendCall call = SampleFirstSend();
-    call.purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS};
+    call.purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBroker(call));
     call.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBroker(call));

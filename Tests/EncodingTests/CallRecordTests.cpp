@@ -46,7 +46,7 @@ using PCode::Outcome;
 [[nodiscard]] CallRecord MachineRetry()
 {
   CallRecord call = MachineRead();
-  call.purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+  call.purpose = Encoding::Retry{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS, .boundTo = Name(0x77)};
   call.route.capability = {.object = Name(0x74), .delegation = Encoding::Delegation{.token = Name(0x75), .hostingDecision = Name(0x76)}};
   call.route.passedHandles = {{.object = Name(0x73), .delegation = {}}};
   return call;

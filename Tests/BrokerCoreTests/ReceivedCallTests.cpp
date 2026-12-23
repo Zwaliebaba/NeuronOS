@@ -364,6 +364,19 @@ public:
     Assert::IsFalse(served[2].isBoundHere, L"the caller says that it was sent to another device");
   }
 
+  TEST_METHOD(TheRuntimeIsToldWhetherARetryWasFirstSentHere)
+  {
+    for (const std::size_t boundTo : {std::size_t{CENTER}, std::size_t{LAPTOP}})
+    {
+      Scene scene;
+      Encoding::CallRecord retry = scene.Call();
+      retry.purpose =
+        Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[boundTo].name};
+      Assert::IsTrue(scene.Send(scene.Sign(retry)).outcome == Outcome::Done);
+      Assert::AreEqual(boundTo == CENTER, scene.machine.At(0).served.back().isBoundHere);
+    }
+  }
+
   TEST_METHOD(ACallWhoseTokenIsNowhere)
   {
     Scene scene;
@@ -468,7 +481,8 @@ public:
       call.route.answerBytesMax = 1010; // the runtime's answer fits in it, and the record of it does not
       if (!isRead)
       {
-        call.purpose = Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY};
+        call.purpose =
+          Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[CENTER].name};
       }
       const Encoding::AnswerRecord answer = scene.Send(scene.Sign(call));
       Assert::IsFalse(answer.outcome == Outcome::Done);

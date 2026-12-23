@@ -213,8 +213,10 @@ void CallReceiving::Serve(const std::shared_ptr<Received>& _received) noexcept
   serve.evidence = call.evidence;
   serve.fingerprint = *fingerprint;
   // Which device the intent was first sent to is the caller's to say, beneath its signature (ADR-116).
+  const auto* const retry = std::get_if<Encoding::Retry>(&call.purpose);
   const auto* const lookUp = std::get_if<Encoding::LookUp>(&call.purpose);
-  serve.isBoundHere = lookUp == nullptr || lookUp->boundTo == m_parts.identity.Self();
+  const Crypto::Hash256& self = m_parts.identity.Self();
+  serve.isBoundHere = (retry == nullptr || retry->boundTo == self) && (lookUp == nullptr || lookUp->boundTo == self);
   serve.values = std::move(call.values);
   auto record = Encoding::WriteBrokerToRuntime(std::move(serve));
   if (!record)

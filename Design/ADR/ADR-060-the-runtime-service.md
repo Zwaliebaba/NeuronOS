@@ -194,9 +194,9 @@ keeps through a crash.
 
 ## Open
 
-- **This device is always taken as the receiver an intent is bound to.** `ServeCall` does not say
-  whether it is an heir, and what an heir may answer is among the findings of ADR-032 that the owner
-  is deciding. Nothing for them is built here.
+- **An heir reads none of what the removed device answered.** `ServeCall` says whether an intent was
+  first sent here, and a retry that was not is run by nobody without a record
+  ([ADR-116](ADR-116-looking-an-outcome-up.md)).
 - **Nothing is forgotten.** Served intents and activation records stay for ever, and the rules are
   given a "forgotten through" of zero. Forgetting needs the time floor, which the runtime does not
   have: it reads the port's wall clock.

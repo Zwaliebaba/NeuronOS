@@ -108,6 +108,10 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   call.purpose = _send.purpose;
   call.fingerprint = Crypto::HashOf(Crypto::HashKind::Request, _send.values);
   call.values = _send.values;
+  if (const auto* retry = std::get_if<Encoding::Retry>(&_send.purpose))
+  {
+    call.isBoundHere = retry->boundTo == EDGE;
+  }
   if (const auto* lookUp = std::get_if<Encoding::LookUp>(&_send.purpose))
   {
     call.isBoundHere = lookUp->boundTo == EDGE;

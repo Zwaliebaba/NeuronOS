@@ -837,10 +837,10 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
   const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
                                  .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
-  // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and in the first stage
-  // no device is an heir, so this one is the receiver the intent is bound to.
-  switch (
-    Rules::JudgeRequest(request, RecordOf(_serving.served, _serving.hasRecord, _serving.record), Rules::ReceiverRole::Bound, true, time))
+  // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and it says whether
+  // the intent was first sent here. If not, only a retry or a lookup comes, and neither starts the work.
+  const Rules::ReceiverRole role = _serving.call.isBoundHere ? Rules::ReceiverRole::Bound : Rules::ReceiverRole::Other;
+  switch (Rules::JudgeRequest(request, RecordOf(_serving.served, _serving.hasRecord, _serving.record), role, true, time))
   {
   case Rules::IntentDecision::Start:
     if (_serving.hasRecord && _serving.record.fingerprint != _serving.call.fingerprint)
@@ -2657,7 +2657,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
     }
     else if (callOut.isRetrySend)
     {
-      send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = callOut.endsAtNanoseconds};
+      send.purpose = Encoding::Retry{.intent = derived, .endsAtNanoseconds = callOut.endsAtNanoseconds, .boundTo = receiver};
     }
     else
     {
@@ -3001,7 +3001,9 @@ void RuntimeCore::SendKept(Kept& _kept) noexcept
   const Crypto::Hash256 name = KeptIntentName(_kept.record.intent);
   if (_kept.record.wasSent)
   {
-    send.purpose = Encoding::Retry{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.record.endsAtNanoseconds};
+    send.purpose = Encoding::Retry{.intent = _kept.record.intent,
+                                   .endsAtNanoseconds = _kept.record.endsAtNanoseconds,
+                                   .boundTo = _kept.record.receiver.value_or(send.receiver)};
   }
   else
   {

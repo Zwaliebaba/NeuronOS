@@ -519,7 +519,8 @@ public:
     asked.rig.PutClockBack(300 * ONE_SECOND);
     const CallerAnswer late = asked.Ask(asked.FirstCall());
     Assert::IsTrue(IsNever(late.outcome, late.detail), L"the late copy is told the same");
-    const CallerAnswer retry = asked.Ask(asked.Call(Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = asked.endsAtNanoseconds}));
+    const CallerAnswer retry =
+      asked.Ask(asked.Call(Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = asked.endsAtNanoseconds, .boundTo = EDGE}));
     Assert::IsTrue(IsNever(retry.outcome, retry.detail), L"and so is a retry");
     const CallerAnswer again = asked.LookUp();
     Assert::IsTrue(IsNever(again.outcome, again.detail), L"and a lookup before the end, as the clock now has it");
@@ -551,6 +552,22 @@ public:
     asked.rig.PutClockBack(100 * ONE_SECOND);
     Assert::IsTrue(asked.Ask(asked.FirstCall()).outcome == PCode::Outcome::Done, L"the write is done");
     Assert::IsTrue(asked.Ask(elsewhere).outcome == PCode::Outcome::Done, L"with one it says what happened");
+  }
+
+  TEST_METHOD(ARetryThatWasFirstSentElsewhereIsNotRunWithoutARecord)
+  {
+    // The heir of a removed device decides its objects, and may lack what that device did.
+    Asked asked;
+    Encoding::ServeCall retry =
+      asked.Call(Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = asked.endsAtNanoseconds, .boundTo = CENTRAL});
+    retry.isBoundHere = false;
+    Assert::IsTrue(asked.Ask(retry).outcome == PCode::Outcome::NeedsChecking, L"it may have been done there");
+    Assert::IsTrue(asked.world.started.empty() && asked.world.VersionCount(TALLY) == 0, L"nothing was started");
+    // One that was first sent to the heir itself, and got lost, is run.
+    const CallerAnswer own =
+      asked.Ask(asked.Call(Encoding::Retry{.intent = INTENT, .endsAtNanoseconds = asked.endsAtNanoseconds, .boundTo = EDGE}));
+    Assert::IsTrue(own.outcome == PCode::Outcome::Done, L"nobody else can have done it");
+    Assert::IsTrue(asked.Ask(retry).outcome == PCode::Outcome::Done, L"with a record it answers any retry");
   }
 
   TEST_METHOD(WhatMayHaveBeenForgottenStaysUnknown)

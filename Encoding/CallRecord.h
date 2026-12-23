@@ -48,6 +48,7 @@ struct Retry
 {
   Crypto::Hash256 intent{};
   std::uint64_t endsAtNanoseconds = 0;
+  Crypto::Hash256 boundTo{}; // the device the intent was first sent to. Another, an heir too, runs no retry it has no record of
 
   bool operator==(const Retry&) const = default;
 };
