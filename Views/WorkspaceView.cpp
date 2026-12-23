@@ -600,7 +600,10 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
   {
     for (const ShownDevice& device : _workspace.devices)
     {
-      if (MayHost(device) && !std::ranges::contains(_object.hostings, device.device, &ShownHosting::host))
+      // The broker refuses any other place for an object that one device decides, and it would only say so after the
+      // person has approved it.
+      const bool isItsPlace = !_object.hasOnePlace || device.isThisDevice;
+      if (isItsPlace && MayHost(device) && !std::ranges::contains(_object.hostings, device.device, &ShownHosting::host))
       {
         row.Add({.control = Control::Host, .first = _object.object, .second = device.device},
                 Filled("Let {} run it{}", {DeviceWords(_workspace, device.device),

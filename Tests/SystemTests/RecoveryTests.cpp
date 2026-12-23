@@ -22,6 +22,8 @@
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/StandInProgram.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <algorithm>
 #include <array>
@@ -57,7 +59,7 @@ struct Desk
 {
   struct Asked
   {
-    Bytes request; // an OwnerRequest
+    Encoding::RuntimeToBroker request; // what the person asks, or a call the runtime would make
     bool isSent = false;
     bool hasEnded = false;
     std::optional<Encoding::RuntimeToBrokerAnswer> answer;
@@ -176,7 +178,7 @@ private:
         {
           continue;
         }
-        auto record = Encoding::WriteRuntimeToBroker(Encoding::OwnerAsks{asked->request});
+        auto record = Encoding::WriteRuntimeToBroker(asked->request);
         const auto call =
           record ? broker->second->Calls().Call(std::move(*record), ANSWER_BYTES_MAX, m_port.MonotonicNanoseconds() + CALL_NANOSECONDS)
                  : std::unexpected(Ipc::CallFault::TooLarge);
@@ -217,7 +219,7 @@ private:
 class RuntimeOrScreen final : public Platform::Program
 {
 public:
-  using Find = std::function<Desk*(const Platform::Port&)>;
+  using Find = std::function<Desk*(const Platform::Port&, bool&)>;
 
   RuntimeOrScreen(Platform::Port& _port, Find _find) noexcept
     : m_port(_port),
@@ -227,7 +229,13 @@ public:
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override
   {
-    if (Desk* desk = m_find(m_port))
+    bool isTestPackage = false;
+    Desk* desk = m_find(m_port, isTestPackage);
+    if (isTestPackage)
+    {
+      m_program = std::make_unique<FixtureCore::StandInProgram>(m_port);
+    }
+    else if (desk != nullptr)
     {
       m_program = std::make_unique<Screen>(m_port, *desk);
     }
@@ -285,9 +293,12 @@ public:
     Add<BrokerCore::Broker>("Broker");
     Add<PlacementCore::PlacementService>("Placement");
     Add<InstanceCore::InstanceProgram>("Instance");
-    m_simulation.AddProgram(
-      "RuntimeService", [this](Platform::Port& _port)
-      { return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking) { return DeskOf(_asking); }); });
+    m_simulation.AddProgram("RuntimeService",
+                            [this](Platform::Port& _port)
+                            {
+                              return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking, bool& _outIsStandIn)
+                                                                       { return DeskOf(_asking, _outIsStandIn); });
+                            });
     m_simulation.AddProgram("Fixture", {});
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -347,6 +358,32 @@ public:
   {
     m_hasScreen[Index(_at)] = true;
   }
+  /// From its next start on, the test package's stand-in runs there in the runtime's place, and asks what the fixture
+  /// tool leaves for it now. The installation is stopped, or was never started.
+  void PutStandIn(At _at, FixtureCore::StandInRole _role)
+  {
+    const auto script = FixtureCore::MakeStandInScript({.role = _role,
+                                                        .seed = FIXTURE_SEED,
+                                                        .identity = Fixture().names.identity,
+                                                        .backupAddress = AddressOf(At::BackupNode),
+                                                        .checkpointAddress = AddressOf(At::CheckpointNode)});
+    Assert::IsTrue(script.has_value());
+    OnStoppedStore(_at, [&script](Platform::Port& _port)
+                   { Assert::IsTrue(FixtureCore::LeaveStandInScript(_port, *script, 30 * SECOND).has_value()); });
+    m_hasStandIn[Index(_at)] = true;
+  }
+  [[nodiscard]] std::vector<Hash256> ChangeNamesOfStopped(At _at)
+  {
+    std::vector<Hash256> names;
+    OnStoppedStore(_at,
+                   [&names](Platform::Port& _port)
+                   {
+                     const auto read = FixtureCore::ReadChangeNames(_port, 30 * SECOND);
+                     Assert::IsTrue(read.has_value());
+                     names = *read;
+                   });
+    return names;
+  }
   void Wait(std::uint64_t _nanoseconds)
   {
     static_cast<void>(m_simulation.RunUntil([] { return false; }, _nanoseconds));
@@ -390,8 +427,13 @@ public:
 
   [[nodiscard]] Encoding::OwnerAnswer AskOnce(At _at, const Encoding::BackupRequest& _request)
   {
+    return AskDesk(_at, Encoding::OwnerDesk::Backup, *Encoding::WriteBackupRequest(_request));
+  }
+  /// What the runtime would ask the broker, from the stand-in that sits in its place.
+  [[nodiscard]] Encoding::RuntimeToBrokerAnswer AskAsRuntime(At _at, Encoding::RuntimeToBroker _request)
+  {
     auto asked = std::make_shared<Desk::Asked>();
-    asked->request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Backup, .body = *Encoding::WriteBackupRequest(_request)});
+    asked->request = std::move(_request);
     m_desks[Index(_at)].asked.push_back(asked);
     if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, std::uint64_t{5} * 60 * SECOND))
     {
@@ -399,9 +441,14 @@ public:
     }
     if (!asked->answer)
     {
-      Fail("a broker did not answer what the person asked");
+      Fail("a broker did not answer what it was asked");
     }
-    const Encoding::RuntimeToBrokerAnswer& answer = *asked->answer;
+    return *asked->answer;
+  }
+  [[nodiscard]] Encoding::OwnerAnswer AskDesk(At _at, Encoding::OwnerDesk _desk, Bytes _body)
+  {
+    const Encoding::RuntimeToBrokerAnswer answer =
+      AskAsRuntime(_at, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)})});
     if (answer.outcome != PCode::Outcome::Done)
     {
       return {.outcome = answer.outcome, .detail = answer.detail, .body = {}};
@@ -439,7 +486,45 @@ public:
     return std::get<Result>(*result);
   }
 
+  /// What the person asks about the devices, with a root key in hand (ADR-076).
+  template <class Result> [[nodiscard]] Result DoneAtIdentityDesk(At _at, const Encoding::IdentityRequest& _request)
+  {
+    Encoding::OwnerAnswer answer = AskDesk(_at, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+    for (int attempt = 0; attempt < 200 && answer.outcome != PCode::Outcome::Done; ++attempt)
+    {
+      Wait(SECOND / 4); // its view of the log is not fresh until it has read a node's to the end
+      answer = AskDesk(_at, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+    }
+    if (answer.outcome != PCode::Outcome::Done)
+    {
+      Fail(std::format("a broker refused what the person asked about the devices: outcome {}, detail {}",
+                       static_cast<unsigned>(answer.outcome), answer.detail));
+    }
+    const auto result = Encoding::ReadIdentityResult(answer.body);
+    if (!result || !std::holds_alternative<Result>(*result))
+    {
+      Fail("a broker answered the person with another result");
+    }
+    return std::get<Result>(*result);
+  }
+
   // ── What their stores hold ──
+
+  /// Every entry a machine's store holds, in the order it took them.
+  [[nodiscard]] std::vector<Encoding::StoreEntry> EntriesAt(At _at) const
+  {
+    std::vector<Encoding::StoreEntry> entries;
+    for (const Bytes& bytes : StoreRecordsOf(_at))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      if (commit != nullptr)
+      {
+        entries.insert(entries.end(), commit->entries.begin(), commit->entries.end());
+      }
+    }
+    return entries;
+  }
 
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const
   {
@@ -518,6 +603,15 @@ private:
   {
     m_simulation.AddProgram(_name, [](Platform::Port& _port) { return std::make_unique<Service>(_port); });
   }
+  template <class Use> void OnStoppedStore(At _at, const Use& _use)
+  {
+    const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const Bytes installation(HOME.begin(), HOME.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    _use(port);
+    m_simulation.Crash(process);
+  }
   void WriteFixture(At _at, const std::vector<Bytes>& _records)
   {
     const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
@@ -528,7 +622,7 @@ private:
     m_simulation.Crash(process);
   }
   /// The desk of the machine that process runs on, if the stand-in for the screen is to run there.
-  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port)
+  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port, bool& _outIsStandIn)
   {
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -536,6 +630,7 @@ private:
       {
         if (&m_simulation.PortOf(process) == &_port)
         {
+          _outIsStandIn = m_hasStandIn[index];
           return m_hasScreen[index] ? &m_desks[index] : nullptr;
         }
       }
@@ -548,6 +643,7 @@ private:
   std::array<SimulatedPlatform::MachineNumber, MACHINE_COUNT> m_machines{};
   std::array<SimulatedPlatform::ProcessNumber, MACHINE_COUNT> m_launchers{};
   std::array<bool, MACHINE_COUNT> m_hasScreen{};
+  std::array<bool, MACHINE_COUNT> m_hasStandIn{};
   std::array<Desk, MACHINE_COUNT> m_desks;
 };
 
@@ -703,6 +799,105 @@ public:
       homes.Fail(std::format("{} of {} changes did not come back", missingCount, held.size()));
     }
     Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_DEVICE_KEYS).has_value(), L"the machine has no device keys");
+
+    // P48 (ADR-129). The lost devices are removed, and the new device is the center's heir. The center's chain holds
+    // the manifest of its backup, which no store keeps an item for, and the heir's start is above it all the same.
+    const FixtureCore::FixtureNames& names = Fixture().names;
+    const auto rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One);
+    const auto remove = [&homes, &rootKey](const Hash256& _device, bool _isInherited)
+    {
+      const auto prepared = homes.DoneAtIdentityDesk<Encoding::EventPrepared>(
+        At::Newcomer, Encoding::AskPrepare{.rootKey = *rootKey,
+                                           .wish = Encoding::RemoveWish{.device = _device, .isInherited = _isInherited, .keeps = {}}});
+      const auto submitted = homes.DoneAtIdentityDesk<Encoding::EventSubmitted>(
+        At::Newcomer, Encoding::AskSubmit{{.record = prepared.event,
+                                           .signatures = RootSignature(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))}});
+      if (submitted.verdict != Encoding::RecordVerdict::Taken || !submitted.counts)
+      {
+        homes.Fail("the removal of a lost device was not taken");
+      }
+      return std::get<Encoding::RemoveDevice>(Encoding::ReadKeyEvent(prepared.event)->body);
+    };
+    const Encoding::RemoveDevice removed = remove(names.centerDevice, true);
+    std::uint64_t manifestNumber = 0;
+    std::uint64_t lastWriteNumber = 0;
+    Hash256 head = names.centralObject;
+    for (const Encoding::StoreEntry& entry : homes.EntriesAt(At::Newcomer))
+    {
+      if (const auto* link = std::get_if<Encoding::ChainLinkEntry>(&entry))
+      {
+        const bool isManifest = link->device == names.centerDevice && link->link.kind == Encoding::LinkKind::BackupManifest;
+        manifestNumber = isManifest ? std::max(manifestNumber, link->link.number) : manifestNumber;
+      }
+      else if (const auto* stored = std::get_if<Encoding::ChangeEntry>(&entry))
+      {
+        const auto change = Encoding::ReadChange(stored->change);
+        const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+        if (write != nullptr && write->object == names.centralObject && change->place.number > lastWriteNumber)
+        {
+          lastWriteNumber = change->place.number;
+          head = Crypto::HashOf(Crypto::HashKind::Change, stored->change);
+        }
+      }
+    }
+    if (!removed.heir || manifestNumber == 0 || removed.heir->start.number < manifestNumber || removed.heir->start != removed.cut)
+    {
+      homes.Fail(std::format("the heir starts at {} of the lost device's chain, whose backup is at {} and whose cut is at {}",
+                             removed.heir ? removed.heir->start.number : 0, manifestNumber, removed.cut.number));
+    }
+    Logger::WriteMessage(std::format("the heir starts at link {} of the lost center's chain; its backup's manifest is link {} and its last "
+                                     "write to the object it decided is link {}\n",
+                                     removed.heir->start.number, manifestNumber, lastWriteNumber)
+                           .c_str());
+    static_cast<void>(remove(names.edgeDevice, false));
+
+    // And it writes on in the object that the lost center decided, after the last of the center's writes.
+    const auto written = homes.AskAsRuntime(At::Newcomer, Encoding::CommitVersion{.object = names.centralObject,
+                                                                                  .follows = {head},
+                                                                                  .delegation = {},
+                                                                                  .intent = {},
+                                                                                  .objectType = FixtureCore::OBJECT_TYPE_CENTRAL,
+                                                                                  .contentVersion = 1,
+                                                                                  .chunks = {},
+                                                                                  .served = {},
+                                                                                  .kept = {}});
+    if (written.outcome != PCode::Outcome::Done)
+    {
+      homes.Fail(std::format("the heir's write after change {} of the center was refused: outcome {}, detail {}", lastWriteNumber,
+                             static_cast<unsigned>(written.outcome), written.detail));
+    }
+  }
+
+  // The two-machine test (Design/Demonstrator.md): the same, with the program its package puts in the runtime's place.
+  TEST_METHOD(TheTwoMachinePackagesStandInBacksUpAndRecovers)
+  {
+    Homes homes{1};
+    for (const At node : {At::BackupNode, At::CheckpointNode})
+    {
+      homes.PutStandIn(node, node == At::BackupNode ? FixtureCore::StandInRole::BackupNode : FixtureCore::StandInRole::CheckpointNode);
+      homes.Launch(node);
+      homes.RequireSaid(node, "this node serves the center's device now", 60 * SECOND);
+    }
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    const std::vector<Hash256> held = homes.ChangeNamesOfStopped(At::Center);
+    Assert::IsTrue(held.size() >= 2, L"the center held nothing to lose");
+
+    homes.PutStandIn(At::Center, FixtureCore::StandInRole::Center);
+    homes.Launch(At::Center);
+    homes.RequireSaid(At::Center, "the backup is whole on the nodes", 300 * SECOND);
+    homes.Lose(At::Center);
+    homes.Lose(At::Edge);
+
+    homes.PutStandIn(At::Newcomer, FixtureCore::StandInRole::Recover);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, "recovered. The backup is verified, and this device may write", 600 * SECOND);
+    homes.Stop(At::Newcomer);
+    const std::vector<Hash256> back = homes.ChangeNamesOfStopped(At::Newcomer);
+    Assert::IsTrue(std::ranges::includes(back, held), L"a change the center held did not come back");
   }
 
   TEST_METHOD(WithoutTheCheckpointNodeTheBackupStaysUnknownAndReadOnly)

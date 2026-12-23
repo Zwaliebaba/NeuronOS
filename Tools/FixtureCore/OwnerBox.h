@@ -66,6 +66,10 @@ private:
   FixtureSeed m_seed;
 };
 
+/// The signature record of a fixture's root key over a name: what a key event or a backup permit is submitted with.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault> SignNameWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                                         const Crypto::Hash256& _name) noexcept;
+
 /// A prepared key event with the signature of a fixture's root key, as it is submitted.
 [[nodiscard]] std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
                                                                                   std::span<const std::uint8_t> _event) noexcept;

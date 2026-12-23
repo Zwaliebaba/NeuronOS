@@ -59,12 +59,13 @@ inline constexpr std::uint64_t LATER_NANOSECONDS = START_NANOSECONDS + HOUR_NANO
 
 [[nodiscard]] inline Encoding::ChainEntry SomeChainEntry()
 {
-  return {.number = 8, .item = Name(0x48), .previous = Name(0x47)};
+  return {.number = 8, .kind = Encoding::LinkKind::Call, .item = Name(0x48), .previous = Name(0x47)};
 }
 
 [[nodiscard]] inline Encoding::ChainStretch SomeStretch()
 {
-  return {.start = Link(7, 0x47), .items = {Name(0x48), Name(0x49)}};
+  return {.start = Link(7, 0x47),
+          .items = {{.kind = Encoding::LinkKind::Call, .name = Name(0x48)}, {.kind = Encoding::LinkKind::Change, .name = Name(0x49)}}};
 }
 
 [[nodiscard]] inline Encoding::SignedRecord SignedEvent()

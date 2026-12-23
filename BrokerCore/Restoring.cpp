@@ -559,7 +559,8 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
                         return;
                       }
                       found->manifest = std::move(*manifest);
-                      found->manifestLink = Encoding::LinkOf(_device, found->manifest.place, tried.entry.item);
+                      found->manifestLink =
+                        Encoding::LinkOf(_device, found->manifest.place, Encoding::LinkKind::BackupManifest, tried.entry.item);
                       LoadList(_device, number, 0);
                     });
 }
@@ -660,10 +661,11 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
                       ChainTable& table = found->chains.back();
                       const auto chain = _read == Read::Whole ? RecordOf<Encoding::BackedChain>(_bytes) : std::nullopt;
                       const Encoding::ItemLink start = table.stretches.empty() ? Encoding::ItemLink{} : table.stretches.back().end;
-                      std::vector<Crypto::Hash256> items;
+                      std::vector<Encoding::LinkedItem> items;
+                      items.reserve(chain ? chain->items.size() : 0);
                       for (const Encoding::BackedLink& link : chain ? chain->items : std::vector<Encoding::BackedLink>{})
                       {
-                        items.push_back(link.name);
+                        items.push_back({.kind = link.kind, .name = link.name});
                       }
                       const auto followed = chain && chain->device == end.device && chain->start == start
                                               ? Encoding::FollowChain(end.device, start, items)
@@ -865,8 +867,11 @@ void Restoring::CompareNext(const std::shared_ptr<Comparing>& _comparing) noexce
                           Sync::Stretch stretch{.device = chain->device, .start = chain->start, .items = {}, .signatures = {}};
                           for (const Encoding::BackedLink& link : chain->items)
                           {
-                            // The numbers are the same ones (Encoding/BackupRecords.h, BackedLinkKind).
-                            stretch.items.push_back({.name = link.name, .kind = static_cast<Sync::LinkedKind>(link.kind)});
+                            // The kind is the one in the link, so a backup that says another gives links nobody
+                            // signed. Given is what a store gives another: a change or a key event that was held.
+                            const bool isGiven =
+                              link.isHeld && (link.kind == Encoding::LinkKind::Change || link.kind == Encoding::LinkKind::KeyEvent);
+                            stretch.items.push_back({.name = link.name, .kind = link.kind, .isGiven = isGiven});
                           }
                           stretch.signatures = std::move(chain->signatures);
                           _comparing->bytes += stretch.items.size() * 40 + stretch.signatures.size();
@@ -891,10 +896,11 @@ void Restoring::CompareNext(const std::shared_ptr<Comparing>& _comparing) noexce
         comparing.compared.stretches.size() < Sync::STRETCHES_MAX)
     {
       const Encoding::BackupHead& head = source->heads[source->candidate];
-      comparing.compared.stretches.push_back({.device = source->device,
-                                              .start = before,
-                                              .items = {{.name = head.entry.item, .kind = Sync::LinkedKind::Other}},
-                                              .signatures = head.signatures});
+      comparing.compared.stretches.push_back(
+        {.device = source->device,
+         .start = before,
+         .items = {{.name = head.entry.item, .kind = Encoding::LinkKind::BackupManifest, .isGiven = false}},
+         .signatures = head.signatures});
     }
     else if (!isTaken)
     {
@@ -1156,11 +1162,11 @@ void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
                           Encoding::AskBackupHeld asked;
                           for (const Encoding::BackedLink& link : backed->items)
                           {
-                            if (link.kind == Encoding::BackedLinkKind::Change)
+                            if (link.isHeld && link.kind == Encoding::LinkKind::Change)
                             {
                               asked.changes.push_back(link.name);
                             }
-                            else if (link.kind == Encoding::BackedLinkKind::KeyEvent)
+                            else if (link.isHeld)
                             {
                               asked.records.push_back(link.name);
                             }
@@ -1212,8 +1218,8 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
     {
       continue; // this device's own, or signed above a removal: a removed device's high number says nothing
     }
-    const Crypto::Hash256 link =
-      Encoding::LinkOf(head.device, {.number = head.entry.number, .previous = head.entry.previous}, head.entry.item);
+    const Crypto::Hash256 link = Encoding::LinkOf(head.device, {.number = head.entry.number, .previous = head.entry.previous},
+                                                  Encoding::LinkKind::BackupManifest, head.entry.item);
     const std::optional<Crypto::Hash256> held = identity.chains.LinkAt(head.device, head.entry.number);
     if (held == std::optional(link))
     {
