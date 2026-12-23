@@ -242,9 +242,11 @@ private:
     bool isFull = false;
     bool isFlushing = false;
     bool isFound = false; // a record was there when it was opened
-    // Items.
-    std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> after; // the last item that is done in this pass
-    std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> item;  // the one that is being read
+    // Items. They are copied in the order they stand in the store: an object's epochs are listed as their records came,
+    // and of two grants of one key the later one counts.
+    std::optional<std::vector<std::pair<std::uint64_t, std::pair<Encoding::ItemKind, Crypto::Hash256>>>> pass; // by first record
+    std::size_t passNext = 0;
+    std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> item; // the one that is being read
     ItemReading reading;
     std::uint64_t passCopiedCount = 0;
     std::uint32_t passCount = 0;

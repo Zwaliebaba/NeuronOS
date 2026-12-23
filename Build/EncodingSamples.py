@@ -222,7 +222,8 @@ def signature_record(subject):
 
 def store_records():
   """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
-  goes with others, and a drop, which goes alone."""
+  goes with others, a drop, which goes alone, and the entries of a store that is written anew (ADR-114) and of
+  forgetting intents (ADR-115), which go alone as well."""
   write = changes()["Write"]
   signatures = signature_record(hash_of(KIND_CHANGE, write))
   caller = u8(3) + name(0x92)
@@ -240,6 +241,11 @@ def store_records():
     "ItemPiece": VERSION + u8(1) + u8(1) + u32(5) + u32(0) + sized(b"chunk"),
     "CommitOfEachKind": VERSION + u8(2) + listed(entries),
     "CommitOfADrop": VERSION + u8(2) + listed([u8(8) + listed([name(0x42), name(0x43)])]),
+    "CommitOfACopyBegun": VERSION + u8(2) + listed([u8(11) + u64(3)]),
+    "CommitOfACopyWhole": VERSION + u8(2) + listed([u8(12) + u64(3) + u64(4096)]),
+    "CommitOfKeptSignatures": VERSION + u8(2) + listed([u8(13) + listed([name(0x44), name(0x45)])]),
+    "CommitOfForgottenIntents":
+      VERSION + u8(2) + listed([u8(14) + u64(START // 1_000_000_000) + listed([name(0x72), name(0x73)]) + listed([name(0x77)])]),
   }
 
 

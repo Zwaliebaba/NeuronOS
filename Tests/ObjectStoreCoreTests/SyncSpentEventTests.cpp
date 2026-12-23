@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <utility>
@@ -237,9 +238,22 @@ public:
 
   TEST_METHOD(DevicesThatKeepDifferentEventsHoldTheSameChangesThroughLossCutsAndCrashes)
   {
+    KeepDifferentEventsThroughLossCutsAndCrashes(500, 506, {});
+  }
+
+  TEST_METHOD(DevicesWhoseStoresAreWrittenAnewKeepDifferentEventsAndHoldTheSameChanges)
+  {
+    // Written anew whenever a store has grown by a tenth: so dropped events, and the signatures that stay for their chains,
+    // go through a store that is made from the index many times (ADR-114).
+    KeepDifferentEventsThroughLossCutsAndCrashes(500, 503, {.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000});
+  }
+
+  static void KeepDifferentEventsThroughLossCutsAndCrashes(std::uint64_t _firstSeed, std::uint64_t _lastSeed,
+                                                           const ObjectStoreCore::RewriteRule& _rule)
+  {
     // Three devices. The first suspends now and then, the second finds every suspension spent, and the third drops
     // those it holds. In the end the log gains an event that makes them all count, and every store holds them all.
-    for (std::uint64_t seed = 500; seed != 506; ++seed)
+    for (std::uint64_t seed = _firstSeed; seed != _lastSeed; ++seed)
     {
       SimulatedPlatform::SeededChoices plan(seed);
       SyncWorld world(seed, 3,
@@ -248,7 +262,8 @@ public:
                        .delayFirstNanoseconds = MILLISECOND,
                        .delayLastNanoseconds = 400 * MILLISECOND,
                        .patienceNanoseconds = SECOND,
-                       .silentPerMillion = 20'000});
+                       .silentPerMillion = 20'000},
+                      ObjectStoreCore::HELD_BYTES_MAX, {}, _rule);
       const Hash256 inception = KeyEventName(world.InceptionEvent());
       const Bytes bringsBack = KeyEventAfter({inception}, 99);
       world.StartAll();
@@ -331,6 +346,9 @@ public:
         }
       }
       Assert::IsTrue(RunUntilSameButEvents(world, 60 * MINUTE), (std::format(L"seed {}: ", seed) + world.Difference()).c_str());
+      Assert::IsFalse(std::ranges::any_of(world.Simulation().ConsoleLines(), [](const auto& _line)
+                                          { return _line.text.find("would not have held the same") != std::string::npos; }),
+                      std::format(L"seed {}: a store could not be written from its index", seed).c_str());
       for (const Hash256& suspension : suspensions)
       {
         Assert::IsFalse(world.Index(1)->HoldsRecord(suspension), std::format(L"seed {}: a spent event was kept", seed).c_str());

@@ -10,8 +10,8 @@
 //   4. Nothing is taken any more. The items that came meanwhile are written, then what the index holds beside items, as
 //      commits that another index takes to hold the same. The index of the copy is made as it is written, and has to hold
 //      what the store's index holds, or the copy is given up.
-//   5. The last record says that the copy is whole. Once that is durable there are two whole stores that hold the same,
-//      and the copy is the store.
+//   5. Once everything is durable in the old store, the last record says that the copy is whole. Once that is durable
+//      too there are two whole stores that hold the same, and the copy is the store.
 //   6. The old store is removed, and only then is anything taken again.
 //
 // Until step 5 a copy can be given up: it is removed, and the store goes on. After it there is no way back but a start.
@@ -169,7 +169,6 @@ bool ObjectStorage::AdvanceRewrite(std::uint64_t _nowNanoseconds) noexcept
       m_rewriting = Rewriting::LastItems;
       m_quietSinceNanoseconds = _nowNanoseconds;
     }
-    copy.after.reset();
     copy.passCopiedCount = 0;
     return true;
   }
@@ -328,7 +327,6 @@ bool ObjectStorage::ShouldCopy(Encoding::ItemKind _kind, const HeldItem& _item) 
 
 ObjectStorage::Step ObjectStorage::CopyItems(std::uint64_t& _turnBytes) noexcept
 {
-  const auto& items = m_index.Items();
   for (;;)
   {
     Copy& copy = *m_copy;
@@ -336,27 +334,36 @@ ObjectStorage::Step ObjectStorage::CopyItems(std::uint64_t& _turnBytes) noexcept
     {
       return Step::More;
     }
+    if (!copy.pass)
+    {
+      // Everything of use that the copy lacks: what came since the pass before, and chunks that were of no use then.
+      copy.pass.emplace();
+      copy.passNext = 0;
+      for (const auto& [item, held] : m_index.Items())
+      {
+        if (ShouldCopy(item.first, held) && copy.index.FindItem(item.first, item.second) == nullptr)
+        {
+          copy.pass->emplace_back(held.firstRecord, item);
+        }
+      }
+      std::ranges::sort(*copy.pass);
+    }
     if (!copy.item)
     {
-      auto next = copy.after ? items.upper_bound(*copy.after) : items.begin();
-      while (next != items.end() &&
-             (copy.index.FindItem(next->first.first, next->first.second) != nullptr || !ShouldCopy(next->first.first, next->second)))
+      if (copy.passNext == copy.pass->size())
       {
-        ++next;
-      }
-      if (next == items.end())
-      {
+        copy.pass.reset();
         return Step::Done;
       }
-      copy.item = next->first;
+      copy.item = (*copy.pass)[copy.passNext++].second;
       copy.reading = {};
     }
     const auto [kind, name] = *copy.item;
     const HeldItem* held = m_index.FindItem(kind, name);
-    if (held == nullptr)
+    if (held == nullptr || copy.index.FindItem(kind, name) != nullptr)
     {
-      // It was dropped while it was read.
-      copy.after = std::exchange(copy.item, std::nullopt);
+      // It was dropped while it waited to be read.
+      copy.item.reset();
       continue;
     }
     const std::vector<std::uint8_t>* bytes = copy.reading.Find(kind, name, *held);
@@ -394,7 +401,7 @@ ObjectStorage::Step ObjectStorage::CopyItems(std::uint64_t& _turnBytes) noexcept
       copy.waiting.push_back(std::move(record));
     }
     ++copy.passCopiedCount;
-    copy.after = std::exchange(copy.item, std::nullopt);
+    copy.item.reset();
     copy.reading = {};
     if (!WriteCopyWaiting() || m_copy->isFull)
     {
@@ -482,6 +489,12 @@ ObjectStorage::Step ObjectStorage::CopyIndex(std::uint64_t& _turnBytes) noexcept
   if (usefulCount != copiedCount || !copy.index.HoldsTheSameBesideChunksAs(m_index))
   {
     GiveUp(RewriteReport::Outcome::NotTheSame);
+    return Step::Waiting;
+  }
+  // The old store has to hold all of it first, and durably: then two whole stores hold the same whenever there are two,
+  // and whichever of them is lost, the other lacks nothing. WriteWaiting sees to it, and its event comes back here.
+  if (m_durableCount < m_takenCount)
+  {
     return Step::Waiting;
   }
   if (!AddToCopy(Encoding::StoreCommit{

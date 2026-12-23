@@ -273,6 +273,85 @@ struct EntryFinder
   return !isOver;
 }
 
+/// What the two names held at the moments the machine was switched off (ADR-114).
+struct StatesSeen
+{
+  std::size_t halfCopyCount = 0; // a copy that was begun, beside the store
+  std::size_t twoWholeCount = 0; // the copy is whole and the old store not yet removed
+  std::size_t writtenAnewCount = 0;
+};
+
+/// How many calls there are for each of the work's when values that are forgotten again stand between them.
+constexpr std::size_t CALLS_FOR_ONE = 3;
+
+/// The work with a value set and forgotten after each of its calls, so that most of the store is soon of no use.
+[[nodiscard]] Script WithWaste(const Script& _work)
+{
+  Script script;
+  std::uint8_t value = 0x80;
+  for (const Step& step : _work)
+  {
+    script.push_back(step);
+    const Hash256 name = Name(value++);
+    script.emplace_back(Encoding::RuntimeToStore{Encoding::CommitKeptValues{.set = {{name, Bytes(3000, value)}}, .forget = {}}});
+    script.emplace_back(Encoding::RuntimeToStore{Encoding::CommitKeptValues{.set = {}, .forget = {name}}});
+  }
+  return script;
+}
+
+/// As CrashAfter, for a store that is written anew while the work is done (ADR-114). Whatever is under the two names when
+/// the machine goes off, one whole store opens, with all that anybody was told: Machine::Stored fails the test where none
+/// is whole or two whole ones differ. A value that was set and forgotten is as absent as one that never was, so each call
+/// waits for the one before it, and the work's own calls say how far it got.
+[[nodiscard]] bool CrashWhileWrittenAnew(std::uint64_t _seed, std::size_t _stepCount, const Script& _work, StatesSeen& _seen)
+{
+  constexpr ObjectStoreCore::RewriteRule EAGER{.storeBytesMin = 1, .deadPercentMin = 30, .growthPercent = 10, .turnBytesMax = 2000};
+  const Script script = WithWaste(_work);
+  Machine machine(_seed, {}, ObjectStoreCore::HELD_BYTES_MAX, EAGER);
+  machine.Start(script, {.waitsForEach = true});
+  bool isOver = false;
+  for (std::size_t step = 0; step < _stepCount && !isOver; ++step)
+  {
+    // After the last answer the store may still be written anew.
+    isOver = !machine.Simulation().Step() && machine.Told().AnsweredCount() == script.size();
+  }
+  const std::size_t answeredCount = machine.Told().AnsweredCount();
+  RequireAllDone(machine.Told());
+  machine.SwitchOff();
+  const TwoStores stores = machine.BothStores();
+  _seen.halfCopyCount += stores.IsHalf(0) || stores.IsHalf(1) ? 1u : 0u;
+  _seen.twoWholeCount += stores.isWhole[0] && stores.isWhole[1] ? 1u : 0u;
+  _seen.writtenAnewCount += std::max(stores.indexes[0].Generation(), stores.indexes[1].Generation()) != 0 ? 1u : 0u;
+
+  const StoreIndex index = IndexOf(machine.Stored());
+  const std::size_t doneCount = DoneCount(index, _work);
+  Assert::IsTrue(doneCount >= (answeredCount + CALLS_FOR_ONE - 1) / CALLS_FOR_ONE, L"something that was answered is gone");
+  const auto* chain = index.FindChain(Name(DEVICE));
+  Assert::IsTrue(LongestChainTold(machine.Told()) <= (chain == nullptr ? std::size_t{0} : chain->line.size()),
+                 L"something that was read is gone");
+
+  // A chunk that no change names yet is only safe from being left out for as long as the process lives that it was stored
+  // with. So whoever goes on after a start stores its chunks again, which costs nothing where they still are.
+  Script rest;
+  for (std::size_t step = 0; step != doneCount * CALLS_FOR_ONE; ++step)
+  {
+    const auto* runtime = std::get_if<Encoding::RuntimeToStore>(&script[step]);
+    if (runtime != nullptr && std::holds_alternative<Encoding::KeepChunk>(*runtime))
+    {
+      rest.push_back(script[step]);
+    }
+  }
+  rest.insert(rest.end(), script.begin() + static_cast<std::ptrdiff_t>(doneCount * CALLS_FOR_ONE), script.end());
+  machine.Start(rest, {.waitsForEach = true});
+  Assert::IsTrue(machine.RunUntilAnswered(), L"the store does not go on after a crash");
+  RequireAllDone(machine.Told());
+  machine.Simulation().RunFor(MINUTE);
+  Assert::IsFalse(machine.Told().storeExitStatus.has_value(), L"the store ended");
+  machine.SwitchOff();
+  Assert::AreEqual(_work.size(), DoneCount(IndexOf(machine.Stored()), _work));
+  return !isOver;
+}
+
 void CrashAfterEveryStep(std::uint64_t _seed)
 {
   const Script script = SomeWork();
@@ -319,6 +398,29 @@ public:
   TEST_METHOD(SwitchedOffAfterEveryStepInAThirdOrder)
   {
     CrashAfterEveryStep(3);
+  }
+
+  TEST_METHOD(SwitchedOffAfterEveryStepWhileTheStoreIsWrittenAnew)
+  {
+    CrashAfterEveryStepWhileWrittenAnew(1);
+  }
+  TEST_METHOD(SwitchedOffAfterEveryStepWhileTheStoreIsWrittenAnewInAnotherOrder)
+  {
+    CrashAfterEveryStepWhileWrittenAnew(2);
+  }
+
+  static void CrashAfterEveryStepWhileWrittenAnew(std::uint64_t _seed)
+  {
+    const Script work = SomeWork();
+    StatesSeen seen;
+    std::size_t stepCount = 0;
+    while (CrashWhileWrittenAnew(_seed, stepCount, work, seen))
+    {
+      ++stepCount;
+    }
+    Assert::IsTrue(seen.halfCopyCount > 10, L"the machine never went off while a copy was written");
+    Assert::IsTrue(seen.twoWholeCount > 0, L"the machine never went off between the copy's end and the old store's");
+    Assert::IsTrue(seen.writtenAnewCount > 20, L"the store was hardly ever written anew");
   }
 
   TEST_METHOD(ADropIsNeverKeptWithoutItsCause)

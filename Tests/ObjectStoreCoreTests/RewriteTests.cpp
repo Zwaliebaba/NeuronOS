@@ -1,7 +1,8 @@
 // Tests/ObjectStoreCoreTests/RewriteTests.cpp
 //
 // The store written anew under its other name (ADR-114): what the new one holds, which of two a start takes for the
-// store, and what it refuses to choose between.
+// store, and what it refuses to choose between. And the store's half of forgetting intents (ADR-115), which only a store
+// that is written anew makes room by.
 #include "pch.h"
 #include "Encoding/LauncherRecords.h"
 #include "ObjectStoreCore/IndexRecords.h"
@@ -698,6 +699,140 @@ public:
       Assert::IsTrue(WasSaid(machine, "\"Objects2\" is damaged"));
       Assert::IsTrue(WasSaid(machine, "holds everything"));
     }
+  }
+};
+
+namespace
+{
+
+constexpr std::uint64_t SECOND_NANOSECONDS = 1'000'000'000;
+
+[[nodiscard]] Encoding::ServedIntentEntry ServedUntil(std::uint8_t _intent, std::uint64_t _endsAtNanoseconds)
+{
+  Encoding::ServedIntent served = Served(_intent);
+  served.endsAtNanoseconds = _endsAtNanoseconds;
+  return {.served = std::move(served)};
+}
+
+[[nodiscard]] Encoding::ForgetIntentsEntry Forget(std::uint64_t _mark, std::vector<Hash256> _intents, std::vector<Hash256> _values = {})
+{
+  return {.forgottenThroughSeconds = _mark, .intents = std::move(_intents), .values = std::move(_values)};
+}
+
+[[nodiscard]] std::optional<StoreFault> FaultOf(ByHand& _hand, const Encoding::StoreEntry& _entry, CommitOrigin _origin = CommitOrigin::Own)
+{
+  const auto committed = _hand.Storage().Commit(StoreCommit{.entries = {_entry}}, {}, _origin);
+  return committed ? std::nullopt : std::optional(committed.error().fault);
+}
+
+[[nodiscard]] bool IsIntentIn(const Records& _records, const Hash256& _intent)
+{
+  return std::ranges::any_of(_records,
+                             [&_intent](const Bytes& _record)
+                             {
+                               const auto record = Encoding::ReadStoreRecord(_record);
+                               const auto* commit = record ? std::get_if<StoreCommit>(&*record) : nullptr;
+                               return commit != nullptr && std::ranges::any_of(commit->entries,
+                                                                               [&_intent](const Encoding::StoreEntry& _entry)
+                                                                               {
+                                                                                 const auto* served = std::get_if<Encoding::ServedIntentEntry>(&_entry);
+                                                                                 return served != nullptr && served->served.intent == _intent;
+                                                                               });
+                             });
+}
+
+} // namespace
+
+TEST_CLASS(ForgettingTests)
+{
+public:
+  TEST_METHOD(AnIntentIsForgottenOnlyWithAMarkThatCoversIt)
+  {
+    Machine machine(30);
+    ByHand hand(machine);
+    const StoreIndex& index = hand.Storage().Index();
+    hand.Commit(ServedUntil(0x71, 5'000));                           // ends within the first second
+    hand.Commit(ServedUntil(0x72, (3 * SECOND_NANOSECONDS) + 1));    // ends within the fourth
+    hand.Commit(Value(0x05, {5}));
+    hand.Commit(Value(0x06, {6}));
+    Assert::AreEqual(std::uint64_t{0}, index.ForgottenThroughSeconds());
+
+    // The mark and what is forgotten under it are one entry: either both are there afterwards or neither.
+    Assert::IsTrue(FaultOf(hand, Forget(3, {Name(0x71), Name(0x72)}, {Name(0x05)})) == StoreFault::IntentNotEnded);
+    Assert::IsTrue(index.FindIntent(Name(0x71)) != nullptr && index.FindIntent(Name(0x72)) != nullptr);
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x05)) != nullptr);
+    Assert::AreEqual(std::uint64_t{0}, index.ForgottenThroughSeconds());
+
+    Assert::IsFalse(FaultOf(hand, Forget(1, {Name(0x71)}, {Name(0x05)})).has_value());
+    Assert::IsTrue(index.FindIntent(Name(0x71)) == nullptr && index.FindIntent(Name(0x72)) != nullptr);
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x05)) == nullptr);
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x06)) != nullptr);
+    Assert::AreEqual(std::uint64_t{1}, index.ForgottenThroughSeconds());
+
+    Assert::IsFalse(FaultOf(hand, Forget(4, {Name(0x72)})).has_value());
+    Assert::IsTrue(index.FindIntent(Name(0x72)) == nullptr);
+    Assert::AreEqual(std::uint64_t{4}, index.ForgottenThroughSeconds());
+    // The mark never goes down, and what is gone already is forgotten again without harm.
+    Assert::IsFalse(FaultOf(hand, Forget(2, {Name(0x71)})).has_value());
+    Assert::AreEqual(std::uint64_t{4}, index.ForgottenThroughSeconds());
+    // It may go up with nothing to forget: the runtime forgets records of its own under it.
+    Assert::IsFalse(FaultOf(hand, Forget(6, {})).has_value());
+    Assert::AreEqual(std::uint64_t{6}, index.ForgottenThroughSeconds());
+    // Another service's values are not the runtime's to forget.
+    hand.Commit(Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = Name(0x06), .value = Bytes{9}});
+    Assert::IsFalse(FaultOf(hand, Forget(6, {}, {Name(0x06)})).has_value());
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Broker, Name(0x06)) != nullptr);
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x06)) == nullptr);
+
+    hand.Settle();
+    machine.SwitchOff();
+    const StoreIndex after = IndexOf(machine.Stored());
+    Assert::AreEqual(std::uint64_t{6}, after.ForgottenThroughSeconds());
+    Assert::IsTrue(after.FindIntent(Name(0x71)) == nullptr && after.FindIntent(Name(0x72)) == nullptr);
+  }
+
+  TEST_METHOD(AnIntentThatMayHaveBeenForgottenIsNotServedAgain)
+  {
+    Machine machine(31);
+    {
+      ByHand hand(machine);
+      hand.Commit(ServedUntil(0x71, 2 * SECOND_NANOSECONDS));
+      Assert::IsFalse(FaultOf(hand, Forget(2, {Name(0x71)})).has_value());
+      // The same intent again, and any other that ends no later: its record may be the one that is gone.
+      Assert::IsTrue(FaultOf(hand, ServedUntil(0x71, 2 * SECOND_NANOSECONDS)) == StoreFault::IntentForgotten);
+      Assert::IsTrue(FaultOf(hand, ServedUntil(0x73, SECOND_NANOSECONDS)) == StoreFault::IntentForgotten);
+      Assert::IsTrue(FaultOf(hand, ServedUntil(0x73, (3 * SECOND_NANOSECONDS) - 1)) == StoreFault::IntentForgotten);
+      Assert::IsTrue(hand.Storage().Index().FindIntent(Name(0x73)) == nullptr);
+      // One that ends later was never forgotten.
+      Assert::IsFalse(FaultOf(hand, ServedUntil(0x74, 3 * SECOND_NANOSECONDS)).has_value());
+      // What another device settled and sync brings stands, whenever it ended.
+      Assert::IsFalse(FaultOf(hand, ServedUntil(0x75, SECOND_NANOSECONDS), CommitOrigin::Settled).has_value());
+      hand.Settle();
+      machine.SwitchOff();
+    }
+    {
+      // After a start it is as it was, and so it is in a store that was written anew: the record is gone from the disk, and
+      // the mark is not.
+      ByHand hand(machine, EAGER);
+      Assert::IsTrue(FaultOf(hand, ServedUntil(0x71, 2 * SECOND_NANOSECONDS)) == StoreFault::IntentForgotten);
+      Assert::IsTrue(IsIntentIn(machine.Stored(), Name(0x71)));
+      for (std::uint8_t round = 0; round != 8; ++round)
+      {
+        hand.Commit(Value(0x05, Filling(round)));
+      }
+      hand.Settle();
+      Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+      Assert::AreEqual(std::uint64_t{2}, hand.Storage().Index().ForgottenThroughSeconds());
+      Assert::IsTrue(FaultOf(hand, ServedUntil(0x71, 2 * SECOND_NANOSECONDS)) == StoreFault::IntentForgotten);
+      Assert::IsTrue(hand.Storage().Index().FindIntent(Name(0x74)) != nullptr);
+      machine.SwitchOff();
+    }
+    const Records records = machine.Stored();
+    Assert::IsFalse(IsIntentIn(records, Name(0x71)), L"a forgotten intent is still on the disk");
+    Assert::IsTrue(IsIntentIn(records, Name(0x74)));
+    Assert::AreEqual(std::uint64_t{2}, IndexOf(records).ForgottenThroughSeconds());
+    ByHand hand(machine);
+    Assert::IsTrue(FaultOf(hand, ServedUntil(0x71, 2 * SECOND_NANOSECONDS)) == StoreFault::IntentForgotten);
   }
 };
 

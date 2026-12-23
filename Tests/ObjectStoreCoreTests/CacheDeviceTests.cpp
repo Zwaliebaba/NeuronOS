@@ -14,6 +14,7 @@
 #include <format>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -48,10 +49,10 @@ constexpr Hash256 TASK{0x71};
 /// Home devices first, and one cache device last, on a network that loses nothing.
 struct Household
 {
-  explicit Household(std::uint64_t _seed, std::size_t _homeCount = 1)
+  explicit Household(std::uint64_t _seed, std::size_t _homeCount = 1, const ObjectStoreCore::RewriteRule& _rule = {})
     : phone(_homeCount),
       world(_seed, _homeCount + 1, {.patienceNanoseconds = 5 * SECOND, .silentPerMillion = 0}, ObjectStoreCore::HELD_BYTES_MAX,
-            {_homeCount})
+            {_homeCount}, _rule)
   {
     world.StartAll();
   }
@@ -368,10 +369,27 @@ public:
 
   TEST_METHOD(ACrashWhileChunksComeAndGoLeavesAStoreThatOpens)
   {
+    static_cast<void>(CrashWhileChunksComeAndGo(24, 4, {}));
+  }
+
+  TEST_METHOD(ACrashWhileChunksComeAndGoAndTheStoreIsWrittenAnewLeavesAStoreThatOpens)
+  {
+    // The phone's store is written anew as soon as a third of it is chunks that gave way, and the phone goes down over that
+    // as well (ADR-114).
+    const std::size_t writtenAnewCount =
+      CrashWhileChunksComeAndGo(24, 12, {.storeBytesMin = 1, .deadPercentMin = 30, .growthPercent = 10, .turnBytesMax = 8000});
+    Assert::IsTrue(writtenAnewCount > 12, L"the phone's store was hardly ever written anew");
+  }
+
+  /// Gives how often a store was written anew.
+  [[nodiscard]] static std::size_t CrashWhileChunksComeAndGo(std::uint64_t _roundCount, std::uint64_t _stepsForRound,
+                                                             const ObjectStoreCore::RewriteRule& _rule)
+  {
+    std::size_t writtenAnewCount = 0;
     // The phone goes down after more and more steps, over fetches and over chunks that give way.
-    for (std::uint64_t round = 0; round != 24; ++round)
+    for (std::uint64_t round = 0; round != _roundCount; ++round)
     {
-      Household house(100 + round);
+      Household house(100 + round, 1, _rule);
       const Bytes first = Content(60 * KIB, 1);
       const Bytes second = Content(60 * KIB, 2);
       const Hash256 one = house.Written({first});
@@ -379,7 +397,7 @@ public:
       house.RequireRead(one, first);
       house.world.RunFor(MINUTE + (30 * SECOND));
       house.Pin({other}, NO_LIMIT, 10 * KIB); // the first gives way, and the second comes
-      house.world.PlanCrash(house.phone, round * 4);
+      house.world.PlanCrash(house.phone, round * _stepsForRound);
       house.world.RunFor(20 * SECOND);
       Assert::IsFalse(house.world.IsOn(house.phone));
       house.world.RequireWhole(house.phone);
@@ -389,7 +407,10 @@ public:
       house.world.StateSelf(house.phone);
       house.RequireRead(one, first);
       house.RequireRead(other, second);
+      writtenAnewCount += static_cast<std::size_t>(std::ranges::count_if(
+        house.world.Simulation().ConsoleLines(), [](const auto& _line) { return _line.text.find("was written anew") != std::string::npos; }));
     }
+    return writtenAnewCount;
   }
 
   // ── Ready for when there is no network ──
