@@ -88,7 +88,8 @@ device other than the caller (Design/Identity.md, "When a suspension bites"). Th
 says what counts as having synced, and who says so.
 
 - **A sync is one round in which the store read the other device's list of key events to its end and holds every event
-  in it that the broker did not have it leave out.** The store says so in the question every round ends its lists with,
+  in it that the broker did not have it leave out, and then read its list of credentials to the end in the same way.**
+  A withdrawal is a credential, and a round that stopped short of it has not heard what the other device knows. The store says so in the question every round ends its lists with,
   *read the sync scope*, as one flag (ADR-111). An event the broker answered *not yet* for, or a list cut short, leaves
   the flag down. The broker has then judged everything that device showed, which is what the rule is after.
 - **The other device is the one the session proved** ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)): the round's
@@ -107,7 +108,13 @@ The alternative was to let the two brokers state the heads of their logs to each
 and a comparison of logs that hold different events for a while (ADR-033), and the store already does that work.
 
 **Lowering the floor** is a root key's event, asked for at the owner's door like the others
-([ADR-076](ADR-076-the-owners-door.md)). The broker lowers its floor once for each such event and makes that durable.
+([ADR-076](ADR-076-the-owners-door.md)). Of the lowerings that count, the last word is the one that no other lowering had seen; of several such, signed
+without knowledge of each other, the one that states the latest time. It is carried out once, whichever way it moves
+the time, and the broker keeps the time it states beside the floor and makes both durable. So a lowering that was signed
+while the clock was still wrong is put right by the next one, and an event that is shown twice lowers nothing a second
+time. Two lowerings that state the same time are one word. If the last lowering becomes void, the one before it is the last
+word again and is carried out a second time; only the floor moves, down to a time a root key once stated, until the
+next signed time raises it. Keeping the names of all that were carried out would close that. (Found by the attack review of P22 and its second look.)
 The runtime takes the time from the machine's clock and not from the floor, and it forgets no record of an intent yet,
 so lowering the floor starts no ended intent again. Whoever makes the runtime forget records has to keep the mark of
 `Rules::ForgottenThroughAfter` with them.

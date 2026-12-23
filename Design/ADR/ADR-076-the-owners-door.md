@@ -172,6 +172,68 @@ to be tested between two installations before that.
 
 The tool's part is `Tools/FixtureCore/OwnerBox.h`. Its root keys are the fixture's, which are not secrets.
 
+### What the attack review changed
+
+An attack review of this package (`/review/p22-findings.md` in the project's files, 2026-12-23) found eleven things.
+These are the choices made in answer. None is reviewed by the owner yet.
+
+- **A certificate is taken whoever else holds one for the same working key.** Before, the first device to show a
+  certificate for a key barred every other, so a device that was taken over could claim the key a device of yours was
+  about to use. Which device signed something is settled by the device a certificate names, and the signature of that
+  device's own device key.
+- **Each device has room for 64 certificates of its own. The first ones taken stay, and none makes way.** Before,
+  4,096 were shared by all, and one device could fill them. A second version kept the 64 issued last; then whoever
+  copied a device key could issue 64 later ones, and what the device had signed under an earlier one, a suspension
+  among it, was given up at the next start without a root key.
+- **What finds no place is set aside, and so is what names a certificate that can no longer come.** A certificate of a
+  device whose room is full is answered *spent*, unverified. A suspension that names, as its signer's, a certificate
+  that is not held, of a device whose room is full, is answered *spent* too: it is read for this before its signature
+  is checked, which is safe because it is only left aside. The store sets what is *spent* aside and does not wait for
+  it, so it keeps no round from counting as a sync (ADR-050). `KeyLog::CanCertificateCome` says which it is, for
+  whatever else names a signer.
+- **Devices may differ about a device that issued more than 64 certificates**, since each holds the first 64 it was
+  shown. That is a device to remove. An honest device does not come near it: a certificate is in force for weeks. Its
+  own next certificate finds no place either, so **such a device, added again, needs new keys.**
+- **A certificate's position may name events this device does not hold.** A lift that later became void, and was
+  dropped as spent, kept a certificate from ever being taken, and the broker from starting.
+- **A device that is suspended again after a lift makes a new suspension.** `FindOwnSuspension` answered *done* with
+  the old one, which the lift had reached.
+- **A device added again with the keys it had is found by the event that counts:** of several additions that hold the
+  same unwrapping key, the lowest name that is yours and not removed.
+- **A suspension that is taken again is not dropped.** Its name leaves the list of what the store is to drop.
+- **A suspension that waits at the start is given up.** A suspension rests on the certificate of the device that signed
+  it. Where the store kept the suspension and not the certificate, the log did not hold and the broker did not start.
+  The store is told to drop it. Whoever still holds it offers it again.
+- **A root key's cut decides between two branches of a chain.** A broker keeps the first branch it heard. When a
+  removal in force, an acceptance of held work or a lift that accepts up to a link names a link of the other branch,
+  at or above the fork, and that branch is signed that far, the first branch is given up from the fork on. A suspension
+  never does this: any device of yours can sign one. **The store still holds the first branch**, so the links
+  themselves reach this broker only when a store offers them; that is the object store's part and not built.
+- **The time floor can be lowered more than once.** The last word is the lowering that counts and that no other
+  lowering had seen, and of several such the one that states the latest time. It is carried out once, whichever way it
+  moves the time, so a lowering signed while the clock was still wrong is put right by the next. What is kept beside
+  the floor is the time it states, not the event's name
+  ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)).
+
+Limits that the review states and that stay:
+
+- **Tokens, hosting decisions and withdrawals signed under a certificate that can no longer come still wait**, and so
+  does everything when the credential book is full. Either keeps a round's credentials from being read to their end.
+  They are to ask `KeyLog::CanCertificateCome` as a suspension does; that is in the tasks package's part of the
+  credential book (P27).
+- **A device that was taken over keeps its own rounds from counting**, by offering what waits for ever. A view is fresh
+  by a round with any other device, so that bars nobody.
+- **Whoever holds a root key signs what *prepare* gave.** A screen or runtime that was taken over can show one wish and
+  hand over another event, or an heir's start that is too low. Whatever signs has to show the event as it reads it from
+  the bytes. This is a requirement on the security key's package (P36) and the screen's (P37).
+- **A store put back to a state before a removal** accepts the removed device's ordinary calls until it has synced with
+  a device that knows better. Only the calls that ask for a fresh view are refused meanwhile.
+- **More than 256 lifts of one device** do not fit in a certificate's position, and the device would renew its key at
+  every start. It takes that many root signatures.
+- **Tokens and hosting decisions still share one room** (`CREDENTIALS_HELD_MAX`), as certificates did.
+- ***Devices known* does not say that a device's chain forked**, which Identity.md says is shown.
+- **Pairing:** the two findings on it are with the package that carries its messages (P46).
+
 ## What was checked
 
 On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework; MSVC

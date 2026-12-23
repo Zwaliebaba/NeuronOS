@@ -87,8 +87,8 @@ struct DeviceKeys
 struct TimeFloor
 {
   std::uint64_t timeNanoseconds = 0; // since 1970-01-01 00:00 UTC, never zero
-  /// The time a root key last lowered the floor to, or zero. A lowering is done once: done again at every start, it
-  /// would undo whatever raised the floor since.
+  /// The latest time that a lowering which was carried out states, or zero. A lowering is done once, and only one
+  /// that states a later time is done after it: done again at every start, it would undo whatever raised the floor since.
   std::uint64_t loweredToNanoseconds = 0;
 
   bool operator==(const TimeFloor&) const = default;
