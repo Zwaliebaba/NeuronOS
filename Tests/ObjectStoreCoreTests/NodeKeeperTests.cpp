@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/NodeRecord.h"
 #include "ObjectStoreCore/NodeKeeper.h"
@@ -57,6 +58,15 @@ const Crypto::Hash256 CENTER = Named(0x22);
     bytes[index] = static_cast<std::uint8_t>(_seed + index * 7 + (index >> 9u));
   }
   return bytes;
+}
+
+/// Key events for the holding's log and names to drop from it, as the node's broker hands them over. The events are of
+/// one of the rules' layers: of the devices unless the test says otherwise.
+[[nodiscard]] Encoding::NodeStoreKeepLog Kept(std::vector<Encoding::SignedRecord> _events, std::vector<Crypto::Hash256> _dropped,
+                                              std::uint8_t _layer = 2)
+{
+  std::vector<std::uint8_t> layers(_events.size(), _layer);
+  return {.holding = HOLDING, .events = std::move(_events), .layers = std::move(layers), .dropped = std::move(_dropped)};
 }
 
 [[nodiscard]] NodeItemName NameOf(NodeItemKind _kind, const Bytes& _item)
@@ -326,9 +336,7 @@ public:
     const Bytes item = Content(Encoding::NODE_PIECE_BYTES_MAX + 9, 4);
     const NodeItemName name = NameOf(NodeItemKind::Chunk, item);
     Assert::IsTrue(node.Put(LAPTOP, name, item).status == NodeStatus::Done);
-    Assert::IsTrue(
-      std::get<Encoding::NodeLogKept>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = {Event(1)}, .dropped = {}}))
-        .status == NodeStatus::Done);
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({Event(1)}, {}))).status == NodeStatus::Done);
     node.CutPower();
     node.SwitchOn();
     Assert::IsTrue(node.Has(LAPTOP, name) && node.Get(LAPTOP, name) == item);
@@ -386,11 +394,7 @@ public:
   {
     Node node;
     const auto keep = [&](std::vector<Encoding::SignedRecord> _events, std::vector<Crypto::Hash256> _dropped)
-    {
-      return std::get<Encoding::NodeLogKept>(
-               node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = std::move(_events), .dropped = std::move(_dropped)}))
-        .status;
-    };
+    { return std::get<Encoding::NodeLogKept>(node.Ask(Kept(std::move(_events), std::move(_dropped)))).status; };
     Assert::IsTrue(keep({Event(1), Event(3)}, {}) == NodeStatus::Done);
     Assert::IsTrue(keep({Event(5), Event(1)}, {}) == NodeStatus::Done);
     Assert::IsTrue(node.Log() == std::vector{Event(1), Event(3), Event(5)}, L"an event is there twice, or out of order");
@@ -415,14 +419,14 @@ public:
     const Encoding::SignedRecord last = events.back();
     const Crypto::Hash256 first = ObjectStoreCore::NameOfLogEvent(events.front());
     events.pop_back();
-    static_cast<void>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = events, .dropped = {}}));
-    static_cast<void>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = {last}, .dropped = {}}));
+    static_cast<void>(node.Ask(Kept(events, {})));
+    static_cast<void>(node.Ask(Kept({last}, {})));
 
     // A reader takes the first part, a device's events have the node drop a spent one, and the reader reads on.
     auto part = std::get<Encoding::NodeLogReadAnswer>(node.Ask(Encoding::NodeStoreReadLog{.holding = HOLDING, .after = {}}));
     Assert::IsFalse(part.isLast);
     std::vector<Encoding::SignedRecord> read = part.events;
-    static_cast<void>(node.Ask(Encoding::NodeStoreKeepLog{.holding = HOLDING, .events = {}, .dropped = {first}}));
+    static_cast<void>(node.Ask(Kept({}, {first})));
     part = std::get<Encoding::NodeLogReadAnswer>(
       node.Ask(Encoding::NodeStoreReadLog{.holding = HOLDING, .after = ObjectStoreCore::NameOfLogEvent(read.back())}));
     read.insert(read.end(), part.events.begin(), part.events.end());
@@ -481,8 +485,60 @@ public:
       Assert::IsTrue(count < 1'000'000, L"a machine's share has no end");
     }
     Assert::IsTrue(index.HasRoomForItem(CENTER));
-    Assert::IsTrue(index.HasRoomForEvents(HOLDING, ObjectStoreCore::NODE_LOG_BYTES_MAX));
-    Assert::IsTrue(index.HasRoomForEvents(OTHER_HOLDING, ObjectStoreCore::NODE_LOG_BYTES_MAX));
+    const std::vector<Encoding::SignedRecord> events{Event(1)};
+    const std::vector<std::uint8_t> layers{1};
+    Assert::IsTrue(index.HasRoomForEvents(HOLDING, events, layers, {}));
+    Assert::IsTrue(index.HasRoomForEvents(OTHER_HOLDING, events, layers, {}));
+  }
+
+  TEST_METHOD(ReviewARemovalIsKeptWhenWhatItMakesSpentFilledTheLog)
+  {
+    // A stolen root key has signed large events until the holding's log is full. The event that replaces the key makes
+    // them spent, and they are dropped with it.
+    Node node;
+    std::vector<Crypto::Hash256> dropped;
+    for (std::uint32_t index = 0;; ++index)
+    {
+      Encoding::SignedRecord large{.record = Content(Encoding::KEY_EVENT_BYTES_MAX, 1), .signatures = Content(70, 2)};
+      large.record[0] = static_cast<std::uint8_t>(index);
+      large.record[1] = static_cast<std::uint8_t>(index >> 8u);
+      const Crypto::Hash256 name = ObjectStoreCore::NameOfLogEvent(large);
+      if (std::get<Encoding::NodeLogKept>(node.Ask(Kept({std::move(large)}, {}))).status != NodeStatus::Done)
+      {
+        break;
+      }
+      dropped.push_back(name);
+    }
+    std::ranges::sort(dropped);
+    const Encoding::SignedRecord replacement{.record = Content(Encoding::KEY_EVENT_BYTES_MAX, 3), .signatures = Content(70, 4)};
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({replacement}, dropped))).status == NodeStatus::Done,
+                   L"the node refuses the event that frees the room");
+  }
+
+  TEST_METHOD(AFullLayerOfTheLogKeepsNoEventOfAnotherLayerOut)
+  {
+    // Events that add devices fill their layer. The event that replaces the root key that signed them is of another.
+    Node node;
+    for (std::uint32_t index = 0;; ++index)
+    {
+      Encoding::SignedRecord large{.record = Content(Encoding::KEY_EVENT_BYTES_MAX, 1), .signatures = Content(70, 2)};
+      large.record[0] = static_cast<std::uint8_t>(index);
+      large.record[1] = static_cast<std::uint8_t>(index >> 8u);
+      if (std::get<Encoding::NodeLogKept>(node.Ask(Kept({std::move(large)}, {}))).status != NodeStatus::Done)
+      {
+        break;
+      }
+      Assert::IsTrue(index < 10'000, L"a layer has no end");
+    }
+    const Encoding::SignedRecord replacement{.record = Content(Encoding::KEY_EVENT_BYTES_MAX, 3), .signatures = Content(70, 4)};
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({replacement}, {}))).status == NodeStatus::NoRoom);
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({replacement}, {}, 1))).status == NodeStatus::Done);
+    // And it is there after the power was cut, in its layer.
+    node.CutPower();
+    node.SwitchOn();
+    const Encoding::SignedRecord another{.record = Content(Encoding::KEY_EVENT_BYTES_MAX, 5), .signatures = Content(70, 6)};
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({another}, {}))).status == NodeStatus::NoRoom);
+    Assert::IsTrue(std::get<Encoding::NodeLogKept>(node.Ask(Kept({another}, {}, 1))).status == NodeStatus::Done);
   }
 };
 

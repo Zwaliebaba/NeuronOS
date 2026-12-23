@@ -26,6 +26,9 @@ namespace Neuron::Encoding
 inline constexpr std::uint16_t NODE_CALL_VERSION = 1;
 inline constexpr std::size_t NODE_CALL_BYTES_MAX = BACKUP_MESSAGE_BYTES_MAX + 1024;
 inline constexpr std::size_t NODE_DROPPED_EVENTS_MAX = 1024;
+/// The layers the rules put key events in (Rules/KeyEventLog.h). A node's store gives each its own room, so that events
+/// of one layer can't keep out the event of the layer above that ends them.
+inline constexpr std::uint8_t NODE_LOG_LAYER_COUNT = 4;
 
 /// Which of these items the holding has and this machine sent.
 struct NodeStoreHave
@@ -72,6 +75,7 @@ struct NodeStoreKeepLog
 {
   Crypto::Hash256 holding{};
   std::vector<SignedRecord> events;     // each after those it rests on
+  std::vector<std::uint8_t> layers;     // of each event, below NODE_LOG_LAYER_COUNT
   std::vector<Crypto::Hash256> dropped; // in ascending order
 
   bool operator==(const NodeStoreKeepLog&) const = default;

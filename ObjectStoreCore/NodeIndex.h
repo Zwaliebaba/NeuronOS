@@ -10,10 +10,12 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/NodeCalls.h"
 #include "Encoding/NodeRecord.h"
 #include "Encoding/ServiceParts.h"
 #include "Platform/Identifiers.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -31,6 +33,9 @@ inline constexpr std::size_t NODE_HOLDINGS_MAX = 16;
 /// a removal is kept whatever else was sent. The rest is for items, and no machine has more than its share of it: a
 /// machine that sends millions of tiny items fills its share and nobody else's.
 inline constexpr std::uint64_t NODE_LOG_BYTES_MAX = std::uint64_t{16} << 20u; // of one holding
+/// Of that, what the events of one of the rules' layers may use. A stolen root key can fill the layer of added devices;
+/// the event that replaces the key is of another layer, and has room.
+inline constexpr std::uint64_t NODE_LOG_LAYER_BYTES_MAX = NODE_LOG_BYTES_MAX / Encoding::NODE_LOG_LAYER_COUNT;
 inline constexpr std::uint64_t NODE_ITEM_INDEX_BYTES_MAX = (std::uint64_t{1} << 30u) - NODE_HOLDINGS_MAX * NODE_LOG_BYTES_MAX;
 inline constexpr std::uint64_t NODE_MACHINE_INDEX_BYTES_MAX = NODE_ITEM_INDEX_BYTES_MAX / 16; // as many as a list has machines
 /// What an item counts for in the index and against its first sender's room, beside its bytes.
@@ -49,14 +54,15 @@ struct NodeHeldEvent
 {
   Crypto::Hash256 name{};
   Encoding::SignedRecord event;
+  std::uint8_t layer = 0;
 };
 
 struct NodeHolding
 {
   std::map<Encoding::NodeItemName, NodeHeldItem> items;
-  std::vector<NodeHeldEvent> log;                     // in the order they came, each after those it rests on
-  std::map<Crypto::Hash256, std::uint64_t> usedBytes; // by the machine that sent
-  std::uint64_t logBytes = 0;                         // what its key events count for
+  std::vector<NodeHeldEvent> log;                                       // in the order they came, each after those it rests on
+  std::map<Crypto::Hash256, std::uint64_t> usedBytes;                   // by the machine that sent
+  std::array<std::uint64_t, Encoding::NODE_LOG_LAYER_COUNT> logBytes{}; // what its key events count for, by layer
 };
 
 class NodeIndex
@@ -77,8 +83,9 @@ public:
   [[nodiscard]] bool HasRoomForHolding(const Crypto::Hash256& _holding) const noexcept;
   /// Whether one more item may be held that this machine is the first to send.
   [[nodiscard]] bool HasRoomForItem(const Crypto::Hash256& _sender) const noexcept;
-  /// Whether the holding's log may grow by this much.
-  [[nodiscard]] bool HasRoomForEvents(const Crypto::Hash256& _holding, std::uint64_t _bytes) const noexcept;
+  /// Whether the holding's log may take these events once those names are dropped from it. `_layers` has one for each.
+  [[nodiscard]] bool HasRoomForEvents(const Crypto::Hash256& _holding, std::span<const Encoding::SignedRecord> _events,
+                                      std::span<const std::uint8_t> _layers, std::span<const Crypto::Hash256> _dropped) const noexcept;
   /// What a key event counts for in a holding's log.
   [[nodiscard]] static std::uint64_t BytesOfEvent(const Encoding::SignedRecord& _event) noexcept;
 

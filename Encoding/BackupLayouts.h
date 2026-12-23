@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Encoding/BackupMessages.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
 
@@ -197,6 +198,35 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_answer.status == NodeStatus::Done || _answer.status == NodeStatus::TimeWrong || _answer.status == NodeStatus::Contested,
                    EncodingFault::Contradiction);
   DescribeTime(_archive, _answer.nodeTimeNanoseconds);
+}
+
+template <> struct LastNumber<MachineRight>
+{
+  static constexpr MachineRight VALUE = MachineRight::Read;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedMachine>& _entry) noexcept
+{
+  Describe(_archive, _entry.keys);
+  DescribeName(_archive, _entry.holding);
+  _archive.Enumerated(_entry.right);
+  _archive.U64(_entry.roomBytes);
+  _archive.U64(_entry.untilNanoseconds);
+  const bool isReader = _entry.right == MachineRight::Read;
+  _archive.Require(isReader ? _entry.roomBytes == 0 : _entry.untilNanoseconds == 0, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedMachines>& _list) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_list.machines, 0, SERVED_MACHINES_MAX,
+                [&_archive, &previous](auto& _entry)
+                {
+                  Describe(_archive, _entry);
+                  const Crypto::Hash256 name = NameOf(_entry.keys).value_or(Crypto::Hash256{});
+                  _archive.Require(previous < name, EncodingFault::NotInOrder);
+                  previous = name;
+                });
 }
 
 } // namespace Neuron::Encoding

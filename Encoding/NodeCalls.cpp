@@ -41,6 +41,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _keep.holding);
   DescribeEvents(_archive, _keep.events, 0);
+  _archive.List(_keep.layers, 0, NODE_EVENTS_MAX,
+                [&_archive](auto& _layer)
+                {
+                  _archive.U8(_layer);
+                  _archive.Require(_layer < NODE_LOG_LAYER_COUNT, EncodingFault::UnknownNumber);
+                });
+  _archive.Require(_keep.layers.size() == _keep.events.size(), EncodingFault::Contradiction);
   DescribeNames(_archive, _keep.dropped, 0, NODE_DROPPED_EVENTS_MAX);
   _archive.Require(!_keep.events.empty() || !_keep.dropped.empty(), EncodingFault::Contradiction);
 }

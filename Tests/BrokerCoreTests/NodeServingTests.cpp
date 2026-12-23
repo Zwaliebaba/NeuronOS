@@ -11,6 +11,7 @@
 #include "Encoding/NodeCalls.h"
 #include "Encoding/ServedMachines.h"
 #include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/NodeStoreStandIn.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -39,119 +40,6 @@ using Encoding::SignedRecord;
 
 inline constexpr std::uint64_t ROOM_BYTES = std::uint64_t{1} << 20u;
 inline constexpr std::uint8_t FALLBACK = 3; // the key the household commits to (Tests/BrokerCoreTests/Household.h)
-
-/// A node's store that keeps everything in memory, and does what the real one does with a whole item in one piece.
-struct StoreOfANode
-{
-  struct Item
-  {
-    Bytes bytes;
-    std::set<Hash256> senders;
-  };
-
-  [[nodiscard]] std::optional<Encoding::NodeStoreAnswer> Serve(const Encoding::NodeStoreCall& _call)
-  {
-    if (isFailing)
-    {
-      return std::nullopt;
-    }
-    if (const auto* have = std::get_if<Encoding::NodeStoreHave>(&_call))
-    {
-      Encoding::NodeHaveAnswer answer;
-      for (const NodeItemName& item : have->items)
-      {
-        const auto found = items.find({have->holding, item});
-        answer.isThere.push_back(found != items.end() && found->second.senders.contains(have->sender));
-      }
-      return answer;
-    }
-    if (const auto* put = std::get_if<Encoding::NodeStorePut>(&_call))
-    {
-      if (Encoding::NameOfNodeItem(put->put.item.kind, put->put.bytes) != put->put.item.name)
-      {
-        return Encoding::NodePutAnswer{.status = NodeStatus::WrongName, .nextOffsetBytes = 0};
-      }
-      if (put->put.bytes.size() > put->roomBytes)
-      {
-        return Encoding::NodePutAnswer{.status = NodeStatus::NoRoom, .nextOffsetBytes = 0};
-      }
-      Item& item = items[{put->holding, put->put.item}];
-      item.bytes = put->put.bytes;
-      item.senders.insert(put->sender);
-      return Encoding::NodePutAnswer{.status = NodeStatus::Done, .nextOffsetBytes = put->put.itemBytes};
-    }
-    if (const auto* get = std::get_if<Encoding::NodeStoreGet>(&_call))
-    {
-      const auto found = items.find({get->holding, get->get.item});
-      if (found == items.end() || (get->sender && !found->second.senders.contains(*get->sender)))
-      {
-        return Encoding::NodeGetAnswer{.status = NodeStatus::NotThere, .itemBytes = 0, .bytes = {}};
-      }
-      return Encoding::NodeGetAnswer{
-        .status = NodeStatus::Done, .itemBytes = static_cast<std::uint32_t>(found->second.bytes.size()), .bytes = found->second.bytes};
-    }
-    if (const auto* list = std::get_if<Encoding::NodeStoreList>(&_call))
-    {
-      Encoding::NodeListAnswer answer{.status = NodeStatus::Done, .names = {}, .isLast = true};
-      for (const auto& [key, item] : items)
-      {
-        if (key.first == list->holding && key.second.kind == list->list.kind)
-        {
-          answer.names.push_back(key.second.name);
-        }
-      }
-      return answer;
-    }
-    if (const auto* keep = std::get_if<Encoding::NodeStoreKeepLog>(&_call))
-    {
-      std::vector<SignedRecord>& log = logs[keep->holding];
-      std::erase_if(log, [keep](const SignedRecord& _event)
-                    { return std::ranges::binary_search(keep->dropped, Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record)); });
-      log.insert(log.end(), keep->events.begin(), keep->events.end());
-      return Encoding::NodeLogKept{.status = NodeStatus::Done};
-    }
-    const auto& read = std::get<Encoding::NodeStoreReadLog>(_call);
-    const std::vector<SignedRecord>& log = logs[read.holding];
-    // Two at a time, so that a log takes several calls.
-    Encoding::NodeLogReadAnswer answer{.status = NodeStatus::Done, .events = {}, .isLast = true};
-    std::size_t index = 0;
-    if (read.after)
-    {
-      const auto after = std::ranges::find_if(log, [&read](const SignedRecord& _event)
-                                              { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record) == *read.after; });
-      if (after == log.end())
-      {
-        return Encoding::NodeLogReadAnswer{.status = NodeStatus::NotThere, .events = {}, .isLast = false};
-      }
-      index = static_cast<std::size_t>(after - log.begin()) + 1;
-    }
-    for (; index < log.size(); ++index)
-    {
-      if (answer.events.size() == 2)
-      {
-        answer.isLast = false;
-        break;
-      }
-      answer.events.push_back(log[index]);
-    }
-    return answer;
-  }
-
-  std::map<std::pair<Hash256, NodeItemName>, Item> items;
-  std::map<Hash256, std::vector<SignedRecord>> logs;
-  bool isFailing = false;
-};
-
-[[nodiscard]] Bytes SignedByAll(const Hash256& _subject, std::vector<TestKey> _keys)
-{
-  Encoding::SignatureRecord all{.subject = _subject, .groups = {}};
-  for (const TestKey& key : _keys)
-  {
-    all.groups.push_back(Encoding::ReadSignatureRecord(key.Sign(_subject))->groups.at(0));
-  }
-  std::ranges::sort(all.groups, {}, &Encoding::GroupSignature::keyGroup);
-  return *Encoding::WriteSignatureRecord(all);
-}
 
 /// A storage node for one household, with the center and the laptop on its list, and a machine that is on no list.
 struct World
@@ -376,6 +264,9 @@ public:
     // Sent again they are taken again, and kept once.
     world.SendWholeLog();
     Assert::AreEqual(world.house.events.size(), world.store.logs[world.house.identity].size());
+
+    // Each with the rules' layer of it: the inception first, then the devices.
+    Assert::IsTrue(world.store.layers == std::vector<std::uint8_t>{0, 2, 2, 2});
 
     world.Restart();
     const BrokerCore::KeyLog* log = world.serving->LogOf(world.house.identity);
@@ -686,6 +577,39 @@ public:
     }
     world.now += 2 * HOUR;
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Done, L"places of readers that are over are taken");
+  }
+
+  TEST_METHOD(ReviewAReaderIsJudgedAgainAlsoAfterTheLogWasReadAnew)
+  {
+    // The node hears of the key events one at a time, and a reader shows a permission of the second root key.
+    World world;
+    for (const SignedRecord& event : world.house.events)
+    {
+      Assert::IsTrue(world.SendLog({event}).at(0) == RecordVerdict::Taken);
+    }
+    const std::uint64_t revision = world.serving->LogOf(world.house.identity)->Revision();
+    Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[1]})) == NodeStatus::Done);
+    // The store refuses once, so the log is read again. Then that root key is replaced, and more happens.
+    const SignedRecord replaced =
+      world.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = world.house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()}, 0);
+    world.house.Show(replaced);
+    world.store.isFailing = true;
+    static_cast<void>(world.Ask(world.Center(), Encoding::NodeLogPut{.events = {replaced}}));
+    world.store.isFailing = false;
+    world.serving->SetList(world.list);
+    static_cast<void>(world.Ask(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
+    Assert::IsTrue(world.SendLog({replaced}).at(0) == RecordVerdict::Taken);
+    for (std::uint8_t key = 110; world.serving->LogOf(world.house.identity)->Revision() < revision; ++key)
+    {
+      const SignedRecord added = world.house.RootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                           .nodePlace = {},
+                                                                           .isInteractive = false,
+                                                                           .signingKeys = TestKey(key).Group(),
+                                                                           .unwrappingKeys = Household::Wrapping(key)});
+      world.house.Show(added);
+      Assert::IsTrue(world.SendLog({added}).at(0) == RecordVerdict::Taken);
+    }
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}), L"a root key that was replaced still lets in");
   }
 };
 

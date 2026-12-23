@@ -417,22 +417,19 @@ Encoding::NodeListAnswer NodeKeeper::List(const Encoding::NodeStoreList& _list) 
 
 Encoding::NodeLogKept NodeKeeper::KeepLog(const Encoding::NodeStoreKeepLog& _keep) noexcept
 {
-  std::uint64_t bytes = 0;
-  for (const Encoding::SignedRecord& event : _keep.events)
-  {
-    bytes += NodeIndex::BytesOfEvent(event);
-  }
-  if (!m_index.HasRoomForHolding(_keep.holding) || !m_index.HasRoomForEvents(_keep.holding, bytes))
+  if (!m_index.HasRoomForHolding(_keep.holding) || !m_index.HasRoomForEvents(_keep.holding, _keep.events, _keep.layers, _keep.dropped))
   {
     return {.status = NodeStatus::NoRoom};
   }
-  for (const Encoding::SignedRecord& event : _keep.events)
-  {
-    Queue(Encoding::NodeLogEvent{.holding = _keep.holding, .event = event});
-  }
-  if (!_keep.dropped.empty() && m_index.FindHolding(_keep.holding) != nullptr)
+  // The drop first, so that after a start too the log is never larger than its room.
+  const bool isDropping = !_keep.dropped.empty() && m_index.FindHolding(_keep.holding) != nullptr;
+  if (isDropping)
   {
     Queue(Encoding::NodeLogDrop{.holding = _keep.holding, .names = _keep.dropped});
+  }
+  for (std::size_t index = 0; index < _keep.events.size(); ++index)
+  {
+    Queue(Encoding::NodeLogEvent{.holding = _keep.holding, .event = _keep.events[index], .layer = _keep.layers[index]});
   }
   return {.status = NodeStatus::Done};
 }

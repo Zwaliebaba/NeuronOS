@@ -29,6 +29,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _event.holding);
   Describe(_archive, _event.event);
+  _archive.U8(_event.layer);
+  _archive.Require(_event.layer < NODE_LOG_LAYER_COUNT, EncodingFault::UnknownNumber);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeLogDrop>& _drop) noexcept

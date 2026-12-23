@@ -173,6 +173,7 @@
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
+    <ClCompile Include="NodeHost.cpp" />
     <ClCompile Include="NodeServing.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
@@ -217,6 +218,7 @@
     <ClInclude Include="LogSyncs.h" />
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
+    <ClInclude Include="NodeHost.h" />
     <ClInclude Include="NodeServing.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />

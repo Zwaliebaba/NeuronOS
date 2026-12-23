@@ -117,8 +117,12 @@ bool NodeIndex::TakeEvent(const Encoding::NodeLogEvent& _event) noexcept
   {
     return true;
   }
-  holding.logBytes += BytesOfEvent(_event.event);
-  holding.log.push_back({.name = name, .event = _event.event});
+  if (_event.layer >= Encoding::NODE_LOG_LAYER_COUNT)
+  {
+    return false;
+  }
+  holding.logBytes[_event.layer] += BytesOfEvent(_event.event);
+  holding.log.push_back({.name = name, .event = _event.event, .layer = _event.layer});
   return true;
 }
 
@@ -129,7 +133,7 @@ bool NodeIndex::TakeDrop(const Encoding::NodeLogDrop& _drop) noexcept
   {
     return false;
   }
-  std::uint64_t& logBytes = holding->second.logBytes;
+  auto& logBytes = holding->second.logBytes;
   std::erase_if(holding->second.log,
                 [&logBytes, &_drop](const NodeHeldEvent& _held)
                 {
@@ -137,7 +141,7 @@ bool NodeIndex::TakeDrop(const Encoding::NodeLogDrop& _drop) noexcept
                   {
                     return false;
                   }
-                  logBytes -= std::min(logBytes, BytesOfEvent(_held.event));
+                  logBytes[_held.layer] -= std::min(logBytes[_held.layer], BytesOfEvent(_held.event));
                   return true;
                 });
   return true;
@@ -189,11 +193,35 @@ bool NodeIndex::HasRoomForItem(const Crypto::Hash256& _sender) const noexcept
   return m_itemBytes <= NODE_ITEM_INDEX_BYTES_MAX - cost && sent <= NODE_MACHINE_INDEX_BYTES_MAX - cost;
 }
 
-bool NodeIndex::HasRoomForEvents(const Crypto::Hash256& _holding, std::uint64_t _bytes) const noexcept
+bool NodeIndex::HasRoomForEvents(const Crypto::Hash256& _holding, std::span<const Encoding::SignedRecord> _events,
+                                 std::span<const std::uint8_t> _layers, std::span<const Crypto::Hash256> _dropped) const noexcept
 {
-  const NodeHolding* holding = FindHolding(_holding);
-  const std::uint64_t held = holding == nullptr ? 0 : holding->logBytes;
-  return _bytes <= NODE_LOG_BYTES_MAX && held <= NODE_LOG_BYTES_MAX - _bytes;
+  if (_layers.size() != _events.size())
+  {
+    return false;
+  }
+  // What the same call drops is counted first: the event that makes a flood spent has to fit where the flood was.
+  std::array<std::uint64_t, Encoding::NODE_LOG_LAYER_COUNT> bytes{};
+  if (const NodeHolding* holding = FindHolding(_holding))
+  {
+    bytes = holding->logBytes;
+    for (const NodeHeldEvent& held : holding->log)
+    {
+      if (std::ranges::binary_search(_dropped, held.name))
+      {
+        bytes[held.layer] -= std::min(bytes[held.layer], BytesOfEvent(held.event));
+      }
+    }
+  }
+  for (std::size_t index = 0; index < _events.size(); ++index)
+  {
+    if (_layers[index] >= Encoding::NODE_LOG_LAYER_COUNT)
+    {
+      return false;
+    }
+    bytes[_layers[index]] += BytesOfEvent(_events[index]);
+  }
+  return std::ranges::all_of(bytes, [](std::uint64_t _layer) { return _layer <= NODE_LOG_LAYER_BYTES_MAX; });
 }
 
 } // namespace Neuron::ObjectStoreCore

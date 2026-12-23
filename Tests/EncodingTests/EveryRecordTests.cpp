@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
@@ -94,6 +95,8 @@ constexpr RoundTrip NODE_STORE_CALL = ReadAndWrite<Encoding::ReadNodeStoreCall, 
 constexpr RoundTrip NODE_STORE_ANSWER = ReadAndWrite<Encoding::ReadNodeStoreAnswer, Encoding::WriteNodeStoreAnswer>;
 constexpr RoundTrip NODE_RECORD = ReadAndWrite<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>;
 constexpr RoundTrip SERVED_MACHINES = ReadAndWrite<Encoding::ReadServedMachines, Encoding::WriteServedMachines>;
+constexpr RoundTrip BACKUP_REQUEST = ReadAndWrite<Encoding::ReadBackupRequest, Encoding::WriteBackupRequest>;
+constexpr RoundTrip BACKUP_RESULT = ReadAndWrite<Encoding::ReadBackupResult, Encoding::WriteBackupResult>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -235,6 +238,11 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NODE_KEPT_LOG_DROP, NODE_RECORD},
   Sample{SAMPLE_MACHINES_SERVED, SERVED_MACHINES},
   Sample{SAMPLE_NO_MACHINE_SERVED, SERVED_MACHINES},
+  Sample{SAMPLE_ASK_SERVE_MACHINE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_STOP_SERVING, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_SERVED, BACKUP_REQUEST},
+  Sample{SAMPLE_SERVING_CHANGED, BACKUP_RESULT},
+  Sample{SAMPLE_SERVED_LISTED, BACKUP_RESULT},
 };
 
 } // namespace

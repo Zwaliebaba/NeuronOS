@@ -57,6 +57,11 @@ void OwnerDoor::SetTasksDesk(Desk&& _desk) noexcept
   m_tasks = std::move(_desk);
 }
 
+void OwnerDoor::SetBackupDesk(Desk&& _desk) noexcept
+{
+  m_backup = std::move(_desk);
+}
+
 void OwnerDoor::SetPairingDesk(Desk&& _desk) noexcept
 {
   m_pairing = std::move(_desk);
@@ -89,6 +94,13 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
     if (m_pairing)
     {
       m_pairing(request->body, _deadlineNanoseconds, std::move(_onAnswer));
+      return;
+    }
+    break;
+  case Encoding::OwnerDesk::Backup:
+    if (m_backup)
+    {
+      m_backup(request->body, _deadlineNanoseconds, std::move(_onAnswer));
       return;
     }
     break;

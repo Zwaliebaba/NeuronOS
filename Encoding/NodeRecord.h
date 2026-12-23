@@ -56,6 +56,7 @@ struct NodeLogEvent
 {
   Crypto::Hash256 holding{};
   SignedRecord event;
+  std::uint8_t layer = 0; // the rules' layer of it, as the broker said: which part of the log's room it uses
 
   bool operator==(const NodeLogEvent&) const = default;
 };

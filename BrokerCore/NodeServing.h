@@ -87,11 +87,15 @@ private:
   };
   struct Holding
   {
-    explicit Holding(const Crypto::Hash256& _identity) noexcept
-      : log(_identity)
+    Holding(const Crypto::Hash256& _identity, std::uint64_t _life) noexcept
+      : log(_identity),
+        life(_life)
     {
     }
     KeyLog log;
+    /// Which of the logs this node has had for the holding. A log that is read again is another one: its revisions begin
+    /// anew, and what was judged against the one before was not judged against it.
+    std::uint64_t life = 0;
     std::set<Crypto::Hash256> kept;          // the events the store holds, by name
     std::optional<Crypto::Hash256> lastRead; // the last of the store's events that was read at the start
     bool isRead = false;
@@ -105,12 +109,14 @@ private:
     std::vector<std::uint8_t> permit;
     std::vector<std::uint8_t> signatures;
     std::uint64_t expiresAtNanoseconds = 0;
-    std::uint64_t revision = 0; // of the log it was last judged against
+    std::uint64_t life = 0;     // of the log it was last judged against,
+    std::uint64_t revision = 0; // and that log's revision then
   };
   /// What a call to the store was made for.
   struct Open
   {
     Crypto::Hash256 holding{};
+    std::uint64_t life = 0;             // of the holding's log when the call was made
     std::optional<std::uint64_t> token; // the request that waits for it, if any
     std::vector<Encoding::RecordVerdict> verdicts;
     std::vector<Crypto::Hash256> keptNames;
@@ -144,6 +150,7 @@ private:
   std::map<Crypto::Hash256, Reader> m_readers; // by machine
   std::map<std::uint64_t, Open> m_open;        // by call
   std::uint64_t m_callCount = 0;
+  std::uint64_t m_lifeCount = 0;
   std::vector<StoreCall> m_calls;
   std::vector<Answer> m_answers;
 };

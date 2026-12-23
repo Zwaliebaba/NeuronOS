@@ -336,18 +336,26 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
     const auto request = Encoding::ReadRuntimeToBroker(_call.record);
     if (const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
     {
-      m_joining->joiner.Ask(asked->request,
-                            [this, call = _call.call](Encoding::OwnerAnswer&& _answer)
-                            {
-                              Encoding::RuntimeToBrokerAnswer answer{
-                                .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::ResultTooLarge), .results = {}};
-                              if (auto bytes = Encoding::WriteOwnerAnswer(_answer))
-                              {
-                                answer = {
-                                  .outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::OwnerAnswered{std::move(*bytes)}};
-                              }
-                              Answer(*m_runtime, call, answer);
-                            });
+      auto onAnswer = [this, call = _call.call](Encoding::OwnerAnswer&& _answer)
+      {
+        Encoding::RuntimeToBrokerAnswer answer{
+          .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::ResultTooLarge), .results = {}};
+        if (auto bytes = Encoding::WriteOwnerAnswer(_answer))
+        {
+          answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::OwnerAnswered{std::move(*bytes)}};
+        }
+        Answer(*m_runtime, call, answer);
+      };
+      // The backup desk is the node's, and everything else is asked of what makes the machine a device.
+      const auto owner = Encoding::ReadOwnerRequest(asked->request);
+      if (owner && owner->desk == Encoding::OwnerDesk::Backup)
+      {
+        m_joining->node.Ask(owner->body, std::move(onAnswer));
+      }
+      else
+      {
+        m_joining->joiner.Ask(asked->request, std::move(onAnswer));
+      }
       return;
     }
   }
@@ -381,6 +389,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
       m_joining->sessions.Turn();
     }
     m_joining->joiner.Turn();
+    m_joining->node.Turn();
     if (m_joining->joiner.HasEnded() && !m_store->IsClosed())
     {
       m_exitStatus = EXIT_RENEWED;

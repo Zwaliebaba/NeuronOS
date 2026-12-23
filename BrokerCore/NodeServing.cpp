@@ -4,6 +4,8 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Rules/KeyEvent.h"
+#include "Rules/KeyEventLog.h"
 
 #include <algorithm>
 #include <utility>
@@ -29,6 +31,28 @@ using Encoding::RecordVerdict;
   const auto event = Encoding::ReadKeyEvent(_event.record);
   return event && std::holds_alternative<Encoding::SuspendDevice>(event->body);
 }
+
+/// The rules' layer of an event that the log took, which says what part of the log's room it uses at the store.
+[[nodiscard]] std::uint8_t LayerOfEvent(const Encoding::SignedRecord& _event) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event.record);
+  Rules::KeyEventKind kind = Rules::KeyEventKind::AddDevice; // every kind not named here is in the layer of the devices
+  if (event && std::holds_alternative<Encoding::Inception>(event->body))
+  {
+    kind = Rules::KeyEventKind::Inception;
+  }
+  else if (event && std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  {
+    kind = Rules::KeyEventKind::Switch;
+  }
+  else if (event && std::holds_alternative<Encoding::ReplaceRootKey>(event->body))
+  {
+    kind = Rules::KeyEventKind::ReplaceRootKey;
+  }
+  return static_cast<std::uint8_t>(Rules::LayerOf(kind));
+}
+
+static_assert(Rules::KEY_EVENT_LAYER_COUNT == Encoding::NODE_LOG_LAYER_COUNT);
 
 /// What the store answered, as the machine is told it, if it is the answer to what the machine asked.
 [[nodiscard]] std::optional<Encoding::NodeAnswer> AnswerOf(Encoding::NodeStoreAnswer&& _answer) noexcept
@@ -104,7 +128,7 @@ void NodeServing::SetList(std::span<const Encoding::ServedMachine> _list) noexce
     auto& holding = m_holdings[name];
     if (holding == nullptr)
     {
-      holding = std::make_unique<Holding>(name);
+      holding = std::make_unique<Holding>(name, ++m_lifeCount);
       ReadOn(name, *holding);
     }
   }
@@ -190,6 +214,10 @@ void NodeServing::Give(std::uint64_t _token, Encoding::NodeAnswer&& _answer) noe
 void NodeServing::CallStore(Open&& _open, Encoding::NodeStoreCall&& _call) noexcept
 {
   const std::uint64_t call = ++m_callCount;
+  if (const Holding* holding = FindHolding(_open.holding))
+  {
+    _open.life = holding->life;
+  }
   m_open.emplace(call, std::move(_open));
   m_calls.push_back({.call = call, .request = std::move(_call)});
 }
@@ -367,7 +395,7 @@ bool NodeServing::IsStillGood(const Crypto::Hash256& _machine, Reader& _reader, 
   {
     return false;
   }
-  if (holding->log.Revision() == _reader.revision)
+  if (holding->life == _reader.life && holding->log.Revision() == _reader.revision)
   {
     return true;
   }
@@ -379,6 +407,7 @@ bool NodeServing::IsStillGood(const Crypto::Hash256& _machine, Reader& _reader, 
   {
     return false;
   }
+  _reader.life = holding->life;
   _reader.revision = holding->log.Revision();
   return true;
 }
@@ -430,6 +459,7 @@ void NodeServing::ShowPermit(Waiting&& _asked) noexcept
                                  .permit = shown.permit,
                                  .signatures = shown.signatures,
                                  .expiresAtNanoseconds = permit->expiresAtNanoseconds,
+                                 .life = holding->life,
                                  .revision = holding->log.Revision()};
     break;
   }
@@ -461,7 +491,7 @@ void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding,
     }
   }
   const std::vector<RecordVerdict> taken = _holding.log.TakeEvents(offered);
-  Encoding::NodeStoreKeepLog keep{.holding = _holdingName, .events = {}, .dropped = {}};
+  Encoding::NodeStoreKeepLog keep{.holding = _holdingName, .events = {}, .layers = {}, .dropped = {}};
   std::vector<Crypto::Hash256> names;
   for (std::size_t index = 0; index < offered.size(); ++index)
   {
@@ -470,6 +500,7 @@ void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding,
     if (taken[index] == RecordVerdict::Taken && !_holding.kept.contains(name) && std::ranges::find(names, name) == names.end())
     {
       names.push_back(name);
+      keep.layers.push_back(LayerOfEvent(offered[index]));
       keep.events.push_back(std::move(offered[index]));
     }
   }
@@ -516,7 +547,7 @@ void NodeServing::ReadAgain(const Crypto::Hash256& _holdingName) noexcept
 {
   auto& holding = m_holdings[_holdingName];
   std::deque<Waiting> waiting = holding == nullptr ? std::deque<Waiting>{} : std::move(holding->waiting);
-  holding = std::make_unique<Holding>(_holdingName);
+  holding = std::make_unique<Holding>(_holdingName, ++m_lifeCount);
   holding->waiting = std::move(waiting);
   ReadOn(_holdingName, *holding);
 }
@@ -569,9 +600,9 @@ void NodeServing::OnStoreAnswer(std::uint64_t _call, std::optional<Encoding::Nod
   Open open = std::move(found->second);
   m_open.erase(found);
   Holding* holding = FindHolding(open.holding);
-  if (holding == nullptr)
+  if (holding == nullptr || holding->life != open.life)
   {
-    // The holding left the list meanwhile.
+    // The holding left the list meanwhile, or came back to it, or its log was read again: the answer is of another log.
     if (open.token)
     {
       End(*open.token);

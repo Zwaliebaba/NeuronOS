@@ -12,6 +12,7 @@
 #include "BrokerCore/Joiner.h"
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/Neighbor.h"
+#include "BrokerCore/NodeHost.h"
 #include "BrokerCore/PeerSessions.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Encoding/KnownMachines.h"
@@ -42,6 +43,8 @@ struct Joining
   PeerSessions sessions;
   /// What makes the machine a device, when a person asks for it.
   Joiner joiner;
+  /// What makes it a storage node instead, for as long as it has no identity: the machines it serves (ADR-082).
+  NodeHost node;
 };
 
 } // namespace Neuron::BrokerCore

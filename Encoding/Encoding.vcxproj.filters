@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
+    <ClCompile Include="BackupDesk.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
@@ -45,6 +46,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
+    <ClInclude Include="BackupDesk.h" />
     <ClInclude Include="BackupLayouts.h" />
     <ClInclude Include="BackupMessages.h" />
     <ClInclude Include="BrokerGateCalls.h" />

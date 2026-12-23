@@ -43,7 +43,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "MachineSessionCertificate", "MachineKeys", "KnownMachines",
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
-           "ServedMachines"]
+           "ServedMachines", "BackupRequest", "BackupResult"]
 
 
 def u8(value):
@@ -431,7 +431,7 @@ def node_records():
     ("NodeStorePut", u8(2) + holding + sender + u64(1 << 30) + put),
     ("NodeStoreGet", u8(3) + holding + optional(sender) + get),
     ("NodeStoreList", u8(4) + holding + names_after),
-    ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([name(0x42), name(0x43)])),
+    ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([u8(2)]) + listed([name(0x42), name(0x43)])),
     ("NodeStoreReadLog", u8(6) + holding + u8(1) + name(0x64)),
   ]
   store_answered = [
@@ -445,7 +445,7 @@ def node_records():
   kept = [
     ("NodeKeptPiece", u8(1) + holding + put),
     ("NodeKeptSent", u8(2) + holding + sender + chunk),
-    ("NodeKeptLogEvent", u8(3) + holding + event),
+    ("NodeKeptLogEvent", u8(3) + holding + event + u8(1)),
     ("NodeKeptLogDrop", u8(4) + holding + listed([name(0x42), name(0x43)])),
   ]
   # A machine that may store, with its room, and one that may read, until a time: in the order of their keys' names.
@@ -459,6 +459,12 @@ def node_records():
   found += [(sample, "NodeRecord", VERSION + data) for sample, data in kept]
   found.append(("MachinesServed", "ServedMachines", VERSION + listed([keys + rest for keys, rest in served])))
   found.append(("NoMachineServed", "ServedMachines", VERSION + listed([])))
+  # What the person asks at the backup desk of a storage node, and what it answers.
+  found.append(("AskServeMachine", "BackupRequest", VERSION + u8(1) + served[0][0] + served[0][1]))
+  found.append(("AskStopServing", "BackupRequest", VERSION + u8(2) + name(0x61)))
+  found.append(("AskServed", "BackupRequest", VERSION + u8(3)))
+  found.append(("ServingChanged", "BackupResult", VERSION + u8(1)))
+  found.append(("ServedListed", "BackupResult", VERSION + u8(2) + PAIR + listed([keys + rest for keys, rest in served])))
   return found
 
 
