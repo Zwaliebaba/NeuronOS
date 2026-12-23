@@ -37,6 +37,38 @@ constexpr std::uint32_t NOTICE_ANSWER_BYTES_MAX = 4096;
   return std::min(delay, _last);
 }
 
+/// What leads to an item that is wanted for an object, if anything here does.
+[[nodiscard]] std::optional<NeededItem> FindNeed(const StoreIndex& _index, const Encoding::ReadItem& _wanted) noexcept
+{
+  const HeldObject* object = _index.FindObject(_wanted.object);
+  if (object == nullptr)
+  {
+    return std::nullopt;
+  }
+  if (_wanted.kind == Encoding::StoredItemKind::Component)
+  {
+    const bool isNamed = object->creation.binding && object->creation.binding->component == _wanted.name;
+    return isNamed ? std::optional(NeededItem{
+                       .kind = Sync::NeededKind::Component, .name = _wanted.name, .change = _wanted.object, .object = _wanted.object})
+                   : std::nullopt;
+  }
+  if (_wanted.kind == Encoding::StoredItemKind::Manifest)
+  {
+    return std::nullopt; // a version is never here without it
+  }
+  // The version that named it first, since that is the one most devices hold.
+  for (const Crypto::Hash256& write : object->writes)
+  {
+    const HeldChange* change = _index.FindChange(write);
+    const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : _index.FindManifest(*change->manifest);
+    if (manifest != nullptr && std::ranges::binary_search(manifest->chunks, _wanted.name))
+    {
+      return NeededItem{.kind = Sync::NeededKind::Chunk, .name = _wanted.name, .change = write, .object = _wanted.object};
+    }
+  }
+  return std::nullopt;
+}
+
 template <class Answer> [[nodiscard]] Answer NotDone(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
 {
   return {.outcome = _outcome, .detail = _detail, .results = std::nullopt};
@@ -45,7 +77,9 @@ template <class Answer> [[nodiscard]] Answer NotDone(PCode::Outcome _outcome, st
 } // namespace
 
 StoreSync::StoreSync(ObjectStorage& _storage) noexcept
-  : m_storage(_storage)
+  : m_storage(_storage),
+    m_fetching(_storage),
+    m_keeping(_storage, m_fetching)
 {
 }
 
@@ -193,12 +227,19 @@ void StoreSync::FindPeers() noexcept
     {
       hasGainedWeighty = hasGainedWeighty || !isStartingOver || !weightyBefore.contains(held.name);
     }
-    if (std::holds_alternative<Encoding::AddDevice>(event->body))
+    if (const auto* added = std::get_if<Encoding::AddDevice>(&event->body))
     {
       // This device is among them: the store is not told which it is, and the broker refuses to carry to it.
       if (m_peers.size() < SYNC_PEERS_MAX)
       {
-        m_peers.try_emplace(held.name);
+        m_peers.try_emplace(held.name).first->second.role = added->role;
+      }
+    }
+    else if (const auto* suspended = std::get_if<Encoding::SuspendDevice>(&event->body))
+    {
+      if (const auto found = m_peers.find(suspended->device); found != m_peers.end())
+      {
+        found->second.isSuspended = true;
       }
     }
     else if (const auto* removed = std::get_if<Encoding::RemoveDevice>(&event->body))
@@ -206,6 +247,7 @@ void StoreSync::FindPeers() noexcept
       // A round with it that is under way ends when the broker refuses the next question.
       if (const auto found = m_peers.find(removed->device); found != m_peers.end() && !found->second.round)
       {
+        m_fetching.NoteNotReached(found->first); // a question for items that is out is answered to nobody
         m_peers.erase(found);
       }
     }
@@ -286,6 +328,7 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, c
     _peer.stated.emplace(chain.device, std::move(places));
     before.try_emplace(chain.device, 0);
   }
+  m_keeping.NoteShown();
   // Every object with a change between what it held and what it holds reads differently now.
   bool hasChanged = false;
   for (const auto& [device, number] : before)
@@ -362,7 +405,166 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
       RunRound(device, peer, _nowNanoseconds, _broker);
     }
   }
+  m_fetching.KeepWhole();
+  FindSelf();
+  m_keeping.Advance(_nowNanoseconds, [this] { return ShownByHomes(); });
+  if (std::set<Crypto::Hash256> changed = m_keeping.TakeChangedTasks(); !changed.empty())
+  {
+    m_changedTasks.merge(changed);
+    m_noticeReceipt = m_storage.Receipt();
+  }
+  AskForItems(_nowNanoseconds, _broker);
   GiveNotices(_nowNanoseconds, _runtime);
+}
+
+// ── What is kept here ──
+
+void StoreSync::NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept
+{
+  m_isSelfFound = m_isSelfFound && m_self == _self;
+  m_self = _self;
+}
+
+ContentKeeping& StoreSync::Keeping() noexcept
+{
+  return m_keeping;
+}
+
+void StoreSync::FindSelf() noexcept
+{
+  if (!m_self || m_isSelfFound)
+  {
+    return;
+  }
+  // What the device is stands in the key event that added it, which a root key signed, and is not taken from the broker.
+  const auto& events = m_storage.Index().KeyEvents();
+  const auto held = std::ranges::find(events, *m_self, &HeldKeyEvent::name);
+  const auto event = held == events.end() ? std::unexpected(Encoding::EncodingFault::Truncated) : Encoding::ReadKeyEvent(held->bytes);
+  const auto* added = event ? std::get_if<Encoding::AddDevice>(&event->body) : nullptr;
+  if (added == nullptr)
+  {
+    return;
+  }
+  if (added->role == Encoding::DeviceRole::Cache && !m_storage.Index().IsCacheStore())
+  {
+    Encoding::StoreCommit commit;
+    commit.entries.emplace_back(Encoding::CacheStoreEntry{});
+    if (!m_storage.Commit(commit, {}, CommitOrigin::Settled))
+    {
+      return; // once there is room
+    }
+  }
+  if (const auto group = Encoding::NameOf(added->unwrappingKeys))
+  {
+    m_keeping.NoteUnwrappingGroup(*group);
+  }
+  m_isSelfFound = true;
+}
+
+ContentKeeping::ShownNumbers StoreSync::ShownByHomes() const noexcept
+{
+  ContentKeeping::ShownNumbers shown;
+  for (const auto& [name, peer] : m_peers)
+  {
+    if (peer.role != Encoding::DeviceRole::Home || peer.isSuspended || name == m_self)
+    {
+      continue;
+    }
+    for (const auto& [device, places] : peer.stated)
+    {
+      std::uint64_t& number = shown[device];
+      number = std::max(number, CoveredNumber(peer, device));
+    }
+  }
+  return shown;
+}
+
+// ── Single items ──
+
+std::vector<Crypto::Hash256> StoreSync::PeerNames() const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  names.reserve(m_peers.size());
+  for (const auto& [device, peer] : m_peers)
+  {
+    names.push_back(device);
+  }
+  return names;
+}
+
+bool StoreSync::Fetch(const Encoding::ReadItem& _wanted, bool _isFirst) noexcept
+{
+  const auto needed = FindNeed(m_storage.Index(), _wanted);
+  if (!needed || m_isBrokerGone)
+  {
+    return false; // nothing here says what it is of, so no other device would give it
+  }
+  FindPeers();
+  if (_isFirst && !m_fetching.Want(*needed, FetchUrgency::Waited))
+  {
+    return false;
+  }
+  return m_fetching.MayStillCome({needed->kind, needed->name}, PeerNames());
+}
+
+void StoreSync::AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
+{
+  if (m_isBrokerGone)
+  {
+    return;
+  }
+  // Those that answered last go first. The others are asked for what is then left.
+  std::vector<std::pair<const Crypto::Hash256*, Peer*>> order;
+  order.reserve(m_peers.size());
+  for (auto& [device, peer] : m_peers)
+  {
+    order.emplace_back(&device, &peer);
+  }
+  std::ranges::stable_sort(order, {}, [](const auto& _one) { return _one.second->notReachedCount != 0; });
+  for (const auto& [device, peer] : order)
+  {
+    if (peer->fetchCall)
+    {
+      continue;
+    }
+    // A node may be asked for what it hosts or once hosted, and the broker says which, message by message.
+    const auto ask = m_fetching.AskOf(*device, peer->role == Encoding::DeviceRole::Node);
+    if (!ask)
+    {
+      continue;
+    }
+    auto message = Sync::WriteSyncRequest(ask->request);
+    const auto record = message ? Encoding::WriteStoreToBroker(Encoding::StoreToBroker{
+                                    Encoding::CarrySync{.device = *device, .objects = ask->objects, .message = std::move(*message)}})
+                                : std::unexpected(message.error());
+    if (!record)
+    {
+      m_fetching.NoteNotReached(*device);
+      continue;
+    }
+    const auto call = _broker.Call(*record, CARRIED_ANSWER_BYTES_MAX, _nowNanoseconds + SYNC_CALL_NANOSECONDS);
+    if (!call)
+    {
+      m_fetching.NoteNotAsked(*device); // it is put when there is room
+      return;
+    }
+    peer->fetchCall = *call;
+  }
+}
+
+void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const std::uint8_t> _record) noexcept
+{
+  auto answer = Encoding::ReadStoreToBrokerAnswer(_record);
+  const auto* carried =
+    answer && answer->outcome == PCode::Outcome::Done && answer->results ? std::get_if<Encoding::SyncCarried>(&*answer->results) : nullptr;
+  auto message = carried == nullptr ? std::unexpected(Encoding::EncodingFault::Truncated) : Sync::ReadSyncAnswer(carried->message);
+  auto* fetched = message ? std::get_if<Sync::ItemsFetched>(&*message) : nullptr;
+  if (fetched == nullptr)
+  {
+    m_fetching.NoteNotReached(_device);
+    return;
+  }
+  m_fetching.TakeAnswer(_device, *fetched);
 }
 
 void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
@@ -399,6 +601,10 @@ void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint6
       {
         if (_peer.round->IsOver())
         {
+          if (!_peer.round->HasPeerBroken())
+          {
+            m_fetching.NoteHeard(_device);
+          }
           EndRound(_peer, _peer.round->HasPeerBroken() ? RoundEnd::Refused : RoundEnd::Finished, _nowNanoseconds);
         }
         else if (_peer.round->IsStoreFull())
@@ -504,6 +710,24 @@ void StoreSync::OnBrokerEvent(const Ipc::CallEvent& _event, std::uint64_t _nowNa
     return;
   }
   const Ipc::OutgoingCallId call = arrived != nullptr ? arrived->call : ended->call;
+  if (const auto fetcher = std::ranges::find_if(m_peers, [call](const auto& _peer) noexcept { return _peer.second.fetchCall == call; });
+      fetcher != m_peers.end())
+  {
+    fetcher->second.fetchCall.reset();
+    if (arrived != nullptr)
+    {
+      TakeItemsAnswer(fetcher->first, arrived->record);
+    }
+    else if (ended->end == Ipc::CallEnd::NotStarted)
+    {
+      m_fetching.NoteNotAsked(fetcher->first);
+    }
+    else
+    {
+      m_fetching.NoteNotReached(fetcher->first);
+    }
+    return;
+  }
   const auto found = std::ranges::find_if(m_peers, [call](const auto& _peer) noexcept { return _peer.second.call == call; });
   if (found == m_peers.end())
   {
@@ -670,7 +894,7 @@ void StoreSync::OnRuntimeEvent(const Ipc::CallEvent& _event) noexcept
       // then starts everything again, and the runtime reads what it shows.
       if (ended->end == Ipc::CallEnd::NotStarted)
       {
-        (found->second.isOfSyncState ? m_changedStates : m_changedObjects).insert(found->second.object);
+        found->second.waiting->insert(found->second.name);
       }
       m_noticesOut.erase(found);
     }
@@ -683,6 +907,7 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
   {
     m_changedObjects.clear();
     m_changedStates.clear();
+    m_changedTasks.clear();
     return;
   }
   if (!m_storage.IsDurable(m_noticeReceipt))
@@ -690,20 +915,23 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
     return;
   }
   const StoreIndex& index = m_storage.Index();
-  for (std::set<Crypto::Hash256>* waiting : {&m_changedObjects, &m_changedStates})
+  for (std::set<Crypto::Hash256>* waiting : {&m_changedObjects, &m_changedStates, &m_changedTasks})
   {
-    const bool isOfSyncState = waiting == &m_changedStates;
     while (!waiting->empty() && m_noticesOut.size() < SYNC_NOTICES_AT_ONCE_MAX)
     {
-      const Crypto::Hash256 object = *waiting->begin();
-      const HeldObject* held = index.FindObject(object);
-      Encoding::StoreToRuntime notice = Encoding::SyncStateChanged{.object = object};
-      if (!isOfSyncState)
+      const Crypto::Hash256 name = *waiting->begin();
+      const HeldObject* held = index.FindObject(name);
+      Encoding::StoreToRuntime notice = Encoding::OfflineStateChanged{.task = name};
+      if (waiting == &m_changedObjects)
       {
-        notice = Encoding::ObjectChanged{.object = object, .changeCount = held == nullptr ? 0 : held->writes.size()};
+        notice = Encoding::ObjectChanged{.object = name, .changeCount = held == nullptr ? 0 : held->writes.size()};
+      }
+      else if (waiting == &m_changedStates)
+      {
+        notice = Encoding::SyncStateChanged{.object = name};
       }
       auto record = Encoding::WriteStoreToRuntime(notice);
-      if (!record || held == nullptr)
+      if (!record || (held == nullptr && waiting != &m_changedTasks))
       {
         waiting->erase(waiting->begin());
         continue;
@@ -713,7 +941,7 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
       {
         return; // when there is room again
       }
-      m_noticesOut.emplace(*call, Notice{.object = object, .isOfSyncState = isOfSyncState});
+      m_noticesOut.emplace(*call, Notice{.waiting = waiting, .name = name});
       waiting->erase(waiting->begin());
     }
   }
@@ -721,7 +949,7 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
 
 std::uint64_t StoreSync::NextWakeNanoseconds() const noexcept
 {
-  std::uint64_t wake = Ipc::NO_DEADLINE;
+  std::uint64_t wake = m_keeping.NextLookNanoseconds();
   if (m_isBrokerGone)
   {
     return wake;

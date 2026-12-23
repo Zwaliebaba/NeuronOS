@@ -73,6 +73,7 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
   case StoreFault::ManifestDiffers:
   case StoreFault::Unsigned:
   case StoreFault::RestedOn:
+  case StoreFault::NoCacheStore:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);
@@ -507,6 +508,20 @@ private:
 
 // ── The runtime ──
 
+[[nodiscard]] Encoding::ItemKind KindOf(Encoding::StoredItemKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case Encoding::StoredItemKind::Manifest:
+    return Encoding::ItemKind::Manifest;
+  case Encoding::StoredItemKind::Component:
+    return Encoding::ItemKind::Component;
+  case Encoding::StoredItemKind::Chunk:
+    break;
+  }
+  return Encoding::ItemKind::Chunk;
+}
+
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadObject& _request) noexcept
 {
   const HeldObject* object = _storage.Index().FindObject(_request.object);
@@ -551,18 +566,7 @@ private:
 
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ReadItem& _request, ItemReading& _reading) noexcept
 {
-  Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
-  switch (_request.kind)
-  {
-  case Encoding::StoredItemKind::Chunk:
-    break;
-  case Encoding::StoredItemKind::Manifest:
-    kind = Encoding::ItemKind::Manifest;
-    break;
-  case Encoding::StoredItemKind::Component:
-    kind = Encoding::ItemKind::Component;
-    break;
-  }
+  const Encoding::ItemKind kind = KindOf(_request.kind);
   const HeldItem* item = _storage.Index().FindItem(kind, _request.name);
   if (item == nullptr)
   {
@@ -617,6 +621,11 @@ private:
 
 } // namespace
 
+bool IsHere(const StoreIndex& _index, const Encoding::ReadItem& _wanted) noexcept
+{
+  return _index.FindItem(KindOf(_wanted.kind), _wanted.name) != nullptr;
+}
+
 BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Encoding::BrokerToStore& _request, ItemReading& _reading,
                                  std::uint64_t _nowNanoseconds) noexcept
 {
@@ -645,6 +654,10 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
                                             }
                                             else
                                             {
+                                              if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::StateHeirs>)
+                                              {
+                                                _sync.NoteSelf(_one.self);
+                                              }
                                               return ForBroker(_storage, _one);
                                             }
                                           });
@@ -655,15 +668,34 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
   return answer;
 }
 
-RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, const StoreSync& _sync, Encoding::RuntimeToStore& _request,
-                                   ItemReading& _reading) noexcept
+RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, StoreSync& _sync, Encoding::RuntimeToStore& _request, ItemReading& _reading,
+                                   std::uint64_t _nowNanoseconds) noexcept
 {
+  if (const auto* read = std::get_if<Encoding::ReadItem>(&_request))
+  {
+    _sync.Keeping().NoteUse(read->object, _nowNanoseconds);
+  }
+  else if (const auto* keep = std::get_if<Encoding::KeepChunk>(&_request))
+  {
+    _sync.Keeping().NoteUse(keep->object, _nowNanoseconds);
+  }
   return WithChoice(_request,
                     [&](auto& _one)
                     {
                       if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadSyncState>)
                       {
                         return _sync.ReadState(_one);
+                      }
+                      else if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::StatePinned>)
+                      {
+                        _sync.Keeping().State(std::move(_one));
+                        return Done<RuntimeToStoreAnswer>(Encoding::PinnedStated{});
+                      }
+                      else if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadOfflineState>)
+                      {
+                        auto state = _sync.Keeping().StateOf(_one.task);
+                        return state ? Done<RuntimeToStoreAnswer>(std::move(*state))
+                                     : NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
                       }
                       else if constexpr (std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadChanges> ||
                                          std::is_same_v<std::decay_t<decltype(_one)>, Encoding::ReadItem>)

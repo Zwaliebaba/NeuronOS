@@ -302,8 +302,12 @@ struct DeviceHeir
 /// device decides or writes, only the writes of that device and of its heirs, each up to where the next one starts, move
 /// the heads (ADR-077). It takes the place of what was stated before. The store keeps no record of it: until it is stated
 /// again after a start, only the device counts that the object's creation names.
+///
+/// With it comes which device this one is. A cache device's store goes by that to keep what is recent and pinned and to
+/// leave out other chunks (ADR-117). Where nothing is said the store keeps everything.
 struct StateHeirs
 {
+  std::optional<Crypto::Hash256> self;
   std::vector<DeviceHeir> heirs;
 
   bool operator==(const StateHeirs&) const = default;

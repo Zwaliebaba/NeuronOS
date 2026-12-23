@@ -82,6 +82,12 @@ names them to the store.
 **This bounds the log and not the file.** The bytes that were written stay on disk until stores are compacted. A stolen
 device that signs one suspension after another leaves a link in memory for each, counted at 512 bytes, until it is removed.
 
+### Chunks are dropped by a cache device's store alone
+
+Two entries, each alone in its commit: one says that this store is a cache device's, and one names up to 4,096 chunks that
+are no longer here ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). The second is refused, and the store does not open,
+where the first does not stand before it.
+
 ### Nothing else is thrown away
 
 - **The store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay.

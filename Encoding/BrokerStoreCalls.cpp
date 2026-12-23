@@ -172,6 +172,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StateHeirs>& _state) noexcept
 {
+  _archive.Optional(_state.self, [&_archive](auto& _name) { DescribeName(_archive, _name); });
   _archive.List(_state.heirs, 0, SERVICE_LIST_MAX,
                 [&_archive](auto& _heir)
                 {

@@ -264,6 +264,8 @@ The vision's thesis is that the machine is a cache, and devices take one of thre
   manifest. Until then it shows how far along it is.
 - **Pinning has a budget.** Each device has a storage budget for pinning. A task that doesn't fit is
   shown as *not ready offline* on that device, plainly, rather than half-pinned in silence.
+- **A cache device drops only what a home device has shown that it holds.** What was used longest ago goes first, and
+  never what is pinned ([ADR-117](ADR/ADR-117-what-a-cache-device-keeps.md)).
 - A cache device that needs an object it doesn't hold fetches it **by hash from any reachable
   device**.
 - If no device holding it is reachable, the request fails with a visible **"not available

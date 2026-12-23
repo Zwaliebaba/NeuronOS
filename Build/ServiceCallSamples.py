@@ -155,6 +155,9 @@ def runtime_and_store():
       "RuntimeReadsKeptValue": request(7, name(0x01)),
       "RuntimeListsKeptValues": request(8, name(0x01)),
       "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
+      "StatePinned": request(10, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
+                             + u64(1 << 28)),
+      "ReadOfflineState": request(11, name(0x71)),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -167,10 +170,15 @@ def runtime_and_store():
       "RuntimeKeptValueRead": done(7, optional(sized(b"\x0a"))),
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
       "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
+      "PinnedStated": done(10),
+      "ReadyOfflineRead": done(11, u8(1) + u64(7) + u64(7) + listed([])),
+      "KeyMissingOfflineRead": done(11, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
-                                "SyncStateChanged": request(2, name(0x68))},
-    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2)},
+                                "SyncStateChanged": request(2, name(0x68)),
+                                "OfflineStateChanged": request(3, name(0x71))},
+    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2),
+                               "OfflineStateChangeTaken": done(3)},
   }
 
 
@@ -211,7 +219,8 @@ def broker_and_store():
       "ReadWrites": request(12, name(0x68) + u64(4)),
       "ReadHeldThrough": request(13, name(0x14) + u64(9)),
       "StateOrderHead": request(14, name(0x68) + name(0x69)),
-      "StateHeirs": request(15, listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
+      "StateHeirs": request(15, optional(name(0x11)) + listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
+      "StateNoHeirs": request(15, NO + listed([])),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),

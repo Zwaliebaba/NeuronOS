@@ -179,7 +179,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116 and 117, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 

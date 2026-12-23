@@ -4,6 +4,8 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ChainShape.cpp" />
     <ClCompile Include="CommitJudge.cpp" />
+    <ClCompile Include="ContentKeeping.cpp" />
+    <ClCompile Include="ItemFetching.cpp" />
     <ClCompile Include="ItemReading.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
@@ -18,6 +20,8 @@
     <ClInclude Include="ChainShape.h" />
     <ClInclude Include="Choice.h" />
     <ClInclude Include="CommitJudge.h" />
+    <ClInclude Include="ContentKeeping.h" />
+    <ClInclude Include="ItemFetching.h" />
     <ClInclude Include="ItemReading.h" />
     <ClInclude Include="ObjectStorage.h" />
     <ClInclude Include="ObjectStore.h" />

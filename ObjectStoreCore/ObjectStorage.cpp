@@ -59,7 +59,7 @@ void ObjectStorage::Handle(const Platform::Event& _event) noexcept
   else if (const auto* opened = std::get_if<Platform::StoreOpened>(&_event))
   {
     m_isOpen = true;
-    m_takenCount = m_writtenCount = m_durableCount = opened->recordCount;
+    m_openedCount = m_takenCount = m_writtenCount = m_durableCount = opened->recordCount;
   }
   else if (const auto* durable = std::get_if<Platform::StoreDurable>(&_event))
   {
@@ -192,7 +192,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   for (const auto& [name, manifest] : manifests)
   {
     firstRecords.push_back(m_takenCount + records.size() + 1);
-    heldBytes += RoomForItem(Encoding::ItemKind::Manifest);
+    heldBytes += RoomForItem(Encoding::ItemKind::Manifest) + manifest.size(); // more than the hashes it is held with
     auto pieces = Encoding::WriteItem(Encoding::ItemKind::Manifest, manifest);
     if (!pieces)
     {
@@ -339,6 +339,16 @@ std::uint64_t ObjectStorage::Receipt() const noexcept
 bool ObjectStorage::IsDurable(std::uint64_t _receipt) const noexcept
 {
   return _receipt <= m_durableCount;
+}
+
+std::uint64_t ObjectStorage::OpenedCount() const noexcept
+{
+  return m_openedCount;
+}
+
+void ObjectStorage::FailForItem() noexcept
+{
+  Fail(StoreFault::Unreadable);
 }
 
 void ObjectStorage::Fail(const StorageFailure& _failure) noexcept

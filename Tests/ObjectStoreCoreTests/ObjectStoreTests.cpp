@@ -229,7 +229,7 @@ public:
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = first.name}},
        RuntimeToStore{Encoding::ReadObject{creation.name}},
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = Name(0x77)}},
-       BrokerToStore{Encoding::StateHeirs{.heirs = {{.device = removed.Device(), .heir = heir.Device(), .start = 2}}}},
+       BrokerToStore{Encoding::StateHeirs{.self = {}, .heirs = {{.device = removed.Device(), .heir = heir.Device(), .start = 2}}}},
        RuntimeToStore{Encoding::ReadObject{creation.name}}});
     // The heir's write is the head by itself. A broker may state another, and one that is no write of the object is not given.
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{second.name});
@@ -260,7 +260,7 @@ public:
     const BrokerToStore read{Encoding::ReadWrites{.object = creation.name, .start = 0}};
     const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({first.entry, held.entry}),
                              RuntimeToStore{Encoding::ReadObject{creation.name}},
-                             BrokerToStore{Encoding::StateHeirs{.heirs = {{removed.Device(), heir.Device(), 2}}}},
+                             BrokerToStore{Encoding::StateHeirs{.self = {}, .heirs = {{removed.Device(), heir.Device(), 2}}}},
                              RuntimeToStore{Encoding::ReadObject{creation.name}}, read});
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{held.name});
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(2).heads == std::vector{first.name});

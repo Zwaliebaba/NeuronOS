@@ -107,6 +107,11 @@ public:
   /// Everything taken so far. An answer that is made now may be given once IsDurable says so of this.
   [[nodiscard]] std::uint64_t Receipt() const noexcept;
   [[nodiscard]] bool IsDurable(std::uint64_t _receipt) const noexcept;
+  /// How many records there were when the store was opened. Each was read then, and every item held against its name.
+  [[nodiscard]] std::uint64_t OpenedCount() const noexcept;
+
+  /// Ends this as for a record that can't be read: an item was read back and is not what its name says.
+  void FailForItem() noexcept;
 
 private:
   using Records = std::vector<std::vector<std::uint8_t>>;
@@ -128,6 +133,7 @@ private:
   std::deque<std::vector<std::uint8_t>> m_waiting;
   std::uint64_t m_waitingBytes = 0;
   // Counts of records from the store's first on: taken here, handed to the port, and durable.
+  std::uint64_t m_openedCount = 0;
   std::uint64_t m_takenCount = 0;
   std::uint64_t m_writtenCount = 0;
   std::uint64_t m_durableCount = 0;

@@ -17,8 +17,9 @@ its bytes are of no use to the store: it judges names and sizes.
 is.** Its pieces are whole records one after another, so the number of the first record says where all of them are. The
 storage keeps the port's place of every record beside it, 8 bytes each.
 
-**Of a manifest it also holds what a commit is judged by:** its object, device, number and type, and which of the chunks and
-epochs it names were not here when it came. So a commit is judged, and a store opened, without reading an item back.
+**Of a manifest it also holds what a commit is judged by:** its object, device, number and type, and the names of its chunks
+and epochs, each once. So a commit is judged, a store opened and another store's question answered without reading a
+manifest back.
 
 **Everything a commit brings stays in memory**: changes, key events, credentials, signatures, links, served intents
 and kept values. They are small and are asked for at every turn.
@@ -26,14 +27,16 @@ and kept values. They are small and are asked for at every turn.
 | What | Counts for | |
 |---|---|---|
 | An item, whatever its size | 192 bytes | measured on Linux with g++ 13: 96 on the heap for a chunk, and 8 for its place |
-| A manifest, beside that | 256 bytes | estimated |
+| A manifest, beside that | 256 bytes, and 32 for each chunk and epoch it names | estimated |
 | An epoch's record or a key grant, beside that | 512 bytes | estimated; they are found by three more names |
 | A link of a chain | 512 bytes | as before |
 | What a commit brings | its bytes | as before |
 
-The index takes 1 GiB of these. That is 5.6 million items, or 5.6 TB in chunks of 1 MiB. **What fills it first is
-signed changes**: one commit with its signature is about 4 KB, so some 250,000 of them. Dropping signatures that a
-later one covers is P41's.
+The index takes 1 GiB of these. That is 4.8 million items that one version each names,
+or 4.8 TB in chunks of 1 MiB. **What fills it first is signed changes**: one commit with its signature is about 4 KB, so
+some 250,000 of them. Dropping signatures that a later one covers is P41's. **A large blob that changes often fills it
+too**: every version names all of its chunks, so one of 10,000 chunks takes 320 KB for each version until P41 drops the
+old ones.
 
 A store that is full still opens. What it counts when a record is read again can differ from what it counted when the
 record was written, so reading again may pass the bound by an eighth. Before this, a store that was filled with links
