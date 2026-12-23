@@ -43,7 +43,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices",
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
-           "ServedMachines", "BackupRequest", "BackupResult"]
+           "ServedMachines", "BackupRequest", "BackupResult",
+           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook"]
 
 
 def u8(value):
@@ -469,6 +470,67 @@ def node_records():
   return found
 
 
+def backup_records(certificate):
+  """What a device's backup is made of, what its broker asks its store when it backs up, what it keeps about the backup,
+  and what the person asks about it (ADR-082, ADR-083)."""
+  device, generation = name(0x11), u64(2)
+  signatures = lambda number, item: sized(signature_record(follow_chain(device, [name(fill) for fill in range(1, number)] + [item])))
+  credential = u8(1) + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate)))
+  change = u8(1) + sized(changes()["Write"])
+  chain_end = device + link(9, 0x49)
+  backed_object = name(0x68) + listed([name(0x69), name(0x6A)])
+  frontier = listed([name(0x21)])
+  manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
+    + listed([chain_end]) + listed([backed_object])
+  records = [
+    ("BackedChange", change),
+    ("BackedCredential", u8(2) + credential),
+    ("BackedChain", u8(3) + device + link(0, 0) + listed([name(0xB1), name(0xB2)])),
+    ("BackedSignatures", u8(4) + device + link(9, 0x49) + sized(signature_record(name(0x49)))),
+    ("BackupManifest", u8(5) + manifest),
+  ]
+  # The entry is the manifest's record name on its device's chain, and the signatures are over the link it makes.
+  item = name(0x6E)
+  head = device + generation + u64(8) + item + name(0x61) + signatures(8, item)
+
+  # A part begins at a section, a name and a number. The last part's cursor is at the end.
+  cursor = lambda section, fill, index: u8(section) + (name(fill) if fill else ZEROS) + u64(index)
+  questions = [
+    ("AskBackupPart", u8(1) + cursor(2, 0x11, 256)),
+    ("AskBackupItem", u8(2) + u8(1) + name(0xD1) + u32(2 * 1024 * 1024)),
+  ]
+  part = listed([sized(VERSION + change)]) + listed([u8(1) + name(0xD1)]) + listed([backed_object]) \
+    + listed([chain_end]) + frontier + cursor(5, 0, 0) + u8(1)
+  answered = [
+    ("BackupPartAnswered", u8(1) + part),
+    ("BackupItemAnswered", u8(2) + u32(3) + sized(b"\x64\x65\x66")),
+  ]
+
+  # A node for the backup and one for the checkpoint, in the order of their keys' names.
+  address = bytes(15) + u8(1) + u16(4300)
+  nodes = listed([keys + address + u8(role) for keys, role in
+                  sorted([(ROOT_ONE, 1), (PAIR, 2)], key=lambda node: group_name(node[0]))])
+  books = [
+    ("BookOfTwoNodes", nodes + u64(3) + optional(name(0x6D)) + u64(2) + u64(START)),
+    ("EmptyBook", listed([]) + u64(0) + optional(None) + u64(0) + u64(0)),
+  ]
+
+  found = [(sample, "BackupRecord", VERSION + data) for sample, data in records]
+  found.append(("BackupHeadOfADevice", "BackupHead", VERSION + head))
+  found += [(sample, "BackupQuestion", VERSION + data) for sample, data in questions]
+  found += [(sample, "BackupAnswer", VERSION + data) for sample, data in answered]
+  found += [(sample, "BackupBook", VERSION + data) for sample, data in books]
+  # What the person asks at the backup desk of a home device, and what it answers.
+  found.append(("AskNameNode", "BackupRequest", VERSION + u8(4) + PAIR + address + u8(1)))
+  found.append(("AskForgetNode", "BackupRequest", VERSION + u8(5) + name(0x61)))
+  found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
+  found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
+  found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START)))
+  found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
+  return found
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -527,6 +589,7 @@ def samples():
   found += [(sample, record, None, data) for sample, record, data in owner_records()]
   found += [(sample, "BackupPermit", KIND_BACKUP_PERMIT, data) for sample, data in backup_permits().items()]
   found += [(sample, record, None, data) for sample, record, data in node_records()]
+  found += [(sample, record, None, data) for sample, record, data in backup_records(certificate)]
   return found
 
 

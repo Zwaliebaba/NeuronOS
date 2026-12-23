@@ -5,8 +5,11 @@
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/BackupReading.h"
+#include "Encoding/BackupRecords.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -97,6 +100,11 @@ constexpr RoundTrip NODE_RECORD = ReadAndWrite<Encoding::ReadNodeRecord, Encodin
 constexpr RoundTrip SERVED_MACHINES = ReadAndWrite<Encoding::ReadServedMachines, Encoding::WriteServedMachines>;
 constexpr RoundTrip BACKUP_REQUEST = ReadAndWrite<Encoding::ReadBackupRequest, Encoding::WriteBackupRequest>;
 constexpr RoundTrip BACKUP_RESULT = ReadAndWrite<Encoding::ReadBackupResult, Encoding::WriteBackupResult>;
+constexpr RoundTrip BACKUP_RECORD = ReadAndWrite<Encoding::ReadBackupRecord, Encoding::WriteBackupRecord>;
+constexpr RoundTrip BACKUP_HEAD = ReadAndWrite<Encoding::ReadBackupHead, Encoding::WriteBackupHead>;
+constexpr RoundTrip BACKUP_QUESTION = ReadAndWrite<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>;
+constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>;
+constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -244,6 +252,25 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_ASK_SERVED, BACKUP_REQUEST},
   Sample{SAMPLE_SERVING_CHANGED, BACKUP_RESULT},
   Sample{SAMPLE_SERVED_LISTED, BACKUP_RESULT},
+  Sample{SAMPLE_BACKED_CHANGE, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_CREDENTIAL, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_CHAIN, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_SIGNATURES, BACKUP_RECORD},
+  Sample{SAMPLE_BACKUP_MANIFEST, BACKUP_RECORD},
+  Sample{SAMPLE_BACKUP_HEAD_OF_A_DEVICE, BACKUP_HEAD},
+  Sample{SAMPLE_ASK_BACKUP_PART, BACKUP_QUESTION},
+  Sample{SAMPLE_ASK_BACKUP_ITEM, BACKUP_QUESTION},
+  Sample{SAMPLE_BACKUP_PART_ANSWERED, BACKUP_ANSWER},
+  Sample{SAMPLE_BACKUP_ITEM_ANSWERED, BACKUP_ANSWER},
+  Sample{SAMPLE_BOOK_OF_TWO_NODES, BACKUP_BOOK},
+  Sample{SAMPLE_EMPTY_BOOK, BACKUP_BOOK},
+  Sample{SAMPLE_ASK_NAME_NODE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_FORGET_NODE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_BACKUP_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_BACK_UP_NOW, BACKUP_REQUEST},
+  Sample{SAMPLE_NODES_CHANGED, BACKUP_RESULT},
+  Sample{SAMPLE_BACKUP_STATE_SHOWN, BACKUP_RESULT},
+  Sample{SAMPLE_BACKUP_BEGUN, BACKUP_RESULT},
 };
 
 } // namespace

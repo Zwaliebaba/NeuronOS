@@ -254,8 +254,16 @@ ADR-088 names two ways out of your devices: a call to an outside system, and an 
 third. What goes to a node is ciphertext, records that a device signed, key events, and the recovery key locked; it
 goes only to a node that the person named at a home device. Whether something may go is one function that says yes or
 no, `BrokerCore/BackupEgress.h`, and nothing else hands bytes to the message that carries a backup. It does not go by
-a task's sensitivity: a backup holds every task, and what protects it is that the node can read none of it. (That
-function comes with the writing of the backup, the step after the node.)
+a task's sensitivity: a backup holds every task, and what protects it is that the node can read none of it.
+
+The function is `MayLeaveForBackup`, and `Backup::Send` asks it for every request before anything else is done with
+it. What it lets through: to a node that was named, and to no other machine; to the backup node what asks after
+items, stores one, reads one back or hands over key events; to the checkpoint node the same for heads alone, and only
+the key events of the root keys and of the accepted algorithms. A piece of an item goes only if the whole item is at
+hand, has the name it is sent under, and reads as what its kind says: a chunk that is no encrypted chunk, or a record
+that is no backup record, does not go. Listing, reading a log back and showing a permission are a recovery's and never
+a device's. An app's component goes as it is, which is the app's code and not your content; whether a node should
+learn which apps you use that way is open.
 
 ## How it was tested
 

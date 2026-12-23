@@ -12,8 +12,11 @@
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/BackupReading.h"
+#include "Encoding/BackupRecords.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -101,7 +104,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 52> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 57> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -152,7 +155,12 @@ constexpr std::array<Check, 52> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>,
                                        CheckRecord<Encoding::ReadServedMachines, Encoding::WriteServedMachines>,
                                        CheckRecord<Encoding::ReadBackupRequest, Encoding::WriteBackupRequest>,
-                                       CheckRecord<Encoding::ReadBackupResult, Encoding::WriteBackupResult>};
+                                       CheckRecord<Encoding::ReadBackupResult, Encoding::WriteBackupResult>,
+                                       CheckRecord<Encoding::ReadBackupRecord, Encoding::WriteBackupRecord>,
+                                       CheckRecord<Encoding::ReadBackupHead, Encoding::WriteBackupHead>,
+                                       CheckRecord<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>,
+                                       CheckRecord<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>,
+                                       CheckRecord<Encoding::ReadBackupBook, Encoding::WriteBackupBook>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

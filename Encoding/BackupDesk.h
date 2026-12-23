@@ -5,7 +5,8 @@
 // itself: it says what this machine does, and nothing in it is signed.
 //
 // The first three are for a storage node, whose broker has no identity: whoever runs the node says which machines it
-// serves.
+// serves. The others are for a home device: which nodes its backup goes to, and how that backup stands. Each kind of
+// machine refuses what is the other's.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -51,7 +52,6 @@ struct AskServed
   bool operator==(const AskServed&) const = default;
 };
 
-/// A request's kind is its place in this list, counted from 1.
 // ── At a home device: the nodes its backup goes to ──
 
 /// Names a node, or says something else of one that is named. A node of the same role is replaced.
@@ -82,6 +82,7 @@ struct AskBackUpNow
 };
 
 /// The first three are for a storage node's own desk, the rest for a home device's. Each refuses the other's.
+/// A request's kind is its place in this list, counted from 1.
 using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow>;
 
 struct ServingChanged
