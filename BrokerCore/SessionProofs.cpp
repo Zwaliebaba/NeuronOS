@@ -210,6 +210,11 @@ void SessionProofs::SetJoining(bool _isJoining) noexcept
   m_isJoining = _isJoining && m_self.identity == nullptr;
 }
 
+void SessionProofs::SetReadingOpen(bool _isOpen) noexcept
+{
+  m_isReadingOpen = _isOpen && m_self.identity == nullptr;
+}
+
 std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                         std::span<const std::uint8_t> _proof) noexcept
 {
@@ -242,6 +247,17 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
       return std::nullopt;
     }
     return Session::PeerName{.kind = Session::PeerKind::Pairing, .name = {}};
+  }
+
+  // At a storage node a stranger that dials is a reader, which has shown its keys and nothing else yet (ADR-082). A
+  // device shows a working key's certificate and is no stranger: it is on the node's list, or it is nobody.
+  if (!isKnown && m_isReadingOpen && _role == Session::HandshakeRole::Answerer && proof->workingKeyCertificate.empty())
+  {
+    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+    {
+      return std::nullopt;
+    }
+    return Session::PeerName{.kind = Session::PeerKind::Reader, .name = *machineKeys};
   }
 
   // The keys say which of the two this can be. Keys the log names are a device's, and never a machine's beside it:
@@ -311,6 +327,10 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
     return IsOfTheLog(*machineKeys) && certificate && certificate->device == _peer.name && IsLifted(_peer.name) &&
            !IsKeyAccepted(*certificate);
   }
+  case Session::PeerKind::Reader:
+    // For as long as the node lets strangers show a permission. Whether this one's permission still counts is asked
+    // with every request it makes.
+    return m_isReadingOpen && *machineKeys == _peer.name && !m_machines.contains(*machineKeys);
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
     return m_isJoining ? _peer.name == Crypto::Hash256{} : m_isPairingOpen && *machineKeys == _peer.name;

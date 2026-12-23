@@ -1,10 +1,14 @@
 // Encoding/BackupMessages.cpp
 #include "pch.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/PeerMessages.h"
 #include "Encoding/BackupLayouts.h"
 
 namespace Neuron::Encoding
 {
+
+// A node's message travels between machines as a PeerBackup.
+static_assert(BACKUP_MESSAGE_BYTES_MAX == PEER_BACKUP_BYTES_MAX && PEER_BACKUP_BYTES_MAX + 64 <= PEER_MESSAGE_BYTES_MAX);
 
 Crypto::HashKind HashKindOf(NodeItemKind _kind) noexcept
 {

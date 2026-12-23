@@ -21,7 +21,8 @@ namespace Neuron::BrokerCore
 enum class Standing : std::uint8_t
 {
   Device = 1, // of an identity
-  Joining = 2 // it has keys and no identity (ADR-125)
+  Joining = 2, // it has keys and no identity (ADR-125)
+  Node = 3     // it has keys, no identity, and a list of machines it stores for (ADR-082)
 };
 
 /// Whether a session of that kind may ask this, of a machine of that standing.
@@ -36,6 +37,8 @@ enum class Standing : std::uint8_t
   const bool isOfAPairing = std::holds_alternative<Encoding::PairingCommit>(_request) ||
                             std::holds_alternative<Encoding::PairingOpen>(_request) ||
                             std::holds_alternative<Encoding::PairingFetch>(_request);
+  // What is asked of a storage node. Which machine may ask which of it is the node's to decide (BrokerCore/NodeServing.h).
+  const bool isOfABackup = std::holds_alternative<Encoding::PeerBackup>(_request);
   switch (_standing)
   {
   case Standing::Device:
@@ -44,13 +47,18 @@ enum class Standing : std::uint8_t
     case Session::PeerKind::Device:
       return isBetweenDevices;
     case Session::PeerKind::Machine:
-      return false; // nothing yet: a storage node's and an outside system's messages are added with them
+      return false; // a storage node is asked and asks nothing; an outside system's messages are added with it
     case Session::PeerKind::Pairing:
       return isOfAPairing; // and there is such a session only while the person has a pairing open
+    case Session::PeerKind::Reader:
+      return false; // there is no such session at a device
     case Session::PeerKind::Lifted:
       return false; // it is told of its lift, and nothing is taken from it: a thief has no door to offer anything
     }
     return false;
+  case Standing::Node:
+    // The machines on its list, and a machine on no list that has a permission to show. Nothing else, from nobody else.
+    return (_kind == Session::PeerKind::Machine || _kind == Session::PeerKind::Reader) && isOfABackup;
   case Standing::Joining:
     // A machine without an identity can check nothing that a device signs, and holds nothing to give. In a pairing it
     // is the one that asks.

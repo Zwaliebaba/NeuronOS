@@ -101,6 +101,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerKeyEventsTaken>& /*_taken*/) noexcept {}
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerBackup>& _asked) noexcept
+{
+  _archive.Bytes(_asked.request, 1, PEER_BACKUP_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerBackupAnswer>& _answered) noexcept
+{
+  _archive.Bytes(_answered.answer, 1, PEER_BACKUP_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

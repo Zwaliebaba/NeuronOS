@@ -120,7 +120,20 @@ struct PeerKeyEvents
   bool operator==(const PeerKeyEvents&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents>;
+/// The largest thing that is asked of a storage node, and that it answers (Encoding/BackupMessages.h).
+inline constexpr std::size_t PEER_BACKUP_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+
+/// What a machine asks a storage node (ADR-082): a NodeRequest, which only the node's part of the broker reads. Who may
+/// ask what is decided there, from the keys the session was made with.
+struct PeerBackup
+{
+  std::vector<std::uint8_t> request;
+
+  bool operator==(const PeerBackup&) const = default;
+};
+
+using PeerRequest =
+  std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup>;
 
 struct PeerCallAnswer
 {
@@ -180,9 +193,17 @@ struct PeerKeyEventsTaken
   bool operator==(const PeerKeyEventsTaken&) const = default;
 };
 
+/// A NodeAnswer.
+struct PeerBackupAnswer
+{
+  std::vector<std::uint8_t> answer;
+
+  bool operator==(const PeerBackupAnswer&) const = default;
+};
+
 /// In the order of the requests: an answer of another kind is no answer.
-using PeerAnswer =
-  std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog, PeerKeyEventsTaken>;
+using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
+                                PeerKeyEventsTaken, PeerBackupAnswer>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

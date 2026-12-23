@@ -162,6 +162,18 @@ void PeerSessions::KeepPairingPeer(const Crypto::Hash256& _machine) noexcept
   m_endpoint.Keep({.kind = Session::PeerKind::Pairing, .name = _machine});
 }
 
+void PeerSessions::OpenReading(bool _isOpen) noexcept
+{
+  m_proofs.SetReadingOpen(_isOpen);
+  m_endpoint.SetOpenKind(Session::PeerKind::Reader, _isOpen);
+  m_isDue = true;
+}
+
+void PeerSessions::KeepReader(const Crypto::Hash256& _machine) noexcept
+{
+  m_endpoint.Keep({.kind = Session::PeerKind::Reader, .name = _machine});
+}
+
 void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
 {
   if (!std::ranges::equal(m_lifted, _devices))

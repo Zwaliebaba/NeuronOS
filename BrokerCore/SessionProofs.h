@@ -76,6 +76,12 @@ public:
   /// that the person compares is what tells.
   void SetJoining(bool _isJoining) noexcept;
 
+  /// Whether this machine, which has no identity, is a storage node that lets a machine on no list show a permission to
+  /// read (ADR-082). While it is, whoever dials it and shows keys that sign for its session key themselves is a peer of
+  /// the reader kind, named by those keys. That is all such a peer has shown: what it is given is decided by what it
+  /// shows next (BrokerCore/NodeServing.h).
+  void SetReadingOpen(bool _isOpen) noexcept;
+
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override;
   /// Goes by the log or the keys this machine was told, the clock and the proof alone. It does not ask that everything the
   /// working key's certificate cites is here, and keeps nothing of what it was shown: the key events and the certificate
@@ -106,6 +112,7 @@ private:
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
   bool m_isPairingOpen = false;
   bool m_isJoining = false;
+  bool m_isReadingOpen = false;
   std::shared_ptr<const Session::OwnSessionKey> m_key;
   std::uint64_t m_madeNanoseconds = 0;     // by the monotonic clock
   std::uint64_t m_issuedAtNanoseconds = 0; // by the machine's time

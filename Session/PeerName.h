@@ -25,7 +25,9 @@ enum class PeerKind : std::uint8_t
   /// key group, and anyone may be that while the person has a pairing open. At the machine that asks it is the device it
   /// was sent to, which it can't name: its name there is all zeros.
   Pairing = 3,
-  // 4 is a storage node's reader (package P25).
+  /// At a storage node: a machine that is on no list of it, named by its key group (ADR-082). Anyone may be that, and
+  /// all it may do is show a root key's permission to read a holding. Until it has, it is one of a few strangers.
+  Reader = 4,
   /// A device of yours whose suspension was lifted and that has shown no working key made since, named as a device is
   /// (ADR-124). This end dials it to hand it the lift, and takes nothing from it.
   Lifted = 5
@@ -81,6 +83,14 @@ inline constexpr std::size_t REQUESTS_PER_LIFTED_MAX = 2;
 inline constexpr std::size_t LIFTED_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
 
+// A reader at a storage node is a stranger until its permission was taken, so there is room for few. What it is sent is
+// a backup, piece by piece; what it sends is a permission and names.
+inline constexpr std::size_t READER_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_READER_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_READER_MAX = 8;
+inline constexpr std::size_t READER_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t READER_INCOMING_BYTES_MAX = std::size_t{1} * 1024 * 1024;
+
 [[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
 {
   switch (_kind)
@@ -103,6 +113,12 @@ inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
             .requestsPerPeerMax = REQUESTS_PER_PAIRING_MAX,
             .outgoingBytesMax = PAIRING_OUTGOING_BYTES_MAX,
             .incomingBytesMax = PAIRING_INCOMING_BYTES_MAX};
+  case PeerKind::Reader:
+    return {.connectionsMax = READER_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_READER_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_READER_MAX,
+            .outgoingBytesMax = READER_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = READER_INCOMING_BYTES_MAX};
   case PeerKind::Lifted:
     return {.connectionsMax = LIFTED_CONNECTIONS_MAX,
             .connectionsPerPeerMax = CONNECTIONS_PER_LIFTED_MAX,

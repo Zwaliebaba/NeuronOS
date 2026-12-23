@@ -89,6 +89,10 @@ public:
   void OpenPairing(bool _isOpen) noexcept;
   /// The machine of this name showed that it is the one the pairing was opened for: no stranger takes its place.
   void KeepPairingPeer(const Crypto::Hash256& _machine) noexcept;
+  /// At a storage node: lets whoever dials be a peer of the reader kind, or ends that and every such session (ADR-082).
+  void OpenReading(bool _isOpen) noexcept;
+  /// The machine of this name showed a permission that was taken: no stranger takes its place.
+  void KeepReader(const Crypto::Hash256& _machine) noexcept;
   /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
   void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
   /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
