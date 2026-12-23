@@ -166,7 +166,7 @@ void LiftCarrier::Read(const Crypto::Hash256& _device) noexcept
 {
   // The events with their signatures are the store's: the log here holds what they say, and not their bytes.
   ReadStoredKeyEvents(m_parts.port, m_parts.store, CARRIED_LOG_EVENTS_MAX, CARRIED_LOG_BYTES_MAX,
-                      [this, _device](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                      [this, _device](StoredKeyEvents&& _events)
                       {
                         const auto carried = m_devices.find(_device);
                         if (carried == m_devices.end())

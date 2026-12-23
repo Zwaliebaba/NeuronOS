@@ -627,6 +627,30 @@ public:
     Assert::IsFalse(scene.machine.ReachAsStranger(scene.joiner, joined), L"the new device has forgotten who is suspended");
   }
 
+  TEST_METHOD(ReviewAMachineJoinsAnIdentityWithMoreEventsThanOneCommitHolds)
+  {
+    // Thirty devices came and went over the years: no large log, and far below what both ends of a pairing take.
+    Scene scene;
+    for (std::uint8_t index = 0; index < 30; ++index)
+    {
+      const std::uint8_t key = static_cast<std::uint8_t>(100 + index);
+      static_cast<void>(scene.house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                     .nodePlace = {},
+                                                                     .isInteractive = true,
+                                                                     .signingKeys = TestKey(key).Group(),
+                                                                     .unwrappingKeys = Household::Wrapping(key)}));
+      scene.machine.At(scene.approver).store.events.push_back(scene.house.events.back());
+    }
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    static_cast<void>(scene.Add(Held(typed.admitted)));
+    static_cast<void>(scene.Confirm(typed.admitted->confirmation));
+    static_cast<void>(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }));
+    Assert::IsFalse(scene.machine.HasSaid("more than one commit holds"), L"an identity with 30 more key events can't be joined");
+    Assert::IsTrue(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS), L"the machine is no device");
+  }
+
   TEST_METHOD(ADeviceThatWasToldWhoIsSuspendedGoesByItsOwnLogAfterItsFirstSync)
   {
     Scene scene({CENTER, LAPTOP}, 0, 1);
@@ -706,6 +730,76 @@ public:
     }
     Assert::IsTrue(std::ranges::any_of(scene.JoinerStore().events, [&device](const Encoding::SignedRecord& _event)
                                        { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record) == device; }));
+  }
+
+  TEST_METHOD(ASecondTryGoesOnFromWhatAnEarlierOneLeftInTheStore)
+  {
+    // An earlier try kept the first part of the log and ended before the keys were kept. The machine is no device, and
+    // joins again: what is there is not kept twice.
+    Scene scene;
+    for (std::uint8_t index = 0; index < 40; ++index)
+    {
+      const std::uint8_t key = static_cast<std::uint8_t>(100 + index);
+      static_cast<void>(scene.house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                     .nodePlace = {},
+                                                                     .isInteractive = true,
+                                                                     .signingKeys = TestKey(key).Group(),
+                                                                     .unwrappingKeys = Household::Wrapping(key)}));
+      scene.machine.At(scene.approver).store.events.push_back(scene.house.events.back());
+    }
+    const std::vector<Encoding::SignedRecord>& whole = scene.machine.At(scene.approver).store.events;
+    scene.JoinerStore().events.assign(whole.begin(), whole.begin() + 20);
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    static_cast<void>(scene.Add(Held(typed.admitted)));
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::IsTrue(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsFalse(scene.JoinerStore().isBroken);
+    for (const Encoding::SignedRecord& event : scene.machine.At(scene.approver).store.events)
+    {
+      Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(scene.JoinerStore().events, event), L"an event is kept twice or not at all");
+    }
+  }
+
+  TEST_METHOD(AMachineThatHoldsTheEventsOfAnotherIdentityDoesNotJoinOverThem)
+  {
+    Scene scene;
+    Household other;
+    static_cast<void>(other.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                             .nodePlace = {},
+                                                             .isInteractive = true,
+                                                             .signingKeys = TestKey(120).Group(),
+                                                             .unwrappingKeys = Household::Wrapping(120)}));
+    scene.JoinerStore().events = {other.events.back()};
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    static_cast<void>(scene.Add(Held(typed.admitted)));
+    Assert::IsTrue(scene.Confirm(typed.admitted->confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("key events of an earlier try"); }));
+    Assert::IsFalse(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsFalse(scene.machine.At(scene.joiner).exitStatus.has_value());
+    Assert::AreEqual(std::size_t{1}, scene.JoinerStore().events.size());
+  }
+
+  TEST_METHOD(NoPairingIsOpenedForALogThatNoMachineCouldTake)
+  {
+    // Said when the person asks, and so before any root key signs for a machine that could not join.
+    Scene scene;
+    scene.Start();
+    StoreStandIn& store = scene.machine.At(scene.approver).store;
+    const std::vector<Encoding::SignedRecord> held = store.events;
+    Encoding::SignedRecord large = held.back();
+    large.signatures.assign(Encoding::KEY_EVENT_BYTES_MAX, 1);
+    store.events.insert(store.events.end(), BrokerCore::PAIRING_LOG_BYTES_MAX / Encoding::KEY_EVENT_BYTES_MAX, large);
+    const OwnerAnswer refused = scene.Ask(scene.approver, Encoding::AskOpenPairing{});
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Rejected), static_cast<std::uint32_t>(refused.outcome));
+    Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::LogTooLongToJoin), refused.detail);
+    store.events = held;
+    static_cast<void>(scene.Open());
   }
 };
 

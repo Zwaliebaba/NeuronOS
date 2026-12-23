@@ -36,65 +36,66 @@ void ReadPart(std::shared_ptr<Reading> _reading) noexcept
   Reading& reading = *_reading;
   const std::uint64_t start = reading.events.empty() ? 0 : reading.events.size() - 1;
   auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeyEvents{start}});
-  reading.store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), PART_BYTES_MAX,
-                     reading.port.MonotonicNanoseconds() + PART_NANOSECONDS,
-                     [held = std::move(_reading)](CallResult&& _result) mutable
-                     {
-                       Reading& reading = *held;
-                       const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-                       auto answer = bytes != nullptr ? Encoding::ReadBrokerToStoreAnswer(*bytes)
-                                                      : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
-                                                          std::unexpected(Encoding::EncodingFault::Truncated));
-                       auto* read = answer && answer->outcome == PCode::Outcome::Done && answer->results
-                                      ? std::get_if<Encoding::KeyEventsRead>(&*answer->results)
-                                      : nullptr;
-                       if (read == nullptr)
-                       {
-                         reading.onRead(std::nullopt);
-                         return;
-                       }
-                       auto first = read->events.begin();
-                       if (!reading.events.empty())
-                       {
-                         if (read->events.empty() || read->events.front() != reading.events.back())
-                         {
-                           // Something before this part was dropped, and what was read no longer says where to go on.
-                           reading.events.clear();
-                           reading.byteCount = 0;
-                           --reading.readingsLeft;
-                           if (reading.readingsLeft == 0)
-                           {
-                             reading.onRead(std::nullopt);
-                             return;
-                           }
-                           ReadPart(std::move(held));
-                           return;
-                         }
-                         ++first;
-                       }
-                       const bool isLast = read->isLast;
-                       if (first == read->events.end() && !isLast)
-                       {
-                         reading.onRead(std::nullopt); // a store that hands nothing over and says there is more
-                         return;
-                       }
-                       for (; first != read->events.end(); ++first)
-                       {
-                         reading.byteCount += first->record.size() + first->signatures.size();
-                         if (reading.events.size() == reading.eventsMax || reading.byteCount > reading.bytesMax)
-                         {
-                           reading.onRead(std::nullopt);
-                           return;
-                         }
-                         reading.events.push_back(std::move(*first));
-                       }
-                       if (!isLast)
-                       {
-                         ReadPart(std::move(held));
-                         return;
-                       }
-                       reading.onRead(std::move(reading.events));
-                     });
+  reading.store.Call(
+    std::move(record).value_or(std::vector<std::uint8_t>{}), PART_BYTES_MAX, reading.port.MonotonicNanoseconds() + PART_NANOSECONDS,
+    [held = std::move(_reading)](CallResult&& _result) mutable
+    {
+      Reading& reading = *held;
+      const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+      auto answer =
+        bytes != nullptr
+          ? Encoding::ReadBrokerToStoreAnswer(*bytes)
+          : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+      auto* read = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                     ? std::get_if<Encoding::KeyEventsRead>(&*answer->results)
+                     : nullptr;
+      if (read == nullptr)
+      {
+        reading.onRead(std::unexpected(StoredKeyEventsFault::NoAnswer));
+        return;
+      }
+      auto first = read->events.begin();
+      if (!reading.events.empty())
+      {
+        if (read->events.empty() || read->events.front() != reading.events.back())
+        {
+          // Something before this part was dropped, and what was read no longer says where to go on.
+          reading.events.clear();
+          reading.byteCount = 0;
+          --reading.readingsLeft;
+          if (reading.readingsLeft == 0)
+          {
+            reading.onRead(std::unexpected(StoredKeyEventsFault::Changing));
+            return;
+          }
+          ReadPart(std::move(held));
+          return;
+        }
+        ++first;
+      }
+      const bool isLast = read->isLast;
+      if (first == read->events.end() && !isLast)
+      {
+        reading.onRead(std::unexpected(StoredKeyEventsFault::NoAnswer)); // a store that hands nothing over and says there is more
+        return;
+      }
+      for (; first != read->events.end(); ++first)
+      {
+        reading.byteCount += first->record.size() + first->signatures.size();
+        if (reading.events.size() == reading.eventsMax || reading.byteCount > reading.bytesMax)
+        {
+          reading.onRead(std::unexpected(StoredKeyEventsFault::TooMany));
+          return;
+        }
+        reading.events.push_back(std::move(*first));
+      }
+      if (!isLast)
+      {
+        ReadPart(std::move(held));
+        return;
+      }
+      reading.onRead(std::move(reading.events));
+    });
 }
 
 } // namespace

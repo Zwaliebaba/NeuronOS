@@ -26,8 +26,10 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/SigningChain.h"
 #include "Platform/Port.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -40,6 +42,10 @@ namespace Neuron::BrokerCore
 
 /// How long the first certificate of a working key is in force. The device renews it as any other.
 inline constexpr std::uint64_t FIRST_CERTIFICATE_SECONDS = std::uint64_t{365} * 24 * 60 * 60;
+/// How much of a log goes into one commit of the store, which holds 64 entries: an event and its signatures are two.
+inline constexpr std::size_t COMMIT_PART_EVENTS_MAX = 30;
+inline constexpr std::size_t COMMIT_PART_BYTES_MAX = std::size_t{2} * 1024 * 1024;
+
 class Joiner
 {
 public:
@@ -69,6 +75,15 @@ private:
     Fetching,
     Adopting
   };
+  /// What the handed log comes to, once it was judged here.
+  struct Adoption
+  {
+    Crypto::Hash256 identity{};
+    Crypto::Hash256 device{};                          // this machine, by the event that adds it
+    Encoding::LogPosition position;                    // the lifts that its first certificate names
+    std::optional<std::vector<std::uint8_t>> withheld; // the record of the devices it was told are suspended
+    std::vector<Encoding::SignedRecord> events;        // what the store has yet to keep, in the order it takes them
+  };
   struct Attempt
   {
     PairingJoiner pairing;
@@ -80,6 +95,7 @@ private:
     std::uint64_t sendAtNanoseconds = 0; // when the next message goes, while none is on its way
     std::uint64_t waitNanoseconds = 0;   // how long after a message that was lost
     bool isAsking = false;
+    std::optional<Adoption> adoption;
   };
 
   [[nodiscard]] bool Begin(const Encoding::AskJoin& _join) noexcept;
@@ -89,7 +105,9 @@ private:
   /// False when the answer is not one this stage may get: then the join is over.
   [[nodiscard]] bool Take(Encoding::PeerAnswer&& _answer) noexcept;
   void Adopt() noexcept;
-  void Commit(const Encoding::MachineKeys& _keys) noexcept;
+  void CommitPart() noexcept;
+  void ReadKeys() noexcept;
+  void Finish(const Encoding::MachineKeys& _keys) noexcept;
   void GiveUp(std::string_view _why) noexcept;
 
   Platform::Port& m_port;

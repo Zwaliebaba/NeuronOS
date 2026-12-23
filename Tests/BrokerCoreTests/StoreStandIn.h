@@ -320,18 +320,15 @@ private:
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadKeyEvents& _asked) const
   {
     // A spent event that was dropped is gone from then on, and what came after it has moved up.
-    std::vector<Encoding::SignedRecord> held = events;
-    if (droppedAfterFirstRead && keyEventReadCount > 0 && *droppedAfterFirstRead < held.size())
-    {
-      held.erase(held.begin() + static_cast<std::ptrdiff_t>(*droppedAfterFirstRead));
-    }
+    const bool isDropped = droppedAfterFirstRead && keyEventReadCount > 0 && *droppedAfterFirstRead < events.size();
     ++keyEventReadCount;
+    const std::size_t count = events.size() - (isDropped ? 1 : 0);
     Encoding::KeyEventsRead page;
-    for (std::size_t index = _asked.start; index < held.size() && page.events.size() < PAGE; ++index)
+    for (std::size_t index = _asked.start; index < count && page.events.size() < PAGE; ++index)
     {
-      page.events.push_back(held[index]);
+      page.events.push_back(events[isDropped && index >= *droppedAfterFirstRead ? index + 1 : index]);
     }
-    page.isLast = _asked.start + page.events.size() >= held.size();
+    page.isLast = _asked.start + page.events.size() >= count;
     return Done(std::move(page));
   }
 

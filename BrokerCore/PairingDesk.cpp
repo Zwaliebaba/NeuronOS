@@ -69,7 +69,21 @@ void PairingDesk::Serve(std::span<const std::uint8_t> _body, OwnerDoor::OnAnswer
       _onAnswer(Refused(DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
       return;
     }
-    _onAnswer(Done(OpenOne()));
+    // And only for a log that a machine can take: said now, before a root key signs for a machine that could not join.
+    // Room is left for the event that adds it.
+    ReadStoredKeyEvents(m_parts.port, m_parts.store, PAIRING_LOG_EVENTS_MAX - 1, PAIRING_LOG_BYTES_MAX - Encoding::KEY_EVENT_BYTES_MAX,
+                        [this, onAnswer = std::move(_onAnswer)](StoredKeyEvents&& _events)
+                        {
+                          if (!_events)
+                          {
+                            // Too long is said as that. A store that did not answer may answer the next time.
+                            onAnswer(_events.error() == StoredKeyEventsFault::TooMany
+                                       ? Refused(DetailOf(Encoding::ServiceDetail::LogTooLongToJoin))
+                                       : OwnerAnswer{.outcome = Outcome::NotCommitted, .detail = 0, .body = {}});
+                            return;
+                          }
+                          onAnswer(MayApprove() ? Done(OpenOne()) : Refused(DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
+                        });
   }
   else if (const auto* typed = std::get_if<Encoding::AskTypeCode>(&*request))
   {
@@ -249,7 +263,7 @@ void PairingDesk::Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const En
   _pairing.isReadingLog = true;
   ReadStoredKeyEvents(m_parts.port, m_parts.store, PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
                       [this, number = _pairing.number, endsAt = _pairing.endsAtNanoseconds, start = _fetch.start,
-                       onReceived = std::move(_onReceived)](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                       onReceived = std::move(_onReceived)](StoredKeyEvents&& _events)
                       {
                         if (!m_open || m_open->number != number || m_open->endsAtNanoseconds != endsAt)
                         {

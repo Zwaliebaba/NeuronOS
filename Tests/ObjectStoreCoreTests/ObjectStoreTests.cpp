@@ -321,6 +321,68 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::KeptValuesListed>(4).names.empty());
   }
 
+  TEST_METHOD(ReviewAMachineWithoutDeviceKeysKeepsAHandedLogInParts)
+  {
+    // What BrokerCore/Joiner asks of a store that holds nothing but the machine's keys: the log in parts of 30 events,
+    // and with the last part the certificate, the device's keys and an end to the machine's. The power goes in between.
+    constexpr std::size_t EVENT_COUNT = 70;
+    constexpr std::size_t PART_COUNT = 30;
+    const Hash256 machineKeys = Name(0x05);
+    const Hash256 deviceKeys = Name(0x01);
+    std::vector<Bytes> events{Inception()};
+    while (events.size() < EVENT_COUNT)
+    {
+      events.push_back(KeyEventAfter({KeyEventName(events.back())}, events.size()));
+    }
+    const auto partFrom = [&](std::size_t _first)
+    {
+      std::vector<Encoding::CommitEntry> part;
+      for (std::size_t index = _first; index < std::min(_first + PART_COUNT, EVENT_COUNT); ++index)
+      {
+        part.emplace_back(Encoding::CommitKeyEvent{events[index]});
+        part.emplace_back(Encoding::CommitSignatures{SignaturesOver(KeyEventName(events[index]))});
+      }
+      return part;
+    };
+    const auto keep = [](const Hash256& _name)
+    { return Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker, .value = {.name = _name, .bytes = {1, 2, 3}}}; };
+    const Step readEvents = BrokerToStore{Encoding::ReadKeyEvents{.start = 0}};
+
+    Conversation talk({Commit({keep(machineKeys)}), Commit(partFrom(0)), Commit(partFrom(PART_COUNT))});
+    RequireAllDone(talk.machine.Told());
+    talk.machine.SwitchOff();
+
+    // The next start finds the events, the machine's keys and no device's.
+    talk.machine.Start(
+      {readEvents, BrokerToStore{Encoding::ReadKeptValue{machineKeys}}, BrokerToStore{Encoding::ReadKeptValue{deviceKeys}}},
+      {.waitsForEach = true});
+    Assert::IsTrue(talk.machine.RunUntilAnswered());
+    RequireAllDone(talk.machine.Told());
+    Assert::AreEqual(2 * PART_COUNT, talk.Broker<Encoding::KeyEventsRead>(0).events.size());
+    Assert::IsTrue(talk.Broker<Encoding::KeptValueRead>(1).bytes.has_value());
+    Assert::IsFalse(talk.Broker<Encoding::KeptValueRead>(2).bytes.has_value());
+    talk.machine.SwitchOff();
+
+    std::vector<Encoding::CommitEntry> last = partFrom(2 * PART_COUNT);
+    last.emplace_back(Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {SomeCertificate(0x41)}}))});
+    last.emplace_back(keep(deviceKeys));
+    last.emplace_back(Encoding::ForgetKeptValue{machineKeys});
+    talk.machine.Start({Commit(std::move(last)), readEvents, BrokerToStore{Encoding::ReadKeptValue{machineKeys}},
+                        BrokerToStore{Encoding::ReadKeptValue{deviceKeys}}},
+                       {.waitsForEach = true});
+    Assert::IsTrue(talk.machine.RunUntilAnswered());
+    RequireAllDone(talk.machine.Told());
+    const auto& all = talk.Broker<Encoding::KeyEventsRead>(1);
+    Assert::AreEqual(EVENT_COUNT, all.events.size());
+    for (std::size_t index = 0; index < EVENT_COUNT; ++index)
+    {
+      Assert::IsTrue(all.events[index].record == events[index]);
+      Assert::IsTrue(all.events[index].signatures == SignaturesOver(KeyEventName(events[index])));
+    }
+    Assert::IsFalse(talk.Broker<Encoding::KeptValueRead>(2).bytes.has_value());
+    Assert::IsTrue(talk.Broker<Encoding::KeptValueRead>(3).bytes.has_value());
+  }
+
   TEST_METHOD(ALongListComesInParts)
   {
     const Bytes inception = Inception();
