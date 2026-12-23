@@ -7,6 +7,7 @@
 
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/StoreSync.h"
 
@@ -21,9 +22,13 @@ inline constexpr std::size_t ANSWER_PART_BYTES_MAX = std::size_t{1} << 20u;
 
 /// What a request brings to be stored is taken out of it.
 /// What is about the other devices' stores is sync's to answer, and sync is told of a commit they are to hear of.
+///
+/// An answer that carries stored items is made from `_reading`. While that lacks something the answer is none: nothing was
+/// changed, the request is as it was, and it is asked again once what is lacking has been read. A request that changes
+/// anything never lacks anything.
 [[nodiscard]] Encoding::BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Encoding::BrokerToStore& _request,
-                                                         std::uint64_t _nowNanoseconds) noexcept;
+                                                         ItemReading& _reading, std::uint64_t _nowNanoseconds) noexcept;
 [[nodiscard]] Encoding::RuntimeToStoreAnswer AnswerRuntime(ObjectStorage& _storage, const StoreSync& _sync,
-                                                           Encoding::RuntimeToStore& _request) noexcept;
+                                                           Encoding::RuntimeToStore& _request, ItemReading& _reading) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

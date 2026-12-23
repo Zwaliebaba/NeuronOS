@@ -359,35 +359,40 @@ private:
   [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
                                       const Encoding::CreateObject& _creation) const noexcept
   {
-    const auto given = m_manifests.find(_write.manifest);
-    const std::vector<std::uint8_t>* bytes =
-      given != m_manifests.end() ? &given->second : m_index.FindItem(Encoding::ItemKind::Manifest, _write.manifest);
-    if (bytes == nullptr)
+    // One that comes with the commit is held against what is here now. One that is here already was when it came, and is
+    // not read again: what it lacked then may have come since.
+    std::optional<HeldManifest> given;
+    const HeldManifest* manifest = m_index.FindManifest(_write.manifest);
+    if (const auto bytes = m_manifests.find(_write.manifest); bytes != m_manifests.end())
+    {
+      const auto read = Encoding::ReadManifest(bytes->second);
+      if (!read)
+      {
+        return RefuseRecord(read.error());
+      }
+      manifest = &given.emplace(m_index.ManifestAsHeld(*read));
+    }
+    if (manifest == nullptr)
     {
       return Refuse(StoreFault::ManifestMissing);
-    }
-    const auto manifest = Encoding::ReadManifest(*bytes);
-    if (!manifest)
-    {
-      return RefuseRecord(manifest.error());
     }
     if (manifest->object != _write.object || manifest->device != _change.signer.device || manifest->number != _change.place.number ||
         manifest->objectType != _creation.objectType)
     {
       return Refuse(StoreFault::ManifestDiffers);
     }
-    const bool isWhole = std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
-                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
+    const bool isWhole = std::ranges::all_of(manifest->lackingChunks, [this](const Crypto::Hash256& _chunk)
+                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
     if (!isWhole)
     {
       return Refuse(StoreFault::ChunkMissing);
     }
     // A version is here only with the record of every epoch it names, so that whoever is sent the version can be sent the
     // way to its key, and an epoch of another object opens nothing of this one (ADR-072).
-    const bool hasEpochs = std::ranges::all_of(manifest->chunks,
-                                               [this, &_write](const Encoding::ManifestChunk& _chunk)
+    const bool hasEpochs = std::ranges::all_of(manifest->lackingEpochs,
+                                               [this, &_write](const Crypto::Hash256& _epoch)
                                                {
-                                                 const Crypto::Hash256* object = m_index.FindEpochObject(_chunk.epoch);
+                                                 const Crypto::Hash256* object = m_index.FindEpochObject(_epoch);
                                                  return object != nullptr && *object == _write.object;
                                                });
     return hasEpochs ? Verdict{} : Refuse(StoreFault::EpochMissing);

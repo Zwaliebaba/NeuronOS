@@ -1,8 +1,9 @@
 // ObjectStoreCore/StoreIndex.h
 //
-// What the object store holds, in memory, as the records of its byte store add up to it (ADR-054). It touches no port:
-// it is handed records in the order they were appended and gives the same answers from the same records, whether they
-// are new or are read again after a restart.
+// What the object store holds, as the records of its byte store add up to it (ADR-054). Of an item, which is a chunk, a
+// manifest, a component, an epoch's record or a key grant, it knows where the bytes are and not the bytes (ADR-080). What
+// commits brought is here whole. It touches no port: it is handed records in the order they were appended and gives the
+// same answers from the same records, whether they are new or are read again after a restart.
 //
 // A commit is judged whole (ObjectStoreCore/CommitJudge.h) before anything of it is taken, so one that is refused
 // leaves nothing behind.
@@ -12,6 +13,7 @@
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/EpochRecord.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/StoreRecord.h"
@@ -30,9 +32,13 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// How much the index holds before it takes nothing more (AGENTS.md R16). All that is stored is in memory,
-/// and ADR-054 says what has to change before large blobs.
+/// How much the index holds before it takes nothing more (AGENTS.md R16). The bytes of items are not in it, so a store
+/// may be many times larger (ADR-080).
 inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
+
+/// What an item counts for, whatever its size, and what a manifest counts for beside it: about what the maps need.
+inline constexpr std::uint64_t ITEM_ENTRY_BYTES = 192;
+inline constexpr std::uint64_t MANIFEST_ENTRY_BYTES = 256;
 
 /// What a link of a chain counts for. The item it was made with may be dropped while the link stays, so it is counted by
 /// itself, at about what the maps need for it.
@@ -67,6 +73,32 @@ enum class StoreFault : std::uint32_t
 
 /// The device that alone decides or writes an object, for as long as nobody inherits from it, if there is one.
 [[nodiscard]] std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept;
+
+/// What an item of this kind takes of the index's room.
+[[nodiscard]] std::uint64_t RoomForItem(Encoding::ItemKind _kind) noexcept;
+
+/// Where an item is: its pieces are whole records, one after another, and each but the last is as large as a piece may be.
+/// Records are counted from the store's first, which is number 1.
+struct HeldItem
+{
+  std::uint64_t firstRecord = 0;
+  std::uint32_t itemBytes = 0;
+
+  bool operator==(const HeldItem&) const = default;
+};
+
+/// What a commit that names a manifest is judged by, so that the manifest need not be read again for it.
+struct HeldManifest
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 device{};
+  std::uint64_t number = 0;
+  std::uint32_t objectType = 0;
+  /// Of the chunks it names, those that were not here when it came, once each. What is here stays here.
+  std::vector<Crypto::Hash256> lackingChunks;
+  /// Of the epochs it names, those that were not here as epochs of its object when it came, once each.
+  std::vector<Crypto::Hash256> lackingEpochs;
+};
 
 struct HeldChange
 {
@@ -153,14 +185,18 @@ struct JudgedCommit
 class StoreIndex
 {
 public:
+  explicit StoreIndex(std::uint64_t _heldBytesMax = HELD_BYTES_MAX) noexcept;
+
   // ── Taking records ──
 
   /// Takes a record of the byte store, as it is read again. A fault means that the store is not one this build wrote,
   /// or not whole, and nothing may be written to it.
   [[nodiscard]] std::expected<void, StoreFault> TakeRecord(std::span<const std::uint8_t> _record) noexcept;
 
-  /// Holds an item, which is named by its own bytes. One that is held already changes nothing.
-  void TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept;
+  /// Notes an item, which is named by its own bytes, and the record its first piece is. One that is held already changes
+  /// nothing. The bytes are looked at and not kept.
+  void TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::span<const std::uint8_t> _item,
+                std::uint64_t _firstRecord) noexcept;
 
   void TakeCommit(JudgedCommit _commit) noexcept;
 
@@ -170,7 +206,11 @@ public:
 
   // ── What is here ──
 
-  [[nodiscard]] const std::vector<std::uint8_t>* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
+  /// Where an item is, if it is here. ObjectStoreCore/ItemReading.h reads its bytes.
+  [[nodiscard]] const HeldItem* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
+  [[nodiscard]] const HeldManifest* FindManifest(const Crypto::Hash256& _name) const noexcept;
+  /// A manifest as a commit is judged by it, held against what is here now.
+  [[nodiscard]] HeldManifest ManifestAsHeld(const Encoding::Manifest& _manifest) const noexcept;
   /// The object an epoch is of, where its record is here.
   [[nodiscard]] const Crypto::Hash256* FindEpochObject(const Crypto::Hash256& _epoch) const noexcept;
   /// The names of the records of an object's epochs, in the order they came, or none.
@@ -223,6 +263,7 @@ private:
   {
     Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
     std::uint32_t itemBytes = 0;
+    std::uint64_t firstRecord = 0;
     std::vector<std::uint8_t> bytes;
   };
 
@@ -251,7 +292,14 @@ private:
   void Hold(std::uint64_t _bytes) noexcept;
   void LetGo(std::uint64_t _bytes) noexcept;
 
-  std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, std::vector<std::uint8_t>> m_items;
+  /// Whether a record that was let in once is let in again. What a commit brings may count for a little more than it
+  /// was asked room for, and a store that this process filled must not be one the next can't open.
+  [[nodiscard]] bool HasRoomToReadAgain(std::uint64_t _bytes) const noexcept;
+
+  std::uint64_t m_heldBytesMax;
+  std::uint64_t m_readCount = 0; // the records TakeRecord was handed
+  std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem> m_items;
+  std::map<Crypto::Hash256, HeldManifest> m_manifests;
   // What the epochs' records and the grants among the items say, so that none is read again to be found.
   std::map<Crypto::Hash256, Crypto::Hash256> m_epochObjects;
   std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_epochs;

@@ -58,9 +58,9 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 
 } // namespace
 
-ObjectStore::ObjectStore(Platform::Port& _port) noexcept
+ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax) noexcept
   : m_port(_port),
-    m_storage(_port),
+    m_storage(_port, _heldBytesMax),
     m_sync(m_storage)
 {
 }
@@ -162,25 +162,96 @@ void ObjectStore::OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived&
     Refuse(_link, _arrived.call);
     return;
   }
-  AnswerRecords records;
+  OpenCall open{.link = &_link, .call = _arrived.call, .deadlineNanoseconds = _arrived.deadlineNanoseconds, .request = {}, .reading = {}};
+  AnswerRecords unread;
   if (&_link == m_broker.get())
   {
-    auto request = Encoding::ReadBrokerToStore(_arrived.record);
-    records = RecordsOf(request ? AnswerBroker(m_storage, m_sync, *request, m_port.MonotonicNanoseconds())
-                                : Unread<Encoding::BrokerToStoreAnswer>(),
-                        Encoding::WriteBrokerToStoreAnswer);
+    if (auto request = Encoding::ReadBrokerToStore(_arrived.record))
+    {
+      open.request = std::move(*request);
+    }
+    else
+    {
+      unread = RecordsOf(Unread<Encoding::BrokerToStoreAnswer>(), Encoding::WriteBrokerToStoreAnswer);
+    }
+  }
+  else if (auto request = Encoding::ReadRuntimeToStore(_arrived.record))
+  {
+    open.request = std::move(*request);
   }
   else
   {
-    auto request = Encoding::ReadRuntimeToStore(_arrived.record);
-    records = RecordsOf(request ? AnswerRuntime(m_storage, m_sync, *request) : Unread<Encoding::RuntimeToStoreAnswer>(),
-                        Encoding::WriteRuntimeToStoreAnswer);
+    unread = RecordsOf(Unread<Encoding::RuntimeToStoreAnswer>(), Encoding::WriteRuntimeToStoreAnswer);
   }
-  m_answers.push_back({.link = &_link,
-                       .call = _arrived.call,
+  if (!unread.whole.empty())
+  {
+    m_answers.push_back({.link = &_link,
+                         .call = _arrived.call,
+                         .receipt = m_storage.Receipt(),
+                         .record = std::move(unread.whole),
+                         .shortRecord = std::move(unread.brief)});
+  }
+  else if (!Answer(open))
+  {
+    m_openCalls.push_back(std::move(open));
+  }
+}
+
+bool ObjectStore::Answer(OpenCall& _open) noexcept
+{
+  AnswerRecords records;
+  if (auto* broker = std::get_if<Encoding::BrokerToStore>(&_open.request))
+  {
+    const auto answer = AnswerBroker(m_storage, m_sync, *broker, _open.reading, m_port.MonotonicNanoseconds());
+    if (_open.reading.IsLacking())
+    {
+      return false;
+    }
+    records = RecordsOf(answer, Encoding::WriteBrokerToStoreAnswer);
+  }
+  else if (auto* runtime = std::get_if<Encoding::RuntimeToStore>(&_open.request))
+  {
+    const auto answer = AnswerRuntime(m_storage, m_sync, *runtime, _open.reading);
+    if (_open.reading.IsLacking())
+    {
+      return false;
+    }
+    records = RecordsOf(answer, Encoding::WriteRuntimeToStoreAnswer);
+  }
+  // Made from the index as it is now, whenever the call came, so it waits for what is taken by now.
+  m_answers.push_back({.link = _open.link,
+                       .call = _open.call,
                        .receipt = m_storage.Receipt(),
                        .record = std::move(records.whole),
                        .shortRecord = std::move(records.brief)});
+  return true;
+}
+
+void ObjectStore::AdvanceReading() noexcept
+{
+  while (!m_openCalls.empty() && !m_storage.Failure())
+  {
+    OpenCall& open = m_openCalls.front();
+    // A read changes nothing, so one that is given up half way was not begun as far as its caller can tell.
+    if (m_stopCall || open.deadlineNanoseconds <= m_port.MonotonicNanoseconds())
+    {
+      Refuse(*open.link, open.call);
+    }
+    else
+    {
+      m_storage.ReadFor(open.reading);
+      if (open.reading.IsLacking() || m_storage.Failure())
+      {
+        return;
+      }
+      if (!Answer(open))
+      {
+        continue; // what it read says what to read next
+      }
+    }
+    m_storage.StopReading();
+    m_openCalls.pop_front();
+  }
 }
 
 void ObjectStore::Refuse(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call) noexcept
@@ -221,6 +292,7 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
   if (m_storage.IsOpen() && !m_storage.Failure())
   {
     TakeServiceCalls();
+    AdvanceReading();
     if (!m_stopCall)
     {
       m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());

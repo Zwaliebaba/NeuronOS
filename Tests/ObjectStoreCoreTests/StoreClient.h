@@ -42,6 +42,7 @@ struct ClientHabits
   /// other are made at once, and one that takes more than a frame may be overtaken on its way (ADR-044).
   bool waitsForEach = false;
   bool stopsAtEnd = false;
+  std::uint32_t answerBytesMax = std::uint32_t{1} << 20u;
 };
 
 /// What the script's calls were answered, which outlives the machine that is switched off.
@@ -118,7 +119,6 @@ private:
   static constexpr std::size_t LAUNCHER = 0;
   static constexpr std::size_t BROKER = 1;
   static constexpr std::size_t RUNTIME = 2;
-  static constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{1} << 20u;
 
   [[nodiscard]] Platform::NextTurn GiveUp() noexcept
   {
@@ -182,7 +182,7 @@ private:
         m_progress.isBroken = true; // the script has a call that can't be written
         return;
       }
-      if (!m_links[service]->Calls().Call(*record, ANSWER_BYTES_MAX, Ipc::NO_DEADLINE))
+      if (!m_links[service]->Calls().Call(*record, m_habits.answerBytesMax, Ipc::NO_DEADLINE))
       {
         return; // it has not said yet what it takes, or it is gone
       }

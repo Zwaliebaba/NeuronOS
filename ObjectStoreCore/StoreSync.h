@@ -20,6 +20,7 @@
 #include "Encoding/SigningChain.h"
 #include "Ipc/CallEvent.h"
 #include "Ipc/Connection.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/SyncAnswers.h"
 #include "ObjectStoreCore/SyncRound.h"
@@ -74,8 +75,10 @@ public:
 
   // ── Asked of this store ──
 
-  /// What another device's store asked, as the identity broker handed it over.
-  [[nodiscard]] Encoding::BrokerToStoreAnswer Serve(const Encoding::ServeSync& _request, std::uint64_t _nowNanoseconds) noexcept;
+  /// What another device's store asked, as the identity broker handed it over. While `_reading` lacks something, this is no
+  /// answer and nothing was done (ObjectStoreCore/StoreAnswers.h).
+  [[nodiscard]] Encoding::BrokerToStoreAnswer Serve(const Encoding::ServeSync& _request, ItemReading& _reading,
+                                                    std::uint64_t _nowNanoseconds) noexcept;
 
   [[nodiscard]] Encoding::RuntimeToStoreAnswer ReadState(const Encoding::ReadSyncState& _request) const noexcept;
 

@@ -367,11 +367,12 @@ public:
 
     talk.machine.SwitchOff();
     ObjectStoreCore::StoreIndex index;
-    for (const Bytes& record : talk.machine.Stored())
+    const Records records = talk.machine.Stored();
+    for (const Bytes& record : records)
     {
       Assert::IsTrue(index.TakeRecord(record).has_value());
     }
-    Assert::IsTrue(*index.FindItem(Encoding::ItemKind::Chunk, name) == chunk);
+    Assert::IsTrue(ItemIn(records, index, Encoding::ItemKind::Chunk, name) == chunk);
   }
 
   TEST_METHOD(AStoreItCannotReadIsLeftAsItIs)

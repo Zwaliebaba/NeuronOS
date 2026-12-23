@@ -139,6 +139,8 @@
     </ClCompile>
     <ClCompile Include="CommitJudgeTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ItemReadingTests.cpp" />
+    <ClCompile Include="LargeStoreTests.cpp" />
     <ClCompile Include="ObjectStoreTests.cpp" />
     <ClCompile Include="StoreIndexTests.cpp" />
     <ClCompile Include="SyncConvergenceTests.cpp" />
