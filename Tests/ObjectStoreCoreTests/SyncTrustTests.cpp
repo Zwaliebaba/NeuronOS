@@ -39,7 +39,7 @@ template <class Answer> [[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> 
   };
 }
 
-/// Has a store be told that this item of a chain is nothing a store keeps.
+/// Has a store be told that this item of a chain is not given: the other store says it does not hold it.
 [[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> Without(const Hash256& _item)
 {
   return Rewriting<Sync::ChainsCompared>(
@@ -49,7 +49,7 @@ template <class Answer> [[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> 
       {
         for (Sync::StretchItem& item : stretch.items)
         {
-          item.kind = item.name == _item ? Sync::LinkedKind::Other : item.kind;
+          item.isGiven = item.name != _item && item.isGiven;
         }
       }
     });
@@ -274,7 +274,7 @@ public:
     // A device whose chain names its first change a second time, as its second item, and signs that.
     Author& author = world.AuthorOf(1);
     const MadeChange creation = author.Create(Encoding::MergeMode{});
-    const Encoding::ChainEntry again{.number = 2, .item = creation.name, .previous = creation.link};
+    const Encoding::ChainEntry again{.number = 2, .kind = Encoding::LinkKind::Change, .item = creation.name, .previous = creation.link};
     const Hash256 link = ObjectStoreCore::LinkOf(author.Device(), again);
     SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
                                          {creation.entry, Encoding::CommitLink{.device = author.Device(), .entry = again},

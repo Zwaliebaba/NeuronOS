@@ -24,7 +24,7 @@ template <class Map> [[nodiscard]] auto* Find(Map& _map, const typename std::rem
 
 Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept
 {
-  return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.item);
+  return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.kind, _entry.item);
 }
 
 std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
@@ -306,7 +306,8 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
   }
   Hold(held.bytes.size());
   m_changes.try_emplace(_part.name, std::move(held));
-  TakeLink(change.signer.device, {.number = change.place.number, .item = _part.name, .previous = change.place.previous});
+  TakeLink(change.signer.device,
+           {.number = change.place.number, .kind = Encoding::LinkKind::Change, .item = _part.name, .previous = change.place.previous});
 }
 
 void StoreIndex::TakePart(NewKeyEvent& _part) noexcept

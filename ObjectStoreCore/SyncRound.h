@@ -257,7 +257,7 @@ private:
   // The stretch that is being taken: the entries that are not whole here, as far as the broker vouches for them.
   Crypto::Hash256 m_device{};
   std::vector<Encoding::ChainEntry> m_entries;
-  std::vector<Sync::LinkedKind> m_kinds;
+  std::vector<bool> m_isOffered; // one per entry: a change that the other store gives
   std::vector<std::uint8_t> m_signatures;
   bool m_reachesSignature = false; // the entries go up to the link the signatures are over
   std::size_t m_entryNext = 0;

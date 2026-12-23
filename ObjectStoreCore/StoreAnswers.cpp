@@ -215,6 +215,7 @@ public:
       }
       link = {.device = record->head.signer.device,
               .link = {.number = record->head.place.number,
+                       .kind = Encoding::LinkKind::EpochRecord,
                        .item = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, _entry.record),
                        .previous = record->head.place.previous}};
       keyRecords.emplace_back(Encoding::ItemKind::EpochRecord, std::move(_entry.record));
@@ -230,6 +231,7 @@ public:
       grantedEpochs.push_back(grant->head.epoch);
       link = {.device = grant->head.signer.device,
               .link = {.number = grant->head.place.number,
+                       .kind = Encoding::LinkKind::KeyGrant,
                        .item = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, _entry.record),
                        .previous = grant->head.place.previous}};
       keyRecords.emplace_back(Encoding::ItemKind::KeyGrant, std::move(_entry.record));
@@ -353,7 +355,7 @@ private:
     result.stretch.start = start == held ? chain->end : Encoding::ItemLink{.number = start, .hash = chain->line[start].previous};
     for (std::uint64_t index = start; index < end; ++index)
     {
-      result.stretch.items.push_back(chain->line[index].item);
+      result.stretch.items.push_back({.kind = chain->line[index].kind, .name = chain->line[index].item});
     }
     result.isLast = end == held;
     for (const auto& [keyGroup, latest] : chain->latestSigned)
@@ -439,12 +441,12 @@ private:
     Crypto::Hash256 previous{};
     for (const Encoding::ChainEntry& entry : chain->line)
     {
-      // What a store keeps of a chain: changes, key events, the records of epochs and the grants of their keys. An item
-      // that is none of them here ends it, since this store can't know that it is none of them anywhere.
-      const bool isHeld = index.FindChange(entry.item) != nullptr || index.HoldsRecord(entry.item) ||
-                          index.FindItem(Encoding::ItemKind::EpochRecord, entry.item) != nullptr ||
-                          index.FindItem(Encoding::ItemKind::KeyGrant, entry.item) != nullptr;
-      if (!isHeld || entry.number > _request.upTo)
+      // Only a change stands in an object's order, so only a change that is lacking here could come later and stand
+      // before what the heir writes. Every other kind is passed over: a call or a backup manifest no other store
+      // keeps, a key grant sync does not carry. The kind is in the link, so a change can't be here as another kind
+      // (ADR-129).
+      const bool isLacking = entry.kind == Encoding::LinkKind::Change && index.FindChange(entry.item) == nullptr;
+      if (isLacking || entry.number > _request.upTo)
       {
         break;
       }

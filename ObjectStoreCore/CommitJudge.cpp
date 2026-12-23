@@ -123,7 +123,10 @@ public:
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
       part.link = {.device = suspension->signer.device,
-                   .link = {.number = suspension->place.number, .item = name, .previous = suspension->place.previous}};
+                   .link = {.number = suspension->place.number,
+                            .kind = Encoding::LinkKind::KeyEvent,
+                            .item = name,
+                            .previous = suspension->place.previous}};
       part.event.subject = LinkOf(part.link->device, part.link->link);
       // Its link may be here before it: the chain went on over it while it was spent, dropped or yet to come. Then it goes to
       // the place it has. It still needs its own signature, since the broker checks every event again at its next start.
@@ -482,7 +485,10 @@ private:
     {
       const Encoding::ChainPlace& place = change->change.place;
       return Encoding::ChainLinkEntry{.device = change->change.signer.device,
-                                      .link = {.number = place.number, .item = change->name, .previous = place.previous}};
+                                      .link = {.number = place.number,
+                                               .kind = Encoding::LinkKind::Change,
+                                               .item = change->name,
+                                               .previous = place.previous}};
     }
     if (const auto* event = std::get_if<NewKeyEvent>(&_part))
     {

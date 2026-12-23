@@ -93,7 +93,7 @@ enum class LinkKind : std::uint8_t
 /// An item of a chain as a link is made of it: its kind and its name.
 struct LinkedItem
 {
-  LinkKind kind = LinkKind::Change;
+  LinkKind kind{}; // a kind that was not set is none, and is not written
   Crypto::Hash256 name{};
 
   bool operator==(const LinkedItem&) const = default;

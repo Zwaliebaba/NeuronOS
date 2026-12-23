@@ -94,7 +94,7 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::ChunkKept>(0).name == ChunkName(chunk));
     Assert::IsTrue(talk.Broker<Encoding::CreationRead>(3).change == creation.entry.change);
     const auto& chain = talk.Broker<Encoding::ChainRead>(4);
-    Assert::IsTrue(chain.stretch == Encoding::ChainStretch{.start = {.number = 1, .hash = creation.link}, .items = {write.name}});
+    Assert::IsTrue(chain.stretch == Encoding::ChainStretch{.start = {.number = 1, .hash = creation.link}, .items = {{.kind = Encoding::LinkKind::Change, .name = write.name}}});
     Assert::IsTrue(chain.signatures == Records{SignaturesOver(write.link)});
     Assert::IsTrue(chain.isLast);
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1) ==
@@ -137,7 +137,9 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::EpochRead>(9) == Encoding::EpochRead{.record = epoch.record, .grant = grant.record});
     Assert::IsTrue(talk.Broker<Encoding::EpochRead>(10).grant.empty(), L"a reader was given another's grant");
     RequireAnswered(Outcome::Done, ServiceDetail::None, answers.at(11));
-    Assert::IsTrue(talk.Broker<Encoding::ChainRead>(12).stretch.items == std::vector{epoch.name, grant.name});
+    Assert::IsTrue(talk.Broker<Encoding::ChainRead>(12).stretch.items ==
+                   std::vector<Encoding::LinkedItem>{{.kind = Encoding::LinkKind::EpochRecord, .name = epoch.name},
+                                                     {.kind = Encoding::LinkKind::KeyGrant, .name = grant.name}});
   }
 
   TEST_METHOD(AChunkThatIsNotSealedIsRefused)
