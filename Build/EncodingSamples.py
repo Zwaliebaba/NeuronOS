@@ -30,6 +30,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
+KIND_BACKUP_PERMIT = 46
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -40,7 +41,9 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "AppManifest", "AppPublication", "SecurityKeySignature",
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "MachineSessionCertificate", "MachineKeys", "KnownMachines",
-           "PairingRequest", "PairingResult"]
+           "PairingRequest", "PairingResult",
+           "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
+           "ServedMachines"]
 
 
 def u8(value):
@@ -293,6 +296,8 @@ def broker_records():
     ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
     ("PeerKeyGranted", "PeerAnswer", VERSION + u8(3) + u8(1) + u32(0) + sized(b"\x0a\x0b")),
     ("PeerKeyRefused", "PeerAnswer", VERSION + u8(3) + u8(10) + u32(206) + sized(b"")),
+    ("PeerBackup", "PeerRequest", VERSION + u8(8) + sized(b"\x61\x62")),
+    ("PeerBackupAnswer", "PeerAnswer", VERSION + u8(8) + sized(b"\x63")),
   ]
 
 
@@ -369,6 +374,94 @@ def app_manifests():
   return own, foreign
 
 
+def backup_permits():
+  """What a root key signs so that a machine that is no device may read a holding (ADR-082): without a fallback key, and
+  with one."""
+  head = VERSION + name(0x55) + name(0xA7) + name(0xA8) + LIFETIME
+  return {"BackupPermit": head + optional(None), "BackupPermitWithFallback": head + optional(FALLBACK)}
+
+
+def node_item(kind, fill):
+  return u8(kind) + name(fill)
+
+
+def signed_record(record, signatures):
+  return sized(record) + sized(signatures)
+
+
+def node_records():
+  """What a machine and a storage node say to each other, what the node's broker asks of its store, what that store
+  keeps and the node's list (ADR-082)."""
+  chunk, head = node_item(1, 0xD1), 7
+  asked = listed([chunk, node_item(2, 0xD0)])
+  # An item of three bytes, which is one piece.
+  place = u32(3) + u32(0)
+  piece = sized(b"\x64\x65\x66")
+  put = chunk + place + piece
+  get = chunk + u32(2 * 1024 * 1024)
+  names_after = u8(head) + optional(name(0xD2))
+  event = signed_record(b"\x54\x55", b"\x56")
+  permit = backup_permits()["BackupPermit"]
+  have_answer = listed([u8(1), u8(0)])
+  put_answer = u8(1) + u32(3)
+  get_answer = u8(1) + place[:4] + piece
+  list_answer = u8(1) + listed([name(0xD1), name(0xD2)]) + u8(1)
+  log_read_answer = u8(1) + listed([event]) + u8(1)
+  holding, sender = name(0x55), name(0xA8)
+  requests = [
+    ("AskNodeHave", u8(1) + asked),
+    ("AskNodePut", u8(2) + put),
+    ("AskNodeGet", u8(3) + get),
+    ("AskNodeList", u8(4) + names_after),
+    ("AskNodeLogPut", u8(5) + listed([event])),
+    ("AskNodeLogRead", u8(6) + u64(64)),
+    ("AskNodeShowPermit", u8(7) + sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))),
+  ]
+  answered = [
+    ("NodeHaveAnswered", u8(1) + have_answer),
+    ("NodePutAnswered", u8(2) + put_answer),
+    ("NodeGetAnswered", u8(3) + get_answer),
+    ("NodeListAnswered", u8(4) + list_answer),
+    ("NodeLogPutAnswered", u8(5) + u8(1) + listed([u8(1), u8(4)])),
+    ("NodeLogReadAnswered", u8(6) + log_read_answer),
+    ("NodePermitAnswered", u8(7) + u8(8) + u64(START)),
+  ]
+  calls_of_store = [
+    ("NodeStoreHave", u8(1) + holding + sender + asked),
+    ("NodeStorePut", u8(2) + holding + sender + u64(1 << 30) + put),
+    ("NodeStoreGet", u8(3) + holding + optional(sender) + get),
+    ("NodeStoreList", u8(4) + holding + names_after),
+    ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([name(0x42), name(0x43)])),
+    ("NodeStoreReadLog", u8(6) + holding + u64(64)),
+  ]
+  store_answered = [
+    ("NodeStoreHaveAnswered", u8(1) + have_answer),
+    ("NodeStorePutAnswered", u8(2) + put_answer),
+    ("NodeStoreGetAnswered", u8(3) + get_answer),
+    ("NodeStoreListAnswered", u8(4) + list_answer),
+    ("NodeStoreLogKept", u8(5) + u8(1)),
+    ("NodeStoreLogReadAnswered", u8(6) + log_read_answer),
+  ]
+  kept = [
+    ("NodeKeptPiece", u8(1) + holding + put),
+    ("NodeKeptSent", u8(2) + holding + sender + chunk),
+    ("NodeKeptLogEvent", u8(3) + holding + event),
+    ("NodeKeptLogDrop", u8(4) + holding + listed([name(0x42), name(0x43)])),
+  ]
+  # A machine that may store, with its room, and one that may read, until a time: in the order of their keys' names.
+  served = sorted([(ROOT_ONE, name(0x55) + u8(1) + u64(1 << 30) + u64(0)),
+                   (PAIR, name(0x55) + u8(3) + u64(0) + u64(START + HOUR))],
+                  key=lambda machine: group_name(machine[0]))
+  found = [(sample, "NodeRequest", VERSION + data) for sample, data in requests]
+  found += [(sample, "NodeAnswer", VERSION + data) for sample, data in answered]
+  found += [(sample, "NodeStoreCall", VERSION + data) for sample, data in calls_of_store]
+  found += [(sample, "NodeStoreAnswer", VERSION + data) for sample, data in store_answered]
+  found += [(sample, "NodeRecord", VERSION + data) for sample, data in kept]
+  found.append(("MachinesServed", "ServedMachines", VERSION + listed([keys + rest for keys, rest in served])))
+  found.append(("NoMachineServed", "ServedMachines", VERSION + listed([])))
+  return found
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -425,6 +518,8 @@ def samples():
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   found += [(sample, record, None, data) for sample, record, data in owner_records()]
+  found += [(sample, "BackupPermit", KIND_BACKUP_PERMIT, data) for sample, data in backup_permits().items()]
+  found += [(sample, record, None, data) for sample, record, data in node_records()]
   return found
 
 

@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupMessages.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -17,9 +18,12 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/NodeCalls.h"
+#include "Encoding/NodeRecord.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -83,6 +87,13 @@ constexpr RoundTrip PEER_ANSWER = ReadAndWrite<Encoding::ReadPeerAnswer, Encodin
 constexpr RoundTrip OWNER_ANSWER = ReadAndWrite<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>;
 constexpr RoundTrip IDENTITY_REQUEST = ReadAndWrite<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>;
 constexpr RoundTrip IDENTITY_RESULT = ReadAndWrite<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>;
+constexpr RoundTrip NODE_REQUEST = ReadAndWrite<Encoding::ReadNodeRequest, Encoding::WriteNodeRequest>;
+constexpr RoundTrip NODE_ANSWER = ReadAndWrite<Encoding::ReadNodeAnswer, Encoding::WriteNodeAnswer>;
+constexpr RoundTrip BACKUP_PERMIT = ReadAndWrite<Encoding::ReadBackupPermit, Encoding::WriteBackupPermit>;
+constexpr RoundTrip NODE_STORE_CALL = ReadAndWrite<Encoding::ReadNodeStoreCall, Encoding::WriteNodeStoreCall>;
+constexpr RoundTrip NODE_STORE_ANSWER = ReadAndWrite<Encoding::ReadNodeStoreAnswer, Encoding::WriteNodeStoreAnswer>;
+constexpr RoundTrip NODE_RECORD = ReadAndWrite<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>;
+constexpr RoundTrip SERVED_MACHINES = ReadAndWrite<Encoding::ReadServedMachines, Encoding::WriteServedMachines>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -188,6 +199,42 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
   Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
+  Sample{SAMPLE_PEER_BACKUP, PEER_REQUEST},
+  Sample{SAMPLE_PEER_BACKUP_ANSWER, PEER_ANSWER},
+  Sample{SAMPLE_BACKUP_PERMIT, BACKUP_PERMIT},
+  Sample{SAMPLE_BACKUP_PERMIT_WITH_FALLBACK, BACKUP_PERMIT},
+  Sample{SAMPLE_ASK_NODE_HAVE, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_PUT, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_GET, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LIST, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LOG_PUT, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LOG_READ, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_SHOW_PERMIT, NODE_REQUEST},
+  Sample{SAMPLE_NODE_HAVE_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_PUT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_GET_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LIST_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LOG_PUT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LOG_READ_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_PERMIT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_HAVE, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_PUT, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_GET, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_LIST, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_KEEP_LOG, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_READ_LOG, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_HAVE_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_PUT_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_GET_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LIST_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LOG_KEPT, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LOG_READ_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_KEPT_PIECE, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_SENT, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_LOG_EVENT, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_LOG_DROP, NODE_RECORD},
+  Sample{SAMPLE_MACHINES_SERVED, SERVED_MACHINES},
+  Sample{SAMPLE_NO_MACHINE_SERVED, SERVED_MACHINES},
 };
 
 } // namespace

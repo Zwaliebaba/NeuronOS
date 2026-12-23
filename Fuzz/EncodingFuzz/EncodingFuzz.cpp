@@ -12,6 +12,7 @@
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupMessages.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -26,9 +27,12 @@
 #include "Encoding/KnownMachines.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/NodeCalls.h"
+#include "Encoding/NodeRecord.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
@@ -96,7 +100,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 49> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -137,7 +141,14 @@ constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
                                        CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
                                        CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
-                                       CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>};
+                                       CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>,
+                                       CheckRecord<Encoding::ReadNodeRequest, Encoding::WriteNodeRequest>,
+                                       CheckRecord<Encoding::ReadNodeAnswer, Encoding::WriteNodeAnswer>,
+                                       CheckRecord<Encoding::ReadBackupPermit, Encoding::WriteBackupPermit>,
+                                       CheckRecord<Encoding::ReadNodeStoreCall, Encoding::WriteNodeStoreCall>,
+                                       CheckRecord<Encoding::ReadNodeStoreAnswer, Encoding::WriteNodeStoreAnswer>,
+                                       CheckRecord<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>,
+                                       CheckRecord<Encoding::ReadServedMachines, Encoding::WriteServedMachines>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz
