@@ -244,8 +244,9 @@ def allow_spending():
 
 
 def withdrawals():
-  head = VERSION + SIGNER + u64(START)
-  return {"TaskIsSensitive": head + u8(1) + name(0x93), "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92)}
+  head = VERSION + SIGNER + name(0x98)
+  return {"TaskIsSensitive": head + u8(1) + name(0x93) + listed([name(0x95), name(0x96)]),
+          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([])}
 
 
 def task_records():

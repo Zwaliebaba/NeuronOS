@@ -167,8 +167,9 @@ detail, what was spent, never more than reserved, when it ended, and the receipt
 kind 41): reserved, spent and the count of effects, eight bytes each. **Journal start**: when the device first served
 the journal, time; whether the gap was accepted, flag.
 
-**Withdrawal** (hash kind 29): signer; issued, time; and 1 the task is sensitive: the task, name; or 2 an object is stopped:
-the object and the host, names.
+**Withdrawal** (hash kind 29): signer; salt, 32 random bytes; 1 the task is sensitive: the task, name; or 2 an object is
+stopped: the object and the host, names; and replaces, 0 to 32 names in ascending order. It bears no time
+([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)).
 
 **Device screen**, the content of a device's screen object: the open views from front to back, 0 to 1,024, each a task and
 an app, names; left and top, four bytes each in two's complement, at most a million either way; width and height, four

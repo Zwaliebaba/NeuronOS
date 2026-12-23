@@ -7,10 +7,15 @@
 // that decides the task. The kind of the hash is its own, so a signature that was given for an approval never passes for
 // one on a key event.
 //
-// A withdrawal says what it is about and when it was made, and ends everything of the kind that was given before, also
-// what the device that made it had not heard of. Clocks differ, so what was given up to a day after it is ended too,
-// unless it names the withdrawal among those it was given after. So a withdrawal says the same whenever it arrives, before
-// what it ends or after, once or twice, and where it is in doubt which of the two came first, nothing is allowed.
+// A withdrawal says what it is about, and ends everything about that matter that does not name it among those it was
+// given after: what the device that made it had heard of, and what it had not. No date decides, and a withdrawal bears
+// none. Only whoever held the withdrawal can have named it, so what names it was given in knowledge of it, and everything
+// else was given before it or without knowing, and then nothing is allowed. So a withdrawal says the same whenever it
+// arrives, before what it ends or after, once or twice, and whatever any clock said.
+//
+// A device's new withdrawal about a matter names those of its own that it replaces. One that is replaced need not be
+// named by what is given later. Two that did not know of each other both stand, whether a copied key, a store that was
+// put back or anything else parted them, and both have to be named.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -105,12 +110,20 @@ struct ObjectIsStopped
 /// What a withdrawal is about. A new kind goes at the end, with a new version.
 using WithdrawnMatter = std::variant<TaskIsSensitive, ObjectIsStopped>;
 
-/// Ends approvals and hosting decisions.
+/// How many of its device's earlier withdrawals about the matter one withdrawal may replace. A device that holds more of
+/// its own than this, which takes a copied key, leaves the rest standing.
+inline constexpr std::size_t WITHDRAWAL_REPLACES_MAX = 32;
+
+/// Ends approvals and hosting decisions. It bears no date and no number: nothing in it can be compared with a clock.
 struct ApprovalWithdrawal
 {
   SigningDevice signer;
-  std::uint64_t issuedAtNanoseconds = 0;
+  /// Random. Without it a withdrawal's name could be worked out before it is made, and a deciding device that was taken
+  /// over could have an approval name the withdrawals to come.
+  Crypto::Hash256 salt{};
   WithdrawnMatter matter;
+  /// The withdrawals about this matter that its device held of its own when it made this one. In ascending order.
+  std::vector<Crypto::Hash256> replaces;
 
   bool operator==(const ApprovalWithdrawal&) const = default;
 };

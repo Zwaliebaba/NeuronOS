@@ -593,6 +593,57 @@ public:
     office.Refused(Encoding::StopHosting{.object = office.house.counter, .host = Filled(9)}, DetailOf(ServiceDetail::DeviceUnknown));
   }
 
+  // ── The second look of the review ──
+
+  // The machine's battery is empty, so it starts with an old clock. Its withdrawal is dated in time to come, and counts
+  // all the same.
+  TEST_METHOD(ReviewAnOldClockAtTheStartReleasesNothing)
+  {
+    Office office;
+    static_cast<void>(office.Approve(MarkNotSensitive{}));
+    office.Restart(WALL_START + 60 * DAY);
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{office.house.otherTask}));
+    office.Restart(WALL_START + 10 * DAY);
+    Encoding::HostObject hosted = office.Hosting(office.house.stranger);
+    hosted.issuedAtNanoseconds = WALL_START + 10 * DAY;
+    hosted.expiresAtNanoseconds = WALL_START + 90 * DAY;
+    const TaskDecisions::Answered answer = office.Ask(hosted);
+    Assert::IsTrue(answer.detail == DetailOf(ServiceDetail::ApprovalNeeded),
+                   std::format(L"the task is marked sensitive: {}", answer.detail).c_str());
+  }
+
+  // The deciding device's clock was three days ahead. The laptop holds the approval when it takes it back.
+  TEST_METHOD(ReviewAnApprovalFromAheadIsEndedByWhoeverKnowsOfIt)
+  {
+    Office office({}, LAPTOP);
+    const Household& house = office.house;
+    const Credential approval = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START + 3 * DAY);
+    office.Store().credentials.push_back(approval);
+    office.Restart();
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{house.otherTask}));
+    office.Store().credentials.push_back(
+      house.Hosting(CENTER, house.stranger, EDGE, house.otherTask,
+                    {.issuedAtNanoseconds = WALL_START + 3 * DAY, .approval = Encoding::NameOf(approval)}));
+    Assert::IsFalse(office.SeenElsewhere(house.stranger, EDGE, WALL_START + 4 * DAY).has_value(), L"it was taken back by name");
+  }
+
+  // The deciding device's clock is almost a day ahead. The laptop, ten minutes behind, holds the decision and stops it.
+  TEST_METHOD(ReviewADecisionFromAheadIsStoppedByWhoeverKnowsOfIt)
+  {
+    Office office;
+    const Hash256& object = office.house.counter;
+    office.Restart(WALL_START + DAY - SECOND);
+    Encoding::HostObject hosted = office.Hosting(object);
+    hosted.issuedAtNanoseconds = WALL_START + DAY - SECOND;
+    hosted.expiresAtNanoseconds = WALL_START + 3 * DAY;
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(hosted));
+    Office laptop({}, LAPTOP);
+    laptop.Store().credentials = office.Store().credentials;
+    laptop.Restart(WALL_START - std::uint64_t{10} * 60 * SECOND);
+    static_cast<void>(laptop.Done<Encoding::HostingStopped>(laptop.Stopping(object)));
+    Assert::IsFalse(laptop.SeenElsewhere(object, EDGE, WALL_START + DAY).has_value(), L"it was stopped, and is hosted a day later");
+  }
+
   // Its root key, or the node, may have been removed without this device having heard (ADR-077).
   TEST_METHOD(NothingIsGivenToANodeWithoutAFreshView)
   {

@@ -50,9 +50,10 @@ using Encoding::EncodingFault;
           .body = std::move(_body)};
 }
 
-[[nodiscard]] Encoding::ApprovalWithdrawal SampleWithdrawal(const Encoding::WithdrawnMatter& _matter)
+[[nodiscard]] Encoding::ApprovalWithdrawal SampleWithdrawal(const Encoding::WithdrawnMatter& _matter,
+                                                            std::vector<Crypto::Hash256>&& _replaces = {})
 {
-  return {.signer = Signer(), .issuedAtNanoseconds = START_NANOSECONDS, .matter = _matter};
+  return {.signer = Signer(), .salt = Name(0x98), .matter = _matter, .replaces = std::move(_replaces)};
 }
 
 [[nodiscard]] std::vector<Crypto::Hash256> Names(std::size_t _count)
@@ -91,7 +92,7 @@ public:
     RequireSample(SAMPLE_ALLOW_SPENDING, SAMPLE_ALLOW_SPENDING_HASH, Crypto::HashKind::Approval, SampleApproval(SampleSpending()),
                   Encoding::WriteApproval, Encoding::ReadApproval);
     RequireSample(SAMPLE_TASK_IS_SENSITIVE, SAMPLE_TASK_IS_SENSITIVE_HASH, Crypto::HashKind::Withdrawal,
-                  SampleWithdrawal(Encoding::TaskIsSensitive{Name(0x93)}), Encoding::WriteApprovalWithdrawal,
+                  SampleWithdrawal(Encoding::TaskIsSensitive{Name(0x93)}, {Name(0x95), Name(0x96)}), Encoding::WriteApprovalWithdrawal,
                   Encoding::ReadApprovalWithdrawal);
     RequireSample(SAMPLE_OBJECT_IS_STOPPED, SAMPLE_OBJECT_IS_STOPPED_HASH, Crypto::HashKind::Withdrawal,
                   SampleWithdrawal(Encoding::ObjectIsStopped{.object = Name(0x91), .host = Name(0x92)}), Encoding::WriteApprovalWithdrawal,

@@ -313,13 +313,17 @@ public:
     return *Encoding::WriteSignatureRecord(record);
   }
 
-  [[nodiscard]] Credential Withdrawn(std::size_t _signer, const Encoding::WithdrawnMatter& _matter,
-                                     std::uint64_t _issuedAtNanoseconds = WALL_START) const
+  /// The salt tells two apart that say the same.
+  [[nodiscard]] Credential Withdrawn(std::size_t _signer, const Encoding::WithdrawnMatter& _matter, std::vector<Hash256> _replaces = {},
+                                     std::uint8_t _salt = 1) const
   {
     const Device& signer = devices[_signer];
+    Hash256 salt{};
+    salt[0] = _salt;
+    std::ranges::sort(_replaces);
     return Signed(
       Encoding::CredentialKind::Withdrawal,
-      *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .issuedAtNanoseconds = _issuedAtNanoseconds, .matter = _matter}),
+      *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .salt = salt, .matter = _matter, .replaces = std::move(_replaces)}),
       signer.workingKey);
   }
 

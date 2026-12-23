@@ -36,8 +36,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept
 {
   Describe(_archive, _withdrawal.signer);
-  DescribeTime(_archive, _withdrawal.issuedAtNanoseconds);
+  _archive.Hash(_withdrawal.salt);
   DescribeChoice(_archive, _withdrawal.matter);
+  DescribeNames(_archive, _withdrawal.replaces, 0, WITHDRAWAL_REPLACES_MAX);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteApproval(const Approval& _approval) noexcept
