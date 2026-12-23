@@ -2,8 +2,8 @@
 
 **Status:** that a sensitive approval needs a security key, and every other one a click, is the
 owner's decision, 2026-12-23. What is marked *(proposed)* was chosen while recording it, and is for
-the owner to confirm: the list, that a touch is enough without the PIN, and that there is no way
-around a missing key.
+the owner to confirm: the list, that a touch is enough without the PIN, that there is no way around
+a missing key, when an approval ends, and what replacing a key does to the approvals it gave.
 
 ## Context
 
@@ -38,8 +38,16 @@ an approval, marking a task sensitive, taking a machine out of a hosting set, sw
 These are what you do when something was stolen, and the key may be in the same bag. The price is the
 one [Identity.md](../Identity.md#held-for-review) already states: a thief can do them too.
 
-**Renewing takes nothing new** *(proposed)*. A hosting decision that is renewed unchanged rests on the
-approval it was first given. A wider one is a new approval.
+**Renewing takes no touch while the approval lasts** *(proposed)*. A renewed hosting decision names the
+approval it rests on, and the object, the host and the task must be the same. Anything else is a new
+approval. That alone would let a deciding device that was taken over renew for ever, and put back a
+machine you had taken out by naming the old approval. So an approval to host ends in two ways:
+
+- **On its end date**, which the key signs with the rest. P27 sets how long that is. Longer means fewer
+  touches, and longer use of an approval you no longer want.
+- **When you withdraw it.** Taking a machine out of a hosting set ends the approval by name, and hosting
+  there again takes a new touch. A device that has not heard of the withdrawal still takes the old
+  approval, which is why the end date is needed as well.
 
 ### What the touch signs
 
@@ -47,9 +55,10 @@ approval it was first given. A wider one is a new approval.
   is recorded with that signature. The device that acts on it checks the signature, so a click with
   nothing behind it is refused there and not only on the screen.
 - **It is one of your two root keys, touched, without its PIN** *(proposed)*. The keys are in your log
-  already, so there is no new kind of key and no new event, and replacing a lost key ends its approvals
-  too. A security key's signature says whether the PIN was given. **A key event signed without it
+  already, so there is no new kind of key and no new event. A security key's signature says whether the PIN was given. **A key event signed without it
   counts for nothing**, so a touch can approve and can never change which devices are yours.
+- **An approval's hash has a kind of its own**, apart from the one for key events. A touch given for an
+  approval then can't be passed off as a key event, even if the check on the PIN has a fault.
 - **This is an exception to "every use of a root key needs its PIN"**, and that rule stands as it is
   until the owner confirms it.
 - The approval is signed by a device of yours as well. A found key is therefore no use without one of
@@ -60,6 +69,20 @@ and your key. It also has you type the PIN far more often, each time through the
 distrusts. **A key of its own for approvals** keeps the root keys in the drawer, at the price of a third
 thing to buy and lose and a new event in the log. **A second credential on the same security key** needs
 the event too, and gains little over checking whether the PIN was given.
+
+### Replacing a key ends the approvals it gave
+
+*(proposed)* Once a root key is removed, nothing it approved counts any more. An app it approved does
+not start, hosting it approved is not renewed, spending it approved stops, and a task it marked not
+sensitive is sensitive again, until the other key or the new one approves it. What has already left or
+been paid does not come back. The
+request to replace a key lists what will stop, before you sign, and what is waiting afterwards. If the
+key is broken or in your hand, approve those again with the other key first and nothing stops. If it
+may have been stolen, remove it first.
+
+The alternative is to let approvals from before the removal stand. The approval would then have to say
+where in the log it was given, and somebody with the stolen key and one of your devices could name an
+old place. An app that stops until you touch a key is the smaller harm.
 
 ### Without a key
 
@@ -99,14 +122,28 @@ P36 brings the security key, and P22 and P28 come before it. Until then:
   a sensitive approval without one. In tests a software key signs, so that the format does not change
   when P36 arrives.
 - **P27** does the same for the two that are not in the journal: marking a task not sensitive, and a
-  hosting decision for a sensitive task, whose record in
-  [ADR-043](ADR-043-the-canonical-encodings.md) has no such place today.
+  hosting decision for a sensitive task. The record of signatures beside a hosting decision
+  ([ADR-043](ADR-043-the-canonical-encodings.md)) has room for a second key's, but the broker refuses
+  more than one. What the decision itself lacks is the name of the approval it rests on. P27 adds that
+  name and the end date, has the broker take the root key's signature, and has the approval handed over
+  with each renewal. This changes a stored format, so it comes before real data.
 - **Publishing an app** keeps its present check, a home device you sit at (ADR-096), and gains the key
-  with P36.
+  with P36. The key's signature can't go beside the version's change, because the store keeps only the
+  latest signatures of a chain, and not in the publisher's place, because those keys are not checked
+  against your log. The publication gets an optional approval of its own. It covers the app, the
+  versions this one follows and the manifest's hash: without the first two, an old approved version could
+  be published again without a touch. The runtime asks the broker whether it holds. A newest version
+  without approval stops the app until one with approval is published, and apps published before P36
+  are published again with a touch.
+- **P36's algorithm number and signature format are fixed before the first real identity**, because
+  the first key event records the number with the root key. The check of a signature also has to say
+  whether the PIN was given, which changes nothing that is stored.
 - No build that accepts software root keys takes a real identity.
 
 A device that is removed in the second stage is therefore removed with a software key. That shows the
 rules at work, and nothing about a touch.
+
+The formats in this section were proposed from reading the code. None has been built or tested.
 
 ## What this forecloses
 
