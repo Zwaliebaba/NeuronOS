@@ -166,8 +166,8 @@ struct Scene
   {
     const auto answer = Ask(_request);
     Assert::IsTrue(answer.has_value(), L"the node did not answer");
-    Assert::IsTrue(std::holds_alternative<Kind>(*answer), L"the answer is of another request");
-    return std::get<Kind>(*answer);
+    Assert::IsTrue(std::holds_alternative<Kind>(Held(answer)), L"the answer is of another request");
+    return std::get<Kind>(Held(answer));
   }
   [[nodiscard]] static Encoding::NodeItemName Named(const Bytes& _item)
   {
@@ -178,7 +178,7 @@ struct Scene
     return {.item = Named(_item), .itemBytes = static_cast<std::uint32_t>(_item.size()), .offsetBytes = 0, .bytes = _item};
   }
   /// A permission to read at this node, for the machine with that key, as those keys signed it.
-  [[nodiscard]] Encoding::NodeShowPermit Permit(const TestKey& _reader, std::vector<TestKey> _signers,
+  [[nodiscard]] Encoding::NodeShowPermit Permit(const TestKey& _reader, const std::vector<TestKey>& _signers,
                                                 std::uint64_t _lifetimeNanoseconds = HOUR) const
   {
     Bytes bytes = *Encoding::WriteBackupPermit({.identity = house.identity,
@@ -187,7 +187,7 @@ struct Scene
                                                 .issuedAtNanoseconds = WALL_START,
                                                 .expiresAtNanoseconds = WALL_START + _lifetimeNanoseconds,
                                                 .fallbackKey = std::nullopt});
-    Bytes signatures = SignedByAll(Encoding::NameOfBackupPermit(bytes), std::move(_signers));
+    Bytes signatures = SignedByAll(Encoding::NameOfBackupPermit(bytes), _signers);
     return {.permit = std::move(bytes), .signatures = std::move(signatures)};
   }
 
@@ -197,7 +197,10 @@ struct Scene
   Machine machine;
 };
 
-const Bytes ITEM(3000, 0x5A);
+[[nodiscard]] Bytes Item()
+{
+  return Bytes(3000, 0x5A);
+}
 
 } // namespace
 
@@ -215,20 +218,20 @@ public:
 
     scene.Serve(LAPTOP);
     Assert::IsTrue(scene.machine.At(NODE).store.brokerValues.contains(Encoding::KEPT_SERVED_MACHINES));
-    Assert::IsTrue(scene.Answered<Encoding::NodePutAnswer>(scene.Put(ITEM)).status == NodeStatus::Done);
-    const auto read = scene.Answered<Encoding::NodeGetAnswer>(Encoding::NodeGet{.item = Scene::Named(ITEM), .offsetBytes = 0});
-    Assert::IsTrue(read.status == NodeStatus::Done && read.bytes == ITEM);
+    Assert::IsTrue(scene.Answered<Encoding::NodePutAnswer>(scene.Put(Item())).status == NodeStatus::Done);
+    const auto read = scene.Answered<Encoding::NodeGetAnswer>(Encoding::NodeGet{.item = Scene::Named(Item()), .offsetBytes = 0});
+    Assert::IsTrue(read.status == NodeStatus::Done && read.bytes == Item());
 
     scene.machine.CutPower();
     scene.Start();
     const auto listed = scene.Done<Encoding::ServedListed>(Encoding::AskServed{});
     Assert::IsTrue(listed.served.machines == std::vector{scene.Entry(LAPTOP)});
-    const auto again = scene.Answered<Encoding::NodeGetAnswer>(Encoding::NodeGet{.item = Scene::Named(ITEM), .offsetBytes = 0});
-    Assert::IsTrue(again.status == NodeStatus::Done && again.bytes == ITEM);
+    const auto again = scene.Answered<Encoding::NodeGetAnswer>(Encoding::NodeGet{.item = Scene::Named(Item()), .offsetBytes = 0});
+    Assert::IsTrue(again.status == NodeStatus::Done && again.bytes == Item());
 
     // The person takes the laptop off the list: it is a stranger again, and one with nothing to show.
     static_cast<void>(scene.Done<Encoding::ServingChanged>(Encoding::AskStopServing{scene.house.devices[LAPTOP].deviceKey.Name()}));
-    Assert::IsFalse(scene.Ask(Encoding::NodeGet{.item = Scene::Named(ITEM), .offsetBytes = 0}).has_value());
+    Assert::IsFalse(scene.Ask(Encoding::NodeGet{.item = Scene::Named(Item()), .offsetBytes = 0}).has_value());
     Assert::IsFalse(scene.machine.ReachAsStranger(NODE, scene.Node()), L"a machine with no list let somebody in");
     Assert::IsFalse(scene.machine.around.isBroken);
     Assert::IsFalse(scene.machine.At(NODE).exitStatus.has_value());
@@ -277,7 +280,7 @@ public:
     Assert::IsTrue(scene.Answered<Encoding::NodeListAnswer>(Encoding::NodeList{.kind = NodeItemKind::Head, .after = std::nullopt}).status ==
                    NodeStatus::Done);
     // It reads, and stores nothing.
-    Assert::IsFalse(scene.Ask(scene.Put(ITEM)).has_value());
+    Assert::IsFalse(scene.Ask(scene.Put(Item())).has_value());
     Assert::IsTrue(scene.nodeStore.items.empty());
     Assert::IsFalse(scene.machine.around.isBroken);
     Assert::IsFalse(scene.machine.At(NODE).exitStatus.has_value());
@@ -310,7 +313,7 @@ public:
     speakAs(owner);
     const auto shown = scene.Ask(scene.Permit(owner, {scene.house.rootKeys[0]}));
     Assert::IsTrue(shown.has_value(), L"machines whose permission ended keep out the one that has a good one");
-    Assert::IsTrue(std::get<Encoding::NodePermitAnswer>(*shown).status == NodeStatus::Done);
+    Assert::IsTrue(std::get<Encoding::NodePermitAnswer>(Held(shown)).status == NodeStatus::Done);
   }
 
   TEST_METHOD(ADeviceTakesNothingThatIsAskedOfANode)

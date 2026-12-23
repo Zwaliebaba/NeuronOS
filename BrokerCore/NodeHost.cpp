@@ -309,12 +309,13 @@ void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
 void NodeHost::Keep(Encoding::ServedMachines&& _served, OnAnswer&& _onAnswer) noexcept
 {
   auto bytes = Encoding::WriteServedMachines(_served);
-  Encoding::BrokerToStore request{Encoding::CommitEntries{}};
+  Encoding::CommitEntries commit;
   if (bytes)
   {
-    std::get<Encoding::CommitEntries>(request).entries.emplace_back(Encoding::CommitKeptValue{
-      .owner = Encoding::KeptValueOwner::Broker, .value = {.name = Encoding::KEPT_SERVED_MACHINES, .bytes = std::move(*bytes)}});
+    commit.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                                          .value = {.name = Encoding::KEPT_SERVED_MACHINES, .bytes = std::move(*bytes)}});
   }
+  const Encoding::BrokerToStore request{std::move(commit)};
   auto record = bytes ? Encoding::WriteBrokerToStore(request)
                       : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(bytes.error()));
   if (!record)

@@ -9,6 +9,7 @@
 #include "Rules/KeyEventLog.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 #include <variant>
 
@@ -35,6 +36,20 @@ using Encoding::RecordVerdict;
 
 static_assert(Rules::KEY_EVENT_LAYER_COUNT == Encoding::NODE_LOG_LAYER_COUNT);
 
+/// Hands the variant's value to `_fn`, whatever its kind is. std::visit may throw, and nothing here does.
+template <class Variant, class Fn, std::size_t... Kinds>
+void ForKind(Variant& _variant, Fn&& _fn, std::index_sequence<Kinds...> /*_kinds*/) noexcept
+{
+  const auto apply = [&_fn](auto* _kind)
+  {
+    if (_kind != nullptr)
+    {
+      _fn(*_kind);
+    }
+  };
+  (apply(std::get_if<Kinds>(&_variant)), ...);
+}
+
 /// What the store answered, as the machine is told it, if it is the answer to what the machine asked.
 [[nodiscard]] std::optional<Encoding::NodeAnswer> AnswerOf(Encoding::NodeStoreAnswer&& _answer) noexcept
 {
@@ -46,7 +61,7 @@ static_assert(Rules::KEY_EVENT_LAYER_COUNT == Encoding::NODE_LOG_LAYER_COUNT);
     }
     std::optional<Encoding::NodeAnswer> operator()(Encoding::NodePutAnswer& _put) const
     {
-      return std::move(_put);
+      return _put;
     }
     std::optional<Encoding::NodeAnswer> operator()(Encoding::NodeGetAnswer& _get) const
     {
@@ -65,7 +80,10 @@ static_assert(Rules::KEY_EVENT_LAYER_COUNT == Encoding::NODE_LOG_LAYER_COUNT);
       return std::move(_read);
     }
   };
-  return std::visit(Maker{}, _answer);
+  std::optional<Encoding::NodeAnswer> made;
+  ForKind(
+    _answer, [&made](auto& _one) { made = Maker{}(_one); }, std::make_index_sequence<std::variant_size_v<Encoding::NodeStoreAnswer>>{});
+  return made;
 }
 
 } // namespace
@@ -395,7 +413,12 @@ bool NodeServing::IsStillGood(const Crypto::Hash256& _machine, Reader& _reader, 
 
 void NodeServing::ShowPermit(Waiting&& _asked) noexcept
 {
-  const auto& shown = std::get<Encoding::NodeShowPermit>(_asked.request);
+  const auto* shownPermit = std::get_if<Encoding::NodeShowPermit>(&_asked.request);
+  if (shownPermit == nullptr)
+  {
+    return;
+  }
+  const Encoding::NodeShowPermit& shown = *shownPermit;
   const auto permit = Encoding::ReadBackupPermit(shown.permit);
   const PermitAsked asked{.permit = shown.permit,
                           .signatures = shown.signatures,
@@ -507,6 +530,10 @@ void NodeServing::PutLog(const Crypto::Hash256& _holdingName, Holding& _holding,
 void NodeServing::OnLogKept(Holding& _holding, Open&& _open, bool _isKept, NodeStatus _status) noexcept
 {
   _holding.isKeeping = false;
+  if (!_open.token)
+  {
+    return; // never: a log is kept for a request that waits
+  }
   if (!_isKept)
   {
     // The log here holds events that the store does not. An event that came later and rests on one of them would be kept
@@ -601,6 +628,10 @@ void NodeServing::OnStoreAnswer(std::uint64_t _call, std::optional<Encoding::Nod
     const bool isKept = kept != nullptr && kept->status == NodeStatus::Done;
     OnLogKept(*holding, std::move(open), isKept, kept != nullptr && !isKept ? kept->status : NodeStatus::Busy);
     return;
+  }
+  if (!open.token)
+  {
+    return; // never: what is neither a first reading nor a keeping was asked for a request that waits
   }
   std::optional<Encoding::NodeAnswer> answer = _answer ? AnswerOf(std::move(*_answer)) : std::nullopt;
   if (!answer)

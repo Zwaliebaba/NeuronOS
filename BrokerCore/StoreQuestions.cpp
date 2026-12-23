@@ -151,7 +151,9 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
     return;
   }
   // What a backup holds of a lost device's log is not word of that device: no round with it makes this view fresh.
-  if (_question.hasReadLog && (m_parts.restoring == nullptr || !m_parts.restoring->IsReading()))
+  // A round that began while the backup answered may end after the verdict, so the devices it answered for are remembered.
+  if (_question.hasReadLog &&
+      (m_parts.restoring == nullptr || (!m_parts.restoring->IsReading() && !m_parts.restoring->HasAnsweredFor(_question.device))))
   {
     // The round's key events were shown to this broker before the store asked this.
     m_parts.identity.syncs.Note(_question.device, m_parts.identity.clock.NowNanoseconds());

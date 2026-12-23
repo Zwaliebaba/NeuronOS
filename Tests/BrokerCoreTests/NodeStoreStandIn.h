@@ -138,7 +138,7 @@ struct StoreOfANode
   std::optional<Encoding::NodeItemKind> spoiledKind;
 };
 
-[[nodiscard]] inline Bytes SignedByAll(const Hash256& _subject, std::vector<TestKey> _keys)
+[[nodiscard]] inline Bytes SignedByAll(const Hash256& _subject, const std::vector<TestKey>& _keys)
 {
   Encoding::SignatureRecord all{.subject = _subject, .groups = {}};
   for (const TestKey& key : _keys)

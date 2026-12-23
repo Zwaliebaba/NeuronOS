@@ -41,7 +41,7 @@ class Adopting
 public:
   /// Once: whether the store was asked to keep the machine as a device, and if not, why. Kept or not, only the store
   /// knows then, and the broker starts again and reads what is there.
-  using OnEnd = std::function<void(bool _wasAsked, std::string_view _why)>;
+  using OnEnd = std::function<void(bool, std::string_view)>;
 
   /// All of them outlive this.
   Adopting(Platform::Port& _port, Neighbor& _store, const TrustedClock& _clock, const MachineSigner& _signer) noexcept;
