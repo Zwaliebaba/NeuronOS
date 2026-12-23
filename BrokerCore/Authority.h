@@ -88,6 +88,11 @@ public:
   /// Whether the device decides an object that one device decides or writes, or the object is of neither kind.
   [[nodiscard]] bool MayDecide(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device) const noexcept;
 
+  /// The devices that decide an object one after another, as the log stands: the one its creation names and each heir
+  /// after it, with the number of its chain up to which its writes count. Empty where the creation is not held or the
+  /// object is of another kind.
+  [[nodiscard]] std::vector<LineMember> LineOf(const Crypto::Hash256& _object) const noexcept;
+
   /// Whether the order of an object is judged write by write: one device decides or writes it, and that device has an
   /// heir (ADR-077). Of any other object each change is judged by itself.
   [[nodiscard]] bool IsInherited(const Encoding::CreateObject& _creation) const noexcept;

@@ -4,10 +4,59 @@
 
 #include "Crypto/HashKind.h"
 
+#include <algorithm>
+#include <span>
+#include <utility>
 #include <variant>
 
 namespace Neuron::BrokerCore
 {
+
+namespace
+{
+
+/// What a write follows, with each write that was passed over replaced by what that one followed. The creation is
+/// all zero.
+[[nodiscard]] std::vector<Crypto::Hash256> Resolve(const HeldOrder& _order, const Crypto::Hash256& _object,
+                                                   std::span<const Crypto::Hash256> _follows) noexcept
+{
+  std::vector<Crypto::Hash256> resolved;
+  for (const Crypto::Hash256& followed : _follows)
+  {
+    const auto passed = _order.passedOver.find(followed);
+    if (passed != _order.passedOver.end())
+    {
+      // Already resolved when it was passed over: a write comes after what it follows.
+      resolved.insert(resolved.end(), passed->second.follows.begin(), passed->second.follows.end());
+    }
+    else
+    {
+      resolved.push_back(followed == _object ? Crypto::Hash256{} : followed);
+    }
+  }
+  std::ranges::sort(resolved);
+  const auto repeated = std::ranges::unique(resolved);
+  resolved.erase(repeated.begin(), repeated.end());
+  return resolved;
+}
+
+} // namespace
+
+void Orders::SetLine(LineOf _lineOf) noexcept
+{
+  m_lineOf = std::move(_lineOf);
+}
+
+void Orders::Forget() noexcept
+{
+  for (auto& [object, order] : m_orders)
+  {
+    const std::optional<Crypto::Hash256> stated = order.statedHead;
+    order = HeldOrder{};
+    order.statedHead = stated;
+  }
+  m_writeCount = 0;
+}
 
 HeldOrder* Orders::Find(const Crypto::Hash256& _object) noexcept
 {
@@ -64,6 +113,7 @@ std::optional<std::uint64_t> Orders::Take(const Crypto::Hash256& _object, std::u
       return 0;
     }
   }
+  const std::vector<LineMember> line = m_lineOf ? m_lineOf(_object) : std::vector<LineMember>{};
   for (const std::vector<std::uint8_t>& bytes : _read.changes)
   {
     ++order.readCount;
@@ -72,6 +122,19 @@ std::optional<std::uint64_t> Orders::Take(const Crypto::Hash256& _object, std::u
     if (write == nullptr || write->object != _object)
     {
       continue; // not a write of this object: the store does not hold such a thing as one
+    }
+    std::vector<Crypto::Hash256> follows = Resolve(order, _object, write->follows);
+    const auto member = std::ranges::find(line, change->signer.device, &LineMember::device);
+    if (!line.empty() && (member == line.end() || change->place.number > member->countsThrough))
+    {
+      // No decision: any device of yours can sign such a write, and it must neither fill the order nor take a place in
+      // it. What follows it is put after what it followed.
+      if (order.passedOver.size() < ORDER_PASSED_OVER_MAX && follows.size() <= Encoding::FOLLOWED_CHANGES_MAX)
+      {
+        order.passedOver.emplace(Crypto::HashOf(Crypto::HashKind::Change, bytes),
+                                 HeldOrder::PassedOver{.follows = std::move(follows), .isOfLine = member != line.end()});
+      }
+      continue;
     }
     if (order.writes.size() >= Rules::ORDER_ENTRY_CEILING)
     {
@@ -82,9 +145,9 @@ std::optional<std::uint64_t> Orders::Take(const Crypto::Hash256& _object, std::u
     OrderWrite& kept = order.writes.emplace_back();
     ++m_writeCount;
     kept.name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
-    if (write->follows.size() == 1)
+    if (follows.size() == 1)
     {
-      kept.follows = write->follows.front() == _object ? Crypto::Hash256{} : write->follows.front();
+      kept.follows = follows.front();
     }
     kept.signer = change->signer;
     kept.place = change->place;

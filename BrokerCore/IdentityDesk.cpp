@@ -52,7 +52,23 @@ using PCode::Outcome;
   return {.number = _link.number, .hash = _link.hash};
 }
 
-/// This device's own suspension of a device, if one stands.
+/// Whether a lift that counts has ended this suspension (rule 5: a lift ends the suspensions it reaches).
+[[nodiscard]] bool IsLifted(const Rules::JudgedLog& _log, std::size_t _suspension) noexcept
+{
+  for (std::size_t index = 0; index < _log.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = _log.events[index];
+    if (event.kind == Rules::KeyEventKind::Lift && event.subject == _log.events[_suspension].subject &&
+        _log.standings[index] == Rules::EventStanding::Counts && Rules::HasSeen(_log, index, _suspension))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// This device's own suspension of a device, if one stands. Another device's suspension of it is not this device's
+/// word: that one falls when its signer is removed, and the person who suspended here was told that it is done.
 [[nodiscard]] std::optional<Crypto::Hash256> FindOwnSuspension(const Rules::JudgedLog& _log, const Crypto::Hash256& _self,
                                                                const Crypto::Hash256& _device) noexcept
 {
@@ -60,7 +76,7 @@ using PCode::Outcome;
   {
     const Rules::KeyEvent& event = _log.events[index];
     if (event.kind == Rules::KeyEventKind::Suspend && event.signer == _self && event.subject == _device &&
-        _log.standings[index] == Rules::EventStanding::Counts && Rules::StandingOf(_log, _device).isSuspended)
+        _log.standings[index] == Rules::EventStanding::Counts && !IsLifted(_log, index))
     {
       return event.id;
     }
