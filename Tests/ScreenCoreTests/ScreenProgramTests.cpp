@@ -149,7 +149,6 @@ struct Fixture
       }
     }
     Assert::Fail(L"no answer came");
-    return {};
   }
 
   template <typename Fn> void Do(Fn _what)
