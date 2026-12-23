@@ -69,6 +69,10 @@ You (person)            identifier = hash of the inception event
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
   useless without its PIN, which the key itself locks after a few wrong attempts.
+- **A sensitive approval needs a touch of a security key, and every other approval a click** *(owner,
+  2026-12-23)*. Which approvals are sensitive is proposed in
+  [ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md). So is one exception to the rule above: a
+  touch of a root key without its PIN can give such an approval, and never counts for a key event.
 - **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronCore
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
@@ -166,7 +170,10 @@ on. Everything else takes a root key.
   return with a root key you lift the suspensions, accepting everything those devices signed, and
   remove what was stolen.
 - **Carry one root security key when travelling**, and leave the other somewhere safe. Without one
-  you can't add a newly bought device until you are back with the other.
+  you can't add a newly bought device, or give a sensitive approval, until you are back with the other.
+- **Replace a lost security key at once.** With both gone, nothing can change your identity any more
+  and no sensitive approval can be given
+  ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md#without-a-key)).
 
 ### When a suspension bites
 
