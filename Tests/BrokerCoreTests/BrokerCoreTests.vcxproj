@@ -134,6 +134,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
     <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="ApproverSignatureTests.cpp" />
     <ClCompile Include="AuthorityTests.cpp" />

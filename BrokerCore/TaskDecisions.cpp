@@ -353,10 +353,8 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
     return std::unexpected(task.error());
   }
   const Encoding::WithdrawnMatter matter = Encoding::ObjectIsStopped{.object = _hosted.object, .host = _hosted.host};
-  if (issued <= identity.credentials.LastWithdrawnNanoseconds(matter).value_or(0))
-  {
-    return std::unexpected(DetailOf(ServiceDetail::AlreadyEnded)); // you stopped it after you asked for this
-  }
+  // A request is not held against the time of a stop: no clock of another device says which came first (ADR-086). One
+  // that was carried out before the stop is found above and stays ended. One that never got here is as good as new.
   auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
   if (!after)
   {
@@ -469,7 +467,7 @@ void TaskDecisions::Issue(const std::shared_ptr<Asked>& _asked, std::function<Ju
             _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}});
             return std::nullopt;
           }
-          if (!m_parts.identity.credentials.HasRoomFor(*again->item))
+          if (!m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), *again->item))
           {
             Refuse(_asked->onAnswer, DetailOf(ServiceDetail::NoRoom)); // kept, it would still not count here
             return std::nullopt;
@@ -661,20 +659,16 @@ void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encodin
 bool TaskDecisions::End(const Encoding::WithdrawnMatter& _matter) noexcept
 {
   LocalIdentity& identity = m_parts.identity;
-  // Later than whatever is known here, also where another device's clock is ahead of this one, or this one went back.
-  std::uint64_t issued = std::max(identity.clock.NowNanoseconds(), identity.credentials.LastWithdrawnNanoseconds(_matter).value_or(0) + 1);
-  for (const auto& [name, approval] : KnownApprovals())
+  // It stands for those this device made about the matter before, and ends whatever does not name it. It bears no date.
+  Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(),
+                                          .salt = {},
+                                          .matter = _matter,
+                                          .replaces = identity.credentials.WhatReplaces(identity.Self(), _matter)};
+  // Random, so that nothing can name this withdrawal before it is made.
+  if (!m_parts.port.FillRandom(withdrawal.salt))
   {
-    if (std::ranges::contains(MattersOf(approval), KeyOf(_matter), KeyOf))
-    {
-      issued = std::max(issued, approval.issuedAtNanoseconds);
-    }
+    return false;
   }
-  if (identity.clock.IsTooFarAhead(issued))
-  {
-    issued = identity.clock.NowNanoseconds();
-  }
-  const Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(), .issuedAtNanoseconds = issued, .matter = _matter};
   Encoding::Credential item{.kind = Encoding::CredentialKind::Withdrawal,
                             .item = Encoding::WriteApprovalWithdrawal(withdrawal).value_or(std::vector<std::uint8_t>{}),
                             .signatures = {}};
@@ -808,7 +802,7 @@ void TaskDecisions::Renew() noexcept
           for (const Encoding::HostingDecision& decision : FindDue(isMissingNow))
           {
             Encoding::Credential item = Sign(decision);
-            if (m_parts.identity.credentials.HasRoomFor(item))
+            if (m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), item))
             {
               renewed->push_back(std::move(item));
             }

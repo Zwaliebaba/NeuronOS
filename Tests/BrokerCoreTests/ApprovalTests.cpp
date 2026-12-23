@@ -265,27 +265,26 @@ public:
     Assert::IsTrue(isRefusedWith(anew) == std::nullopt);
   }
 
-  // Clocks differ by up to a day. What is in doubt does not count.
-  TEST_METHOD(AWithdrawalEndsWhatMayHaveBeenGivenBefore)
+  // No date decides: only what names the withdrawal was given in knowledge of it.
+  TEST_METHOD(AWithdrawalEndsWhateverDoesNotNameIt)
   {
     Scene scene;
     const Household& house = scene.house;
     const auto isReleasedBy = [&](std::uint64_t _issuedAtNanoseconds, const Encoding::GivenAfter& _after)
     {
       Books books(house);
-      books.SetWallClock(WALL_START + 3 * DAY);
+      books.SetWallClock(WALL_START + 40 * DAY);
       books.Hold(house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}));
       books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, _issuedAtNanoseconds, _after));
       return books.identity->authority.IsSensitive(house.otherTask) == false;
     };
     const Encoding::GivenAfter known{Encoding::NameOf(house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}))};
-    Assert::IsFalse(isReleasedBy(WALL_START - HOUR, {}));
-    Assert::IsFalse(isReleasedBy(WALL_START + HOUR, {}), L"the laptop's clock may be behind");
-    Assert::IsFalse(isReleasedBy(WALL_START + DAY, {}));
-    Assert::IsTrue(isReleasedBy(WALL_START + DAY + 1, {}), L"clearly later");
-    Assert::IsTrue(isReleasedBy(WALL_START + HOUR, known), L"whoever gave it had heard");
-    Assert::IsTrue(isReleasedBy(WALL_START - HOUR, known), L"and that counts for more than clocks");
-    Assert::IsFalse(isReleasedBy(WALL_START + HOUR, {Filled(3)}));
+    for (const std::uint64_t issued : {WALL_START - HOUR, WALL_START + HOUR, WALL_START + DAY + 1, WALL_START + 30 * DAY})
+    {
+      Assert::IsFalse(isReleasedBy(issued, {}), L"its date says nothing: the clock that wrote it may be wrong");
+      Assert::IsTrue(isReleasedBy(issued, known), L"whoever gave it had heard");
+      Assert::IsFalse(isReleasedBy(issued, {Filled(3)}));
+    }
   }
 
   TEST_METHOD(AWithdrawalIsAboutOneMatter)
@@ -312,7 +311,7 @@ public:
     const auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
     Assert::IsTrue(after.has_value() && after->size() == 1);
     const Credential since = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, Held(after));
-    scene.books.Hold(house.Withdrawn(LAPTOP, matter, WALL_START + HOUR));
+    scene.books.Hold(house.Withdrawn(LAPTOP, matter));
     Assert::IsTrue(identity.credentials.IsWithdrawn(before), L"you may have withdrawn it with the device you then lost");
     scene.books.Hold(since);
     Assert::IsTrue(identity.authority.IsSensitive(house.otherTask) == false);
@@ -343,8 +342,8 @@ public:
   {
     const Household house;
     const Books books(house);
-    const Credential earlier = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, WALL_START - 2 * HOUR);
-    const Credential withdrawal = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask});
+    const Credential earlier = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask});
+    const Credential withdrawal = house.Withdrawn(LAPTOP, TaskIsSensitive{house.otherTask}, {Encoding::NameOf(earlier)}, 2);
     const Credential released = house.Approved(house.otherTask, MarkNotSensitive{});
     const Credential again = house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, {Encoding::NameOf(withdrawal)});
     const Credential decision = house.Hosting(CENTER, house.stranger, EDGE, house.otherTask, {.approval = Encoding::NameOf(released)});
@@ -354,7 +353,7 @@ public:
     do
     {
       BrokerCore::LocalIdentity& identity = *books.identity;
-      BrokerCore::CredentialBook book(identity.log, identity.clock);
+      BrokerCore::CredentialBook book(identity.log);
       const BrokerCore::Authority rules(identity.log, book, identity.creations, identity.chains, identity.clock, identity.orders);
       std::array<bool, 5> has{};
       for (const std::size_t item : order)
@@ -373,74 +372,203 @@ public:
 
   // ── What the book takes ──
 
-  TEST_METHOD(OfADevicesWithdrawalsTheLatestIsHeld)
+  TEST_METHOD(AWithdrawalStandsUntilItsDeviceReplacesIt)
   {
     Scene scene;
+    const Household& house = scene.house;
     BrokerCore::CredentialBook& book = scene.books.identity->credentials;
-    const auto addedBy = [&](std::uint64_t _issuedAtNanoseconds)
-    {
-      const auto taken =
-        book.Take(Household::Together({scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask}, _issuedAtNanoseconds)}));
-      Assert::IsTrue(taken.verdicts.front() == RecordVerdict::Taken);
-      return taken.added.items.size();
-    };
-    Assert::AreEqual(std::size_t{1}, addedBy(WALL_START));
-    Assert::AreEqual(std::size_t{0}, addedBy(WALL_START));
-    Assert::AreEqual(std::size_t{1}, addedBy(WALL_START + HOUR));
-    Assert::AreEqual(std::size_t{0}, addedBy(WALL_START), L"the later one says all that it does");
-    Assert::IsTrue(book.LastWithdrawnNanoseconds(TaskIsSensitive{scene.house.otherTask}) == WALL_START + HOUR);
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Hash256& laptop = house.devices[LAPTOP].name;
+    const Hash256 first = scene.books.Hold(house.Withdrawn(LAPTOP, matter));
+    Assert::IsTrue(book.WhatReplaces(laptop, matter) == std::vector{first});
+    Assert::IsTrue(book.WhatReplaces(house.devices[CENTER].name, matter).empty(), L"each device replaces its own");
+    const Hash256 second = scene.books.Hold(house.Withdrawn(LAPTOP, matter, {first}, 2));
+    Assert::IsTrue(book.WhatReplaces(laptop, matter) == std::vector{second});
+    Assert::IsTrue(Held(book.WhatIsKnownToEnd({&matter, 1})) == Encoding::GivenAfter{second},
+                   L"the one that was replaced need not be named");
+    scene.books.Hold(house.Withdrawn(LAPTOP, matter));
+    Assert::IsTrue(book.WhatReplaces(laptop, matter) == std::vector{second}, L"offered again, the replaced one does not stand");
   }
 
-  // A device that was taken over fills its own room and nobody else's.
+  // A copied key, or a store that was put back: the device made two that did not know of each other.
+  TEST_METHOD(TwoWithdrawalsThatDidNotKnowOfEachOtherBothStand)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Hash256 thiefs = scene.books.Hold(house.Withdrawn(LAPTOP, matter, {}, 9));
+    scene.books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {thiefs}));
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == false);
+    const Hash256 owners = scene.books.Hold(house.Withdrawn(LAPTOP, matter));
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == true, L"the laptop took it back");
+    Encoding::GivenAfter both{thiefs, owners};
+    std::ranges::sort(both);
+    Assert::IsTrue(Held(scene.books.identity->credentials.WhatIsKnownToEnd({&matter, 1})) == both);
+    scene.books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, both));
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == false, L"given in knowledge of both");
+  }
+
+  // Only a device's own withdrawals about the same matter are replaced, whatever a withdrawal names.
+  TEST_METHOD(AWithdrawalReplacesNothingOfAnotherDeviceOrMatter)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    BrokerCore::CredentialBook& book = scene.books.identity->credentials;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Encoding::WithdrawnMatter onTheEdge = scene.OnTheEdge();
+    const Encoding::WithdrawnMatter onTheCenter = ObjectIsStopped{.object = house.stranger, .host = house.devices[CENTER].name};
+    const Hash256 laptops = scene.books.Hold(house.Withdrawn(LAPTOP, matter));
+    const Hash256 stopped = scene.books.Hold(house.Withdrawn(LAPTOP, onTheEdge));
+    scene.books.Hold(house.Withdrawn(CENTER, matter, {laptops}));
+    scene.books.Hold(house.Withdrawn(LAPTOP, TaskIsSensitive{house.task}, {laptops, stopped}));
+    scene.books.Hold(house.Withdrawn(LAPTOP, onTheCenter, {stopped}));
+    Assert::IsTrue(book.WhatReplaces(house.devices[LAPTOP].name, matter) == std::vector{laptops});
+    Assert::IsTrue(book.WhatReplaces(house.devices[LAPTOP].name, onTheEdge) == std::vector{stopped});
+    Assert::AreEqual(std::size_t{2}, Held(book.WhatIsKnownToEnd({&matter, 1})).size());
+  }
+
+  // In whatever order three of a row arrive, and with the middle one missing, nothing is released that should not be.
+  TEST_METHOD(ARowOfWithdrawalsWithoutItsMiddleErrsTowardsSensitive)
+  {
+    const Household house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Credential first = house.Withdrawn(LAPTOP, matter);
+    const Credential middle = house.Withdrawn(LAPTOP, matter, {Encoding::NameOf(first)}, 2);
+    const Credential last = house.Withdrawn(LAPTOP, matter, {Encoding::NameOf(middle)}, 3);
+    const Credential given = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {Encoding::NameOf(last)});
+    const std::array<const Credential*, 4> items{&first, &middle, &last, &given};
+    std::array<std::size_t, 4> order{};
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    do
+    {
+      Books books(house);
+      std::array<bool, 4> has{};
+      for (const std::size_t item : order)
+      {
+        books.Hold(*items[item]);
+        has[item] = true;
+        // The first stands until the middle one says that it is replaced. The last alone does not say so.
+        const bool isFirstStanding = has[0] && !has[1];
+        const bool isMiddleStanding = has[1] && !has[2];
+        Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == !(has[3] && !isFirstStanding && !isMiddleStanding));
+      }
+    } while (std::ranges::next_permutation(order).found);
+  }
+
+  // A copied key makes more than an approval can name. Nothing is drafted that names a part of them.
+  TEST_METHOD(MoreWithdrawalsThanCanBeNamedLeaveNothingToGive)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    for (std::size_t count = 0; count < Encoding::GIVEN_AFTER_MAX; ++count)
+    {
+      scene.books.Hold(house.Withdrawn(LAPTOP, matter, {}, static_cast<std::uint8_t>(count + 1)));
+    }
+    Assert::IsTrue(scene.books.identity->credentials.WhatIsKnownToEnd({&matter, 1}).has_value());
+    scene.books.Hold(house.Withdrawn(LAPTOP, matter, {}, 200));
+    Assert::IsFalse(scene.books.identity->credentials.WhatIsKnownToEnd({&matter, 1}).has_value());
+    // Removing the device is the way out: what is given then names the removal, and none of them.
+    scene.books.TakeEvent(
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}));
+    Assert::AreEqual(std::size_t{1}, Held(scene.books.identity->credentials.WhatIsKnownToEnd({&matter, 1})).size());
+  }
+
+  // A removal that the log does not hold, or that is of another device, saves nothing.
+  TEST_METHOD(ARemovalIsNamedInVainUnlessItIsHeldAndOfThatDevice)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    scene.books.Hold(house.Withdrawn(LAPTOP, matter));
+    const auto removal = house.RootEvent(Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}});
+    const Hash256 ofTheEdge = Crypto::HashOf(Crypto::HashKind::KeyEvent, removal.record);
+    scene.books.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {ofTheEdge}));
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == true, L"the log does not hold it");
+    scene.books.TakeEvent(removal);
+    Assert::IsTrue(scene.books.identity->authority.IsSensitive(house.otherTask) == true, L"it removes another device");
+  }
+
+  // A device that was taken over fills its own room and nobody else's. The store keeps whatever the book takes, so those
+  // that were replaced count too.
   TEST_METHOD(EachDeviceHasItsOwnRoomForWithdrawals)
   {
     Scene scene;
     const Household& house = scene.house;
     BrokerCore::CredentialBook& book = scene.books.identity->credentials;
-    book.Limit({.itemsMax = 0, .withdrawalsPerDeviceMax = 2});
-    const auto take = [&](std::size_t _device, const Encoding::WithdrawnMatter& _matter, std::uint64_t _issuedAtNanoseconds = WALL_START)
-    { return book.Take(Household::Together({house.Withdrawn(_device, _matter, _issuedAtNanoseconds)})).verdicts.front(); };
+    book.Limit({.itemsMax = 0, .withdrawalsPerDeviceMax = 3});
+    const auto take = [&](std::size_t _device, const Encoding::WithdrawnMatter& _matter, std::vector<Hash256> _replaces = {})
+    { return book.Take(Household::Together({house.Withdrawn(_device, _matter, std::move(_replaces))})).verdicts.front(); };
     Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(1)}) == RecordVerdict::Taken);
     Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}) == RecordVerdict::Taken);
-    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(3)}) == RecordVerdict::NotYet);
-    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}, WALL_START + HOUR) == RecordVerdict::Taken, L"in place of the one before");
+    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}) == RecordVerdict::Taken, L"offered again it takes no room");
+    const Hash256 second = Encoding::NameOf(house.Withdrawn(LAPTOP, TaskIsSensitive{Filled(2)}));
+    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(2)}, {second}) == RecordVerdict::Taken, L"the one that fills the room");
+    Assert::IsTrue(take(LAPTOP, TaskIsSensitive{Filled(3)}) == RecordVerdict::Spent);
     Assert::IsTrue(take(CENTER, TaskIsSensitive{Filled(3)}) == RecordVerdict::Taken);
   }
 
-  // The store keeps whatever the book takes, also what the book itself no longer holds.
-  TEST_METHOD(ADevicesWithdrawalsAreNotTakenWithoutEnd)
+  // Nor may it fill the room for what another device gives.
+  TEST_METHOD(EachDeviceHasItsOwnRoomForWhatItGives)
   {
+    constexpr std::size_t ROOM = 16; // more than the household's own items, which the center signed
     Scene scene;
+    const Household& house = scene.house;
     BrokerCore::CredentialBook& book = scene.books.identity->credentials;
-    book.Limit({.withdrawalsTakenPerDeviceMax = 4});
-    const auto take = [&](std::uint64_t _count)
+    book.Limit({.itemsMax = ROOM});
+    const auto take = [&book](const Credential& _item) { return book.Take(Household::Together({_item})).verdicts.front(); };
+    const auto byTheLaptop = [&house](std::uint64_t _count)
+    { return house.Hosting(LAPTOP, house.stranger, LAPTOP, house.otherTask, {.issuedAtNanoseconds = WALL_START - _count}); };
+    std::size_t takenCount = 0;
+    for (std::uint64_t count = 0; count < ROOM + 2; ++count)
     {
-      return book
-        .Take(Household::Together({scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask},
-                                                         _count % 2 == 0 ? WALL_START - _count : WALL_START + _count)}))
-        .verdicts.front();
-    };
-    for (std::uint64_t count = 0; count < 8; ++count)
-    {
-      Assert::IsTrue(take(count) == (count < 4 ? RecordVerdict::Taken : RecordVerdict::NotYet));
+      const RecordVerdict verdict = take(byTheLaptop(count));
+      Assert::IsTrue(verdict == RecordVerdict::Taken || verdict == RecordVerdict::Spent, L"nobody waits for what finds no room");
+      takenCount += verdict == RecordVerdict::Taken ? 1 : 0;
     }
-    Assert::IsTrue(take(2) == RecordVerdict::Taken, L"offered again it takes no room, or another device could use it up");
+    Assert::IsTrue(takenCount > 0 && takenCount <= ROOM);
+    Assert::IsTrue(take(byTheLaptop(0)) == RecordVerdict::Taken, L"what is held is held");
+    Assert::IsTrue(take(house.Token(CENTER, ObjectPrincipal(house.stranger), house.stranger, Encoding::RIGHT_INVOKE)) ==
+                   RecordVerdict::Taken);
+    Assert::IsTrue(take(house.Approved(house.otherTask, scene.ForTheEdge())) == RecordVerdict::Taken);
+    // In another device's name it takes that one's room only with its signature.
+    Credential forged = house.Hosting(CENTER, house.stranger, LAPTOP, house.otherTask);
+    forged.signatures = house.devices[LAPTOP].workingKey.Sign(Encoding::NameOf(forged));
+    Assert::IsTrue(take(forged) == RecordVerdict::Refused);
   }
 
-  TEST_METHOD(AWithdrawalFromTheFutureWaits)
+  // What a device signs once its room is full can't be held, and may be about anything. So it ends everything, and that
+  // follows from what the store keeps: it is so after a start too, and whether or not something was refused.
+  TEST_METHOD(ADeviceWhoseRoomIsFullEndsEverything)
   {
-    Scene scene;
-    const Hash256 approval = scene.Approve(MarkNotSensitive{});
-    const auto offer = [&]
-    {
-      return scene.books.identity->credentials
-        .Take(Household::Together({scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask}, WALL_START + 30 * DAY)}))
-        .verdicts.front();
-    };
-    Assert::IsTrue(offer() == RecordVerdict::NotYet);
-    Assert::IsFalse(scene.books.identity->credentials.IsWithdrawn(approval));
-    scene.books.SetWallClock(WALL_START + 30 * DAY);
-    Assert::IsTrue(offer() == RecordVerdict::Taken);
+    const Household house;
+    const Encoding::WithdrawnMatter matter = TaskIsSensitive{house.otherTask};
+    const Credential known = house.Withdrawn(LAPTOP, matter);
+    const Credential other = house.Withdrawn(LAPTOP, TaskIsSensitive{Filled(7)});
+    const Credential given = house.Approved(house.otherTask, MarkNotSensitive{}, 0, CENTER, WALL_START, {Encoding::NameOf(known)});
+    Books books(house);
+    books.identity->credentials.Limit({.withdrawalsPerDeviceMax = 2});
+    books.Hold(known);
+    books.Hold(given);
+    Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == false);
+    books.Hold(other);
+    Assert::IsTrue(books.identity->authority.IsSensitive(house.otherTask) == true, L"the laptop's next one would find no room");
+    Assert::IsFalse(books.identity->credentials.WhatIsKnownToEnd({&matter, 1}).has_value(), L"nothing given now would count");
+    const auto refused =
+      books.identity->credentials.Take(Household::Together({house.Withdrawn(LAPTOP, matter, {Encoding::NameOf(known)}, 2)}));
+    Assert::IsTrue(refused.verdicts.front() == RecordVerdict::Spent, L"the store is not to keep it");
+    // After a start the book holds what the store kept, in another order, and has heard of no refusal.
+    Books again(house);
+    again.identity->credentials.Limit({.withdrawalsPerDeviceMax = 2});
+    again.Hold(given);
+    again.Hold(other);
+    again.Hold(known);
+    Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == true);
+    // Removing the device is the way out.
+    again.TakeEvent(house.RootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}));
+    const auto after = again.identity->credentials.WhatIsKnownToEnd({&matter, 1});
+    again.Hold(house.Approved(house.otherTask, MarkNotSensitive{}, 1, CENTER, WALL_START, Held(after)));
+    Assert::IsTrue(again.identity->authority.IsSensitive(house.otherTask) == false);
   }
 
   TEST_METHOD(AnApprovalNeedsBothSignatures)
