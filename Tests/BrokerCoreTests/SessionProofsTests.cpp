@@ -21,12 +21,22 @@ namespace Neuron::BrokerCoreTests
 namespace
 {
 
+[[nodiscard]] BrokerCore::SessionSelf SelfOf(const Books& _books)
+{
+  return {.identity = _books.identity.get(), .machine = nullptr, .clock = &_books.identity->clock};
+}
+
+[[nodiscard]] Session::PeerName DeviceNamed(const Hash256& _device)
+{
+  return {.kind = Session::PeerKind::Device, .name = _device};
+}
+
 /// The center, which is shown the proof of another device.
 struct Scene
 {
   Scene()
     : books(house),
-      proofs(*books.port, *books.identity)
+      proofs(*books.port, SelfOf(books))
   {
     key.fill(7);
   }
@@ -36,11 +46,11 @@ struct Scene
     const Household::Device& device = house.devices[_device];
     return SessionProofOf(device, SessionCertificateOf(device, key), device.workingKey);
   }
-  [[nodiscard]] std::optional<Hash256> OwnerIn(const Encoding::SessionProof& _proof)
+  [[nodiscard]] std::optional<Session::PeerName> OwnerIn(const Encoding::SessionProof& _proof)
   {
     return proofs.OwnerOf(key, *Encoding::WriteSessionProof(_proof));
   }
-  [[nodiscard]] std::optional<Hash256> OwnerOf(std::size_t _device)
+  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(std::size_t _device)
   {
     return OwnerIn(Proof(_device));
   }
@@ -61,7 +71,7 @@ public:
     Scene scene;
     for (const std::size_t device : {CENTER, EDGE, LAPTOP})
     {
-      Assert::IsTrue(scene.OwnerOf(device) == scene.house.devices[device].name);
+      Assert::IsTrue(scene.OwnerOf(device) == DeviceNamed(scene.house.devices[device].name));
     }
   }
 
@@ -70,13 +80,13 @@ public:
     Household house;
     Books center(house, CENTER);
     Books edge(house, EDGE);
-    BrokerCore::SessionProofs centers(*center.port, *center.identity);
-    BrokerCore::SessionProofs edges(*edge.port, *edge.identity);
+    BrokerCore::SessionProofs centers(*center.port, SelfOf(center));
+    BrokerCore::SessionProofs edges(*edge.port, SelfOf(edge));
     const auto key = edges.OwnKey();
     Assert::IsTrue(key != nullptr);
     Crypto::SessionPublicKey publicKey{};
     Crypto::X25519PublicKey(key->privateKey.View(), publicKey);
-    Assert::IsTrue(centers.OwnerOf(publicKey, key->proof) == house.devices[EDGE].name);
+    Assert::IsTrue(centers.OwnerOf(publicKey, key->proof) == DeviceNamed(house.devices[EDGE].name));
 
     // Not for another key, and not with a byte changed anywhere.
     Crypto::SessionPublicKey other = publicKey;
@@ -95,7 +105,7 @@ public:
   {
     Household house;
     Books books(house);
-    BrokerCore::SessionProofs proofs(*books.port, *books.identity);
+    BrokerCore::SessionProofs proofs(*books.port, SelfOf(books));
     const auto first = proofs.OwnKey();
     Assert::IsTrue(first != nullptr);
     books.Run(DAY - HOUR);
@@ -110,7 +120,7 @@ public:
   {
     Household house;
     Books books(house);
-    BrokerCore::SessionProofs proofs(*books.port, *books.identity);
+    BrokerCore::SessionProofs proofs(*books.port, SelfOf(books));
     books.SetWallClock(WALL_START - 100 * DAY);
     const auto first = proofs.OwnKey();
     books.SetWallClock(WALL_START);
@@ -179,7 +189,8 @@ public:
     device.workingKey = TestKey(77);
     scene.house.position = {Filled(0xAB)};
     scene.house.Certify(device, WALL_START - HOUR, WALL_START + DAY);
-    Assert::IsTrue(scene.OwnerIn(SessionProofOf(device, SessionCertificateOf(device, scene.key), device.workingKey)) == device.name);
+    Assert::IsTrue(scene.OwnerIn(SessionProofOf(device, SessionCertificateOf(device, scene.key), device.workingKey)) ==
+                   DeviceNamed(device.name));
     Assert::IsTrue(scene.books.identity->log.FindCertificate(device.certificateName) == nullptr, L"what a proof shows is not kept");
   }
 
@@ -220,9 +231,9 @@ public:
     const Hash256 laptop = scene.house.devices[LAPTOP].name;
     const Bytes old = *Encoding::WriteSessionProof(scene.Proof(LAPTOP));
     const Bytes others = *Encoding::WriteSessionProof(scene.Proof(EDGE));
-    Assert::IsTrue(scene.proofs.StillStands(laptop, old));
-    Assert::IsFalse(scene.proofs.StillStands(laptop, others));
-    Assert::IsFalse(scene.proofs.StillStands(laptop, {}));
+    Assert::IsTrue(scene.proofs.StillStands(DeviceNamed(laptop), old));
+    Assert::IsFalse(scene.proofs.StillStands(DeviceNamed(laptop), others));
+    Assert::IsFalse(scene.proofs.StillStands(DeviceNamed(laptop), {}));
 
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, LAPTOP, {});
     scene.house.Show(suspension);
@@ -233,8 +244,8 @@ public:
       Assert::IsTrue(verdict == Encoding::RecordVerdict::Taken);
     }
     Assert::IsTrue(scene.books.identity->log.IsAccepted(laptop));
-    Assert::IsFalse(scene.proofs.StillStands(laptop, old), L"the session of whoever copied the old key goes on");
-    Assert::IsTrue(scene.proofs.StillStands(scene.house.devices[EDGE].name, others));
+    Assert::IsFalse(scene.proofs.StillStands(DeviceNamed(laptop), old), L"the session of whoever copied the old key goes on");
+    Assert::IsTrue(scene.proofs.StillStands(DeviceNamed(scene.house.devices[EDGE].name), others));
   }
 
   TEST_METHOD(ARemovedDeviceIsNotBelieved)

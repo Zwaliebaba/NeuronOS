@@ -93,6 +93,10 @@ struct Installation
 struct Stranger
 {
   std::size_t device = LAPTOP; // the one it says it is
+  /// With this it is no device: a machine that has this key and shows it.
+  std::optional<TestKey> machineKey;
+  /// Whom it takes for a peer beside the household's devices.
+  std::vector<Session::PeerName> alsoPeers;
   /// What it is to ask, and what came back.
   struct Request
   {
@@ -100,6 +104,9 @@ struct Stranger
     Bytes bytes;
     bool isMade = false;
     std::optional<Session::RequestEnded> end = {};
+    std::optional<Session::PeerName> peer = {}; // whom it asks for there; the installation's device unless it says
+    bool isReach = false;                       // it asks nothing, and only makes the session
+    std::optional<bool> isReached = {};
   };
   std::deque<Request> requests;
   /// What was asked of it. It answers with this.
@@ -124,6 +131,14 @@ struct Surroundings
   std::function<void()> onLeft = [] {};
 };
 
+/// Where a broker's gate is, by its place. The machine that the test plays is at the place after the last.
+[[nodiscard]] inline Encoding::PeerAddress AddressAt(std::size_t _place)
+{
+  Encoding::PeerAddress address{.ipv6 = {}, .portNumber = 4000};
+  address.ipv6[15] = static_cast<std::uint8_t>(_place + 1);
+  return address;
+}
+
 class Around final : public Platform::Program
 {
 public:
@@ -145,14 +160,24 @@ public:
     }
     if (m_state.stranger)
     {
-      std::vector<Hash256> devices;
+      std::vector<Session::PeerName> devices;
       devices.reserve(m_state.household.devices.size());
       for (const Household::Device& device : m_state.household.devices)
       {
-        devices.push_back(device.name);
+        devices.push_back({.kind = Session::PeerKind::Device, .name = device.name});
       }
-      m_identity.emplace(m_state.household, m_state.stranger->device);
-      m_endpoint = std::make_unique<Session::Endpoint>(devices[m_state.stranger->device], *m_identity, m_randomness);
+      Session::PeerName self = devices[m_state.stranger->device];
+      if (m_state.stranger->machineKey)
+      {
+        m_identity.emplace(*m_state.stranger->machineKey);
+        self = {.kind = Session::PeerKind::Machine, .name = m_state.stranger->machineKey->Name()};
+      }
+      else
+      {
+        m_identity.emplace(m_state.household, m_state.stranger->device);
+      }
+      devices.insert(devices.end(), m_state.stranger->alsoPeers.begin(), m_state.stranger->alsoPeers.end());
+      m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
       m_endpoint->SetPeers(devices);
     }
     return EndTurn();
@@ -208,9 +233,7 @@ private:
 
   [[nodiscard]] static Encoding::PeerAddress AddressOf(std::size_t _place)
   {
-    Encoding::PeerAddress address{.ipv6 = {}, .portNumber = 4000};
-    address.ipv6[15] = static_cast<std::uint8_t>(_place + 1);
-    return address;
+    return AddressAt(_place);
   }
 
   void StartBroker(std::size_t _place) noexcept
@@ -426,8 +449,10 @@ private:
     {
       if (!request.isMade)
       {
-        const Hash256& device = m_state.household.devices[m_state.installations[request.to]->device].name;
-        const auto id = m_endpoint->Ask(device, AddressOf(request.to), Bytes(request.bytes), now + 30 * SECOND, now);
+        const Session::PeerName device = request.peer.value_or(Session::PeerName{
+          .kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.installations[request.to]->device].name});
+        const auto id = request.isReach ? m_endpoint->Reach(device, AddressOf(request.to), now + 30 * SECOND, now)
+                                        : m_endpoint->Ask(device, AddressOf(request.to), Bytes(request.bytes), now + 30 * SECOND, now);
         request.isMade = true;
         m_requests[*id] = &request;
       }
@@ -438,6 +463,10 @@ private:
       if (auto* ended = std::get_if<Session::RequestEnded>(&event))
       {
         m_requests.at(ended->id)->end = std::move(*ended);
+      }
+      else if (const auto* reached = std::get_if<Session::ReachEnded>(&event))
+      {
+        m_requests.at(reached->id)->isReached = reached->isReached;
       }
       else if (const auto* arrived = std::get_if<Session::RequestArrived>(&event))
       {

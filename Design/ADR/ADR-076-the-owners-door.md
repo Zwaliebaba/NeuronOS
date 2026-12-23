@@ -150,10 +150,11 @@ thousand. And an attacker who wins has its key shown to you by name and put befo
 adds a device. It has no session and no authority before that signature.
 
 **What is not built: what carries the three messages.** A session between machines needs proof that each end is a device
-of yours ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)), and a joining device is not one yet. Its broker also
-does not start without an identity. Both belong to other packages: a way for a stranger to reach the broker during a
-pairing the person began, bounded like the handshakes of strangers, and a broker that starts in order to join. Until
-then a device is added as the fixture tool does it, with keys that are known beforehand.
+of yours ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)), and a joining device is not one yet. What is missing
+is a way for a stranger to reach the broker during a pairing the person began, bounded like the handshakes of
+strangers. The joining device's broker does start without an identity now, and makes its own keys
+([ADR-125](ADR-125-a-broker-without-an-identity.md)). Until the messages are carried a device is added as the fixture
+tool does it, with keys that are known beforehand.
 
 ### The stand-in until there is a screen
 

@@ -3,6 +3,9 @@
 // What the broker does before anything else: it reads its keys, the key-event log, the credentials and the signing chains
 // from the object store, and checks them like anything that came from outside (ADR-050). Nothing is served and nothing
 // is signed until all of it holds.
+//
+// A store that holds no device keys is that of a machine that is no device yet (ADR-125). Then there is no identity to
+// read, and the reader says so, with the machine's own keys where the store holds them.
 #pragma once
 
 #include "BrokerCore/LocalIdentity.h"
@@ -11,6 +14,7 @@
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/ServiceParts.h"
 #include "Platform/Port.h"
 
@@ -39,8 +43,17 @@ public:
   /// Everything follows from here, and ends in one call of what the reader was given.
   void Start() noexcept;
 
+  /// The machines the store keeps as known by their keys (ADR-124). Read before anything else, so it is there either way.
+  [[nodiscard]] const Encoding::KnownMachines& Machines() const noexcept;
+  /// Whether reading ended because the store holds no device keys: this machine is no device of anyone's yet.
+  [[nodiscard]] bool HasNoDeviceKeys() const noexcept;
+  /// Where it has none: the machine's own keys, if the store holds them. Once.
+  [[nodiscard]] std::optional<Encoding::MachineKeys> TakeMachineKeys() noexcept;
+
 private:
+  void ReadMachines() noexcept;
   void ReadKeys() noexcept;
+  void ReadMachineKeys() noexcept;
   void ReadFloor() noexcept;
   void ReadEvents(std::uint64_t _start) noexcept;
   void ReadCredentials(std::uint64_t _start) noexcept;
@@ -58,6 +71,9 @@ private:
   Neighbor& m_store;
   OnRead m_onRead;
   std::optional<Encoding::DeviceKeys> m_keys;
+  Encoding::KnownMachines m_machines;
+  std::optional<Encoding::MachineKeys> m_machineKeys;
+  bool m_hasNoDeviceKeys = false;
   std::unique_ptr<LocalIdentity> m_identity;
   std::uint64_t m_eventCount = 0;
   std::vector<Encoding::SignedRecord> m_waitingEvents; // that cite something not read yet

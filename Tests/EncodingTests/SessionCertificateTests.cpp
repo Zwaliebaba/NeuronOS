@@ -60,9 +60,8 @@ public:
                                                     .issuedAtNanoseconds = START_NANOSECONDS,
                                                     .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
     certificate.sessionKey.fill(0xA7);
-    RequireSample(SAMPLE_MACHINE_SESSION_CERTIFICATE, SAMPLE_MACHINE_SESSION_CERTIFICATE_HASH,
-                  Crypto::HashKind::MachineSessionCertificate, certificate, Encoding::WriteMachineSessionCertificate,
-                  Encoding::ReadMachineSessionCertificate);
+    RequireSample(SAMPLE_MACHINE_SESSION_CERTIFICATE, SAMPLE_MACHINE_SESSION_CERTIFICATE_HASH, Crypto::HashKind::MachineSessionCertificate,
+                  certificate, Encoding::WriteMachineSessionCertificate, Encoding::ReadMachineSessionCertificate);
     // The same bytes are no certificate of a device's session key, and the same certificate has another name as one.
     Assert::IsFalse(Encoding::ReadSessionCertificate(BytesOf(SAMPLE_MACHINE_SESSION_CERTIFICATE)).has_value());
     Assert::IsTrue(Crypto::HashOf(Crypto::HashKind::SessionCertificate, BytesOf(SAMPLE_MACHINE_SESSION_CERTIFICATE)) !=
