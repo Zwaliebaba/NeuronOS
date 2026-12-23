@@ -107,7 +107,11 @@ The alternative was to let the two brokers state the heads of their logs to each
 and a comparison of logs that hold different events for a while (ADR-033), and the store already does that work.
 
 **Lowering the floor** is a root key's event, asked for at the owner's door like the others
-([ADR-076](ADR-076-the-owners-door.md)). The broker lowers its floor once for each such event and makes that durable.
+([ADR-076](ADR-076-the-owners-door.md)). Of the lowerings that count, the one that names the latest time is carried out, once, when that time is later than
+the one carried out last; the broker keeps that time beside the floor and makes both durable. So a floor can be lowered
+again after it was lowered, by an event that names a later time, and an event that is shown twice lowers nothing a
+second time. (The first version kept one event's name, and a second lowering did nothing: found by the attack review
+of P22.)
 The runtime takes the time from the machine's clock and not from the floor, and it forgets no record of an intent yet,
 so lowering the floor starts no ended intent again. Whoever makes the runtime forget records has to keep the mark of
 `Rules::ForgottenThroughAfter` with them.

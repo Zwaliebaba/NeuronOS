@@ -172,6 +172,48 @@ to be tested between two installations before that.
 
 The tool's part is `Tools/FixtureCore/OwnerBox.h`. Its root keys are the fixture's, which are not secrets.
 
+### What the attack review changed
+
+An attack review of this package (`/review/p22-findings.md` in the project's files, 2026-12-23) found eleven things.
+These are the choices made in answer. None is reviewed by the owner yet.
+
+- **A certificate is taken whoever else holds one for the same working key.** Before, the first device to show a
+  certificate for a key barred every other, so a device that was taken over could claim the key a device of yours was
+  about to use. Which device signed something is settled by the device a certificate names, and the signature of that
+  device's own device key.
+- **Each device has room for 64 certificates of its own**, counted before a signature is checked. Before, 256 were
+  shared by all, and one device could fill them.
+- **A certificate's position may name events this device does not hold.** A lift that later became void, and was
+  dropped as spent, kept a certificate from ever being taken, and the broker from starting.
+- **A device that is suspended again after a lift makes a new suspension.** `FindOwnSuspension` answered *done* with
+  the old one, which the lift had reached.
+- **A device added again with the keys it had is found by the event that counts:** of several additions that hold the
+  same unwrapping key, the lowest name that is yours and not removed.
+- **A suspension that waits at the start is given up.** A suspension rests on the certificate of the device that signed
+  it. Where the store kept the suspension and not the certificate, the log did not hold and the broker did not start.
+  The store is told to drop it. Whoever still holds it offers it again.
+- **A root key's cut decides between two branches of a chain.** A broker keeps the first branch it heard. When a
+  removal in force, an acceptance of held work or a lift that accepts up to a link names a link of the other branch,
+  at or above the fork, and that branch is signed that far, the first branch is given up from the fork on. A suspension
+  never does this: any device of yours can sign one. **The store still holds the first branch**, so the links
+  themselves reach this broker only when a store offers them; that is the object store's part and not built.
+- **The time floor can be lowered more than once.** The latest time among the lowerings that count is carried out when
+  it is later than the one carried out last. What is kept beside the floor is that time, not the event's name
+  ([ADR-050](ADR-050-the-identity-broker.md)).
+
+Limits that the review states and that stay:
+
+- **Whoever holds a root key signs what *prepare* gave.** A screen or runtime that was taken over can show one wish and
+  hand over another event, or an heir's start that is too low. Whatever signs has to show the event as it reads it from
+  the bytes. This is a requirement on the security key's package (P36) and the screen's (P37).
+- **A store put back to a state before a removal** accepts the removed device's ordinary calls until it has synced with
+  a device that knows better. Only the calls that ask for a fresh view are refused meanwhile.
+- **More than 256 lifts of one device** do not fit in a certificate's position, and the device would renew its key at
+  every start. It takes that many root signatures.
+- **Tokens and hosting decisions still share one room** (`CREDENTIALS_HELD_MAX`), as certificates did.
+- ***Devices known* does not say that a device's chain forked**, which Identity.md says is shown.
+- **Pairing:** the two findings on it are with the package that carries its messages (P46).
+
 ## What was checked
 
 On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework; MSVC

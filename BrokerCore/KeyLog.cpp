@@ -462,12 +462,11 @@ void KeyLog::LearnUnwrapping(const Crypto::Hash256& _name, const Encoding::KeyEv
   {
     return;
   }
-  // Of two devices that name one group, the one with the lowest name keeps it, in whatever order they came: a second
-  // device with the same key could read what was wrapped for the first anyway, and is never taken for it.
-  const auto [held, isNew] = m_unwrappingDevices.try_emplace(NameOfRead(added->unwrappingKeys), _name);
-  if (!isNew && _name < held->second)
+  // Every device that names the group is kept, in the order of their names, and FindUnwrappingDevice chooses.
+  const auto [held, isNew] = m_unwrappingDevices.try_emplace(NameOfRead(added->unwrappingKeys), std::vector{_name});
+  if (!isNew && !std::ranges::binary_search(held->second, _name))
   {
-    held->second = _name;
+    held->second.insert(std::ranges::upper_bound(held->second, _name), _name);
   }
 }
 
@@ -604,7 +603,14 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   }
   const Encoding::GroupSignature& signature = signatures->groups[0];
   const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);
-  if (deviceKeys == m_deviceKeys.end() || m_certificates.size() >= CERTIFICATES_MAX)
+  if (deviceKeys == m_deviceKeys.end())
+  {
+    return RecordVerdict::NotYet;
+  }
+  // Each device key has room of its own, so that one device's certificates leave room for every other's. It is looked
+  // at before the signature is: whoever holds a device key can't make this log verify more than its share.
+  const auto count = m_certificateCounts.find(signature.keyGroup);
+  if (count != m_certificateCounts.end() && count->second >= CERTIFICATES_PER_DEVICE_MAX)
   {
     return RecordVerdict::NotYet;
   }
@@ -618,23 +624,23 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   {
     return RecordVerdict::Refused;
   }
+  // The position may name events that are not held, or never will be: a lift that became void is dropped (ADR-033),
+  // and the device that named it has no other certificate. A name that is not held is a name that does not count.
   const Encoding::AddDevice* device = FindDevice(certificate->device);
-  if (device == nullptr || !HoldsAll(certificate->position))
+  if (device == nullptr)
   {
     return RecordVerdict::NotYet;
   }
-  const Crypto::Hash256 workingGroup = NameOfRead(certificate->workingKeys);
-  const auto known = m_workingKeys.find(workingGroup);
-  // A working key belongs to one device: where a signature names the group alone, it must not name two.
-  const bool isAnothers =
-    known != m_workingKeys.end() &&
-    std::ranges::any_of(m_certificates, [&](const auto& _held)
-                        { return _held.second.device != certificate->device && _held.second.workingKeys == known->second; });
-  if (device->signingKeys != deviceKeys->second || isAnothers)
+  if (device->signingKeys != deviceKeys->second)
   {
     return RecordVerdict::Refused;
   }
+  // Two devices may certify the same working key, and only the one that holds it can sign with it. Whatever is signed
+  // names its signer or is a link of its signer's chain, and is checked against that device's own certificates
+  // (CertificatesOf), so a device that certifies another's key gains nothing and bars nobody (ADR-076).
+  const Crypto::Hash256 workingGroup = NameOfRead(certificate->workingKeys);
   m_workingKeys[workingGroup] = certificate->workingKeys;
+  ++m_certificateCounts[signature.keyGroup];
   m_certificates[name] = std::move(*certificate);
   return RecordVerdict::Taken;
 }
@@ -677,6 +683,11 @@ void KeyLog::ReturnSpentEvents(SpentEvents&& _events) noexcept
     }
   }
   m_spent.insert(_events.names.begin(), _events.names.end());
+}
+
+void KeyLog::GiveUp(const Crypto::Hash256& _name) noexcept
+{
+  m_spent.insert(_name);
 }
 
 bool KeyLog::HasSpentEvents() const noexcept
@@ -846,7 +857,22 @@ std::vector<Crypto::Hash256> KeyLog::CertificatesOf(const Crypto::Hash256& _devi
 const Crypto::Hash256* KeyLog::FindUnwrappingDevice(const Crypto::Hash256& _group) const noexcept
 {
   const auto found = m_unwrappingDevices.find(_group);
-  return found == m_unwrappingDevices.end() ? nullptr : &found->second;
+  if (found == m_unwrappingDevices.end())
+  {
+    return nullptr;
+  }
+  // Of the devices that name one group, the one with the lowest name that is yours and not removed, in whatever order
+  // they came: a device that was removed and added again with its keys is the one that is yours now. A second device
+  // with the same key could read what was wrapped for the first anyway, and is never taken for it.
+  for (const Crypto::Hash256& device : found->second)
+  {
+    const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, device);
+    if (standing.isYours && !standing.isRemoved)
+    {
+      return &device;
+    }
+  }
+  return &found->second.front();
 }
 
 const Encoding::KeyGroup* KeyLog::RecoveryKey() const noexcept

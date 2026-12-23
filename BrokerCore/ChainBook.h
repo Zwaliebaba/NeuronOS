@@ -32,8 +32,9 @@ public:
   explicit ChainBook(const KeyLog& _log) noexcept;
 
   /// Takes a stretch that starts at or below the end of what is held. Links that are held already have to be the same:
-  /// the first of two branches is the one that stays. Returns the last number of the stretch that a signature covers, or
-  /// zero for a stretch of another branch, whatever is signed of the one that is held.
+  /// the first of two branches is the one that stays, unless a root key's cut names a link of the other
+  /// (Design/Identity.md, "Device lifecycle"), which then replaces it from where the two part. Returns the last number
+  /// of the stretch that a signature covers, or zero for a stretch of a branch that is not taken.
   std::uint64_t Take(const Crypto::Hash256& _device, const Encoding::ChainStretch& _stretch,
                      std::span<const std::vector<std::uint8_t>> _signatures) noexcept;
 
@@ -51,6 +52,10 @@ public:
   [[nodiscard]] std::vector<Rules::ChainItem> ItemsOf(const Crypto::Hash256& _device) const noexcept;
 
 private:
+  /// Whether a cut that a root key signed names a link of these, at or above the number where they part from what is held.
+  [[nodiscard]] bool NamesBranch(const Crypto::Hash256& _device, std::uint64_t _forkNumber, std::uint64_t _startNumber,
+                                 std::span<const Crypto::Hash256> _links) const noexcept;
+
   struct Chain
   {
     std::vector<Crypto::Hash256> links;                  // of the numbers from 1 on

@@ -113,7 +113,36 @@ The runtime service does not pass the role *heir* yet: that is done when this pa
 outcomes up (ADR-116), which gives a served call the field that says where its
 intent was bound.
 
+### The broker's order passes over what is no decision
+
+**The broker keeps, in the order of an inherited object, only the writes of the deciding line: the device the creation
+names and each heir after it, each up to the start of the next.** The attack review of this package found that any
+device of yours could sign a write to an object another device decides. Such a write was refused by the rules, and with
+it every write the deciding device made after it, so an heir lost them; and 65,536 of them filled the order, after which
+the object was never written again.
+
+- A write from outside the line, and a removed device's write above its heir's start, takes no place in the order and
+  does not count toward the 65,536. Of an outside device it is *refused*; of a removed device it is *held*, as before.
+- **A write that was made to follow such a write is put after what that one followed.** A deciding device whose store
+  showed the stray write as the head, before the store was mended, loses nothing by having followed it. At most 4,096
+  such writes are remembered for one object; a write that follows one beyond that has no place and stays undecided.
+- When the judged log changes, every order is read again, because the line may be another.
+- The broker states the heirs to the store when it starts, before any other call, and again whenever the judged log
+  gives another list. The calls of one channel are served in order, so nothing the broker asks is answered before it.
+  What the runtime reads from the store between the store's start and that call still goes by the creation's device
+  alone.
+- A line is followed for 64 devices. An object whose deciding device was replaced more often is not written further.
+
+Not yet reviewed by the owner.
+
 ## What this leaves open
+
+- **A write the later heir signed before it was the heir counts once it is in the line.** Neither the broker's order
+  nor the store asks from which number of its own chain an heir's writes count. Its own broker refused such a write when
+  it was made, so it takes a device that was taken over before it was named heir. The store thread offered a first
+  counting number per heir in *state the heirs*; it is not built.
+- **A store that is started alone, while its broker runs on, is not told the heirs again.** The broker states them at
+  its own start and on a change of the log.
 
 - **A link that is no stored item ends an heir's start.** A store keeps changes, key events, epochs' records and
   grants. The first send of an intent is a link whose item no store keeps, and a suspension that was dropped as spent

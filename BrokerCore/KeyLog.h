@@ -35,8 +35,9 @@
 namespace Neuron::BrokerCore
 {
 
-/// The certificates held at once (AGENTS.md R16). A device renews its own, so a log of a few devices gathers them slowly.
-inline constexpr std::size_t CERTIFICATES_MAX = 4096;
+/// How many working-key certificates one device key has room for (AGENTS.md R16). A device renews its own, and no other
+/// device can use up its room.
+inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
 
 class KeyLog
 {
@@ -73,6 +74,8 @@ public:
   /// The store did not drop them: they are named again with the next ones.
   void ReturnSpentEvents(SpentEvents&& _events) noexcept;
   [[nodiscard]] bool HasSpentEvents() const noexcept;
+  /// An event the store holds and this log could not take is named for the store to drop, like one that is spent.
+  void GiveUp(const Crypto::Hash256& _name) noexcept;
 
   /// Rises whenever the events held are others than before.
   [[nodiscard]] std::uint64_t Revision() const noexcept;
@@ -170,11 +173,12 @@ private:
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_rootKeys;   // that were ever named, by name
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_deviceKeys; // the devices' signing keys, by name
   std::map<Crypto::Hash256, Encoding::WorkingKeyCertificate> m_certificates;
-  std::map<Crypto::Hash256, Crypto::Hash256> m_unwrappingDevices; // by the name of the group a device unwraps with
-  const Encoding::KeyGroup* m_recoveryKey = nullptr;              // in an event of m_events
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;    // by the name of the group
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;   // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;     // and its ways of wrapping
+  std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_unwrappingDevices; // by the group a device unwraps with, in ascending order
+  const Encoding::KeyGroup* m_recoveryKey = nullptr;                           // in an event of m_events
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;                 // by the name of the group
+  std::map<Crypto::Hash256, std::size_t> m_certificateCounts;                  // by the name of the device key that signed them
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;                // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;                  // and its ways of wrapping
   Rules::JudgedLog m_judged;
   std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
   std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority

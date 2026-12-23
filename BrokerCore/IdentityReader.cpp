@@ -1,8 +1,10 @@
 // BrokerCore/IdentityReader.cpp
 #include "pch.h"
 #include "BrokerCore/IdentityReader.h"
+#include "Crypto/HashKind.h"
 #include "Crypto/SecureWipe.h"
 #include "Encoding/KeptCalls.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/ServiceAnswer.h"
 
 #include <algorithm>
@@ -191,6 +193,21 @@ void IdentityReader::SettleLog() noexcept
     std::erase_if(m_waitingCredentials.items,
                   [&taken, &index](const Encoding::Credential&) { return taken.verdicts[index++] != RecordVerdict::NotYet; });
   } while (m_waitingEvents.size() + m_waitingCredentials.items.size() < waitingCount);
+
+  // A suspension is judged under its signer's certificate, and the store may hold the one without the other: it had no
+  // room, or the power went between the two. Such a suspension is one this device has not heard of yet. The store drops
+  // it, and sync brings it again with its certificate. What a root key signed rests on events alone, and has to hold.
+  std::erase_if(m_waitingEvents,
+                [this](const Encoding::SignedRecord& _event)
+                {
+                  const auto event = Encoding::ReadKeyEvent(_event.record);
+                  if (!event || !std::holds_alternative<Encoding::SuspendDevice>(event->body))
+                  {
+                    return false;
+                  }
+                  m_identity->log.GiveUp(Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record));
+                  return true;
+                });
 
   m_identity->log.Judge();
   if (!m_waitingEvents.empty() || !m_identity->log.Judged().hasInception)
