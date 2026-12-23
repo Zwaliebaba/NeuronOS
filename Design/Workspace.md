@@ -177,7 +177,7 @@ an approval per call would make agents unusable. You approve a *kind* of effect 
 - **until:** the task ends, or an earlier time you choose.
 
 **A sensitive approval needs a touch of a security key; the rest take a click** *(owner,
-2026-12-23)*. The proposed list has an approval to spend money, marking a task not sensitive, letting a
+2026-12-23)*. The list has an approval to spend money, marking a task not sensitive, letting a
 node host a sensitive task's active object, and publishing an app. Withdrawing never needs one. Without
 a key the approval waits, and a click does not replace it
 ([ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md)). The touch proves that you were
