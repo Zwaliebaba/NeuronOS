@@ -80,6 +80,12 @@ PermitVerdict JudgePermit(const KeyLog& _log, const Encoding::BackupPermit& _per
   }
 
   // From here on the machine holds a root key of the identity, of now or of once.
+  // A reader may be the device it became. Once that device is removed it is told nothing more, also before its
+  // permission ends.
+  if (IsRemovedDevice(_log, _asked.reader))
+  {
+    return PermitVerdict::Unknown;
+  }
   if (_asked.nowNanoseconds >= _permit.expiresAtNanoseconds ||
       (_permit.issuedAtNanoseconds > _asked.nowNanoseconds &&
        _permit.issuedAtNanoseconds - _asked.nowNanoseconds > BACKUP_PERMIT_EARLY_NANOSECONDS))

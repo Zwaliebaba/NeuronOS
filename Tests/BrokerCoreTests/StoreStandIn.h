@@ -490,7 +490,7 @@ private:
     Encoding::BackupPart nothing;
     nothing.next.section = Encoding::BackupSection::End;
     nothing.isLast = true;
-    auto answer = Encoding::WriteBackupAnswer(readForBackup ? readForBackup(*question) : Encoding::BackupAnswer{std::move(nothing)});
+    auto answer = Encoding::WriteBackupAnswer(readForBackup ? readForBackup(*question) : Encoding::BackupAnswer{nothing});
     return answer ? Done(Encoding::BackupRead{std::move(*answer)}) : Rejected(Encoding::ServiceDetail::None);
   }
 

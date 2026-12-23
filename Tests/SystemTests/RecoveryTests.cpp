@@ -429,7 +429,11 @@ public:
     auto asked = std::make_shared<Desk::Asked>();
     asked->request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Backup, .body = *Encoding::WriteBackupRequest(_request)});
     m_desks[Index(_at)].asked.push_back(asked);
-    if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, 5 * 60 * SECOND))
+    if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, std::uint64_t{5} * 60 * SECOND))
+    {
+      Fail("a broker did not answer what the person asked");
+    }
+    if (!asked->answer)
     {
       Fail("a broker did not answer what the person asked");
     }

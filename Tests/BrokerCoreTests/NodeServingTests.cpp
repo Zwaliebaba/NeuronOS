@@ -100,8 +100,8 @@ struct World
   {
     const auto answer = Ask(_machine, std::move(_request));
     Assert::IsTrue(answer.has_value(), L"the connection was ended");
-    Assert::IsTrue(std::holds_alternative<Kind>(*answer), L"the answer is of another request");
-    return std::get<Kind>(*answer);
+    Assert::IsTrue(std::holds_alternative<Kind>(Held(answer)), L"the answer is of another request");
+    return std::get<Kind>(Held(answer));
   }
   [[nodiscard]] bool IsEnded(const TestKey& _machine, Encoding::NodeRequest _request)
   {
@@ -141,14 +141,15 @@ struct World
   }
 
   /// A permission for the stranger to read at this node for an hour from now, as these keys signed it.
-  [[nodiscard]] Encoding::NodeShowPermit Permit(std::vector<TestKey> _signers, std::optional<TestKey> _fallbackKey = std::nullopt) const
+  [[nodiscard]] Encoding::NodeShowPermit Permit(const std::vector<TestKey>& _signers,
+                                                std::optional<TestKey> _fallbackKey = std::nullopt) const
   {
     Encoding::BackupPermit permit = Plain();
     if (_fallbackKey)
     {
       permit.fallbackKey = _fallbackKey->Group();
     }
-    return Signed(permit, std::move(_signers));
+    return Signed(permit, _signers);
   }
   [[nodiscard]] Encoding::BackupPermit Plain() const
   {
@@ -159,10 +160,10 @@ struct World
             .expiresAtNanoseconds = now + HOUR,
             .fallbackKey = std::nullopt};
   }
-  [[nodiscard]] static Encoding::NodeShowPermit Signed(const Encoding::BackupPermit& _permit, std::vector<TestKey> _signers)
+  [[nodiscard]] static Encoding::NodeShowPermit Signed(const Encoding::BackupPermit& _permit, const std::vector<TestKey>& _signers)
   {
     Bytes bytes = *Encoding::WriteBackupPermit(_permit);
-    Bytes signatures = SignedByAll(Encoding::NameOfBackupPermit(bytes), std::move(_signers));
+    Bytes signatures = SignedByAll(Encoding::NameOfBackupPermit(bytes), _signers);
     return {.permit = std::move(bytes), .signatures = std::move(signatures)};
   }
   [[nodiscard]] std::optional<NodeStatus> Show(const Encoding::NodeShowPermit& _permit)
@@ -205,8 +206,14 @@ struct World
   std::uint64_t tokens = 0;
 };
 
-const Bytes ITEM{1, 2, 3, 4, 5};
-const Bytes OTHER_ITEM{9, 8, 7};
+[[nodiscard]] Bytes Item()
+{
+  return {1, 2, 3, 4, 5};
+}
+[[nodiscard]] Bytes OtherItem()
+{
+  return {9, 8, 7};
+}
 
 } // namespace
 
@@ -218,12 +225,12 @@ public:
   TEST_METHOD(AWriterIsToldOfAndGivenOnlyWhatItSentItself)
   {
     World world;
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
-    const Encoding::NodeHave have{.items = {World::Named(NodeItemKind::Chunk, ITEM)}};
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
+    const Encoding::NodeHave have{.items = {World::Named(NodeItemKind::Chunk, Item())}};
     Assert::IsTrue(world.Answered<Encoding::NodeHaveAnswer>(world.Center(), have).isThere == std::vector<bool>{true});
     Assert::IsTrue(world.Answered<Encoding::NodeHaveAnswer>(world.Laptop(), have).isThere == std::vector<bool>{false});
-    Assert::IsTrue(world.Get(world.Center(), NodeItemKind::Chunk, ITEM).bytes == ITEM);
-    Assert::IsTrue(world.Get(world.Laptop(), NodeItemKind::Chunk, ITEM).status == NodeStatus::NotThere);
+    Assert::IsTrue(world.Get(world.Center(), NodeItemKind::Chunk, Item()).bytes == Item());
+    Assert::IsTrue(world.Get(world.Laptop(), NodeItemKind::Chunk, Item()).status == NodeStatus::NotThere);
     // Nor a list of names, nor the log: nothing passes from one writer to another through the node.
     Assert::IsTrue(
       world.Answered<Encoding::NodeListAnswer>(world.Laptop(), Encoding::NodeList{.kind = NodeItemKind::Chunk, .after = {}}).status ==
@@ -235,9 +242,9 @@ public:
   TEST_METHOD(AMachineOnNoListIsToldNothing)
   {
     World world;
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, Item())}}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogPut{.events = world.house.events}));
     Assert::IsTrue(world.store.logs[world.house.identity].empty());
@@ -248,10 +255,10 @@ public:
     World world;
     world.list.push_back(World::Entry(world.checkpointKey, world.house.identity, MachineRight::Checkpoint));
     world.Restart();
-    Assert::IsTrue(world.Put(world.checkpointKey, NodeItemKind::Chunk, ITEM) == NodeStatus::NotAllowed);
-    Assert::IsTrue(world.Put(world.checkpointKey, NodeItemKind::Head, ITEM) == NodeStatus::Done);
-    Assert::IsTrue(world.Get(world.checkpointKey, NodeItemKind::Head, ITEM).bytes == ITEM);
-    Assert::IsTrue(world.Get(world.checkpointKey, NodeItemKind::Chunk, ITEM).status == NodeStatus::NotAllowed);
+    Assert::IsTrue(world.Put(world.checkpointKey, NodeItemKind::Chunk, Item()) == NodeStatus::NotAllowed);
+    Assert::IsTrue(world.Put(world.checkpointKey, NodeItemKind::Head, Item()) == NodeStatus::Done);
+    Assert::IsTrue(world.Get(world.checkpointKey, NodeItemKind::Head, Item()).bytes == Item());
+    Assert::IsTrue(world.Get(world.checkpointKey, NodeItemKind::Chunk, Item()).status == NodeStatus::NotAllowed);
   }
 
   // ── The key events of a holding ──
@@ -290,7 +297,7 @@ public:
     Assert::IsTrue(verdicts.at(0) != RecordVerdict::Taken);
     Assert::AreEqual(before, world.store.logs[world.house.identity].size());
     // And the center is still served.
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
   }
 
   TEST_METHOD(ASuspensionIsLeftOut)
@@ -301,7 +308,7 @@ public:
     const auto verdicts = world.SendLog({world.house.Suspension(CENTER, LAPTOP, {})});
     Assert::IsTrue(verdicts.at(0) == RecordVerdict::Spent);
     Assert::AreEqual(before, world.store.logs[world.house.identity].size());
-    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
   }
 
   TEST_METHOD(EventsTheStoreDidNotKeepAreNotAnsweredAsKeptAndAreKeptWhenSentAgain)
@@ -319,17 +326,17 @@ public:
   {
     World world;
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
     const Hash256 removal =
       world.house.AddRootEvent(Encoding::RemoveDevice{.device = world.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
     static_cast<void>(removal);
     Assert::IsTrue(world.SendLog({world.house.events.back()}).at(0) == RecordVerdict::Taken);
     // It is still on the list, and is given not even what it sent itself.
-    Assert::IsTrue(world.IsEnded(world.Laptop(), Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.Laptop(), Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
     Assert::IsTrue(world.IsEnded(world.Laptop(), Encoding::NodeLogPut{.events = world.house.events}));
     world.Restart();
-    Assert::IsTrue(world.IsEnded(world.Laptop(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, OTHER_ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.IsEnded(world.Laptop(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, Item())}}));
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, OtherItem()) == NodeStatus::Done);
   }
 
   // ── Reading with a root key's permission ──
@@ -338,26 +345,26 @@ public:
   {
     World world;
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
-    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Head, OTHER_ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Laptop(), NodeItemKind::Head, OtherItem()) == NodeStatus::Done);
 
     Assert::IsFalse(world.serving->IsReader(world.stranger.Name(), world.now));
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[1]})) == NodeStatus::Done);
     Assert::IsTrue(world.serving->IsReader(world.stranger.Name(), world.now));
     // Whoever sent it.
-    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, ITEM).bytes == ITEM);
-    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Head, OTHER_ITEM).bytes == OTHER_ITEM);
+    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, Item()).bytes == Item());
+    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Head, OtherItem()).bytes == OtherItem());
     const auto heads =
       world.Answered<Encoding::NodeListAnswer>(world.stranger, Encoding::NodeList{.kind = NodeItemKind::Head, .after = {}});
-    Assert::IsTrue(heads.names == std::vector{World::Named(NodeItemKind::Head, OTHER_ITEM).name});
+    Assert::IsTrue(heads.names == std::vector{World::Named(NodeItemKind::Head, OtherItem()).name});
     const auto log = world.Answered<Encoding::NodeLogReadAnswer>(world.stranger, Encoding::NodeLogRead{.after = {}});
     Assert::IsTrue(log.status == NodeStatus::Done && !log.events.empty() && log.events.at(0) == world.house.events.at(0));
 
     // It writes nothing, and trying ends the talk.
     Assert::IsTrue(world.IsEnded(
       world.stranger,
-      Encoding::NodePut{.item = World::Named(NodeItemKind::Chunk, OTHER_ITEM), .itemBytes = 3, .offsetBytes = 0, .bytes = OTHER_ITEM}));
-    Assert::IsFalse(world.store.items.contains({world.house.identity, World::Named(NodeItemKind::Chunk, OTHER_ITEM)}));
+      Encoding::NodePut{.item = World::Named(NodeItemKind::Chunk, OtherItem()), .itemBytes = 3, .offsetBytes = 0, .bytes = OtherItem()}));
+    Assert::IsFalse(world.store.items.contains({world.house.identity, World::Named(NodeItemKind::Chunk, OtherItem())}));
   }
 
   TEST_METHOD(APermissionThatNoRootKeyOfTheIdentitySignedIsToldNothing)
@@ -405,7 +412,7 @@ public:
     world.now += 2 * HOUR;
     const auto late = world.Ask(world.stranger, permit);
     Assert::IsTrue(late.has_value());
-    const auto& told = std::get<Encoding::NodePermitAnswer>(*late);
+    const auto& told = std::get<Encoding::NodePermitAnswer>(Held(late));
     Assert::IsTrue(told.status == NodeStatus::TimeWrong);
     Assert::AreEqual(world.now, told.nodeTimeNanoseconds);
     Assert::IsFalse(world.serving->IsReader(world.stranger.Name(), world.now));
@@ -420,27 +427,27 @@ public:
   {
     World world;
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Done);
     world.now += HOUR - SECOND;
-    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, ITEM).bytes == ITEM);
+    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, Item()).bytes == Item());
     world.now += SECOND;
     Assert::IsFalse(world.serving->IsReader(world.stranger.Name(), world.now));
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
   }
 
   TEST_METHOD(ARootKeyThatWasReplacedIsLetInNoMoreAndAReadingUnderItEnds)
   {
     World world;
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
     const Encoding::NodeShowPermit old = world.Permit({world.house.rootKeys[1]});
     Assert::IsTrue(world.Show(old) == NodeStatus::Done);
 
     world.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = world.house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
     Assert::IsTrue(world.SendLog({world.house.events.back()}).at(0) == RecordVerdict::Taken);
     // The removal came an hour into the reading, and ends it.
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
     Assert::IsFalse(world.Show(old).has_value());
     // The key that replaced it is let in, and one that the other root key signed goes on.
     Assert::IsTrue(world.Show(world.Permit({TestKey(5)})) == NodeStatus::Done);
@@ -453,12 +460,12 @@ public:
   {
     World world;
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Done);
     world.Contest();
 
     // The reading that was under way ends, and the root key alone is told why.
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Contested);
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[1]})) == NodeStatus::Contested);
     // The fallback key alone is nobody the log knows, and so is told nothing.
@@ -469,7 +476,7 @@ public:
     Assert::IsFalse(world.serving->IsReader(world.stranger.Name(), world.now));
 
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0], TestKey(FALLBACK)}, TestKey(FALLBACK))) == NodeStatus::Done);
-    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, ITEM).bytes == ITEM);
+    Assert::IsTrue(world.Get(world.stranger, NodeItemKind::Chunk, Item()).bytes == Item());
   }
 
   TEST_METHOD(AFallbackKeyThatASwitchHasShownIsNeverTaken)
@@ -511,15 +518,15 @@ public:
     world.list.push_back(World::Entry(world.friendKey, world.house.identity, MachineRight::Read, world.now + DAY));
     world.Restart();
     world.SendWholeLog();
-    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
     world.Contest();
 
-    Assert::IsTrue(world.Get(world.friendKey, NodeItemKind::Chunk, ITEM).bytes == ITEM);
+    Assert::IsTrue(world.Get(world.friendKey, NodeItemKind::Chunk, Item()).bytes == Item());
     Assert::IsTrue(world.Answered<Encoding::NodeLogReadAnswer>(world.friendKey, Encoding::NodeLogRead{.after = {}}).status ==
                    NodeStatus::Done);
     Assert::IsTrue(world.IsEnded(world.friendKey, Encoding::NodeLogPut{.events = world.house.events}));
     world.now += DAY;
-    Assert::IsTrue(world.IsEnded(world.friendKey, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.friendKey, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
   }
 
   TEST_METHOD(AHoldingThatLeftTheListIsServedToNobody)
@@ -529,7 +536,7 @@ public:
     Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Done);
     world.list.clear();
     world.serving->SetList(world.list);
-    Assert::IsTrue(world.IsEnded(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
+    Assert::IsTrue(world.IsEnded(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, Item())}}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
     Assert::IsFalse(world.Show(world.Permit({world.house.rootKeys[0]})).has_value());
   }
@@ -557,7 +564,7 @@ public:
     Assert::IsTrue(world.SendLog({removal}).at(0) == RecordVerdict::NotYet);
     const auto both = world.SendLog({added, removal});
     Assert::IsTrue(both.at(0) == RecordVerdict::Taken && both.at(1) == RecordVerdict::Taken);
-    const Encoding::NodeHave have{.items = {World::Named(NodeItemKind::Chunk, ITEM)}};
+    const Encoding::NodeHave have{.items = {World::Named(NodeItemKind::Chunk, Item())}};
     Assert::IsTrue(world.IsEnded(world.Laptop(), have));
     world.Restart();
     Assert::IsTrue(world.IsEnded(world.Laptop(), have), L"a removal that was answered as taken is gone after a start");
@@ -597,7 +604,7 @@ public:
     static_cast<void>(world.Ask(world.Center(), Encoding::NodeLogPut{.events = {replaced}}));
     world.store.isFailing = false;
     world.serving->SetList(world.list);
-    static_cast<void>(world.Ask(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
+    static_cast<void>(world.Ask(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, Item())}}));
     Assert::IsTrue(world.SendLog({replaced}).at(0) == RecordVerdict::Taken);
     for (std::uint8_t key = 110; world.serving->LogOf(world.house.identity)->Revision() < revision; ++key)
     {

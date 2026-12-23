@@ -58,16 +58,16 @@ using WorkspaceCore::NamedTargets;
       return document;
     }
     const auto change = Encoding::ReadChange(held->bytes);
-    const std::vector<std::uint8_t>* manifestBytes = index->FindItem(Encoding::ItemKind::Manifest, *held->manifest);
-    Assert::IsTrue(change.has_value() && manifestBytes != nullptr);
-    const auto manifest = Encoding::ReadManifest(*manifestBytes);
+    const auto manifestBytes = _world.Item(_node, Encoding::ItemKind::Manifest, *held->manifest);
+    Assert::IsTrue(change.has_value() && manifestBytes.has_value());
+    const auto manifest = Encoding::ReadManifest(manifestBytes.value_or(std::vector<std::uint8_t>{}));
     Assert::IsTrue(manifest.has_value());
     std::vector<std::uint8_t> content;
     for (const auto& named : manifest->chunks)
     {
-      const std::vector<std::uint8_t>* chunkBytes = index->FindItem(Encoding::ItemKind::Chunk, named.address);
-      Assert::IsNotNull(chunkBytes);
-      const auto chunk = Encoding::ReadChunk(*chunkBytes);
+      const auto chunkBytes = _world.Item(_node, Encoding::ItemKind::Chunk, named.address);
+      Assert::IsTrue(chunkBytes.has_value());
+      const auto chunk = Encoding::ReadChunk(chunkBytes.value_or(std::vector<std::uint8_t>{}));
       Assert::IsTrue(chunk.has_value() && chunk->sealed.size() >= Crypto::CONTENT_TAG_BYTES);
       content.insert(content.end(), chunk->sealed.begin() + static_cast<std::ptrdiff_t>(Crypto::CONTENT_TAG_BYTES), chunk->sealed.end());
     }
