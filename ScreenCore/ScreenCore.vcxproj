@@ -150,15 +150,19 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="IBMPlexMonoBold.cpp" />
+    <ClCompile Include="IBMPlexMonoRegular.cpp" />
+    <ClCompile Include="IBMPlexSansBold.cpp" />
+    <ClCompile Include="IBMPlexSansRegular.cpp" />
     <ClCompile Include="ScreenProgram.cpp" />
     <ClCompile Include="ShownPicture.cpp" />
-    <ClCompile Include="StandInFont.cpp" />
+    <ClCompile Include="ShippedFonts.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="ScreenProgram.h" />
     <ClInclude Include="ShownPicture.h" />
-    <ClInclude Include="StandInFont.h" />
+    <ClInclude Include="ShippedFonts.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Drawing\Drawing.vcxproj">

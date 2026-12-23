@@ -153,6 +153,7 @@
     <ClCompile Include="Coverage.cpp" />
     <ClCompile Include="DrawList.cpp" />
     <ClCompile Include="EdgeList.cpp" />
+    <ClCompile Include="FontFile.cpp" />
     <ClCompile Include="FontSet.cpp" />
     <ClCompile Include="Outline.cpp" />
     <ClCompile Include="Painter.cpp" />
@@ -169,6 +170,7 @@
     <ClInclude Include="Coverage.h" />
     <ClInclude Include="DrawList.h" />
     <ClInclude Include="EdgeList.h" />
+    <ClInclude Include="FontFile.h" />
     <ClInclude Include="FontSet.h" />
     <ClInclude Include="Geometry.h" />
     <ClInclude Include="IntegerMath.h" />

@@ -5,7 +5,7 @@
 #include "Drawing/Color.h"
 #include "Encoding/LauncherRecords.h"
 #include "PCode/Outcome.h"
-#include "ScreenCore/StandInFont.h"
+#include "ScreenCore/ShippedFonts.h"
 
 #include <algorithm>
 #include <utility>
@@ -92,7 +92,7 @@ void AppendUtf8(std::vector<std::uint8_t>& _outText, char32_t _character) noexce
 
 ScreenProgram::ScreenProgram(Platform::Port& _port) noexcept
   : m_port(_port),
-    m_fonts(MakeStandInFonts())
+    m_fonts(MakeShippedFonts())
 {
 }
 

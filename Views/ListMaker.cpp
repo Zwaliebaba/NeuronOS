@@ -22,27 +22,30 @@ constexpr std::int32_t MARK_TEXT_UNITS = 12;
 constexpr std::int32_t RADIUS = 6;
 
 /// A letter's width in thousandths of the text's size, from above: a guess that is never too narrow for the letters of
-/// ScreenCore/StandInFont.h, which a test holds it to.
+/// ScreenCore/ShippedFonts.h, which a test holds it to for every one of them.
 [[nodiscard]] std::int32_t LetterWidth(std::uint32_t _codePoint, std::uint32_t _weight) noexcept
 {
-  constexpr std::string_view NARROW = " .,:;'\"!|()[]{}`ijltfr-/\\";
-  constexpr std::string_view WIDE = "MWm@%";
-  std::int32_t width = 580; // a small letter or a digit
+  constexpr std::string_view NARROW = " .,:;'!|()[]{}ijltfr-/\\";
+  constexpr std::string_view WIDE = "MWmw@%";
+  std::int32_t width = 600; // a small letter or a digit
   if (_codePoint >= 0x80)
   {
-    // The curly quotes and the points of the middle, which NeuronCore's own words use, and then whatever else.
+    // The curly quotes, which NeuronCore's own words use; two dashes as long as two and three letters; the sign for a
+    // thousandth and a font's own signs; and then whatever else.
     const bool isQuote = _codePoint == 0x2018 || _codePoint == 0x2019 || _codePoint == 0x201C || _codePoint == 0x201D;
-    width = isQuote ? 380 : 1000;
+    const bool isLongDash = _codePoint == 0x2E3A || _codePoint == 0x2E3B;
+    const bool isWideSign = _codePoint == 0x2030 || (_codePoint >= 0xE000 && _codePoint < 0xF900);
+    width = isQuote ? 510 : isLongDash ? 2200 : isWideSign ? 1360 : 1070;
   }
   else if (const char letter = static_cast<char>(_codePoint); NARROW.contains(letter))
   {
-    width = 420;
+    width = 430;
   }
   else if (WIDE.contains(letter))
   {
-    width = 930;
+    width = 950;
   }
-  else if (letter == 'w' || (letter >= 'A' && letter <= 'Z') || letter == '&' || letter == '#')
+  else if ((letter >= 'A' && letter <= 'Z') || letter == '&' || letter == '#')
   {
     width = 750;
   }

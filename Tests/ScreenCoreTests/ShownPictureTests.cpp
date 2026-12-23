@@ -6,7 +6,7 @@
 #include "Drawing/Surface.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "ScreenCore/ShownPicture.h"
-#include "ScreenCore/StandInFont.h"
+#include "ScreenCore/ShippedFonts.h"
 #include "Tests/ScreenCoreTests/Pictures.h"
 
 #include <cstdint>
@@ -30,7 +30,7 @@ using ScreenCore::ShownPicture;
 
 const Drawing::FontSet& Fonts()
 {
-  static const Drawing::FontSet FONTS = ScreenCore::MakeStandInFonts();
+  static const Drawing::FontSet FONTS = ScreenCore::MakeShippedFonts();
   return FONTS;
 }
 

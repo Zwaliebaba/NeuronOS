@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="DrawListTests.cpp" />
+    <ClCompile Include="FontFileTests.cpp" />
     <ClCompile Include="GeometryTests.cpp" />
     <ClCompile Include="Lists.cpp" />
     <ClCompile Include="PainterTests.cpp" />
@@ -11,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="FontSamples.h" />
     <ClInclude Include="Lists.h" />
     <ClInclude Include="Samples.h" />
     <ClInclude Include="TestFont.h" />

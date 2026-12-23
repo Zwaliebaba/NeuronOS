@@ -6,7 +6,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "ScreenCore/ShownPicture.h"
-#include "ScreenCore/StandInFont.h"
+#include "ScreenCore/ShippedFonts.h"
 #include "Tests/ViewsTests/Person.h"
 #include "Views/QuestionView.h"
 #include "Views/SigningText.h"
@@ -254,7 +254,7 @@ public:
   TEST_METHOD(EveryPageCanBeReadInTheWindowItWasMadeFor)
   {
     // The heights are guessed without the letters, and the screen that has them says whether they hold.
-    const Drawing::FontSet fonts = ScreenCore::MakeStandInFonts();
+    const Drawing::FontSet fonts = ScreenCore::MakeShippedFonts();
     std::vector<Crypto::Hash256> objects;
     for (std::uint8_t number = 100; number < 112; ++number)
       objects.push_back(Named(number));

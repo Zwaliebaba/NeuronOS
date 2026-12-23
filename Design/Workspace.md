@@ -206,12 +206,11 @@ a mock on a machine labelled untrusted, and the rules are exercised against the 
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Input, fonts and the screen reader's side.** NeuronCore draws everything itself, on a surface the port
+- **Input, and the screen reader's side.** NeuronCore draws everything itself, on a surface the port
   provides, and uses none of a platform's controls (owner decision, 2026-12-22). A view hands over a list
   of what to draw, in which each thing says what it is
   ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)). Still open: the surface, the keys and the
-  pointer in the platform contract, which font, and telling a
-  platform's screen reader what is there ([Platform.md](Platform.md#deferred)). A view can't reach the
+  pointer in the platform contract, and telling a platform's screen reader what is there ([Platform.md](Platform.md#deferred)). A view can't reach the
   platform's files, clipboard or devices in the first design
   ([Platform.md](Platform.md#sealed-from-the-platform)).
 - **The view–work split in code.** One component exporting both parts, or two components. The first view is a component

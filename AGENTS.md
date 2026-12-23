@@ -254,8 +254,10 @@ Fuzz/
 ├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
 ├── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
 │                         to each other (ADR-062)
-└── DrawingFuzz         ← references Drawing, CoreLibrary: on a list of what to draw, read, drawn and traced (ADR-120)
+├── DrawingFuzz         ← references Drawing, CoreLibrary: on a list of what to draw, read, drawn and traced (ADR-120)
+└── FontFuzz            ← references Drawing, CoreLibrary: on the reader of a font's file (ADR-130)
 
+Fonts/                  ← the fonts NeuronCore ships, as their makers made them, with the license; no project (ADR-130)
 Apps/                   ← an app's C, compiled by ncc and never by MSVC
 ├── Nc                  ← the C headers NeuronCore offers an app; no project
 ├── Libc                ← the C library an app links, as C; no project

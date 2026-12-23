@@ -46,11 +46,10 @@ get the window back.
 
 The records' readers are in `Encoding` and fuzzed with the others.
 
-### Letters until there is a font
+### Its letters
 
-The owner has not chosen a font. `ScreenCore/StandInFont` draws its own letters, stroke by stroke, and comes from none.
-It has the letters of ASCII and of the languages of western Europe. It has no kerning and no hinting, and looks like it.
-A font replaces one function.
+They were drawn by hand until the owner chose a font. They are IBM Plex now, and the four files are part of the program
+([ADR-130](ADR-130-the-font.md)).
 
 ### What it ends with
 

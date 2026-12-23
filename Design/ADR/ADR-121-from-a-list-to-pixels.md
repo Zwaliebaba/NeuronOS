@@ -128,5 +128,5 @@ list that is slow by accident is within its time limit.
 
 ## What is left open
 
-- **Which font**, and the reader of its file. The tests draw with a dozen glyphs made for them, and the tree has no font
-  (AGENTS.md R14 leaves that to the owner). A reader of font files is a parser and gets a fuzz target.
+- **Which font**, and the reader of its file: settled since, in [ADR-130](ADR-130-the-font.md). The tests here draw with a
+  dozen glyphs made for them.

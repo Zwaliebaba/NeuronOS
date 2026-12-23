@@ -1,7 +1,7 @@
 // Drawing/FontSet.h
 //
 // The fonts text is drawn with, as data: outlines and measures, whatever file they came from. A list asks for a family,
-// a weight and a slant, and the host's set decides what it gets (ADR-121). There is no font in this tree yet.
+// a weight and a slant, and the host's set decides what it gets (ADR-121). Drawing/FontFile.h reads them.
 #pragma once
 
 #include "Drawing/DrawList.h"

@@ -6,7 +6,7 @@
 #include "Drawing/FontSet.h"
 #include "Drawing/Geometry.h"
 #include "Drawing/TextLayout.h"
-#include "ScreenCore/StandInFont.h"
+#include "ScreenCore/ShippedFonts.h"
 #include "Views/ListMaker.h"
 
 #include <cstdint>
@@ -40,7 +40,7 @@ TEST_CLASS(ListMakerTests)
 public:
   TEST_METHOD(NoLetterIsWiderThanGuessed)
   {
-    const Drawing::FontSet fonts = ScreenCore::MakeStandInFonts();
+    const Drawing::FontSet fonts = ScreenCore::MakeShippedFonts();
     for (const std::uint32_t weight : {400u, 700u})
     {
       for (std::uint32_t letter = 0x20; letter < 0x7F; ++letter)
@@ -51,9 +51,25 @@ public:
     }
   }
 
+  TEST_METHOD(NoLetterOfTheFontIsWiderThanGuessed)
+  {
+    // Someone else's name can have any of them, and a question that is wider than its window can't be answered.
+    const Drawing::FontSet fonts = ScreenCore::MakeShippedFonts();
+    for (const std::uint32_t weight : {400u, 700u})
+    {
+      const Drawing::Face& face = fonts.FaceAt(fonts.FaceFor({.weight = weight, .color = {}}));
+      for (const Drawing::Glyph& glyph : face.glyphs)
+      {
+        if (glyph.codePoint >= 0x20)
+          Assert::IsTrue(glyph.advance <= Views::WidthAtMost(Utf8Of(glyph.codePoint), face.unitsPerEm, weight),
+                         std::format(L"wider than guessed: {:x}", glyph.codePoint).c_str());
+      }
+    }
+  }
+
   TEST_METHOD(NoTextIsHigherThanGuessed)
   {
-    const Drawing::FontSet fonts = ScreenCore::MakeStandInFonts();
+    const Drawing::FontSet fonts = ScreenCore::MakeShippedFonts();
     for (const std::uint32_t weight : {400u, 700u})
       for (const std::string_view text : TEXTS)
         for (std::int32_t width = 40; width < 700; width += 13)
@@ -97,6 +113,17 @@ public:
   }
 
 private:
+  [[nodiscard]] static std::string Utf8Of(std::uint32_t _codePoint)
+  {
+    // The font has none beyond 16 bits.
+    const auto byte = [](std::uint32_t _value) { return static_cast<char>(static_cast<std::uint8_t>(_value)); };
+    if (_codePoint < 0x80)
+      return {byte(_codePoint)};
+    if (_codePoint < 0x800)
+      return {byte(0xC0u | (_codePoint >> 6u)), byte(0x80u | (_codePoint & 0x3Fu))};
+    return {byte(0xE0u | (_codePoint >> 12u)), byte(0x80u | ((_codePoint >> 6u) & 0x3Fu)), byte(0x80u | (_codePoint & 0x3Fu))};
+  }
+
   static void ExpectWideEnough(const Drawing::FontSet& _fonts, const std::string& _text, std::uint32_t _weight)
   {
     const Drawing::TextBlock block{

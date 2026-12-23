@@ -139,7 +139,7 @@
     </ClCompile>
     <ClCompile Include="ScreenProgramTests.cpp" />
     <ClCompile Include="ShownPictureTests.cpp" />
-    <ClCompile Include="StandInFontTests.cpp" />
+    <ClCompile Include="ShippedFontsTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
