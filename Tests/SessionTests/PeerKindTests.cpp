@@ -33,8 +33,9 @@ void KnowByKey(SimulatedLink& _link, std::uint8_t _one, std::uint8_t _other)
     Machine& machine = *_link.machines[_machine];
     machine.identity.knownByKey.insert(MachineName(_whom).name);
     std::vector<Session::PeerName> peers{DeviceName(_machine)};
-    for (std::uint8_t index = 0; index < _link.machines.size(); ++index)
+    for (std::size_t place = 0; place < _link.machines.size(); ++place)
     {
+      const auto index = static_cast<std::uint8_t>(place);
       if (index != _machine)
       {
         peers.push_back(machine.identity.knownByKey.contains(MachineName(index).name) ? MachineName(index) : DeviceName(index));

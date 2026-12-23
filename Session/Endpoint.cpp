@@ -594,11 +594,8 @@ void Endpoint::OnFinish(const Encoding::PeerAddress& _address, Encoding::Connect
     }
     return;
   }
-  const ConnectionEnds ends{.ownId = _answererId,
-                            .peerId = entry->second.starterId,
-                            .peer = agreed->peer,
-                            .address = _address,
-                            .proof = std::move(agreed->proof)};
+  const ConnectionEnds ends{
+    .ownId = _answererId, .peerId = entry->second.starterId, .peer = agreed->peer, .address = _address, .proof = std::move(agreed->proof)};
   const std::uint64_t repliedAt = entry->second.repliedAtNanoseconds;
   m_halfOpen.erase(entry);
   // Only now does it show who that was.

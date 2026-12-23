@@ -138,7 +138,7 @@ public:
   }
 
   [[nodiscard]] std::optional<Session::PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
-                                                        std::span<const std::uint8_t> _proof) noexcept override
+                                                         std::span<const std::uint8_t> _proof) noexcept override
   {
     Session::PeerName peer;
     if (_proof.size() != peer.name.size() + _sessionKey.size() || !std::ranges::equal(_proof.last(_sessionKey.size()), _sessionKey))
@@ -152,8 +152,7 @@ public:
 
   [[nodiscard]] bool StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept override
   {
-    return !std::ranges::equal(_proof, withdrawn) &&
-           knownByKey.contains(_peer.name) == (_peer.kind == Session::PeerKind::Machine);
+    return !std::ranges::equal(_proof, withdrawn) && knownByKey.contains(_peer.name) == (_peer.kind == Session::PeerKind::Machine);
   }
 
   std::set<Crypto::Hash256> knownByKey; // the machines this end takes for ones it knows by their keys
