@@ -63,6 +63,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     door(parts),
     pairing(parts),
     backup(parts),
+    restoring(parts),
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
@@ -79,13 +80,24 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           })
 {
   parts.epochs = &epochs;
+  parts.restoring = &restoring;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
   // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
   door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
                       { pairing.Serve(_body, std::move(_onAnswer)); });
-  door.SetBackupDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
-                     { backup.Serve(_body, std::move(_onAnswer)); });
+  door.SetBackupDesk(
+    [this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+    {
+      // How a recovery stands is asked of what carries it out, everything else of the backup.
+      const auto request = Encoding::ReadBackupRequest(_body);
+      if (request && Restoring::IsAskedHere(*request))
+      {
+        restoring.Serve(*request, std::move(_onAnswer));
+        return;
+      }
+      backup.Serve(_body, std::move(_onAnswer));
+    });
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
@@ -109,7 +121,8 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
     }
   };
   auto request = Encoding::ReadPeerRequest(_request.request);
-  if (!request || !IsTaken(Standing::Device, _request.peer.kind, *request))
+  // A device that came back from a backup and only reads takes nothing from anybody (ADR-083).
+  if (!request || parts.identity.isReadOnly || !IsTaken(Standing::Device, _request.peer.kind, *request))
   {
     // Not on the list of this kind of session, or from another version: the connection ends, and nothing is said.
     sessions.End(_request.exchange);
@@ -251,8 +264,19 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
     return;
   }
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
-  m_service->sessions.SetMachines(m_reader->Machines().machines);
-  m_service->backup.Start(m_reader->Machines().machines);
+  // Before anything is served: whether this device came back from a backup, and so only reads.
+  m_service->restoring.Start(m_reader->TakeRecoveryNote());
+  std::vector<Encoding::KnownMachine> machines = m_reader->Machines().machines;
+  for (Encoding::KnownMachine& node : m_service->restoring.Nodes())
+  {
+    if (std::ranges::none_of(machines, [&node](const Encoding::KnownMachine& _known) { return _known.keys == node.keys; }))
+    {
+      machines.push_back(std::move(node));
+    }
+  }
+  m_service->sessions.SetQuiet(m_service->restoring.IsReading());
+  m_service->sessions.SetMachines(machines);
+  m_service->backup.Start(machines);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }
@@ -408,6 +432,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->watch.Turn();
     m_service->pairing.Turn();
     m_service->backup.Turn();
+    m_service->restoring.Turn();
     m_service->lifts.Turn();
     Maintain();
     m_service->committer.Turn();
@@ -526,6 +551,15 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
     return;
   }
   Service& service = *m_service;
+  if (service.parts.identity.isReadOnly &&
+      (std::holds_alternative<Encoding::SendCall>(*request) || std::holds_alternative<Encoding::CommitVersion>(*request)))
+  {
+    // It came back from a backup that is not judged, or not verified, and only reads (ADR-083).
+    Answer(*m_runtime, _call.call,
+           Encoding::RuntimeToBrokerAnswer{
+             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::ViewNotFresh), .results = {}});
+    return;
+  }
   if (auto* sending = std::get_if<Encoding::SendCall>(&*request))
   {
     service.sending.Serve(_call.call, std::move(*sending), _call.deadlineNanoseconds);
@@ -671,7 +705,7 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
                      m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(),
-                     m_service->backup.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+                     m_service->backup.NextWakeNanoseconds(), m_service->restoring.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {

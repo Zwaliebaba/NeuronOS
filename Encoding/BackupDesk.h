@@ -166,7 +166,8 @@ enum class BackupTrouble : std::uint8_t
   Full,        // the node has no room: backup is full
   Damaged,     // what the node gave back is not what it was sent
   TooLarge,    // there are more objects than one manifest holds
-  StoreFailed  // this device's own store did not answer
+  StoreFailed, // this device's own store did not answer
+  Changing     // the device wrote while the backup was made: the next one is tried soon
 };
 
 /// What a screen shows of the backup. The age is from `doneAtNanoseconds` to now. A backup holds every object, name and

@@ -301,7 +301,8 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
 
 void Backup::Turn() noexcept
 {
-  if (m_isRead && !m_run && !m_isKeeping && m_nextRunNanoseconds <= m_parts.port.MonotonicNanoseconds())
+  // A device that only reads sends nothing, and has nothing of its own to back up yet.
+  if (m_isRead && !m_run && !m_isKeeping && !m_parts.identity.isReadOnly && m_nextRunNanoseconds <= m_parts.port.MonotonicNanoseconds())
   {
     Begin();
   }
@@ -753,6 +754,16 @@ void Backup::SignManifest() noexcept
       const Crypto::Hash256& self = m_parts.identity.Self();
       std::ranges::sort(run.objects, {}, &Encoding::BackedObject::object);
       std::ranges::sort(run.chains, {}, &Encoding::BackedChainEnd::device);
+      // The manifest's link follows the end of this device's chain as the store listed it, or a device that comes back
+      // could not take the link: nothing a node holds would lead up to it (BrokerCore/Restoring.h). If the device wrote
+      // since the listing, this backup is given up and the next one lists again.
+      const auto own = std::ranges::find(run.chains, self, &Encoding::BackedChainEnd::device);
+      const Encoding::ItemLink listedEnd = own == run.chains.end() ? Encoding::ItemLink{} : own->end;
+      if (listedEnd != Encoding::ItemLink{.number = _place.number - 1, .hash = _place.previous})
+      {
+        Fail(BackupTrouble::Changing);
+        return std::nullopt;
+      }
       made->book = m_book;
       made->book.generation += 1;
       auto manifest = Encoding::WriteBackupRecord(Encoding::BackupManifest{.device = self,

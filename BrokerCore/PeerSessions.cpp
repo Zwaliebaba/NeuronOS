@@ -96,16 +96,22 @@ bool PeerSessions::HasAddress() const noexcept
   return m_peerAddress.has_value();
 }
 
+void PeerSessions::SetQuiet(bool _isQuiet) noexcept
+{
+  m_isQuiet = _isQuiet;
+}
+
 bool PeerSessions::Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                        OnEnded&& _onEnded) noexcept
 {
-  return m_peerAddress && Ask({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, std::move(_request),
-                              _deadlineNanoseconds, std::move(_onEnded));
+  return !m_isQuiet && m_peerAddress &&
+         Ask({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, std::move(_request), _deadlineNanoseconds,
+             std::move(_onEnded));
 }
 
 bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
 {
-  return m_peerAddress &&
+  return !m_isQuiet && m_peerAddress &&
          Reach({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, _deadlineNanoseconds, std::move(_onReached));
 }
 
@@ -197,7 +203,7 @@ void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
 bool PeerSessions::AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                              OnEnded&& _onEnded) noexcept
 {
-  return m_peerAddress && std::ranges::find(m_lifted, _device) != m_lifted.end() &&
+  return !m_isQuiet && m_peerAddress && std::ranges::find(m_lifted, _device) != m_lifted.end() &&
          Ask({.kind = Session::PeerKind::Lifted, .name = _device}, *m_peerAddress, std::move(_request), _deadlineNanoseconds,
              std::move(_onEnded));
 }

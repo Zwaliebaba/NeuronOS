@@ -1,6 +1,7 @@
 // BrokerCore/StoreQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/StoreQuestions.h"
+#include "BrokerCore/Restoring.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/Credentials.h"
 #include "Session/SessionEvent.h"
@@ -98,6 +99,22 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _que
     Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
     return;
   }
+  if (m_parts.restoring != nullptr && m_parts.restoring->IsReading())
+  {
+    // This device came back from a backup and only reads (ADR-083): the message goes to nobody. The lost device's
+    // backup answers it as that device's store would, or nothing does.
+    m_parts.restoring->Carry(_question.device, _question.message,
+                             [this, _call](PCode::Outcome _outcome, std::vector<std::uint8_t>&& _message)
+                             {
+                               Encoding::StoreToBrokerAnswer carried{.outcome = _outcome, .detail = 0, .results = {}};
+                               if (_outcome == PCode::Outcome::Done)
+                               {
+                                 carried.results = Encoding::SyncCarried{std::move(_message)};
+                               }
+                               Say(_call, std::move(carried));
+                             });
+    return;
+  }
   m_parts.checks.Run(
     [this, _call, question = std::make_shared<Encoding::CarrySync>(std::move(_question)), _deadlineNanoseconds](bool _isLast)
     {
@@ -126,7 +143,8 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
     Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
     return;
   }
-  if (_question.hasReadLog)
+  // What a backup holds of a lost device's log is not word of that device: no round with it makes this view fresh.
+  if (_question.hasReadLog && (m_parts.restoring == nullptr || !m_parts.restoring->IsReading()))
   {
     // The round's key events were shown to this broker before the store asked this.
     m_parts.identity.syncs.Note(_question.device, m_parts.identity.clock.NowNanoseconds());

@@ -258,9 +258,11 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
     return Session::PeerName{.kind = Session::PeerKind::Pairing, .name = {}};
   }
 
-  // At a storage node a stranger that dials is a reader, which has shown its keys and nothing else yet (ADR-082). A
-  // device shows a working key's certificate and is no stranger: it is on the node's list, or it is nobody.
-  if (!isKnown && m_isReadingOpen && _role == Session::HandshakeRole::Answerer && proof->workingKeyCertificate.empty())
+  // At a storage node a stranger that dials is a reader, which has shown its keys and nothing else yet (ADR-082). It
+  // is a machine without an identity, whose keys sign for the session themselves, or the device that machine became,
+  // which reads on under a working key that the same keys certify (ADR-083). Either way it is named by those keys,
+  // which are what a permission names, and is told nothing until it shows one.
+  if (!isKnown && m_isReadingOpen && _role == Session::HandshakeRole::Answerer)
   {
     if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
     {

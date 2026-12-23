@@ -125,8 +125,34 @@ void IdentityReader::ReadWithheld() noexcept
                                    m_withheldBy = withheld->teller;
                                    m_withheld = std::move(withheld->devices);
                                  }
+                                 ReadRecoveryNote();
+                               });
+}
+
+void IdentityReader::ReadRecoveryNote() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_RECOVERY_NOTE},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto note = Encoding::ReadRecoveryNote(*_read.bytes);
+                                   if (!note)
+                                   {
+                                     // Going on without it would let a device write that came back from a backup nobody
+                                     // has judged.
+                                     Fail("the note of the backup this device came back from can't be read");
+                                     return;
+                                   }
+                                   m_recoveryNote = std::move(*note);
+                                 }
                                  ReadKeys();
                                });
+}
+
+std::optional<Encoding::RecoveryNote> IdentityReader::TakeRecoveryNote() noexcept
+{
+  return std::exchange(m_recoveryNote, std::nullopt);
 }
 
 void IdentityReader::ReadMachineKeys() noexcept

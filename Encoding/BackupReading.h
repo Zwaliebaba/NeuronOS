@@ -25,7 +25,7 @@ namespace Neuron::Encoding
 {
 
 inline constexpr std::uint16_t BACKUP_READING_VERSION = 1;
-inline constexpr std::size_t BACKUP_QUESTION_BYTES_MAX = 4096;
+inline constexpr std::size_t BACKUP_QUESTION_BYTES_MAX = std::size_t{128} * 1024;
 inline constexpr std::size_t BACKUP_ANSWER_BYTES_MAX = std::size_t{8} * 1024 * 1024;
 inline constexpr std::size_t BACKUP_PART_RECORDS_MAX = 1024;
 inline constexpr std::size_t BACKUP_PART_ITEMS_MAX = 4096;
@@ -70,7 +70,20 @@ struct AskBackupItem
   bool operator==(const AskBackupItem&) const = default;
 };
 
-using BackupQuestion = std::variant<AskBackupPart, AskBackupItem>;
+/// Whether the store holds these whole: each change with everything it leads to (its manifest, the chunks and epoch
+/// records that manifest names, the component a creation names), and each record, which is a key event or a credential.
+/// It is what a device that comes back asks of what a backup names (ADR-083): a chain's links say nothing of whether the
+/// items behind them are here.
+inline constexpr std::size_t BACKUP_HELD_NAMES_MAX = 1024;
+struct AskBackupHeld
+{
+  std::vector<Crypto::Hash256> changes; // in any order
+  std::vector<Crypto::Hash256> records;
+
+  bool operator==(const AskBackupHeld&) const = default;
+};
+
+using BackupQuestion = std::variant<AskBackupPart, AskBackupItem, AskBackupHeld>;
 
 struct BackupItemName
 {
@@ -102,7 +115,15 @@ struct BackupItemPiece
   bool operator==(const BackupItemPiece&) const = default;
 };
 
-using BackupAnswer = std::variant<BackupPart, BackupItemPiece>;
+/// How many of the changes and records that were asked for are not here whole.
+struct BackupHeld
+{
+  std::uint32_t missingCount = 0;
+
+  bool operator==(const BackupHeld&) const = default;
+};
+
+using BackupAnswer = std::variant<BackupPart, BackupItemPiece, BackupHeld>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBackupQuestion(const BackupQuestion& _question) noexcept;
 [[nodiscard]] std::expected<BackupQuestion, EncodingFault> ReadBackupQuestion(std::span<const std::uint8_t> _bytes) noexcept;

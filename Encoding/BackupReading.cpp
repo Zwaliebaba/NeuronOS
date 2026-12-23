@@ -34,6 +34,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                    EncodingFault::SizeOutOfRange);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskBackupHeld>& _asked) noexcept
+{
+  _archive.List(_asked.changes, 0, BACKUP_HELD_NAMES_MAX, [&_archive](auto& _name) { DescribeName(_archive, _name); });
+  _archive.List(_asked.records, 0, BACKUP_HELD_NAMES_MAX, [&_archive](auto& _name) { DescribeName(_archive, _name); });
+  _archive.Require(!_asked.changes.empty() || !_asked.records.empty(), EncodingFault::Contradiction);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupQuestion>& _question) noexcept
 {
   DescribeChoice(_archive, _question);
@@ -65,6 +72,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Bytes(_piece.bytes, 0, BACKUP_ITEM_PIECE_BYTES_MAX);
   _archive.Require((_piece.itemBytes == 0) == _piece.bytes.empty() && _piece.bytes.size() <= _piece.itemBytes,
                    EncodingFault::SizeOutOfRange);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupHeld>& _held) noexcept
+{
+  _archive.U32(_held.missingCount);
+  _archive.Require(_held.missingCount <= 2 * BACKUP_HELD_NAMES_MAX, EncodingFault::SizeOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupAnswer>& _answer) noexcept

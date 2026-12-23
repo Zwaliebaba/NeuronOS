@@ -33,7 +33,7 @@ template <> struct LastNumber<BackupStanding>
 
 template <> struct LastNumber<BackupTrouble>
 {
-  static constexpr BackupTrouble VALUE = BackupTrouble::StoreFailed;
+  static constexpr BackupTrouble VALUE = BackupTrouble::Changing;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskNameNode>& _asked) noexcept

@@ -14,6 +14,7 @@
 #pragma once
 
 #include "BrokerCore/Backup.h"
+#include "BrokerCore/Restoring.h"
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/EpochKeys.h"
@@ -84,6 +85,7 @@ private:
     OwnerDoor door;
     PairingDesk pairing;
     Backup backup;
+    Restoring restoring;
     LiftCarrier lifts;
   };
 

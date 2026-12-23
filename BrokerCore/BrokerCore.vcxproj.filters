@@ -6,6 +6,7 @@
     <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Recovering.cpp" />
+    <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Authority.cpp" />
     <ClCompile Include="Adopting.cpp" />
@@ -56,6 +57,7 @@
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
+    <ClInclude Include="Restoring.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Adopting.h" />

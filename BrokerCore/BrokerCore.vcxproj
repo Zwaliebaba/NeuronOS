@@ -185,6 +185,7 @@
     <ClCompile Include="PairingDesk.cpp" />
     <ClCompile Include="PeerSessions.cpp" />
     <ClCompile Include="Recovering.cpp" />
+    <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
@@ -204,6 +205,7 @@
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
+    <ClInclude Include="Restoring.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Adopting.h" />
@@ -251,6 +253,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\Sync\Sync.vcxproj">
+      <Project>{F02342F0-12D3-4299-9EC8-16829D0D9BAD}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Session\Session.vcxproj">
       <Project>{4DCF62AF-0232-4CC4-A56A-3F0E1508C184}</Project>

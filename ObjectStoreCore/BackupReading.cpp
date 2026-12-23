@@ -355,9 +355,57 @@ template <class Held, class Add>
 
 } // namespace
 
+namespace
+{
+
+/// A change and everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
+[[nodiscard]] bool HoldsWhole(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
+{
+  const HeldChange* change = _index.FindChange(_change);
+  if (change == nullptr)
+  {
+    return false;
+  }
+  if (!change->manifest)
+  {
+    const HeldObject* object = _index.FindObject(_change);
+    return object == nullptr || !object->creation.binding ||
+           _index.FindItem(Encoding::ItemKind::Component, object->creation.binding->component) != nullptr;
+  }
+  const HeldManifest* manifest = _index.FindManifest(*change->manifest);
+  if (manifest == nullptr || _index.FindItem(Encoding::ItemKind::Manifest, *change->manifest) == nullptr)
+  {
+    return false;
+  }
+  return std::ranges::all_of(manifest->chunks, [&_index](const Crypto::Hash256& _chunk)
+                             { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }) &&
+         std::ranges::all_of(manifest->epochs, [&_index](const Crypto::Hash256& _epoch)
+                             { return _index.FindItem(Encoding::ItemKind::EpochRecord, _epoch) != nullptr; });
+}
+
+[[nodiscard]] Encoding::BackupHeld HeldOf(const StoreIndex& _index, const Encoding::AskBackupHeld& _asked) noexcept
+{
+  Encoding::BackupHeld held;
+  for (const Crypto::Hash256& change : _asked.changes)
+  {
+    held.missingCount += HoldsWhole(_index, change) ? 0 : 1;
+  }
+  for (const Crypto::Hash256& record : _asked.records)
+  {
+    held.missingCount += _index.HoldsRecord(record) ? 0 : 1;
+  }
+  return held;
+}
+
+} // namespace
+
 Encoding::BackupAnswer AnswerForBackup(const StoreIndex& _index, const Encoding::BackupQuestion& _question, ItemReading& _reading,
                                        std::size_t _partBytesMax) noexcept
 {
+  if (const auto* held = std::get_if<Encoding::AskBackupHeld>(&_question))
+  {
+    return HeldOf(_index, *held);
+  }
   if (const auto* part = std::get_if<Encoding::AskBackupPart>(&_question))
   {
     return PartFrom(_index, part->from, _partBytesMax);

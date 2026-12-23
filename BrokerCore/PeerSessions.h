@@ -73,6 +73,9 @@ public:
   /// like a device that is no longer yours. Call SetPeers again when the log comes to name a device: keys the log names
   /// are a device's from then on, and no machine's.
   void SetMachines(std::span<const Encoding::KnownMachine> _machines) noexcept;
+  /// While quiet, no device of the identity is asked or reached: a device that came back from a backup and only reads
+  /// (ADR-083). Machines known by their keys, which the storage nodes are, are asked as ever.
+  void SetQuiet(bool _isQuiet) noexcept;
 
   /// Whether there is any way to a device.
   [[nodiscard]] bool HasAddress() const noexcept;
@@ -146,6 +149,7 @@ private:
   SessionProofs m_proofs;
   Session::Endpoint m_endpoint;
   std::optional<Encoding::PeerAddress> m_peerAddress;
+  bool m_isQuiet = false;
   std::optional<Encoding::PeerAddress> m_approver;
   std::vector<Crypto::Hash256> m_lifted;
   OnRequest m_onRequest;

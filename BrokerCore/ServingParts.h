@@ -31,6 +31,8 @@ namespace Neuron::BrokerCore
 class EpochKeys;
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
+class Restoring;
+
 struct ServingParts
 {
   Platform::Port& port;
@@ -42,6 +44,7 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
+  Restoring* restoring = nullptr;               // set once it is made: a device that came back from a backup
   EpochKeys* epochs = nullptr;                  // set once it is made, which takes the parts
   KeyLog::SpentEvents droppingKeyEvents{};      // what the commit under way has the store drop
   std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
