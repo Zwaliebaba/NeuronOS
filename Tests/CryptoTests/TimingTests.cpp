@@ -606,27 +606,53 @@ public:
     };
     std::vector<Listed> operations;
     std::vector<SecretOperation> judged;
-    const auto make = [](std::string _name, auto _buffers) -> SecretOperation
+    // The same key place every time, and the work in layers: one hash of the key, one HMAC with it, four HMACs as HKDF
+    // makes them, and HKDF as the library has it, as a copy of it here, with waits for speculation to end (Barrier) and
+    // with no loop over the pieces (Fixed).
+    static const std::array<std::uint8_t, 1> ONE_BYTE{1};
+    const auto work = [&](const std::string& _name, bool _isJudged, auto _run)
     {
-      return {.name = std::move(_name),
-              .secretBytes = 64,
-              .load = [_buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, _buffers->secret.begin()); },
-              .run = [_buffers] { _buffers->isDone = Crypto::HkdfExpand(_buffers->secret, {}, _buffers->output); },
-              .special = {}};
+      auto buffers = std::make_shared<DiagBuffers<64>>();
+      const auto made = [buffers, _run](std::string _full) -> SecretOperation
+      {
+        return {.name = std::move(_full),
+                .secretBytes = 64,
+                .load = [buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, buffers->secret.begin()); },
+                .run = [buffers, _run] { _run(*buffers); },
+                .special = {}};
+      };
+      operations.push_back({made(_name + "-byte0"), &byte0});
+      operations.push_back({made(_name + "-keys"), &keys});
+      if (_isJudged)
+      {
+        judged.push_back(made("judged-" + _name));
+      }
     };
-    const auto place = [&](const std::string& _name, auto _buffers)
-    {
-      operations.push_back({make(_name + "-keys", _buffers), &keys});
-      operations.push_back({make(_name + "-byte0", _buffers), &byte0});
-      judged.push_back(make("judged-" + _name, _buffers));
-    };
-    static DiagBuffers<64> fixedPlace;
-    place("shared", std::make_shared<DiagBuffers<64>>());
-    place("front16", std::make_shared<Front16>());
-    place("front64", std::make_shared<Front64>());
-    place("tail", std::make_shared<Tail>());
-    place("separate", std::shared_ptr<DiagBuffers<64>>(new DiagBuffers<64>()));
-    place("static", std::shared_ptr<DiagBuffers<64>>(&fixedPlace, [](DiagBuffers<64>*) {}));
+    work("lib", true, [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); });
+    work("copy", true, [](auto& _b) { _b.isDone = LocalExpand<Shape::Plain>(_b.secret, {}, _b.output); });
+    work("barrier", true, [](auto& _b) { _b.isDone = LocalExpand<Shape::Barrier>(_b.secret, {}, _b.output); });
+    work("fixed", true, [](auto& _b) { _b.isDone = LocalExpandFixed(_b.secret, {}, _b.output); });
+    work("hash", false, [](auto& _b) { _b.isDone = Crypto::Blake2b(_b.secret, std::span(_b.output).first(64)); });
+    work("hmac", false,
+         [](auto& _b)
+         {
+           const std::array<Piece, 3> message{Piece(), Piece(), Piece(ONE_BYTE)};
+           Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+         });
+    work("hmac4", false,
+         [](auto& _b)
+         {
+           Piece previous;
+           std::array<std::uint8_t, 1> counter{};
+           for (std::size_t block = 0; block < 3; ++block)
+           {
+             ++counter[0];
+             const std::array<Piece, 3> message{previous, Piece(), Piece(counter)};
+             const auto out = std::span(_b.output).subspan(block * 64).template first<Crypto::HMAC_BYTES>();
+             Crypto::HmacBlake2b(_b.secret, message, out);
+             previous = out;
+           }
+         });
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
                                      reinterpret_cast<std::uint64_t>(&local), reinterpret_cast<std::uint64_t>(&PointerAndLength),
