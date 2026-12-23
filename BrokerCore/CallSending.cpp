@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/Outside.h"
+#include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
@@ -166,6 +167,12 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
   const Crypto::Hash256& self = identity.Self();
   const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
 
+  // A device that came back from a backup only reads until the backup is judged: nothing of it leaves, and it decides
+  // nothing (BrokerCore/Restoring.h).
+  if (m_parts.restoring != nullptr && m_parts.restoring->IsReading())
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::EgressRefused));
+  }
   // What leaves is judged by the task it is of, and whoever asks is of that task, which is checked below.
   if (_asked.task && _asked.task != task)
   {

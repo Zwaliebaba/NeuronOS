@@ -27,9 +27,13 @@ namespace Neuron::Encoding
 // The names of the broker's kept values: a number, and zeros. No other name is the broker's (ADR-050).
 inline constexpr Crypto::Hash256 KEPT_DEVICE_KEYS{1};
 inline constexpr Crypto::Hash256 KEPT_TIME_FLOOR{2};
+// 3 and 4 are the owner's boxes (Encoding/OwnerRequest.h), and 6 is the machines that are known by their keys
+// (Encoding/KnownMachines.h).
+inline constexpr Crypto::Hash256 KEPT_MACHINE_KEYS{5};
 
 inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 2;
 inline constexpr std::size_t DEVICE_KEYS_BYTES_MAX = 4096;
+inline constexpr std::uint16_t MACHINE_KEYS_VERSION = 1;
 inline constexpr std::uint16_t TIME_FLOOR_VERSION = 1;
 inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 32;
 
@@ -83,12 +87,29 @@ struct DeviceKeys
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDeviceKeys(const DeviceKeys& _keys) noexcept;
 [[nodiscard]] std::expected<DeviceKeys, EncodingFault> ReadDeviceKeys(std::span<const std::uint8_t> _bytes) noexcept;
 
+/// The keys of a machine that is no device of anyone's yet (ADR-125): the ones it asks to be added with. It has no
+/// identity, no place in a log and no working key, so the record names none. Once the machine is a device its keys
+/// are in a DeviceKeys record, and this one is forgotten in the same commit.
+struct MachineKeys
+{
+  KeySealing sealing = KeySealing::Open;
+  /// One for each key of the group the machine signs with, in ascending order of algorithm.
+  std::vector<SigningSecret> signingKeys;
+  /// One for each key of the group it unwraps with, in the same order.
+  std::vector<SigningSecret> unwrappingKeys;
+
+  bool operator==(const MachineKeys&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteMachineKeys(const MachineKeys& _keys) noexcept;
+[[nodiscard]] std::expected<MachineKeys, EncodingFault> ReadMachineKeys(std::span<const std::uint8_t> _bytes) noexcept;
+
 /// The time floor as it was last made durable (Design/Identity.md, "When a suspension bites").
 struct TimeFloor
 {
   std::uint64_t timeNanoseconds = 0; // since 1970-01-01 00:00 UTC, never zero
-  /// The time a root key last lowered the floor to, or zero. A lowering is done once: done again at every start, it
-  /// would undo whatever raised the floor since.
+  /// The latest time that a lowering which was carried out states, or zero. A lowering is done once, and only one
+  /// that states a later time is done after it: done again at every start, it would undo whatever raised the floor since.
   std::uint64_t loweredToNanoseconds = 0;
 
   bool operator==(const TimeFloor&) const = default;

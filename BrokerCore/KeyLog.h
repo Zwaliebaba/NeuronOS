@@ -35,8 +35,9 @@
 namespace Neuron::BrokerCore
 {
 
-/// The certificates held at once (AGENTS.md R16). A device renews its own, so a log of a few devices gathers them slowly.
-inline constexpr std::size_t CERTIFICATES_MAX = 4096;
+/// How many working-key certificates one device key has room for (AGENTS.md R16). A device renews its own, and no other
+/// device can use up its room.
+inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
 
 class KeyLog
 {
@@ -73,6 +74,8 @@ public:
   /// The store did not drop them: they are named again with the next ones.
   void ReturnSpentEvents(SpentEvents&& _events) noexcept;
   [[nodiscard]] bool HasSpentEvents() const noexcept;
+  /// An event the store holds and this log could not take is named for the store to drop, like one that is spent.
+  void GiveUp(const Crypto::Hash256& _name) noexcept;
 
   /// Rises whenever the events held are others than before.
   [[nodiscard]] std::uint64_t Revision() const noexcept;
@@ -97,8 +100,14 @@ public:
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
   /// The devices that are yours and not removed, in ascending order.
   [[nodiscard]] std::vector<Crypto::Hash256> Members() const noexcept;
-  /// Yours, and neither removed nor suspended as far as is known here.
+  /// Yours, and neither removed nor suspended as far as is known here, nor withheld.
   [[nodiscard]] bool IsAccepted(const Crypto::Hash256& _device) const noexcept;
+  /// Devices that this one was told are suspended before it held the suspensions (ADR-125): a machine that joined by a
+  /// code, until its first sync. None of them is accepted, whatever the events say. An empty list ends it.
+  /// `_teller` is the device that said so, and whose log holds the suspensions.
+  void Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept;
+  [[nodiscard]] const std::vector<Crypto::Hash256>& Withheld() const noexcept;
+  [[nodiscard]] const Crypto::Hash256& WithheldBy() const noexcept;
 
   enum class Membership : std::uint8_t
   {
@@ -121,12 +130,19 @@ public:
   [[nodiscard]] std::vector<Crypto::Hash256> DevicesThatWithdraw() const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
+  /// Whether the device's key has signed as many certificates as are held of one device. Its next one finds no place,
+  /// and neither does whatever it signs under that one.
+  [[nodiscard]] bool IsCertificateRoomFull(const Crypto::Hash256& _device) const noexcept;
+  /// Whether a certificate is held or may still be taken: false when the device's room is full and it is not in it.
+  /// What names such a certificate as its signer's is left aside and not waited for (ADR-076).
+  [[nodiscard]] bool CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept;
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;
 
   /// A root key that was ever named, by the name of its group. Whether it still counts is in Judged().rootKeys.
   [[nodiscard]] const Encoding::KeyGroup* FindRootKey(const Crypto::Hash256& _name) const noexcept;
+
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 
@@ -176,17 +192,20 @@ private:
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_rootKeys;   // that were ever named, by name
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_deviceKeys; // the devices' signing keys, by name
   std::map<Crypto::Hash256, Encoding::WorkingKeyCertificate> m_certificates;
-  std::map<Crypto::Hash256, Crypto::Hash256> m_unwrappingDevices; // by the name of the group a device unwraps with
-  const Encoding::KeyGroup* m_recoveryKey = nullptr;              // in an event of m_events
-  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;    // by the name of the group
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;   // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;     // and its ways of wrapping
+  std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_unwrappingDevices; // by the group a device unwraps with, in ascending order
+  const Encoding::KeyGroup* m_recoveryKey = nullptr;                           // in an event of m_events
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;                 // by the name of the group
+  std::map<Crypto::Hash256, std::size_t> m_certificateCounts;                  // by the name of the device key that signed them
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;                // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;                  // and its ways of wrapping
   Rules::JudgedLog m_judged;
   std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
   std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority
   std::set<Crypto::Hash256> m_spent;      // held before, left out since, and not yet dropped by the store
   std::set<Crypto::Hash256> m_takenSince; // taken since the store last dropped, and still held
   std::uint64_t m_revision = 0;
+  std::vector<Crypto::Hash256> m_withheld;
+  Crypto::Hash256 m_withheldBy{};
   bool m_isJudged = true;
   bool m_isTakingFromOutside = false;
 };

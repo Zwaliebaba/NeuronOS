@@ -11,6 +11,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Platform/Event.h"
 #include "Platform/Identifiers.h"
@@ -48,7 +49,7 @@ class ObjectStorage
 {
 public:
   /// The port outlives this.
-  explicit ObjectStorage(Platform::Port& _port) noexcept;
+  explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX) noexcept;
 
   // ── The port's side ──
 
@@ -86,9 +87,18 @@ public:
   /// memory alone, and a write that an heir makes here moves it. Nothing is checked of it: a head that the object has no
   /// such write for is not given to anybody.
   void StateOrderHead(const Crypto::Hash256& _object, const Crypto::Hash256& _head) noexcept;
+  /// Who inherits from whom, which says whose writes move the heads (StoreIndex::StateHeirs).
+  void StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept;
   /// The changes of an object that nothing follows, or the one a broker stated in their place. Empty where no such
   /// object is held.
   [[nodiscard]] std::vector<Crypto::Hash256> HeadsFor(const Crypto::Hash256& _object) const noexcept;
+
+  // ── Reading back ──
+
+  /// Asks for the records that `_reading` lacks, as many at once as the port takes, and hands them to it as they come.
+  /// Asked again for the same one, it goes on. It is one at a time, and outlives its reading or ends it with StopReading.
+  void ReadFor(ItemReading& _reading) noexcept;
+  void StopReading() noexcept;
 
   // ── Answering ──
 
@@ -97,12 +107,19 @@ public:
   /// Everything taken so far. An answer that is made now may be given once IsDurable says so of this.
   [[nodiscard]] std::uint64_t Receipt() const noexcept;
   [[nodiscard]] bool IsDurable(std::uint64_t _receipt) const noexcept;
+  /// How many records there were when the store was opened. Each was read then, and every item held against its name.
+  [[nodiscard]] std::uint64_t OpenedCount() const noexcept;
+
+  /// Ends this as for a record that can't be read: an item was read back and is not what its name says.
+  void FailForItem() noexcept;
 
 private:
   using Records = std::vector<std::vector<std::uint8_t>>;
 
   void Fail(const StorageFailure& _failure) noexcept;
-  [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records, bool _isDrop) const noexcept;
+  /// Whether the records may be queued, and whether what they bring, `_heldBytes`, may be held.
+  [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records, std::uint64_t _heldBytes) const noexcept;
+  void TakeReadRecord(std::uint64_t _record, std::span<const std::uint8_t> _bytes) noexcept;
   void Queue(Records _records) noexcept;
 
   Platform::Port& m_port;
@@ -116,9 +133,14 @@ private:
   std::deque<std::vector<std::uint8_t>> m_waiting;
   std::uint64_t m_waitingBytes = 0;
   // Counts of records from the store's first on: taken here, handed to the port, and durable.
+  std::uint64_t m_openedCount = 0;
   std::uint64_t m_takenCount = 0;
   std::uint64_t m_writtenCount = 0;
   std::uint64_t m_durableCount = 0;
+  /// Where each record the port was handed is, in their order: record number 1 first.
+  std::vector<Platform::RecordPlace> m_places;
+  ItemReading* m_reading = nullptr;
+  std::deque<std::uint64_t> m_askedRecords; // of the port, which gives them in this order
 };
 
 } // namespace Neuron::ObjectStoreCore

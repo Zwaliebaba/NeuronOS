@@ -272,8 +272,10 @@ ALLOWED_DEPENDENCIES = {
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCoreTests": {"PlacementCore", "WorkspaceCore", "Merge", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCore": {"Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
+  # its own store's sync for a lost device from what a storage node holds (ADR-083). Otherwise it carries it unread.
+  "BrokerCore": {"Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCore": {"Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -287,7 +289,7 @@ ALLOWED_DEPENDENCIES = {
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Broker": {"BrokerCore", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Broker": {"BrokerCore", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

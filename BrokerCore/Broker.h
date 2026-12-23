@@ -6,20 +6,29 @@
 // It does one thing at a time and never waits. Nothing of varying shape is read before it is known who made it, except
 // by the readers in Encoding/, which are fuzzed.
 //
+// On a machine that is no device of anyone's yet the store holds no device keys. Then the broker starts without an
+// identity (BrokerCore/Joining.h; ADR-125): it serves nothing, and does the one thing that makes the machine a device.
+//
 // IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, and an epoch is a stub, so nothing that is
 // stored is encrypted. The broker says so on the console each time it starts.
 #pragma once
 
+#include "BrokerCore/Backup.h"
+#include "BrokerCore/Restoring.h"
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/EpochKeys.h"
 #include "BrokerCore/IdentityReader.h"
+#include "BrokerCore/Joining.h"
+#include "BrokerCore/LiftCarrier.h"
 #include "BrokerCore/OwnerDoor.h"
+#include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
 #include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/PeerAddress.h"
 #include "Platform/Event.h"
 #include "Platform/Port.h"
@@ -40,7 +49,7 @@ namespace Neuron::BrokerCore
 inline constexpr std::uint32_t EXIT_STOPPED = 0;     // it was asked to
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1; // its start or its identity is not one it can serve with
 inline constexpr std::uint32_t EXIT_LOST = 2;        // it no longer knows where its signing chain ends
-inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key, and starts again to serve under it
+inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key or has become a device, and starts again to serve as that
 
 class Broker final : public Platform::Program
 {
@@ -76,11 +85,20 @@ private:
     CallSending sending;
     StoreQuestions storeQuestions;
     OwnerDoor door;
+    PairingDesk pairing;
+    Backup backup;
+    Restoring restoring;
+    LiftCarrier lifts;
     TaskDecisions tasks;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
   void OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept;
+  void StartWithoutIdentity() noexcept;
+  void BeginJoining(const Encoding::MachineKeys& _keys) noexcept;
+  void FailToStart(std::string_view _reason) noexcept;
+  void RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept;
+  void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   void TakeCalls() noexcept;
   void TakeLauncherCall(const Ipc::CallArrived& _call) noexcept;
@@ -101,6 +119,7 @@ private:
   std::unique_ptr<Neighbor> m_runtime;
   std::unique_ptr<IdentityReader> m_reader;
   std::unique_ptr<Service> m_service;                        // there once the identity has been read
+  std::unique_ptr<Joining> m_joining;                        // in its place where the store holds no identity
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before that
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

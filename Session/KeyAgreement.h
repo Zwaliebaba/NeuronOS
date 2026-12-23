@@ -26,8 +26,8 @@ namespace Neuron::Session
 /// What an end has when its handshake is done.
 struct Agreed
 {
-  Crypto::Hash256 device{};
-  std::vector<std::uint8_t> proof; // that the other end showed for being that device
+  PeerName peer;
+  std::vector<std::uint8_t> proof; // that the other end showed for being that peer
   Crypto::SessionKeys keys;
   std::vector<std::uint8_t> finish; // which the starter has to send, and which is empty at the answerer
 };
@@ -46,10 +46,10 @@ public:
   /// The starter's hello, or the answerer's reply. The same bytes every time, for as often as they have to be sent.
   [[nodiscard]] const std::vector<std::uint8_t>& Message() const noexcept;
 
-  /// Reads the reply, and writes the finish if it is from the device that was asked for. The finish names this device, so
+  /// Reads the reply, and writes the finish if it is from the peer that was asked for. The finish names this machine, so
   /// it is written for nobody else.
   [[nodiscard]] std::optional<Agreed> TakeReply(std::span<const std::uint8_t> _reply, Encoding::ConnectionId _answererId,
-                                                const Crypto::Hash256& _askedFor) noexcept;
+                                                const PeerName& _askedFor) noexcept;
   /// Reads the finish. One that is not authentic changes nothing. One that is, and shows nothing, ends the handshake.
   [[nodiscard]] std::optional<Agreed> TakeFinish(std::span<const std::uint8_t> _finish) noexcept;
   /// Whether no message can bring anything any more.
@@ -62,7 +62,7 @@ public:
 private:
   struct Shown
   {
-    Crypto::Hash256 device{};
+    PeerName peer;
     std::vector<std::uint8_t> proof;
   };
 
@@ -74,7 +74,7 @@ private:
                            std::span<const std::uint8_t> _hello) noexcept;
   [[nodiscard]] std::vector<std::uint8_t> OwnIntroduction() const noexcept;
   /// Whose introduction it is, when it is about this connection and the proof fits the key the handshake showed.
-  [[nodiscard]] std::optional<Shown> ShownBy(const Crypto::Handshake& _handshake,
+  [[nodiscard]] std::optional<Shown> ShownBy(HandshakeRole _role, const Crypto::Handshake& _handshake,
                                              std::span<const std::uint8_t> _introduction) const noexcept;
 
   SessionIdentity& m_identity;

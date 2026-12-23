@@ -168,6 +168,7 @@
     <ClInclude Include="KeyAgreement.h" />
     <ClInclude Include="OutgoingMessage.h" />
     <ClInclude Include="PathEstimate.h" />
+    <ClInclude Include="PeerName.h" />
     <ClInclude Include="Randomness.h" />
     <ClInclude Include="RequestWindow.h" />
     <ClInclude Include="SessionEvent.h" />

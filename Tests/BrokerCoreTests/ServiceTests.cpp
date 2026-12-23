@@ -175,11 +175,15 @@ public:
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("no independent expert has reviewed"); }));
   }
 
-  TEST_METHOD(AStoreWithoutKeys)
+  TEST_METHOD(AStoreWithoutKeysIsThatOfAMachineThatIsNoDeviceYet)
   {
+    // It starts, and serves nothing (ADR-125; KnownMachineTests has the rest).
     Scene scene;
     scene.Store().brokerValues.clear();
-    EndsWith(scene, "no device keys");
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("no device of anyone's yet"); }));
+    Assert::IsFalse(scene.machine.At(0).exitStatus.has_value());
+    Assert::IsFalse(scene.machine.HasSaid("The identity broker is ready. "));
   }
 
   TEST_METHOD(KeysThatDoNotRead)

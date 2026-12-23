@@ -40,7 +40,8 @@ Under algorithm number 3, `EcdsaP256`:
   SHA-256, and a null `TPMT_TK_HASHCHECK`. The result is a `TPMT_SIGNATURE` with `sigAlg`
   `TPM_ALG_ECDSA`, whose `signatureR` and `signatureS` are padded the same way to make r and s. A
   `sigAlg`, `hash` or length other than these is refused, not converted.
-- **Through Windows**, with the Microsoft Platform Crypto Provider, `NCryptSignHash` on an
+- **Through Windows**, with the Microsoft Platform Crypto Provider and no other
+  ([ADR-105](ADR-105-reaching-the-tpm-through-windows.md)), `NCryptSignHash` on an
   `ECDSA_P256` key with the 32 bytes gives r and s as 64 bytes already. `NCryptExportKey` with
   `BCRYPT_ECCPUBLIC_BLOB` gives a `BCRYPT_ECCKEY_BLOB` header, whose `dwMagic` is
   `BCRYPT_ECDSA_PUBLIC_P256_MAGIC` and `cbKey` is 32, and then x and y. 0x04 goes in front. The port

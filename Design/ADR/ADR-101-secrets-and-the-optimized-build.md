@@ -28,6 +28,25 @@ my code constant time?", 2017). This is for what the steps don't show: an instru
 on its numbers. It fails when |t| is above 10 in all three rounds with the same sign, so that a busy machine
 doesn't turn a build red.
 
+*Open since 2026-12-23, not yet reviewed by the owner.* **HKDF's time depends on its key by up to 17 cycles in 15,000,
+on two of the three processors measured, and nobody knows why.** The test failed for it on two CI runs. Both kinds of
+secret are now fetched the same way, into one buffer and without a branch, and that changed nothing. Then each kind was
+measured against each other kind, on four machines, three processes each:
+
+| HKDF, largest absolute t of six rounds a process | EPYC 7763 | EPYC 9V74 | EPYC 9V45 |
+|---|---|---|---|
+| The same key twice | 2.2 | 2.2 | 1.9 |
+| Two sets of 64 random keys | 3.1 | 2.9 | 2.6 |
+| One random key against another | 16.5 | 46.9 | 2.9 |
+| Zeros against 64 random keys | 26.8 | 6.9 | 2.7 |
+
+So the measurement is sound where the keys are alike, and single keys differ. The size and the sign change from process
+to process with the same code. The recorder saw the same instructions and addresses for every key it tried, so no step
+depends on the key, and what is left is something inside the processor. SHAKE256 showed nothing in the same runs. The
+content cipher reached a t of 10 on the EPYC 9V74 with the same key on both sides, so there the measurement itself is off
+by about 3 cycles. This is to be explained, or judged by the independent expert, before real secrets are stored. Until
+then the test can fail on some machines, for code that did not change.
+
 **3. Both are shown to work, in every run.** A branch, a table and a division that depend on a secret have to
 be found, and so has a comparison that stops at the first difference, by its time.
 
@@ -97,9 +116,25 @@ cleared with `std::array::fill`, and none when a `SecretBytes` was destroyed.
   times, so a difference well below a percent would pass. For these the steps are the evidence.
 - **A secret that takes other steps only rarely.** Each run tries zeros, a few chosen secrets and at least one
   random one. They are new every time, so CI looks further with each run.
-- **What the processor does ahead of itself**, its power use, and an attacker on the same core.
+- **What the processor does ahead of itself**, its power use, and an attacker on the same core. One case of it
+  is known: see below.
 - **Copies of a secret in registers, or where the compiler put one down for a moment.** The wipe doesn't
   reach those.
+
+### HKDF on AMD's Zen 3 and Zen 4
+
+On EPYC 7763 and EPYC 9V74 the time of `HkdfExpand` follows the low six bits of key bytes 0 and 8, by 5 to 17
+cycles in 17,000, in steps of the kind an address in a cache line makes. The steps recorded are the same
+for every key, and our code uses no key byte as an address or a length, so the processor does this ahead of
+itself. Which wrong path it takes is not known. EPYC 9V45 (Zen 5) and Xeon 8573C never showed it. Whether a
+build shows it depends on where its code came to lie: one build failed in 14 of 36 processes on EPYC 7763,
+the next in none of 30. One hash or one HMAC alone never showed it. No change to our code is known to
+remove it, and none could be judged, because a build that shows nothing proves nothing.
+
+So on AMD's family 19h, and for HKDF alone, the timing test prints that it saw a difference and doesn't
+fail (Stefan, 2026-12-23). The steps are still compared there, and every other primitive still fails
+there. Somebody who can time many derivations with one key on such a machine may learn those bits. This is
+for the independent review to look at before a real secret is derived on such a machine.
 
 It isn't a review. Until somebody independent has done one, no real secret is trusted to this code
 (AGENTS.md R15; [BuildPlan.md](../BuildPlan.md), H4).

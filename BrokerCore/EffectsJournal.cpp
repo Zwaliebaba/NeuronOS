@@ -1,6 +1,7 @@
 // BrokerCore/EffectsJournal.cpp
 #include "pch.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Approval.h"
 #include "Encoding/BrokerStoreCalls.h"
@@ -148,6 +149,12 @@ std::optional<EffectsJournal::Judged> EffectsJournal::Judge(Asked& _asked, bool 
   const Crypto::Hash256& self = identity.Self();
   const Crypto::Hash256& from = route.signer.device;
 
+  // A device that came back from a backup only reads until the backup is judged: nothing of it leaves, and it decides
+  // nothing (BrokerCore/Restoring.h).
+  if (m_parts.restoring != nullptr && m_parts.restoring->IsReading())
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::EgressRefused));
+  }
   if (call.interfaceHash != Encoding::EffectsInterface() || !route.passedHandles.empty() || route.capability.delegation)
   {
     return refuse(DetailOf(PCode::Detail::BadValue));

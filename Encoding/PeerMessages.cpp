@@ -51,6 +51,66 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require((_answer.outcome == PCode::Outcome::Done) == !_answer.grant.empty(), EncodingFault::Contradiction);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingCommit>& _commit) noexcept
+{
+  _archive.U32(_commit.number);
+  _archive.Require(_commit.number < PAIRING_NUMBER_END, EncodingFault::UnknownNumber);
+  DescribeName(_archive, _commit.commitment);
+}
+
+template <class Archive> void DescribeRandom(Archive& _archive, typename Archive::template Field<PairingRandom>& _random) noexcept
+{
+  for (auto& octet : _random)
+  {
+    _archive.U8(octet);
+  }
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingOpen>& _open) noexcept
+{
+  Describe(_archive, _open.signingKeys);
+  Describe(_archive, _open.unwrappingKeys);
+  DescribeRandom(_archive, _open.joinerRandom);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingFetch>& _fetch) noexcept
+{
+  _archive.U64(_fetch.start);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingChallenge>& _challenge) noexcept
+{
+  DescribeName(_archive, _challenge.identity);
+  DescribeRandom(_archive, _challenge.approverRandom);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PairingOpened>& /*_opened*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PairingLog>& _log) noexcept
+{
+  _archive.Flag(_log.isAdded);
+  _archive.List(_log.events, 0, PAIRING_EVENTS_MAX, [&_archive](auto& _event) { Describe(_archive, _event); });
+  _archive.Flag(_log.isLast);
+  _archive.Require(_log.isAdded || (_log.events.empty() && !_log.isLast), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerKeyEvents>& _sent) noexcept
+{
+  _archive.List(_sent.events, 1, PAIRING_EVENTS_MAX, [&_archive](auto& _event) { Describe(_archive, _event); });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerKeyEventsTaken>& /*_taken*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerBackup>& _asked) noexcept
+{
+  _archive.Bytes(_asked.request, 1, PEER_BACKUP_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerBackupAnswer>& _answered) noexcept
+{
+  _archive.Bytes(_answered.answer, 1, PEER_BACKUP_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

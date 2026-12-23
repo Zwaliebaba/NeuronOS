@@ -4,6 +4,10 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
+    <ClCompile Include="BackupDesk.cpp" />
+    <ClCompile Include="BackupReading.cpp" />
+    <ClCompile Include="BackupRecords.cpp" />
+    <ClCompile Include="BackupMessages.cpp" />
     <ClCompile Include="Approval.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
@@ -18,9 +22,14 @@
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="KnownMachines.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="NodeCalls.cpp" />
+    <ClCompile Include="ServedMachines.cpp" />
+    <ClCompile Include="NodeRecord.cpp" />
     <ClCompile Include="OwnerRequest.cpp" />
+    <ClCompile Include="PairingRequest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="PeerMessages.cpp" />
     <ClCompile Include="RuntimeBrokerCalls.cpp" />
@@ -39,9 +48,18 @@
     <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="PairingRequest.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
+    <ClInclude Include="BackupBook.h" />
+    <ClInclude Include="RecoveryNote.h" />
+    <ClInclude Include="BackupDesk.h" />
+    <ClInclude Include="BackupReading.h" />
+    <ClInclude Include="BackupRecordLayouts.h" />
+    <ClInclude Include="BackupRecords.h" />
+    <ClInclude Include="BackupLayouts.h" />
+    <ClInclude Include="BackupMessages.h" />
     <ClInclude Include="Approval.h" />
     <ClInclude Include="ApprovalLayouts.h" />
     <ClInclude Include="BrokerGateCalls.h" />
@@ -60,9 +78,13 @@
     <ClInclude Include="KeptCalls.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />
+    <ClInclude Include="KnownMachines.h" />
     <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
+    <ClInclude Include="NodeCalls.h" />
+    <ClInclude Include="ServedMachines.h" />
+    <ClInclude Include="NodeRecord.h" />
     <ClInclude Include="OwnerRequest.h" />
     <ClInclude Include="PeerAddress.h" />
     <ClInclude Include="PieceAssembly.h" />

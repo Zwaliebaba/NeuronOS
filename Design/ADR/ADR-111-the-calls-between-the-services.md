@@ -172,6 +172,8 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 7 Read a kept value | name | optionally bytes |
 | 8 List kept values | the name to start after, or zeros | names; last, flag |
 | 9 Read the sync state | object, name; a list of devices, at least one | how many changes, its creation among them, eight bytes; for each device how many of them it lacks, eight bytes |
+| 10 State what is pinned | a list of tasks, the one that matters most first: task, name; its objects, names; how much they may take, eight bytes; how much everything else may, eight bytes | nothing. It takes the place of what was stated before ([ADR-117](ADR-117-what-a-cache-device-keeps.md)) |
+| 11 Read whether a task is ready offline | task, name | 1 ready, 2 arriving, 3 key missing, 4 over budget or 5 unknown; how many items it needs and how many are ready, eight bytes each; a list of at most 64 missing keys: object, name; epoch, name |
 
 **Store to runtime**
 
@@ -179,6 +181,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 |---|---|---|
 | 1 An object changed | object, name; how many changes | none |
 | 2 The sync state changed | object, name | none |
+| 3 A pinned task became ready offline, or stopped being it | task, name | none |
 
 **Runtime to placement**
 
@@ -211,6 +214,7 @@ What these say is in [ADR-094](ADR-094-how-placement-chooses-and-says-why.md). A
 | 12 Read writes | object, name; how many to pass over | a list of changes, bytes, in the order the store took them; how many it holds, eight bytes; last, flag ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 | 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which the item of every link is held |
 | 14 State where an order ends | object, name; a write of it or the object, name | nothing. The store gives this as the object's one head to whoever reads it, and keeps no record of it ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
+| 15 State the heirs | optionally this device, name ([ADR-117](ADR-117-what-a-cache-device-keeps.md)); every removed device that has an heir: device, name; heir, name; start, 8 bytes, the last number on the removed device's chain whose writes count | nothing. It takes the place of what was stated before, and the store keeps no record of it. In an object that one device decides or writes, only the writes of the line from that device to its last heir move the heads ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 
 **Store to broker**
 
@@ -263,7 +267,7 @@ object: capability, and interface, name; or 3 a watched object, name.
 
 ## How it was tested
 
-- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 97 samples, at least
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 132 samples, at least
   one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
 - **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
   changes of every byte. The rules a call has beyond that are broken one at a time.

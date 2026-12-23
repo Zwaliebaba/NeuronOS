@@ -152,6 +152,10 @@
     </ClCompile>
     <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="Adopting.cpp" />
+    <ClCompile Include="Backup.cpp" />
+    <ClCompile Include="BackupEgress.cpp" />
+    <ClCompile Include="BackupPermits.cpp" />
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
     <ClCompile Include="CallSending.cpp" />
@@ -166,19 +170,30 @@
     <ClCompile Include="IdentityReader.cpp" />
     <ClCompile Include="IdentityDesk.cpp" />
     <ClCompile Include="IdentityView.cpp" />
+    <ClCompile Include="Joiner.cpp" />
+    <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
+    <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="LogSyncs.cpp" />
+    <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
+    <ClCompile Include="NodeHost.cpp" />
+    <ClCompile Include="NodeReader.cpp" />
+    <ClCompile Include="NodeServing.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
+    <ClCompile Include="PairingDesk.cpp" />
     <ClCompile Include="PeerSessions.cpp" />
+    <ClCompile Include="Recovering.cpp" />
+    <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
+    <ClCompile Include="StoredKeyEvents.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
     <ClCompile Include="TaskDecisions.cpp" />
@@ -187,9 +202,20 @@
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Joiner.h" />
+    <ClInclude Include="Joining.h" />
+    <ClInclude Include="LiftCarrier.h" />
+    <ClInclude Include="MachineSigner.h" />
+    <ClInclude Include="PairingDesk.h" />
+    <ClInclude Include="Recovering.h" />
+    <ClInclude Include="Restoring.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="Adopting.h" />
+    <ClInclude Include="Backup.h" />
+    <ClInclude Include="BackupEgress.h" />
+    <ClInclude Include="BackupPermits.h" />
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />
     <ClInclude Include="CallSending.h" />
@@ -210,6 +236,9 @@
     <ClInclude Include="LogSyncs.h" />
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
+    <ClInclude Include="NodeHost.h" />
+    <ClInclude Include="NodeReader.h" />
+    <ClInclude Include="NodeServing.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />
     <ClInclude Include="OwnerDoor.h" />
@@ -219,8 +248,10 @@
     <ClInclude Include="SessionProofs.h" />
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
+    <ClInclude Include="StoredKeyEvents.h" />
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
+    <ClInclude Include="TakenMessages.h" />
     <ClInclude Include="TaskDecisions.h" />
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="Unwrapper.h" />
@@ -229,6 +260,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\Sync\Sync.vcxproj">
+      <Project>{F02342F0-12D3-4299-9EC8-16829D0D9BAD}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Session\Session.vcxproj">
       <Project>{4DCF62AF-0232-4CC4-A56A-3F0E1508C184}</Project>

@@ -9,6 +9,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
 #include "ObjectStoreCore/ChainShape.h"
+#include "ObjectStoreCore/ItemFetching.h"
 #include "PCode/Outcome.h"
 
 #include <algorithm>
@@ -54,38 +55,6 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
     return Crypto::HashOf(Crypto::HashKind::KeyEvent, _record.record);
   }
   return Encoding::NameOf(Encoding::Credential{.kind = CredentialKindOf(_record.kind), .item = _record.record, .signatures = {}});
-}
-
-[[nodiscard]] Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept
-{
-  switch (_kind)
-  {
-  case Sync::NeededKind::Manifest:
-    return Encoding::ItemKind::Manifest;
-  case Sync::NeededKind::Component:
-    return Encoding::ItemKind::Component;
-  case Sync::NeededKind::Epoch:
-    return Encoding::ItemKind::EpochRecord;
-  case Sync::NeededKind::Chunk:
-    break;
-  }
-  return Encoding::ItemKind::Chunk;
-}
-
-[[nodiscard]] std::size_t CeilingOf(Sync::NeededKind _kind) noexcept
-{
-  switch (_kind)
-  {
-  case Sync::NeededKind::Manifest:
-    return Encoding::MANIFEST_BYTES_MAX;
-  case Sync::NeededKind::Epoch:
-    return Encoding::EPOCH_RECORD_BYTES_MAX;
-  case Sync::NeededKind::Chunk:
-    return Encoding::CHUNK_BYTES_MAX;
-  case Sync::NeededKind::Component:
-    break;
-  }
-  return Encoding::ITEM_BYTES_MAX;
 }
 
 } // namespace
@@ -530,10 +499,11 @@ void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
 
 void SyncRound::FinishPage() noexcept
 {
-  if (m_list == Sync::RecordList::KeyEvents && m_startOverCount != m_cursors.startOverCount)
+  if (m_startOverCount != m_cursors.startOverCount)
   {
-    // What was kept from this list has what was passed over count again: the cursor stays at the beginning, and
-    // the list is read once more.
+    // The log gained an event while this list was read, and what was passed over counts again: the cursor stays at
+    // the beginning, and the list is read once more. That holds for the credentials too, since one whose device the
+    // log did not know was set aside, and a withdrawal that is missed leaves its approval counting (ADR-076).
     m_isCursorHeld = true;
     m_hasNotYet = true;
   }
@@ -562,6 +532,9 @@ void SyncRound::FinishPage() noexcept
   }
   else
   {
+    // A view is fresh only when the credentials were read to their end too: a withdrawal is one of them, and a round
+    // that stopped short of it has not heard what the other device knows (ADR-050).
+    m_hasReadLog = m_hasReadLog && !m_isCursorHeld && (m_isLastPage || m_page.empty());
     m_phase = Phase::ReadScope;
   }
   m_page.clear();
@@ -741,27 +714,26 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
   }
 }
 
-void SyncRound::ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept
+void SyncRound::ReadManifestOf(BatchChange& _change, const HeldManifest& _manifest) noexcept
 {
   _change.isManifestRead = true;
   const auto* write = std::get_if<Encoding::WriteObject>(&_change.change.body);
-  const auto manifest = Encoding::ReadManifest(_manifest);
-  if (write == nullptr || !manifest || manifest->object != write->object || manifest->device != _change.change.signer.device ||
-      manifest->number != _change.change.place.number)
+  if (write == nullptr || _manifest.object != write->object || _manifest.device != _change.change.signer.device ||
+      _manifest.number != _change.change.place.number)
   {
     _change.isUndeliverable = true; // it is not this change's manifest, whatever its name
     return;
   }
-  for (const Encoding::ManifestChunk& chunk : manifest->chunks)
+  if (!Index().IsCacheStore()) // which fetches the chunks it wants one by one (ObjectStoreCore/ContentKeeping.h)
   {
-    if (Index().FindItem(Encoding::ItemKind::Chunk, chunk.address) == nullptr &&
-        !std::ranges::contains(_change.lackingChunks, chunk.address))
+    std::ranges::copy_if(_manifest.chunks, std::back_inserter(_change.lackingChunks),
+                         [this](const Crypto::Hash256& _chunk) { return Index().FindItem(Encoding::ItemKind::Chunk, _chunk) == nullptr; });
+  }
+  for (const Crypto::Hash256& epoch : _manifest.epochs)
+  {
+    if (Index().FindEpochObject(epoch) == nullptr)
     {
-      _change.lackingChunks.push_back(chunk.address);
-    }
-    if (Index().FindEpochObject(chunk.epoch) == nullptr && !std::ranges::contains(_change.lackingEpochs, chunk.epoch))
-    {
-      _change.lackingEpochs.push_back(chunk.epoch);
+      _change.lackingEpochs.push_back(epoch);
     }
   }
 }
@@ -832,11 +804,15 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
     }
     if (!change.isManifestRead)
     {
-      const std::vector<std::uint8_t>* held = index.FindItem(Encoding::ItemKind::Manifest, write->manifest);
-      const auto fetched = m_manifests.find(write->manifest);
-      if (held != nullptr || fetched != m_manifests.end())
+      if (const HeldManifest* held = index.FindManifest(write->manifest))
       {
-        ReadManifestOf(change, held != nullptr ? *held : fetched->second);
+        ReadManifestOf(change, *held);
+      }
+      else if (const auto fetched = m_manifests.find(write->manifest); fetched != m_manifests.end())
+      {
+        // One that does not read is no device's and no object's, and so not this change's.
+        const auto manifest = Encoding::ReadManifest(fetched->second);
+        ReadManifestOf(change, manifest ? ManifestAsHeld(*manifest) : HeldManifest{});
       }
       else if (manifestBytes <= ROUND_MANIFEST_BYTES_MAX)
       {
@@ -847,14 +823,18 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
     {
       continue;
     }
-    std::erase_if(change.lackingChunks,
-                  [&index](const Crypto::Hash256& _chunk) { return index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
-    for (const Crypto::Hash256& chunk : change.lackingChunks)
+    // From the end, and no further than one question has room for. A version may name tens of thousands of chunks, and
+    // looking at all of them for every question would cost more than fetching them.
+    std::vector<Crypto::Hash256>& lacking = change.lackingChunks;
+    for (std::size_t left = lacking.size(); left != 0 && m_wanted.size() != Sync::WANTED_PIECES_MAX; --left)
     {
-      const bool isWaiting = std::ranges::any_of(
-        m_toKeep, [&chunk](const auto& _kept)
-        { return _kept.first == Encoding::ItemKind::Chunk && Encoding::NameOfItem(_kept.first, _kept.second) == chunk; });
-      if (!isWaiting && itemBytes <= ROUND_ITEM_BYTES_MAX)
+      const Crypto::Hash256 chunk = lacking[left - 1];
+      if (index.FindItem(Encoding::ItemKind::Chunk, chunk) != nullptr)
+      {
+        lacking[left - 1] = lacking.back();
+        lacking.pop_back();
+      }
+      else if (!IsWaitingForRoom(Encoding::ItemKind::Chunk, chunk) && itemBytes <= ROUND_ITEM_BYTES_MAX)
       {
         want(change, found->first, Sync::NeededKind::Chunk, chunk, 0);
       }
@@ -863,10 +843,7 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
     std::erase_if(change.lackingEpochs, [&index](const Crypto::Hash256& _epoch) { return index.FindEpochObject(_epoch) != nullptr; });
     for (const Crypto::Hash256& epoch : change.lackingEpochs)
     {
-      const bool isWaiting = std::ranges::any_of(
-        m_toKeep, [&epoch](const auto& _kept)
-        { return _kept.first == Encoding::ItemKind::EpochRecord && Encoding::NameOfItem(_kept.first, _kept.second) == epoch; });
-      if (!isWaiting && itemBytes <= ROUND_ITEM_BYTES_MAX)
+      if (!IsWaitingForRoom(Encoding::ItemKind::EpochRecord, epoch) && itemBytes <= ROUND_ITEM_BYTES_MAX)
       {
         want(change, found->first, Sync::NeededKind::Epoch, epoch, 0);
       }
@@ -987,17 +964,22 @@ void SyncRound::TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept
     }
     return;
   }
-  m_toKeep.emplace_back(ItemKindOf(_key.first), std::move(_item.bytes));
+  m_toKeep.push_back({.kind = ItemKindOf(_key.first), .name = _key.second, .bytes = std::move(_item.bytes)});
   const bool wasStalled = m_isStalled;
   static_cast<void>(KeepWaitingItems());
   m_isStalled = wasStalled; // it is tried again before the batch is committed
+}
+
+bool SyncRound::IsWaitingForRoom(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept
+{
+  return std::ranges::any_of(m_toKeep, [_kind, &_name](const WholeItem& _item) { return _item.kind == _kind && _item.name == _name; });
 }
 
 bool SyncRound::KeepWaitingItems() noexcept
 {
   while (!m_toKeep.empty())
   {
-    const auto kept = m_storage.KeepItem(m_toKeep.back().first, m_toKeep.back().second);
+    const auto kept = m_storage.KeepItem(m_toKeep.back().kind, m_toKeep.back().bytes);
     if (!kept && kept.error().fault == StoreFault::TooMuchWaiting)
     {
       m_isStalled = true;

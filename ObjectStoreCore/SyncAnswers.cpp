@@ -242,82 +242,37 @@ struct Carried
   return fetched;
 }
 
-/// The items a change leads to, looked up once for a request that asks for several of one manifest's chunks.
-class NeededItems
+/// The item a piece is wanted of, if the change it names does lead to it and it is here.
+[[nodiscard]] const HeldItem* FindNeeded(const StoreIndex& _index, const Sync::WantedPiece& _wanted, const HeldChange& _change) noexcept
 {
-public:
-  explicit NeededItems(const StoreIndex& _index) noexcept
-    : m_index(_index)
+  bool isNamed = false;
+  const HeldManifest* manifest = _change.manifest ? _index.FindManifest(*_change.manifest) : nullptr;
+  switch (_wanted.kind)
   {
-  }
-
-  /// The item a piece is wanted of, if the change it names is here and does lead to it.
-  [[nodiscard]] const std::vector<std::uint8_t>* Find(const Sync::WantedPiece& _wanted, const HeldChange& _change) noexcept
+  case Sync::NeededKind::Manifest:
+    isNamed = _change.manifest == _wanted.name;
+    break;
+  case Sync::NeededKind::Chunk:
+    isNamed = manifest != nullptr && std::ranges::binary_search(manifest->chunks, _wanted.name);
+    break;
+  case Sync::NeededKind::Epoch:
+    isNamed = manifest != nullptr && std::ranges::binary_search(manifest->epochs, _wanted.name);
+    break;
+  case Sync::NeededKind::Component:
   {
-    switch (_wanted.kind)
-    {
-    case Sync::NeededKind::Manifest:
-      return _change.manifest == _wanted.name ? m_index.FindItem(Encoding::ItemKind::Manifest, _wanted.name) : nullptr;
-    case Sync::NeededKind::Chunk:
-      return _change.manifest && ChunksOf(*_change.manifest).contains(_wanted.name)
-               ? m_index.FindItem(Encoding::ItemKind::Chunk, _wanted.name)
-               : nullptr;
-    case Sync::NeededKind::Epoch:
-      return _change.manifest && EpochsOf(*_change.manifest).contains(_wanted.name)
-               ? m_index.FindItem(Encoding::ItemKind::EpochRecord, _wanted.name)
-               : nullptr;
-    case Sync::NeededKind::Component:
-      break;
-    }
-    const HeldObject* object = _change.manifest ? nullptr : m_index.FindObject(_wanted.change);
-    const bool isNamed = object != nullptr && object->creation.binding && object->creation.binding->component == _wanted.name;
-    return isNamed ? m_index.FindItem(Encoding::ItemKind::Component, _wanted.name) : nullptr;
+    const HeldObject* object = _change.manifest ? nullptr : _index.FindObject(_wanted.change);
+    isNamed = object != nullptr && object->creation.binding && object->creation.binding->component == _wanted.name;
+    break;
   }
-
-private:
-  [[nodiscard]] const std::set<Crypto::Hash256>& ChunksOf(const Crypto::Hash256& _manifest) noexcept
-  {
-    Read(_manifest);
-    return m_chunks[_manifest];
   }
+  return isNamed ? _index.FindItem(ItemKindOf(_wanted.kind), _wanted.name) : nullptr;
+}
 
-  [[nodiscard]] const std::set<Crypto::Hash256>& EpochsOf(const Crypto::Hash256& _manifest) noexcept
-  {
-    Read(_manifest);
-    return m_epochs[_manifest];
-  }
-
-  void Read(const Crypto::Hash256& _manifest) noexcept
-  {
-    if (m_chunks.contains(_manifest))
-    {
-      return;
-    }
-    std::set<Crypto::Hash256>& chunks = m_chunks[_manifest];
-    std::set<Crypto::Hash256>& epochs = m_epochs[_manifest];
-    if (const std::vector<std::uint8_t>* bytes = m_index.FindItem(Encoding::ItemKind::Manifest, _manifest))
-    {
-      if (const auto manifest = Encoding::ReadManifest(*bytes))
-      {
-        for (const Encoding::ManifestChunk& chunk : manifest->chunks)
-        {
-          chunks.insert(chunk.address);
-          epochs.insert(chunk.epoch);
-        }
-      }
-    }
-  }
-
-  const StoreIndex& m_index;
-  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_chunks;
-  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_epochs;
-};
-
-[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried) noexcept
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried,
+                                      ItemReading& _reading) noexcept
 {
   Sync::ItemsFetched fetched;
   Fill fill;
-  NeededItems needed(_index);
   for (const Sync::WantedPiece& wanted : _request.wanted)
   {
     if (fill.IsFull())
@@ -328,20 +283,21 @@ private:
     const HeldChange* change = _index.FindChange(wanted.change);
     const bool mayBeSent =
       change != nullptr && _carried.shared.MayBeSent(wanted.change, *change) && !_carried.shared.IsOnlyDescribed(change->object);
-    const std::vector<std::uint8_t>* item = mayBeSent ? needed.Find(wanted, *change) : nullptr;
-    if (item == nullptr || wanted.offsetBytes >= item->size())
+    const HeldItem* item = mayBeSent ? FindNeeded(_index, wanted, *change) : nullptr;
+    if (item == nullptr || wanted.offsetBytes >= item->itemBytes)
     {
       continue;
     }
     const std::size_t pieceBytes =
-      std::min({item->size() - wanted.offsetBytes, Sync::PIECE_BYTES_MAX, std::max<std::size_t>(fill.Room(), 1)});
-    const auto first = item->begin() + static_cast<std::ptrdiff_t>(wanted.offsetBytes);
+      std::min<std::size_t>({item->itemBytes - wanted.offsetBytes, Sync::PIECE_BYTES_MAX, std::max<std::size_t>(fill.Room(), 1)});
+    const std::vector<std::uint8_t>* bytes =
+      _reading.FindPart(ItemKindOf(wanted.kind), wanted.name, *item, wanted.offsetBytes, static_cast<std::uint32_t>(pieceBytes));
     fetched.pieces.push_back({.change = wanted.change,
                               .kind = wanted.kind,
                               .name = wanted.name,
-                              .itemBytes = static_cast<std::uint32_t>(item->size()),
+                              .itemBytes = item->itemBytes,
                               .offsetBytes = wanted.offsetBytes,
-                              .bytes = {first, first + static_cast<std::ptrdiff_t>(pieceBytes)}});
+                              .bytes = CopyOrEmpty(bytes)});
     fill.Add(pieceBytes);
     _carried.objects.insert(change->object);
   }
@@ -349,6 +305,22 @@ private:
 }
 
 } // namespace
+
+Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case Sync::NeededKind::Manifest:
+    return Encoding::ItemKind::Manifest;
+  case Sync::NeededKind::Component:
+    return Encoding::ItemKind::Component;
+  case Sync::NeededKind::Epoch:
+    return Encoding::ItemKind::EpochRecord;
+  case Sync::NeededKind::Chunk:
+    break;
+  }
+  return Encoding::ItemKind::Chunk;
+}
 
 void RecordPlaces::CatchUp(const StoreIndex& _index) noexcept
 {
@@ -394,7 +366,7 @@ const Sync::RecordDigest& RecordPlaces::CredentialDigest() const noexcept
 }
 
 SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                      const SharedObjects& _shared) noexcept
+                      const SharedObjects& _shared, ItemReading& _reading) noexcept
 {
   Carried carried{.shared = _shared, .objects = {}, .described = {}};
   struct Handler
@@ -402,6 +374,7 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     const StoreIndex& index;
     const RecordPlaces& places;
     Carried& carried;
+    ItemReading& reading;
 
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::ListRecords& _one) const noexcept
     {
@@ -421,10 +394,10 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     }
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::FetchItems& _one) const noexcept
     {
-      return Answer(index, _one, carried);
+      return Answer(index, _one, carried, reading);
     }
   };
-  SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried})};
+  SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried, _reading})};
   served.objects.assign(carried.objects.begin(), carried.objects.end());
   served.described.assign(carried.described.begin(), carried.described.end());
   return served;

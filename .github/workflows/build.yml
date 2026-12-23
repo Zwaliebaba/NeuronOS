@@ -63,7 +63,7 @@ name: Build
 # had not changed. A version change must not be able to turn main red on its own; the way to bump
 # one is to change the number here, run it, and fix what it says.
 #
-#   clang-tidy   -- CLANG_TIDY_VERSION, from pip, on the Windows job. pip is the only way a
+#   clang-tidy   -- CLANG_TIDY_VERSION, from pip, on the clang-tidy job. pip is the only way a
 #                   developer can run the same binary the gate runs:
 #                   `python -m pip install clang-tidy==<that>`.
 #   clang-format -- LLVM_VERSION, from the LLVM GitHub release, on the Linux job, verified against
@@ -104,8 +104,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    # The suites alone took 67 minutes on 2026-12-23, and clang-tidy follows them: 84 minutes in all.
-    timeout-minutes: 120
+    # The suites alone took 86 minutes on a slow runner on 2026-12-23.
+    timeout-minutes: 150
 
     env:
       CONFIGURATION: Debug
@@ -121,9 +121,7 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
 
-      # INCLUDE and LIB are what make the CRT and the Windows SDK visible to clang-tidy, which
-      # runs through clang's MSVC driver rather than being told about the SDK by hand. MSBuild
-      # does not need them -- it resolves the toolset itself -- so this exists for the linter.
+      # MSBuild resolves the toolset itself. The scripts below that start other tools may read it from here.
       - name: Import the MSVC environment
         shell: pwsh
         run: |
@@ -138,10 +136,6 @@ jobs:
           }
           "VSWHERE_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Install the pinned clang-tidy
-        shell: pwsh
-        run: python -m pip install --disable-pip-version-check "clang-tidy==$env:CLANG_TIDY_VERSION"
-
       # AGENTS.md §3 asks for toolset v145 and MSVC Build Tools 14.52 or later, which is where
       # /std:c++23 stopped being a preview switch. If the image is older than that, this is where
       # it shows -- before a build error that would look like a defect in the code.
@@ -154,8 +148,6 @@ jobs:
           msbuild -version -nologo
           Write-Output "--- python ---"
           python --version
-          Write-Output "--- clang-tidy (pinned to $env:CLANG_TIDY_VERSION) ---"
-          clang-tidy --version
 
       # First, because it is seconds and it catches the class of mistake that would otherwise
       # surface as a confusing build failure: a file missing from a project, a header in a
@@ -220,12 +212,6 @@ jobs:
         shell: pwsh
         run: python Build\PrepareInstallations.py --rehearse
 
-      # After the build, so that a compile error is reported as a compile error rather than as
-      # forty linter findings about a file that does not parse.
-      - name: Run clang-tidy
-        shell: pwsh
-        run: python Build\RunClangTidy.py
-
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -241,6 +227,46 @@ jobs:
           name: test-results
           path: TestResults
           if-no-files-found: ignore
+
+  # clang-tidy in a job of its own: it needs no build, so a finding is reported in minutes and not after the suites.
+  tidy:
+    name: clang-tidy
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # INCLUDE and LIB are what make the CRT and the Windows SDK visible to clang-tidy, which
+      # runs through clang's MSVC driver rather than being told about the SDK by hand. MSBuild
+      # does not need them -- it resolves the toolset itself -- so this exists for the linter.
+      - name: Import the MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCINSTALLDIR|VCToolsInstallDir|VCToolsVersion|VSINSTALLDIR)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "VSWHERE_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install the pinned clang-tidy
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check "clang-tidy==$env:CLANG_TIDY_VERSION"
+
+      - name: Run clang-tidy
+        shell: pwsh
+        run: |
+          clang-tidy --version
+          python Build\RunClangTidy.py
 
   # The suites run in two jobs: in one, they took up to 70 minutes on one runner and were not done after 113 on another.
   # Each job builds the whole solution. `slow` runs the suites named in SLOW_SUITES and `rest` runs every other one, so a

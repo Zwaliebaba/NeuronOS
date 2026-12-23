@@ -101,6 +101,18 @@ Measurement Compare(std::vector<Sample>& _samples)
   return {.t = t, .fixedMean = means[0], .randomMean = means[1], .sampleCount = _samples.size()};
 }
 
+// Copies one of the two into the same place, reading both and without a branch. So where the secret came from leaves the
+// processor's caches and what it learned about branches the same for both kinds, and only the bytes differ.
+void Choose(bool _isFixed, const Bytes& _fixed, const Bytes& _random, Bytes& _outChosen)
+{
+  const volatile std::uint32_t kind = _isFixed ? 1u : 0u; // volatile, or the compiler could make a branch of it
+  const std::uint32_t mask = 0u - kind;
+  for (std::size_t index = 0; index < _outChosen.size(); ++index)
+  {
+    _outChosen[index] = static_cast<std::uint8_t>((_fixed[index] & mask) | (_random[index] & ~mask));
+  }
+}
+
 Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _inputs)
 {
   const Bytes fixedSecret = _operation.special.empty() ? Bytes(_operation.secretBytes) : _operation.special.front();
@@ -111,19 +123,44 @@ Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _input
   }
   std::vector<Sample> samples;
   samples.reserve(SAMPLES_MAX);
-  // Both kinds of secret come from a place of their own, so that fetching one is as much work as fetching the other.
-  const std::vector<Bytes> fixedSecrets(SECRET_COUNT, fixedSecret);
+  Bytes chosen(_operation.secretBytes);
   const auto end = std::chrono::steady_clock::now() + ROUND_TIME;
   while (samples.size() < SAMPLES_MIN || (samples.size() < SAMPLES_MAX && std::chrono::steady_clock::now() < end))
   {
     const bool isFixed = _inputs.Below(2) == 0;
     const std::size_t index = _inputs.Below(SECRET_COUNT);
-    samples.push_back({.cycles = SampleOnce(_operation, isFixed ? fixedSecrets[index] : randomSecrets[index]), .isFixed = isFixed});
+    Choose(isFixed, fixedSecret, randomSecrets[index], chosen);
+    samples.push_back({.cycles = SampleOnce(_operation, chosen), .isFixed = isFixed});
   }
   return Compare(samples);
 }
 
 // Whether every round found a difference, and the same one.
+// AMD's family 19h is Zen 3 and Zen 4. Its number is the base family 15 and the extended family 10 added up.
+bool IsAmdFamily19h()
+{
+  int registers[4]{};
+  __cpuid(registers, 0);
+  // "AuthenticAMD", in the order EBX, EDX, ECX.
+  if (registers[1] != 0x68747541 || registers[3] != 0x69746E65 || registers[2] != 0x444D4163)
+  {
+    return false;
+  }
+  __cpuid(registers, 1);
+  const unsigned int signature = static_cast<unsigned int>(registers[0]);
+  const unsigned int baseFamily = (signature >> 8) & 0xFu;
+  const unsigned int extendedFamily = (signature >> 20) & 0xFFu;
+  return baseFamily == 0xFu && baseFamily + extendedFamily == 0x19u;
+}
+
+// On EPYC 7763 and 9V74 the time of HKDF follows a few bits of its key although its steps are the same for every key,
+// and whether a build shows it is a matter of where its code came to lie (ADR-101). Stefan decided on 2026-12-23 that
+// there, and for HKDF alone, the test says so and doesn't fail. Everything else fails everywhere.
+bool IsKnownOfThisProcessor(const SecretOperation& _operation)
+{
+  return _operation.name == "HKDF" && IsAmdFamily19h();
+}
+
 bool IsLeaking(const SecretOperation& _operation, RandomInputs& _inputs)
 {
   int slowerCount = 0;
@@ -175,12 +212,28 @@ public:
   {
     RandomInputs inputs;
     std::wstring leaking;
+    std::string reported;
     for (const SecretOperation& operation : MakeSecretOperations())
     {
-      if (IsLeaking(operation, inputs))
+      if (!IsLeaking(operation, inputs))
+      {
+        continue;
+      }
+      if (IsKnownOfThisProcessor(operation))
+      {
+        reported += operation.name + "; ";
+      }
+      else
       {
         leaking += std::wstring(operation.name.begin(), operation.name.end()) + L"; ";
       }
+    }
+    if (!reported.empty())
+    {
+      Logger::WriteMessage(std::format("A TIME THAT DEPENDS ON THE SECRET WAS SEEN AND DID NOT FAIL THE TEST: {}this processor is of "
+                                       "AMD's family 19h, where that is known and unexplained (ADR-101).\n",
+                                       reported)
+                             .c_str());
     }
     Assert::IsTrue(leaking.empty(), (L"the time depends on the secret of: " + leaking).c_str());
   }

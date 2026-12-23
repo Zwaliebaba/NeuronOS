@@ -229,6 +229,7 @@ public:
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = first.name}},
        RuntimeToStore{Encoding::ReadObject{creation.name}},
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = Name(0x77)}},
+       BrokerToStore{Encoding::StateHeirs{.self = {}, .heirs = {{.device = removed.Device(), .heir = heir.Device(), .start = 2}}}},
        RuntimeToStore{Encoding::ReadObject{creation.name}}});
     // The heir's write is the head by itself. A broker may state another, and one that is no write of the object is not given.
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{second.name});
@@ -246,6 +247,26 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(9).through == Encoding::ItemLink{.number = 2, .hash = first.link});
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(10).through == Encoding::ItemLink{.number = 1, .hash = creation.link});
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(11).through == Encoding::ItemLink{});
+  }
+
+  TEST_METHOD(WhoeverReadsIsGivenTheHeirsVersionOnceTheHeirIsStated)
+  {
+    DeviceChain removed(0x11);
+    DeviceChain heir(0x22);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    const MadeChange first = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const MadeChange held = removed.Write(creation.name, {first.name}, {ChunkName(chunk)});
+    const BrokerToStore read{Encoding::ReadWrites{.object = creation.name, .start = 0}};
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({first.entry, held.entry}),
+                             RuntimeToStore{Encoding::ReadObject{creation.name}},
+                             BrokerToStore{Encoding::StateHeirs{.self = {}, .heirs = {{removed.Device(), heir.Device(), 2}}}},
+                             RuntimeToStore{Encoding::ReadObject{creation.name}}, read});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{held.name});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(2).heads == std::vector{first.name});
+    Assert::AreEqual(std::uint64_t{2}, talk.Runtime<Encoding::ObjectRead>(2).changeCount);
+    RequireAnswered(Outcome::Done, ServiceDetail::None, talk.machine.Told().brokerAnswers.at(3));
+    Assert::AreEqual(std::size_t{2}, talk.Broker<Encoding::WritesRead>(4).changes.size());
   }
 
   TEST_METHOD(ARefusalSaysWhatThePresentStateIs)
@@ -300,6 +321,68 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::KeptValuesListed>(4).names.empty());
   }
 
+  TEST_METHOD(ReviewAMachineWithoutDeviceKeysKeepsAHandedLogInParts)
+  {
+    // What BrokerCore/Joiner asks of a store that holds nothing but the machine's keys: the log in parts of 30 events,
+    // and with the last part the certificate, the device's keys and an end to the machine's. The power goes in between.
+    constexpr std::size_t EVENT_COUNT = 70;
+    constexpr std::size_t PART_COUNT = 30;
+    const Hash256 machineKeys = Name(0x05);
+    const Hash256 deviceKeys = Name(0x01);
+    std::vector<Bytes> events{Inception()};
+    while (events.size() < EVENT_COUNT)
+    {
+      events.push_back(KeyEventAfter({KeyEventName(events.back())}, events.size()));
+    }
+    const auto partFrom = [&](std::size_t _first)
+    {
+      std::vector<Encoding::CommitEntry> part;
+      for (std::size_t index = _first; index < std::min(_first + PART_COUNT, EVENT_COUNT); ++index)
+      {
+        part.emplace_back(Encoding::CommitKeyEvent{events[index]});
+        part.emplace_back(Encoding::CommitSignatures{SignaturesOver(KeyEventName(events[index]))});
+      }
+      return part;
+    };
+    const auto keep = [](const Hash256& _name)
+    { return Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker, .value = {.name = _name, .bytes = {1, 2, 3}}}; };
+    const Step readEvents = BrokerToStore{Encoding::ReadKeyEvents{.start = 0}};
+
+    Conversation talk({Commit({keep(machineKeys)}), Commit(partFrom(0)), Commit(partFrom(PART_COUNT))});
+    RequireAllDone(talk.machine.Told());
+    talk.machine.SwitchOff();
+
+    // The next start finds the events, the machine's keys and no device's.
+    talk.machine.Start(
+      {readEvents, BrokerToStore{Encoding::ReadKeptValue{machineKeys}}, BrokerToStore{Encoding::ReadKeptValue{deviceKeys}}},
+      {.waitsForEach = true});
+    Assert::IsTrue(talk.machine.RunUntilAnswered());
+    RequireAllDone(talk.machine.Told());
+    Assert::AreEqual(2 * PART_COUNT, talk.Broker<Encoding::KeyEventsRead>(0).events.size());
+    Assert::IsTrue(talk.Broker<Encoding::KeptValueRead>(1).bytes.has_value());
+    Assert::IsFalse(talk.Broker<Encoding::KeptValueRead>(2).bytes.has_value());
+    talk.machine.SwitchOff();
+
+    std::vector<Encoding::CommitEntry> last = partFrom(2 * PART_COUNT);
+    last.emplace_back(Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {SomeCertificate(0x41)}}))});
+    last.emplace_back(keep(deviceKeys));
+    last.emplace_back(Encoding::ForgetKeptValue{machineKeys});
+    talk.machine.Start({Commit(std::move(last)), readEvents, BrokerToStore{Encoding::ReadKeptValue{machineKeys}},
+                        BrokerToStore{Encoding::ReadKeptValue{deviceKeys}}},
+                       {.waitsForEach = true});
+    Assert::IsTrue(talk.machine.RunUntilAnswered());
+    RequireAllDone(talk.machine.Told());
+    const auto& all = talk.Broker<Encoding::KeyEventsRead>(1);
+    Assert::AreEqual(EVENT_COUNT, all.events.size());
+    for (std::size_t index = 0; index < EVENT_COUNT; ++index)
+    {
+      Assert::IsTrue(all.events[index].record == events[index]);
+      Assert::IsTrue(all.events[index].signatures == SignaturesOver(KeyEventName(events[index])));
+    }
+    Assert::IsFalse(talk.Broker<Encoding::KeptValueRead>(2).bytes.has_value());
+    Assert::IsTrue(talk.Broker<Encoding::KeptValueRead>(3).bytes.has_value());
+  }
+
   TEST_METHOD(ALongListComesInParts)
   {
     const Bytes inception = Inception();
@@ -346,11 +429,12 @@ public:
 
     talk.machine.SwitchOff();
     ObjectStoreCore::StoreIndex index;
-    for (const Bytes& record : talk.machine.Stored())
+    const Records records = talk.machine.Stored();
+    for (const Bytes& record : records)
     {
       Assert::IsTrue(index.TakeRecord(record).has_value());
     }
-    Assert::IsTrue(*index.FindItem(Encoding::ItemKind::Chunk, name) == chunk);
+    Assert::IsTrue(ItemIn(records, index, Encoding::ItemKind::Chunk, name) == chunk);
   }
 
   TEST_METHOD(AStoreItCannotReadIsLeftAsItIs)

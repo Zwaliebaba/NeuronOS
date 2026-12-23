@@ -42,8 +42,9 @@ what is in the store.
   that is *not yet* is shown again later in the round, up to four times, since what it waits for may have arrived.
 - **An answer to another question than the one that is out, or one that breaks these rules, ends the round**, and the
   next one with that device begins a minute later. What was kept before stays.
-- The store's own rules for a commit hold as well: a change is refused without its manifest and chunks, and without the
-  changes it follows ([ADR-054](ADR-054-what-the-object-store-keeps.md)). So two of the checks above are made twice.
+- The store's own rules for a commit hold as well: a change is refused without its manifest and, except on a cache device
+  ([ADR-117](ADR-117-what-a-cache-device-keeps.md)), its chunks, and without the changes it follows
+  ([ADR-054](ADR-054-what-the-object-store-keeps.md)). So two of the checks above are made twice.
 
 ### The order of writing
 

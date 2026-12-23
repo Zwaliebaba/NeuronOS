@@ -5,6 +5,11 @@
 #include "pch.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/BackupBook.h"
+#include "Encoding/BackupDesk.h"
+#include "Encoding/BackupMessages.h"
+#include "Encoding/BackupReading.h"
+#include "Encoding/BackupRecords.h"
 #include "Encoding/Approval.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
@@ -12,14 +17,20 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Effect.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/NodeCalls.h"
+#include "Encoding/NodeRecord.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryNote.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/StartedPrograms.h"
@@ -91,6 +102,21 @@ constexpr RoundTrip JOURNAL_ENTRY = ReadAndWrite<Encoding::ReadJournalEntry, Enc
 constexpr RoundTrip OWNER_ANSWER = ReadAndWrite<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>;
 constexpr RoundTrip IDENTITY_REQUEST = ReadAndWrite<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>;
 constexpr RoundTrip IDENTITY_RESULT = ReadAndWrite<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>;
+constexpr RoundTrip NODE_REQUEST = ReadAndWrite<Encoding::ReadNodeRequest, Encoding::WriteNodeRequest>;
+constexpr RoundTrip NODE_ANSWER = ReadAndWrite<Encoding::ReadNodeAnswer, Encoding::WriteNodeAnswer>;
+constexpr RoundTrip BACKUP_PERMIT = ReadAndWrite<Encoding::ReadBackupPermit, Encoding::WriteBackupPermit>;
+constexpr RoundTrip NODE_STORE_CALL = ReadAndWrite<Encoding::ReadNodeStoreCall, Encoding::WriteNodeStoreCall>;
+constexpr RoundTrip NODE_STORE_ANSWER = ReadAndWrite<Encoding::ReadNodeStoreAnswer, Encoding::WriteNodeStoreAnswer>;
+constexpr RoundTrip NODE_RECORD = ReadAndWrite<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>;
+constexpr RoundTrip SERVED_MACHINES = ReadAndWrite<Encoding::ReadServedMachines, Encoding::WriteServedMachines>;
+constexpr RoundTrip BACKUP_REQUEST = ReadAndWrite<Encoding::ReadBackupRequest, Encoding::WriteBackupRequest>;
+constexpr RoundTrip BACKUP_RESULT = ReadAndWrite<Encoding::ReadBackupResult, Encoding::WriteBackupResult>;
+constexpr RoundTrip BACKUP_RECORD = ReadAndWrite<Encoding::ReadBackupRecord, Encoding::WriteBackupRecord>;
+constexpr RoundTrip BACKUP_HEAD = ReadAndWrite<Encoding::ReadBackupHead, Encoding::WriteBackupHead>;
+constexpr RoundTrip BACKUP_QUESTION = ReadAndWrite<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>;
+constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>;
+constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
+constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -139,7 +165,33 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
+  Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
+         ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},
+  Sample{SAMPLE_MACHINE_PROOF, ReadAndWrite<Encoding::ReadSessionProof, Encoding::WriteSessionProof>},
+  Sample{SAMPLE_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>},
+  Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
+  Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
+  Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
+  Sample{SAMPLE_OWNER_ASKS_PAIRING, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
+  Sample{SAMPLE_OPEN_PAIRING, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_TYPE_CODE, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_JOIN_AT, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_PAIRING_IS_OPEN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MATCHES, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MISMATCH, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_JOIN_BEGUN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CONFIRM_JOIN, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_JOIN_CONFIRMED, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_PAIRING_COMMIT, PEER_REQUEST},
+  Sample{SAMPLE_PAIRING_OPEN, PEER_REQUEST},
+  Sample{SAMPLE_PAIRING_FETCH, PEER_REQUEST},
+  Sample{SAMPLE_PEER_KEY_EVENTS, PEER_REQUEST},
+  Sample{SAMPLE_PEER_KEY_EVENTS_TAKEN, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_CHALLENGE, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_OPENED, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_LOG_NOT_YET, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_LOG_PAGE, PEER_ANSWER},
   Sample{SAMPLE_OWNER_ANSWER_DONE, OWNER_ANSWER},
   Sample{SAMPLE_OWNER_ANSWER_REFUSED, OWNER_ANSWER},
   Sample{SAMPLE_PREPARE_ADDITION, IDENTITY_REQUEST},
@@ -172,6 +224,75 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
   Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
+  Sample{SAMPLE_PEER_BACKUP, PEER_REQUEST},
+  Sample{SAMPLE_PEER_BACKUP_ANSWER, PEER_ANSWER},
+  Sample{SAMPLE_BACKUP_PERMIT, BACKUP_PERMIT},
+  Sample{SAMPLE_BACKUP_PERMIT_WITH_FALLBACK, BACKUP_PERMIT},
+  Sample{SAMPLE_ASK_NODE_HAVE, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_PUT, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_GET, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LIST, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LOG_PUT, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_LOG_READ, NODE_REQUEST},
+  Sample{SAMPLE_ASK_NODE_SHOW_PERMIT, NODE_REQUEST},
+  Sample{SAMPLE_NODE_HAVE_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_PUT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_GET_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LIST_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LOG_PUT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_LOG_READ_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_PERMIT_ANSWERED, NODE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_HAVE, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_PUT, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_GET, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_LIST, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_KEEP_LOG, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_READ_LOG, NODE_STORE_CALL},
+  Sample{SAMPLE_NODE_STORE_HAVE_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_PUT_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_GET_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LIST_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LOG_KEPT, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_STORE_LOG_READ_ANSWERED, NODE_STORE_ANSWER},
+  Sample{SAMPLE_NODE_KEPT_PIECE, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_SENT, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_LOG_EVENT, NODE_RECORD},
+  Sample{SAMPLE_NODE_KEPT_LOG_DROP, NODE_RECORD},
+  Sample{SAMPLE_MACHINES_SERVED, SERVED_MACHINES},
+  Sample{SAMPLE_NO_MACHINE_SERVED, SERVED_MACHINES},
+  Sample{SAMPLE_ASK_SERVE_MACHINE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_STOP_SERVING, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_SERVED, BACKUP_REQUEST},
+  Sample{SAMPLE_SERVING_CHANGED, BACKUP_RESULT},
+  Sample{SAMPLE_SERVED_LISTED, BACKUP_RESULT},
+  Sample{SAMPLE_BACKED_CREDENTIAL, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_CREDENTIAL_LIST, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_CHAIN, BACKUP_RECORD},
+  Sample{SAMPLE_BACKUP_MANIFEST, BACKUP_RECORD},
+  Sample{SAMPLE_BACKUP_HEAD_OF_A_DEVICE, BACKUP_HEAD},
+  Sample{SAMPLE_ASK_BACKUP_PART, BACKUP_QUESTION},
+  Sample{SAMPLE_ASK_BACKUP_ITEM, BACKUP_QUESTION},
+  Sample{SAMPLE_BACKUP_PART_ANSWERED, BACKUP_ANSWER},
+  Sample{SAMPLE_BACKUP_ITEM_ANSWERED, BACKUP_ANSWER},
+  Sample{SAMPLE_BOOK_OF_TWO_NODES, BACKUP_BOOK},
+  Sample{SAMPLE_EMPTY_BOOK, BACKUP_BOOK},
+  Sample{SAMPLE_ASK_NAME_NODE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_FORGET_NODE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_BACKUP_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_BACK_UP_NOW, BACKUP_REQUEST},
+  Sample{SAMPLE_NODES_CHANGED, BACKUP_RESULT},
+  Sample{SAMPLE_BACKUP_STATE_SHOWN, BACKUP_RESULT},
+  Sample{SAMPLE_BACKUP_BEGUN, BACKUP_RESULT},
+  Sample{SAMPLE_ASK_BACKUP_HELD, BACKUP_QUESTION},
+  Sample{SAMPLE_BACKUP_HELD, BACKUP_ANSWER},
+  Sample{SAMPLE_ASK_BEGIN_RECOVERY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_READ_BACKUP, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_RECOVERY_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_RECOVER, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_CONTINUE_FROM_BACKUP, BACKUP_REQUEST},
+  Sample{SAMPLE_RECOVERY_BEGUN, BACKUP_RESULT},
+  Sample{SAMPLE_RECOVERY_STATE_SHOWN, BACKUP_RESULT},
+  Sample{SAMPLE_NOTE_OF_A_RECOVERY, RECOVERY_NOTE},
   Sample{SAMPLE_HOSTING_ON_A_NODE, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
   Sample{SAMPLE_ALLOW_HOSTING, APPROVAL},
   Sample{SAMPLE_MARK_NOT_SENSITIVE, APPROVAL},

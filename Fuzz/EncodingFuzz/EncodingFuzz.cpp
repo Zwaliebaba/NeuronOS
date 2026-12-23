@@ -13,6 +13,11 @@
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Approval.h"
+#include "Encoding/BackupBook.h"
+#include "Encoding/BackupDesk.h"
+#include "Encoding/BackupMessages.h"
+#include "Encoding/BackupReading.h"
+#include "Encoding/BackupRecords.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -26,10 +31,16 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/NodeCalls.h"
+#include "Encoding/NodeRecord.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryNote.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
@@ -98,7 +109,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 49> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 70> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -140,6 +151,27 @@ constexpr std::array<Check, 49> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadTaskRequest, Encoding::WriteTaskRequest>,
                                        CheckRecord<Encoding::ReadTaskAnswer, Encoding::WriteTaskAnswer>,
                                        CheckRecord<Encoding::ReadDeviceScreen, Encoding::WriteDeviceScreen>,
+                                       CheckRecord<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>,
+                                       CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
+                                       CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
+                                       CheckRecord<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>,
+                                       CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
+                                       CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>,
+                                       CheckRecord<Encoding::ReadNodeRequest, Encoding::WriteNodeRequest>,
+                                       CheckRecord<Encoding::ReadNodeAnswer, Encoding::WriteNodeAnswer>,
+                                       CheckRecord<Encoding::ReadBackupPermit, Encoding::WriteBackupPermit>,
+                                       CheckRecord<Encoding::ReadNodeStoreCall, Encoding::WriteNodeStoreCall>,
+                                       CheckRecord<Encoding::ReadNodeStoreAnswer, Encoding::WriteNodeStoreAnswer>,
+                                       CheckRecord<Encoding::ReadNodeRecord, Encoding::WriteNodeRecord>,
+                                       CheckRecord<Encoding::ReadServedMachines, Encoding::WriteServedMachines>,
+                                       CheckRecord<Encoding::ReadBackupRequest, Encoding::WriteBackupRequest>,
+                                       CheckRecord<Encoding::ReadBackupResult, Encoding::WriteBackupResult>,
+                                       CheckRecord<Encoding::ReadBackupRecord, Encoding::WriteBackupRecord>,
+                                       CheckRecord<Encoding::ReadBackupHead, Encoding::WriteBackupHead>,
+                                       CheckRecord<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>,
+                                       CheckRecord<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>,
+                                       CheckRecord<Encoding::ReadBackupBook, Encoding::WriteBackupBook>,
+                                       CheckRecord<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>,
                                        CheckRecord<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>,
                                        CheckRecord<Encoding::ReadExportDecision, Encoding::WriteExportDecision>,
                                        CheckRecord<Encoding::ReadExportPermit, Encoding::WriteExportPermit>,

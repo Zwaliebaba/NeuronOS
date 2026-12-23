@@ -74,7 +74,9 @@ enum class ServiceDetail : std::uint32_t
   AmountExceeded = 233,     // the approval's amount does not cover what the effect may spend, with what is reserved and spent
   PredecessorUnknown = 234, // an heir can't tell whether the device that decided before it has sent this intent (ADR-088)
   NoWayOut = 235,           // nothing here reaches the destination, so nothing was sent
-  NoMachineFits = 238       // a constraint rules out every machine that was offered, and the answer says which (ADR-094)
+  NoMachineFits = 238,      // a constraint rules out every machine that was offered, and the answer says which (ADR-094)
+  NoIdentity = 242,         // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
+  LogTooLongToJoin = 243    // the identity's key events are more than a machine that joins by a code takes (ADR-076)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

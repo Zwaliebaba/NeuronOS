@@ -122,9 +122,10 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
   from another one is refused with 198. Passing it on belongs with the view (P37) or the journal (P28).
 - **A deciding device that hears from none of your other devices stops renewing for nodes** after a day, and they host no
   longer than the decisions they hold.
-- **A fresh view says that the key events were read, not the withdrawals.** Those come later in the same round of sync. A
-  round that broke off there leaves the view fresh, so a renewal can be made while a withdrawal is on its way. It ends when
-  that arrives.
+- **A fresh view says that the key events and the credentials were read**, the withdrawals among them: a round counts
+  only when both lists were read to their end ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)). A withdrawal
+  that can never be checked, because its signer's room for certificates is full, is set aside and holds up no round;
+  that device then ends everything it may ([ADR-076](ADR-076-the-owners-door.md)).
 - **Expired decisions stay in the broker's memory.** At one renewal in 15 days for each hosted object that is little. It
   is not bounded.
 - **A document keeps every version it took.** Nothing here makes a snapshot, as nothing does for other merge objects.
