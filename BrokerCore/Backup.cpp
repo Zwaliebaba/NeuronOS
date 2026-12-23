@@ -349,7 +349,7 @@ void Backup::Begin() noexcept
                     .chains = {},
                     .frontier = {}});
   ReadStoredKeyEvents(m_parts.port, m_parts.store, BACKUP_EVENTS_MAX, BACKUP_EVENT_BYTES_MAX,
-                      [this, number = m_run->number](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                      [this, number = m_run->number](StoredKeyEvents&& _events)
                       {
                         if (!IsRun(number))
                         {
@@ -357,7 +357,7 @@ void Backup::Begin() noexcept
                         }
                         if (!_events)
                         {
-                          Fail(BackupTrouble::StoreFailed);
+                          Fail(_events.error() == StoredKeyEventsFault::TooMany ? BackupTrouble::TooLarge : BackupTrouble::StoreFailed);
                           return;
                         }
                         m_run->events = std::move(*_events);
