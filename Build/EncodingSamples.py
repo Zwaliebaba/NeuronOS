@@ -37,7 +37,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
-           "AppManifest", "AppPublication",
+           "AppManifest", "AppPublication", "SecurityKeySignature",
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
            "DeviceScreen"]

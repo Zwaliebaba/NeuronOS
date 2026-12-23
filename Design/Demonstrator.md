@@ -2,7 +2,7 @@
 
 This is how to start two installations of NeuronCore on one Windows PC and watch the four steps of
 [ActiveObjects.md](ActiveObjects.md#the-demonstrator). Everything here is for tests: the keys are public,
-and nothing between the two installations is encrypted.
+so the encryption between the two installations protects nothing. For two machines, see [On two machines](#on-two-machines).
 
 **What has been run.** CI runs the script below without a keyboard, in Debug on Windows Server 2025, for
 every change to the code. Nobody has yet run it with a keyboard, on Windows 11, or in Release, and nobody has run
@@ -110,3 +110,93 @@ CheckNetIsolation.exe LoopbackExempt -d -p=<S-1-15-2-...>
   that they can when that is a console window itself (ADR-025). Through a pipe they can.
 - **Ctrl+C in a launcher's window stops it**, as `stop` does. PowerShell may end the line before the last
   words are shown.
+
+## On two machines
+
+One machine runs the center, the other the edge. A package is made on the first and copied to the second.
+
+**What has been run.** CI prepares the package and runs both halves from two copies of it, on one machine, in Debug on
+Windows Server 2025. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
+firewall does not filter a machine's traffic to itself. So the firewall rules below are added and removed there, and
+whether they let the two gates reach each other, and whether the block rules cut them, is not yet shown.
+
+**Only on a private network, between machines of your own.** Every key in the package is public: whoever can reach a
+gate can act as the other installation.
+
+### What you need
+
+- Two machines with Windows on x64, on one network that Windows calls private on both, and an administrator on each.
+  The first has built the solution ([Build](#build)).
+- Python 3 on both. The second needs nothing else: the package carries the C runtime that the programs load. A Debug
+  build and its libraries may be copied only to your own machines, to test it
+  ([Microsoft's terms](https://learn.microsoft.com/cpp/windows/preparing-a-test-machine-to-run-a-debug-executable)).
+- Each machine's address on that network: `ipconfig` prints it. An `fe80::` address does not work.
+- Both clocks set automatically.
+
+### Steps
+
+1. **First machine**, in the repository's folder:
+
+   ```powershell
+   python Build\PrepareInstallations.py
+   ```
+
+   It prints how many programs and libraries it packed, and `the package is ...\TwoMachines, and ...\TwoMachines.zip
+   to carry to the other machine`.
+
+2. Copy `TwoMachines.zip` to the second machine and unpack it in a folder of your own, not in a shared one.
+
+3. **First machine**, in a PowerShell started as administrator, in `TwoMachines`, with the two addresses filled in:
+
+   ```powershell
+   python RunInstallation.py center --address 192.168.1.10 --peer 192.168.1.20
+   ```
+
+   It prints `center | Launcher: the installation is running.` and `> the center listens on ... Now start the edge.`
+
+4. **Second machine**, the same way:
+
+   ```powershell
+   python RunInstallation.py edge --address 192.168.1.20 --peer 192.168.1.10
+   ```
+
+   It prints `edge | Launcher: the installation is running.`, `> the link is cut.`, and after a few seconds the
+   caller's lines, ending in `caller: the object is not yet synced, writes owed: 1`. The first machine prints nothing
+   from `ledger`.
+
+5. On the second machine type `restore`, within two minutes. The first prints `ledger: posted 1, total 1` once. The
+   second prints `caller: the object is synced, writes owed: 0` and `program 1 ended with status 0`.
+
+6. Type `stop` on the second machine, then on the first. Each prints `stopped with status 0`, and the first also
+   `the ledger was posted to 1 time(s)`.
+
+Every run starts from the package's installations again, so start both afresh each time.
+
+### What it changes on a machine
+
+- **Firewall.** One inbound rule: UDP, for `Programs\Gate.exe` only, on a private network, from the other machine's
+  address and port to this one's (4100 unless you say otherwise). Outbound is left to Windows' default, which allows
+  it; where a machine blocks outbound by default, the test does not work. On the edge, the cut is two rules that block
+  the gate to and from the center. All are in the group `NeuronCore two-machine test` and are removed at the end.
+- **The confined programs' rights.** Those of the demonstrator above: each may read and run its own executable, the
+  store has the stores, and the gate alone has the network ([ADR-037](ADR/ADR-037-udp-on-windows.md)). Added here:
+  every confined program on the machine may read the C runtime's libraries in `Programs`, and nothing else in it.
+- **No loopback exemption.** It is added only when the peer is `127.0.0.1`, as in the rehearsal.
+
+If a window was closed instead of stopped, `python RunInstallation.py clean`, as administrator, removes the rules.
+The package's folder can then be deleted. Windows keeps the confined programs' profiles, as above.
+
+### When nothing arrives
+
+The center says nothing and the edge stays at `writes owed: 1` after `restore`. Check that both addresses are right and
+that both machines can ping each other. A firewall of another maker, or a company's policy that ignores local rules,
+also does this.
+
+### A rehearsal on one machine
+
+```powershell
+python Build\PrepareInstallations.py --rehearse
+```
+
+As administrator. It makes the package, unpacks it twice, runs both halves without a keyboard and ends with
+`the rehearsal passed`.
