@@ -19,11 +19,13 @@
 #include "Encoding/PeerMessages.h"
 #include "Encoding/ServedMachines.h"
 #include "Platform/Port.h"
+#include "Platform/Program.h"
 #include "Session/SessionEvent.h"
 
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -32,6 +34,9 @@ namespace Neuron::BrokerCore
 
 /// How long the node's store has for one call before the machine that asked is left without an answer.
 inline constexpr std::uint64_t NODE_STORE_CALL_NANOSECONDS = std::uint64_t{60} * NANOSECONDS_PER_SECOND;
+/// How often the node looks whether each machine that holds a reader's place still has a permission and a connection.
+/// A permission that ended frees its place within this time, whether or not anyone asks anything.
+inline constexpr std::uint64_t NODE_READER_LOOK_NANOSECONDS = std::uint64_t{5} * NANOSECONDS_PER_SECOND;
 
 class NodeHost
 {
@@ -56,11 +61,14 @@ public:
   /// What the person asks at this machine's backup desk. The answer is given once.
   void Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
   void Turn() noexcept;
+  /// When Turn is to be called next although nothing arrived, by the monotonic clock.
+  [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
 private:
   void Use(Encoding::ServedMachines&& _served) noexcept;
   void Keep(Encoding::ServedMachines&& _served, OnAnswer&& _onAnswer) noexcept;
   void CallStore(NodeServing::StoreCall&& _call) noexcept;
+  void LookAtReaders() noexcept;
 
   Platform::Port& m_port;
   Neighbor& m_store;
@@ -80,6 +88,10 @@ private:
   };
   std::map<std::uint64_t, Asked> m_asked; // by the number each was handed on with; as many as the sessions let wait
   std::uint64_t m_askedCount = 0;
+  /// The machines on no list whose permission was taken, and that make way for no stranger while it holds. As many as
+  /// readers have connections (Session/PeerName.h).
+  std::set<Crypto::Hash256> m_keptReaders;
+  std::uint64_t m_nextLookNanoseconds = Platform::WAIT_FOREVER;
 };
 
 } // namespace Neuron::BrokerCore

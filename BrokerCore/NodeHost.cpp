@@ -187,13 +187,43 @@ void NodeHost::Turn() noexcept
       if (asked->second.isPermit && asked->second.peer.kind == Session::PeerKind::Reader &&
           m_serving.IsReader(asked->second.peer.name, m_clock.NowNanoseconds()))
       {
-        // Its permission was taken: no stranger takes its place among the few that may come.
+        // Its permission was taken: no stranger takes its place among the few that may come, for as long as it holds.
         m_sessions.KeepReader(asked->second.peer.name);
+        if (m_keptReaders.insert(asked->second.peer.name).second && m_keptReaders.size() == 1)
+        {
+          m_nextLookNanoseconds = m_port.MonotonicNanoseconds() + NODE_READER_LOOK_NANOSECONDS;
+        }
       }
       m_sessions.Answer(asked->second.exchange, std::move(*record), m_port.MonotonicNanoseconds() + NODE_STORE_CALL_NANOSECONDS);
     }
     m_asked.erase(asked);
   }
+  LookAtReaders();
+}
+
+void NodeHost::LookAtReaders() noexcept
+{
+  // A place is held by a permission, not by having had one. When the permission ended, by its time or because the log
+  // turned against the key that signed it, or when the machine has gone, the session ends and the place is free: eight
+  // machines that once showed something must not keep out the one that restores (ADR-082, point 5).
+  const std::uint64_t now = m_clock.NowNanoseconds();
+  for (auto reader = m_keptReaders.begin(); reader != m_keptReaders.end();)
+  {
+    if (m_sessions.IsReaderConnected(*reader) && m_serving.IsReader(*reader, now))
+    {
+      ++reader;
+      continue;
+    }
+    m_sessions.DismissReader(*reader);
+    m_serving.Forget(*reader);
+    reader = m_keptReaders.erase(reader);
+  }
+  m_nextLookNanoseconds = m_keptReaders.empty() ? Platform::WAIT_FOREVER : m_port.MonotonicNanoseconds() + NODE_READER_LOOK_NANOSECONDS;
+}
+
+std::uint64_t NodeHost::NextWakeNanoseconds() const noexcept
+{
+  return m_nextLookNanoseconds;
 }
 
 void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept
@@ -231,6 +261,18 @@ void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
     }
     served.machines.push_back(serve->machine);
     std::ranges::sort(served.machines, {}, nameOf);
+    // The sessions know a bounded number of machines by their keys, those it was told of and those it serves together.
+    // One more would be on the list and silently no peer.
+    const auto isOnlyKnown = [&served](const Encoding::KnownMachine& _known)
+    {
+      return std::ranges::none_of(served.machines,
+                                  [&_known](const Encoding::ServedMachine& _machine) { return _machine.keys == _known.keys; });
+    };
+    if (served.machines.size() + static_cast<std::size_t>(std::ranges::count_if(m_known, isOnlyKnown)) > Encoding::KNOWN_MACHINES_MAX)
+    {
+      _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
+      return;
+    }
   }
   else if (const auto* stop = std::get_if<Encoding::AskStopServing>(&*request))
   {

@@ -101,10 +101,14 @@ nothing else.
 4. The node looks at the permission in the order of what it costs: that it names this node, this peer's keys and a
    time that is now; that its key is one the log lets in, as it was judged when it last changed; and then one
    signature, checked as a key event's is, with the security key's touch and PIN and an algorithm the log accepts.
-   A peer of this kind has few tries.
+   A wrong permission ends the connection, and the same machine may dial again: one from a key the log does not
+   know costs the node no signature check, so there is no count of tries.
 5. From then on that session may read the holding and do nothing else. It can't write, and there is nothing it can
    delete. **It ends when the permission ends, and it is judged again whenever the log changes**: a removal that
    arrives an hour later ends it then.
+   There are eight places for such machines. One whose permission was taken makes way for no stranger, and that
+   holds only as long as the permission does: the node looks every five seconds, and a machine whose permission
+   ended or whose connection is gone loses its session and its place, and has to show a permission again.
 6. Until the signature is known to be a root key's of this identity, a refusal says nothing and ends the connection.
    After that it says why: the time, or that the identity is contested. On the worst day a wrong clock must not look
    like a dead node. To say "contested" the node checks the signature against any key that is or was a root key in
@@ -244,6 +248,30 @@ a permission, and six faults, which are fixed:
 - Readers whose time is over hold no place, and room is asked for a whole item also when it is there already, so that
   the answer says nothing of what another machine sent.
 
+## The third place bytes leave your devices
+
+ADR-088 names two ways out of your devices: a call to an outside system, and an export you decide on. A backup is the
+third. What goes to a node is ciphertext, records that a device signed, key events, and the recovery key locked; it
+goes only to a node that the person named at a home device. Whether something may go is one function that says yes or
+no, `BrokerCore/BackupEgress.h`, and nothing else hands bytes to the message that carries a backup. It does not go by
+a task's sensitivity: a backup holds every task, and what protects it is that the node can read none of it. (That
+function comes with the writing of the backup, the step after the node.)
+
 ## How it was tested
 
-Not yet. This is written before the code, so that the decision on reading can be looked at first.
+On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. **Not built by MSVC, never run on Windows or
+between two real machines**, and clang-tidy was not run.
+
+- The node's store (`Tests/ObjectStoreCoreTests/NodeKeeperTests.cpp`, `NodeInStoreTests.cpp`): items in pieces and
+  again, wrong names, room for each machine and for each layer of a holding's log, power cuts between any two writes.
+- Who is served what (`Tests/BrokerCoreTests/NodeServingTests.cpp`): writers see only what they sent, a removed
+  device is served nothing, permissions by a standing root key, by a removed one, while contested with and without the
+  fallback key, a log that fails to be kept, and the reviewer's cases for findings 13 to 20.
+- The node as a whole broker on the simulated network (`Tests/BrokerCoreTests/NodeHostTests.cpp`): naming a machine at
+  the desk, a device storing and reading back, the list across a power cut, a stranger with and without a permission,
+  and a reader's place ending with its permission (finding 21).
+- Not tested: many strangers dialing at once. They take each other's places, longest-held first, so somebody on the
+  network who dials fast enough can hold a recovery up, and can read nothing. That is the bound a pairing has.
+
+Limits that follow from the numbers: about 150,000 items for one machine's room in the index, 16 MiB of key events for
+a holding in four layers of 4 MiB, sixteen machines on a node's list together with those it was told of otherwise.

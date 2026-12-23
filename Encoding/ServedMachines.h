@@ -21,7 +21,7 @@ namespace Neuron::Encoding
 {
 
 /// The broker's kept value of this name (Encoding/DeviceKeys.h has the others).
-inline constexpr Crypto::Hash256 KEPT_SERVED_MACHINES{9};
+inline constexpr Crypto::Hash256 KEPT_SERVED_MACHINES{7};
 
 inline constexpr std::uint16_t SERVED_MACHINES_VERSION = 1;
 /// As the known machines (Encoding/KnownMachines.h): as many as the session has connections for.

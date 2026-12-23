@@ -95,6 +95,11 @@ public:
   /// longest and was not kept makes way for a new one, so those that only hold a place can't keep out the one that is
   /// meant. A kept peer makes way for nobody. Closing the kind forgets it.
   void Keep(const PeerName& _peer) noexcept;
+  /// The opposite, and more: a peer of an open kind is none any more. Its connections end, what waits for it ends, and it
+  /// is kept no longer. The same machine may come again as any stranger may. It does nothing to a listed peer.
+  void Dismiss(const PeerName& _peer) noexcept;
+  /// Whether a connection with that peer is there.
+  [[nodiscard]] bool HasConnection(const PeerName& _peer) const noexcept;
 
   /// Sends a request to a peer, which is tried at the address unless a connection to it is there already. One
   /// RequestEnded follows, at the deadline at the latest.

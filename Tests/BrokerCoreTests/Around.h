@@ -100,6 +100,8 @@ struct Stranger
   std::vector<Session::PeerName> alsoPeers;
   /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
   std::optional<std::size_t> standsAt;
+  /// Another machine speaks from now on, with the key above. The one before says no more, and ends nothing.
+  bool isAnotherMachine = false;
   /// What it is to ask, and what came back.
   struct Request
   {
@@ -163,18 +165,7 @@ public:
     }
     if (m_state.stranger)
     {
-      Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.stranger->device].name};
-      if (m_state.stranger->machineKey)
-      {
-        m_identity.emplace(*m_state.stranger->machineKey);
-        self = {.kind = Session::PeerKind::Machine, .name = m_state.stranger->machineKey->Name()};
-      }
-      else
-      {
-        m_identity.emplace(m_state.household, m_state.stranger->device);
-      }
-      m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
-      SetStrangersPeers();
+      MakeStranger();
     }
     return EndTurn();
   }
@@ -445,6 +436,26 @@ private:
 
   // ── The network gates and the network ──
 
+  /// The machine that the test plays, with no session yet.
+  void MakeStranger() noexcept
+  {
+    m_state.stranger->isAnotherMachine = false;
+    m_requests.clear();
+    m_endpoint.reset();
+    Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.stranger->device].name};
+    if (m_state.stranger->machineKey)
+    {
+      m_identity.emplace(*m_state.stranger->machineKey);
+      self = {.kind = Session::PeerKind::Machine, .name = m_state.stranger->machineKey->Name()};
+    }
+    else
+    {
+      m_identity.emplace(m_state.household, m_state.stranger->device);
+    }
+    m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
+    SetStrangersPeers();
+  }
+
   void SetStrangersPeers() noexcept
   {
     std::vector<Session::PeerName> peers = m_state.stranger->alsoPeers;
@@ -461,6 +472,10 @@ private:
     if (!m_endpoint || !m_state.stranger)
     {
       return;
+    }
+    if (m_state.stranger->isAnotherMachine)
+    {
+      MakeStranger();
     }
     Stranger& stranger = *m_state.stranger;
     const std::uint64_t now = m_port.MonotonicNanoseconds();

@@ -95,17 +95,36 @@ struct Scene
   {
     const std::size_t readyCount = SaidCount("is ready");
     machine.Start();
-    Assert::IsTrue(machine.RunUntil([this, readyCount] { return SaidCount("is ready") == readyCount + 2; }), L"the brokers did not start");
+    const bool isStarted = machine.RunUntil([this, readyCount] { return SaidCount("is ready") == readyCount + 2; });
+    if (!isStarted)
+    {
+      for (const SimulatedPlatform::ConsoleLine& line : machine.Simulation().ConsoleLines())
+      {
+        Logger::WriteMessage(line.text.c_str());
+      }
+    }
+    Assert::IsTrue(isStarted, L"the brokers did not start");
   }
 
   // ── What the person who runs the node does, at its screen ──
 
-  [[nodiscard]] OwnerAnswer AskDesk(std::size_t _place, const Encoding::BackupRequest& _request)
+  [[nodiscard]] OwnerAnswer AskDeskOnce(std::size_t _place, const Encoding::BackupRequest& _request)
   {
     const auto answer = machine.Ask(_place, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
                                               {.desk = Encoding::OwnerDesk::Backup, .body = *Encoding::WriteBackupRequest(_request)})});
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
     return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+  /// The desk is busy until the node has read its list from the store, and while a new list is on its way there.
+  [[nodiscard]] OwnerAnswer AskDesk(std::size_t _place, const Encoding::BackupRequest& _request)
+  {
+    OwnerAnswer answer = AskDeskOnce(_place, _request);
+    for (int attempt = 0; attempt < 20 && answer.outcome == Outcome::Busy; ++attempt)
+    {
+      static_cast<void>(machine.RunUntil([] { return false; }, SECOND / 10));
+      answer = AskDeskOnce(_place, _request);
+    }
+    return answer;
   }
   template <class Result> [[nodiscard]] Result Done(const Encoding::BackupRequest& _request)
   {
@@ -159,13 +178,14 @@ struct Scene
     return {.item = Named(_item), .itemBytes = static_cast<std::uint32_t>(_item.size()), .offsetBytes = 0, .bytes = _item};
   }
   /// A permission to read at this node, for the machine with that key, as those keys signed it.
-  [[nodiscard]] Encoding::NodeShowPermit Permit(const TestKey& _reader, std::vector<TestKey> _signers) const
+  [[nodiscard]] Encoding::NodeShowPermit Permit(const TestKey& _reader, std::vector<TestKey> _signers,
+                                                std::uint64_t _lifetimeNanoseconds = HOUR) const
   {
     Bytes bytes = *Encoding::WriteBackupPermit({.identity = house.identity,
                                                 .node = own.Name(),
                                                 .reader = _reader.Name(),
                                                 .issuedAtNanoseconds = WALL_START,
-                                                .expiresAtNanoseconds = WALL_START + HOUR,
+                                                .expiresAtNanoseconds = WALL_START + _lifetimeNanoseconds,
                                                 .fallbackKey = std::nullopt});
     Bytes signatures = SignedByAll(Encoding::NameOfBackupPermit(bytes), std::move(_signers));
     return {.permit = std::move(bytes), .signatures = std::move(signatures)};
@@ -261,6 +281,36 @@ public:
     Assert::IsTrue(scene.nodeStore.items.empty());
     Assert::IsFalse(scene.machine.around.isBroken);
     Assert::IsFalse(scene.machine.At(NODE).exitStatus.has_value());
+  }
+
+  TEST_METHOD(ReviewAReaderWhosePermissionEndedHoldsNoPlace)
+  {
+    // As many machines as there are places showed a permission that was good for a minute. It is over, and a machine
+    // whose permission is good now gets a place, whatever sessions the others still have.
+    constexpr std::uint64_t MINUTE = 60 * SECOND;
+    constexpr std::uint8_t FIRST_KEY = 80;
+    Scene scene{TestKey(FIRST_KEY)};
+    scene.nodeStore.logs[scene.house.identity] = scene.house.events;
+    scene.Start();
+    scene.Serve(CENTER);
+    const auto speakAs = [&scene](const TestKey& _key)
+    {
+      Held(scene.machine.around.stranger).machineKey = _key;
+      Held(scene.machine.around.stranger).isAnotherMachine = true;
+    };
+    for (std::uint8_t reader = 0; reader < Session::READER_CONNECTIONS_MAX; ++reader)
+    {
+      const TestKey key(static_cast<std::uint8_t>(FIRST_KEY + reader));
+      speakAs(key);
+      const auto taken = scene.Answered<Encoding::NodePermitAnswer>(scene.Permit(key, {scene.house.rootKeys[0]}, MINUTE));
+      Assert::IsTrue(taken.status == NodeStatus::Done);
+    }
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, MINUTE));
+    const TestKey owner(99);
+    speakAs(owner);
+    const auto shown = scene.Ask(scene.Permit(owner, {scene.house.rootKeys[0]}));
+    Assert::IsTrue(shown.has_value(), L"machines whose permission ended keep out the one that has a good one");
+    Assert::IsTrue(std::get<Encoding::NodePermitAnswer>(*shown).status == NodeStatus::Done);
   }
 
   TEST_METHOD(ADeviceTakesNothingThatIsAskedOfANode)

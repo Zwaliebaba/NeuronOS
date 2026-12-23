@@ -669,7 +669,8 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   }
   if (m_joining)
   {
-    next = std::min({next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds()});
+    next = std::min(
+      {next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(), m_joining->node.NextWakeNanoseconds()});
   }
   return next;
 }

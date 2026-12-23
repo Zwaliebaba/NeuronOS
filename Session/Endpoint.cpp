@@ -221,6 +221,23 @@ void Endpoint::Keep(const PeerName& _peer) noexcept
   }
 }
 
+void Endpoint::Dismiss(const PeerName& _peer) noexcept
+{
+  if (m_listed.contains(_peer))
+  {
+    return;
+  }
+  Drop(_peer);
+  // Kept is a name, and outlives the peer's last connection: a pairing's machine that dials again is the same one. This
+  // ends that too.
+  m_kept.erase(_peer);
+}
+
+bool Endpoint::HasConnection(const PeerName& _peer) const noexcept
+{
+  return std::ranges::any_of(m_connections, [&_peer](const auto& _connection) { return _connection.second.Ends().peer == _peer; });
+}
+
 void Endpoint::EndWaiting(const Peer& _peer) noexcept
 {
   for (const WaitingRequest& request : _peer.waiting)
