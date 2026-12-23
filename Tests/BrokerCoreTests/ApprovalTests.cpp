@@ -407,6 +407,35 @@ public:
     Assert::IsTrue(take(CENTER, TaskIsSensitive{Filled(3)}) == RecordVerdict::Taken);
   }
 
+  // Nor may it fill the room for what another device gives.
+  TEST_METHOD(EachDeviceHasItsOwnRoomForWhatItGives)
+  {
+    constexpr std::size_t ROOM = 16; // more than the household's own items, which the center signed
+    Scene scene;
+    const Household& house = scene.house;
+    BrokerCore::CredentialBook& book = scene.books.identity->credentials;
+    book.Limit({.itemsMax = ROOM});
+    const auto take = [&book](const Credential& _item) { return book.Take(Household::Together({_item})).verdicts.front(); };
+    const auto byTheLaptop = [&house](std::uint64_t _count)
+    { return house.Hosting(LAPTOP, house.stranger, LAPTOP, house.otherTask, {.issuedAtNanoseconds = WALL_START - _count}); };
+    std::size_t takenCount = 0;
+    for (std::uint64_t count = 0; count < ROOM + 2; ++count)
+    {
+      const RecordVerdict verdict = take(byTheLaptop(count));
+      Assert::IsTrue(verdict == RecordVerdict::Taken || verdict == RecordVerdict::Spent, L"nobody waits for what finds no room");
+      takenCount += verdict == RecordVerdict::Taken ? 1 : 0;
+    }
+    Assert::IsTrue(takenCount > 0 && takenCount <= ROOM);
+    Assert::IsTrue(take(byTheLaptop(0)) == RecordVerdict::Taken, L"what is held is held");
+    Assert::IsTrue(take(house.Token(CENTER, ObjectPrincipal(house.stranger), house.stranger, Encoding::RIGHT_INVOKE)) ==
+                   RecordVerdict::Taken);
+    Assert::IsTrue(take(house.Approved(house.otherTask, scene.ForTheEdge())) == RecordVerdict::Taken);
+    // In another device's name it takes that one's room only with its signature.
+    Credential forged = house.Hosting(CENTER, house.stranger, LAPTOP, house.otherTask);
+    forged.signatures = house.devices[LAPTOP].workingKey.Sign(Encoding::NameOf(forged));
+    Assert::IsTrue(take(forged) == RecordVerdict::Refused);
+  }
+
   // The store keeps whatever the book takes, also what the book itself no longer holds.
   TEST_METHOD(ADevicesWithdrawalsAreNotTakenWithoutEnd)
   {

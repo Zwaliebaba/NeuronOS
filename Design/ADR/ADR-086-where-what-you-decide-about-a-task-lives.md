@@ -66,8 +66,9 @@ refused. [Workspace.md](../Workspace.md#sensitivity) said that the deciding devi
 now holds for marking it not sensitive. Marking it sensitive needs no deciding device, works offline, and protects on
 each device from the moment that device hears of it.
 
-**What you withdraw always finds room.** The broker holds a limited number of credentials. Withdrawals have a room beside
-that, and **each device has its own**: 4,096 matters and 2 MiB, and no more than 16,384 withdrawals ever, since object stores
+**What you withdraw always finds room.** The broker holds a limited number of credentials, and **each device has its own
+room**: 16,384 tokens, decisions and approvals that it signed, with 16 MiB. What finds none is set aside and nobody waits for
+it. Withdrawals have a room beside that: 4,096 matters and 2 MiB, and no more than 16,384 withdrawals ever, since object stores
 keep each. So neither approvals and tokens nor a device that was taken
 over can fill the place that this device's withdrawals need. None is made about a task or an object that is not there. What
 gives needs room too: without it, an approval or a decision is refused with 203 and not kept.
