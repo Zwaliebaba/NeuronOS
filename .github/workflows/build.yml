@@ -104,8 +104,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    # The suites alone took 67 minutes on 2026-12-23, and clang-tidy follows them: 84 minutes in all.
-    timeout-minutes: 120
+    # The suites alone took 86 minutes on a slow runner on 2026-12-23, and clang-tidy follows them: 104 minutes in all.
+    timeout-minutes: 150
 
     env:
       CONFIGURATION: Debug

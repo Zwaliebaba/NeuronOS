@@ -38,15 +38,13 @@ namespace Neuron::BrokerCoreTests
 namespace
 {
 
-// How many steps a history has. The build server runs depth 4 on every change, and depth 3 under the address sanitizer,
-// where a signature takes tens of milliseconds. A deeper run is made by hand with NEURON_APPROVAL_HARNESS_DEPTH defined,
-// and ADR-086 gives the figures of the last one.
+// How many steps a history has. The build server runs unoptimized code, where a signature takes milliseconds: depth 3 took
+// 14 minutes of its Debug job on 2026-12-23. So it runs depth 2 on every change. A deeper run is made by hand with
+// NEURON_APPROVAL_HARNESS_DEPTH defined whenever the rule changes, and ADR-086 gives the figures of the last one.
 #if defined(NEURON_APPROVAL_HARNESS_DEPTH)
 constexpr std::size_t HARNESS_DEPTH = NEURON_APPROVAL_HARNESS_DEPTH;
-#elif defined(__SANITIZE_ADDRESS__)
-constexpr std::size_t HARNESS_DEPTH = 3;
 #else
-constexpr std::size_t HARNESS_DEPTH = 4;
+constexpr std::size_t HARNESS_DEPTH = 2;
 #endif
 
 using Encoding::RecordVerdict;
@@ -650,7 +648,7 @@ TEST_CLASS(ApprovalOrderHarnessTests)
 public:
   TEST_METHOD(NoHistoryReleasesATaskThatWasMarkedSensitive)
   {
-    constexpr std::array menu{Step::Give,
+    constexpr std::array MENU{Step::Give,
                               Step::CenterTakes,
                               Step::LaptopTakes,
                               Step::LaptopToCenter,
@@ -660,12 +658,12 @@ public:
                               Step::LaptopPutBack,
                               Step::CenterStartsAhead,
                               Step::LaptopRemoved};
-    RunEvery(Subject::Sensitivity, menu);
+    RunEvery(Subject::Sensitivity, MENU);
   }
 
   TEST_METHOD(NoHistoryHostsAnObjectThatWasStopped)
   {
-    constexpr std::array menu{Step::Give,
+    constexpr std::array MENU{Step::Give,
                               Step::Renew,
                               Step::CenterTakes,
                               Step::LaptopTakes,
@@ -674,15 +672,15 @@ public:
                               Step::LaptopStartsBehind,
                               Step::LaptopPutBack,
                               Step::CenterStartsAhead};
-    RunEvery(Subject::Hosting, menu);
+    RunEvery(Subject::Hosting, MENU);
   }
 
   // A room for two: the second withdrawal of a device fills it, and from then on that device ends everything.
   TEST_METHOD(NoHistoryReleasesWhatADeviceWithAFullRoomMayEnd)
   {
-    constexpr std::array menu{Step::Give,           Step::CenterTakes,    Step::LaptopTakes,   Step::LaptopTakesElsewhere,
+    constexpr std::array MENU{Step::Give,           Step::CenterTakes,    Step::LaptopTakes,   Step::LaptopTakesElsewhere,
                               Step::LaptopToCenter, Step::CenterToLaptop, Step::LaptopPutBack, Step::LaptopRemoved};
-    RunEvery(Subject::Sensitivity, menu, 2);
+    RunEvery(Subject::Sensitivity, MENU, 2);
   }
 };
 

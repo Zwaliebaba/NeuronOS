@@ -672,7 +672,7 @@ public:
     static_cast<void>(office.Done<Encoding::ObjectHosted>(hosted));
     Office laptop({}, LAPTOP);
     laptop.Store().credentials = office.Store().credentials;
-    laptop.Restart(WALL_START - 10 * 60 * SECOND);
+    laptop.Restart(WALL_START - std::uint64_t{10} * 60 * SECOND);
     static_cast<void>(laptop.Done<Encoding::HostingStopped>(laptop.Stopping(object)));
     Assert::IsFalse(laptop.SeenElsewhere(object, EDGE, WALL_START + DAY).has_value(), L"it was stopped, and is hosted a day later");
   }
