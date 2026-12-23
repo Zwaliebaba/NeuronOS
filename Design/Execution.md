@@ -126,6 +126,10 @@ A placement is made in two steps:
 **Every placement explains itself**, for example "ran on server: the data lives there, and the phone
 is on battery". You can override any placement, and the override is recorded.
 
+How the constraints are judged, the weights and what an explanation holds are in
+[ADR-094](ADR/ADR-094-how-placement-chooses-and-says-why.md), and the description of your machines in
+[ADR-095](ADR/ADR-095-the-description-of-your-machines.md); neither is reviewed yet.
+
 **Placement is a plan, not the protection.** A device may place work using a view of your tasks
 that is out of date. What actually stops sensitive data leaving is the egress check, made at the
 moment data is sent.

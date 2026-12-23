@@ -366,6 +366,7 @@ private:
 public:
   // What a test turns.
   bool isLinkUp = true;
+  bool placementRulesAllOut = false;             // it answers that no host may be given the work
   std::uint64_t sendCount = 0;                   // of the calls the broker was asked to send, over all runs
   std::set<std::uint64_t> lostReplies;           // which of them arrive and are served, while their answer never comes back
   std::set<std::uint64_t> downSends;             // which of them find no way to the other machine

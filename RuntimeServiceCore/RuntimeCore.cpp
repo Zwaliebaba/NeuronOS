@@ -159,6 +159,33 @@ template <class Results, class Answer>
   return ResultsOf<Results>(std::move(_answer));
 }
 
+/// What placement is asked about the hosts of an active object. The broker names a host only while the hosting decision
+/// that lets it act for the object is in force, so the object is placed there, its capabilities are valid there and it
+/// keeps the object. What is not known yet stays unknown: whether the task is sensitive, and what the machines are like.
+[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, std::span<const Encoding::HostCandidate> _hosts) noexcept
+{
+  Encoding::RankHosts rank;
+  rank.object = _object;
+  rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
+  for (const Encoding::HostCandidate& host : _hosts)
+  {
+    rank.hosts.push_back({.host = host,
+                          .measured = {},
+                          .reachesObjects = Encoding::Fact::Yes,
+                          .isCleared = Encoding::Fact::Yes,
+                          .hasCapabilities = Encoding::Fact::Yes,
+                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown});
+  }
+  return rank;
+}
+
+/// Whether placement ruled every host out. The hosting set's own order does not stand in for that.
+[[nodiscard]] bool IsNoMachineFit(const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
+{
+  return _answer && _answer->outcome == PCode::Outcome::Rejected &&
+         _answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::NoMachineFits);
+}
+
 /// A record that could not be written is sent as no bytes, which no reader takes.
 [[nodiscard]] std::vector<std::uint8_t> OrEmpty(std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record) noexcept
 {
@@ -1958,16 +1985,21 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
         }
       }
       ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = callOut.object, .hosts = found->hosts}),
-          callOut.deadlineNanoseconds, {.what = What::Rank, .serving = _serving.id, .kept = {}});
+      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, found->hosts)), callOut.deadlineNanoseconds,
+          {.what = What::Rank, .serving = _serving.id, .kept = {}});
     }
     return;
   case What::Rank:
     if (_serving.callOut)
     {
+      const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+      if (IsNoMachineFit(answer))
+      {
+        AnswerCallOut(_serving, PCode::Outcome::Rejected, 0);
+        return;
+      }
       // Without a ranking the hosting set's own order stands.
-      if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(Encoding::ReadRuntimeToPlacementAnswer(_record));
-          ranked != std::nullopt && !ranked->hosts.empty())
+      if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(answer); ranked != std::nullopt && !ranked->hosts.empty())
       {
         _serving.callOut->candidates.clear();
         for (const Encoding::RankedHost& host : ranked->hosts)
@@ -3071,14 +3103,20 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       _kept.candidates.push_back(host.device);
     }
     _kept.nextCandidate = 0;
-    Ask(Neighbor::Placement, 0,
-        Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = _kept.record.capability.object, .hosts = found->hosts}),
+    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, found->hosts)),
         After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
     return;
   }
   case What::KeptRank:
-    if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(Encoding::ReadRuntimeToPlacementAnswer(_record));
-        ranked != std::nullopt && !ranked->hosts.empty())
+  {
+    const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+    if (IsNoMachineFit(answer))
+    {
+      // What rules them out may change: a task is marked not sensitive, or a machine is described.
+      Later(_kept, m_settings.awaitNanoseconds);
+      return;
+    }
+    if (const auto ranked = DoneResultsOf<Encoding::HostsRanked>(answer); ranked != std::nullopt && !ranked->hosts.empty())
     {
       _kept.candidates.clear();
       for (const Encoding::RankedHost& host : ranked->hosts)
@@ -3088,6 +3126,7 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
     }
     SendKept(_kept);
     return;
+  }
   case What::KeptSend:
   {
     const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
