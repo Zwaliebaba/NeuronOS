@@ -46,8 +46,11 @@ inline constexpr std::size_t OWNER_REQUEST_BYTES_MAX = OWNER_BODY_BYTES_MAX + 16
 /// Which part of the broker a request is for.
 enum class OwnerDesk : std::uint8_t
 {
-  Identity = 1, // your devices and root keys: the requests below
-  Tasks = 2     // tasks, sensitivity, hosting and approvals: Encoding/TaskRequests.h
+  Identity = 1,  // your devices and root keys: the requests below
+  Tasks = 2,     // tasks, sensitivity, hosting and approvals: Encoding/TaskRequests.h
+  Reserved3 = 3, // given out in the build plan and not built yet: rejected until it is
+  Pairing = 4,   // pairing a device by a code: Encoding/PairingRequest.h
+  Backup = 5     // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
 };
 
 struct OwnerRequest

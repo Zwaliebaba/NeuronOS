@@ -51,12 +51,35 @@ bool TrustedClock::TakeSignedTime(std::uint64_t _signedNanoseconds) noexcept
 
 void TrustedClock::TakeLowering(const Rules::JudgedLog& _log) noexcept
 {
-  const std::uint64_t loweredSeconds = Rules::LoweredTimeFloor(_log);
-  if (loweredSeconds > std::numeric_limits<std::uint64_t>::max() / NANOSECONDS_PER_SECOND)
+  // A lowering says what the time is when a root key signs it. The one that counts and that no other such lowering had
+  // seen is the last word; of several, which were signed without knowledge of each other, the one that states the
+  // latest time, as every device chooses alike. It is carried out once: what is kept is the time it states, and the
+  // same last word lowers nothing again. So a lowering that was signed while the clock was still wrong is put right
+  // by a later one, whichever way that one moves the time (ADR-050).
+  std::optional<std::uint64_t> lastSeconds;
+  for (std::size_t index = 0; index < _log.events.size(); ++index)
+  {
+    const auto isLowering = [&_log](std::size_t _event)
+    { return _log.events[_event].kind == Rules::KeyEventKind::LowerTimeFloor && _log.standings[_event] == Rules::EventStanding::Counts; };
+    if (!isLowering(index))
+    {
+      continue;
+    }
+    bool isSeen = false;
+    for (std::size_t later = 0; later < _log.events.size() && !isSeen; ++later)
+    {
+      isSeen = later != index && isLowering(later) && Rules::HasSeen(_log, later, index);
+    }
+    if (!isSeen)
+    {
+      lastSeconds = std::max(lastSeconds.value_or(0), _log.events[index].timeSeconds);
+    }
+  }
+  if (!lastSeconds || *lastSeconds == 0 || *lastSeconds > std::numeric_limits<std::uint64_t>::max() / NANOSECONDS_PER_SECOND)
   {
     return; // no root key has
   }
-  const std::uint64_t loweredNanoseconds = loweredSeconds * NANOSECONDS_PER_SECOND;
+  const std::uint64_t loweredNanoseconds = *lastSeconds * NANOSECONDS_PER_SECOND;
   if (loweredNanoseconds == m_floor.loweredToNanoseconds)
   {
     return;

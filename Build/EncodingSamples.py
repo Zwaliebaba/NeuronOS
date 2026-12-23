@@ -29,6 +29,8 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
   KIND_CHAIN_LINK = range(9, 17)
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
+KIND_MACHINE_SESSION = 42
+KIND_BACKUP_PERMIT = 46
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
@@ -40,7 +42,12 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "AppManifest", "AppPublication", "SecurityKeySignature",
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
-           "DeviceScreen"]
+           "DeviceScreen",
+           "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices",
+           "PairingRequest", "PairingResult",
+           "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
+           "ServedMachines", "BackupRequest", "BackupResult",
+           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote"]
 
 
 def u8(value):
@@ -310,15 +317,32 @@ def broker_records():
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
+    ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
+    ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(
+      [ROOT_ONE + bytes(15) + u8(1) + u16(4000), PAIR + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4001)],
+      key=lambda machine: group_name(machine[:-18])))),
+    ("NoMachineKnown", "KnownMachines", VERSION + listed([])),
+    ("DevicesWithheld", "WithheldDevices", VERSION + name(0x20) + listed([name(0x21), name(0x22)])),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
     ("PeerKeyAsk", "PeerRequest", VERSION + u8(3) + name(0x68) + name(0xA2)),
+    ("PairingCommit", "PeerRequest", VERSION + u8(4) + u32(12_345_678) + name(0x71)),
+    ("PairingOpen", "PeerRequest", VERSION + u8(5) + PAIR + PAIR + name(0x72)),
+    ("PairingFetch", "PeerRequest", VERSION + u8(6) + u64(64)),
+    ("PairingChallenge", "PeerAnswer", VERSION + u8(4) + name(0x73) + name(0x74)),
+    ("PairingOpened", "PeerAnswer", VERSION + u8(5)),
+    ("PeerKeyEvents", "PeerRequest", VERSION + u8(7) + listed([sized(b"\x54\x55") + sized(b"\x56")])),
+    ("PeerKeyEventsTaken", "PeerAnswer", VERSION + u8(7)),
+    ("PairingLogNotYet", "PeerAnswer", VERSION + u8(6) + u8(0) + listed([]) + u8(0)),
+    ("PairingLogPage", "PeerAnswer", VERSION + u8(6) + u8(1) + listed([sized(b"\x54\x55") + sized(b"\x56")]) + u8(1)),
     ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),
     ("PeerStoreAnswered", "PeerAnswer", VERSION + u8(2) + u8(1) + u32(0) + sized(b"\x09")),
     ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
     ("PeerKeyGranted", "PeerAnswer", VERSION + u8(3) + u8(1) + u32(0) + sized(b"\x0a\x0b")),
     ("PeerKeyRefused", "PeerAnswer", VERSION + u8(3) + u8(10) + u32(206) + sized(b"")),
+    ("PeerBackup", "PeerRequest", VERSION + u8(8) + sized(b"\x61\x62")),
+    ("PeerBackupAnswer", "PeerAnswer", VERSION + u8(8) + sized(b"\x63")),
   ]
 
 
@@ -330,6 +354,16 @@ def owner_records():
   devices = [known(0x11, 1, [1, 1, 0, 0], link(9, 0x49), None, 0), known(0x42, 3, [0, 0, 1, 1], link(0, 0), name(0x11), 1)]
   return [
     ("OwnerAsksIdentity", "OwnerRequest", VERSION + u8(1) + sized(b"\x51\x52")),
+    ("OwnerAsksPairing", "OwnerRequest", VERSION + u8(4) + sized(b"\x51\x52")),
+    ("OpenPairing", "PairingRequest", VERSION + u8(1)),
+    ("TypeCode", "PairingRequest", VERSION + u8(2) + u32(123_456)),
+    ("JoinAt", "PairingRequest", VERSION + u8(3) + bytes(15) + u8(1) + u16(4100) + u32(12_345_678)),
+    ("PairingIsOpen", "PairingResult", VERSION + u8(1) + u32(12_345_678)),
+    ("ConfirmJoin", "PairingRequest", VERSION + u8(4) + u32(654_321)),
+    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321)),
+    ("CodeMismatch", "PairingResult", VERSION + u8(2) + u8(2) + u8(0)),
+    ("JoinBegun", "PairingResult", VERSION + u8(3)),
+    ("JoinConfirmed", "PairingResult", VERSION + u8(4) + u8(1)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
     ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),
@@ -385,6 +419,191 @@ def app_manifests():
   return own, foreign
 
 
+def backup_permits():
+  """What a root key signs so that a machine that is no device may read a holding (ADR-082): without a fallback key, and
+  with one."""
+  head = VERSION + name(0x55) + name(0xA7) + name(0xA8) + LIFETIME
+  return {"BackupPermit": head + optional(None), "BackupPermitWithFallback": head + optional(FALLBACK)}
+
+
+def node_item(kind, fill):
+  return u8(kind) + name(fill)
+
+
+def signed_record(record, signatures):
+  return sized(record) + sized(signatures)
+
+
+def node_records():
+  """What a machine and a storage node say to each other, what the node's broker asks of its store, what that store
+  keeps and the node's list (ADR-082)."""
+  chunk, head = node_item(1, 0xD1), 7
+  asked = listed([chunk, node_item(2, 0xD0)])
+  # An item of three bytes, which is one piece.
+  place = u32(3) + u32(0)
+  piece = sized(b"\x64\x65\x66")
+  put = chunk + place + piece
+  get = chunk + u32(2 * 1024 * 1024)
+  names_after = u8(head) + optional(name(0xD2))
+  event = signed_record(b"\x54\x55", b"\x56")
+  permit = backup_permits()["BackupPermit"]
+  have_answer = listed([u8(1), u8(0)])
+  put_answer = u8(1) + u32(3)
+  get_answer = u8(1) + place[:4] + piece
+  list_answer = u8(1) + listed([name(0xD1), name(0xD2)]) + u8(1)
+  log_read_answer = u8(1) + listed([event]) + u8(1)
+  holding, sender = name(0x55), name(0xA8)
+  requests = [
+    ("AskNodeHave", u8(1) + asked),
+    ("AskNodePut", u8(2) + put),
+    ("AskNodeGet", u8(3) + get),
+    ("AskNodeList", u8(4) + names_after),
+    ("AskNodeLogPut", u8(5) + listed([event])),
+    ("AskNodeLogRead", u8(6) + u8(1) + name(0x64)),
+    ("AskNodeShowPermit", u8(7) + sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))),
+  ]
+  answered = [
+    ("NodeHaveAnswered", u8(1) + have_answer),
+    ("NodePutAnswered", u8(2) + put_answer),
+    ("NodeGetAnswered", u8(3) + get_answer),
+    ("NodeListAnswered", u8(4) + list_answer),
+    ("NodeLogPutAnswered", u8(5) + u8(1) + listed([u8(1), u8(4)])),
+    ("NodeLogReadAnswered", u8(6) + log_read_answer),
+    ("NodePermitAnswered", u8(7) + u8(8) + u64(START)),
+  ]
+  calls_of_store = [
+    ("NodeStoreHave", u8(1) + holding + sender + asked),
+    ("NodeStorePut", u8(2) + holding + sender + u64(1 << 30) + put),
+    ("NodeStoreGet", u8(3) + holding + optional(sender) + get),
+    ("NodeStoreList", u8(4) + holding + names_after),
+    ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([u8(2)]) + listed([name(0x42), name(0x43)])),
+    ("NodeStoreReadLog", u8(6) + holding + u8(1) + name(0x64)),
+  ]
+  store_answered = [
+    ("NodeStoreHaveAnswered", u8(1) + have_answer),
+    ("NodeStorePutAnswered", u8(2) + put_answer),
+    ("NodeStoreGetAnswered", u8(3) + get_answer),
+    ("NodeStoreListAnswered", u8(4) + list_answer),
+    ("NodeStoreLogKept", u8(5) + u8(1)),
+    ("NodeStoreLogReadAnswered", u8(6) + log_read_answer),
+  ]
+  kept = [
+    ("NodeKeptPiece", u8(1) + holding + put),
+    ("NodeKeptSent", u8(2) + holding + sender + chunk),
+    ("NodeKeptLogEvent", u8(3) + holding + event + u8(1)),
+    ("NodeKeptLogDrop", u8(4) + holding + listed([name(0x42), name(0x43)])),
+  ]
+  # A machine that may store, with its room, and one that may read, until a time: in the order of their keys' names.
+  served = sorted([(ROOT_ONE, name(0x55) + u8(1) + u64(1 << 30) + u64(0)),
+                   (PAIR, name(0x55) + u8(3) + u64(0) + u64(START + HOUR))],
+                  key=lambda machine: group_name(machine[0]))
+  found = [(sample, "NodeRequest", VERSION + data) for sample, data in requests]
+  found += [(sample, "NodeAnswer", VERSION + data) for sample, data in answered]
+  found += [(sample, "NodeStoreCall", VERSION + data) for sample, data in calls_of_store]
+  found += [(sample, "NodeStoreAnswer", VERSION + data) for sample, data in store_answered]
+  found += [(sample, "NodeRecord", VERSION + data) for sample, data in kept]
+  found.append(("MachinesServed", "ServedMachines", VERSION + listed([keys + rest for keys, rest in served])))
+  found.append(("NoMachineServed", "ServedMachines", VERSION + listed([])))
+  # What the person asks at the backup desk of a storage node, and what it answers.
+  found.append(("AskServeMachine", "BackupRequest", VERSION + u8(1) + served[0][0] + served[0][1]))
+  found.append(("AskStopServing", "BackupRequest", VERSION + u8(2) + name(0x61)))
+  found.append(("AskServed", "BackupRequest", VERSION + u8(3)))
+  found.append(("ServingChanged", "BackupResult", VERSION + u8(1)))
+  found.append(("ServedListed", "BackupResult", VERSION + u8(2) + PAIR + listed([keys + rest for keys, rest in served])))
+  return found
+
+
+def backup_records(certificate):
+  """What a device's backup is made of, what its broker asks its store when it backs up, what it keeps about the backup,
+  and what the person asks about it (ADR-082, ADR-083)."""
+  device, generation = name(0x11), u64(2)
+  signatures = lambda number, item: sized(signature_record(follow_chain(device, [name(fill) for fill in range(1, number)] + [item])))
+  credential = u8(1) + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate)))
+  # Where two credentials are: each its own name, and the name of the record that holds it.
+  credential_list = u8(2) + listed([name(0x52) + name(0x72), name(0x51) + name(0x71)])
+  # A chain's end names its stretches in the order of the chain, which is not the order of the names.
+  chain_end = device + link(9, 0x49) + listed([name(0x75), name(0x74)])
+  backed_object = name(0x68) + listed([name(0x69), name(0x6A)])
+  frontier = listed([name(0x21)])
+  manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
+    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object])
+  # A stretch that does not begin its chain: a change, a key event and something no store keeps.
+  stretch = listed([name(0xB1) + u8(1), name(0xB2) + u8(2), name(0xB3) + u8(3)])
+  records = [
+    ("BackedCredential", u8(1) + credential),
+    ("BackedCredentialList", credential_list),
+    ("BackedChain", u8(3) + device + link(6, 0x44) + stretch + sized(signature_record(name(0x49)))),
+    ("BackupManifest", u8(4) + manifest),
+  ]
+  # The entry is the manifest's record name on its device's chain, and the signatures are over the link it makes.
+  item = name(0x6E)
+  head = device + generation + u64(8) + item + name(0x61) + signatures(8, item)
+
+  # A part begins at a section, a name and a number. The last part's cursor is at the end.
+  cursor = lambda section, fill, index: u8(section) + (name(fill) if fill else ZEROS) + u64(index)
+  questions = [
+    ("AskBackupPart", u8(1) + cursor(2, 0x11, 256)),
+    ("AskBackupItem", u8(2) + u8(1) + name(0xD1) + u32(2 * 1024 * 1024)),
+    ("AskBackupHeld", u8(3) + listed([name(0x69)]) + listed([name(0x71)])),
+  ]
+  # The items are in no order: a change (kind 8) stands before a chunk.
+  part = listed([sized(VERSION + credential_list)]) + listed([u8(8) + name(0xD3), u8(1) + name(0xD1)]) + listed([backed_object]) \
+    + listed([chain_end]) + frontier + cursor(5, 0, 0) + u8(1)
+  answered = [
+    ("BackupPartAnswered", u8(1) + part),
+    ("BackupItemAnswered", u8(2) + u32(3) + sized(b"\x64\x65\x66")),
+    ("BackupHeld", u8(3) + u32(2)),
+  ]
+
+  # A node for the backup and one for the checkpoint, in the order of their keys' names.
+  address = bytes(15) + u8(1) + u16(4300)
+  nodes = listed([keys + address + u8(role) for keys, role in
+                  sorted([(ROOT_ONE, 1), (PAIR, 2)], key=lambda node: group_name(node[0]))])
+  books = [
+    ("BookOfTwoNodes", nodes + u64(3) + optional(name(0x6D)) + u64(2) + u64(START)),
+    ("EmptyBook", listed([]) + u64(0) + optional(None) + u64(0) + u64(0)),
+  ]
+
+  found = [(sample, "BackupRecord", VERSION + data) for sample, data in records]
+  found.append(("BackupHeadOfADevice", "BackupHead", VERSION + head))
+  found += [(sample, "BackupQuestion", VERSION + data) for sample, data in questions]
+  found += [(sample, "BackupAnswer", VERSION + data) for sample, data in answered]
+  found += [(sample, "BackupBook", VERSION + data) for sample, data in books]
+  # What the person asks at the backup desk of a home device, and what it answers.
+  found.append(("AskNameNode", "BackupRequest", VERSION + u8(4) + PAIR + address + u8(1)))
+  found.append(("AskForgetNode", "BackupRequest", VERSION + u8(5) + name(0x61)))
+  found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
+  found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
+  found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START)))
+  found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
+  found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
+  return found
+
+
+def recovery_records(address):
+  """What the person asks to come back from a backup and is answered, and what the device keeps of it (ADR-083)."""
+  backup_node, checkpoint_node = ROOT_ONE + address + u8(1), PAIR + address + u8(2)
+  permit = backup_permits()["BackupPermit"]
+  shown = sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))
+  event = key_events()["AddHomeDevice"]
+  # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
+  devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
+  # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
+  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)])
+  return [
+    ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
+    ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
+    ("AskRecoveryState", "BackupRequest", u8(10)),
+    ("AskRecover", "BackupRequest", u8(11) + signed_record(event, signature_record(hash_of(KIND_KEY_EVENT, event)))),
+    ("AskContinueFromBackup", "BackupRequest", u8(12)),
+    ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
+    ("RecoveryStateShown", "BackupResult", u8(7) + state),
+    # Each node with its permission, the verdict NotYet, and read-only.
+    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1)),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -414,10 +633,15 @@ def samples():
   found += [(sample, "Datagram", None, data) for sample, data in datagrams().items()]
   found += [(sample, "SessionContent", None, data) for sample, data in session_contents().items()]
   session = VERSION + SIGNER + name(0xA7) + LIFETIME
-  proof = VERSION + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + \
+  proof = VERSION + PAIR + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + \
     sized(session) + sized(signature_record(hash_of(KIND_SESSION, session)))
   found.append(("SessionCertificate", "SessionCertificate", KIND_SESSION, session))
   found.append(("SessionProof", "SessionProof", None, proof))
+  # A machine that is no device of anyone's: its own keys sign for its session key (ADR-124).
+  machine_session = VERSION + group_name(PAIR) + name(0xA7) + LIFETIME
+  found.append(("MachineSessionCertificate", "MachineSessionCertificate", KIND_MACHINE_SESSION, machine_session))
+  found.append(("MachineProof", "SessionProof", None, VERSION + PAIR + sized(b"") + sized(b"") + sized(machine_session) +
+                sized(signature_record(hash_of(KIND_MACHINE_SESSION, machine_session)))))
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
@@ -447,6 +671,9 @@ def samples():
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
   found += [(sample, record, None, data) for sample, record, data in owner_records()]
+  found += [(sample, "BackupPermit", KIND_BACKUP_PERMIT, data) for sample, data in backup_permits().items()]
+  found += [(sample, record, None, data) for sample, record, data in node_records()]
+  found += [(sample, record, None, data) for sample, record, data in backup_records(certificate)]
   return found
 
 

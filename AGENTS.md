@@ -485,11 +485,12 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has five jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has six jobs:
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
+| **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
 | **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, every other suite in the other |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |

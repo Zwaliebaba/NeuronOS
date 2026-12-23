@@ -48,8 +48,13 @@ enum class HashKind : std::uint32_t
   AppManifest = 23,
   PairingCommitment = 24,
   PairingCode = 25,
+  PairingConfirmation = 26,
   Approval = 28,
-  Withdrawal = 29
+  Withdrawal = 29,
+  MachineSessionCertificate = 42,
+  BackupPermit = 46, // what lets a machine that is no device read a backup (ADR-082)
+  BackupRecord = 47, // something a device signed, as a backup holds it
+  BackupHead = 48    // the head of a device's chain of backup manifests
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

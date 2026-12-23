@@ -150,8 +150,14 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="BackupReading.cpp" />
     <ClCompile Include="ChainShape.cpp" />
     <ClCompile Include="CommitJudge.cpp" />
+    <ClCompile Include="ContentKeeping.cpp" />
+    <ClCompile Include="ItemFetching.cpp" />
+    <ClCompile Include="ItemReading.cpp" />
+    <ClCompile Include="NodeIndex.cpp" />
+    <ClCompile Include="NodeKeeper.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
     <ClCompile Include="StoreAnswers.cpp" />
@@ -161,10 +167,16 @@
     <ClCompile Include="SyncRound.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="BackupReading.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="ChainShape.h" />
     <ClInclude Include="Choice.h" />
     <ClInclude Include="CommitJudge.h" />
+    <ClInclude Include="ContentKeeping.h" />
+    <ClInclude Include="ItemFetching.h" />
+    <ClInclude Include="ItemReading.h" />
+    <ClInclude Include="NodeIndex.h" />
+    <ClInclude Include="NodeKeeper.h" />
     <ClInclude Include="ObjectStorage.h" />
     <ClInclude Include="ObjectStore.h" />
     <ClInclude Include="StoreAnswers.h" />

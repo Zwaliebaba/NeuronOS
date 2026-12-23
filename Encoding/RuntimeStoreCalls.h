@@ -27,6 +27,10 @@ namespace Neuron::Encoding
 /// A chunk, a manifest or a component. The largest component a store hands out in one answer is what fits.
 inline constexpr std::size_t STORED_ITEM_BYTES_MAX = SERVICE_RECORD_BYTES_MAX - 1024;
 
+/// How many objects one pinned task may name, and how many missing keys one answer.
+inline constexpr std::size_t PINNED_OBJECTS_MAX = 16384;
+inline constexpr std::size_t MISSING_KEYS_MAX = 64;
+
 // ── The runtime asks the store ──
 
 struct ReadObject
@@ -110,8 +114,37 @@ struct ListObjects
   bool operator==(const ListObjects&) const = default;
 };
 
+/// The objects that one unfinished task needs here: those it owns and the apps it uses.
+struct PinnedTask
+{
+  Crypto::Hash256 task{};
+  std::vector<Crypto::Hash256> objects; // in ascending order
+
+  bool operator==(const PinnedTask&) const = default;
+};
+
+/// What is to stay on this device for when no other can be reached, in the place of what was stated before (Design/Objects.md,
+/// "Where data lives"; ADR-117). The store keeps no record of it. Until it is stated after a start, nothing gives way.
+struct StatePinned
+{
+  std::vector<PinnedTask> tasks;    // each once, the one that matters most first
+  std::uint64_t pinnedBytesMax = 0; // of the chunks of all of them, on a cache device
+  std::uint64_t recentBytesMax = 0; // of the other chunks there. What was used longest ago gives way
+
+  bool operator==(const StatePinned&) const = default;
+};
+
+/// Whether a pinned task could be gone on with here if no other device were reachable. *Rejected* with NotHere where the
+/// task was not stated as pinned.
+struct ReadOfflineState
+{
+  Crypto::Hash256 task{};
+
+  bool operator==(const ReadOfflineState&) const = default;
+};
+
 using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
-                                    ListKeptValues, ReadSyncState, ListObjects>;
+                                    ListKeptValues, ReadSyncState, ListObjects, StatePinned, ReadOfflineState>;
 
 struct ObjectRead
 {
@@ -182,8 +215,43 @@ struct ObjectsListed
   bool operator==(const ObjectsListed&) const = default;
 };
 
-using RuntimeToStoreAnswer = ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead,
-                                                        KeptValueRead, KeptValuesListed, SyncStateRead, ObjectsListed>>;
+struct PinnedStated
+{
+  bool operator==(const PinnedStated&) const = default;
+};
+
+enum class OfflineState : std::uint8_t
+{
+  Ready = 1,      // everything the task needs is stored here, and was read back and is what its name says
+  Arriving = 2,   // something is not here yet, or was not read back yet
+  KeyMissing = 3, // everything is here, and the key of something was not handed to this device
+  OverBudget = 4, // it does not fit beside the tasks before it, and nothing is fetched for it
+  Unknown = 5     // this store has never heard of one of its objects
+};
+
+/// An epoch's key that this device has not been handed. The broker asks for it (Encoding/RuntimeBrokerCalls.h, FindEpoch).
+struct MissingKey
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 epoch{};
+
+  bool operator==(const MissingKey&) const = default;
+};
+
+/// True when it was made. OfflineStateChanged says when it may be no longer.
+struct OfflineStateRead
+{
+  OfflineState state = OfflineState::Unknown;
+  std::uint64_t neededCount = 0;       // manifests, chunks, epochs' records and key grants, as far as they are known
+  std::uint64_t readyCount = 0;        // of those, how many are here and read back
+  std::vector<MissingKey> missingKeys; // some of them; never empty when the state is KeyMissing
+
+  bool operator==(const OfflineStateRead&) const = default;
+};
+
+using RuntimeToStoreAnswer =
+  ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead, KeptValueRead,
+                             KeptValuesListed, SyncStateRead, ObjectsListed, PinnedStated, OfflineStateRead>>;
 
 // ── The store asks the runtime ──
 
@@ -205,7 +273,15 @@ struct SyncStateChanged
   bool operator==(const SyncStateChanged&) const = default;
 };
 
-using StoreToRuntime = std::variant<ObjectChanged, SyncStateChanged>;
+/// A pinned task is ready for when there is no network, or is no longer. Whoever shows it reads its state again.
+struct OfflineStateChanged
+{
+  Crypto::Hash256 task{};
+
+  bool operator==(const OfflineStateChanged&) const = default;
+};
+
+using StoreToRuntime = std::variant<ObjectChanged, SyncStateChanged, OfflineStateChanged>;
 
 struct ObjectChangeTaken
 {
@@ -217,7 +293,12 @@ struct SyncStateChangeTaken
   bool operator==(const SyncStateChangeTaken&) const = default;
 };
 
-using StoreToRuntimeAnswer = ServiceAnswer<std::variant<ObjectChangeTaken, SyncStateChangeTaken>>;
+struct OfflineStateChangeTaken
+{
+  bool operator==(const OfflineStateChangeTaken&) const = default;
+};
+
+using StoreToRuntimeAnswer = ServiceAnswer<std::variant<ObjectChangeTaken, SyncStateChangeTaken, OfflineStateChangeTaken>>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToStore(const RuntimeToStore& _request) noexcept;
 [[nodiscard]] std::expected<RuntimeToStore, EncodingFault> ReadRuntimeToStore(std::span<const std::uint8_t> _bytes) noexcept;

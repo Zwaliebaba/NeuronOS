@@ -92,10 +92,17 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _entry.names, 1, DROPPED_KEY_EVENTS_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DropChunksEntry>& _entry) noexcept
+{
+  DescribeNames(_archive, _entry.names, 1, DROPPED_CHUNKS_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
   RequireAlone<DropKeyEventsEntry>(_archive, _commit.entries);
+  RequireAlone<CacheStoreEntry>(_archive, _commit.entries);
+  RequireAlone<DropChunksEntry>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept

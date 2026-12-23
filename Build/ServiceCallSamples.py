@@ -162,6 +162,9 @@ def runtime_and_store():
       "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
       "ListObjects": request(10, u32(5) + NO),
       "ListMoreObjects": request(10, u32(5) + optional(name(0x68))),
+      "StatePinned": request(11, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
+                             + u64(1 << 28)),
+      "ReadOfflineState": request(12, name(0x71)),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -175,10 +178,15 @@ def runtime_and_store():
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
       "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
       "ObjectsListed": done(10, listed([name(0x68), name(0x69)]) + YES),
+      "PinnedStated": done(11),
+      "ReadyOfflineRead": done(12, u8(1) + u64(7) + u64(7) + listed([])),
+      "KeyMissingOfflineRead": done(12, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
-                                "SyncStateChanged": request(2, name(0x68))},
-    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2)},
+                                "SyncStateChanged": request(2, name(0x68)),
+                                "OfflineStateChanged": request(3, name(0x71))},
+    ("StoreToRuntime", True): {"ObjectChangeTaken": done(1), "SyncStateChangeTaken": done(2),
+                               "OfflineStateChangeTaken": done(3)},
   }
 
 
@@ -252,6 +260,10 @@ def broker_and_store():
       "ReadWrites": request(12, name(0x68) + u64(4)),
       "ReadHeldThrough": request(13, name(0x14) + u64(9)),
       "StateOrderHead": request(14, name(0x68) + name(0x69)),
+      "StateHeirs": request(15, optional(name(0x11)) + listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
+      "StateNoHeirs": request(15, NO + listed([])),
+      "ServeNode": request(16, sized(b"\x61\x62")),
+      "ReadForBackup": request(17, sized(b"\x64\x65")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -273,6 +285,9 @@ def broker_and_store():
       "HeldThroughRead": done(13, link(9, 0x49)),
       "NothingHeldThrough": done(13, link(0, 0)),
       "OrderHeadStated": done(14),
+      "HeirsStated": done(15),
+      "NodeServed": done(16, sized(b"\x63")),
+      "BackupRead": done(17, sized(b"\x66")),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

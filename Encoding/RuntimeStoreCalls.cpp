@@ -13,6 +13,11 @@ template <> struct LastNumber<StoredItemKind>
   static constexpr StoredItemKind VALUE = StoredItemKind::Component;
 };
 
+template <> struct LastNumber<OfflineState>
+{
+  static constexpr OfflineState VALUE = OfflineState::Unknown;
+};
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadObject>& _read) noexcept
 {
   DescribeName(_archive, _read.object);
@@ -72,6 +77,41 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Flag(_listed.isLast);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StatePinned>& _state) noexcept
+{
+  _archive.List(_state.tasks, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _task)
+                {
+                  DescribeName(_archive, _task.task);
+                  DescribeNames(_archive, _task.objects, 0, PINNED_OBJECTS_MAX);
+                });
+  _archive.U64(_state.pinnedBytesMax);
+  _archive.U64(_state.recentBytesMax);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadOfflineState>& _read) noexcept
+{
+  DescribeName(_archive, _read.task);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OfflineStateRead>& _read) noexcept
+{
+  _archive.Enumerated(_read.state);
+  _archive.U64(_read.neededCount);
+  _archive.U64(_read.readyCount);
+  _archive.Require(_read.readyCount <= _read.neededCount, EncodingFault::Contradiction);
+  _archive.List(_read.missingKeys, 0, MISSING_KEYS_MAX,
+                [&_archive](auto& _key)
+                {
+                  DescribeName(_archive, _key.object);
+                  DescribeName(_archive, _key.epoch);
+                });
+  // Ready is said only of a task that lacks nothing.
+  _archive.Require(_read.state != OfflineState::Ready || (_read.readyCount == _read.neededCount && _read.missingKeys.empty()),
+                   EncodingFault::Contradiction);
+  _archive.Require(_read.state != OfflineState::KeyMissing || !_read.missingKeys.empty(), EncodingFault::Contradiction);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectRead>& _read) noexcept
 {
   DescribeRecordBytes(_archive, _read.creation, CHANGE_BYTES_MAX);
@@ -122,6 +162,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncStateChanged>& _changed) noexcept
 {
   DescribeName(_archive, _changed.object);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OfflineStateChanged>& _changed) noexcept
+{
+  DescribeName(_archive, _changed.task);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectChanged>& _changed) noexcept

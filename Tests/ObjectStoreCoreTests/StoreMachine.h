@@ -33,14 +33,16 @@ inline constexpr std::uint64_t MINUTE = 60'000'000'000;
 class Machine
 {
 public:
-  explicit Machine(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {})
+  explicit Machine(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
+                   std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX)
     : m_choices(_seed),
       m_simulation(m_choices, _settings)
   {
     const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 1}, 0);
     m_machine = m_simulation.AddMachine({&address, 1});
     m_simulation.AddInstallation(m_machine, INSTALLATION);
-    m_simulation.AddProgram("ObjectStore", [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax); });
     m_simulation.AddProgram("Client",
                             [this](Platform::Port& _port) { return std::make_unique<StoreClient>(_port, m_script, m_progress, m_habits); });
   }

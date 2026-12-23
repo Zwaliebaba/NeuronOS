@@ -1,0 +1,132 @@
+// Session/PeerName.h
+//
+// Who is at the other end of a session, and what kind of machine that is to this one (ADR-124). A device of yours is
+// named by the event that added it. A machine that is in no key-event log this end reads is named by its key and by nothing
+// else: it is never given a device's name, and a device is never looked up among the machines.
+//
+// The kind is part of the name. So two names are the same peer only if this end came to both in the same way, and what
+// one kind of peer may ask is never handed to another kind by a mistake over 32 bytes.
+#pragma once
+
+#include "Crypto/Hash256.h"
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+
+namespace Neuron::Session
+{
+
+enum class PeerKind : std::uint8_t
+{
+  Device = 1,  // a device your key-event log accepts, named by the event that added it
+  Machine = 2, // a machine this end was told the key of, named by its key group
+  /// The other end of a pairing by code (ADR-076). At the device that approves it is whoever asks to join, named by its
+  /// key group, and anyone may be that while the person has a pairing open. At the machine that asks it is the device it
+  /// was sent to, which it can't name: its name there is all zeros.
+  Pairing = 3,
+  /// At a storage node: a machine that is on no list of it, named by its key group (ADR-082). Anyone may be that, and
+  /// all it may do is show a root key's permission to read a holding. Until it has, it is one of a few strangers.
+  Reader = 4,
+  /// A device of yours whose suspension was lifted and that has shown no working key made since, named as a device is
+  /// (ADR-124). This end dials it to hand it the lift, and takes nothing from it.
+  Lifted = 5
+};
+
+struct PeerName
+{
+  PeerKind kind = PeerKind::Device;
+  Crypto::Hash256 name{};
+
+  auto operator<=>(const PeerName&) const = default;
+};
+
+/// What all the peers of one kind may take up at this end. Each kind has its own, so that no kind can use up another's:
+/// what your devices need is never shared with a machine that is not yours.
+struct KindBounds
+{
+  std::size_t connectionsMax = 0;
+  std::size_t connectionsPerPeerMax = 0;
+  std::size_t requestsPerPeerMax = 0;
+  std::size_t outgoingBytesMax = 0;
+  std::size_t incomingBytesMax = 0;
+};
+
+inline constexpr std::size_t REQUESTS_PER_DEVICE_MAX = 64;
+inline constexpr std::size_t CONNECTIONS_MAX = 64;
+/// So that one device can't keep the others out, whatever has become of it.
+inline constexpr std::size_t CONNECTIONS_PER_DEVICE_MAX = 8;
+/// The room for messages that wait or are on their way out, and for those that are half there, over all connections.
+inline constexpr std::size_t OUTGOING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
+inline constexpr std::size_t INCOMING_BYTES_MAX = std::size_t{128} * 1024 * 1024;
+
+// The same for the machines that are known by their keys. There are few of them, and each needs a connection and a second
+// one while its keys are renewed.
+inline constexpr std::size_t MACHINE_CONNECTIONS_MAX = 16;
+inline constexpr std::size_t CONNECTIONS_PER_MACHINE_MAX = 4;
+inline constexpr std::size_t REQUESTS_PER_MACHINE_MAX = 16;
+inline constexpr std::size_t MACHINE_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t MACHINE_INCOMING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+
+// Strangers may be peers of a pairing, so what they get is little: room for the one that the person is pairing with and
+// for a few beside it, and for the key events that are handed over at the end.
+inline constexpr std::size_t PAIRING_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_PAIRING_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_PAIRING_MAX = 4;
+inline constexpr std::size_t PAIRING_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+inline constexpr std::size_t PAIRING_INCOMING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+
+// A lifted device is sent a few key events and nothing else, over one connection.
+inline constexpr std::size_t LIFTED_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_LIFTED_MAX = 1;
+inline constexpr std::size_t REQUESTS_PER_LIFTED_MAX = 2;
+inline constexpr std::size_t LIFTED_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
+
+// A reader at a storage node is a stranger until its permission was taken, so there is room for few. What it is sent is
+// a backup, piece by piece; what it sends is a permission and names.
+inline constexpr std::size_t READER_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_READER_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_READER_MAX = 8;
+inline constexpr std::size_t READER_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t READER_INCOMING_BYTES_MAX = std::size_t{1} * 1024 * 1024;
+
+[[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case PeerKind::Device:
+    return {.connectionsMax = CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_DEVICE_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_DEVICE_MAX,
+            .outgoingBytesMax = OUTGOING_BYTES_MAX,
+            .incomingBytesMax = INCOMING_BYTES_MAX};
+  case PeerKind::Machine:
+    return {.connectionsMax = MACHINE_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_MACHINE_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_MACHINE_MAX,
+            .outgoingBytesMax = MACHINE_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = MACHINE_INCOMING_BYTES_MAX};
+  case PeerKind::Pairing:
+    return {.connectionsMax = PAIRING_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_PAIRING_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_PAIRING_MAX,
+            .outgoingBytesMax = PAIRING_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = PAIRING_INCOMING_BYTES_MAX};
+  case PeerKind::Reader:
+    return {.connectionsMax = READER_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_READER_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_READER_MAX,
+            .outgoingBytesMax = READER_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = READER_INCOMING_BYTES_MAX};
+  case PeerKind::Lifted:
+    return {.connectionsMax = LIFTED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_LIFTED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_LIFTED_MAX,
+            .outgoingBytesMax = LIFTED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = LIFTED_INCOMING_BYTES_MAX};
+  }
+  return {}; // a kind this build does not know gets no room at all
+}
+
+} // namespace Neuron::Session

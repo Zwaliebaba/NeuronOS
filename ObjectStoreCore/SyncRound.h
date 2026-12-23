@@ -76,11 +76,13 @@ struct PeerCursors
   std::set<Crypto::Hash256> spent;
   std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
 
-  /// The log gained an event that can make a spent one count: every key event is looked at again.
+  /// The log gained an event that can make a spent one count: every key event is looked at again. So is every
+  /// credential, since one whose device or root key the log did not know was set aside as spent too (ADR-076).
   void StartKeyEventsOver() noexcept
   {
     spent.clear();
     keyEvents = {};
+    credentials = {};
     ++startOverCount;
   }
 
@@ -170,6 +172,13 @@ private:
     std::vector<std::uint8_t> bytes;
   };
 
+  struct WholeItem
+  {
+    Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
+    Crypto::Hash256 name{};
+    std::vector<std::uint8_t> bytes;
+  };
+
   using ItemKey = std::pair<Sync::NeededKind, Crypto::Hash256>;
 
   // ── The two lists ──
@@ -196,8 +205,9 @@ private:
   /// Whether an item that is whole, and is what its name says, is one this store keeps for the change it was asked for.
   [[nodiscard]] bool IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept;
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
-  void ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept;
+  void ReadManifestOf(BatchChange& _change, const HeldManifest& _manifest) noexcept;
   void CutBatchAtUndeliverable() noexcept;
+  [[nodiscard]] bool IsWaitingForRoom(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
   /// False while the store has no room yet.
   [[nodiscard]] bool KeepWaitingItems() noexcept;
   void CommitBatch() noexcept;
@@ -263,7 +273,7 @@ private:
   std::map<Crypto::Hash256, BatchChange> m_changes;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_manifests;
   std::map<ItemKey, Assembling> m_assembling;
-  std::vector<std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>> m_toKeep; // whole, and waiting for room
+  std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
 };

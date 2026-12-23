@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -27,6 +28,24 @@ namespace Neuron::BrokerCore
 /// The writes kept over all objects (AGENTS.md R16). The orders of other objects are dropped when there would be more,
 /// and read again when they are asked for. One object with more writes than Rules::ORDER_ENTRY_CEILING is not judged.
 inline constexpr std::size_t ORDER_WRITES_MAX = Rules::ORDER_ENTRY_CEILING;
+
+/// How many writes from outside the deciding line are remembered for one object, so that a write which was made to
+/// follow one of them is put after what that one followed. Beyond it they are passed over without a trace.
+inline constexpr std::size_t ORDER_PASSED_OVER_MAX = 4096;
+
+/// The devices of one deciding line that are followed (AGENTS.md R16). A longer line ends there: the devices after it
+/// decide nothing until the order is short enough to follow.
+inline constexpr std::size_t LINE_MEMBERS_MAX = 64;
+
+/// One device of an object's deciding line: the device its creation names, or an heir after it (ADR-077).
+struct LineMember
+{
+  Crypto::Hash256 device{};
+  /// The highest number of its chain at which a write of it counts: an heir's start for a removed device.
+  std::uint64_t countsThrough = 0;
+};
+/// The deciding line of an object as the log stands, the first device first. Empty where it is not known.
+using LineOf = std::function<std::vector<LineMember>(const Crypto::Hash256&)>;
 
 /// What is kept of one write.
 struct OrderWrite
@@ -42,8 +61,16 @@ struct OrderWrite
 
 struct HeldOrder
 {
-  std::vector<OrderWrite> writes; // as the store took them
-  std::uint64_t readCount = 0;    // how many of the store's were read for them
+  std::vector<OrderWrite> writes; // those of the deciding line, as the store took them
+  /// Writes of devices outside the line, and of a removed device above its heir's start, with what each followed. They
+  /// are no decision: they have no place in the order and take none away (ADR-077).
+  struct PassedOver
+  {
+    std::vector<Crypto::Hash256> follows; // with what was passed over before it replaced in the same way
+    bool isOfLine = false;                // a removed device's, above its heir's start: held for review, not refused
+  };
+  std::map<Crypto::Hash256, PassedOver> passedOver;
+  std::uint64_t readCount = 0; // how many of the store's were read for them
   bool isTooLong = false;
 
   /// What the rules make of them. It holds for one pass (Orders::BeginPass).
@@ -60,6 +87,11 @@ struct HeldOrder
 class Orders
 {
 public:
+  /// Who says which devices decide an object. Without it every write is kept. It outlives the orders.
+  void SetLine(LineOf _lineOf) noexcept;
+  /// The log has changed, and with it who decides: every order is read again.
+  void Forget() noexcept;
+
   /// The order of an object, read no earlier than the check began that is being made, or none: then it is noted for
   /// TakeMissing. Outside a check whatever is held will do.
   [[nodiscard]] HeldOrder* Find(const Crypto::Hash256& _object) noexcept;
@@ -88,6 +120,7 @@ public:
 private:
   void MakeRoom(const Crypto::Hash256& _object) noexcept;
 
+  LineOf m_lineOf;
   std::map<Crypto::Hash256, HeldOrder> m_orders;
   std::map<Crypto::Hash256, std::uint64_t> m_missing;
   std::size_t m_writeCount = 0;

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -364,6 +365,41 @@ public:
         static_cast<void>(world.Write(static_cast<std::size_t>(count % 3), object));
       }
       RequireSame(world, 60 * MINUTE, seed);
+    }
+  }
+
+  TEST_METHOD(AStoreLargerThanItsMemorySyncsThroughLossAndCrashes)
+  {
+    // Each store may hold 64 KiB of an index, and ends with 640 KiB of chunks (ADR-080).
+    constexpr std::uint64_t HELD = std::uint64_t{64} << 10u;
+    for (std::uint64_t seed = 1; seed <= 2; ++seed)
+    {
+      SyncWorld world(seed, 2, {.lossPerMillion = 50'000}, HELD);
+      world.StartAll();
+      world.Cut(0, 1);
+      const Hash256 object = world.MustCreate(0);
+      std::vector<Bytes> chunks;
+      for (std::size_t version = 0; version != 4; ++version)
+      {
+        for (std::size_t number = 0; number != 4; ++number)
+        {
+          const Bytes content(std::size_t{40} << 10u, static_cast<std::uint8_t>((version * 4) + number));
+          chunks.push_back(ChunkOf(std::span<const std::uint8_t>(content)));
+        }
+        Assert::IsTrue(world.Write(0, object, chunks));
+      }
+      world.Cut(0, 1, false);
+      world.PlanCrash(seed % 2, 100 + (seed * 50));
+      world.ComeBackOn(true);
+      Assert::IsTrue(world.RunUntilSame(5 * MINUTE), std::format(L"seed {}: ", seed).append(world.Difference()).c_str());
+      world.RequireWhole(1);
+      for (const Bytes& chunk : chunks)
+      {
+        const auto read = world.Ask(1, Encoding::RuntimeToStore{Encoding::ReadItem{
+                                         .kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = object}});
+        const auto* item = SyncWorld::ResultsOf<Encoding::ItemRead>(read);
+        Assert::IsTrue(item != nullptr && item->bytes == chunk);
+      }
     }
   }
 };

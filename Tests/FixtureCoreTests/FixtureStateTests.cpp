@@ -24,6 +24,7 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Rules/KeyEventLists.h"
 #include "Rules/KeyEventLog.h"
@@ -52,6 +53,26 @@ void AddGroup(Groups& _groups, const Encoding::KeyGroup& _group)
   {
     _groups[*name] = _group;
   }
+}
+
+/// The bytes of an item in these records, read as the store reads them, or none if the store has no such item.
+std::optional<Bytes> ItemIn(const std::vector<Bytes>& _records, const ObjectStoreCore::StoreIndex& _index, Encoding::ItemKind _kind,
+                            const Crypto::Hash256& _name)
+{
+  const ObjectStoreCore::HeldItem* item = _index.FindItem(_kind, _name);
+  if (item == nullptr)
+  {
+    return std::nullopt;
+  }
+  ObjectStoreCore::ItemReading reading;
+  const Bytes* bytes = reading.Find(_kind, _name, *item);
+  while (const auto record = reading.NextRecord())
+  {
+    reading.NoteAsked();
+    Assert::IsTrue(reading.Take(*record, _records.at(static_cast<std::size_t>(*record - 1))).has_value());
+  }
+  bytes = reading.Find(_kind, _name, *item);
+  return bytes == nullptr ? std::nullopt : std::optional(*bytes);
 }
 
 /// The one group signature of the record that follows, checked over `_subject`. Gives the group that signed.
@@ -403,8 +424,8 @@ public:
         Assert::IsTrue(manifest.has_value() && manifest->object == state.names.app && !manifest->chunks.empty());
         for (const Encoding::ManifestChunk& named : manifest->chunks)
         {
-          const Bytes* epochBytes = store.FindItem(Encoding::ItemKind::EpochRecord, named.epoch);
-          Assert::IsNotNull(epochBytes, L"the epoch's record is in the store");
+          const auto epochBytes = ItemIn(records, store, Encoding::ItemKind::EpochRecord, named.epoch);
+          Assert::IsTrue(epochBytes.has_value(), L"the epoch's record is in the store");
           const auto epoch = Encoding::ReadEpochRecord(*epochBytes);
           Assert::IsTrue(epoch.has_value() && epoch->head.object == state.names.app && epoch->readers.size() == 2 &&
                          epoch->head.hostingDecisions.size() == 2);
@@ -421,8 +442,8 @@ public:
           Assert::IsTrue(key.has_value(), L"one wrap opens for this machine");
           Assert::IsFalse(Encoding::OpenEpochKey(*context, epoch->head.keyCommitment, *own, epoch->recovery).has_value(),
                           L"the recovery key's wrap opens for a device");
-          const Bytes* chunk = store.FindItem(Encoding::ItemKind::Chunk, named.address);
-          Assert::IsNotNull(chunk, L"the chunk is in the store");
+          const auto chunk = ItemIn(records, store, Encoding::ItemKind::Chunk, named.address);
+          Assert::IsTrue(chunk.has_value(), L"the chunk is in the store");
           Assert::IsTrue(Encoding::ReadChunk(*chunk).has_value(), L"a chunk is one of ADR-049");
           Assert::IsTrue(RuntimeServiceCore::OpenContent(*key, named.epoch, named.writer, *chunk).has_value(),
                          L"the chunk opens with the epoch's key for its writer");

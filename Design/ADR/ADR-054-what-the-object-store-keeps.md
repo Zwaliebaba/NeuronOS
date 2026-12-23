@@ -56,12 +56,10 @@ and which entries are in order depends on the key-event log. The store does not 
 writes** as *not decided here*. That is the safe side: the object stays frozen. P22 has to have the broker state the
 deciding device and the head by its rules, in place of these two checks.
 
-### All of it is in memory
+### What is in memory
 
-**The process holds the bytes of everything it stores, at most 1 GiB of it.** That is enough for the first stage, whose
-objects are a counter and a lock. When this was built the port could not read a record back. It can now
-([ADR-113](ADR-113-reading-back-and-removing.md)), and before large blobs (P24) the index has to hold places and not
-bytes.
+Places and sizes of items, and all of what commits bring, 1 GiB of it at most. This was all of the store, with the bytes
+of its items, until [ADR-080](ADR-080-the-index-holds-places-and-not-bytes.md).
 
 A store that is full refuses with *not committed* and the detail *no room*, and goes on answering reads.
 
@@ -83,6 +81,12 @@ names them to the store.
 
 **This bounds the log and not the file.** The bytes that were written stay on disk until stores are compacted. A stolen
 device that signs one suspension after another leaves a link in memory for each, counted at 512 bytes, until it is removed.
+
+### Chunks are dropped by a cache device's store alone
+
+Two entries, each alone in its commit: one says that this store is a cache device's, and one names up to 4,096 chunks that
+are no longer here ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). The second is refused, and the store does not open,
+where the first does not stand before it.
 
 ### Nothing else is thrown away
 

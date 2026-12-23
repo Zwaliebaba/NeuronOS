@@ -83,8 +83,7 @@ static bool Show(const Board* _board)
   NcDrawText(&list, 0, 8 * NC_DRAW_STEPS, 140 * NC_DRAW_STEPS, NcDrawAlignmentCenter, 14 * NC_DRAW_STEPS, 700, WHITE, "Record 1");
   NcDrawEnd(&list);
   NcDrawEnd(&list);
-  return NcDrawIsWhole(&list) &&
-         NcViewShow(NC_IMPORT(NcView), SHOW_WAIT_NANOSECONDS, list.bytes, list.byteCount).outcome == NcOutcomeDone;
+  return NcDrawIsWhole(&list) && NcViewShow(NC_IMPORT(NcView), SHOW_WAIT_NANOSECONDS, list.bytes, list.byteCount).outcome == NcOutcomeDone;
 }
 
 static void Say(Board* _board, const char* _words)

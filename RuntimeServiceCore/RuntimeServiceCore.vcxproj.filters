@@ -7,6 +7,7 @@
     <ClCompile Include="AppLoading.cpp" />
     <ClCompile Include="AppPublication.cpp" />
     <ClCompile Include="AppVersions.cpp" />
+    <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
@@ -23,6 +24,7 @@
     <ClInclude Include="AppLoading.h" />
     <ClInclude Include="AppPublication.h" />
     <ClInclude Include="AppVersions.h" />
+    <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
