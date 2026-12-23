@@ -650,7 +650,7 @@ TEST_CLASS(ApprovalOrderHarnessTests)
 public:
   TEST_METHOD(NoHistoryReleasesATaskThatWasMarkedSensitive)
   {
-    constexpr std::array menu{Step::Give,
+    constexpr std::array MENU{Step::Give,
                               Step::CenterTakes,
                               Step::LaptopTakes,
                               Step::LaptopToCenter,
@@ -660,12 +660,12 @@ public:
                               Step::LaptopPutBack,
                               Step::CenterStartsAhead,
                               Step::LaptopRemoved};
-    RunEvery(Subject::Sensitivity, menu);
+    RunEvery(Subject::Sensitivity, MENU);
   }
 
   TEST_METHOD(NoHistoryHostsAnObjectThatWasStopped)
   {
-    constexpr std::array menu{Step::Give,
+    constexpr std::array MENU{Step::Give,
                               Step::Renew,
                               Step::CenterTakes,
                               Step::LaptopTakes,
@@ -674,15 +674,15 @@ public:
                               Step::LaptopStartsBehind,
                               Step::LaptopPutBack,
                               Step::CenterStartsAhead};
-    RunEvery(Subject::Hosting, menu);
+    RunEvery(Subject::Hosting, MENU);
   }
 
   // A room for two: the second withdrawal of a device fills it, and from then on that device ends everything.
   TEST_METHOD(NoHistoryReleasesWhatADeviceWithAFullRoomMayEnd)
   {
-    constexpr std::array menu{Step::Give,           Step::CenterTakes,    Step::LaptopTakes,   Step::LaptopTakesElsewhere,
+    constexpr std::array MENU{Step::Give,           Step::CenterTakes,    Step::LaptopTakes,   Step::LaptopTakesElsewhere,
                               Step::LaptopToCenter, Step::CenterToLaptop, Step::LaptopPutBack, Step::LaptopRemoved};
-    RunEvery(Subject::Sensitivity, menu, 2);
+    RunEvery(Subject::Sensitivity, MENU, 2);
   }
 };
 
