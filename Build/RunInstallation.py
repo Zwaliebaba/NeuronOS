@@ -102,9 +102,10 @@ def written(endpoint):
 
 
 def powershell(command):
-  """Runs one command of PowerShell's. Every value put in it here is an address, a number, or a quoted path."""
+  """Runs one command of PowerShell's. Every value put in it here is an address, a number, or a quoted path. It gets no
+  input: PowerShell can wait on a pipe it inherits, and a part whose input is a pipe would then wait with it."""
   return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
-                        capture_output=True, text=True, errors="replace", check=False)
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", check=False)
 
 
 def quote(text):
@@ -167,7 +168,8 @@ def grant_libraries(programs=PROGRAMS):
   """A confined program loads the C runtime beside it only if it may read it (ADR-025). The port grants each program its
   own executable, and these libraries are nobody's secret."""
   for library in sorted(programs.glob("*.dll")):
-    result = subprocess.run(["icacls.exe", str(library), "/grant", f"{RESTRICTED_PACKAGES_SID}:(RX)"], capture_output=True, check=False)
+    result = subprocess.run(["icacls.exe", str(library), "/grant", f"{RESTRICTED_PACKAGES_SID}:(RX)"], stdin=subprocess.DEVNULL,
+                            capture_output=True, check=False)
     if result.returncode != 0:
       raise Failure(f"can't let the confined programs read {library}")
 
@@ -210,7 +212,8 @@ def remove_folder(folder):
 
 
 def fixture(arguments):
-  result = subprocess.run([str(TOOL / "Fixture.exe"), *arguments], capture_output=True, text=True, errors="replace", check=False)
+  result = subprocess.run([str(TOOL / "Fixture.exe"), *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          errors="replace", check=False)
   if result.returncode != 0:
     raise Failure(f"Fixture.exe did not do what was asked: {result.stderr.strip() or result.stdout.strip()}")
   return result.stdout

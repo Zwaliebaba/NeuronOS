@@ -27,6 +27,15 @@ loosened to find out. Confinement on ARM64 is the same as on x64.
 - **The first code that names a processor** is `Tests/CryptoTests/TimingTests.cpp`: the counter it reads is the
   time-stamp counter on x64 and `CNTVCT_EL0` on ARM64.
 
+## The first run
+
+The job's first run (GitHub Actions run 51440757425, `windows-11-vs2026-arm`) built the tree and ran it with no change to
+any source that ships: the ARM64 ncc made the four apps' components byte for byte as the x64 ncc did, the 1,882 tests of
+the nine suites passed, the demonstrator passed, and `CryptoTests` passed in Release, 175 of 175. In the timing tests the
+comparison that stops early was seen (|t| over 4,300), so the counter resolves enough, and no primitive's |t| was over
+2.3. The two-machine rehearsal failed in its own script, which let PowerShell inherit a
+pipe.
+
 ## Memory order
 
 ARM64 lets a processor see another's writes in an order x64 would not. Code that relies on x64's order would build and
