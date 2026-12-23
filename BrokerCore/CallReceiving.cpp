@@ -30,7 +30,8 @@ constexpr std::uint32_t SERVED_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Enc
 } // namespace
 
 CallReceiving::CallReceiving(ServingParts& _parts) noexcept
-  : m_parts(_parts)
+  : m_parts(_parts),
+    m_journal(_parts)
 {
 }
 
@@ -137,6 +138,16 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
   m_parts.checks.Run(
     [this, received](bool _isLast)
     {
+      const Encoding::CreateObject* callee = m_parts.identity.creations.Find(received->call.route.capability.object);
+      if (callee == nullptr && !_isLast)
+      {
+        return CheckStep::NeedsCreations; // what it is decides who serves it
+      }
+      if (callee != nullptr && IsTaskObject(*callee))
+      {
+        ServeTask(received);
+        return CheckStep::Done;
+      }
       const auto judged = Judge(*received);
       if (judged)
       {
@@ -195,6 +206,32 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   _received.serve.capability = *granted;
   _received.serve.passedHandles = std::move(*passed);
   return {};
+}
+
+void CallReceiving::ServeTask(const std::shared_ptr<Received>& _received) noexcept
+{
+  const auto fingerprint = Encoding::FingerprintOf(_received->call);
+  if (!fingerprint)
+  {
+    Refuse(_received->onAnswer, {.detail = DetailOf(PCode::Detail::BadValue)});
+    return;
+  }
+  const std::uint32_t answerBytesMax = _received->call.route.answerBytesMax;
+  m_journal.Take(std::move(_received->call), *fingerprint, _received->deadlineNanoseconds,
+                 [onAnswer = std::move(_received->onAnswer), answerBytesMax](Encoding::AnswerRecord&& _answer)
+                 {
+                   const PCode::Outcome outcome = _answer.outcome;
+                   auto record = Encoding::WriteAnswerRecord(_answer);
+                   if (!record || record->size() > answerBytesMax)
+                   {
+                     // What was done stays done, and the caller asks again for what it said.
+                     const bool hasNoEffect = PCode::EffectOf(outcome) == PCode::Effect::None;
+                     Refuse(onAnswer, {.outcome = hasNoEffect ? outcome : PCode::Outcome::NeedsChecking,
+                                       .detail = DetailOf(PCode::Detail::ResultTooLarge)});
+                     return;
+                   }
+                   onAnswer({.answer = std::move(*record), .credentials = NoCredentials()});
+                 });
 }
 
 void CallReceiving::Serve(const std::shared_ptr<Received>& _received) noexcept

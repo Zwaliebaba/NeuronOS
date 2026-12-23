@@ -83,6 +83,10 @@ struct SendCall
   /// Durable together with the call's link and before anything is sent: the runtime's own record that the intent has
   /// been sent, and to whom. Only with a first send; empty otherwise.
   std::vector<KeptValue> kept;
+  /// The label of the instance that calls: the task it was started in, whose objects are all it was handed
+  /// (Design/Execution.md, "Egress"; ADR-088). None where it was handed nothing of any task. The broker can't know what an
+  /// instance was handed. It holds every object the call names against this, and refuses one of another task.
+  std::optional<Crypto::Hash256> task;
 
   bool operator==(const SendCall&) const = default;
 };
@@ -152,9 +156,18 @@ struct OwnerAsks
 using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
                                      FindEpoch, FindKeepingKey, OwnerAsks>;
 
+/// Whether the task an object belongs to is sensitive, as far as the broker can tell now.
+enum class TaskSensitivity : std::uint8_t
+{
+  Unknown = 1, // the object names no task, or its creation is not here
+  NotSensitive = 2,
+  Sensitive = 3
+};
+
 struct HostsFound
 {
   std::vector<HostCandidate> hosts; // in the hosting set's order
+  TaskSensitivity sensitivity = TaskSensitivity::Unknown; // of the object's task, for whoever plans where it runs
 
   bool operator==(const HostsFound&) const = default;
 };

@@ -1,6 +1,8 @@
 // BrokerCore/RuntimeQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/EffectsJournal.h"
+#include "Rules/DecidedOrder.h"
 
 #include <set>
 #include <utility>
@@ -42,6 +44,46 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         }
       }
       Encoding::HostsFound found;
+      // How sensitive the object's task is, for whoever plans where work runs. It is a help to the plan and no
+      // protection: what may leave is checked when it is sent (AGENTS.md R23).
+      const Encoding::CreateObject* creation = identity.creations.Find(object);
+      if (creation == nullptr && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      const std::optional<Crypto::Hash256> task = creation == nullptr                                    ? std::nullopt
+                                                  : IsTaskObject(*creation)                           ? std::optional(object)
+                                                                                                       : creation->owningTask;
+      if (task)
+      {
+        const auto sensitive = identity.authority.IsSensitive(*task);
+        if (!sensitive && sensitive.error() == Refusal::CreationMissing && !_isLast)
+        {
+          return CheckStep::NeedsCreations;
+        }
+        // What can't be told is taken for sensitive.
+        found.sensitivity = sensitive && !*sensitive ? Encoding::TaskSensitivity::NotSensitive : Encoding::TaskSensitivity::Sensitive;
+      }
+      if (creation != nullptr && IsTaskObject(*creation))
+      {
+        // The object of a task is hosted nowhere: the device that decides the task serves its calls (ADR-088).
+        const Crypto::Hash256* decider = DeciderOf(*creation);
+        bool isFrozen = false;
+        const Crypto::Hash256 deciding = decider != nullptr ? Rules::DecidingDevice(identity.log.Judged(), *decider, isFrozen) : Crypto::Hash256{};
+        candidates.clear();
+        const Encoding::AddDevice* added = decider != nullptr && !isFrozen ? identity.log.FindDevice(deciding) : nullptr;
+        if (added != nullptr)
+        {
+          const bool isSelf = deciding == identity.Self();
+          const bool isThere = isSelf || m_parts.sessions.WasThere(deciding);
+          if (!isThere)
+          {
+            m_parts.watch.Look(deciding);
+          }
+          found.hosts.push_back(
+            {.device = deciding, .role = added->role, .nodePlace = added->nodePlace, .isThisDevice = isSelf, .isReachable = isThere});
+        }
+      }
       for (const Crypto::Hash256& device : candidates)
       {
         const auto hosting = identity.authority.FindHosting(object, device);

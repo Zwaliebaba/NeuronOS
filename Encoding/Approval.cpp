@@ -17,6 +17,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _approval.body);
   const auto* allowed = std::get_if<AllowHosting>(&_approval.body);
   _archive.Require(allowed == nullptr || _approval.issuedAtNanoseconds < allowed->expiresAtNanoseconds, EncodingFault::TimeOutOfRange);
+  const auto* spending = std::get_if<AllowSpending>(&_approval.body);
+  _archive.Require(spending == nullptr || _approval.issuedAtNanoseconds < spending->expiresAtNanoseconds, EncodingFault::TimeOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept

@@ -43,6 +43,16 @@ constexpr std::size_t ITEMS_PER_COMMIT = Encoding::CREDENTIALS_MAX;
 TaskDecisions::TaskDecisions(ServingParts& _parts) noexcept
   : m_parts(_parts)
 {
+  // For the effects journal, which ends an approval to spend where you ask it to (ADR-089).
+  m_parts.endApproval = [this](const Crypto::Hash256& _name, std::function<void(bool)>&& _onKept)
+  {
+    if (!End({_name}))
+    {
+      _onKept(false);
+      return;
+    }
+    KeepWithdrawals([onKept = std::move(_onKept)](const CommitEnd& _end) { onKept(PCode::EffectOf(_end.outcome) == PCode::Effect::Done); });
+  };
 }
 
 void TaskDecisions::Serve(std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept
@@ -169,6 +179,30 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
     if (isMissing)
     {
       return std::unexpected(CREATION_MISSING);
+    }
+  }
+  if (const auto* spending = std::get_if<Encoding::AllowSpending>(&_draft.body); spending != nullptr)
+  {
+    if (spending->expiresAtNanoseconds <= approval.issuedAtNanoseconds)
+    {
+      return std::unexpected(DetailOf(PCode::Detail::BadValue));
+    }
+    // Whoever may spend is of this task or is a device of yours: nobody is to touch a key for anything else.
+    if (spending->who.kind == Encoding::PrincipalKind::ActiveObject)
+    {
+      const Encoding::CreateObject* creation = identity.creations.Find(spending->who.name);
+      if (creation == nullptr)
+      {
+        return std::unexpected(CREATION_MISSING);
+      }
+      if (creation->owningTask != _draft.task)
+      {
+        return std::unexpected(DetailOf(ServiceDetail::TaskMismatch));
+      }
+    }
+    else if (spending->who.kind != Encoding::PrincipalKind::Device || !identity.log.IsAccepted(spending->who.name))
+    {
+      return std::unexpected(DetailOf(ServiceDetail::DeviceUnknown));
     }
   }
   if (const auto checked = identity.authority.CheckApproval(approval); !checked)

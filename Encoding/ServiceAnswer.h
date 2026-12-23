@@ -67,7 +67,13 @@ enum class ServiceDetail : std::uint32_t
   IdentityContested = 210, // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
   ApprovalNeeded = 213,    // it takes an approval by a root key, and none that is in force allows it
   TaskSensitive = 214,     // the task is sensitive, and a rented node hosts nothing of one, whatever was approved
-  AlreadyEnded = 215       // what is asked for again was given once and has been withdrawn
+  AlreadyEnded = 215,      // what is asked for again was given once and has been withdrawn
+  TaskMismatch = 230,      // something that is named belongs to another task than the instance was started in (ADR-088)
+  DecisionNeeded = 231,    // no export decision that is in force lets these fields leave for that destination (ADR-089)
+  EffectNotApproved = 232, // no approval that is in force lets this principal cause that effect there (ADR-089)
+  AmountExceeded = 233,    // the approval's amount does not cover what the effect may spend, with what is reserved and spent
+  PredecessorUnknown = 234, // an heir can't tell whether the device that decided before it has sent this intent (ADR-088)
+  NoWayOut = 235           // nothing here reaches the destination, so nothing was sent
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

@@ -35,7 +35,8 @@ constexpr std::uint64_t MAINTENANCE_NANOSECONDS = 600 * NANOSECONDS_PER_SECOND;
 } // namespace
 
 Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate,
-                         std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept
+                         std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress,
+                         Outside* _outside) noexcept
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
     checks(_store, identity->creations, identity->orders),
@@ -51,7 +52,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           .sessions = sessions,
           .watch = watch,
           .view = view,
-          .epochs = nullptr},
+          .epochs = nullptr,
+          .outside = _outside},
     epochs(parts),
     runtimeQuestions(parts),
     versions(parts),
@@ -120,8 +122,9 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   }
 }
 
-Broker::Broker(Platform::Port& _port) noexcept
-  : m_port(_port)
+Broker::Broker(Platform::Port& _port, Outside* _outside) noexcept
+  : m_port(_port),
+    m_outside(_outside)
 {
 }
 
@@ -215,7 +218,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
     }
     return;
   }
-  m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
+  m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress, m_outside);
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }

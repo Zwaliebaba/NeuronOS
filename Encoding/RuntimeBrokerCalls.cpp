@@ -40,6 +40,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Bytes(_call.values, 0, REMOTE_VALUES_BYTES_MAX);
   DescribeKeptValues(_archive, _call.kept);
   _archive.Require(_call.kept.empty() || std::holds_alternative<FirstSend>(_call.purpose), EncodingFault::Contradiction);
+  _archive.Optional(_call.task, [&_archive](auto& _task) { DescribeName(_archive, _task); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitVersion>& _version) noexcept
@@ -78,9 +79,15 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeRecordBytes(_archive, _asks.request, OWNER_RECORD_BYTES_MAX);
 }
 
+template <> struct LastNumber<TaskSensitivity>
+{
+  static constexpr TaskSensitivity VALUE = TaskSensitivity::Sensitive;
+};
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HostsFound>& _found) noexcept
 {
   _archive.List(_found.hosts, 0, HOSTS_MAX, [&_archive](auto& _host) { Describe(_archive, _host); });
+  _archive.Enumerated(_found.sensitivity);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CapabilitiesFound>& _found) noexcept

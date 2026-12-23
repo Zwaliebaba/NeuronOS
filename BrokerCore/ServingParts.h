@@ -21,6 +21,7 @@
 #include "Platform/Port.h"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 
 namespace Neuron::BrokerCore
@@ -28,6 +29,7 @@ namespace Neuron::BrokerCore
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 class EpochKeys;
+class Outside;
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 struct ServingParts
@@ -42,6 +44,10 @@ struct ServingParts
   DeviceWatch& watch;
   IdentityView& view;
   EpochKeys* epochs = nullptr;             // set once it is made, which takes the parts
+  Outside* outside = nullptr;              // the way to machines that are not yours, where there is one (BrokerCore/Outside.h)
+  /// Ends an approval that this device holds, for good, and says whether that is durable. BrokerCore/TaskDecisions.h
+  /// sets it, which makes and keeps every withdrawal.
+  std::function<void(const Crypto::Hash256&, std::function<void(bool)>&&)> endApproval;
   KeyLog::SpentEvents droppingKeyEvents{}; // what the commit under way has the store drop
   bool isRenewingKey = false;              // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
   bool hasNewKey = false;                  // and it is kept: the broker ends, and starts again under it

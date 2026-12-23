@@ -3,10 +3,15 @@
 // A call that the runtime sends to an active object (ADR-050; Design/Failure.md, "Intents and safe retries"). The broker
 // checks what the caller holds and what may leave, signs the call, and for the first send of an intent makes its number
 // durable before a byte of it leaves.
+//
+// A call to the object of a task asks for something to leave your devices. It goes to the device that decides the task,
+// whose effects journal serves it (BrokerCore/EffectsJournal.h). Data that an export decision lets leave is sent from
+// here, after that device was asked: this is the second of the two places that hand anything to BrokerCore/Outside.h.
 #pragma once
 
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/ServingParts.h"
+#include "Encoding/Effect.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Ipc/CallEvent.h"
@@ -16,6 +21,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Neuron::BrokerCore
@@ -36,11 +42,23 @@ private:
     Encoding::SendCall asked;
     std::uint64_t deadlineNanoseconds = 0;
     Encoding::PeerCall signedCall;
+    /// Of an order that only sends data: the order. What goes to the device that decides the task is the question
+    /// whether it may leave, and the data leaves from here.
+    std::optional<Encoding::EffectOrder> data;
   };
 
   /// Whether the call may be made and may leave, or the detail that says why not. None when a creation is missing.
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> Judge(const Encoding::SendCall& _asked, bool _isLast) noexcept;
+  /// The same for a call to the object of a task, which asks for something to leave your devices (ADR-088).
+  [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeTaskCall(const Encoding::SendCall& _asked,
+                                                                                const Encoding::CreateObject& _task, bool _isLast) noexcept;
+  /// Whether everything the call names is of the task the runtime says the instance was started in.
+  [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept;
+  /// Of an order that only sends data, keeps the order here and makes the call the question whether it may leave.
+  void TurnIntoQuestion(Sending& _sending) noexcept;
   void Dispatch(const std::shared_ptr<Sending>& _sending) noexcept;
+  /// Sends the data of an order, once the device that decides its task has said that it may leave.
+  void SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept;
   /// Checks once more, and makes the signed call. False when it was answered instead.
   [[nodiscard]] bool Sign(Sending& _sending, const std::optional<Encoding::ChainPlace>& _place) noexcept;
   void CommitAndSend(const std::shared_ptr<Sending>& _sending) noexcept;

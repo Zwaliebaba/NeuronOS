@@ -429,6 +429,11 @@ std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::Hosti
       return Refuse(Refusal::NotApproved);
     }
   }
+  else if (!std::holds_alternative<Encoding::MarkNotSensitive>(approval->body))
+  {
+    // An approval of something else, such as spending, lets nothing be hosted.
+    return Refuse(Refusal::NotApproved);
+  }
   return CheckApproval(*_decision.approval);
 }
 
@@ -445,12 +450,15 @@ std::expected<void, Refusal> Authority::CheckApproval(const Crypto::Hash256& _ap
 std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& _approval) const noexcept
 {
   const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  const auto* spending = std::get_if<Encoding::AllowSpending>(&_approval.body);
+  const std::uint64_t endNanoseconds = hosting != nullptr    ? hosting->expiresAtNanoseconds
+                                       : spending != nullptr ? spending->expiresAtNanoseconds
+                                                             : std::numeric_limits<std::uint64_t>::max();
   // The reader saw to it that an end does not lie before the start.
-  if (hosting != nullptr && hosting->expiresAtNanoseconds - _approval.issuedAtNanoseconds > HOSTING_APPROVAL_NANOSECONDS_MAX)
+  if ((hosting != nullptr || spending != nullptr) && endNanoseconds - _approval.issuedAtNanoseconds > HOSTING_APPROVAL_NANOSECONDS_MAX)
   {
     return Refuse(Refusal::Invalid);
   }
-  const std::uint64_t endNanoseconds = hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
   if (const auto issued = CheckIssued(_approval.signer, _approval.position, _approval.issuedAtNanoseconds, endNanoseconds, Basis::Now);
       !issued)
   {
@@ -489,7 +497,8 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHostingApproval(const Cry
   {
     const auto* hosting = std::get_if<Encoding::AllowHosting>(&approval.body);
     const std::uint64_t endNanoseconds = hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
-    if (approval.task != _task || endNanoseconds <= longestNanoseconds ||
+    // What lets money be spent lets nothing be hosted.
+    if (approval.task != _task || endNanoseconds <= longestNanoseconds || std::holds_alternative<Encoding::AllowSpending>(approval.body) ||
         (hosting != nullptr && (!mayHostSensitive || hosting->host != _node || !std::ranges::binary_search(hosting->objects, _object))))
     {
       continue;
