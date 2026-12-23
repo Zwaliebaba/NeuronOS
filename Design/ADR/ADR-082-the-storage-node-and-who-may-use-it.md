@@ -30,11 +30,17 @@ which machine it is.
   look as if it had.
 - **It stores for holdings.** A holding is everything it keeps for one identity, and is named by that identity's
   name. Two holdings share nothing, also where two hold the same bytes.
-- **In a holding there are three things**: items, each under the hash that names it; chains, each a run of small
-  records under one name; and nothing else.
-- **It checks names.** An item is kept only if its bytes hash to its name under the kind it came as. A chain's record
-  is kept only as the next of its chain. It reads nothing of what it keeps, and what is in it is ciphertext, signed
-  records and the locked recovery key (Design/Execution.md, "Egress").
+- **In a holding there are items and a key-event log.** An item is bytes under the hash that names them, with the
+  kind the hash was taken with. The log is yours, as far as the node was sent it.
+- **It checks an item's name and nothing else of it.** An item is kept only if its bytes hash to its name under the kind
+  it came as. The node reads nothing of an item, and what is in one is ciphertext, signed records and the locked
+  recovery key (Design/Execution.md, "Egress").
+- **Key events are no items. The node takes them one by one, as a device does**, with the same code
+  (`BrokerCore/KeyLog`): the signature is checked first, what is spent is dropped, what has no room is refused, and the
+  sender is told *taken*, *not yet* or *refused* for each. So an event that was stored beside a signature that doesn't
+  hold is not "already there", and nobody can hide a removal by storing it first. The log is judged when it changes
+  and never when somebody asks to read. Suspensions are left out: they change nothing about root keys, and are the
+  only events a device signs alone.
 - **It asks nobody anything.** A home device takes no request from a node
   ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the closed lists). Everything is a request to the
   node and its answer.
@@ -51,10 +57,14 @@ chain of backup manifests, your key-event log, and no chunk.
 - **Room is counted for each machine and not for the holding.** A laptop that was stolen stays on the list until
   whoever runs the node takes it off, which may be days. With a room of its own it can fill that and no more, and the
   other devices go on backing up.
-- An item that is already in the holding costs its sender nothing, and it is told that it is there. So a device learns
-  what the others of the same identity stored, which they are meant to share.
-- **A writer may also read its holding.** That is how a device asks back what it stored before it publishes a backup
-  manifest.
+- **A writer is told only of what it sent itself, and reads back only that.** Whether an item is there is answered
+  for the machine that asks: it is there if this machine sent its bytes. So each home device sends everything once, the
+  node keeps one copy, and room is counted for the machine that sent an item first. Nothing passes from one writer to
+  another through the node. A laptop that was stolen and is still on the list reads back what it sent and already
+  has, and nothing that the others stored since.
+- **A machine whose keys the log names as a removed device is served nothing more**, whatever the list says. A removal
+  is signed by a root key, so a thief can't turn this against the other devices.
+- Reading back is how a device asks back what it stored before it publishes a backup manifest.
 
 ### Who may delete
 
@@ -86,25 +96,48 @@ nothing else.
 2. A root key signs a permission for those keys and that node.
 3. The machine makes a session with the node. To the node it is a machine on no list, which is a peer of a kind of
    its own with a small room of its own. The only thing the node takes from such a peer first is a permission.
-4. The node judges the holding's key-event log as any device would, and takes the permission if a root key that
-   stands in that log signed it, it names this node and this peer's keys, and the time is now. Anything else ends the
-   connection, and says nothing.
+4. The node looks at the permission in the order of what it costs: that it names this node, this peer's keys and a
+   time that is now; that its key is one the log lets in, as it was judged when it last changed; and then one
+   signature, checked as a key event's is, with the security key's touch and PIN and an algorithm the log accepts.
+   A peer of this kind has few tries.
 5. From then on that session may read the holding and do nothing else. It can't write, and there is nothing it can
-   delete.
+   delete. **It ends when the permission ends, and it is judged again whenever the log changes**: a removal that
+   arrives an hour later ends it then.
+6. Until the signature is known to be a root key's of this identity, a refusal says nothing and ends the connection.
+   After that it says why: the time, or that the identity is contested. On the worst day a wrong clock must not look
+   like a dead node.
+
+**Which keys the log lets in:**
+
+- **A root key that stands, while the log was judged whole and the identity is not contested.** Whole means that no
+  layer was over its ceiling and nothing was left unjudged.
+- **While the identity is contested, no root key.** A root key that you removed can sign an event that contests its
+  own removal, and get it into the holding by a laptop that is still on the list. The rules then void both sides, and
+  the removed key would stand again. *This is the reviewer's recommendation, built as the coordinator asked, and not
+  yet confirmed by the owner.* It is in one place in the code (`BrokerCore/BackupPermits`). What it costs: the same
+  thief can then keep you out of the quick way in, for as long as the contest lasts. The other choice lets a thief with
+  a removed root key copy the ciphertext for good.
+- **The fallback key, always.** The log commits to it from the inception, and no root key can contest it. A permission
+  it signed is taken also while the identity is contested. That shows the fallback key before the switch, which a
+  contested identity needs anyway ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)).
+- Beside both there is the keeper's list: a machine on it is let in as a writer, and whoever runs the node can copy
+  the holding out by hand.
 
 **What the reader gets is what the node holds: ciphertext, signed records and the locked recovery key.** It opens
 nothing without the root key, and a root key is what the design already says is enough to get everything back.
 
 What this accepts, and it is the part to decide:
 
-- **A root key you removed can still read from a node that has not heard of the removal.** Your devices send the log
-  first in every backup, so on an honest node the gap is from the removal to the next backup. A node that keeps an old
-  log on purpose is the node itself, which has the ciphertext anyway. What the removed key gets is ciphertext, and
-  the recovery key as it was locked for it. So **a root key that was lost and not destroyed is a reason to rotate the
-  recovery key**, as the design says of a disclosed one, and removing a root key alone does not take back what it
-  could open.
+- **A root key you removed can still read from a node that was never sent the removal.** Your devices send the log
+  first in every backup, so on an honest node that is from the removal to the next backup. Once the node has the
+  removal, the removed key is out, and what it does to contest that shuts every root key out and lets none in. A node
+  that keeps an old log on purpose is the node itself, which has the ciphertext anyway. What the removed key gets is
+  ciphertext, and the recovery key as it was locked for it. So **a root key that was lost and not destroyed is a
+  reason to rotate the recovery key**, as the design says of a disclosed one. Nobody deletes, so what was locked for
+  the lost key stays on the node.
 - **The node judges a key-event log**, which is the one place where it does more than check names. A fault in that
-  judging gives away ciphertext and nothing readable. It is the same code a device judges with.
+  judging gives away ciphertext and nothing readable. It is the same code a device judges with, and a permission is
+  taken only where that code reports no fault.
 - **Whoever holds a root key and knows where the nodes are can fetch the ciphertext.** With a security key that takes
   the key in the hand and a touch.
 - A permission is of no use on another machine, because it names the reader's keys, and of no use at another node.
@@ -115,10 +148,13 @@ below.
 ### What the checkpoint node learns and can do
 
 It is sent the head of every chain of backup manifests (the chain's device, a number and a hash, signed by that
-device) and the key-event log, which it needs to let a reader in.
+device), and of the key-event log only what says which root keys stand: the inception, the switches, the
+replacements of root keys and the accepted algorithms. It needs those to let a reader in.
 
-- **It learns** the identity's name, how many devices and root keys there are and when they changed, which machines
-  back up, when and from which address, and how often. It learns nothing of objects: no count, no size, no name.
+- **It learns** the identity's name, how many root keys there are and when they changed, which machines back up, when
+  and from which address, and how often. The log it gets doesn't name your devices, though it can count the chains.
+  It learns nothing of objects: no count, no size, no name. It can't tell a removed device from another, so a stolen
+  laptop on its list can go on storing heads, which a restore ignores above the cut.
 - **It can** withhold, which a restore shows as *freshness unknown*, or give an older head.
 - **Alone it can't make an old backup pass.** With an honest backup node, an older head only makes the backup newer
   than its checkpoint, which is *verified*. With an honest checkpoint, an old backup is *stale*.
@@ -167,6 +203,14 @@ broker's check for what leaves goes by that list.
   [ADR-083](ADR-083-coming-back-from-nothing.md) and the code beside it.
 - Seventy-two hours is a guess: long enough for a large restore over a slow line, short enough that a permission left
   on a machine is soon worth nothing.
+
+## What the attack review changed
+
+"Review security of device changes" read the first form of this before there was code
+(`/mnt/project-files/review/p25-adr082-findings.md`, eight findings). From it: key events are taken through the key
+log and are no items; no root key is let in while the identity is contested, and the fallback key is; a writer reads
+only what it sent; a removed device is served nothing; a reading session ends with its permission and is judged again
+when the log changes; the order of the checks; a refusal that says why once the signer is known; and the PIN.
 
 ## How it was tested
 
