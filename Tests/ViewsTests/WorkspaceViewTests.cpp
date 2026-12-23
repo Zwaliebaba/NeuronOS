@@ -269,6 +269,16 @@ public:
     Assert::IsTrue(ButtonsIn(list, "Let “Edge” run it …").empty());
   }
 
+  TEST_METHOD(AnObjectWithOnePlaceIsNotOfferedAnother)
+  {
+    Seat seat;
+    Assert::IsFalse(ButtonsIn(seat.Look(), "Let “Edge” run it …").empty());
+    seat.workspace.tasks[0].objects[0].hasOnePlace = true;
+    const auto list = seat.Look();
+    Assert::IsTrue(ButtonsIn(list, "Let “Edge” run it …").empty() && ButtonsIn(list, "Let “Desk” run it").empty());
+    Assert::IsFalse(ButtonsIn(list, "Let “Laptop” run it").empty(), L"the device that decides it is its place");
+  }
+
   TEST_METHOD(OneRootKeyLeftIsSaid)
   {
     Seat seat;

@@ -648,6 +648,7 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   {
     shown.objectType = state->creation->objectType;
     shown.isActive = state->creation->binding.has_value();
+    shown.hasOnePlace = !std::holds_alternative<Encoding::MergeMode>(state->creation->mode);
   }
   for (const Encoding::KnownHosting& hosting : m_hostings)
   {

@@ -69,6 +69,7 @@ struct ShownObject
   Crypto::Hash256 object{};
   std::uint32_t objectType = 0;           // zero where the object is not on this device
   bool isActive = false;                  // it answers calls
+  bool hasOnePlace = false;               // one device decides it, and it runs there alone
   std::optional<Crypto::Hash256> ownedBy; // another task, where this one only refers to it
   std::vector<ShownHosting> hostings;
   std::vector<ShownState> states;
