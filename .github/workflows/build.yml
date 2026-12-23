@@ -104,8 +104,8 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    # The suites alone took 46 minutes on 2026-12-22, and clang-tidy follows them.
-    timeout-minutes: 90
+    # The suites alone took 67 minutes on 2026-12-23, and clang-tidy follows them: 84 minutes in all.
+    timeout-minutes: 120
 
     env:
       CONFIGURATION: Debug
@@ -214,6 +214,12 @@ jobs:
         shell: pwsh
         run: python Build\RunDemonstrator.py --unattended
 
+      # The package of the two-machine test, and both halves of it from two copies, on this one machine
+      # (Design/Demonstrator.md, "On two machines").
+      - name: Rehearse the two-machine test
+        shell: pwsh
+        run: python Build\PrepareInstallations.py --rehearse
+
       # After the build, so that a compile error is reported as a compile error rather than as
       # forty linter findings about a file that does not parse.
       - name: Run clang-tidy
@@ -236,18 +242,26 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+  # The suites run in two jobs: in one, they took up to 70 minutes on one runner and were not done after 113 on another.
+  # Each job builds the whole solution. `slow` runs the suites named in SLOW_SUITES and `rest` runs every other one, so a
+  # new suite is run without being named here.
   asan:
-    name: Asan|x64
+    name: Asan|x64 (${{ matrix.part }})
     runs-on: windows-2025-vs2026
-    # NccCoreTests alone takes 21 to 27 minutes under the sanitizer, depending on the runner: most of it is compiling
-    # Libc once for each test that runs a program. All suites took 70 minutes on one runner and were not done after 84 on
-    # a slower one the same day (2026-12-22), so the limit leaves room for both. With encrypted objects the suites took 61
-    # minutes on one runner and were not done after 113 on another, on which every suite took 1.8 times as long.
-    timeout-minutes: 150
+    # NccCoreTests alone takes 18 to 32 minutes under the sanitizer, depending on the runner: most of it is compiling
+    # Libc once for each test that runs a program. Runners have differed by 1.8 times.
+    timeout-minutes: 90
+
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [slow, rest]
 
     env:
       CONFIGURATION: Asan
       PLATFORM: x64
+      PART: ${{ matrix.part }}
+      SLOW_SUITES: NccCoreTests RuntimeServiceCoreTests
 
     steps:
       - uses: actions/checkout@v4
@@ -277,6 +291,13 @@ jobs:
           $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
+          $slow = $env:SLOW_SUITES -split ' '
+          $names = @($suites | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+          $gone = @($slow | Where-Object { $names -notcontains $_ })
+          if ($gone.Count -ne 0) { throw "SLOW_SUITES names a suite the build did not produce: $($gone -join ', ')" }
+          $suites = @($suites | Where-Object {
+              ($slow -contains [IO.Path]::GetFileNameWithoutExtension($_)) -eq ($env:PART -eq 'slow') })
+          if ($suites.Count -eq 0) { throw "No suite is left for this part." }
           $failed = @()
           foreach ($suite in $suites) {
             Write-Output "=== suite: $suite"
@@ -289,7 +310,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-asan
+          name: build-log-asan-${{ matrix.part }}
           path: build-asan.log
           if-no-files-found: ignore
 
@@ -297,7 +318,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-asan
+          name: test-results-asan-${{ matrix.part }}
           path: TestResults
           if-no-files-found: ignore
 
