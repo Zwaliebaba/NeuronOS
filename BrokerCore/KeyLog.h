@@ -176,9 +176,10 @@ private:
   std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_unwrappingDevices; // by the group a device unwraps with, in ascending order
   const Encoding::KeyGroup* m_recoveryKey = nullptr;                           // in an event of m_events
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;                 // by the name of the group
-  std::map<Crypto::Hash256, std::size_t> m_certificateCounts;                  // by the name of the device key that signed them
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;                // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;                  // and its ways of wrapping
+  /// The certificates held of each device key, by the name of that key: when each was issued, and its name.
+  std::map<Crypto::Hash256, std::set<std::pair<std::uint64_t, Crypto::Hash256>>> m_certificateRooms;
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
   Rules::JudgedLog m_judged;
   std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
   std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority

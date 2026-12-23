@@ -406,6 +406,7 @@ bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept
 
 void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept
 {
+  m_spent.erase(_name); // it is held again, so the store is not to drop it unless the rules leave it out again
   HeldEvent& held = m_events[_name];
   held.event = std::move(_event);
   held.rules.id = _name;
@@ -607,10 +608,18 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   {
     return RecordVerdict::NotYet;
   }
-  // Each device key has room of its own, so that one device's certificates leave room for every other's. It is looked
-  // at before the signature is: whoever holds a device key can't make this log verify more than its share.
-  const auto count = m_certificateCounts.find(signature.keyGroup);
-  if (count != m_certificateCounts.end() && count->second >= CERTIFICATES_PER_DEVICE_MAX)
+  auto certificate = Encoding::ReadWorkingKeyCertificate(_item);
+  if (!certificate)
+  {
+    return RecordVerdict::Refused;
+  }
+  // Each device key has room of its own, so that one device's certificates leave room for every other's. The room
+  // holds the ones issued last, and of equal times the higher names, so that two devices that were shown the same
+  // certificates hold the same ones in whatever order they came (ADR-076). One that has no place is not verified.
+  auto& room = m_certificateRooms[signature.keyGroup];
+  const std::pair<std::uint64_t, Crypto::Hash256> place{certificate->issuedAtNanoseconds, name};
+  const bool isFull = room.size() >= CERTIFICATES_PER_DEVICE_MAX;
+  if (isFull && place < *room.begin())
   {
     return RecordVerdict::NotYet;
   }
@@ -618,11 +627,6 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   if (verdict != RecordVerdict::Taken)
   {
     return verdict;
-  }
-  auto certificate = Encoding::ReadWorkingKeyCertificate(_item);
-  if (!certificate)
-  {
-    return RecordVerdict::Refused;
   }
   // The position may name events that are not held, or never will be: a lift that became void is dropped (ADR-033),
   // and the device that named it has no other certificate. A name that is not held is a name that does not count.
@@ -640,7 +644,21 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   // (CertificatesOf), so a device that certifies another's key gains nothing and bars nobody (ADR-076).
   const Crypto::Hash256 workingGroup = NameOfRead(certificate->workingKeys);
   m_workingKeys[workingGroup] = certificate->workingKeys;
-  ++m_certificateCounts[signature.keyGroup];
+  if (isFull)
+  {
+    // The oldest one makes way. What was taken under it stays taken; its working key goes when no other names it.
+    const auto oldest = m_certificates.find(room.begin()->second);
+    const Crypto::Hash256 oldGroup = NameOfRead(oldest->second.workingKeys);
+    m_certificates.erase(oldest);
+    room.erase(room.begin());
+    const bool isNamed = oldGroup == workingGroup || std::ranges::any_of(m_certificates, [&oldGroup](const auto& _held)
+                                                                         { return NameOfRead(_held.second.workingKeys) == oldGroup; });
+    if (!isNamed)
+    {
+      m_workingKeys.erase(oldGroup);
+    }
+  }
+  room.insert(place);
   m_certificates[name] = std::move(*certificate);
   return RecordVerdict::Taken;
 }

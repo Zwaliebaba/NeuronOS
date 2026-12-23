@@ -426,6 +426,69 @@ public:
       Assert::IsTrue(found != nullptr && *found == added, L"the removed device has the key group");
     }
   }
+
+  // ── The second look, at the fixes ──
+
+  // Fails: which 64 certificates of a device are held depends on the order they came in, so two honest devices can hold
+  // others, and what was signed under one that the other has no room for waits there for good.
+  TEST_METHOD(ReviewTwoDevicesWithTheSameRecordsTakeTheSameSuspension)
+  {
+    Household house;
+    const Household::Device edge = house.devices[EDGE];
+    std::vector<Credential> certificates;
+    for (std::size_t count = 0; count <= BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      certificates.push_back(CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY + count));
+    }
+    house.devices[EDGE].certificate = certificates.back();
+    const Encoding::SignedRecord suspension = house.Suspension(EDGE, LAPTOP, house.chains[LAPTOP].end);
+    const auto one = LogOf(house);
+    const auto other = LogOf(house);
+    for (const Credential& each : certificates)
+    {
+      static_cast<void>(one->TakeCertificate(each.item, each.signatures));
+    }
+    std::ranges::reverse(certificates);
+    for (const Credential& each : certificates)
+    {
+      static_cast<void>(other->TakeCertificate(each.item, each.signatures));
+    }
+    AreEqual(other->TakeEvent(suspension), one->TakeEvent(suspension));
+  }
+
+  // Fails: the clock was still wrong when the first lowering was signed, and no right one is carried out after it.
+  TEST_METHOD(ReviewALoweringToAWrongTimeIsPutRight)
+  {
+    Household house;
+    Books books(house);
+    BrokerCore::TrustedClock& clock = books.identity->clock;
+    books.SetWallClock(WALL_START + 4000 * DAY);
+    Assert::IsTrue(clock.TakeSignedTime(WALL_START + 4000 * DAY));
+    for (const std::uint64_t stated : {WALL_START + 3999 * DAY, WALL_START + DAY})
+    {
+      const Encoding::SignedRecord lowering = house.RootEvent(Encoding::LowerTimeFloor{stated});
+      house.Show(lowering);
+      books.SetWallClock(stated);
+      books.TakeEvent(lowering);
+      clock.TakeLowering(books.identity->log.Judged());
+    }
+    Assert::IsTrue(clock.NowNanoseconds() == WALL_START + DAY, L"the second lowering did nothing");
+  }
+
+  // Fails: the store had no room to drop a suspension that was given up at the start. Then it came again with its
+  // certificate and counts, and the next drop takes it from the store.
+  TEST_METHOD(ReviewASuspensionThatCameBackIsNotDropped)
+  {
+    const Household house;
+    const auto log = LogOf(house);
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, house.chains[LAPTOP].end);
+    log->GiveUp(NameOfEvent(suspension));
+    log->ReturnSpentEvents(log->TakeSpentEvents(16)); // as after a commit that was refused
+    static_cast<void>(log->TakeCertificate(house.devices[CENTER].certificate.item, house.devices[CENTER].certificate.signatures));
+    Assert::IsTrue(log->TakeEvents(std::array{suspension}) == std::vector{RecordVerdict::Taken});
+    log->Judge();
+    Assert::IsFalse(std::ranges::contains(log->TakeSpentEvents(16).names, NameOfEvent(suspension)), L"a suspension in force is dropped");
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests

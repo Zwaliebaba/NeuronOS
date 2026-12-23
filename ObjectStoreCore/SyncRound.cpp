@@ -558,6 +558,9 @@ void SyncRound::FinishPage() noexcept
   }
   else
   {
+    // A view is fresh only when the credentials were read to their end too: a withdrawal is one of them, and a round
+    // that stopped short of it has not heard what the other device knows (ADR-050).
+    m_hasReadLog = m_hasReadLog && !m_isCursorHeld && (m_isLastPage || m_page.empty());
     m_phase = Phase::ReadScope;
   }
   m_page.clear();

@@ -181,14 +181,18 @@ These are the choices made in answer. None is reviewed by the owner yet.
   certificate for a key barred every other, so a device that was taken over could claim the key a device of yours was
   about to use. Which device signed something is settled by the device a certificate names, and the signature of that
   device's own device key.
-- **Each device has room for 64 certificates of its own**, counted before a signature is checked. Before, 256 were
-  shared by all, and one device could fill them.
+- **Each device has room for 64 certificates of its own**, the ones issued last, and of equal times the higher names. Before,
+  4,096 were shared by all, and one device could fill them. Which ones are held does not depend on the order they came
+  in, so two devices that were shown the same certificates take the same events. One that has no place is not
+  verified. **What a device signs under a certificate that has no place waits everywhere alike:** a device that issues
+  more than 64 at once makes its own older work wait, and nobody else's.
 - **A certificate's position may name events this device does not hold.** A lift that later became void, and was
   dropped as spent, kept a certificate from ever being taken, and the broker from starting.
 - **A device that is suspended again after a lift makes a new suspension.** `FindOwnSuspension` answered *done* with
   the old one, which the lift had reached.
 - **A device added again with the keys it had is found by the event that counts:** of several additions that hold the
   same unwrapping key, the lowest name that is yours and not removed.
+- **A suspension that is taken again is not dropped.** Its name leaves the list of what the store is to drop.
 - **A suspension that waits at the start is given up.** A suspension rests on the certificate of the device that signed
   it. Where the store kept the suspension and not the certificate, the log did not hold and the broker did not start.
   The store is told to drop it. Whoever still holds it offers it again.
@@ -197,12 +201,18 @@ These are the choices made in answer. None is reviewed by the owner yet.
   at or above the fork, and that branch is signed that far, the first branch is given up from the fork on. A suspension
   never does this: any device of yours can sign one. **The store still holds the first branch**, so the links
   themselves reach this broker only when a store offers them; that is the object store's part and not built.
-- **The time floor can be lowered more than once.** The latest time among the lowerings that count is carried out when
-  it is later than the one carried out last. What is kept beside the floor is that time, not the event's name
-  ([ADR-050](ADR-050-the-identity-broker.md)).
+- **The time floor can be lowered more than once.** The last word is the lowering that counts and that no other
+  lowering had seen, and of several such the one that states the latest time. It is carried out once, whichever way it
+  moves the time, so a lowering signed while the clock was still wrong is put right by the next. What is kept beside
+  the floor is the time it states, not the event's name
+  ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)).
 
 Limits that the review states and that stay:
 
+- **A suspension signed under a certificate that has no place keeps views from being fresh.** It is answered *not
+  yet* wherever it is offered, and a round that leaves an event waiting does not count as a sync (ADR-050). A device
+  that was taken over can do this with 65 certificates of its own, and privileged calls are then refused between the
+  devices that hold its suspension. To be closed before M2: such an event must not count against a round.
 - **Whoever holds a root key signs what *prepare* gave.** A screen or runtime that was taken over can show one wish and
   hand over another event, or an heir's start that is too low. Whatever signs has to show the event as it reads it from
   the bytes. This is a requirement on the security key's package (P36) and the screen's (P37).
