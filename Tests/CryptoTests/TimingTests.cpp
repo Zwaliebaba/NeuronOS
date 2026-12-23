@@ -11,6 +11,12 @@
 
 #if defined(NDEBUG) && defined(_M_X64)
 
+#   if defined(_WIN32)
+#      define NOMINMAX
+#      define WIN32_LEAN_AND_MEAN
+#      include <windows.h>
+#   endif
+
 #   include <intrin.h>
 
 #   include "Crypto/Blake2b.h"
@@ -364,6 +370,9 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
   std::vector<double> sums(_secrets.size());
   std::vector<double> squares(_secrets.size());
   std::vector<double> counts(_secrets.size());
+  double repeatedSum = 0;
+  double repeatedCount = 0;
+  std::size_t kindBefore = _secrets.size();
   for (const Timed& sample : samples)
   {
     if (sample.cycles < limit)
@@ -371,7 +380,13 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
       sums[sample.kind] += sample.cycles;
       squares[sample.kind] += sample.cycles * sample.cycles;
       counts[sample.kind] += 1;
+      if (sample.kind == kindBefore)
+      {
+        repeatedSum += sample.cycles;
+        repeatedCount += 1;
+      }
     }
+    kindBefore = sample.kind;
   }
   double meanOfAll = 0;
   double variance = 0;
@@ -389,7 +404,41 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
   {
     text += std::format(" {:+6.1f}", sums[kind] - meanOfAll);
   }
+  text += std::format(" | repeated {:+.1f}", repeatedSum / std::max(repeatedCount, 1.0) - meanOfAll);
   return text + "\n";
+}
+
+using ExpandFunction = bool (*)(Piece, Piece, std::span<std::uint8_t>) noexcept;
+
+// The library's code as an earlier build made it: the same instructions, at other addresses. The workflow says where.
+struct OldCode
+{
+  HmacFunction hmac = nullptr;
+  ExpandFunction expand = nullptr;
+};
+
+OldCode LoadOldCode()
+{
+  OldCode code;
+#   if defined(_WIN32)
+  wchar_t path[1024]{};
+  wchar_t hmacText[64]{};
+  wchar_t expandText[64]{};
+  if (GetEnvironmentVariableW(L"NEURON_OLD_DLL", path, 1024) == 0 || GetEnvironmentVariableW(L"NEURON_OLD_HMAC", hmacText, 64) == 0 ||
+      GetEnvironmentVariableW(L"NEURON_OLD_EXPAND", expandText, 64) == 0)
+  {
+    return code;
+  }
+  const HMODULE module = LoadLibraryW(path);
+  if (module == nullptr)
+  {
+    return code;
+  }
+  const std::uint64_t base = reinterpret_cast<std::uint64_t>(module);
+  code.hmac = reinterpret_cast<HmacFunction>(base + std::wcstoull(hmacText, nullptr, 16));
+  code.expand = reinterpret_cast<ExpandFunction>(base + std::wcstoull(expandText, nullptr, 16));
+#   endif
+  return code;
 }
 
 Bytes PointerAndLength(std::uint64_t _pointer, std::uint64_t _length)
@@ -460,83 +509,66 @@ public:
     }();
     static const std::array<std::uint8_t, 1> ONE{1};
 
+    static const OldCode old = LoadOldCode();
     std::vector<SecretOperation> operations;
     operations.push_back(MakeDiag<64>("expand200", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); }));
     operations.push_back(MakeDiag<64>("hmac-key", [](auto& _b) {
       const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
       Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
     }));
-    operations.push_back(MakeDiag<64>("frame-adjacent", [](auto& _b) {
-      AdjacentFrame frame;
-      _b.isDone = FrameExpand(frame, _b.secret, {}, _b.output);
-    }));
-    // The work is the same whatever the secret is: the secret is sixteen bytes that lie behind the third piece and that
-    // nothing reads.
-    const SecretOperation planted = MakeDiag<16>("planted", [](auto& _b) {
-      PlantedFrame frame;
-      std::ranges::copy(_b.secret, frame.planted.begin());
-      _b.isDone = FrameExpand(frame, FIXED_KEY, {}, _b.output);
-    });
-    // The same, but how many pieces there are is drawn anew for every call, from one to four, so that the processor can't
-    // know where the loop over them ends. The secret lies where the next piece would be. Nothing reads it.
-    const SecretOperation jitter = MakeDiag<16>("jitter", [](auto& _b) {
-      static std::uint64_t random = 88172645463325252u;
-      random ^= random << 13u;
-      random ^= random >> 7u;
-      random ^= random << 17u;
-      const std::size_t count = 1 + static_cast<std::size_t>((random >> 60u) % 4);
-      std::array<Piece, 6> slots{};
-      for (std::size_t index = 0; index < count; ++index)
+    if (old.expand != nullptr)
+    {
+      // A known answer first: the old code is the code that is meant.
+      std::array<std::uint8_t, 200> mine{};
+      std::array<std::uint8_t, 200> theirs{};
+      Assert::IsTrue(Crypto::HkdfExpand(FIXED_KEY, {}, mine));
+      Assert::IsTrue(old.expand(FIXED_KEY, {}, theirs));
+      Assert::IsTrue(mine == theirs, L"the old code is not HKDF");
+      operations.push_back(MakeDiag<64>("old-expand200", [](auto& _b) { _b.isDone = old.expand(_b.secret, {}, _b.output); }));
+      operations.push_back(
+        MakeDiag<64>("old-expand64", [](auto& _b) { _b.isDone = old.expand(_b.secret, {}, std::span(_b.output).first(64)); }));
+      operations.push_back(MakeDiag<64>("old-hmac-key", [](auto& _b) {
+        const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
+        old.hmac(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+      }));
+      operations.push_back(MakeDiag<64>("old-hmac-msg", [](auto& _b) {
+        const std::array<Piece, 3> message{Piece(_b.secret), Piece(), Piece(ONE)};
+        old.hmac(FIXED_KEY, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+      }));
+      // The same work done once before the time is taken, with the same key, and with another that is always the same.
       {
-        slots[index] = Piece(ONE);
+        auto buffers = std::make_shared<DiagBuffers<64>>();
+        operations.push_back({.name = "old-twice",
+                              .secretBytes = 64,
+                              .load =
+                                [buffers](std::span<const std::uint8_t> _secret)
+                              {
+                                std::ranges::copy(_secret, buffers->secret.begin());
+                                buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
+                              },
+                              .run = [buffers] { buffers->isDone = old.expand(buffers->secret, {}, buffers->output); },
+                              .special = {}});
       }
-      std::memcpy(static_cast<void*>(&slots[count]), _b.secret.data(), 16);
-      g_escape = &slots;
-      const HmacFunction hmac = g_hmac;
-      hmac(FIXED_KEY, std::span<const Piece>(slots.data(), count), std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-    });
-    // And with a loop written here, that reads one byte of each piece.
-    const SecretOperation jitterPlain = MakeDiag<16>("jitter-plain", [](auto& _b) {
-      static std::uint64_t random = 0x9E3779B97F4A7C15u;
-      random ^= random << 13u;
-      random ^= random >> 7u;
-      random ^= random << 17u;
-      const std::size_t count = 1 + static_cast<std::size_t>((random >> 60u) % 4);
-      std::array<Piece, 6> slots{};
-      for (std::size_t index = 0; index < count; ++index)
       {
-        slots[index] = Piece(ONE);
+        auto buffers = std::make_shared<DiagBuffers<64>>();
+        operations.push_back({.name = "old-after-other",
+                              .secretBytes = 64,
+                              .load =
+                                [buffers](std::span<const std::uint8_t> _secret)
+                              {
+                                std::ranges::copy(FIXED_KEY, buffers->secret.begin());
+                                buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
+                                std::ranges::copy(_secret, buffers->secret.begin());
+                              },
+                              .run = [buffers] { buffers->isDone = old.expand(buffers->secret, {}, buffers->output); },
+                              .special = {}});
       }
-      std::memcpy(static_cast<void*>(&slots[count]), _b.secret.data(), 16);
-      g_escape = &slots;
-      const std::span<const Piece> pieces(static_cast<const Piece*>(g_escape), count);
-      std::uint32_t sum = 0;
-      for (const Piece piece : pieces)
-      {
-        if (!piece.empty())
-        {
-          sum += *static_cast<const volatile std::uint8_t*>(piece.data());
-        }
-      }
-      _b.output[0] = static_cast<std::uint8_t>(sum);
-      Crypto::HmacBlake2b(FIXED_KEY, pieces.first(1), std::span(_b.output).template first<Crypto::HMAC_BYTES>());
-    });
-    static std::vector<std::uint8_t> mapped(16384, 1);
-    const std::uint64_t valid = reinterpret_cast<std::uint64_t>(mapped.data() + 8192);
-    const std::vector<Bytes> pointers{PointerAndLength(0, 0),
-                                      PointerAndLength(0, 64),
-                                      PointerAndLength(valid, 64),
-                                      PointerAndLength(valid, 0),
-                                      PointerAndLength(0x0000'1234'5678'9000u, 64),
-                                      PointerAndLength(0x9E37'79B9'7F4A'7C15u, 64),
-                                      PointerAndLength(0xFFFF'8000'1234'5000u, 64),
-                                      PointerAndLength(0x5A5A'0000'0000'0000u | valid, 64),
-                                      PointerAndLength(0x9E37'79B9'7F4A'7C15u, 0xC2B2'AE3D'27D4'EB4Fu),
-                                      PointerAndLength(0x0000'7FF6'1234'5000u, 64)};
+    }
     int local = 0;
-    Logger::WriteMessage(std::format("PLACES stack {:#x} heap {:#x} code {:#x} hkdf {:#x}\n", reinterpret_cast<std::uint64_t>(&local), valid,
-                                     reinterpret_cast<std::uint64_t>(&PointerAndLength),
-                                     reinterpret_cast<std::uint64_t>(static_cast<HmacFunction>(g_hmac)))
+    Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
+                                     reinterpret_cast<std::uint64_t>(&local), reinterpret_cast<std::uint64_t>(&PointerAndLength),
+                                     reinterpret_cast<std::uint64_t>(static_cast<HmacFunction>(g_hmac)),
+                                     reinterpret_cast<std::uint64_t>(old.expand), reinterpret_cast<std::uint64_t>(old.hmac))
                            .c_str());
     RandomInputs inputs;
     for (int round = 0; round < 4; ++round)
@@ -545,9 +577,6 @@ public:
       {
         Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
       }
-      Logger::WriteMessage(Levels(planted, pointers, inputs).c_str());
-      Logger::WriteMessage(Levels(jitter, pointers, inputs).c_str());
-      Logger::WriteMessage(Levels(jitterPlain, pointers, inputs).c_str());
     }
   }
 
