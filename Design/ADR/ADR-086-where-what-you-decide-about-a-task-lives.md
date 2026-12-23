@@ -85,6 +85,7 @@ one ends every later one, also one that whoever withdrew it had not heard of.
 
 ### Two checks that are open
 
+**The owner has not confirmed either answer.** They are built so that the work can go on while nothing real is stored.
 Both stand in one function each in `BrokerCore/ApprovalRules.h`. Another answer changes that function and its tests.
 
 | Open | Built as recommended | Function |

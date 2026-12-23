@@ -145,8 +145,9 @@ A device that is removed in the second stage is therefore removed with a softwar
 rules at work, and nothing about a touch.
 
 The formats in this section were proposed from reading the code. P27's part is built as
-[ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. The rest has not
-been built or tested.
+[ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. It is built on
+two of the proposals above that the owner has not confirmed: a touch without the PIN is enough, and an approval ends with
+its key. Each is one function in `BrokerCore/ApprovalRules.h`. The rest has not been built or tested.
 
 ## What this forecloses
 
