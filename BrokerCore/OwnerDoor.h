@@ -37,6 +37,8 @@ public:
   OwnerDoor& operator=(const OwnerDoor&) = delete;
 
   void SetTasksDesk(Desk&& _desk) noexcept;
+  /// The desk for pairing by a code (BrokerCore/PairingDesk.h), set the same way.
+  void SetPairingDesk(Desk&& _desk) noexcept;
 
   /// Reads a request and hands it to its desk. The answer is given once.
   void Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
@@ -54,6 +56,7 @@ private:
   ServingParts& m_parts;
   IdentityDesk m_identity;
   Desk m_tasks;
+  Desk m_pairing;
   std::deque<Encoding::NumberedRecord> m_waiting; // of the inbox, not carried out yet
   Encoding::OwnerOutbox m_outbox;
 };

@@ -27,6 +27,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/SessionContent.h"
@@ -95,7 +96,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 40> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -134,7 +135,9 @@ constexpr std::array<Check, 40> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>,
                                        CheckRecord<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>,
                                        CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
-                                       CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>};
+                                       CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
+                                       CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
+                                       CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

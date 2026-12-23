@@ -18,6 +18,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StartedPrograms.h"
@@ -136,6 +137,21 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
+  Sample{SAMPLE_OWNER_ASKS_PAIRING, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
+  Sample{SAMPLE_OPEN_PAIRING, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_TYPE_CODE, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_JOIN_AT, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_PAIRING_IS_OPEN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MATCHES, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MISMATCH, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_JOIN_BEGUN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_PAIRING_COMMIT, PEER_REQUEST},
+  Sample{SAMPLE_PAIRING_OPEN, PEER_REQUEST},
+  Sample{SAMPLE_PAIRING_FETCH, PEER_REQUEST},
+  Sample{SAMPLE_PAIRING_CHALLENGE, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_OPENED, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_LOG_NOT_YET, PEER_ANSWER},
+  Sample{SAMPLE_PAIRING_LOG_PAGE, PEER_ANSWER},
   Sample{SAMPLE_OWNER_ANSWER_DONE, OWNER_ANSWER},
   Sample{SAMPLE_OWNER_ANSWER_REFUSED, OWNER_ANSWER},
   Sample{SAMPLE_PREPARE_ADDITION, IDENTITY_REQUEST},

@@ -18,6 +18,7 @@
 #include "Encoding/SigningChain.h"
 #include "PCode/Outcome.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -66,7 +67,51 @@ struct PeerKeyAsk
   bool operator==(const PeerKeyAsk&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk>;
+// ── Pairing by code (ADR-076, "Pairing by code") ──
+//
+// What a machine that asks to join says to the device that approves, in the order it says it. They go over a session
+// that proves no more than which keys the joining machine holds, and the approving device takes them only while the
+// person at its screen has a pairing open (BrokerCore/TakenMessages.h).
+
+inline constexpr std::size_t PAIRING_RANDOM_BYTES = 32;
+/// The pairing number is below this: eight digits, which the approving device shows and the person types at the other.
+inline constexpr std::uint32_t PAIRING_NUMBER_END = 100'000'000;
+/// How many key events one answer hands over, and how many bytes of them.
+inline constexpr std::size_t PAIRING_EVENTS_MAX = 64;
+inline constexpr std::size_t PAIRING_EVENT_BYTES_MAX = std::size_t{1} << 20u;
+
+using PairingRandom = std::array<std::uint8_t, PAIRING_RANDOM_BYTES>;
+
+/// The first message: the number the person typed, which shows that this is the machine they sit at and no stranger, and
+/// the commitment to the keys the machine asks to be added with.
+struct PairingCommit
+{
+  std::uint32_t number = 0; // below PAIRING_NUMBER_END
+  Crypto::Hash256 commitment{};
+
+  bool operator==(const PairingCommit&) const = default;
+};
+
+/// The third message: the commitment opened.
+struct PairingOpen
+{
+  KeyGroup signingKeys;
+  KeyGroup unwrappingKeys;
+  PairingRandom joinerRandom{};
+
+  bool operator==(const PairingOpen&) const = default;
+};
+
+/// Asks for the key events of the identity, from the one at `start` in the order they were handed over before. It is
+/// answered with them once one of them adds the keys that were opened.
+struct PairingFetch
+{
+  std::uint64_t start = 0;
+
+  bool operator==(const PairingFetch&) const = default;
+};
+
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch>;
 
 struct PeerCallAnswer
 {
@@ -94,8 +139,34 @@ struct PeerKeyAnswer
   bool operator==(const PeerKeyAnswer&) const = default;
 };
 
+/// The second message: which identity the approving device is of, and its random bytes. The code covers both, so the
+/// joining machine knows whose log it may take and takes no other.
+struct PairingChallenge
+{
+  Crypto::Hash256 identity{}; // the inception event
+  PairingRandom approverRandom{};
+
+  bool operator==(const PairingChallenge&) const = default;
+};
+
+struct PairingOpened
+{
+  bool operator==(const PairingOpened&) const = default;
+};
+
+/// Nothing while no event adds the keys. After that the events from `start` on, each after those it rests on, and
+/// whether these are the last.
+struct PairingLog
+{
+  bool isAdded = false;
+  std::vector<SignedRecord> events; // at most PAIRING_EVENTS_MAX, and PAIRING_EVENT_BYTES_MAX of records together
+  bool isLast = false;
+
+  bool operator==(const PairingLog&) const = default;
+};
+
 /// In the order of the requests: an answer of another kind is no answer.
-using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer>;
+using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

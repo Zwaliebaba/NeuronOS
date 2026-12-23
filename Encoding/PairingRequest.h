@@ -1,0 +1,104 @@
+// Encoding/PairingRequest.h
+//
+// What the person asks about pairing a device by a code, and what the broker answers (ADR-076, "Pairing by code"). It is
+// the body of an owner's request for the pairing desk (Encoding/OwnerRequest.h), and like every such request it gives no
+// authority: a pairing that ends well leaves keys for the screen to show, and a root key still has to sign the event
+// that adds them.
+//
+// Two of the requests are for the device that approves, and one is for the machine that asks to join, whose broker
+// has no identity and takes no other request (ADR-125).
+#pragma once
+
+#include "Encoding/EncodingFault.h"
+#include "Encoding/Keys.h"
+#include "Encoding/PeerAddress.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+inline constexpr std::uint16_t PAIRING_REQUEST_VERSION = 1;
+inline constexpr std::uint16_t PAIRING_RESULT_VERSION = 1;
+inline constexpr std::size_t PAIRING_REQUEST_BYTES_MAX = 64;
+inline constexpr std::size_t PAIRING_RESULT_BYTES_MAX = std::size_t{64} * 1024;
+
+/// Open a pairing at this device, for five minutes. One that was open ends.
+struct AskOpenPairing
+{
+  bool operator==(const AskOpenPairing&) const = default;
+};
+
+/// The code that the joining machine shows, as the person typed it here.
+struct AskTypeCode
+{
+  std::uint32_t code = 0; // six digits
+
+  bool operator==(const AskTypeCode&) const = default;
+};
+
+/// On a machine that is no device yet: ask the device at this address to add it. The number is the one that device
+/// showed when its pairing was opened.
+struct AskJoin
+{
+  PeerAddress address;
+  std::uint32_t number = 0; // eight digits
+
+  bool operator==(const AskJoin&) const = default;
+};
+
+using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin>;
+
+/// What the person types at the joining machine, with this device's address.
+struct PairingIsOpen
+{
+  std::uint32_t number = 0;
+
+  bool operator==(const PairingIsOpen&) const = default;
+};
+
+enum class CodeVerdict : std::uint8_t
+{
+  Matches = 1,  // the keys are those of the machine that shows this code
+  Mismatch = 2, // it is not this pairing's code, and may be typed again
+  Waiting = 3,  // the joining machine has not opened its commitment yet: nothing was compared, and nothing counted
+  Ended = 4     // too many wrong codes, too late, or no pairing is open: a new one has to be opened
+};
+
+/// The keys that a matching code admits, for the screen to show by name and to put into the event that adds the device.
+struct AdmittedKeys
+{
+  KeyGroup signingKeys;
+  KeyGroup unwrappingKeys;
+
+  bool operator==(const AdmittedKeys&) const = default;
+};
+
+struct CodeTyped
+{
+  CodeVerdict verdict = CodeVerdict::Ended;
+  std::optional<AdmittedKeys> admitted; // there when it matches, and only then
+
+  bool operator==(const CodeTyped&) const = default;
+};
+
+/// The joining machine has begun. Its code comes on its console once the other device has answered.
+struct JoinBegun
+{
+  bool operator==(const JoinBegun&) const = default;
+};
+
+using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun>;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePairingRequest(const PairingRequest& _request) noexcept;
+[[nodiscard]] std::expected<PairingRequest, EncodingFault> ReadPairingRequest(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePairingResult(const PairingResult& _result) noexcept;
+[[nodiscard]] std::expected<PairingResult, EncodingFault> ReadPairingResult(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

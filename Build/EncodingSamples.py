@@ -39,7 +39,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
            "AppManifest", "AppPublication", "SecurityKeySignature",
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
-           "MachineSessionCertificate", "MachineKeys", "KnownMachines"]
+           "MachineSessionCertificate", "MachineKeys", "KnownMachines",
+           "PairingRequest", "PairingResult"]
 
 
 def u8(value):
@@ -278,6 +279,13 @@ def broker_records():
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
     ("PeerKeyAsk", "PeerRequest", VERSION + u8(3) + name(0x68) + name(0xA2)),
+    ("PairingCommit", "PeerRequest", VERSION + u8(4) + u32(12_345_678) + name(0x71)),
+    ("PairingOpen", "PeerRequest", VERSION + u8(5) + PAIR + PAIR + name(0x72)),
+    ("PairingFetch", "PeerRequest", VERSION + u8(6) + u64(64)),
+    ("PairingChallenge", "PeerAnswer", VERSION + u8(4) + name(0x73) + name(0x74)),
+    ("PairingOpened", "PeerAnswer", VERSION + u8(5)),
+    ("PairingLogNotYet", "PeerAnswer", VERSION + u8(6) + u8(0) + listed([]) + u8(0)),
+    ("PairingLogPage", "PeerAnswer", VERSION + u8(6) + u8(1) + listed([sized(b"\x54\x55") + sized(b"\x56")]) + u8(1)),
     ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),
     ("PeerStoreAnswered", "PeerAnswer", VERSION + u8(2) + u8(1) + u32(0) + sized(b"\x09")),
     ("PeerStoreRefused", "PeerAnswer", VERSION + u8(2) + u8(10) + u32(202) + sized(b"")),
@@ -294,6 +302,14 @@ def owner_records():
   devices = [known(0x11, 1, [1, 1, 0, 0], link(9, 0x49), None, 0), known(0x42, 3, [0, 0, 1, 1], link(0, 0), name(0x11), 1)]
   return [
     ("OwnerAsksIdentity", "OwnerRequest", VERSION + u8(1) + sized(b"\x51\x52")),
+    ("OwnerAsksPairing", "OwnerRequest", VERSION + u8(4) + sized(b"\x51\x52")),
+    ("OpenPairing", "PairingRequest", VERSION + u8(1)),
+    ("TypeCode", "PairingRequest", VERSION + u8(2) + u32(123_456)),
+    ("JoinAt", "PairingRequest", VERSION + u8(3) + bytes(15) + u8(1) + u16(4100) + u32(12_345_678)),
+    ("PairingIsOpen", "PairingResult", VERSION + u8(1) + u32(12_345_678)),
+    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR),
+    ("CodeMismatch", "PairingResult", VERSION + u8(2) + u8(2) + u8(0)),
+    ("JoinBegun", "PairingResult", VERSION + u8(3)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
     ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),

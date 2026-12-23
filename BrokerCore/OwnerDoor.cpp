@@ -57,6 +57,11 @@ void OwnerDoor::SetTasksDesk(Desk&& _desk) noexcept
   m_tasks = std::move(_desk);
 }
 
+void OwnerDoor::SetPairingDesk(Desk&& _desk) noexcept
+{
+  m_pairing = std::move(_desk);
+}
+
 void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept
 {
   const auto request = Encoding::ReadOwnerRequest(_request);
@@ -79,6 +84,15 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
       m_tasks(request->body, _deadlineNanoseconds, std::move(_onAnswer));
       return;
     }
+    break;
+  case Encoding::OwnerDesk::Pairing:
+    if (m_pairing)
+    {
+      m_pairing(request->body, _deadlineNanoseconds, std::move(_onAnswer));
+      return;
+    }
+    break;
+  case Encoding::OwnerDesk::Reserved3:
     break;
   }
   _onAnswer({.outcome = Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});
