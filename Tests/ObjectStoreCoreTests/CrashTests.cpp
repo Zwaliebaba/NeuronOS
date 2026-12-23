@@ -94,8 +94,9 @@ struct EntryFinder
     // The record is written ahead of the commit, as a manifest is: the commit is the link that names it.
     const Encoding::EpochHead head = Encoding::ReadEpochRecord(_entry.record)->head;
     const Hash256 name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, _entry.record);
-    found.Count(index.HoldsLink(
-      ObjectStoreCore::LinkOf(head.signer.device, {.number = head.place.number, .item = name, .previous = head.place.previous})));
+    found.Count(index.HoldsLink(ObjectStoreCore::LinkOf(
+      head.signer.device,
+      {.number = head.place.number, .kind = Encoding::LinkKind::EpochRecord, .item = name, .previous = head.place.previous})));
   }
 };
 
@@ -210,7 +211,7 @@ struct EntryFinder
   script.emplace_back(
     Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = one, .object = creation.name}});
   script.emplace_back(Encoding::BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
-  broker({device.Link(0x42), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Runtime, {Name(0x04), {4}}}});
+  broker({device.Link(0x42, Encoding::LinkKind::Call), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Runtime, {Name(0x04), {4}}}});
   const MadeChange third = device.Write(creation.name, {second.name}, {two}, Name(0x73));
   broker({third.entry, signedChange(third), Encoding::CommitServedIntent{Served(0x73)}});
   readChain();

@@ -66,7 +66,7 @@ std::expected<Encoding::CallRecord, CallReceiving::Refused> CallReceiving::Authe
 
   const auto signatures = Encoding::ReadSignatureRecord(_arrived.signatures);
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, _arrived.call);
-  const Crypto::Hash256 subject = _arrived.place ? Encoding::LinkOf(_from, *_arrived.place, name) : name;
+  const Crypto::Hash256 subject = _arrived.place ? Encoding::LinkOf(_from, *_arrived.place, Encoding::LinkKind::Call, name) : name;
   if (!signatures || signatures->groups.size() != 1 || signatures->subject != subject)
   {
     return refuse(notAuthentic);

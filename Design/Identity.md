@@ -65,15 +65,18 @@ You (person)            identifier = hash of the inception event
   stolen with it. A root key is replaced by the other root key, and otherwise only by a switch
   ([The fallback key](#the-fallback-key)), which is the one commitment the identity makes in
   advance and is kept outside any hardware.
-- **Every use of a root key needs its PIN** (FIDO2 user verification), and the security key's
+- **Every use of a root key needs its PIN** (FIDO2 user verification), except to give a sensitive
+  approval, which is the next point. The security key's
   signature covers the hash of the **exact event** being authorized. A signature made
   for one event can't be replayed to authorize another, and a found or stolen security key is
-  useless without its PIN, which the key itself locks after a few wrong attempts.
+  useless for changing your identity without its PIN, which the key itself locks after a few wrong
+  attempts.
 - **A sensitive approval needs a touch of a security key, and every other approval a click** *(owner,
   2026-12-23)*. Which approvals are sensitive is listed in
-  [ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md). It proposes one exception to the rule
-  above: a touch of a root key without its PIN can give such an approval, and never counts for a key
-  event.
+  [ADR-041](ADR/ADR-041-a-touch-for-sensitive-approvals.md). A touch of a root key without its PIN
+  gives such an approval, together with a device of yours, and never counts for a key event *(owner,
+  2026-12-23)*. Whoever has both your unlocked device and your key can therefore give one. An approval
+  ends when the root key that gave it is removed *(owner, 2026-12-23)*.
 - **Each device** has its own keys, generated inside its TPM or secure enclave, which NeuronCore
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
@@ -238,6 +241,14 @@ interactive device approving it. The code is **derived from the joining device's
 pairing session**, so it proves that the machine asking to join is the one in front of you and can't
 be reused for another key or another session. The approving device shows which key it is admitting.
 A code expires after a few minutes and allows only a few attempts.
+
+It takes three things typed. First the approving device shows a **number**, and you type it at the new
+machine with that device's address: it says which pairing is meant, and is no secret. Then you type
+the new machine's code at the approving device. Then the approving device shows a **second number**,
+and you type that at the new machine. The code tells your device that the machine is the one in front
+of you. The second number tells the machine that it joined you, and no one who answered in your
+device's place: it takes no key events before it has that number
+([ADR-076](ADR/ADR-076-the-owners-door.md), "Pairing by code").
 
 ### Held for review
 
@@ -612,7 +623,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Security-key profile.** Which authenticators are supported, through which interface a root key is
   asked to sign (WebAuthn or raw CTAP; the format is the same,
   [ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which name its keys are made for, and how the recovery secret is derived (the CTAP
-  `hmac-secret` extension or WebAuthn PRF). These depend on the hardware and are checked on each
+  `hmac-secret` extension or WebAuthn PRF). That it comes from the security key, and not from a code on
+  paper, is decided *(owner, 2026-12-23)*. These depend on the hardware and are checked on each
   supported combination. Two things to hold to when it is taken up. The recovery secret must be
   the one a security key gives only after its PIN: `hmac-secret` has a second one that it gives
   without, and with that one a found security key and a copy of the backup would be enough to read

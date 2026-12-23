@@ -104,7 +104,7 @@ struct DyingWork
       RuntimeToStore{Encoding::CommitKeptValues{.set = {}, .forget = {Name(static_cast<std::uint8_t>(0x20 + round))}}});
     work.script.push_back(Commit({Encoding::CommitKeptValue{Encoding::KeptValueOwner::Broker, {Name(0x01), Filling(round, 3000)}}}));
   }
-  work.script.push_back(Commit({device.Link(0x42)}));
+  work.script.push_back(Commit({device.Link(0x42, Encoding::LinkKind::Call)}));
   work.reads.emplace_back(RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}});
   for (const Hash256& chunk : work.chunks)
   {

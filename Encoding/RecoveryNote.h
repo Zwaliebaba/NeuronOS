@@ -1,0 +1,63 @@
+// Encoding/RecoveryNote.h
+//
+// What a device that came back from a backup keeps of that (ADR-083): where the backup and the checkpoint are, the
+// permissions a root key signed for reading them, what the comparison of the two came to, and whether the device may
+// do more than read. It is the broker's kept value 10, written with the commit that makes the machine a device.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/BackupBook.h"
+#include "Encoding/BackupMessages.h"
+#include "Encoding/EncodingFault.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+/// The broker's kept value of this name (Encoding/DeviceKeys.h has the others).
+inline constexpr Crypto::Hash256 KEPT_RECOVERY_NOTE{10};
+
+inline constexpr std::uint16_t RECOVERY_NOTE_VERSION = 1;
+inline constexpr std::size_t RECOVERY_NOTE_BYTES_MAX = std::size_t{256} * 1024;
+
+/// What a backup is worth, by Design/Identity.md, "Recovery from total loss".
+enum class BackupVerdict : std::uint8_t
+{
+  NotYet = 1,     // it is still being read
+  Verified = 2,   // whole, and as new as the checkpoint says a backup was made
+  Stale = 3,      // whole, and the checkpoint knows of a later one
+  Incomplete = 4, // something a manifest names is not there, or not what its name says
+  Unknown = 5     // whole, and how new it is can't be said: the checkpoint was not reached, or says nothing that holds
+};
+
+/// A node as a recovery reads it: who it is, and the permission to read there.
+struct RecoveryNode
+{
+  NamedNode node;
+  NodeShowPermit permit;
+
+  bool operator==(const RecoveryNode&) const = default;
+};
+
+struct RecoveryNote
+{
+  RecoveryNode backup;
+  std::optional<RecoveryNode> checkpoint;
+  BackupVerdict verdict = BackupVerdict::NotYet;
+  /// The device reads and does nothing else: no sync with other devices, no decision of its own, nothing leaves it. So
+  /// from the start, and until the backup is verified or the person says to go on from it.
+  bool isReadOnly = true;
+
+  bool operator==(const RecoveryNote&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRecoveryNote(const RecoveryNote& _note) noexcept;
+[[nodiscard]] std::expected<RecoveryNote, EncodingFault> ReadRecoveryNote(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

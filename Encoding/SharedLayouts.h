@@ -22,9 +22,13 @@
 namespace Neuron::Encoding
 {
 
+template <> struct LastNumber<LinkKind>
+{
+  static constexpr LinkKind VALUE = LinkKind::BackupManifest;
+};
 template <> struct LastNumber<CredentialKind>
 {
-  static constexpr CredentialKind VALUE = CredentialKind::HostingDecision;
+  static constexpr CredentialKind VALUE = CredentialKind::Withdrawal;
 };
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.

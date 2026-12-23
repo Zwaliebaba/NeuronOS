@@ -135,7 +135,7 @@ struct VoidLift
                             .delegation = {},
                             .intent = {},
                             .body = Encoding::WriteObject{.object = _house.ledger, .follows = {_follows}, .manifest = Filled(0x61)}});
-  _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, change));
+  _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, change), Encoding::LinkKind::Change);
   return change;
 }
 
@@ -281,7 +281,9 @@ public:
     Seat again(house, LAPTOP);
     again.Store().events = seat.Store().events;
     Assert::IsTrue(again.Starts());
-    Assert::IsTrue(again.Store().statedHeirs == heirs, L"a broker that starts does not tell the store of the heir");
+    // The broker says that it is ready in the turn in which it states the heirs: the store has them a moment later.
+    Assert::IsTrue(again.machine.RunUntil([&] { return again.Store().statedHeirs == heirs; }, 5 * SECOND),
+                   L"a broker that starts does not tell the store of the heir");
   }
 
   TEST_METHOD(TheStoreIsToldWhichDeviceItIsOn)
@@ -399,8 +401,8 @@ public:
     const auto extend = [&house](Household::Chain& _chain, const Hash256& _item)
     {
       const Encoding::ChainPlace place{.number = _chain.end.number + 1, .previous = _chain.end.hash};
-      _chain.items.push_back(_item);
-      _chain.end = {.number = place.number, .hash = Encoding::LinkOf(house.devices[CENTER].name, place, _item)};
+      _chain.items.push_back({.kind = Encoding::LinkKind::Change, .name = _item});
+      _chain.end = {.number = place.number, .hash = Encoding::LinkOf(house.devices[CENTER].name, place, Encoding::LinkKind::Change, _item)};
       _chain.signatures = house.devices[CENTER].workingKey.Sign(_chain.end.hash);
     };
     Household::Chain thiefs = honest;
@@ -489,6 +491,105 @@ public:
     house.devices[EDGE].certificate = last;
     house.devices[EDGE].certificateName = Encoding::NameOf(last);
     AreEqual(RecordVerdict::Spent, log->TakeEvent(house.Suspension(EDGE, LAPTOP, house.chains[LAPTOP].end)));
+  }
+
+  // Fails: a device that was taken over shows one of your devices 64 certificates and another one 64 others. The first
+  // takes a token signed under one of its own and hands it on in good faith; the second answers "not yet" for good, so
+  // no round between the two honest devices counts as a sync, and removing the device changes nothing.
+  TEST_METHOD(ReviewATokenUnderACertificateWithoutAPlaceWaitsNowhere)
+  {
+    Household house;
+    const Household::Device edge = house.devices[EDGE];
+    const auto laptopLog = LogOf(house);
+    const auto centerLog = LogOf(house);
+    const Credential shown = CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY);
+    AreEqual(RecordVerdict::Taken, laptopLog->TakeCertificate(shown.item, shown.signatures));
+    for (std::size_t count = 1; count <= BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      const Credential other = CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY + count);
+      AreEqual(RecordVerdict::Taken, centerLog->TakeCertificate(other.item, other.signatures));
+    }
+    AreEqual(RecordVerdict::Spent, centerLog->TakeCertificate(shown.item, shown.signatures));
+    house.devices[EDGE].certificate = shown;
+    house.devices[EDGE].certificateName = Encoding::NameOf(shown);
+    const Encoding::Credentials token =
+      Household::Together({house.Token(EDGE, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE)});
+    BrokerCore::CredentialBook laptop(*laptopLog);
+    BrokerCore::CredentialBook center(*centerLog);
+    AreEqual(RecordVerdict::Taken, laptop.Take(token).verdicts.front());
+    const RecordVerdict before = center.Take(token).verdicts.front();
+    AreEqual(RecordVerdict::Taken,
+             centerLog->TakeEvent(house.RootEvent(Encoding::RemoveDevice{.device = edge.name, .cut = {}, .heir = {}, .keeps = {}})));
+    const RecordVerdict after = center.Take(token).verdicts.front();
+    Assert::IsTrue(after != RecordVerdict::NotYet, L"a removed device's token waits for a certificate that can't come");
+    Assert::IsTrue(before != RecordVerdict::NotYet, L"a token waits for a certificate that can't come");
+  }
+
+  // Whoever stole a root key adds a device with it and shows its certificate and a token to the laptop. The key is
+  // replaced, and that addition is spent everywhere. The laptop's store still has both credentials, and offers them.
+  TEST_METHOD(ReviewWhatADeviceOfAReplacedRootKeySignedWaitsNowhere)
+  {
+    Household house;
+    Household stolen = house;
+    Household::Device& thief = stolen.devices[EDGE];
+    thief.deviceKey = TestKey(91);
+    thief.workingKey = TestKey(92);
+    const Encoding::SignedRecord addition = house.RootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                .nodePlace = {},
+                                                                                .isInteractive = true,
+                                                                                .signingKeys = thief.deviceKey.Group(),
+                                                                                .unwrappingKeys = Household::Wrapping(91)},
+                                                            1);
+    thief.name = NameOfEvent(addition);
+    thief.certificate = CertificateFor(thief, thief.workingKey, {});
+    thief.certificateName = Encoding::NameOf(thief.certificate);
+    const Credential token = stolen.Token(EDGE, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
+    const Encoding::SignedRecord replacement =
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()});
+
+    const auto laptopLog = LogOf(house);
+    BrokerCore::CredentialBook laptop(*laptopLog);
+    Assert::IsTrue(laptopLog->TakeEvents({&addition, 1}) == std::vector{RecordVerdict::Taken});
+    AreEqual(RecordVerdict::Taken, laptop.Take(Household::Together({thief.certificate})).verdicts.front());
+    AreEqual(RecordVerdict::Taken, laptop.Take(Household::Together({token})).verdicts.front());
+    Assert::IsTrue(laptopLog->TakeEvents({&replacement, 1}) == std::vector{RecordVerdict::Taken});
+    const std::vector<Hash256> dropped = laptopLog->TakeSpentEvents(1024).names;
+    Assert::IsTrue(std::ranges::find(dropped, thief.name) != dropped.end(), L"the laptop still holds the addition");
+
+    // The center was off meanwhile. It is offered the replacement, and then what the laptop has.
+    const auto centerLog = LogOf(house);
+    BrokerCore::CredentialBook center(*centerLog);
+    Assert::IsTrue(centerLog->TakeEvents({&replacement, 1}) == std::vector{RecordVerdict::Taken});
+    Assert::IsTrue(centerLog->TakeEvents({&addition, 1}) == std::vector{RecordVerdict::Spent});
+    const auto certificate = center.Take(Household::Together({thief.certificate})).verdicts.front();
+    const auto taken = center.Take(Household::Together({token})).verdicts.front();
+    Assert::IsTrue(certificate != RecordVerdict::NotYet, L"the certificate waits for a device that can't come");
+    Assert::IsTrue(taken != RecordVerdict::NotYet, L"the token waits for a device that can't come");
+  }
+
+  // The two signatures of an approval stand in the order of their keys' names. A root key that the log does not hold is
+  // no reason to wait, whichever of the two comes first.
+  TEST_METHOD(ReviewAnApprovalUnderAnUnknownRootKeyWaitsNowhere)
+  {
+    Household house;
+    const auto log = LogOf(house);
+    BrokerCore::CredentialBook book(*log);
+    AreEqual(RecordVerdict::Taken, book.Take(Household::Together({house.devices[CENTER].certificate})).verdicts.front());
+    const Hash256 working = house.devices[CENTER].workingKey.Name();
+    bool hasBefore = false;
+    bool hasAfter = false;
+    for (std::uint8_t seed = 100; seed < 180; ++seed)
+    {
+      house.rootKeys[1] = TestKey(seed);
+      const bool isBefore = house.rootKeys[1].Name() < working;
+      hasBefore = hasBefore || isBefore;
+      hasAfter = hasAfter || !isBefore;
+      const Credential approval = house.Approved(house.otherTask, Encoding::MarkNotSensitive{}, 1);
+      const RecordVerdict verdict = book.Take(Household::Together({approval})).verdicts.front();
+      Assert::IsTrue(verdict != RecordVerdict::NotYet,
+                     isBefore ? L"it waits, with the root key's signature first" : L"it waits, with the root key's signature second");
+    }
+    Assert::IsTrue(hasBefore && hasAfter);
   }
 
   // Fails: the clock was still wrong when the first lowering was signed, and no right one is carried out after it.

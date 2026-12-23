@@ -9,6 +9,7 @@
 #include "Crypto/Signature.h"
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
+#include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/DeviceKeys.h"
@@ -75,23 +76,33 @@ std::optional<Bytes> ItemIn(const std::vector<Bytes>& _records, const ObjectStor
 }
 
 /// The one group signature of the record that follows, checked over `_subject`. Gives the group that signed.
-Crypto::Hash256 RequireSigned(const Groups& _groups, const Encoding::StoreEntry& _entry, const Crypto::Hash256& _subject)
+std::vector<Crypto::Hash256> RequireSignedBy(std::size_t _count, const Groups& _groups, const Encoding::StoreEntry& _entry,
+                                             const Crypto::Hash256& _subject)
 {
   const auto* signatures = std::get_if<Encoding::SignatureEntry>(&_entry);
   Assert::IsNotNull(signatures, L"a signature record follows what it signs");
   const auto record = Encoding::ReadSignatureRecord(signatures->signatures);
-  Assert::IsTrue(record.has_value() && record->subject == _subject && record->groups.size() == 1);
-  const Encoding::GroupSignature& group = record->groups.front();
-  const auto found = _groups.find(group.keyGroup);
-  Assert::IsTrue(found != _groups.end() && found->second.keys.size() == 1 && group.signatures.size() == 1,
-                 L"the signer is a group of the fixture's");
-  const Encoding::PublicKey& key = found->second.keys.front();
-  const Encoding::Signature& signature = group.signatures.front();
-  Assert::IsTrue(
-    Crypto::VerifySignature({.algorithm = static_cast<Crypto::SignatureAlgorithm>(key.algorithm), .bytes = key.bytes}, _subject,
-                            {.algorithm = static_cast<Crypto::SignatureAlgorithm>(signature.algorithm), .bytes = signature.bytes}) ==
-    Crypto::SignatureFault::None);
-  return group.keyGroup;
+  Assert::IsTrue(record.has_value() && record->subject == _subject && record->groups.size() == _count);
+  std::vector<Crypto::Hash256> signers;
+  for (const Encoding::GroupSignature& group : record->groups)
+  {
+    const auto found = _groups.find(group.keyGroup);
+    Assert::IsTrue(found != _groups.end() && found->second.keys.size() == 1 && group.signatures.size() == 1,
+                   L"the signer is a group of the fixture's");
+    const Encoding::PublicKey& key = found->second.keys.front();
+    const Encoding::Signature& signature = group.signatures.front();
+    Assert::IsTrue(
+      Crypto::VerifySignature({.algorithm = static_cast<Crypto::SignatureAlgorithm>(key.algorithm), .bytes = key.bytes}, _subject,
+                              {.algorithm = static_cast<Crypto::SignatureAlgorithm>(signature.algorithm), .bytes = signature.bytes}) ==
+      Crypto::SignatureFault::None);
+    signers.push_back(group.keyGroup);
+  }
+  return signers;
+}
+
+Crypto::Hash256 RequireSigned(const Groups& _groups, const Encoding::StoreEntry& _entry, const Crypto::Hash256& _subject)
+{
+  return RequireSignedBy(1, _groups, _entry, _subject).front();
 }
 
 Crypto::Hash256 NameOfGroup(const Encoding::KeyGroup& _group)
@@ -225,6 +236,18 @@ public:
         (void)RequireSigned(groups, entries.at(index + 1), name);
         ++signedCount;
       }
+      else if (const auto* approved = std::get_if<Encoding::CredentialEntry>(&entries[index]);
+               approved != nullptr && approved->kind == Encoding::CredentialKind::Approval)
+      {
+        const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Approval, approved->credential);
+        const auto approval = Encoding::ReadApproval(approved->credential);
+        Assert::IsTrue(approval.has_value() && name == state.names.approval && approval->task == state.names.task);
+        const std::vector<Crypto::Hash256> signers = RequireSignedBy(2, groups, entries.at(index + 1), name);
+        Assert::IsTrue(std::ranges::contains(signers, approval->approvedBy), L"a root key approves");
+        Assert::IsTrue(std::ranges::contains(signers, NameOfGroup(working.at(state.names.centerCertificate))),
+                       L"and the device that decides the task records it");
+        ++signedCount;
+      }
       else if (const auto* credential = std::get_if<Encoding::CredentialEntry>(&entries[index]))
       {
         const Crypto::HashKind kind = credential->kind == Encoding::CredentialKind::WorkingKeyCertificate
@@ -261,7 +284,8 @@ public:
         Assert::IsTrue(read->place.number == chainEnd.number + 1 && read->place.previous == chainEnd.hash,
                        L"the creations follow each other on one chain");
         const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change->change);
-        chainEnd = {.number = read->place.number, .hash = Encoding::LinkOf(read->signer.device, read->place, name)};
+        chainEnd = {.number = read->place.number,
+                    .hash = Encoding::LinkOf(read->signer.device, read->place, Encoding::LinkKind::Change, name)};
         Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) == NameOfGroup(working.at(read->signer.certificate)));
         ++signedCount;
       }
@@ -272,8 +296,8 @@ public:
                        L"the epoch's record follows the creations on the same chain");
         Assert::IsTrue(link->device == state.names.centerDevice, L"the publisher starts the app's epoch");
         chainEnd = {.number = link->link.number,
-                    .hash =
-                      Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.item)};
+                    .hash = Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.kind,
+                                             link->link.item)};
         Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
                        NameOfGroup(working.at(state.names.centerCertificate)));
         ++signedCount;
@@ -281,7 +305,7 @@ public:
       }
     }
     // Three events, two certificates, five hosting decisions, two tokens, four creations, the app's epoch and its version.
-    Assert::AreEqual(std::size_t{18}, signedCount);
+    Assert::AreEqual(std::size_t{19}, signedCount);
     Assert::AreEqual(std::size_t{1}, epochCount);
     Assert::AreEqual(std::uint64_t{6}, chainEnd.number);
 

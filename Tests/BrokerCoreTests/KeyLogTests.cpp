@@ -326,6 +326,7 @@ public:
   {
     const Household house;
     const auto log = LogOf(house);
+    const Books books(house); // for its clock
     BrokerCore::CredentialBook book(*log);
     const Credential token = house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
     AreEqual(RecordVerdict::NotYet, TakeOne(book, token));
@@ -380,7 +381,7 @@ public:
     const Hash256 token = books.Hold(house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE));
     const auto collected = books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{token, hosting}});
     Assert::IsTrue(collected.has_value());
-    Assert::AreEqual(std::size_t{4}, Held(collected).items.size()); // the token, the decision, and the certificates of both signers
+    Assert::AreEqual(std::size_t{5}, Held(collected).items.size()); // the token, the decision, its approval, and both certificates
     Assert::IsTrue(Encoding::WriteCredentials(Held(collected)).has_value());
     Assert::IsFalse(
       books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{Filled(1), {}}}).has_value());
@@ -398,14 +399,18 @@ public:
     Assert::IsTrue(chains.EndOf(center) == held);
 
     // Whoever passes a chain on can add nothing to it.
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {Filled(1)}}, {}));
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {Filled(1)}}, Only(house.chains[CENTER].signatures)));
+    Assert::AreEqual(held.number,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, {}));
+    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}},
+                                              Only(house.chains[CENTER].signatures)));
     Assert::IsTrue(chains.EndOf(center) == held);
 
-    house.Extend(CENTER, Filled(2));
+    house.Extend(CENTER, Filled(2), Encoding::LinkKind::Change);
     const std::vector<Bytes> signatures = Only(house.chains[CENTER].signatures);
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {Filled(1)}}, signatures));
-    Assert::AreEqual(held.number + 1, chains.Take(center, {.start = held, .items = {Filled(2)}}, signatures));
+    Assert::AreEqual(held.number,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, signatures));
+    Assert::AreEqual(held.number + 1,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}}, signatures));
     Assert::IsTrue(chains.EndOf(center) == house.chains[CENTER].end);
   }
 
@@ -413,24 +418,26 @@ public:
   {
     Household house;
     const Books books(house);
-    house.Extend(CENTER, Filled(1));
+    house.Extend(CENTER, Filled(1), Encoding::LinkKind::Change);
     const Encoding::ItemLink start = house.chains[CENTER].end;
-    house.Extend(CENTER, Filled(2));
-    Assert::AreEqual(std::uint64_t{0}, books.identity->chains.Take(house.devices[CENTER].name, {.start = start, .items = {Filled(2)}},
-                                                                   Only(house.chains[CENTER].signatures)));
+    house.Extend(CENTER, Filled(2), Encoding::LinkKind::Change);
+    Assert::AreEqual(std::uint64_t{0},
+                     books.identity->chains.Take(house.devices[CENTER].name,
+                                                 {.start = start, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}},
+                                                 Only(house.chains[CENTER].signatures)));
   }
 
   TEST_METHOD(TheFirstOfTwoBranchesStays)
   {
     Household house;
     Household forked = house;
-    house.Extend(LAPTOP, Filled(1));
-    forked.Extend(LAPTOP, Filled(2));
-    forked.Extend(LAPTOP, Filled(3));
+    house.Extend(LAPTOP, Filled(1), Encoding::LinkKind::Change);
+    forked.Extend(LAPTOP, Filled(2), Encoding::LinkKind::Change);
+    forked.Extend(LAPTOP, Filled(3), Encoding::LinkKind::Change);
     const Books books(house);
     const auto take = [&books, &house](const Household& _from, std::size_t _count)
     {
-      const std::vector<Hash256>& items = _from.chains[LAPTOP].items;
+      const std::vector<Encoding::LinkedItem>& items = _from.chains[LAPTOP].items;
       return books.identity->chains.Take(house.devices[LAPTOP].name,
                                          {.start = {}, .items = {items.begin(), items.begin() + static_cast<std::ptrdiff_t>(_count)}},
                                          Only(_from.chains[LAPTOP].signatures));

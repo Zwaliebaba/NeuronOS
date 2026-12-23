@@ -144,7 +144,7 @@ public:
       for (const Session::RequestArrived& arrived : link.machines[1]->arrived)
       {
         const std::uint8_t request = arrived.request.front();
-        Assert::IsTrue(arrived.device == DeviceName(0) && arrived.request == Bytes(1 + request * 700u, request));
+        Assert::IsTrue(arrived.peer == DeviceName(0) && arrived.request == Bytes(1 + request * 700u, request));
         Assert::IsTrue(seen.insert(request).second, L"a request was handed over twice");
       }
     }

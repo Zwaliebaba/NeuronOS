@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Build/RunClangTidy.py: clang-tidy over every hand-written translation unit, through clang's MSVC driver.
 
-AGENTS.md §1 (the naming table and what .clang-tidy enforces), §3 (run the checkers), §6 (the CI table). It is the
-last step of the Windows CI job, after the build, so that a compile error is reported as a compile error rather than
-as forty findings about a file that does not parse.
+AGENTS.md §1 (the naming table and what .clang-tidy enforces), §3 (run the checkers), §6 (the CI table). It has a CI job of its own,
+which builds nothing, so that a finding is reported in minutes; the Debug job reports the compile errors.
 
 Each file runs as
 

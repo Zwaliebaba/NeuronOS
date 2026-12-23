@@ -56,7 +56,8 @@ before every allocation (R16), and a kind in every hash and an algorithm in ever
 ### The signing chain
 
 A **link** is the hash, as a chain link, of the device (32 bytes), the item's number (eight), the link before it (32,
-zero for number 1) and the item's own name (32). An item's place holds the link before it, a cut and an heir's start name
+zero for number 1), the item's kind (one byte) and the item's own name (32). The kind was added by
+[ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md), which has the table of kinds and the reason. An item's place holds the link before it, a cut and an heir's start name
 a link, and the signature on an item with a place is made over its link.
 
 The first form of this ADR had the item's own name in all three. That was wrong, and the thread that writes the calls
@@ -66,7 +67,7 @@ take the word of whoever passed the chain on. A stolen device could sign new wor
 signed item 9 follows, and have it stand below a cut at 9. Checking each item's own signature does not help, because
 that device holds the key.
 
-With links, a receiver works out each link from the names alone (`FollowChain`). Another item, order, number or device
+With links, a receiver works out each link from the names and kinds alone (`FollowChain`). Another item, order, number or device
 gives another link at the end than the one that was signed or that the cut names. Three things follow:
 
 - **An item gives its own link**, from its signer, its place and its name. So a suspension is still accepted by a device
@@ -88,6 +89,7 @@ A public key has at most 4,096 bytes and a signature 65,536. Whole records have 
 | Token | 16 KiB | Credentials | 4 MiB, 64 items |
 | Hosting decision | 16 KiB | Signature record | 2 MiB |
 | Change | 32 KiB | Log position, in any that has one | 256 events |
+| Approval, withdrawal | 16 KiB each | Device screen | 256 KiB |
 
 ## The records
 
@@ -129,7 +131,22 @@ held; holder, as the issuer; target: 1 object, 2 component, and name; rights, fo
 caveats; issued, time; expires, time. The caveats are 1 a revoker's name, 2 a budget of eight bytes in microcents, and
 3 *nothing sensitive*.
 
-**Hosting decision**: object, host and task, names; signer; position; issued, time; expires, time.
+**Hosting decision**: object, host and task, names; signer; position; issued, time; expires, time; given after, 0 to 128
+names in ascending order; optionally the approval it rests on, name; optionally the decision it renews, name
+([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)).
+
+**Approval** (hash kind 28): task and root key, names; signer; position; issued, time; given after,
+0 to 128 names in ascending order; and 1 letting a node host: the host,
+name, the objects, 1 to 64 names in ascending order, and expires, time; or 2 marking the task not sensitive, which holds
+nothing more.
+
+**Withdrawal** (hash kind 29): signer; salt, 32 random bytes; 1 the task is sensitive: the task, name; or 2 an object is
+stopped: the object and the host, names; and replaces, 0 to 32 names in ascending order. It bears no time
+([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)).
+
+**Device screen**, the content of a device's screen object: the open views from front to back, 0 to 1,024, each a task and
+an app, names; left and top, four bytes each in two's complement, at most a million either way; width and height, four
+bytes each, 1 to 65,536 ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)).
 
 **Change**: signer; place; position; optionally a delegation; optionally an intent, name; and 1 a creation or 2 a write.
 
@@ -159,8 +176,8 @@ machine has other records ([ADR-111](ADR-111-the-calls-between-the-services.md))
 detail, four bytes; whether work is owed, flag; a list of the capabilities that are
 passed back; the values.
 
-**Credentials**: a list, in the order of the items' names, of: 1 a certificate, 2 a token or 3 a hosting decision; the
-record, as bytes; its signature record, as bytes.
+**Credentials**: a list, in the order of the items' names, of: 1 a certificate, 2 a token, 3 a hosting decision, 4 an
+approval or 5 a withdrawal; the record, as bytes; its signature record, as bytes.
 
 **Signature record**: subject, the hash that is signed; a list, in the order of the groups' names, of: the group, name;
 and its signatures, each an algorithm and bytes.

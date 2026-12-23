@@ -47,6 +47,10 @@ private:
     return Sync::RecordKind::Token;
   case Encoding::CredentialKind::HostingDecision:
     return Sync::RecordKind::HostingDecision;
+  case Encoding::CredentialKind::Approval:
+    return Sync::RecordKind::Approval;
+  case Encoding::CredentialKind::Withdrawal:
+    return Sync::RecordKind::Withdrawal;
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -123,15 +127,16 @@ private:
   return fetched;
 }
 
-/// What the asker is told an item is. A change that may not be sent to it is a link and no more.
-[[nodiscard]] Sync::LinkedKind KindBehind(const StoreIndex& _index, const Encoding::ChainEntry& _entry,
-                                          const SharedObjects& _shared) noexcept
+/// Whether the asker is given the item behind a link: a change that may be sent to it, or a key event. The rest is
+/// brought by other lists or by nothing.
+[[nodiscard]] bool IsGiven(const StoreIndex& _index, const Encoding::ChainEntry& _entry, const SharedObjects& _shared) noexcept
 {
-  if (const HeldChange* change = _index.FindChange(_entry.item))
+  if (_entry.kind == Encoding::LinkKind::Change)
   {
-    return _shared.MayBeSent(_entry.item, *change) ? Sync::LinkedKind::Change : Sync::LinkedKind::Other;
+    const HeldChange* change = _index.FindChange(_entry.item);
+    return change != nullptr && _shared.MayBeSent(_entry.item, *change);
   }
-  return _index.HoldsRecord(_entry.item) ? Sync::LinkedKind::KeyEvent : Sync::LinkedKind::Other;
+  return _entry.kind == Encoding::LinkKind::KeyEvent && _index.HoldsRecord(_entry.item);
 }
 
 /// What of one way through a chain the asker lacks, as far as a stretch goes and ends at a link whose signature is
@@ -172,7 +177,7 @@ private:
                         .signatures = *signatures};
   for (std::size_t place = first; place != end; ++place)
   {
-    stretch.items.push_back({.name = _path[place].item, .kind = KindBehind(_index, _path[place], _shared)});
+    stretch.items.push_back({.name = _path[place].item, .kind = _path[place].kind, .isGiven = IsGiven(_index, _path[place], _shared)});
   }
   return stretch;
 }

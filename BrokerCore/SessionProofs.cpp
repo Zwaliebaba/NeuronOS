@@ -17,12 +17,12 @@ namespace Neuron::BrokerCore
 namespace
 {
 
-/// The signature over `_name` in a record that holds that one and no other.
-[[nodiscard]] std::optional<Encoding::GroupSignature> OnlySignature(std::span<const std::uint8_t> _record,
-                                                                    const Crypto::Hash256& _name) noexcept
+/// The signature over `_name` in a record that holds that one and no other, by the keys of that name.
+[[nodiscard]] std::optional<Encoding::GroupSignature> OnlySignature(std::span<const std::uint8_t> _record, const Crypto::Hash256& _name,
+                                                                    const Crypto::Hash256& _keyGroup) noexcept
 {
   auto record = Encoding::ReadSignatureRecord(_record);
-  if (!record || record->subject != _name || record->groups.size() != 1)
+  if (!record || record->subject != _name || record->groups.size() != 1 || record->groups[0].keyGroup != _keyGroup)
   {
     return std::nullopt;
   }
@@ -31,10 +31,35 @@ namespace
 
 } // namespace
 
-SessionProofs::SessionProofs(Platform::Port& _port, const LocalIdentity& _identity) noexcept
+SessionProofs::SessionProofs(Platform::Port& _port, const SessionSelf& _self) noexcept
   : m_port(_port),
-    m_identity(_identity)
+    m_self(_self)
 {
+}
+
+void SessionProofs::SetMachines(std::span<const Encoding::KeyGroup> _machines) noexcept
+{
+  m_machines.clear();
+  for (const Encoding::KeyGroup& machine : _machines)
+  {
+    if (const auto name = Encoding::NameOf(machine))
+    {
+      m_machines.emplace(*name, machine);
+    }
+  }
+}
+
+std::vector<Crypto::Hash256> SessionProofs::Machines() const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  for (const auto& [name, keys] : m_machines)
+  {
+    if (!IsOfTheLog(name))
+    {
+      names.push_back(name);
+    }
+  }
+  return names;
 }
 
 std::shared_ptr<const Session::OwnSessionKey> SessionProofs::OwnKey() noexcept
@@ -42,7 +67,7 @@ std::shared_ptr<const Session::OwnSessionKey> SessionProofs::OwnKey() noexcept
   // A day by either clock. The wall clock may stand still at the time floor. It may also have been wrong when the key was
   // drawn and be right now, and nobody takes a certificate with the wrong time.
   const std::uint64_t now = m_port.MonotonicNanoseconds();
-  const std::uint64_t wallNow = m_identity.clock.NowNanoseconds();
+  const std::uint64_t wallNow = m_self.clock->NowNanoseconds();
   if (m_key == nullptr || now - m_madeNanoseconds >= SESSION_KEY_NANOSECONDS || wallNow < m_issuedAtNanoseconds ||
       wallNow - m_issuedAtNanoseconds >= SESSION_KEY_NANOSECONDS)
   {
@@ -55,106 +80,285 @@ std::shared_ptr<const Session::OwnSessionKey> SessionProofs::OwnKey() noexcept
 
 std::shared_ptr<const Session::OwnSessionKey> SessionProofs::MakeKey(std::uint64_t _issuedAtNanoseconds) const noexcept
 {
-  const Signer& signer = *m_identity.signer;
-  // The certificate with its signatures, as it came from the store.
-  const auto held = m_identity.credentials.Collect(signer.Name().certificate, {});
   auto key = std::make_shared<Session::OwnSessionKey>();
-  if (!held || held->items.size() != 1 || !m_port.FillRandom(key->privateKey.Fill()))
+  if (!m_port.FillRandom(key->privateKey.Fill()))
   {
     return nullptr;
   }
-  Encoding::SessionCertificate certificate{.signer = signer.Name(),
-                                           .sessionKey = {},
-                                           .issuedAtNanoseconds = _issuedAtNanoseconds,
-                                           .expiresAtNanoseconds = _issuedAtNanoseconds + SESSION_CERTIFICATE_NANOSECONDS};
-  Crypto::X25519PublicKey(key->privateKey.View(), certificate.sessionKey);
-  auto item = Encoding::WriteSessionCertificate(certificate);
-  if (!item)
+  Crypto::SessionPublicKey sessionKey{};
+  Crypto::X25519PublicKey(key->privateKey.View(), sessionKey);
+  const std::uint64_t expiresAtNanoseconds = _issuedAtNanoseconds + SESSION_CERTIFICATE_NANOSECONDS;
+  Encoding::SessionProof proof;
+
+  if (m_self.identity == nullptr)
+  {
+    // A machine that is no device: its own keys sign, for this and for nothing else (ADR-125).
+    const MachineSigner& machine = *m_self.machine;
+    auto item = Encoding::WriteMachineSessionCertificate({.machine = machine.Name(),
+                                                          .sessionKey = sessionKey,
+                                                          .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                          .expiresAtNanoseconds = expiresAtNanoseconds});
+    if (!item)
+    {
+      return nullptr;
+    }
+    proof.machineKeys = machine.Group();
+    proof.sessionSignatures = machine.SignSessionCertificate(Crypto::HashOf(Crypto::HashKind::MachineSessionCertificate, *item));
+    proof.sessionCertificate = *std::move(item);
+  }
+  else
+  {
+    const Signer& signer = *m_self.identity->signer;
+    // The certificate with its signatures, as it came from the store, and the keys that signed it, as the log has them.
+    const auto held = m_self.identity->credentials.Collect(signer.Name().certificate, {});
+    const Encoding::AddDevice* device = m_self.identity->log.FindDevice(signer.Name().device);
+    auto item = Encoding::WriteSessionCertificate({.signer = signer.Name(),
+                                                   .sessionKey = sessionKey,
+                                                   .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                   .expiresAtNanoseconds = expiresAtNanoseconds});
+    if (!held || held->items.size() != 1 || device == nullptr || !item)
+    {
+      return nullptr;
+    }
+    proof.machineKeys = device->signingKeys;
+    proof.workingKeyCertificate = held->items[0].item;
+    proof.workingKeySignatures = held->items[0].signatures;
+    proof.sessionSignatures = signer.Sign(Crypto::HashOf(Crypto::HashKind::SessionCertificate, *item));
+    proof.sessionCertificate = *std::move(item);
+  }
+
+  auto written = Encoding::WriteSessionProof(proof);
+  if (!written)
   {
     return nullptr;
   }
-  std::vector<std::uint8_t> signatures = signer.Sign(Crypto::HashOf(Crypto::HashKind::SessionCertificate, *item));
-  auto proof = Encoding::WriteSessionProof({.workingKeyCertificate = held->items[0].item,
-                                            .workingKeySignatures = held->items[0].signatures,
-                                            .sessionCertificate = *std::move(item),
-                                            .sessionSignatures = std::move(signatures)});
-  if (!proof)
-  {
-    return nullptr;
-  }
-  key->proof = *std::move(proof);
+  key->proof = *std::move(written);
   return key;
 }
 
 bool SessionProofs::IsInForce(std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const noexcept
 {
-  return !m_identity.clock.IsTooFarAhead(_issuedAtNanoseconds) && !m_identity.clock.HasPassed(_expiresAtNanoseconds);
+  return !m_self.clock->IsTooFarAhead(_issuedAtNanoseconds) && !m_self.clock->HasPassed(_expiresAtNanoseconds);
 }
 
-std::optional<Crypto::Hash256> SessionProofs::OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
-                                                      std::span<const std::uint8_t> _proof) noexcept
+bool SessionProofs::IsOfTheLog(const Crypto::Hash256& _machineKeys) const noexcept
 {
-  const KeyLog& log = m_identity.log;
-  const auto proof = Encoding::ReadSessionProof(_proof);
-  if (!proof)
+  return m_self.identity != nullptr && m_self.identity->log.FindDeviceKeys(_machineKeys) != nullptr;
+}
+
+bool SessionProofs::ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,
+                             const Crypto::SessionPublicKey& _sessionKey,
+                             std::optional<Encoding::WorkingKeyCertificate>& _outCertificate) const noexcept
+{
+  // Each record is read once it is known who signed it, and not before.
+  if (_proof.workingKeyCertificate.empty())
   {
-    return std::nullopt;
+    // The machine's keys signed for the session key themselves.
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::MachineSessionCertificate, _proof.sessionCertificate);
+    const auto signature = OnlySignature(_proof.sessionSignatures, name, _machineKeys);
+    if (!signature || CheckGroup(_proof.machineKeys, name, *signature) != SignatureVerdict::Holds)
+    {
+      return false;
+    }
+    const auto session = Encoding::ReadMachineSessionCertificate(_proof.sessionCertificate);
+    return session && session->machine == _machineKeys && session->sessionKey == _sessionKey &&
+           session->expiresAtNanoseconds - session->issuedAtNanoseconds <= SESSION_CERTIFICATE_NANOSECONDS &&
+           IsInForce(session->issuedAtNanoseconds, session->expiresAtNanoseconds);
   }
 
-  // Each of the two is read once it is known who signed it, and not before. First the working key's certificate, which one
-  // of the devices in the log has to have signed.
-  const Crypto::Hash256 certificateName = Crypto::HashOf(Crypto::HashKind::WorkingKeyCertificate, proof->workingKeyCertificate);
-  const auto deviceSignature = OnlySignature(proof->workingKeySignatures, certificateName);
-  if (!deviceSignature)
+  // First the working key's certificate, which the machine's keys have to have signed.
+  const Crypto::Hash256 certificateName = Crypto::HashOf(Crypto::HashKind::WorkingKeyCertificate, _proof.workingKeyCertificate);
+  const auto machineSignature = OnlySignature(_proof.workingKeySignatures, certificateName, _machineKeys);
+  if (!machineSignature || CheckGroup(_proof.machineKeys, certificateName, *machineSignature) != SignatureVerdict::Holds)
   {
-    return std::nullopt;
+    return false;
   }
-  const Encoding::KeyGroup* deviceKeys = log.FindDeviceKeys(deviceSignature->keyGroup);
-  if (deviceKeys == nullptr || CheckGroup(*deviceKeys, certificateName, *deviceSignature) != SignatureVerdict::Holds)
+  auto certificate = Encoding::ReadWorkingKeyCertificate(_proof.workingKeyCertificate);
+  if (!certificate || !IsInForce(certificate->issuedAtNanoseconds, certificate->expiresAtNanoseconds))
   {
-    return std::nullopt;
-  }
-  const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
-  const Encoding::AddDevice* device = certificate ? log.FindDevice(certificate->device) : nullptr;
-  if (device == nullptr || device->signingKeys != *deviceKeys || !IsKeyAccepted(*certificate) ||
-      !IsInForce(certificate->issuedAtNanoseconds, certificate->expiresAtNanoseconds))
-  {
-    return std::nullopt;
+    return false;
   }
 
   // Then the session's, which that working key has to have signed.
-  const Crypto::Hash256 sessionName = Crypto::HashOf(Crypto::HashKind::SessionCertificate, proof->sessionCertificate);
-  const auto workingSignature = OnlySignature(proof->sessionSignatures, sessionName);
-  if (!workingSignature || workingSignature->keyGroup != Encoding::NameOf(certificate->workingKeys) ||
-      CheckGroup(certificate->workingKeys, sessionName, *workingSignature) != SignatureVerdict::Holds)
+  const Crypto::Hash256 sessionName = Crypto::HashOf(Crypto::HashKind::SessionCertificate, _proof.sessionCertificate);
+  const auto workingKeys = Encoding::NameOf(certificate->workingKeys);
+  const auto workingSignature =
+    workingKeys ? OnlySignature(_proof.sessionSignatures, sessionName, *workingKeys) : std::optional<Encoding::GroupSignature>();
+  if (!workingSignature || CheckGroup(certificate->workingKeys, sessionName, *workingSignature) != SignatureVerdict::Holds)
   {
-    return std::nullopt;
+    return false;
   }
-  const auto session = Encoding::ReadSessionCertificate(proof->sessionCertificate);
+  const auto session = Encoding::ReadSessionCertificate(_proof.sessionCertificate);
   if (!session || session->sessionKey != _sessionKey ||
       session->signer != Encoding::SigningDevice{.device = certificate->device, .certificate = certificateName} ||
       session->expiresAtNanoseconds - session->issuedAtNanoseconds > SESSION_CERTIFICATE_NANOSECONDS ||
       !IsInForce(session->issuedAtNanoseconds, session->expiresAtNanoseconds))
   {
-    return std::nullopt;
+    return false;
   }
-  return certificate->device;
+  _outCertificate = std::move(*certificate);
+  return true;
 }
 
-bool SessionProofs::StillStands(const Crypto::Hash256& _device, std::span<const std::uint8_t> _proof) noexcept
+void SessionProofs::SetPairingOpen(bool _isOpen) noexcept
+{
+  m_isPairingOpen = _isOpen && m_self.identity != nullptr;
+}
+
+void SessionProofs::SetJoining(bool _isJoining) noexcept
+{
+  m_isJoining = _isJoining && m_self.identity == nullptr;
+  m_approverKeys.reset(); // each asking holds on to its own answerer
+}
+
+const std::optional<Crypto::Hash256>& SessionProofs::ApproverKeys() const noexcept
+{
+  return m_approverKeys;
+}
+
+void SessionProofs::SetReadingOpen(bool _isOpen) noexcept
+{
+  m_isReadingOpen = _isOpen && m_self.identity == nullptr;
+}
+
+std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
+                                                        std::span<const std::uint8_t> _proof) noexcept
 {
   const auto proof = Encoding::ReadSessionProof(_proof);
-  if (!proof)
+  const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  if (!machineKeys)
+  {
+    return std::nullopt;
+  }
+
+  std::optional<Encoding::WorkingKeyCertificate> certificate;
+  const auto known = m_machines.find(*machineKeys);
+  const bool isKnown = known != m_machines.end() && !IsOfTheLog(*machineKeys);
+
+  // In a pairing a stranger is a peer, and only there. At the device that approves it is whoever dialed and shows keys
+  // that sign for the session themselves: a machine that is no device, or one that was just added and does not hold
+  // its log yet. At the machine that asks it is whoever answered where it dialed.
+  if (!isKnown && m_isPairingOpen && _role == Session::HandshakeRole::Answerer && proof->workingKeyCertificate.empty())
+  {
+    if (!m_self.identity->log.AreAlgorithmsAccepted(proof->machineKeys) || !ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+    {
+      return std::nullopt;
+    }
+    return Session::PeerName{.kind = Session::PeerKind::Pairing, .name = *machineKeys};
+  }
+  if (!isKnown && m_isJoining && _role == Session::HandshakeRole::Starter)
+  {
+    // The code that the person compares is of the keys that answered first. Anyone who answers later with other keys,
+    // at the same address, is not the device the person sat at.
+    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate) || (m_approverKeys && *m_approverKeys != *machineKeys))
+    {
+      return std::nullopt;
+    }
+    m_approverKeys = *machineKeys;
+    return Session::PeerName{.kind = Session::PeerKind::Pairing, .name = {}};
+  }
+
+  // At a storage node a stranger that dials is a reader, which has shown its keys and nothing else yet (ADR-082). It
+  // is a machine without an identity, whose keys sign for the session themselves, or the device that machine became,
+  // which reads on under a working key that the same keys certify (ADR-083). Either way it is named by those keys,
+  // which are what a permission names, and is told nothing until it shows one.
+  if (!isKnown && m_isReadingOpen && _role == Session::HandshakeRole::Answerer)
+  {
+    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+    {
+      return std::nullopt;
+    }
+    return Session::PeerName{.kind = Session::PeerKind::Reader, .name = *machineKeys};
+  }
+
+  // The keys say which of the two this can be. Keys the log names are a device's, and never a machine's beside it:
+  // otherwise a device that was removed would come back as the machine somebody was told the key of.
+  if (IsOfTheLog(*machineKeys))
+  {
+    const KeyLog& log = m_self.identity->log;
+    const Encoding::KeyGroup* deviceKeys = log.FindDeviceKeys(*machineKeys);
+    if (*deviceKeys != proof->machineKeys || !ShowsKey(*proof, *machineKeys, _sessionKey, certificate) || !certificate)
+    {
+      return std::nullopt; // a device speaks with a working key, and with no other
+    }
+    const Encoding::AddDevice* device = log.FindDevice(certificate->device);
+    if (device == nullptr || device->signingKeys != *deviceKeys)
+    {
+      return std::nullopt;
+    }
+    if (IsKeyAccepted(*certificate))
+    {
+      return Session::PeerName{.kind = Session::PeerKind::Device, .name = certificate->device};
+    }
+    // A device whose suspension was lifted, under the working key it had before: it has not heard of the lift. This end
+    // may dial it to say so, and that is all. It can't dial here, so whoever holds the device has no way in.
+    if (_role == Session::HandshakeRole::Starter && IsLifted(certificate->device) && log.AreAlgorithmsAccepted(certificate->workingKeys))
+    {
+      return Session::PeerName{.kind = Session::PeerKind::Lifted, .name = certificate->device};
+    }
+    return std::nullopt;
+  }
+
+  // No log here names them. Then they are a peer's only if this machine was told them, and all they show is that the
+  // other end holds them: whether its owner still counts it as a device is not known here, and not asked.
+  if (known == m_machines.end() || known->second != proof->machineKeys ||
+      (m_self.identity != nullptr && !m_self.identity->log.AreAlgorithmsAccepted(proof->machineKeys)) ||
+      !ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+  {
+    return std::nullopt;
+  }
+  if (certificate && m_self.identity != nullptr && !m_self.identity->log.AreAlgorithmsAccepted(certificate->workingKeys))
+  {
+    return std::nullopt;
+  }
+  return Session::PeerName{.kind = Session::PeerKind::Machine, .name = *machineKeys};
+}
+
+bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept
+{
+  const auto proof = Encoding::ReadSessionProof(_proof);
+  const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  if (!machineKeys)
   {
     return false;
   }
-  const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
-  return certificate && certificate->device == _device && IsKeyAccepted(*certificate);
+  switch (_peer.kind)
+  {
+  case Session::PeerKind::Device:
+  {
+    const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
+    return IsOfTheLog(*machineKeys) && certificate && certificate->device == _peer.name && IsKeyAccepted(*certificate);
+  }
+  case Session::PeerKind::Machine:
+    // Also when the log has come to name its keys since: then it is a device, and has to show that it is one.
+    return *machineKeys == _peer.name && m_machines.contains(*machineKeys) && !IsOfTheLog(*machineKeys);
+  case Session::PeerKind::Lifted:
+  {
+    const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
+    return IsOfTheLog(*machineKeys) && certificate && certificate->device == _peer.name && IsLifted(_peer.name) &&
+           !IsKeyAccepted(*certificate);
+  }
+  case Session::PeerKind::Reader:
+    // For as long as the node lets strangers show a permission. Whether this one's permission still counts is asked
+    // with every request it makes.
+    return m_isReadingOpen && *machineKeys == _peer.name && !m_machines.contains(*machineKeys);
+  case Session::PeerKind::Pairing:
+    // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
+    return m_isJoining ? _peer.name == Crypto::Hash256{} && m_approverKeys == *machineKeys : m_isPairingOpen && *machineKeys == _peer.name;
+  }
+  return false;
+}
+
+bool SessionProofs::IsLifted(const Crypto::Hash256& _device) const noexcept
+{
+  // Yours, neither removed nor suspended as the log stands, and a lift asks it for a new working key.
+  const KeyLog& log = m_self.identity->log;
+  return log.IsAccepted(_device) && !log.LiftsToCite(_device).empty();
 }
 
 bool SessionProofs::IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept
 {
-  const KeyLog& log = m_identity.log;
+  const KeyLog& log = m_self.identity->log;
   return log.AreAlgorithmsAccepted(_certificate.workingKeys) && log.IsAccepted(_certificate.device) &&
          log.IsCertifiedAfterLifts(_certificate.device, _certificate.position);
 }

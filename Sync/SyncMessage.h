@@ -205,7 +205,9 @@ enum class RecordKind : std::uint8_t
   KeyEvent = 1,
   WorkingKeyCertificate = 2,
   Token = 3,
-  HostingDecision = 4
+  HostingDecision = 4,
+  Approval = 5,
+  Withdrawal = 6
 };
 
 struct FetchedRecord
@@ -224,19 +226,15 @@ struct RecordsFetched
   bool operator==(const RecordsFetched&) const = default;
 };
 
-/// What the answerer holds behind a link. The asker checks the first two by fetching the item. It can't check the
-/// third, and ADR-063 says what follows from that.
-enum class LinkedKind : std::uint8_t
-{
-  Change = 1,
-  KeyEvent = 2,
-  Other = 3 // nothing a store keeps, or nothing this one holds
-};
-
+/// One item of a stretch. Its kind is in its link (ADR-129), so an answerer that says another kind than the device
+/// signed gives a stretch whose signature does not hold. Whether the answerer gives the item is beside it and proves
+/// nothing: it holds the item and may send it to this asker. A change that is not given is still known to be a change,
+/// which is what an heir has to know (ADR-077), and which tells a node that there is a change it may not have (ADR-118).
 struct StretchItem
 {
   Crypto::Hash256 name{};
-  LinkedKind kind = LinkedKind::Other;
+  Encoding::LinkKind kind = Encoding::LinkKind::None;
+  bool isGiven = false;
 
   bool operator==(const StretchItem&) const = default;
 };

@@ -26,8 +26,17 @@ class Machine
 public:
   static constexpr std::uint64_t MINUTE = 60 * SECOND;
 
-  /// Which devices have a broker here, and whether the test plays another machine beside them.
-  Machine(const Household& _household, std::initializer_list<std::size_t> _devices, bool _hasStranger = false, std::uint64_t _seed = 1)
+  using MakeProgram = std::function<std::unique_ptr<Platform::Program>(Platform::Port&)>;
+
+  [[nodiscard]] static std::unique_ptr<Platform::Program> MakeBroker(Platform::Port& _port)
+  {
+    return std::make_unique<BrokerCore::Broker>(_port);
+  }
+
+  /// Which devices have a broker here, and whether the test plays another machine beside them. A test of one part of the
+  /// broker may have that part run in the broker's place.
+  Machine(const Household& _household, std::initializer_list<std::size_t> _devices, bool _hasStranger = false, std::uint64_t _seed = 1,
+          const MakeProgram& _makeBroker = MakeBroker)
     : around(_household),
       m_choices(_seed),
       m_simulation(m_choices)
@@ -42,7 +51,7 @@ public:
     }
     m_machine = m_simulation.AddMachine({});
     m_simulation.AddInstallation(m_machine, INSTALLATION);
-    m_simulation.AddProgram("Broker", [](Platform::Port& _port) { return std::make_unique<BrokerCore::Broker>(_port); });
+    m_simulation.AddProgram("Broker", _makeBroker);
     m_simulation.AddProgram("Around", [this](Platform::Port& _port) { return std::make_unique<Around>(_port, around); });
   }
 
@@ -80,12 +89,23 @@ public:
     static_cast<void>(AskAsStore(_place, Encoding::ReadSyncScope{.device = _device, .hasReadLog = true}));
   }
   /// Asks a broker as the machine that the test plays, and waits for the end.
-  Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request)
+  Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request, const std::optional<Session::PeerName>& _peer = {})
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = std::move(_request)});
+    asked.peer = _peer;
     Assert::IsTrue(RunUntil([&asked] { return asked.end.has_value(); }), L"the request did not end");
     return Held(asked.end);
+  }
+  /// Makes a session with a broker as the machine that the test plays, and asks nothing. Whether there is one.
+  [[nodiscard]] bool ReachAsStranger(std::size_t _place, const std::optional<Session::PeerName>& _peer = {})
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    Stranger::Request& asked = Held(around.stranger).requests.emplace_back(Stranger::Request{.to = _place, .bytes = {}});
+    asked.peer = _peer;
+    asked.isReach = true;
+    Assert::IsTrue(RunUntil([&asked] { return asked.isReached.has_value(); }), L"the reaching did not end");
+    return Held(asked.isReached);
   }
 
   [[nodiscard]] SimulatedPlatform::Simulation& Simulation()

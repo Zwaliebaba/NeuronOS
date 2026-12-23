@@ -59,15 +59,15 @@ struct LocalIdentity
   [[nodiscard]] bool IsViewFreshFor(const Crypto::Hash256& _caller) const noexcept
   {
     const std::vector<Rules::LogSync> readings = syncs.InSeconds();
-    return Rules::IsViewFresh(log.Judged(), Self(), _caller, readings, clock.NowNanoseconds() / NANOSECONDS_PER_SECOND,
-                              FRESHNESS_NANOSECONDS / NANOSECONDS_PER_SECOND);
+    return !isReadOnly && Rules::IsViewFresh(log.Judged(), Self(), _caller, readings, clock.NowNanoseconds() / NANOSECONDS_PER_SECOND,
+                                             FRESHNESS_NANOSECONDS / NANOSECONDS_PER_SECOND);
   }
 
   /// The same for what this device decides by itself, as when it renews what it gave: any other device of yours is a
   /// witness. A device that is the only one has nobody to hear from, and its view is fresh.
   [[nodiscard]] bool IsViewFresh() const noexcept
   {
-    return Rules::MemberCount(log.Judged()) <= 1 || IsViewFreshFor(Self());
+    return !isReadOnly && (Rules::MemberCount(log.Judged()) <= 1 || IsViewFreshFor(Self()));
   }
 
   /// Whether a call from that device is accepted, as far as who calls goes. A privileged call grows authority or can't
@@ -85,6 +85,9 @@ struct LocalIdentity
   TrustedClock clock;
   LogSyncs syncs;
   Authority authority;
+  /// The device came back from a backup that is not judged yet, or not verified, and only reads (ADR-083): it asks and
+  /// answers no other device, decides nothing and sends nothing. BrokerCore/Restoring.h sets it.
+  bool isReadOnly = false;
   bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
   std::unique_ptr<Signer> signer;       // there once the identity has been read whole
   std::unique_ptr<Unwrapper> unwrapper; // and so is this

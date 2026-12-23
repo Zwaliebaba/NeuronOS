@@ -138,6 +138,9 @@ that is its one device. For a merge object it is a list.
   device refuses the hosting decision, going by what the root-signed event that added the node says.
   Sending anything to a machine that is *not* yours remains egress
   ([Execution.md](Execution.md#egress)).
+- **How it is recorded** is in [ADR-086](ADR/ADR-086-where-what-you-decide-about-a-task-lives.md): a decision for a node
+  names the approval it rests on, and ends with it. The deciding device renews its own decisions at
+  half their time ([ADR-087](ADR/ADR-087-the-workspace-as-merge-objects.md)).
 
 ## Authority
 

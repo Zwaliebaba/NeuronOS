@@ -70,7 +70,111 @@ void IdentityReader::Fail(std::string_view _reason) noexcept
 
 void IdentityReader::Start() noexcept
 {
-  ReadKeys();
+  ReadMachines();
+}
+
+const Encoding::KnownMachines& IdentityReader::Machines() const noexcept
+{
+  return m_machines;
+}
+
+bool IdentityReader::HasNoDeviceKeys() const noexcept
+{
+  return m_hasNoDeviceKeys;
+}
+
+std::optional<Encoding::MachineKeys> IdentityReader::TakeMachineKeys() noexcept
+{
+  return std::exchange(m_machineKeys, std::nullopt);
+}
+
+void IdentityReader::ReadMachines() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_KNOWN_MACHINES},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto machines = Encoding::ReadKnownMachines(*_read.bytes);
+                                   if (!machines)
+                                   {
+                                     // Going on without them would look to the person like machines that are away.
+                                     Fail("the list of machines known by their keys can't be read");
+                                     return;
+                                   }
+                                   m_machines = std::move(*machines);
+                                 }
+                                 ReadWithheld();
+                               });
+}
+
+void IdentityReader::ReadWithheld() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_WITHHELD_DEVICES},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto withheld = Encoding::ReadWithheldDevices(*_read.bytes);
+                                   if (!withheld)
+                                   {
+                                     // Going on without them would take a suspended device for one of yours.
+                                     Fail("the list of devices that were suspended when this one joined can't be read");
+                                     return;
+                                   }
+                                   m_withheldBy = withheld->teller;
+                                   m_withheld = std::move(withheld->devices);
+                                 }
+                                 ReadRecoveryNote();
+                               });
+}
+
+void IdentityReader::ReadRecoveryNote() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_RECOVERY_NOTE},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto note = Encoding::ReadRecoveryNote(*_read.bytes);
+                                   if (!note)
+                                   {
+                                     // Going on without it would let a device write that came back from a backup nobody
+                                     // has judged.
+                                     Fail("the note of the backup this device came back from can't be read");
+                                     return;
+                                   }
+                                   m_recoveryNote = std::move(*note);
+                                 }
+                                 ReadKeys();
+                               });
+}
+
+std::optional<Encoding::RecoveryNote> IdentityReader::TakeRecoveryNote() noexcept
+{
+  return std::exchange(m_recoveryNote, std::nullopt);
+}
+
+void IdentityReader::ReadMachineKeys() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_MACHINE_KEYS},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto keys = Encoding::ReadMachineKeys(*_read.bytes);
+                                   Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
+                                   if (!keys)
+                                   {
+                                     // New ones in their place would be another machine than the one somebody was told of.
+                                     Fail("the machine's keys can't be read");
+                                     return;
+                                   }
+                                   m_machineKeys = std::move(*keys);
+                                 }
+                                 m_hasNoDeviceKeys = true;
+                                 Fail("this machine is no device of anyone's yet");
+                               });
 }
 
 void IdentityReader::ReadKeys() noexcept
@@ -80,7 +184,7 @@ void IdentityReader::ReadKeys() noexcept
                                {
                                  if (!_read.bytes)
                                  {
-                                   Fail("this installation has no device keys; the fixture tool makes them");
+                                   ReadMachineKeys();
                                    return;
                                  }
                                  auto keys = Encoding::ReadDeviceKeys(*_read.bytes);
@@ -148,34 +252,36 @@ void IdentityReader::ReadEvents(std::uint64_t _start) noexcept
 
 void IdentityReader::ReadCredentials(std::uint64_t _start) noexcept
 {
-  Ask<Encoding::StoredCredentialsRead>(Encoding::ReadStoredCredentials{_start},
-                                       [this, _start](Encoding::StoredCredentialsRead&& _read)
-                                       {
-                                         auto page = Encoding::ReadCredentials(_read.credentials);
-                                         if (!page || (!_read.isLast && _read.next <= _start))
-                                         {
-                                           Fail("the credentials can't be read");
-                                           return;
-                                         }
-                                         const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
-                                         for (std::size_t index = 0; index < page->items.size(); ++index)
-                                         {
-                                           // What cites a certificate of a later page is tried again at the end.
-                                           if (taken.verdicts[index] == RecordVerdict::NotYet &&
-                                               m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
-                                           {
-                                             m_waitingCredentials.items.push_back(std::move(page->items[index]));
-                                           }
-                                         }
-                                         if (_read.isLast)
-                                         {
-                                           SettleLog();
-                                         }
-                                         else
-                                         {
-                                           ReadCredentials(_read.next);
-                                         }
-                                       });
+  Ask<Encoding::StoredCredentialsRead>(
+    Encoding::ReadStoredCredentials{_start},
+    [this, _start](Encoding::StoredCredentialsRead&& _read)
+    {
+      auto page = Encoding::ReadCredentials(_read.credentials);
+      if (!page || (!_read.isLast && _read.next <= _start))
+      {
+        Fail("the credentials can't be read");
+        return;
+      }
+      const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
+      for (std::size_t index = 0; index < page->items.size(); ++index)
+      {
+        // What cites a certificate of a later page is tried again at the end, and
+        // so is what names a device whose own event still waits.
+        if ((taken.verdicts[index] == RecordVerdict::NotYet || taken.verdicts[index] == RecordVerdict::Spent) &&
+            m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
+        {
+          m_waitingCredentials.items.push_back(std::move(page->items[index]));
+        }
+      }
+      if (_read.isLast)
+      {
+        SettleLog();
+      }
+      else
+      {
+        ReadCredentials(_read.next);
+      }
+    });
 }
 
 void IdentityReader::SettleLog() noexcept
@@ -191,7 +297,11 @@ void IdentityReader::SettleLog() noexcept
     const CredentialBook::Taken taken = m_identity->credentials.Take(m_waitingCredentials);
     std::size_t index = 0;
     std::erase_if(m_waitingCredentials.items,
-                  [&taken, &index](const Encoding::Credential&) { return taken.verdicts[index++] != RecordVerdict::NotYet; });
+                  [&taken, &index](const Encoding::Credential&)
+                  {
+                    const RecordVerdict verdict = taken.verdicts[index++];
+                    return verdict != RecordVerdict::NotYet && verdict != RecordVerdict::Spent;
+                  });
   } while (m_waitingEvents.size() + m_waitingCredentials.items.size() < waitingCount);
 
   // A suspension is judged under its signer's certificate, and the store may hold the one without the other: it had no
@@ -218,6 +328,12 @@ void IdentityReader::SettleLog() noexcept
     return;
   }
   m_identity->clock.TakeLowering(m_identity->log.Judged());
+  if (m_keys)
+  {
+    std::erase(m_withheld, m_keys->device);
+  }
+  m_identity->log.Withhold(std::move(m_withheld), m_withheldBy);
+  m_withheld.clear();
 
   std::string_view reason;
   m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;

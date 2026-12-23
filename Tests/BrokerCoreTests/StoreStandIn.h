@@ -4,6 +4,7 @@
 // follow, and reads back what it holds. It outlives the machine that is switched off, and what it has taken is durable.
 #pragma once
 
+#include "Encoding/BackupReading.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -14,6 +15,7 @@
 #include "Tests/BrokerCoreTests/Household.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -37,6 +39,7 @@ public:
       chains[_household.devices[index].name] = _household.chains[index];
       credentials.push_back(_household.devices[index].certificate);
     }
+    credentials.push_back(_household.released);
     creations.insert(_household.creations.begin(), _household.creations.end());
     brokerValues[Encoding::KEPT_DEVICE_KEYS] = *Encoding::WriteDeviceKeys(_household.KeysOf(_self));
   }
@@ -83,12 +86,22 @@ public:
   std::map<std::pair<Hash256, Hash256>, Bytes> grants; // by epoch and key group
   std::vector<Encoding::DropKeyEvents> drops;          // as the broker asked for them, taken or not
   std::size_t commitCount = 0;
+  /// What a storage node's store answers, in a test that has one (ADR-082).
+  std::function<Encoding::BrokerToStoreAnswer(const Encoding::ServeNode&)> serveNode;
+  /// What the store answers a device's backup that asks what it holds. Without it the store holds nothing to back up.
+  std::function<Encoding::BackupAnswer(const Encoding::BackupQuestion&)> readForBackup;
+  std::size_t backupQuestionCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
+  /// It takes no credentials, as a store without room.
+  bool isFullOfCredentials = false;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
+  /// The event at this place is dropped once the key events were read from for the first time after this was set.
+  std::optional<std::size_t> droppedAfterFirstRead;
+  mutable std::size_t keyEventReadCount = 0;
   bool isBroken = false; // a commit was not one that the real store takes
 
 private:
@@ -126,18 +139,32 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::CommitEntries& _commit)
   {
-    std::optional<std::pair<Encoding::ChainPlace, Hash256>> link;
+    std::optional<std::pair<Encoding::ChainPlace, Encoding::LinkedItem>> link;
     std::optional<Bytes> signatures;
+    std::map<Hash256, Bytes> signaturesOver; // each by what it signs, as the real store keeps them
+    for (const Encoding::CommitEntry& entry : _commit.entries)
+    {
+      if (const auto* record = std::get_if<Encoding::CommitSignatures>(&entry))
+      {
+        if (const auto read = Encoding::ReadSignatureRecord(record->signatures))
+        {
+          signaturesOver[read->subject] = record->signatures;
+        }
+      }
+    }
     for (const Encoding::CommitEntry& entry : _commit.entries)
     {
       if (const auto* change = std::get_if<Encoding::CommitChange>(&entry))
       {
-        link = {Encoding::ReadChange(change->change)->place, Crypto::HashOf(Crypto::HashKind::Change, change->change)};
+        link = std::pair{
+          Encoding::ReadChange(change->change)->place,
+          Encoding::LinkedItem{.kind = Encoding::LinkKind::Change, .name = Crypto::HashOf(Crypto::HashKind::Change, change->change)}};
       }
       else if (const auto* sent = std::get_if<Encoding::CommitLink>(&entry))
       {
         isBroken = isBroken || sent->device != self;
-        link = {{.number = sent->entry.number, .previous = sent->entry.previous}, sent->entry.item};
+        link = std::pair{Encoding::ChainPlace{.number = sent->entry.number, .previous = sent->entry.previous},
+                         Encoding::LinkedItem{.kind = sent->entry.kind, .name = sent->entry.item}};
       }
       else if (const auto* signedLink = std::get_if<Encoding::CommitSignatures>(&entry))
       {
@@ -151,7 +178,8 @@ private:
         if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
         {
           isBroken = isBroken || suspension->signer.device != self;
-          link = {suspension->place, Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)};
+          link = std::pair{suspension->place, Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyEvent,
+                                                                   .name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)}};
         }
       }
       else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))
@@ -160,13 +188,17 @@ private:
         {
           const auto record = Encoding::ReadEpochRecord(key->record);
           isBroken = isBroken || !record || record->head.signer.device != self;
-          link = {record ? record->head.place : Encoding::ChainPlace{}, Crypto::HashOf(Crypto::HashKind::EpochRecord, key->record)};
+          link = std::pair{record ? record->head.place : Encoding::ChainPlace{},
+                           Encoding::LinkedItem{.kind = Encoding::LinkKind::EpochRecord,
+                                                .name = Crypto::HashOf(Crypto::HashKind::EpochRecord, key->record)}};
         }
         else
         {
           const auto grant = Encoding::ReadKeyGrant(key->record);
           isBroken = isBroken || !grant || grant->head.signer.device != self || !epochs.contains(grant->head.epoch);
-          link = {grant ? grant->head.place : Encoding::ChainPlace{}, Crypto::HashOf(Crypto::HashKind::KeyGrant, key->record)};
+          link = std::pair{
+            grant ? grant->head.place : Encoding::ChainPlace{},
+            Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyGrant, .name = Crypto::HashOf(Crypto::HashKind::KeyGrant, key->record)}};
         }
       }
     }
@@ -185,6 +217,11 @@ private:
                     [drop](const Encoding::SignedRecord& _event) { return std::ranges::binary_search(drop->names, NameOf(_event)); });
       ++commitCount;
       return Done(Encoding::EntriesCommitted{});
+    }
+    if (isFullOfCredentials && std::holds_alternative<Encoding::CommitCredentials>(_commit.entries.front()))
+    {
+      return {
+        .outcome = PCode::Outcome::NotCommitted, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::NoRoom), .results = {}};
     }
     Household::Chain& chain = chains.at(self);
     if (auto refused = link ? std::exchange(refusal, std::nullopt) : std::nullopt; refused)
@@ -213,7 +250,7 @@ private:
     if (link)
     {
       chain.items.push_back(link->second);
-      chain.end = {.number = link->first.number, .hash = Encoding::LinkOf(self, link->first, link->second)};
+      chain.end = {.number = link->first.number, .hash = Encoding::LinkOf(self, link->first, link->second.kind, link->second.name)};
       const auto read = signatures ? Encoding::ReadSignatureRecord(*signatures) : std::unexpected(Encoding::EncodingFault::Truncated);
       isBroken = isBroken || !read || read->subject != chain.end.hash;
       chain.signatures = signatures.value_or(Bytes{});
@@ -227,7 +264,9 @@ private:
         isBroken = isBroken || !signatures;
         if (std::ranges::none_of(events, [event](const Encoding::SignedRecord& _held) { return _held.record == event->event; }))
         {
-          events.push_back({.record = event->event, .signatures = signatures.value_or(Bytes{})});
+          const auto own = signaturesOver.find(Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event));
+          events.push_back(
+            {.record = event->event, .signatures = own != signaturesOver.end() ? own->second : signatures.value_or(Bytes{})});
         }
       }
     }
@@ -259,6 +298,18 @@ private:
     {
       auto& values = value->owner == Encoding::KeptValueOwner::Broker ? brokerValues : runtimeValues;
       values[value->value.name] = value->value.bytes;
+      // A machine that has become a device: from now on this is that device's store.
+      const auto keys = value->value.name == Encoding::KEPT_DEVICE_KEYS ? Encoding::ReadDeviceKeys(value->value.bytes)
+                                                                        : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (keys && keys->device != self)
+      {
+        self = keys->device;
+        chains.try_emplace(self);
+      }
+    }
+    else if (const auto* forgotten = std::get_if<Encoding::ForgetKeptValue>(&_entry))
+    {
+      brokerValues.erase(forgotten->name);
     }
     else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&_entry))
     {
@@ -284,12 +335,16 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadKeyEvents& _asked) const
   {
+    // A spent event that was dropped is gone from then on, and what came after it has moved up.
+    const bool isDropped = droppedAfterFirstRead && keyEventReadCount > 0 && *droppedAfterFirstRead < events.size();
+    ++keyEventReadCount;
+    const std::size_t count = events.size() - (isDropped ? 1 : 0);
     Encoding::KeyEventsRead page;
-    for (std::size_t index = _asked.start; index < events.size() && page.events.size() < PAGE; ++index)
+    for (std::size_t index = _asked.start; index < count && page.events.size() < PAGE; ++index)
     {
-      page.events.push_back(events[index]);
+      page.events.push_back(events[isDropped && index >= *droppedAfterFirstRead ? index + 1 : index]);
     }
-    page.isLast = _asked.start + page.events.size() >= events.size();
+    page.isLast = _asked.start + page.events.size() >= count;
     return Done(std::move(page));
   }
 
@@ -308,9 +363,12 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadChain& _asked) const
   {
-    const Household::Chain& chain = chains.at(_asked.device);
+    // A device that this store holds nothing of has an empty chain here.
+    static const Household::Chain NOTHING;
+    const auto held = chains.find(_asked.device);
+    const Household::Chain& chain = held != chains.end() ? held->second : NOTHING;
     Encoding::ChainRead page;
-    const std::span<const Hash256> items(chain.items);
+    const std::span<const Encoding::LinkedItem> items(chain.items);
     page.stretch.start = *Encoding::FollowChain(_asked.device, {}, items.first(_asked.after));
     const auto rest = items.subspan(_asked.after);
     const auto taken = rest.first(std::min(PAGE, rest.size()));
@@ -409,7 +467,8 @@ private:
     Hash256 previous{};
     for (std::uint64_t number = 1; number <= last; ++number)
     {
-      previous = Encoding::LinkOf(_asked.device, {.number = number, .previous = previous}, chain->second.items[number - 1]);
+      const Encoding::LinkedItem& item = chain->second.items[number - 1];
+      previous = Encoding::LinkOf(_asked.device, {.number = number, .previous = previous}, item.kind, item.name);
       read.through = {.number = number, .hash = previous};
     }
     return Done(read);
@@ -419,6 +478,29 @@ private:
   {
     statedHeads[_asked.object] = _asked.head;
     return Done(Encoding::OrderHeadStated{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ServeNode& _asked)
+  {
+    // A test that plays a storage node says what its store answers.
+    return serveNode ? serveNode(_asked)
+                     : StoreAnswer{
+                         .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::BadValue), .results = {}};
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadForBackup& _asked)
+  {
+    const auto question = Encoding::ReadBackupQuestion(_asked.question);
+    if (!question)
+    {
+      return Rejected(Encoding::ServiceDetail::None);
+    }
+    ++backupQuestionCount;
+    Encoding::BackupPart nothing;
+    nothing.next.section = Encoding::BackupSection::End;
+    nothing.isLast = true;
+    auto answer = Encoding::WriteBackupAnswer(readForBackup ? readForBackup(*question) : Encoding::BackupAnswer{nothing});
+    return answer ? Done(Encoding::BackupRead{std::move(*answer)}) : Rejected(Encoding::ServiceDetail::None);
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)

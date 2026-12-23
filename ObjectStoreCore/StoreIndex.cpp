@@ -24,7 +24,7 @@ template <class Map> [[nodiscard]] auto* Find(Map& _map, const typename std::rem
 
 Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept
 {
-  return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.item);
+  return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.kind, _entry.item);
 }
 
 std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
@@ -361,7 +361,8 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
   {
     MarkChunksOf(taken);
   }
-  TakeLink(change.signer.device, {.number = change.place.number, .item = _part.name, .previous = change.place.previous});
+  TakeLink(change.signer.device,
+           {.number = change.place.number, .kind = Encoding::LinkKind::Change, .item = _part.name, .previous = change.place.previous});
 }
 
 void StoreIndex::TakePart(CacheStarted& /*_part*/) noexcept
@@ -520,11 +521,6 @@ std::uint64_t StoreIndex::HeldBytes() const noexcept
 std::uint64_t StoreIndex::ForgottenThroughSeconds() const noexcept
 {
   return m_forgottenThroughSeconds;
-}
-
-const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& StoreIndex::Items() const noexcept
-{
-  return m_items;
 }
 
 const std::map<Crypto::Hash256, HeldChange>& StoreIndex::Changes() const noexcept

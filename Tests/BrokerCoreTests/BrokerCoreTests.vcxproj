@@ -134,12 +134,21 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
+    <ClCompile Include="ApprovalTests.cpp" />
+    <ClCompile Include="ApproverSignatureTests.cpp" />
     <ClCompile Include="AuthorityTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
     <ClCompile Include="HeirTests.cpp" />
+    <ClCompile Include="JoinTests.cpp" />
+    <ClCompile Include="KnownMachineTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
+    <ClCompile Include="LiftTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
+    <ClCompile Include="BackupTests.cpp" />
+    <ClCompile Include="NodeHostTests.cpp" />
+    <ClCompile Include="NodeServingTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />
     <ClCompile Include="PairingTests.cpp" />
     <ClCompile Include="ReviewTests.cpp" />
@@ -147,6 +156,7 @@
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
+    <ClCompile Include="TaskDecisionsTests.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -157,6 +167,7 @@
     <ClInclude Include="Household.h" />
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="NodeStoreStandIn.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
@@ -169,6 +180,9 @@
     </ProjectReference>
     <ProjectReference Include="..\..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Sync\Sync.vcxproj">
+      <Project>{F02342F0-12D3-4299-9EC8-16829D0D9BAD}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Session\Session.vcxproj">
       <Project>{4DCF62AF-0232-4CC4-A56A-3F0E1508C184}</Project>

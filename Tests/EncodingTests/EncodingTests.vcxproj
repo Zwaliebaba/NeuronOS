@@ -138,6 +138,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="AppManifestTests.cpp" />
+    <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="BrokerGateCallsTests.cpp" />
     <ClCompile Include="BrokerStoreCallsTests.cpp" />
     <ClCompile Include="CallRecordTests.cpp" />
@@ -149,6 +150,7 @@
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
     <ClCompile Include="KeyEventTests.cpp" />
+    <ClCompile Include="KnownMachinesTests.cpp" />
     <ClCompile Include="PeerMessagesTests.cpp" />
     <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="PieceAssemblyTests.cpp" />
@@ -160,6 +162,7 @@
     <ClCompile Include="SessionContentTests.cpp" />
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
+    <ClCompile Include="DeviceScreenTests.cpp" />
     <ClCompile Include="StartedProgramsTests.cpp" />
     <ClCompile Include="StoreRecordTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />

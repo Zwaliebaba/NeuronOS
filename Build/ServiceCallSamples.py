@@ -46,8 +46,8 @@ VALUES = sized(b"\x05\x00\x00\x00")
 KEPT = listed([name(0x01) + sized(b"\x0a"), name(0x02) + sized(b"")])
 SERVED = name(0x72) + DEVICE + name(0x78) + u64(START + HOUR) + sized(b"\x0b\x0c")
 NOT_REFUSED = listed([]) + NO + NO
-ENTRY_EIGHT = u64(8) + name(0x48) + name(0x47)
-STRETCH = link(7, 0x47) + listed([name(0x48), name(0x49)])
+ENTRY_EIGHT = u64(8) + u8(5) + name(0x48) + name(0x47)  # a call (ADR-129)
+STRETCH = link(7, 0x47) + listed([u8(5) + name(0x48), u8(1) + name(0x49)])  # a call, then a change
 SIGNED = sized(b"\x21\x22") + sized(b"\x23")
 ADDRESS = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4433)
 HOSTS = [name(0x11) + u8(1) + YES + YES, name(0x14) + u8(3) + u8(2) + NO + NO]
@@ -221,6 +221,8 @@ def broker_and_store():
       "StateOrderHead": request(14, name(0x68) + name(0x69)),
       "StateHeirs": request(15, optional(name(0x11)) + listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
       "StateNoHeirs": request(15, NO + listed([])),
+      "ServeNode": request(16, sized(b"\x61\x62")),
+      "ReadForBackup": request(17, sized(b"\x64\x65")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -243,6 +245,8 @@ def broker_and_store():
       "NothingHeldThrough": done(13, link(0, 0)),
       "OrderHeadStated": done(14),
       "HeirsStated": done(15),
+      "NodeServed": done(16, sized(b"\x63")),
+      "BackupRead": done(17, sized(b"\x66")),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

@@ -104,6 +104,8 @@ struct Node
   std::set<Hash256> refusedRecords;
   /// Key events the rules have no use for until this broker knows another one: the name, and what brings it back.
   std::map<Hash256, Hash256> spentUntil;
+  /// Credentials whose device or root key this broker does not know until it knows this event.
+  std::map<Hash256, Hash256> credentialsSpentUntil;
   std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
   std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
@@ -258,7 +260,9 @@ public:
                        .name = {},
                        .link = {}};
     epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
-    epoch.link = {.device = m_device, .link = {.number = place.number, .item = epoch.name, .previous = place.previous}};
+    epoch.link = {
+      .device = m_device,
+      .link = {.number = place.number, .kind = Encoding::LinkKind::EpochRecord, .item = epoch.name, .previous = place.previous}};
     m_last = {.number = place.number, .hash = ObjectStoreCore::LinkOf(m_device, epoch.link.link)};
     return epoch;
   }
@@ -303,7 +307,7 @@ private:
                                                   .intent = {},
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
-    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
+    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, Encoding::LinkKind::Change, name)};
     return {
       .name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest), .inheritedHead = {}}};
   }
@@ -565,7 +569,8 @@ public:
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
-    return Write(_node, _object, {ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node))});
+    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    return Write(_node, _object, std::vector<Bytes>{ChunkOf(content)});
   }
 
   /// The same with these chunks.
@@ -573,16 +578,27 @@ public:
   {
     const auto read = Ask(_node, Encoding::RuntimeToStore{Encoding::ReadObject{_object}});
     const auto* object = ResultsOf<Encoding::ObjectRead>(read);
-    if (object == nullptr)
-    {
-      return false;
-    }
+    return object != nullptr && Write(_node, _object, object->heads, _chunks);
+  }
+
+  /// Writes a version with this content, in one chunk, after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           std::span<const std::uint8_t> _content)
+  {
+    return Write(_node, _object, _follows, std::vector<Bytes>{ChunkOf(_content)});
+  }
+
+  /// Writes a version with these chunks after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           const std::vector<Bytes>& _chunks)
+  {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
     {
       return false;
     }
     std::vector<Hash256> names;
+    names.reserve(_chunks.size());
     for (const Bytes& chunk : _chunks)
     {
       const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
@@ -594,7 +610,7 @@ public:
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, names, *epoch);
+    MadeChange write = author.Write(_object, _follows, names, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);
@@ -645,6 +661,13 @@ public:
   }
 
   // ── What the stores hold ──
+
+  /// The bytes of an item that is durable on a machine, or none if its store has no such item.
+  [[nodiscard]] std::optional<Bytes> Item(std::size_t _node, Encoding::ItemKind _kind, const Hash256& _name) const
+  {
+    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+    return ItemIn(records, *Index(_node), _kind, _name);
+  }
 
   /// What is durable on a machine, read as the store reads it when it starts.
   [[nodiscard]] std::unique_ptr<ObjectStoreCore::StoreIndex> Index(std::size_t _node) const
@@ -1253,7 +1276,7 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
     {
       if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
       {
-        subject = Encoding::LinkOf(suspension->signer.device, suspension->place, name);
+        subject = Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, name);
       }
     }
     if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, subject))
@@ -1291,6 +1314,12 @@ inline Encoding::CredentialsTaken RestOfInstallation::Judge(const Encoding::Take
   for (const Encoding::Credential& credential : credentials->items)
   {
     const Hash256 name = Encoding::NameOf(credential);
+    if (const auto spent = Self().credentialsSpentUntil.find(name);
+        spent != Self().credentialsSpentUntil.end() && !Self().knownKeyEvents.contains(spent->second))
+    {
+      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
+      continue;
+    }
     const bool isTaken = !Self().refusedRecords.contains(name) && HoldsSignatures(credential.signatures, name);
     taken.verdicts.push_back(isTaken ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Refused);
   }
@@ -1303,10 +1332,10 @@ inline Encoding::ChainTaken RestOfInstallation::Judge(const Encoding::TakeChain&
   node.chainsShown.push_back(_shown);
   std::uint64_t signedUpTo = 0;
   Encoding::ItemLink link = _shown.stretch.start;
-  for (const Hash256& item : _shown.stretch.items)
+  for (const Encoding::LinkedItem& item : _shown.stretch.items)
   {
     const Encoding::ChainPlace place{.number = link.number + 1, .previous = link.hash};
-    link = {.number = place.number, .hash = Encoding::LinkOf(_shown.device, place, item)};
+    link = {.number = place.number, .hash = Encoding::LinkOf(_shown.device, place, item.kind, item.name)};
     if (std::ranges::any_of(_shown.signatures, [&link](const Bytes& _record) { return HoldsSignatures(_record, link.hash); }))
     {
       signedUpTo = link.number;

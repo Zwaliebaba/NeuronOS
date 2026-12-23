@@ -1,5 +1,7 @@
 // Tests/EncodingTests/BrokerStoreCallsTests.cpp: the calls between the identity broker and the object store.
 #include "pch.h"
+
+#include "Encoding/BackupRecords.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Tests/EncodingTests/ServiceSamples.h"
 #include "Tests/EncodingTests/ServiceSampleValues.h"
@@ -103,6 +105,8 @@ public:
     RequireRequest(SAMPLE_READ_WRITES, Encoding::ReadWrites{.object = Name(0x68), .start = 4});
     RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
     RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
+    RequireRequest(SAMPLE_SERVE_NODE, Encoding::ServeNode{.call = {0x61, 0x62}});
+    RequireRequest(SAMPLE_READ_FOR_BACKUP, Encoding::ReadForBackup{.question = {0x64, 0x65}});
     RequireRequest(SAMPLE_STATE_NO_HEIRS, Encoding::StateHeirs{});
     RequireRequest(SAMPLE_STATE_HEIRS, Encoding::StateHeirs{.self = Name(0x11),
                                                             .heirs = {{.device = Name(0x14), .heir = Name(0x11), .start = 9},
@@ -137,6 +141,8 @@ public:
     RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{}));
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
+    RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
+    RequireAnswer(SAMPLE_BACKUP_READ, Done<Answer>(Encoding::BackupRead{.answer = {0x66}}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -227,10 +233,46 @@ public:
       return Encoding::WriteBrokerToStore(
         Encoding::CommitEntries{.entries = {Encoding::CommitLink{.device = Name(0x11), .entry = _entry}}});
     };
-    Assert::IsTrue(writeEntry({.number = 1, .item = Name(0x41), .previous = {}}).has_value());
-    RequireFault(EncodingFault::BadLink, writeEntry({.number = 1, .item = Name(0x41), .previous = Name(0x40)}));
-    RequireFault(EncodingFault::BadLink, writeEntry({.number = 2, .item = Name(0x42), .previous = {}}));
-    RequireFault(EncodingFault::BadLink, writeEntry({.number = 0, .item = Name(0x42), .previous = Name(0x41)}));
+    Assert::IsTrue(writeEntry({.number = 1, .kind = Encoding::LinkKind::Call, .item = Name(0x41), .previous = {}}).has_value());
+    RequireFault(EncodingFault::BadLink,
+                 writeEntry({.number = 1, .kind = Encoding::LinkKind::Call, .item = Name(0x41), .previous = Name(0x40)}));
+    RequireFault(EncodingFault::BadLink, writeEntry({.number = 2, .kind = Encoding::LinkKind::Call, .item = Name(0x42), .previous = {}}));
+    RequireFault(EncodingFault::BadLink,
+                 writeEntry({.number = 0, .kind = Encoding::LinkKind::Call, .item = Name(0x42), .previous = Name(0x41)}));
+  }
+
+  // P48: the kind of an item is in its link. A link that says none, or one this build has no meaning for, is no link.
+  TEST_METHOD(ALinkSaysWhatKindOfItemItIs)
+  {
+    const auto writeEntry = [](Encoding::LinkKind _kind)
+    {
+      return Encoding::WriteBrokerToStore(
+        Encoding::CommitEntries{.entries = {Encoding::CommitLink{
+                                  .device = Name(0x11), .entry = {.number = 1, .kind = _kind, .item = Name(0x41), .previous = {}}}}});
+    };
+    for (std::uint8_t kind = 1; kind <= 6; ++kind)
+    {
+      Assert::IsTrue(writeEntry(static_cast<Encoding::LinkKind>(kind)).has_value());
+    }
+    RequireFault(EncodingFault::UnknownNumber, writeEntry(Encoding::LinkKind::None));
+    RequireFault(EncodingFault::UnknownNumber, writeEntry(static_cast<Encoding::LinkKind>(7)));
+    Encoding::TakeChain chain = SampleChain();
+    chain.stretch.items[1].kind = Encoding::LinkKind::None;
+    RequireFault(EncodingFault::UnknownNumber, Encoding::WriteStoreToBroker(chain));
+  }
+
+  // What a backup's head names is a manifest, by what a head is. One that says its entry is something else is no head.
+  TEST_METHOD(ABackupsHeadNamesAManifestAndNothingElse)
+  {
+    Encoding::BackupHead head{.device = Name(0x11),
+                              .generation = 1,
+                              .entry = {.number = 1, .kind = Encoding::LinkKind::BackupManifest, .item = Name(0x41), .previous = {}},
+                              .signatures = {1}};
+    Assert::IsTrue(Encoding::WriteBackupHead(head).has_value());
+    head.entry.kind = Encoding::LinkKind::Change;
+    RequireFault(EncodingFault::BadLink, Encoding::WriteBackupHead(head));
+    head.entry.kind = Encoding::LinkKind::Call;
+    RequireFault(EncodingFault::BadLink, Encoding::WriteBackupHead(head));
   }
 
   TEST_METHOD(AStretchStartsAtALinkAndNamesItsItems)
@@ -241,7 +283,7 @@ public:
     chain.stretch.start = {.number = 0, .hash = Name(0x47)};
     RequireFault(EncodingFault::BadLink, Encoding::WriteStoreToBroker(chain));
     chain = SampleChain();
-    chain.stretch.items[1] = {};
+    chain.stretch.items[1].name = {};
     RequireFault(EncodingFault::NameMissing, Encoding::WriteStoreToBroker(chain));
   }
 

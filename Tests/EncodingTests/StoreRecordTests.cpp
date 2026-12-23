@@ -35,16 +35,18 @@ using Bytes = std::vector<std::uint8_t>;
   Assert::IsTrue(read != nullptr && read->entries.size() == 8);
   const auto* signatures = std::get_if<Encoding::SignatureEntry>(&read->entries[3]);
   Assert::IsTrue(signatures != nullptr);
-  return {.entries = {Encoding::ChangeEntry{write}, Encoding::KeyEventEntry{BytesOf(SAMPLE_INCEPTION)},
-                      Encoding::CredentialEntry{Encoding::CredentialKind::Token, BytesOf(SAMPLE_TOKEN_FROM_DEVICE)}, *signatures,
-                      Encoding::ChainLinkEntry{.device = Name(0x11), .link = {.number = 9, .item = Name(0x42), .previous = Name(0x41)}},
-                      Encoding::ServedIntentEntry{{.intent = Name(0x72),
-                                                   .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
-                                                   .fingerprint = Name(0x75),
-                                                   .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
-                                                   .reply = {1, 2, 3}}},
-                      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = Bytes{4}},
-                      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(0x77), .value = {}}}};
+  return {.entries = {
+            Encoding::ChangeEntry{write}, Encoding::KeyEventEntry{BytesOf(SAMPLE_INCEPTION)},
+            Encoding::CredentialEntry{Encoding::CredentialKind::Token, BytesOf(SAMPLE_TOKEN_FROM_DEVICE)}, *signatures,
+            Encoding::ChainLinkEntry{.device = Name(0x11),
+                                     .link = {.number = 9, .kind = Encoding::LinkKind::Call, .item = Name(0x42), .previous = Name(0x41)}},
+            Encoding::ServedIntentEntry{{.intent = Name(0x72),
+                                         .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
+                                         .fingerprint = Name(0x75),
+                                         .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+                                         .reply = {1, 2, 3}}},
+            Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = Bytes{4}},
+            Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime, .name = Name(0x77), .value = {}}}};
 }
 
 void RequireRefused(EncodingFault _fault, const Encoding::StoreRecord& _record)

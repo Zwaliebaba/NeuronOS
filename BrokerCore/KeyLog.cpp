@@ -391,7 +391,8 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   }
   auto event = Encoding::ReadKeyEvent(_event.record);
   const auto* suspension = event ? std::get_if<Encoding::SuspendDevice>(&event->body) : nullptr;
-  if (suspension == nullptr || Encoding::LinkOf(suspension->signer.device, suspension->place, _name) != _signatures.subject)
+  if (suspension == nullptr ||
+      Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, _name) != _signatures.subject)
   {
     return RecordVerdict::Refused;
   }
@@ -410,19 +411,25 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   return RecordVerdict::Taken;
 }
 
+bool KeyLog::IsCertificateRoomFull(const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::AddDevice* device = FindDevice(_device);
+  if (device == nullptr)
+  {
+    return false;
+  }
+  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
+  return count != m_certificateCounts.end() && count->second >= CERTIFICATES_PER_DEVICE_MAX;
+}
+
 bool KeyLog::CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept
 {
   if (m_certificates.contains(_certificate))
   {
     return true;
   }
-  const Encoding::AddDevice* device = FindDevice(_device);
-  if (device == nullptr)
-  {
-    return true; // the device itself may still come, and its room with it
-  }
-  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
-  return count == m_certificateCounts.end() || count->second < CERTIFICATES_PER_DEVICE_MAX;
+  // A device that is not known may still come, and its room with it.
+  return !IsCertificateRoomFull(_device);
 }
 
 bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept
@@ -632,7 +639,10 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);
   if (deviceKeys == m_deviceKeys.end())
   {
-    return RecordVerdict::NotYet;
+    // No device of the log has this key. A round of sync reads the key events first, so the device is one the log
+    // has no use for as it stands, such as one a replaced root key added. Nobody waits for it, and it is shown again
+    // when the log has gained an event (ADR-076).
+    return RecordVerdict::Spent;
   }
   auto certificate = Encoding::ReadWorkingKeyCertificate(_item);
   if (!certificate)
@@ -657,7 +667,7 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   const Encoding::AddDevice* device = FindDevice(certificate->device);
   if (device == nullptr)
   {
-    return RecordVerdict::NotYet;
+    return RecordVerdict::Spent; // as above: the device it names is not in the log
   }
   if (device->signingKeys != deviceKeys->second)
   {
@@ -772,6 +782,12 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   return _event;
 }
 
+const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_rootKeys.find(_group);
+  return found == m_rootKeys.end() ? nullptr : &found->second;
+}
+
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
 {
   const auto found = m_events.find(_device);
@@ -795,7 +811,27 @@ std::vector<Crypto::Hash256> KeyLog::Members() const noexcept
 bool KeyLog::IsAccepted(const Crypto::Hash256& _device) const noexcept
 {
   const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, _device);
-  return standing.isYours && !standing.isRemoved && !standing.isSuspended;
+  return standing.isYours && !standing.isRemoved && !standing.isSuspended && std::ranges::find(m_withheld, _device) == m_withheld.end();
+}
+
+void KeyLog::Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept
+{
+  m_withheldBy = _teller;
+  if (m_withheld != _devices)
+  {
+    m_withheld = std::move(_devices);
+    ++m_revision; // whoever goes by the devices that are accepted looks again
+  }
+}
+
+const Crypto::Hash256& KeyLog::WithheldBy() const noexcept
+{
+  return m_withheldBy;
+}
+
+const std::vector<Crypto::Hash256>& KeyLog::Withheld() const noexcept
+{
+  return m_withheld;
 }
 
 KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
@@ -818,6 +854,33 @@ KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::spa
     }
   }
   return Membership::Member;
+}
+
+std::vector<Crypto::Hash256> KeyLog::RemovalsOf(const Crypto::Hash256& _device) const noexcept
+{
+  std::vector<Crypto::Hash256> removals;
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (m_judged.events[index].subject == _device && Rules::IsRemovalInForce(m_judged, index))
+    {
+      removals.push_back(m_judged.events[index].id);
+    }
+  }
+  return removals;
+}
+
+std::vector<Crypto::Hash256> KeyLog::DevicesThatWithdraw() const noexcept
+{
+  std::vector<Crypto::Hash256> devices;
+  for (const auto& [name, held] : m_events)
+  {
+    const auto* added = std::get_if<Encoding::AddDevice>(&held.event.body);
+    if (added != nullptr && added->role != Encoding::DeviceRole::Node)
+    {
+      devices.push_back(name);
+    }
+  }
+  return devices;
 }
 
 bool KeyLog::IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept

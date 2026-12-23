@@ -9,6 +9,7 @@
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/EpochKey.h"
@@ -29,6 +30,8 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -95,14 +98,24 @@ public:
   /// The signature record of `_signer` over `_subject`.
   [[nodiscard]] std::vector<std::uint8_t> Sign(const SignerKey& _signer, const Crypto::Hash256& _subject) noexcept
   {
-    std::vector<std::uint8_t> signature(_signer.key.SignatureBytes());
-    if (!_signer.key.Sign(_subject, signature))
-    {
-      m_hasFailed = true;
-      return {};
-    }
+    return Sign({&_signer}, _subject);
+  }
+  /// The same with a signature by each signer, in the order of their groups' names.
+  [[nodiscard]] std::vector<std::uint8_t> Sign(std::initializer_list<const SignerKey*> _signers, const Crypto::Hash256& _subject) noexcept
+  {
     Encoding::SignatureRecord record{.subject = _subject, .groups = {}};
-    record.groups.push_back({.keyGroup = GroupName(_signer.group), .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+    for (const SignerKey* signer : _signers)
+    {
+      std::vector<std::uint8_t> signature(signer->key.SignatureBytes());
+      if (!signer->key.Sign(_subject, signature))
+      {
+        m_hasFailed = true;
+        return {};
+      }
+      record.groups.push_back(
+        {.keyGroup = GroupName(signer->group), .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+    }
+    std::ranges::sort(record.groups, {}, &Encoding::GroupSignature::keyGroup);
     return Take(Encoding::WriteSignatureRecord(record));
   }
 
@@ -179,7 +192,8 @@ static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
 /// What the caller is handed for each thing it imports: the console, a watch on the merge object, and the merge object
 /// itself by its own interface. An import of anything else is one the fixture has nothing for.
 [[nodiscard]] std::expected<std::vector<Encoding::ProgramImport>, FixtureFault>
-CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names, const Crypto::Hash256& _mergeInterface) noexcept
+CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names, const Crypto::Hash256& _token,
+              const Crypto::Hash256& _mergeInterface) noexcept
 {
   const auto imports = ImportsOf(_caller);
   if (!imports)
@@ -200,8 +214,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     else if (imported.hash == _mergeInterface)
     {
       handed.emplace_back(Encoding::ActiveObjectImport{
-        .capability = {.object = _names.mergeObject,
-                       .delegation = Encoding::Delegation{.token = _names.callerToken, .hostingDecision = std::nullopt}},
+        .capability = {.object = _names.mergeObject, .delegation = Encoding::Delegation{.token = _token, .hostingDecision = std::nullopt}},
         .interfaceHash = _mergeInterface});
     }
     else
@@ -386,7 +399,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                   .body = _body};
     const std::vector<std::uint8_t> bytes = builder.Take(Encoding::WriteChange(change));
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
-    _chain.end = {.number = change.place.number, .hash = Encoding::LinkOf(_chain.signer.device, change.place, name)};
+    _chain.end = {.number = change.place.number,
+                  .hash = Encoding::LinkOf(_chain.signer.device, change.place, Encoding::LinkKind::Change, name)};
     // A signature on an item with a place is made over its link (ADR-043).
     builder.Commit(
       both, {Encoding::ChangeEntry{.change = bytes}, Encoding::SignatureEntry{.signatures = builder.Sign(_chain.key, _chain.end.hash)}});
@@ -399,6 +413,19 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.app =
     create({.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = names.task, .binding = std::nullopt});
 
+  // The task is marked not sensitive, by a root key and the device that decides it (ADR-086), for as long as the
+  // installation lasts. So the edge may host its objects.
+  const std::vector<std::uint8_t> approval = builder.Take(Encoding::WriteApproval({.task = names.task,
+                                                                                   .approvedBy = builder.GroupName(root.group),
+                                                                                   .signer = signer,
+                                                                                   .position = position,
+                                                                                   .issuedAtNanoseconds = issuedAt,
+                                                                                   .after = {},
+                                                                                   .body = Encoding::MarkNotSensitive{}}));
+  names.approval = Crypto::HashOf(Crypto::HashKind::Approval, approval);
+  builder.Commit(both, {Encoding::CredentialEntry{.kind = Encoding::CredentialKind::Approval, .credential = approval},
+                        Encoding::SignatureEntry{.signatures = builder.Sign({&root, &centerWorking}, names.approval)}});
+
   // Who may host, decided by the task's deciding device.
 
   const auto host = [&](const Crypto::Hash256& _object, const Crypto::Hash256& _device) noexcept
@@ -409,7 +436,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .signer = signer,
                                              .position = position,
                                              .issuedAtNanoseconds = issuedAt,
-                                             .expiresAtNanoseconds = expiresAt};
+                                             .expiresAtNanoseconds = expiresAt,
+                                             .after = {},
+                                             .approval = _device == names.edgeDevice ? std::optional(names.approval) : std::nullopt,
+                                             .renewalOf = std::nullopt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
                          builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
   };
@@ -454,10 +484,13 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   const std::vector<std::uint8_t> epochBytes = builder.Take(Encoding::WriteEpochRecord(epoch));
   const Crypto::Hash256 epochName = builder.Item(both, Encoding::ItemKind::EpochRecord, epochBytes);
   // The record is an item of its signer's chain, as a change is: the store holds its link and the signature over it.
-  const Encoding::ChainLinkEntry epochLink{
-    .device = publisher.signer.device,
-    .link = {.number = epoch.head.place.number, .item = epochName, .previous = epoch.head.place.previous}};
-  publisher.end = {.number = epoch.head.place.number, .hash = Encoding::LinkOf(publisher.signer.device, epoch.head.place, epochName)};
+  const Encoding::ChainLinkEntry epochLink{.device = publisher.signer.device,
+                                           .link = {.number = epoch.head.place.number,
+                                                    .kind = Encoding::LinkKind::EpochRecord,
+                                                    .item = epochName,
+                                                    .previous = epoch.head.place.previous}};
+  publisher.end = {.number = epoch.head.place.number,
+                   .hash = Encoding::LinkOf(publisher.signer.device, epoch.head.place, Encoding::LinkKind::EpochRecord, epochName)};
   builder.Commit(both, {epochLink, Encoding::SignatureEntry{.signatures = builder.Sign(publisher.key, publisher.end.hash)}});
   Encoding::Manifest version{.object = names.app,
                              .device = publisher.signer.device,
@@ -518,24 +551,48 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
 
-  // ── The caller, which the edge's runtime starts by itself ──
+  // ── The caller, which the edge's runtime starts by itself, and the central one's too where both ways are shown ──
 
   if (!_input.callerComponent.empty())
   {
     names.callerComponent = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent);
-    auto imports = CallerImports(_input.callerComponent, names, *mergeInterface);
-    if (!imports)
+    const auto startCaller = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _token,
+                                 std::string_view _part) noexcept -> std::expected<void, FixtureFault>
     {
-      return std::unexpected(imports.error());
+      auto imports = CallerImports(_input.callerComponent, names, _token, *mergeInterface);
+      if (!imports)
+      {
+        return std::unexpected(imports.error());
+      }
+      std::vector<std::uint8_t> arguments;
+      if (!_part.empty())
+      {
+        // One argument, ended by a zero byte.
+        arguments.assign(_part.begin(), _part.end());
+        arguments.push_back(0);
+      }
+      const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
+                                                             .app = names.app,
+                                                             .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
+                                                             .arguments = std::move(arguments),
+                                                             .imports = std::move(*imports)}}};
+      builder.Commit({&_store}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
+                                                          .name = Encoding::STARTED_PROGRAMS_NAME,
+                                                          .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+      return {};
+    };
+    if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
+    {
+      return std::unexpected(started.error());
     }
-    const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
-                                                           .app = names.app,
-                                                           .holder = {.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice},
-                                                           .arguments = {},
-                                                           .imports = std::move(*imports)}}};
-    builder.Commit({&edge}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
-                                                      .name = Encoding::STARTED_PROGRAMS_NAME,
-                                                      .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+    if (_input.isBothWays)
+    {
+      const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
+      if (auto started = startCaller(center, names.centerDevice, centerToken, "first"); !started)
+      {
+        return std::unexpected(started.error());
+      }
+    }
   }
 
   // ── Each device's keys, which only its broker is shown ──

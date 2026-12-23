@@ -76,11 +76,13 @@ struct PeerCursors
   std::set<Crypto::Hash256> spent;
   std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
 
-  /// The log gained an event that can make a spent one count: every key event is looked at again.
+  /// The log gained an event that can make a spent one count: every key event is looked at again. So is every
+  /// credential, since one whose device or root key the log did not know was set aside as spent too (ADR-076).
   void StartKeyEventsOver() noexcept
   {
     spent.clear();
     keyEvents = {};
+    credentials = {};
     ++startOverCount;
   }
 
@@ -263,7 +265,7 @@ private:
   // The stretch that is being taken: the entries that are not whole here, as far as the broker vouches for them.
   Crypto::Hash256 m_device{};
   std::vector<Encoding::ChainEntry> m_entries;
-  std::vector<Sync::LinkedKind> m_kinds;
+  std::vector<bool> m_isOffered; // one per entry: a change that the other store gives
   std::vector<std::uint8_t> m_signatures;
   bool m_reachesSignature = false; // the entries go up to the link the signatures are over
   std::size_t m_entryNext = 0;

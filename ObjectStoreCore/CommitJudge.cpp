@@ -3,6 +3,7 @@
 #include "ObjectStoreCore/CommitJudge.h"
 
 #include "Crypto/HashKind.h"
+#include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -48,6 +49,10 @@ constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
     return Encoding::ReadToken(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::HostingDecision:
     return Encoding::ReadHostingDecision(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::Approval:
+    return Encoding::ReadApproval(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::Withdrawal:
+    return Encoding::ReadApprovalWithdrawal(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -120,8 +125,10 @@ public:
     NewKeyEvent part{.event = {.name = name, .subject = name, .restsOn = std::move(restsOn), .bytes = _entry.event}, .link = {}};
     if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
     {
-      part.link = {.device = suspension->signer.device,
-                   .link = {.number = suspension->place.number, .item = name, .previous = suspension->place.previous}};
+      part.link = {
+        .device = suspension->signer.device,
+        .link = {
+          .number = suspension->place.number, .kind = Encoding::LinkKind::KeyEvent, .item = name, .previous = suspension->place.previous}};
       part.event.subject = LinkOf(part.link->device, part.link->link);
       // Its link may be here before it: the chain went on over it while it was spent, dropped or yet to come. Then it goes to
       // the place it has. It still needs its own signature, since the broker checks every event again at its next start.
@@ -569,8 +576,9 @@ private:
     if (const auto* change = std::get_if<NewChange>(&_part))
     {
       const Encoding::ChainPlace& place = change->change.place;
-      return Encoding::ChainLinkEntry{.device = change->change.signer.device,
-                                      .link = {.number = place.number, .item = change->name, .previous = place.previous}};
+      return Encoding::ChainLinkEntry{
+        .device = change->change.signer.device,
+        .link = {.number = place.number, .kind = Encoding::LinkKind::Change, .item = change->name, .previous = place.previous}};
     }
     if (const auto* event = std::get_if<NewKeyEvent>(&_part))
     {

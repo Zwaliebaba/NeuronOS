@@ -50,6 +50,8 @@ struct FixtureInput
   std::span<const std::uint8_t> callerComponent;               // empty: the edge gets none
   std::vector<std::span<const std::uint8_t>> helperComponents; // of the same app, which run beside one of the others
   AppFlaw flaw = AppFlaw::None;
+  /// The central machine starts the caller too, so that each machine writes and the other receives the write.
+  bool isBothWays = false;
 };
 
 /// The names everything in a fixture goes by.
@@ -61,7 +63,8 @@ struct FixtureNames
   Crypto::Hash256 centerCertificate{};
   Crypto::Hash256 edgeCertificate{};
   Crypto::Hash256 task{};
-  Crypto::Hash256 app{}; // the object whose one version publishes every component given
+  Crypto::Hash256 approval{}; // marks the task not sensitive, which lets the edge, a node, host its objects
+  Crypto::Hash256 app{};      // the object whose one version publishes every component given
   Crypto::Hash256 mergeObject{};
   Crypto::Hash256 centralObject{};
   Crypto::Hash256 callerToken{}; // the edge device's, to invoke the merge object

@@ -105,6 +105,7 @@ PROJECTS = {
   "Encoding": "Encoding",
   "Ipc": "Ipc",
   "Merge": "Merge",
+  "WorkspaceCore": "WorkspaceCore",
   "Rules": "Rules",
   "SimulatedPlatform": "Tools/SimulatedPlatform",
   "ComponentWriter": "Tools/ComponentWriter",
@@ -120,6 +121,7 @@ PROJECTS = {
   "RuntimeService": "RuntimeService",
   "Instance": "Instance",
   "Fixture": "Tools/Fixture",
+  "StandIn": "Tools/StandIn",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
@@ -132,6 +134,7 @@ PROJECTS = {
   "EncodingTests": "Tests/EncodingTests",
   "IpcTests": "Tests/IpcTests",
   "MergeTests": "Tests/MergeTests",
+  "WorkspaceCoreTests": "Tests/WorkspaceCoreTests",
   "RulesTests": "Tests/RulesTests",
   "SimulatedPlatformTests": "Tests/SimulatedPlatformTests",
   "SessionTests": "Tests/SessionTests",
@@ -171,7 +174,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -247,6 +250,9 @@ ALLOWED_DEPENDENCIES = {
   "IpcTests": {"Ipc", "SimulatedPlatform", "Platform", "PCode", "CoreLibrary"},
   "Merge": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
   "MergeTests": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "WorkspaceCore": {"Merge", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  # Tests/ObjectStoreCoreTests/SyncWorld.h is two stores that sync, for a test on what two devices show (ADR-087).
+  "WorkspaceCoreTests": {"WorkspaceCore", "ObjectStoreCoreTests", "Merge", "ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Rules": {"Crypto", "CoreLibrary"},
   "RulesTests": {"Rules", "Crypto", "CoreLibrary"},
   "SimulatedPlatform": {"Platform", "CoreLibrary"},
@@ -267,8 +273,10 @@ ALLOWED_DEPENDENCIES = {
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCore": {"Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
+  # its own store's sync for a lost device from what a storage node holds (ADR-083). Otherwise it carries it unread.
+  "BrokerCore": {"Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCore": {"Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -282,11 +290,13 @@ ALLOWED_DEPENDENCIES = {
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Broker": {"BrokerCore", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Broker": {"BrokerCore", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Fixture": {"FixtureCore", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md).
+  "StandIn": {"FixtureCore", "RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Caller": {APP_COMPILER},

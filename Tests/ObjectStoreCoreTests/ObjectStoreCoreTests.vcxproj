@@ -137,12 +137,15 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="BackupReadingTests.cpp" />
     <ClCompile Include="CacheDeviceTests.cpp" />
     <ClCompile Include="CommitJudgeTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="ItemFetchingTests.cpp" />
     <ClCompile Include="ItemReadingTests.cpp" />
     <ClCompile Include="LargeStoreTests.cpp" />
+    <ClCompile Include="NodeInStoreTests.cpp" />
+    <ClCompile Include="NodeKeeperTests.cpp" />
     <ClCompile Include="ObjectStoreTests.cpp" />
     <ClCompile Include="RewriteTests.cpp" />
     <ClCompile Include="StoreIndexTests.cpp" />

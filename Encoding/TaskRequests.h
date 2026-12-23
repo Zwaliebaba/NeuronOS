@@ -1,0 +1,122 @@
+// Encoding/TaskRequests.h
+//
+// What you ask of the identity broker about a task (ADR-086, ADR-087). It is the body of an owner's request, which the
+// runtime carries and does not read, so nothing in it is taken for true because of who brought it: a request either only
+// takes authority away, or hands out no more than a root key's signature allows, or changes nothing that leaves your own
+// devices.
+//
+// Any of them may arrive twice, and doing it again changes nothing.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/Approval.h"
+#include "Encoding/EncodingFault.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <variant>
+#include <vector>
+
+namespace Neuron::Encoding
+{
+
+inline constexpr std::uint16_t TASK_REQUEST_VERSION = 1;
+inline constexpr std::size_t TASK_REQUEST_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+
+/// What the answer to a request to stop names at most. More may have stopped.
+inline constexpr std::size_t HOSTING_STOPPED_MAX = 1024;
+
+/// The exact approval a root key is to sign, which is given back and kept nowhere.
+struct DraftApproval
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 rootKey{}; // NameOf the key that will sign
+  ApprovalBody body;
+
+  bool operator==(const DraftApproval&) const = default;
+};
+
+/// An approval with the root key's signature. The broker adds its own.
+struct GiveApproval
+{
+  std::vector<std::uint8_t> approval;   // an Approval record
+  std::vector<std::uint8_t> signatures; // a SignatureRecord with the root key's group alone
+
+  bool operator==(const GiveApproval&) const = default;
+};
+
+/// Lets a device host an object. The broker looks for the approval it needs among those it holds. The times are the
+/// asker's, and with the object and the host they are what makes two requests the same.
+struct HostObject
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  std::uint64_t issuedAtNanoseconds = 0;
+  std::uint64_t expiresAtNanoseconds = 0;
+
+  bool operator==(const HostObject&) const = default;
+};
+
+/// Takes a device out of an object's hosting set. An approval it was hosted by ends as a whole, so whatever else that
+/// approval let the device host ends too, and the answer names it.
+struct StopHosting
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+
+  bool operator==(const StopHosting&) const = default;
+};
+
+struct MarkSensitive
+{
+  Crypto::Hash256 task{};
+
+  bool operator==(const MarkSensitive&) const = default;
+};
+
+using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive>;
+
+struct ApprovalDrafted
+{
+  std::vector<std::uint8_t> approval;
+
+  bool operator==(const ApprovalDrafted&) const = default;
+};
+
+struct ApprovalGiven
+{
+  Crypto::Hash256 approval{};
+
+  bool operator==(const ApprovalGiven&) const = default;
+};
+
+struct ObjectHosted
+{
+  Crypto::Hash256 decision{};
+
+  bool operator==(const ObjectHosted&) const = default;
+};
+
+struct HostingStopped
+{
+  std::vector<Crypto::Hash256> objects; // that the device was hosting and hosts no longer, in ascending order
+
+  bool operator==(const HostingStopped&) const = default;
+};
+
+struct TaskMarkedSensitive
+{
+  bool operator==(const TaskMarkedSensitive&) const = default;
+};
+
+/// One for each request, in the same order.
+using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive>;
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskRequest(const TaskRequest& _request) noexcept;
+[[nodiscard]] std::expected<TaskRequest, EncodingFault> ReadTaskRequest(std::span<const std::uint8_t> _bytes) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskAnswer(const TaskAnswer& _answer) noexcept;
+[[nodiscard]] std::expected<TaskAnswer, EncodingFault> ReadTaskAnswer(std::span<const std::uint8_t> _bytes) noexcept;
+
+} // namespace Neuron::Encoding

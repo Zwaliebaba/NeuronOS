@@ -336,6 +336,12 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChain>& Chains() const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
+  /// Every item that is here, for whoever lists them all (ObjectStoreCore/BackupReading.h) or writes the store anew
+  /// (ObjectStoreCore/IndexRecords.h).
+  [[nodiscard]] const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& Items() const noexcept
+  {
+    return m_items;
+  }
 
   /// Whether this is a cache device's store, which may hold a version and not its chunks (ADR-117).
   [[nodiscard]] bool IsCacheStore() const noexcept;
@@ -349,7 +355,6 @@ public:
   [[nodiscard]] std::uint64_t ForgottenThroughSeconds() const noexcept;
 
   // What whoever writes the store anew goes through (ObjectStoreCore/IndexRecords.h).
-  [[nodiscard]] const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& Items() const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChange>& Changes() const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& Signatures() const noexcept;
   [[nodiscard]] const std::set<Crypto::Hash256>& SignaturesKeptForChains() const noexcept;

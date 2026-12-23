@@ -298,6 +298,7 @@ public:
     {
       home.Store().credentials.push_back(certificate);
     }
+    home.Store().credentials.push_back(home.house.released);
     home.Store().credentials.push_back(
       home.house.Hosting(CENTER, home.house.starter, EDGE, home.house.task, {.expiresAtNanoseconds = WALL_START + HOUR}));
     home.Start();
@@ -331,7 +332,7 @@ public:
               [&made](Household& _house)
               {
                 made = MakeEpoch(_house, LAPTOP, _house.counter, {CENTER, LAPTOP});
-                _house.Extend(LAPTOP, made.name);
+                _house.Extend(LAPTOP, made.name, Encoding::LinkKind::EpochRecord);
               });
     static_cast<void>(home.Store().TakeEpoch(made.record));
     home.Start();
@@ -362,7 +363,7 @@ public:
         std::ranges::sort(record.readers, {}, &Encoding::WrappedKey::keyGroup);
         withStranger.record = *Encoding::WriteEpochRecord(record);
         withStranger.name = Crypto::HashOf(Crypto::HashKind::EpochRecord, withStranger.record);
-        _house.Extend(LAPTOP, withStranger.name);
+        _house.Extend(LAPTOP, withStranger.name, Encoding::LinkKind::EpochRecord);
       });
     static_cast<void>(home.Store().TakeEpoch(offChain.record));
     static_cast<void>(home.Store().TakeEpoch(withStranger.record));
@@ -409,7 +410,7 @@ public:
       [&made](Household& _house)
       {
         made = MakeEpoch(_house, CENTER, _house.counter, {CENTER});
-        _house.Extend(CENTER, made.name);
+        _house.Extend(CENTER, made.name, Encoding::LinkKind::EpochRecord);
       });
     const Credential hosting = house.Hosting(CENTER, house.counter, EDGE, house.task);
     Machine machine(house, {EDGE, CENTER});
@@ -534,7 +535,7 @@ public:
     Assert::IsTrue(started(same) == first, L"the simulated generator does not repeat itself, so this test shows nothing");
 
     // The same bytes again, on a chain that has gone on by one item: as after a store that kept more than the generator.
-    Home later(CENTER, 7, [](Household& _house) { _house.Extend(CENTER, Filled(0x77)); });
+    Home later(CENTER, 7, [](Household& _house) { _house.Extend(CENTER, Filled(0x77), Encoding::LinkKind::Change); });
     const auto second = started(later);
     Assert::IsTrue(second.first.key != first.first.key, L"two epochs have one key");
     const Encoding::EpochRecord before = *Encoding::ReadEpochRecord(first.second);

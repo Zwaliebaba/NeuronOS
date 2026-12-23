@@ -75,7 +75,7 @@ public:
     // Knock and cookie, hello and reply, finish and ping, request and answer: four round trips, and one for the next. The
     // ping is what shows that the other machine took this one for a device of the owner's.
     Assert::AreEqual(start + 8 * ONE_WAY_NANOSECONDS, link.machines[ASKER]->endedAt[id]);
-    Assert::IsTrue(link.machines[OTHER]->arrived.front().device == DeviceName(ASKER));
+    Assert::IsTrue(link.machines[OTHER]->arrived.front().peer == DeviceName(ASKER));
 
     const std::uint64_t again = link.now;
     const auto second = link.Ask(ASKER, OTHER, {4}, 2 * SECOND);

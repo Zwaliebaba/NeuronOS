@@ -23,12 +23,7 @@ template <> struct LastNumber<Sync::NeededKind>
 
 template <> struct LastNumber<Sync::RecordKind>
 {
-  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::HostingDecision;
-};
-
-template <> struct LastNumber<Sync::LinkedKind>
-{
-  static constexpr Sync::LinkedKind VALUE = Sync::LinkedKind::Other;
+  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::Withdrawal;
 };
 
 } // namespace Neuron::Encoding
@@ -157,6 +152,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _item.name);
   _archive.Enumerated(_item.kind);
+  _archive.Flag(_item.isGiven);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Stretch>& _stretch) noexcept
@@ -289,7 +285,7 @@ std::optional<std::vector<Encoding::ItemLink>> LinksOf(const Stretch& _stretch) 
   for (const StretchItem& item : _stretch.items)
   {
     const Encoding::ChainPlace place{.number = last.number + 1, .previous = last.hash};
-    last = {.number = place.number, .hash = Encoding::LinkOf(_stretch.device, place, item.name)};
+    last = {.number = place.number, .hash = Encoding::LinkOf(_stretch.device, place, item.kind, item.name)};
     links.push_back(last);
   }
   return links;

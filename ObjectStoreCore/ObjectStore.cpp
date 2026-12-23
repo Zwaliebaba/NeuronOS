@@ -1,6 +1,7 @@
 // ObjectStoreCore/ObjectStore.cpp
 #include "pch.h"
 #include "ObjectStoreCore/ObjectStore.h"
+#include "Encoding/NodeCalls.h"
 
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
@@ -61,7 +62,8 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule) noexcept
   : m_port(_port),
     m_storage(_port, _heldBytesMax, _rule),
-    m_sync(m_storage)
+    m_sync(m_storage),
+    m_node(_port)
 {
 }
 
@@ -101,7 +103,11 @@ Platform::NextTurn ObjectStore::Start() noexcept
 
 Platform::NextTurn ObjectStore::OnEvent(const Platform::Event& _event) noexcept
 {
-  m_storage.Handle(_event);
+  // An event of the node's byte store is the node's alone.
+  if (!m_node.Handle(_event))
+  {
+    m_storage.Handle(_event);
+  }
   for (Ipc::ChannelLink* link : {m_launcher.get(), m_broker.get(), m_runtime.get()})
   {
     link->Handle(_event);
@@ -183,6 +189,12 @@ void ObjectStore::OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived&
   {
     unread = RecordsOf(Unread<Encoding::RuntimeToStoreAnswer>(), Encoding::WriteRuntimeToStoreAnswer);
   }
+  const auto* broker = std::get_if<Encoding::BrokerToStore>(&open.request);
+  if (const auto* node = unread.whole.empty() && broker != nullptr ? std::get_if<Encoding::ServeNode>(broker) : nullptr)
+  {
+    ServeNode(_link, _arrived.call, *node);
+    return;
+  }
   if (!unread.whole.empty())
   {
     m_answers.push_back({.link = &_link,
@@ -216,6 +228,44 @@ void ObjectStore::AnswerHeldCalls() noexcept
     {
       AnswerOrWait(std::move(open));
     }
+  }
+}
+
+void ObjectStore::ServeNode(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call, const Encoding::ServeNode& _request) noexcept
+{
+  auto call = Encoding::ReadNodeStoreCall(_request.call);
+  if (!call)
+  {
+    HeldAnswer unread{.link = &_link, .call = _call, .receipt = 0, .record = {}, .shortRecord = {}};
+    unread.shortRecord = Encoding::WriteBrokerToStoreAnswer(Unread<Encoding::BrokerToStoreAnswer>()).value_or(std::vector<std::uint8_t>{});
+    unread.record = unread.shortRecord;
+    GiveAnswer(unread);
+    return;
+  }
+  const std::uint64_t token = ++m_nodeCallCount;
+  m_nodeCalls.emplace(token, std::pair{&_link, _call});
+  m_node.Serve(token, std::move(*call));
+}
+
+void ObjectStore::GiveNodeAnswers() noexcept
+{
+  for (NodeKeeper::Served& served : m_node.TakeServed())
+  {
+    const auto waiting = m_nodeCalls.find(served.token);
+    if (waiting == m_nodeCalls.end())
+    {
+      continue;
+    }
+    Encoding::BrokerToStoreAnswer answer = Unread<Encoding::BrokerToStoreAnswer>();
+    if (auto bytes = Encoding::WriteNodeStoreAnswer(served.answer))
+    {
+      answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::NodeServed{.answer = std::move(*bytes)}};
+    }
+    const AnswerRecords records = RecordsOf(answer, Encoding::WriteBrokerToStoreAnswer);
+    HeldAnswer held{
+      .link = waiting->second.first, .call = waiting->second.second, .receipt = 0, .record = records.whole, .shortRecord = records.brief};
+    GiveAnswer(held);
+    m_nodeCalls.erase(waiting);
   }
 }
 
@@ -461,7 +511,13 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
   {
     return EndForFailure(*failure);
   }
+  m_node.Turn();
+  if (const auto& failure = m_node.Failure())
+  {
+    return EndForFailure(StorageFailure{*failure});
+  }
   GiveAnswers();
+  GiveNodeAnswers();
 
   Platform::NextTurn next;
   if (m_stopCall && m_storage.IsDurable(m_storage.Receipt()))

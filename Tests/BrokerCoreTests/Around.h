@@ -76,6 +76,7 @@ struct Installation
   };
   std::optional<std::uint32_t> exitStatus;
   bool isStopAsked = false;
+  bool isRestartAsked = false; // once it has ended, it is started again, as the launcher does
   /// The gate is to be replaced, with its new channel handed over before the old one closes or after it.
   enum class GateChange : std::uint8_t
   {
@@ -93,6 +94,14 @@ struct Installation
 struct Stranger
 {
   std::size_t device = LAPTOP; // the one it says it is
+  /// With this it is no device: a machine that has this key and shows it.
+  std::optional<TestKey> machineKey;
+  /// Whom it takes for a peer beside the household's devices.
+  std::vector<Session::PeerName> alsoPeers;
+  /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
+  std::optional<std::size_t> standsAt;
+  /// Another machine speaks from now on, with the key above. The one before says no more, and ends nothing.
+  bool isAnotherMachine = false;
   /// What it is to ask, and what came back.
   struct Request
   {
@@ -100,6 +109,9 @@ struct Stranger
     Bytes bytes;
     bool isMade = false;
     std::optional<Session::RequestEnded> end = {};
+    std::optional<Session::PeerName> peer = {}; // whom it asks for there; the installation's device unless it says
+    bool isReach = false;                       // it asks nothing, and only makes the session
+    std::optional<bool> isReached = {};
   };
   std::deque<Request> requests;
   /// What was asked of it. It answers with this.
@@ -124,6 +136,14 @@ struct Surroundings
   std::function<void()> onLeft = [] {};
 };
 
+/// Where a broker's gate is, by its place. The machine that the test plays is at the place after the last.
+[[nodiscard]] inline Encoding::PeerAddress AddressAt(std::size_t _place)
+{
+  Encoding::PeerAddress address{.ipv6 = {}, .portNumber = 4000};
+  address.ipv6[15] = static_cast<std::uint8_t>(_place + 1);
+  return address;
+}
+
 class Around final : public Platform::Program
 {
 public:
@@ -145,15 +165,7 @@ public:
     }
     if (m_state.stranger)
     {
-      std::vector<Hash256> devices;
-      devices.reserve(m_state.household.devices.size());
-      for (const Household::Device& device : m_state.household.devices)
-      {
-        devices.push_back(device.name);
-      }
-      m_identity.emplace(m_state.household, m_state.stranger->device);
-      m_endpoint = std::make_unique<Session::Endpoint>(devices[m_state.stranger->device], *m_identity, m_randomness);
-      m_endpoint->SetPeers(devices);
+      MakeStranger();
     }
     return EndTurn();
   }
@@ -208,9 +220,7 @@ private:
 
   [[nodiscard]] static Encoding::PeerAddress AddressOf(std::size_t _place)
   {
-    Encoding::PeerAddress address{.ipv6 = {}, .portNumber = 4000};
-    address.ipv6[15] = static_cast<std::uint8_t>(_place + 1);
-    return address;
+    return AddressAt(_place);
   }
 
   void StartBroker(std::size_t _place) noexcept
@@ -245,6 +255,18 @@ private:
   {
     for (std::size_t place = 0; place < m_ends.size(); ++place)
     {
+      Installation& installation = *m_state.installations[place];
+      if (installation.isRestartAsked && installation.exitStatus)
+      {
+        installation.isRestartAsked = false;
+        installation.exitStatus.reset();
+        for (auto& made : m_ends[place].made)
+        {
+          made.clear();
+        }
+        m_ends[place].isStopMade = false;
+        StartBroker(place);
+      }
       ReplaceGate(place);
       TakeEvents(place);
       MakeCalls(place);
@@ -414,20 +436,70 @@ private:
 
   // ── The network gates and the network ──
 
+  /// The machine that the test plays, with no session yet.
+  void MakeStranger() noexcept
+  {
+    if (!m_state.stranger)
+    {
+      return;
+    }
+    Stranger& stranger = *m_state.stranger;
+    stranger.isAnotherMachine = false;
+    m_requests.clear();
+    m_endpoint.reset();
+    Session::PeerName self{.kind = Session::PeerKind::Device, .name = m_state.household.devices[stranger.device].name};
+    if (stranger.machineKey)
+    {
+      m_identity.emplace(*stranger.machineKey);
+      self = {.kind = Session::PeerKind::Machine, .name = stranger.machineKey->Name()};
+    }
+    else
+    {
+      m_identity.emplace(m_state.household, stranger.device);
+    }
+    m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
+    SetStrangersPeers();
+  }
+
+  void SetStrangersPeers() noexcept
+  {
+    if (!m_state.stranger)
+    {
+      return;
+    }
+    std::vector<Session::PeerName> peers = m_state.stranger->alsoPeers;
+    m_peerCount = peers.size();
+    for (const Household::Device& device : m_state.household.devices)
+    {
+      peers.push_back({.kind = Session::PeerKind::Device, .name = device.name});
+    }
+    m_endpoint->SetPeers(peers);
+  }
+
   void TurnStranger() noexcept
   {
     if (!m_endpoint || !m_state.stranger)
     {
       return;
     }
+    if (m_state.stranger->isAnotherMachine)
+    {
+      MakeStranger();
+    }
     Stranger& stranger = *m_state.stranger;
     const std::uint64_t now = m_port.MonotonicNanoseconds();
+    if (m_peerCount != stranger.alsoPeers.size())
+    {
+      SetStrangersPeers(); // the test has learnt of another one
+    }
     for (Stranger::Request& request : stranger.requests)
     {
       if (!request.isMade)
       {
-        const Hash256& device = m_state.household.devices[m_state.installations[request.to]->device].name;
-        const auto id = m_endpoint->Ask(device, AddressOf(request.to), Bytes(request.bytes), now + 30 * SECOND, now);
+        const Session::PeerName device = request.peer.value_or(Session::PeerName{
+          .kind = Session::PeerKind::Device, .name = m_state.household.devices[m_state.installations[request.to]->device].name});
+        const auto id = request.isReach ? m_endpoint->Reach(device, AddressOf(request.to), now + 30 * SECOND, now)
+                                        : m_endpoint->Ask(device, AddressOf(request.to), Bytes(request.bytes), now + 30 * SECOND, now);
         request.isMade = true;
         m_requests[*id] = &request;
       }
@@ -438,6 +510,10 @@ private:
       if (auto* ended = std::get_if<Session::RequestEnded>(&event))
       {
         m_requests.at(ended->id)->end = std::move(*ended);
+      }
+      else if (const auto* reached = std::get_if<Session::ReachEnded>(&event))
+      {
+        m_requests.at(reached->id)->isReached = reached->isReached;
       }
       else if (const auto* arrived = std::get_if<Session::RequestArrived>(&event))
       {
@@ -458,8 +534,13 @@ private:
 
   /// What the gate at the other end does: it answers a knock with a cookie, checks the cookie of a hello, and passes a
   /// handshake message on when all its pieces are there.
-  void Deliver(const Travelling& _datagram) noexcept
+  void Deliver(Travelling _datagram) noexcept
   {
+    const std::optional<std::size_t> standsAt = m_state.stranger ? m_state.stranger->standsAt : std::nullopt;
+    if (standsAt && _datagram.to == *standsAt)
+    {
+      _datagram.to = m_ends.size();
+    }
     const auto isUnplugged = [this](std::size_t _place) { return _place < m_ends.size() && m_state.installations[_place]->isUnplugged; };
     const auto read = Encoding::ReadDatagram(_datagram.bytes);
     if (!read || isUnplugged(_datagram.from) || isUnplugged(_datagram.to))
@@ -520,7 +601,10 @@ private:
       TurnStranger();
       return;
     }
-    const Encoding::MessageArrived arrived{.address = AddressOf(_datagram.from), .datagrams = std::move(_message)};
+    const std::optional<std::size_t> standsAt = m_state.stranger ? m_state.stranger->standsAt : std::nullopt;
+    const Encoding::MessageArrived arrived{
+      .address = AddressOf(_datagram.from == m_ends.size() ? standsAt.value_or(_datagram.from) : _datagram.from),
+      .datagrams = std::move(_message)};
     static_cast<void>(CallBroker(_datagram.to, GATE, *Encoding::WriteGateToBroker(arrived), 0, [](const Ipc::CallEvent&) {}));
   }
 
@@ -532,6 +616,7 @@ private:
   std::map<std::tuple<std::size_t, std::size_t, Encoding::ConnectionId, std::size_t>, std::map<std::uint32_t, Bytes>> m_pieces;
   std::optional<HouseholdIdentity> m_identity;
   std::unique_ptr<Session::Endpoint> m_endpoint;
+  std::size_t m_peerCount = 0;
   std::map<Session::RequestId, Stranger::Request*> m_requests;
 };
 

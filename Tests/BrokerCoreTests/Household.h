@@ -3,6 +3,9 @@
 // An identity made for the tests, with every key in it: two root keys, a home machine at the center, a node at the edge
 // and a laptop, and one task whose objects they work on. It is made with the real encodings and real signatures, so a
 // test changes one thing and sees what the broker makes of it.
+//
+// The task is marked not sensitive, by a root key of the tests, so that the edge may host its objects. What becomes of a
+// task that is sensitive is for the tests of approvals.
 #pragma once
 
 #include "BrokerCore/KeyLog.h"
@@ -11,6 +14,7 @@
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
+#include "Encoding/Approval.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -135,6 +139,10 @@ struct Terms
   std::vector<Encoding::Caveat> caveats = {};
   std::optional<Encoding::Delegation> authority = {};
   std::optional<Principal> issuer = {}; // where that is not the signing device
+  std::optional<Hash256> approval = {}; // for a hosting decision on a node: the household's own unless this names one
+  std::optional<Hash256> renewalOf = {};
+  Encoding::GivenAfter after = {};
+  bool isUnapproved = false; // it names none at all
 };
 
 class Household
@@ -157,7 +165,7 @@ public:
   /// What a device's signing chain holds, for a store to answer with.
   struct Chain
   {
-    std::vector<Hash256> items;
+    std::vector<Encoding::LinkedItem> items;
     Encoding::ItemLink end;
     Bytes signatures; // over the end
   };
@@ -170,6 +178,7 @@ public:
       Certify(devices[index], WALL_START - DAY, WALL_START + 365 * DAY);
     }
     MakeObjects();
+    released = Approved(task, Encoding::MarkNotSensitive{});
   }
 
   // ── Key events ──
@@ -204,7 +213,7 @@ public:
                                 .body = Encoding::SuspendDevice{
                                   .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record);
-    Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, name));
+    Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, Encoding::LinkKind::KeyEvent, name));
     return {.record = std::move(record), .signatures = std::move(signatures)};
   }
 
@@ -258,6 +267,12 @@ public:
                                    const Terms& _terms = {}) const
   {
     const Device& signer = devices[_signer];
+    std::optional<Hash256> approval = _terms.approval;
+    if (const Encoding::AddDevice* host = author->FindDevice(devices[_host].name);
+        host != nullptr && host->role == Encoding::DeviceRole::Node && !approval && !_terms.isUnapproved)
+    {
+      approval = Encoding::NameOf(released);
+    }
     return Signed(Encoding::CredentialKind::HostingDecision,
                   *Encoding::WriteHostingDecision({.object = _object,
                                                    .host = devices[_host].name,
@@ -265,8 +280,51 @@ public:
                                                    .signer = signer.Signer(),
                                                    .position = position,
                                                    .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
-                                                   .expiresAtNanoseconds = _terms.expiresAtNanoseconds}),
+                                                   .expiresAtNanoseconds = _terms.expiresAtNanoseconds,
+                                                   .after = _terms.after,
+                                                   .approval = approval,
+                                                   .renewalOf = _terms.renewalOf}),
                   signer.workingKey);
+  }
+
+  /// An approval with both its signatures: by a root key, and by the device that says it decides the task.
+  [[nodiscard]] Credential Approved(const Hash256& _task, const Encoding::ApprovalBody& _body, std::size_t _rootKey = 0,
+                                    std::size_t _signer = CENTER, std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR,
+                                    const Encoding::GivenAfter& _after = {}) const
+  {
+    const Device& signer = devices[_signer];
+    Credential credential{.kind = Encoding::CredentialKind::Approval,
+                          .item = *Encoding::WriteApproval({.task = _task,
+                                                            .approvedBy = rootKeys[_rootKey].Name(),
+                                                            .signer = signer.Signer(),
+                                                            .position = position,
+                                                            .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                                            .after = _after,
+                                                            .body = _body}),
+                          .signatures = {}};
+    credential.signatures = SignedByBoth(Encoding::NameOf(credential), rootKeys[_rootKey], signer.workingKey);
+    return credential;
+  }
+  [[nodiscard]] static Bytes SignedByBoth(const Hash256& _subject, const TestKey& _one, const TestKey& _other)
+  {
+    Encoding::SignatureRecord record = *Encoding::ReadSignatureRecord(_one.Sign(_subject));
+    record.groups.push_back(std::move(Encoding::ReadSignatureRecord(_other.Sign(_subject))->groups.front()));
+    std::ranges::sort(record.groups, {}, &Encoding::GroupSignature::keyGroup);
+    return *Encoding::WriteSignatureRecord(record);
+  }
+
+  /// The salt tells two apart that say the same.
+  [[nodiscard]] Credential Withdrawn(std::size_t _signer, const Encoding::WithdrawnMatter& _matter, std::vector<Hash256> _replaces = {},
+                                     std::uint8_t _salt = 1) const
+  {
+    const Device& signer = devices[_signer];
+    Hash256 salt{};
+    salt[0] = _salt;
+    std::ranges::sort(_replaces);
+    return Signed(
+      Encoding::CredentialKind::Withdrawal,
+      *Encoding::WriteApprovalWithdrawal({.signer = signer.Signer(), .salt = salt, .matter = _matter, .replaces = std::move(_replaces)}),
+      signer.workingKey);
   }
 
   [[nodiscard]] static Encoding::Credentials Together(std::vector<Credential> _items)
@@ -289,7 +347,7 @@ public:
                                            .body = _creation});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
     creations.emplace_back(name, std::move(change));
-    Extend(CENTER, name);
+    Extend(CENTER, name, Encoding::LinkKind::Change);
     return name;
   }
 
@@ -305,13 +363,13 @@ public:
     return objects;
   }
 
-  /// Puts an item on a device's chain, signed.
-  void Extend(std::size_t _device, const Hash256& _item)
+  /// Puts an item on a device's chain, signed. What it is has to be said, since it is in the link.
+  void Extend(std::size_t _device, const Hash256& _item, Encoding::LinkKind _kind)
   {
     Chain& chain = chains[_device];
     const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
-    chain.items.push_back(_item);
-    chain.end = {.number = place.number, .hash = Encoding::LinkOf(devices[_device].name, place, _item)};
+    chain.items.push_back({.kind = _kind, .name = _item});
+    chain.end = {.number = place.number, .hash = Encoding::LinkOf(devices[_device].name, place, _kind, _item)};
     chain.signatures = devices[_device].workingKey.Sign(chain.end.hash);
   }
 
@@ -370,6 +428,7 @@ public:
   Hash256 starter{};   // an active object of the task that calls the others
   Hash256 otherTask{}; // decided by the center too
   Hash256 stranger{};  // an object of the other task
+  Credential released; // marks the task not sensitive
 
 private:
   void MakeEvents()
@@ -423,5 +482,23 @@ private:
     return Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
   }
 };
+
+/// A household whose laptop is a second node.
+[[nodiscard]] inline Household WithNode(Encoding::NodePlace _place)
+{
+  Household house;
+  Household::Device node;
+  node.deviceKey = TestKey(60);
+  node.workingKey = TestKey(61);
+  node.name = house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
+                                                     .nodePlace = _place,
+                                                     .isInteractive = false,
+                                                     .signingKeys = node.deviceKey.Group(),
+                                                     .unwrappingKeys = Household::Wrapping(62)});
+  house.Certify(node, WALL_START - DAY, WALL_START + 365 * DAY);
+  house.devices[LAPTOP] = std::move(node);
+  house.chains[LAPTOP] = {};
+  return house;
+}
 
 } // namespace Neuron::BrokerCoreTests

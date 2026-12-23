@@ -182,6 +182,26 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeNode>& _serve) noexcept
+{
+  _archive.Bytes(_serve.call, 1, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeServed>& _served) noexcept
+{
+  _archive.Bytes(_served.answer, 1, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadForBackup>& _read) noexcept
+{
+  _archive.Bytes(_read.question, 1, SYNC_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRead>& _read) noexcept
+{
+  _archive.Bytes(_read.answer, 1, SYNC_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WritesRead>& _read) noexcept
 {
   _archive.List(_read.changes, 0, SERVICE_LIST_MAX,

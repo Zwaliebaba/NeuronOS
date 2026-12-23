@@ -192,6 +192,7 @@ Platform                ← the platform contract: headers that name no platform
 Encoding                ← references PCode, Crypto, CoreLibrary: the canonical encodings (ADR-042, ADR-043), and the calls
 │                         between the services (ADR-111)
 ├── Merge               ← references Encoding, PCode, Crypto, CoreLibrary: the merge types
+│   └── WorkspaceCore   ← and Merge: the workspace, tasks and names as merge objects (ADR-087)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
@@ -222,7 +223,9 @@ Tests/
 │                         Ipc, Session, Sync and the services SimulatedPlatform, and IpcTests and
 │                         LauncherCoreTests the real port too; SimulatedPlatformTests includes the one header of
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
-│                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066)
+│                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
+│                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
+│                         ObjectStoreCoreTests with stores that sync (ADR-087)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
@@ -394,17 +397,17 @@ python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE mu
 
 **R14 — No third-party code.** The C++ language, the MSVC toolset with its standard library and C runtime, and the Windows SDK, and nothing else: no NuGet package, no vcpkg port, no header-only library, no code copied in. Everything else that ends up in a NeuronCore executable or an app is written here: the compiler, the runtime, the cryptography, the NeuronCore protocol, the storage engine, and the routines a C library would provide to an app, which cannot link the platform's. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 
-**The platform is the floor.** A port may call what Windows itself documents and ships — its system libraries, its sockets, its key store — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)). `RuntimeLibrary` is left at MSBuild's default, the C runtime as a DLL, until installing is designed ([`Design/Platform.md`](Design/Platform.md#deferred)); that default needs the Visual C++ redistributable on a machine, which is a thing installed beside, so it is a known open point and not a decision.
+**The platform is the floor.** A port may call what Windows itself documents and ships — its system libraries, its sockets, its key store as far as R15 allows — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)). `RuntimeLibrary` is left at MSBuild's default, the C runtime as a DLL, until installing is designed ([`Design/Platform.md`](Design/Platform.md#deferred)); that default needs the Visual C++ redistributable on a machine, which is a thing installed beside, so it is a known open point and not a decision.
 
 **It binds what we ship, not what a development tool needs.** Python, clang-format and clang-tidy never ship, so a script under `Build/` that needs a Python package does not reopen this rule. Third-party *content* — fonts, icons, sounds — is a different question, and it is the owner's: anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
 
 **Write from the specification, not from someone else's implementation.** Reading other implementations to understand a specification is how anyone learns one. Code transcribed from another implementation is still that implementation's code, under its licence, whatever its variables are called now.
 
-**R15 — Cryptography is written here, and held to a higher bar than the rest.** R14 includes cryptography, by the owner's choice: the platform's own cryptographic library is not used for it. Nothing here makes hand-written cryptography safe, but these rules make it checkable:
+**R15 — Cryptography is written here, and held to a higher bar than the rest.** R14 includes cryptography, by the owner's choice: the platform's own cryptographic library is not used for it. **One narrow exception** *(owner, 2026-12-23)*: a port may use Windows's key store for a key made inside the TPM that never leaves it, and never for a key that Windows holds in software ([ADR-105](Design/ADR/ADR-105-reaching-the-tpm-through-windows.md)). Nothing here makes hand-written cryptography safe, but these rules make it checkable:
 
 - **Algorithms are chosen by ADR**, from published and analyzed ones. There are no home-made constructions, and no home-made protocol where a published, analyzed one does the job.
 - **Constant time.** No branch, loop bound or memory index depends on a secret. MACs, hashes and tags are compared with a constant-time comparison and never with `memcmp`, `std::equal` or `==` on a container. Review checks for this specifically, and `CryptoTests` checks it of the optimized machine code: a primitive that handles a secret is added to `Tests/CryptoTests/SecretOperations.cpp` ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)).
-- **Known answers first.** Before anything calls new cryptographic code, the unit suite runs it against the specification's own published test vectors. It also runs negative tests: a tampered ciphertext, a wrong key and a truncated tag must all be rejected. Where Windows has the primitive too, the suite compares the two on random inputs ([ADR-100](Design/ADR/ADR-100-comparing-with-the-platforms-cryptography.md)). Nothing that ships calls Windows's.
+- **Known answers first.** Before anything calls new cryptographic code, the unit suite runs it against the specification's own published test vectors. It also runs negative tests: a tampered ciphertext, a wrong key and a truncated tag must all be rejected. Where Windows has the primitive too, the suite compares the two on random inputs ([ADR-100](Design/ADR/ADR-100-comparing-with-the-platforms-cryptography.md)). Nothing that ships calls Windows's, apart from the exception above.
 - **Secrets are wiped** with a wipe the optimizer cannot remove, written here and tested, as soon as they are no longer needed. A secret is never held in a `std::string` or a `std::vector`, whose storage is freed unwiped.
 - **Randomness comes from the platform's generator**, through the port, and never from a timestamp, a counter, an address or `<random>`.
 - **Cryptography is its own project**, small and depending on nothing but the library, so that it can be audited as one unit.
@@ -474,11 +477,12 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has five jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has six jobs:
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → `RunClangTidy.py` over the whole tree |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
+| **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
 | **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, every other suite in the other |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |

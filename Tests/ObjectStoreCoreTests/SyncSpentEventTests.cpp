@@ -31,6 +31,14 @@ namespace
   return SyncWorld::ResultsOf<Encoding::EntriesCommitted>(committed) != nullptr;
 }
 
+[[nodiscard]] bool CommitCredential(SyncWorld& _world, std::size_t _node, const Encoding::Credential& _credential)
+{
+  const auto committed =
+    _world.Ask(_node, Encoding::BrokerToStore{Encoding::CommitEntries{
+                        {Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {_credential}}))}}}});
+  return SyncWorld::ResultsOf<Encoding::EntriesCommitted>(committed) != nullptr;
+}
+
 /// Has a machine's device suspend another: the one key event that is a link of a chain. Nothing if the machine went
 /// down over it.
 /// It rests on the events that added its signer and `_suspended`, and on nothing else.
@@ -45,7 +53,7 @@ namespace
      .body = Encoding::SuspendDevice{
        .signer = {.device = author.Device(), .certificate = Name(0x12)}, .place = place, .device = _suspended, .cut = {}}}));
   const Hash256 name = KeyEventName(event);
-  const Hash256 link = Encoding::LinkOf(author.Device(), place, name);
+  const Hash256 link = Encoding::LinkOf(author.Device(), place, Encoding::LinkKind::KeyEvent, name);
   const auto committed = _world.Ask(_node, Encoding::BrokerToStore{Encoding::CommitEntries{
                                              {Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(link)}}}});
   if (SyncWorld::ResultsOf<Encoding::EntriesCommitted>(committed) == nullptr)
@@ -234,6 +242,58 @@ public:
     Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
     Assert::IsTrue(pair.world.Index(0)->HoldsRecord(suspension));
     Assert::AreEqual(std::uint64_t{2}, pair.ShownCount(KeyEventName(spent)));
+  }
+
+  TEST_METHOD(ReviewACredentialThatWasSetAsideIsShownAgainWhenItsDeviceIsKnown)
+  {
+    Strangers pair(36);
+    const Encoding::Credential certificate = SomeCertificate(0x41);
+    const Hash256 name = Encoding::NameOf(certificate);
+    Assert::IsTrue(CommitCredential(pair.world, 1, certificate));
+    pair.world.NodeAt(0).credentialsSpentUntil[name] = KeyEventName(pair.bringsBack);
+    pair.Meet();
+    const std::uint64_t readBefore = pair.world.NodeAt(0).logsReadCount;
+    pair.world.RunFor(5 * MINUTE);
+    Assert::IsFalse(pair.world.Index(0)->HoldsRecord(name));
+    Assert::IsTrue(pair.world.NodeAt(0).logsReadCount > readBefore, L"what is set aside keeps a round from counting");
+
+    Assert::IsTrue(CommitEvent(pair.world, 1, pair.bringsBack));
+    Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(name));
+  }
+
+  TEST_METHOD(ReviewACredentialIsShownAgainWhenTheEventComesWhileCredentialsAreRead)
+  {
+    // The first certificate was set aside. While a later page of the credentials is under way, this device's own broker
+    // commits the event that makes the first one count, as it does when a person adds a device here.
+    Strangers pair(37);
+    const Encoding::Credential first = SomeCertificate(0x41);
+    const Encoding::Credential second = SomeCertificate(0x42);
+    const Hash256 firstName = Encoding::NameOf(first);
+    const Hash256 secondName = Encoding::NameOf(second);
+    Assert::IsTrue(CommitCredential(pair.world, 1, first));
+    Node& node = pair.world.NodeAt(0);
+    node.credentialsSpentUntil[firstName] = KeyEventName(pair.bringsBack);
+    pair.Meet();
+    pair.world.RunFor(5 * MINUTE);
+    Assert::IsFalse(pair.world.Index(0)->HoldsRecord(firstName));
+
+    bool isCommitted = false;
+    node.rewriteAnswer = [&node, &pair, &secondName, &isCommitted](const Bytes&, Bytes _answer)
+    {
+      if (!isCommitted && !std::ranges::search(_answer, secondName).empty())
+      {
+        isCommitted = true;
+        node.calls.push_back(Encoding::BrokerToStore{Encoding::CommitEntries{
+          {Encoding::CommitKeyEvent{pair.bringsBack}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(pair.bringsBack))}}}});
+      }
+      return _answer;
+    };
+    Assert::IsTrue(CommitCredential(pair.world, 1, second));
+    pair.world.RunFor(10 * MINUTE);
+    Assert::IsTrue(isCommitted && pair.world.Index(0)->HoldsRecord(KeyEventName(pair.bringsBack)));
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(secondName));
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(firstName), L"a certificate that counts now is never asked for again");
   }
 
   TEST_METHOD(DevicesThatKeepDifferentEventsHoldTheSameChangesThroughLossCutsAndCrashes)
