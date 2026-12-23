@@ -29,14 +29,20 @@ using Encoding::EncodingFault;
   return {.host = Name(0x92), .objects = {Name(0x91), Name(0x94)}, .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
 }
 
-[[nodiscard]] Approval SampleApproval(Encoding::ApprovalBody&& _body)
+[[nodiscard]] Approval SampleApproval(Encoding::ApprovalBody&& _body, Encoding::GivenAfter&& _after = {})
 {
   return {.task = Name(0x93),
           .approvedBy = RootKey(),
           .signer = Signer(),
           .position = Position(),
           .issuedAtNanoseconds = START_NANOSECONDS,
+          .after = std::move(_after),
           .body = std::move(_body)};
+}
+
+[[nodiscard]] Encoding::ApprovalWithdrawal SampleWithdrawal(const Encoding::WithdrawnMatter& _matter)
+{
+  return {.signer = Signer(), .issuedAtNanoseconds = START_NANOSECONDS, .matter = _matter};
 }
 
 [[nodiscard]] std::vector<Crypto::Hash256> Names(std::size_t _count)
@@ -71,9 +77,12 @@ public:
     RequireSample(SAMPLE_ALLOW_HOSTING, SAMPLE_ALLOW_HOSTING_HASH, Crypto::HashKind::Approval, SampleApproval(SampleHosting()),
                   Encoding::WriteApproval, Encoding::ReadApproval);
     RequireSample(SAMPLE_MARK_NOT_SENSITIVE, SAMPLE_MARK_NOT_SENSITIVE_HASH, Crypto::HashKind::Approval,
-                  SampleApproval(Encoding::MarkNotSensitive{}), Encoding::WriteApproval, Encoding::ReadApproval);
-    RequireSample(SAMPLE_WITHDRAWAL, SAMPLE_WITHDRAWAL_HASH, Crypto::HashKind::Withdrawal,
-                  Encoding::ApprovalWithdrawal{.signer = Signer(), .names = {Name(0x95), Name(0x96)}}, Encoding::WriteApprovalWithdrawal,
+                  SampleApproval(Encoding::MarkNotSensitive{}, {Name(0x95), Name(0x96)}), Encoding::WriteApproval, Encoding::ReadApproval);
+    RequireSample(SAMPLE_TASK_IS_SENSITIVE, SAMPLE_TASK_IS_SENSITIVE_HASH, Crypto::HashKind::Withdrawal,
+                  SampleWithdrawal(Encoding::TaskIsSensitive{Name(0x93)}), Encoding::WriteApprovalWithdrawal,
+                  Encoding::ReadApprovalWithdrawal);
+    RequireSample(SAMPLE_OBJECT_IS_STOPPED, SAMPLE_OBJECT_IS_STOPPED_HASH, Crypto::HashKind::Withdrawal,
+                  SampleWithdrawal(Encoding::ObjectIsStopped{.object = Name(0x91), .host = Name(0x92)}), Encoding::WriteApprovalWithdrawal,
                   Encoding::ReadApprovalWithdrawal);
   }
 
@@ -96,12 +105,22 @@ public:
     hosting.objects.clear();
     Assert::IsFalse(Encoding::WriteApproval(SampleApproval(std::move(hosting))).has_value());
 
-    Encoding::ApprovalWithdrawal withdrawal{.signer = Signer(), .names = Names(Encoding::WITHDRAWN_NAMES_MAX)};
-    Assert::IsTrue(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
-    withdrawal.names = Names(Encoding::WITHDRAWN_NAMES_MAX + 1);
-    Assert::IsFalse(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
-    withdrawal.names.clear();
-    Assert::IsFalse(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
+    const auto isWritten = [](std::size_t _count)
+    { return Encoding::WriteApproval(SampleApproval(Encoding::MarkNotSensitive{}, Names(_count))).has_value(); };
+    Assert::IsTrue(isWritten(Encoding::GIVEN_AFTER_MAX));
+    Assert::IsFalse(isWritten(Encoding::GIVEN_AFTER_MAX + 1));
+    RequireFault(EncodingFault::NotInOrder,
+                 Encoding::WriteApproval(SampleApproval(Encoding::MarkNotSensitive{}, {Name(0x96), Name(0x95)})));
+  }
+
+  // Every list at its longest, so that nothing that may be asked for turns out not to fit.
+  TEST_METHOD(TheLongestApprovalIsWritten)
+  {
+    Encoding::AllowHosting hosting = SampleHosting();
+    hosting.objects = Names(Encoding::APPROVED_OBJECTS_MAX);
+    Approval approval = SampleApproval(std::move(hosting), Names(Encoding::GIVEN_AFTER_MAX));
+    approval.position = Names(Encoding::LOG_POSITION_EVENTS_MAX);
+    Assert::IsTrue(Encoding::WriteApproval(approval).has_value());
   }
 
   TEST_METHOD(RequestsAboutATask)

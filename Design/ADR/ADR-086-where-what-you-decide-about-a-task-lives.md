@@ -30,16 +30,29 @@ judged beside tokens and hosting decisions, as *credentials*.
 - **An approval** (`Encoding/Approval.h`, hash kind 28) names the task and the root key that gave it. It says one of two
   things: a node may host these objects until a date, or the task is not sensitive. It carries two signatures over the
   same hash: the root key's, and that of the device that decides the task.
-- **A withdrawal** (hash kind 29) names what it ends, approvals and hosting decisions, by their hashes and for good.
+- **A withdrawal** (hash kind 29) says what it is about and when it was made. It is about a task, which is sensitive, or
+  about an object on a host, which it hosts no more. It ends everything of that kind that was given before it.
 
 **A task is sensitive unless an approval that counts says otherwise.** So the default is the safe one. To mark a task
-sensitive is to withdraw every approval that marked it not sensitive. To mark it not sensitive again is a new approval
-with a hash of its own, which the old withdrawal does not name.
+sensitive is to withdraw every approval that marked it not sensitive, **also those this device has not heard of**. To mark
+it not sensitive again is a new approval, which says that it was given after the withdrawal.
 
-**That is why nothing has to be ordered.** An approval counts if it is held and no withdrawal of it is held. The same
-approvals and withdrawals give the same answer in every order of arrival, a withdrawal that comes first included. Two
-devices that act on different views differ only in what one has not heard yet, and what it has not heard is ended by the
-approval's date if by nothing else.
+**A withdrawal ends an approval unless one of these holds:**
+
+1. **The approval names it.** An approval lists the withdrawals about the same matter that the deciding device had heard of
+   when it was drafted. Whoever gave it knew of them.
+2. **The approval names the removal of the device that withdrew.** A device that was removed may have signed withdrawals
+   that nobody has seen. They end nothing that was given since.
+3. **The approval is dated more than a day after it.** Devices' clocks may differ by up to a day
+   ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)): an item dated further ahead is not taken. So up to a day
+   after a withdrawal it is in doubt which came first, and in doubt the task is sensitive.
+
+The same holds for a hosting decision and what is about its object and host. A renewal is judged by the decision you made,
+which it names and which has to be there: its own date says nothing about when you decided.
+
+**That is why nothing has to be ordered.** The same approvals and withdrawals give the same answer in every order of
+arrival, a withdrawal that comes first included. Of a device's withdrawals about one matter only the latest is held, since
+it ends all that the earlier ones do. One dated more than a day ahead waits until its time comes near.
 
 | | Who signs | Ends |
 |---|---|---|
@@ -53,8 +66,13 @@ refused. [Workspace.md](../Workspace.md#sensitivity) said that the deciding devi
 now holds for marking it not sensitive. Marking it sensitive needs no deciding device, works offline, and protects on
 each device from the moment that device hears of it.
 
-**A withdrawal always finds room.** The broker holds a limited number of credentials. It keeps 1,024 places and 8 MiB of
-them for withdrawals alone, so approvals and tokens can't fill the place of what ends them.
+**What you withdraw always finds room.** The broker holds a limited number of credentials. Withdrawals have a room beside
+that, and **each device has its own**: 4,096 matters and 2 MiB. So neither approvals and tokens nor a device that was taken
+over can fill the place that this device's withdrawals need. None is made about a task or an object that is not there. What
+gives needs room too: without it, an approval or a decision is refused with 203 and not kept.
+
+**An approval that was signed is taken for a day.** Whoever has it signed could say that the touch failed and keep it back.
+Handed in later than a day, it is refused. Within the day, a withdrawal that came after it ends it.
 
 ### One task, one sensitivity
 
@@ -79,9 +97,6 @@ the same on every device from the key log alone ([ADR-050](ADR-050-what-the-brok
 are not in that log. So a write by a node whose approval has ended is still admitted as an entry of its chain. What the
 node loses is its hosting: it is handed no key, no call and no new version. A deciding device that was taken over could
 sign a decision without an approval and have a node's writes counted. It could make the same writes itself.
-
-**A withdrawn hosting decision ends its renewals too.** Each renewal names the decision you made, and to withdraw that
-one ends every later one, also one that whoever withdrew it had not heard of.
 
 ### Two checks that are open
 
@@ -116,10 +131,19 @@ signature and added another could make an approval outlive its key.
   to host has one. Marking a task not sensitive has none, since what it released is out already.
 - **When the deciding device is removed, its approvals end.** The device that takes its place needs a new touch for each,
   and lets nodes host anew. The other way, taking over approvals of a device that was perhaps stolen, was not chosen.
+- **An approval given within a day of a withdrawal it did not know of is ended by it**, once that arrives. If the laptop
+  marked a task sensitive this morning without a network, a touch at your desk this afternoon has to be given again. The
+  other choice was to believe the clocks, and then a laptop whose clock is behind fails to take back.
+- **A device whose clock is more than a day behind the others takes back less**: an approval it has not heard of, dated more
+  than a day after, stands. Such a device takes nothing that the others sign now, so it hardly works at all.
+- **A store put back to an older state brings an approval back** on that device, until a round of sync with one that holds
+  the withdrawal. If no other had it yet, the withdrawal is lost, although it was answered as done.
+- **Names of removals are never dropped from new approvals and decisions.** Each names every removed home and cache device,
+  32 bytes for each. Beyond 128 names, removals and withdrawals together, nothing more is given.
 - **Hosting is approved for a list of objects and withdrawn as a whole.** To take one object of ten from a node ends the
   approval for all ten, and the answer says which stopped.
-- **A home device of yours that was taken over can end any approval**, over and over. That stops work and lets nothing
-  out. Its flood of withdrawals is bounded by what the broker holds, and it can fill the room kept for them.
+- **A home device of yours that was taken over can end any approval**, over and over, until you remove it. That stops work
+  and lets nothing out. What you approve after its removal stands.
 - **Budgets, export decisions and the effects journal are not here** (P28). Those do need an order, because two devices
   must not both spend the same money.
 
@@ -127,10 +151,13 @@ signature and added another could make an approval outlive its key.
 
 On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework.
 
-- `BrokerCoreTests`, `ApprovalTests`: every order of arrival of an approval, its withdrawal, a second approval and a
-  hosting decision gives the task one sensitivity, right after each step. A rented node is refused a sensitive task when
+- `BrokerCoreTests`, `ApprovalTests`: every order of arrival of an approval, two withdrawals, an approval given after them
+  and a hosting decision gives the task one sensitivity, right after each step. A rented node is refused a sensitive task when
   this device signs, when it judges another's decision and when the runtime asks. A decision is refused after its approval's date,
   after a withdrawal, and once the key is removed.
+- `ApprovalTests` and `TaskDecisionsTests` hold what a review from an attacker's side found on 2026-12-23, by another
+  session of the same kind of author and not by the independent expert: a withdrawal that named only what its device had
+  heard of, an approval kept back for a month, a full book, and a short decision renewed every 30 seconds.
 - `BrokerCoreTests`, `ApproverSignatureTests`: which signature approves. The security key's were made by the test; no real
   key has signed an approval.
 - `EncodingTests` and `EncodingFuzz`: samples of each record from the second writer, and a reader's entry for each.

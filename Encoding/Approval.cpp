@@ -14,15 +14,28 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _approval.signer);
   DescribeLogPosition(_archive, _approval.position, _approval.signer.device);
   DescribeTime(_archive, _approval.issuedAtNanoseconds);
+  DescribeNames(_archive, _approval.after, 0, GIVEN_AFTER_MAX);
   DescribeChoice(_archive, _approval.body);
   const auto* allowed = std::get_if<AllowHosting>(&_approval.body);
   _archive.Require(allowed == nullptr || _approval.issuedAtNanoseconds < allowed->expiresAtNanoseconds, EncodingFault::TimeOutOfRange);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TaskIsSensitive>& _matter) noexcept
+{
+  DescribeName(_archive, _matter.task);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectIsStopped>& _matter) noexcept
+{
+  DescribeName(_archive, _matter.object);
+  DescribeName(_archive, _matter.host);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept
 {
   Describe(_archive, _withdrawal.signer);
-  DescribeNames(_archive, _withdrawal.names, 1, WITHDRAWN_NAMES_MAX);
+  DescribeTime(_archive, _withdrawal.issuedAtNanoseconds);
+  DescribeChoice(_archive, _withdrawal.matter);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteApproval(const Approval& _approval) noexcept
