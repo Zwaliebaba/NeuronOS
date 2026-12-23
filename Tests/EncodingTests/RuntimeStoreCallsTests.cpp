@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -35,6 +36,18 @@ void RequireAnswer(std::string_view _hex, const Answer& _answer)
   return {.set = TwoKeptValues(), .forget = {Name(0x03), Name(0x04)}};
 }
 
+[[nodiscard]] Encoding::StatePinned SamplePinned()
+{
+  return {.tasks = {{.task = Name(0x71), .objects = {Name(0x61), Name(0x68)}}, {.task = Name(0x72), .objects = {}}},
+          .pinnedBytesMax = std::uint64_t{1} << 30u,
+          .recentBytesMax = std::uint64_t{1} << 28u};
+}
+
+[[nodiscard]] Encoding::OfflineStateRead SampleReady()
+{
+  return {.state = Encoding::OfflineState::Ready, .neededCount = 7, .readyCount = 7, .missingKeys = {}};
+}
+
 } // namespace
 
 TEST_CLASS(RuntimeStoreCallsTests)
@@ -52,6 +65,8 @@ public:
     RequireRequest(SAMPLE_RUNTIME_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x01)});
     RequireRequest(SAMPLE_RUNTIME_LISTS_KEPT_VALUES, Encoding::ListKeptValues{.after = Name(0x01)});
     RequireRequest(SAMPLE_READ_SYNC_STATE, Encoding::ReadSyncState{.object = Name(0x68), .devices = {Name(0x14), Name(0x11)}});
+    RequireRequest(SAMPLE_STATE_PINNED, SamplePinned());
+    RequireRequest(SAMPLE_READ_OFFLINE_STATE, Encoding::ReadOfflineState{.task = Name(0x71)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -69,6 +84,12 @@ public:
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUES_LISTED,
                   Done<Answer>(Encoding::KeptValuesListed{.names = {Name(0x01), Name(0x02)}, .isLast = true}));
     RequireAnswer(SAMPLE_SYNC_STATE_READ, Done<Answer>(Encoding::SyncStateRead{.heldCount = 5, .missingCounts = {2, 0}}));
+    RequireAnswer(SAMPLE_PINNED_STATED, Done<Answer>(Encoding::PinnedStated{}));
+    RequireAnswer(SAMPLE_READY_OFFLINE_READ, Done<Answer>(SampleReady()));
+    Encoding::OfflineStateRead missing = SampleReady();
+    missing.state = Encoding::OfflineState::KeyMissing;
+    missing.missingKeys = {{.object = Name(0x68), .epoch = Name(0xA2)}};
+    RequireAnswer(SAMPLE_KEY_MISSING_OFFLINE_READ, Done<Answer>(missing));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)
@@ -85,6 +106,38 @@ public:
                   Encoding::WriteStoreToRuntime, Encoding::ReadStoreToRuntime);
     RequireSample(SAMPLE_SYNC_STATE_CHANGE_TAKEN, Done<Encoding::StoreToRuntimeAnswer>(Encoding::SyncStateChangeTaken{}),
                   Encoding::WriteStoreToRuntimeAnswer, Encoding::ReadStoreToRuntimeAnswer);
+  }
+
+  TEST_METHOD(TheChangeOfAnOfflineStateIsTheKnownBytes)
+  {
+    RequireSample(SAMPLE_OFFLINE_STATE_CHANGED, Encoding::StoreToRuntime{Encoding::OfflineStateChanged{.task = Name(0x71)}},
+                  Encoding::WriteStoreToRuntime, Encoding::ReadStoreToRuntime);
+    RequireSample(SAMPLE_OFFLINE_STATE_CHANGE_TAKEN, Done<Encoding::StoreToRuntimeAnswer>(Encoding::OfflineStateChangeTaken{}),
+                  Encoding::WriteStoreToRuntimeAnswer, Encoding::ReadStoreToRuntimeAnswer);
+  }
+
+  TEST_METHOD(ReadyIsSaidOnlyOfATaskThatLacksNothing)
+  {
+    const auto refuse = [](const Encoding::OfflineStateRead& _read)
+    { RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToStoreAnswer(Done<Answer>(_read))); };
+    Encoding::OfflineStateRead read = SampleReady();
+    read.readyCount = 6;
+    refuse(read);
+    read.readyCount = 8;
+    refuse(read);
+    read = SampleReady();
+    read.missingKeys = {{.object = Name(0x68), .epoch = Name(0xA2)}};
+    refuse(read);
+    read.missingKeys.clear();
+    read.state = Encoding::OfflineState::KeyMissing;
+    refuse(read);
+  }
+
+  TEST_METHOD(ThePinnedObjectsOfATaskAreInOrder)
+  {
+    Encoding::StatePinned pinned = SamplePinned();
+    std::swap(pinned.tasks[0].objects[0], pinned.tasks[0].objects[1]);
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteRuntimeToStore(pinned));
   }
 
   TEST_METHOD(ASyncStateIsOfSomeDeviceAndLacksNoMoreThanThereIs)

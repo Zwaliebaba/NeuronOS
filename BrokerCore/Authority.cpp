@@ -49,6 +49,32 @@ Authority::Authority(const KeyLog& _log, const CredentialBook& _credentials, Cre
     m_clock(_clock),
     m_orders(_orders)
 {
+  m_orders.SetLine([this](const Crypto::Hash256& _object) { return LineOf(_object); });
+}
+
+std::vector<LineMember> Authority::LineOf(const Crypto::Hash256& _object) const noexcept
+{
+  std::vector<LineMember> line;
+  const Encoding::CreateObject* creation = m_creations.Find(_object);
+  const Crypto::Hash256* decider = creation != nullptr ? DeciderOf(*creation) : nullptr;
+  if (decider == nullptr)
+  {
+    return line;
+  }
+  // The device the creation names, and each heir after it. No device is in a line twice, so it ends.
+  Crypto::Hash256 device = *decider;
+  while (line.size() < LINE_MEMBERS_MAX && std::ranges::find(line, device, &LineMember::device) == line.end())
+  {
+    const Rules::Heir heir = Rules::HeirOf(m_log.Judged(), device);
+    if (!heir.isNamed)
+    {
+      line.push_back({.device = device, .countsThrough = std::numeric_limits<std::uint64_t>::max()});
+      break;
+    }
+    line.push_back({.device = device, .countsThrough = heir.start.number});
+    device = heir.device;
+  }
+  return line;
 }
 
 std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const Encoding::Principal& _holder, const Crypto::Hash256& _device,
@@ -713,6 +739,12 @@ HeldOrder* Authority::JudgedOrderOf(const Crypto::Hash256& _object, const Crypto
   for (const auto& [device, items] : chainsHeld)
   {
     chains.push_back({.device = device, .items = items});
+  }
+  // What was passed over is no decision: of a device outside the line it is refused, and of a removed device above
+  // its heir's start it is held for the person to look at.
+  for (const auto& [name, passed] : order->passedOver)
+  {
+    order->standings[name] = passed.isOfLine ? Rules::EntryStanding::Held : Rules::EntryStanding::Refused;
   }
   order->judgment = Rules::JudgeOrder(m_log.Judged(), _firstDecider, chains, entries);
   for (std::size_t index = 0; index < judged.size(); ++index)

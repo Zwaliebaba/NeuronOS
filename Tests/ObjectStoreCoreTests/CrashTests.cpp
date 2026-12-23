@@ -159,12 +159,13 @@ struct EntryFinder
     {
       const auto* change = index.FindChange(write);
       Assert::IsTrue(change != nullptr);
-      const Bytes* bytes = index.FindItem(Encoding::ItemKind::Manifest, change->manifest.value_or(Hash256{}));
-      Assert::IsNotNull(bytes, L"a change is there without its manifest");
-      const auto manifest = Encoding::ReadManifest(*bytes);
+      const auto bytes = ItemIn(_records, index, Encoding::ItemKind::Manifest, change->manifest.value_or(Hash256{}));
+      Assert::IsTrue(bytes.has_value(), L"a change is there without its manifest");
+      const auto manifest = Encoding::ReadManifest(bytes.value_or(Bytes{}));
+      Assert::IsTrue(manifest.has_value());
       for (const Encoding::ManifestChunk& chunk : manifest->chunks)
       {
-        Assert::IsNotNull(index.FindItem(Encoding::ItemKind::Chunk, chunk.address), L"a change is there without a chunk");
+        Assert::IsTrue(ItemIn(_records, index, Encoding::ItemKind::Chunk, chunk.address).has_value(), L"a change is there without a chunk");
       }
     }
   }
@@ -204,6 +205,11 @@ struct EntryFinder
   const Encoding::Credential certificate = SomeCertificate(0x41);
   broker({second.entry, signedChange(second), Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {certificate}}))}});
   readChain();
+  // What it has to read back, some of it while it is still on its way to the disk.
+  script.emplace_back(Encoding::RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}});
+  script.emplace_back(
+    Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = one, .object = creation.name}});
+  script.emplace_back(Encoding::BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
   broker({device.Link(0x42), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Runtime, {Name(0x04), {4}}}});
   const MadeChange third = device.Write(creation.name, {second.name}, {two}, Name(0x73));
   broker({third.entry, signedChange(third), Encoding::CommitServedIntent{Served(0x73)}});

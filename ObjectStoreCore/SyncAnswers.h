@@ -6,11 +6,14 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ChainShape.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Sync/SyncMessage.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <vector>
 
@@ -40,6 +43,9 @@ private:
   Sync::RecordDigest m_credentialDigest;
 };
 
+/// What an item that a change leads to is stored as.
+[[nodiscard]] Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept;
+
 /// An answer, and the objects it carries something of: the identity broker's egress check goes by those
 /// (Encoding/BrokerStoreCalls.h).
 struct SyncServed
@@ -51,7 +57,8 @@ struct SyncServed
 
 /// `_places` has caught up with the index. `_shared` is what this device and the asking one share: a change of
 /// anything else is given as a link, and nothing it leads to is given at all (ADR-118).
+/// While `_reading` lacks something, this is no answer (ObjectStoreCore/StoreAnswers.h).
 [[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                                    const SharedObjects& _shared) noexcept;
+                                    const SharedObjects& _shared, ItemReading& _reading) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

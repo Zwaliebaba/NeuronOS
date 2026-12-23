@@ -212,11 +212,11 @@ objects can still see:
 
 Content, names and the structure inside objects stay hidden from all three.
 
-**Sizes can name content.** Chunks are cut where the content says, so a file that somebody else
-also has — a published document, a component — is cut the same way everywhere. The run of its
-chunk sizes can then show a storage node that you hold it, with nothing decrypted. Making the cut
-depend on the object's key, and padding sizes, is deferred with the chunking algorithm
-([Deferred](#deferred)).
+**Sizes can name content.** If chunks were cut in the same places for everybody, a file that somebody
+else also has, such as a published document, would show in the run of its chunk sizes that you hold it, with
+nothing decrypted. So a secret of the object decides where a blob is cut, and its size is padded to one of
+a few. How large it is, roughly, still shows, and so does the exact size of content small enough for one chunk
+([ADR-081](ADR/ADR-081-how-large-content-is-cut.md)).
 
 ## Durability
 
@@ -265,6 +265,8 @@ The vision's thesis is that the machine is a cache, and devices take one of thre
   manifest. Until then it shows how far along it is.
 - **Pinning has a budget.** Each device has a storage budget for pinning. A task that doesn't fit is
   shown as *not ready offline* on that device, plainly, rather than half-pinned in silence.
+- **A cache device drops only what a home device has shown that it holds.** What was used longest ago goes first, and
+  never what is pinned ([ADR-117](ADR/ADR-117-what-a-cache-device-keeps.md)).
 - A cache device that needs an object it doesn't hold fetches it **by hash from any reachable
   device**.
 - If no device holding it is reachable, the request fails with a visible **"not available
@@ -461,9 +463,8 @@ changes arrive can't change the value.
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **Algorithms.** The chunking algorithm and its parameters: whether the cut depends on a key of the
-  object, and whether sizes are padded
-  ([What encryption doesn't hide](#what-encryption-doesnt-hide)). The encryption, which also commits
+- **Algorithms**, by now all decided: where a blob is cut is
+  [ADR-081](ADR/ADR-081-how-large-content-is-cut.md). The encryption, which also commits
   to its key, is [ADR-038](ADR/ADR-038-encrypting-what-is-stored.md), and the key wrapping
   [ADR-039](ADR/ADR-039-wrapping-a-key.md).
 - **Encodings and formats.** The exact format of heads and backup manifests. Changes and

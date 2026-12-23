@@ -4,6 +4,7 @@
 // follow, and reads back what it holds. It outlives the machine that is switched off, and what it has taken is durable.
 #pragma once
 
+#include "Encoding/BackupReading.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -14,6 +15,7 @@
 #include "Tests/BrokerCoreTests/Household.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <optional>
 #include <utility>
@@ -72,16 +74,23 @@ public:
   std::map<Hash256, Bytes> runtimeValues;
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
-  std::map<Hash256, std::vector<Bytes>> writes; // of each object, as they came; a test adds what other devices wrote
-  std::map<Hash256, Hash256> statedHeads;       // by object, as the broker stated them
-  std::vector<Hash256> inheritedHeads;          // of each write that came with one
-  std::map<Hash256, std::uint64_t> heldThrough; // by device: how far its items are held, where that is not all of them
+  std::map<Hash256, std::vector<Bytes>> writes;  // of each object, as they came; a test adds what other devices wrote
+  std::map<Hash256, Hash256> statedHeads;        // by object, as the broker stated them
+  std::optional<Crypto::Hash256> statedSelf;     // as the broker stated it last
+  std::vector<Encoding::DeviceHeir> statedHeirs; // and these
+  std::vector<Hash256> inheritedHeads;           // of each write that came with one
+  std::map<Hash256, std::uint64_t> heldThrough;  // by device: how far its items are held, where that is not all of them
   std::vector<Encoding::ServedIntent> served;
   std::map<Hash256, Bytes> epochs;                     // the records, by name
   std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
   std::map<std::pair<Hash256, Hash256>, Bytes> grants; // by epoch and key group
   std::vector<Encoding::DropKeyEvents> drops;          // as the broker asked for them, taken or not
   std::size_t commitCount = 0;
+  /// What a storage node's store answers, in a test that has one (ADR-082).
+  std::function<Encoding::BrokerToStoreAnswer(const Encoding::ServeNode&)> serveNode;
+  /// What the store answers a device's backup that asks what it holds. Without it the store holds nothing to back up.
+  std::function<Encoding::BackupAnswer(const Encoding::BackupQuestion&)> readForBackup;
+  std::size_t backupQuestionCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
   /// It takes no credentials, as a store without room.
@@ -90,6 +99,9 @@ public:
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
+  /// The event at this place is dropped once the key events were read from for the first time after this was set.
+  std::optional<std::size_t> droppedAfterFirstRead;
+  mutable std::size_t keyEventReadCount = 0;
   bool isBroken = false; // a commit was not one that the real store takes
 
 private:
@@ -129,6 +141,17 @@ private:
   {
     std::optional<std::pair<Encoding::ChainPlace, Hash256>> link;
     std::optional<Bytes> signatures;
+    std::map<Hash256, Bytes> signaturesOver; // each by what it signs, as the real store keeps them
+    for (const Encoding::CommitEntry& entry : _commit.entries)
+    {
+      if (const auto* record = std::get_if<Encoding::CommitSignatures>(&entry))
+      {
+        if (const auto read = Encoding::ReadSignatureRecord(record->signatures))
+        {
+          signaturesOver[read->subject] = record->signatures;
+        }
+      }
+    }
     for (const Encoding::CommitEntry& entry : _commit.entries)
     {
       if (const auto* change = std::get_if<Encoding::CommitChange>(&entry))
@@ -233,7 +256,9 @@ private:
         isBroken = isBroken || !signatures;
         if (std::ranges::none_of(events, [event](const Encoding::SignedRecord& _held) { return _held.record == event->event; }))
         {
-          events.push_back({.record = event->event, .signatures = signatures.value_or(Bytes{})});
+          const auto own = signaturesOver.find(Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event));
+          events.push_back(
+            {.record = event->event, .signatures = own != signaturesOver.end() ? own->second : signatures.value_or(Bytes{})});
         }
       }
     }
@@ -265,6 +290,18 @@ private:
     {
       auto& values = value->owner == Encoding::KeptValueOwner::Broker ? brokerValues : runtimeValues;
       values[value->value.name] = value->value.bytes;
+      // A machine that has become a device: from now on this is that device's store.
+      const auto keys = value->value.name == Encoding::KEPT_DEVICE_KEYS ? Encoding::ReadDeviceKeys(value->value.bytes)
+                                                                        : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (keys && keys->device != self)
+      {
+        self = keys->device;
+        chains.try_emplace(self);
+      }
+    }
+    else if (const auto* forgotten = std::get_if<Encoding::ForgetKeptValue>(&_entry))
+    {
+      brokerValues.erase(forgotten->name);
     }
     else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&_entry))
     {
@@ -290,12 +327,16 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadKeyEvents& _asked) const
   {
+    // A spent event that was dropped is gone from then on, and what came after it has moved up.
+    const bool isDropped = droppedAfterFirstRead && keyEventReadCount > 0 && *droppedAfterFirstRead < events.size();
+    ++keyEventReadCount;
+    const std::size_t count = events.size() - (isDropped ? 1 : 0);
     Encoding::KeyEventsRead page;
-    for (std::size_t index = _asked.start; index < events.size() && page.events.size() < PAGE; ++index)
+    for (std::size_t index = _asked.start; index < count && page.events.size() < PAGE; ++index)
     {
-      page.events.push_back(events[index]);
+      page.events.push_back(events[isDropped && index >= *droppedAfterFirstRead ? index + 1 : index]);
     }
-    page.isLast = _asked.start + page.events.size() >= events.size();
+    page.isLast = _asked.start + page.events.size() >= count;
     return Done(std::move(page));
   }
 
@@ -314,8 +355,10 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadChain& _asked) const
   {
+    // A device that this store holds nothing of has an empty chain here.
+    static const Household::Chain NOTHING;
     const auto held = chains.find(_asked.device);
-    const Household::Chain chain = held == chains.end() ? Household::Chain{} : held->second; // one that signed nothing
+    const Household::Chain& chain = held != chains.end() ? held->second : NOTHING;
     Encoding::ChainRead page;
     const std::span<const Hash256> items(chain.items);
     page.stretch.start = *Encoding::FollowChain(_asked.device, {}, items.first(_asked.after));
@@ -426,6 +469,36 @@ private:
   {
     statedHeads[_asked.object] = _asked.head;
     return Done(Encoding::OrderHeadStated{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ServeNode& _asked)
+  {
+    // A test that plays a storage node says what its store answers.
+    return serveNode ? serveNode(_asked)
+                     : StoreAnswer{
+                         .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::BadValue), .results = {}};
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ReadForBackup& _asked)
+  {
+    const auto question = Encoding::ReadBackupQuestion(_asked.question);
+    if (!question)
+    {
+      return Rejected(Encoding::ServiceDetail::None);
+    }
+    ++backupQuestionCount;
+    Encoding::BackupPart nothing;
+    nothing.next.section = Encoding::BackupSection::End;
+    nothing.isLast = true;
+    auto answer = Encoding::WriteBackupAnswer(readForBackup ? readForBackup(*question) : Encoding::BackupAnswer{nothing});
+    return answer ? Done(Encoding::BackupRead{std::move(*answer)}) : Rejected(Encoding::ServiceDetail::None);
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)
+  {
+    statedSelf = _asked.self;
+    statedHeirs = _asked.heirs;
+    return Done(Encoding::HeirsStated{});
   }
 
   /// What the real store refuses of a write to an object that another device was to decide (ADR-077).

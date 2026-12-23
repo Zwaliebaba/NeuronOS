@@ -27,8 +27,60 @@ Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntr
   return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.item);
 }
 
+std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
+{
+  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_mode))
+  {
+    return decided->device;
+  }
+  if (const auto* single = std::get_if<Encoding::SingleWriter>(&_mode))
+  {
+    return single->device;
+  }
+  return std::nullopt;
+}
+
+std::uint64_t RoomForItem(Encoding::ItemKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case Encoding::ItemKind::Manifest:
+    return ITEM_ENTRY_BYTES + MANIFEST_ENTRY_BYTES;
+  case Encoding::ItemKind::EpochRecord:
+  case Encoding::ItemKind::KeyGrant:
+    return ITEM_ENTRY_BYTES + LINK_BYTES;
+  case Encoding::ItemKind::Chunk:
+  case Encoding::ItemKind::Component:
+    break;
+  }
+  return ITEM_ENTRY_BYTES;
+}
+
+HeldManifest ManifestAsHeld(const Encoding::Manifest& _manifest) noexcept
+{
+  std::set<Crypto::Hash256> chunks;
+  std::set<Crypto::Hash256> epochs;
+  for (const Encoding::ManifestChunk& chunk : _manifest.chunks)
+  {
+    chunks.insert(chunk.address);
+    epochs.insert(chunk.epoch);
+  }
+  return {.object = _manifest.object,
+          .device = _manifest.device,
+          .number = _manifest.number,
+          .objectType = _manifest.objectType,
+          .chunks = {chunks.begin(), chunks.end()},
+          .epochs = {epochs.begin(), epochs.end()}};
+}
+
+StoreIndex::StoreIndex(std::uint64_t _heldBytesMax) noexcept
+  : m_heldBytesMax(_heldBytesMax)
+{
+}
+
 std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint8_t> _record) noexcept
 {
+  ++m_readCount;
   const auto record = Encoding::ReadStoreRecord(_record);
   if (!record)
   {
@@ -36,12 +88,13 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
                                                                                          : StoreFault::Unreadable);
   }
   const auto* commit = std::get_if<Encoding::StoreCommit>(&*record);
+  const auto* piece = std::get_if<Encoding::ItemPiece>(&*record);
   // What only takes away needs no room.
-  if (!HasRoomFor(_record.size()) && (commit == nullptr || !IsDrop(*commit)))
+  if (!HasRoomToReadAgain(piece != nullptr ? RoomForItem(piece->kind) : _record.size()) && (commit == nullptr || !IsDrop(*commit)))
   {
     return std::unexpected(StoreFault::NoRoom);
   }
-  if (const auto* piece = std::get_if<Encoding::ItemPiece>(&*record))
+  if (piece != nullptr)
   {
     return TakePiece(*piece);
   }
@@ -63,7 +116,7 @@ std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece&
 {
   if (_piece.offsetBytes == 0)
   {
-    m_unfinished = UnfinishedItem{.kind = _piece.kind, .itemBytes = _piece.itemBytes, .bytes = {}};
+    m_unfinished = UnfinishedItem{.kind = _piece.kind, .itemBytes = _piece.itemBytes, .firstRecord = m_readCount, .bytes = {}};
   }
   else if (!m_unfinished || m_unfinished->kind != _piece.kind || m_unfinished->itemBytes != _piece.itemBytes ||
            m_unfinished->bytes.size() != _piece.offsetBytes)
@@ -80,26 +133,36 @@ std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece&
       return std::unexpected(StoreFault::Unreadable);
     }
     const Crypto::Hash256 name = Encoding::NameOfItem(_piece.kind, m_unfinished->bytes);
-    TakeItem(_piece.kind, name, std::move(m_unfinished->bytes));
+    TakeItem(_piece.kind, name, m_unfinished->bytes, m_unfinished->firstRecord);
     m_unfinished.reset();
   }
   return {};
 }
 
-void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::vector<std::uint8_t> _item) noexcept
+void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::span<const std::uint8_t> _item,
+                          std::uint64_t _firstRecord) noexcept
 {
-  const auto [held, isNew] = m_items.try_emplace(std::pair(_kind, _name));
-  if (!isNew)
+  const HeldItem item{.firstRecord = _firstRecord, .itemBytes = static_cast<std::uint32_t>(_item.size())};
+  if (!m_items.try_emplace(std::pair(_kind, _name), item).second)
   {
     return;
   }
-  if (_kind == Encoding::ItemKind::EpochRecord)
+  Hold(RoomForItem(_kind));
+  m_chunkBytes += _kind == Encoding::ItemKind::Chunk ? item.itemBytes : 0;
+  if (_kind == Encoding::ItemKind::Manifest)
+  {
+    if (const auto manifest = Encoding::ReadManifest(_item))
+    {
+      const HeldManifest& held = m_manifests.try_emplace(_name, ManifestAsHeld(*manifest)).first->second;
+      Hold((held.chunks.size() + held.epochs.size()) * Crypto::HASH256_BYTES);
+    }
+  }
+  else if (_kind == Encoding::ItemKind::EpochRecord)
   {
     if (const auto record = Encoding::ReadEpochRecord(_item))
     {
       m_epochObjects.try_emplace(_name, record->head.object);
       m_epochs[record->head.object].push_back(_name);
-      Hold(LINK_BYTES);
     }
   }
   else if (_kind == Encoding::ItemKind::KeyGrant)
@@ -107,11 +170,13 @@ void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name
     if (const auto grant = Encoding::ReadKeyGrant(_item))
     {
       m_grants.insert_or_assign(std::pair(grant->head.epoch, grant->reader.keyGroup), _name);
-      Hold(LINK_BYTES);
     }
   }
-  Hold(_item.size());
-  held->second = std::move(_item);
+}
+
+const HeldManifest* StoreIndex::FindManifest(const Crypto::Hash256& _name) const noexcept
+{
+  return Find(m_manifests, _name);
 }
 
 const Crypto::Hash256* StoreIndex::FindEpochObject(const Crypto::Hash256& _epoch) const noexcept
@@ -137,6 +202,81 @@ void StoreIndex::TakeCommit(JudgedCommit _commit) noexcept
   }
 }
 
+void StoreIndex::StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept
+{
+  std::map<Crypto::Hash256, Encoding::DeviceHeir> heirs;
+  for (const Encoding::DeviceHeir& heir : _heirs)
+  {
+    heirs.try_emplace(heir.device, heir);
+  }
+  if (heirs == m_heirs)
+  {
+    return;
+  }
+  m_heirs.swap(heirs);
+  for (auto& [name, object] : m_objects)
+  {
+    const auto writer = OnlyWriterOf(object.creation.mode);
+    if (!writer || (!m_heirs.contains(*writer) && !heirs.contains(*writer)))
+    {
+      continue;
+    }
+    object.heads = {name};
+    for (const Crypto::Hash256& written : object.writes)
+    {
+      const HeldChange* held = FindChange(written);
+      if (held == nullptr)
+      {
+        continue; // a write is held for as long as its object names it
+      }
+      const auto change = Encoding::ReadChange(held->bytes);
+      if (const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr)
+      {
+        MoveHeads(object, written, *change, *write);
+      }
+    }
+  }
+}
+
+bool StoreIndex::CountsForTheOrder(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device,
+                                   std::uint64_t _number) const noexcept
+{
+  auto decider = OnlyWriterOf(_creation.mode);
+  if (!decider)
+  {
+    return true;
+  }
+  // Each device is removed once, so the line from heir to heir has no more steps than there are heirs.
+  for (std::size_t step = 0; step <= m_heirs.size(); ++step)
+  {
+    const auto next = m_heirs.find(*decider);
+    if (*decider == _device)
+    {
+      return next == m_heirs.end() || _number <= next->second.start;
+    }
+    if (next == m_heirs.end())
+    {
+      return false;
+    }
+    decider = next->second.heir;
+  }
+  return false;
+}
+
+void StoreIndex::MoveHeads(HeldObject& _object, const Crypto::Hash256& _name, const Encoding::Change& _change,
+                           const Encoding::WriteObject& _write) const noexcept
+{
+  if (!CountsForTheOrder(_object.creation, _change.signer.device, _change.place.number))
+  {
+    return;
+  }
+  for (const Crypto::Hash256& followed : _write.follows)
+  {
+    _object.heads.erase(followed);
+  }
+  _object.heads.insert(_name);
+}
+
 void StoreIndex::TakePart(NewChange& _part) noexcept
 {
   const Encoding::Change& change = _part.change;
@@ -151,11 +291,7 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
     held.object = write->object;
     held.manifest = write->manifest;
     HeldObject& object = m_objects[write->object];
-    for (const Crypto::Hash256& followed : write->follows)
-    {
-      object.heads.erase(followed);
-    }
-    object.heads.insert(_part.name);
+    MoveHeads(object, _part.name, change, *write);
     object.writes.push_back(_part.name);
   }
   else if (const auto* creation = std::get_if<Encoding::CreateObject>(&change.body))
@@ -165,6 +301,32 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
   Hold(held.bytes.size());
   m_changes.try_emplace(_part.name, std::move(held));
   TakeLink(change.signer.device, {.number = change.place.number, .item = _part.name, .previous = change.place.previous});
+}
+
+void StoreIndex::TakePart(CacheStarted& /*_part*/) noexcept
+{
+  m_isCacheStore = true;
+}
+
+void StoreIndex::TakePart(DroppedChunks& _part) noexcept
+{
+  for (const Crypto::Hash256& name : _part.names)
+  {
+    const auto found = m_items.find(std::pair(Encoding::ItemKind::Chunk, name));
+    m_chunkBytes -= found->second.itemBytes;
+    m_items.erase(found);
+    LetGo(RoomForItem(Encoding::ItemKind::Chunk));
+  }
+}
+
+bool StoreIndex::IsCacheStore() const noexcept
+{
+  return m_isCacheStore;
+}
+
+std::uint64_t StoreIndex::ChunkBytes() const noexcept
+{
+  return m_chunkBytes;
 }
 
 void StoreIndex::TakePart(NewKeyEvent& _part) noexcept
@@ -311,7 +473,7 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
   }
 }
 
-const std::vector<std::uint8_t>* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept
+const HeldItem* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept
 {
   return Find(m_items, {_kind, _name});
 }
@@ -393,11 +555,17 @@ const std::map<Crypto::Hash256, HeldObject>& StoreIndex::Objects() const noexcep
 
 bool StoreIndex::HasRoomFor(std::uint64_t _bytes) const noexcept
 {
-  return _bytes <= HELD_BYTES_MAX && m_heldBytes <= HELD_BYTES_MAX - _bytes;
+  return _bytes <= m_heldBytesMax && m_heldBytes <= m_heldBytesMax - _bytes;
 }
 
-// What is counted is the bytes a record brought. What the maps need beside them is not, and is in proportion to it,
-// since each part of a commit has bytes of its own. Links are counted by themselves (LINK_BYTES).
+bool StoreIndex::HasRoomToReadAgain(std::uint64_t _bytes) const noexcept
+{
+  const std::uint64_t most = m_heldBytesMax + (m_heldBytesMax / 8);
+  return _bytes <= most && m_heldBytes <= most - _bytes;
+}
+
+// What is counted is the bytes a commit brought. What the maps need beside them is not, and is in proportion to it,
+// since each part of a commit has bytes of its own. Links and items are counted by themselves (LINK_BYTES, RoomForItem).
 void StoreIndex::Hold(std::uint64_t _bytes) noexcept
 {
   m_heldBytes += _bytes;

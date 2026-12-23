@@ -29,8 +29,9 @@ call, and how the object stores' messages travel.
   doesn't hold is judged by what it holds, and one that rests on a device it has not heard of is answered
   `TooFarBehind`.
 - **The time left travels, and never a time of day**, since the clocks of two machines may differ.
-- **What doesn't read is not answered.** The asker's deadline ends it. An answer would tell a stranger that something is
-  there that understands it.
+- **What doesn't read is not answered**, and since [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md) it
+  ends the connection it came over. The asker's deadline ends the request. An answer would tell a stranger that
+  something is there that understands it.
 - **The broker does not read what the stores say to each other.** The asking store names the objects a message is about,
   and the egress check goes by those names.
 

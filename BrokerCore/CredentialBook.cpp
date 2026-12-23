@@ -33,6 +33,41 @@ using Encoding::RecordVerdict;
   return RecordVerdict::Refused;
 }
 
+/// The signer an item names, read before anything is checked. It is used only to leave the item aside.
+[[nodiscard]] std::optional<Encoding::SigningDevice> NamedSigner(const Encoding::Credential& _item) noexcept
+{
+  switch (_item.kind)
+  {
+  case CredentialKind::Token:
+    if (const auto token = Encoding::ReadToken(_item.item))
+    {
+      return token->signer;
+    }
+    break;
+  case CredentialKind::HostingDecision:
+    if (const auto decision = Encoding::ReadHostingDecision(_item.item))
+    {
+      return decision->signer;
+    }
+    break;
+  case CredentialKind::Withdrawal:
+    if (const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item))
+    {
+      return withdrawal->signer;
+    }
+    break;
+  case CredentialKind::Approval:
+    if (const auto approval = Encoding::ReadApproval(_item.item))
+    {
+      return approval->signer;
+    }
+    break;
+  case CredentialKind::WorkingKeyCertificate:
+    break;
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept
@@ -138,8 +173,27 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
   {
     return RecordVerdict::Refused;
   }
+  // Its signer's room for certificates is full and the certificate it names is not there, so that one can't come any
+  // more and the item can never be checked. It is left aside and nobody waits for it: what waits keeps a round from
+  // counting as a sync (ADR-076). A withdrawal that is lost this way ends what it was to end all the same, since a
+  // device whose room is full ends everything it may (IsEnded).
+  // The same where the log does not know the device at all: a round of sync reads the key events first, so it is a
+  // device the log has no use for as it stands, such as one that a replaced root key added. It is shown again when
+  // the log has gained an event.
+  if (const auto signer = NamedSigner(_item);
+      signer && (m_log.FindDevice(signer->device) == nullptr || !m_log.CanCertificateCome(signer->device, signer->certificate)))
+  {
+    return RecordVerdict::Spent;
+  }
   if (_item.kind == CredentialKind::Approval)
   {
+    // The root key it names is asked for here and not by the place of its signature, which stands first or second by
+    // the names of the two keys.
+    const auto approval = Encoding::ReadApproval(_item.item);
+    if (approval && m_log.FindRootKey(approval->approvedBy) == nullptr)
+    {
+      return RecordVerdict::Spent;
+    }
     return TakeApproval(_name, _item, *signatures);
   }
   if (signatures->groups.size() != 1)
@@ -283,7 +337,8 @@ RecordVerdict CredentialBook::CheckRootSignature(const Crypto::Hash256& _approva
   const Encoding::KeyGroup* rootKey = m_log.FindRootKey(_signature.keyGroup);
   if (rootKey == nullptr)
   {
-    return RecordVerdict::NotYet;
+    // A root key the log does not hold, or holds no longer. The key events are read first, so nobody waits for it.
+    return RecordVerdict::Spent;
   }
   return ToRecord(CheckApproverSignature(*rootKey, _approval, _signature));
 }
@@ -382,6 +437,14 @@ bool CredentialBook::IsEnded(const MatterKey& _matter, const Encoding::GivenAfte
       return true;
     }
   }
+  // The same for a device whose room for certificates is full: a withdrawal it signs under its next one is set aside.
+  for (const Crypto::Hash256& device : m_log.DevicesThatWithdraw())
+  {
+    if (m_log.IsCertificateRoomFull(device) && CanEnd(device, _after))
+    {
+      return true;
+    }
+  }
   const auto found = m_withdrawals.find(_matter);
   if (found == m_withdrawals.end())
   {
@@ -413,6 +476,10 @@ std::optional<Encoding::GivenAfter> CredentialBook::WhatIsKnownToEnd(std::span<c
     {
       removed.insert(device);
       names.insert(removals.begin(), removals.end());
+    }
+    else if (m_log.IsCertificateRoomFull(device) && MayWithdraw(device))
+    {
+      return std::nullopt; // its withdrawals from here on are set aside, so nothing can name them
     }
   }
   for (const auto& [device, room] : m_roomTaken)

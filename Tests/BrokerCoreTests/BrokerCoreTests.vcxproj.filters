@@ -9,10 +9,17 @@
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
     <ClCompile Include="HeirTests.cpp" />
+    <ClCompile Include="JoinTests.cpp" />
+    <ClCompile Include="KnownMachineTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
+    <ClCompile Include="LiftTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
+    <ClCompile Include="BackupTests.cpp" />
+    <ClCompile Include="NodeHostTests.cpp" />
+    <ClCompile Include="NodeServingTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />
     <ClCompile Include="PairingTests.cpp" />
+    <ClCompile Include="ReviewTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
@@ -25,6 +32,7 @@
     <ClInclude Include="Household.h" />
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="NodeStoreStandIn.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>

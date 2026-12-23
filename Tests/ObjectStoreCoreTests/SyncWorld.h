@@ -103,6 +103,8 @@ struct Node
   std::set<Hash256> refusedRecords;
   /// Key events the rules have no use for until this broker knows another one: the name, and what brings it back.
   std::map<Hash256, Hash256> spentUntil;
+  /// Credentials whose device or root key this broker does not know until it knows this event.
+  std::map<Hash256, Hash256> credentialsSpentUntil;
   std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
   std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
@@ -116,6 +118,9 @@ struct Node
   // A node is a machine that hosts objects, and is sent what is placed on it and nothing else (ADR-118). These say
   // what every stand-in broker knows of this machine: how far each object is shared with it.
   bool isNode = false;
+  Encoding::DeviceRole role = Encoding::DeviceRole::Home; // as its key event has it
+  /// How long the test's calls to the store may take. As long as they like where it says nothing.
+  std::optional<std::uint64_t> callNanoseconds;
   std::map<Hash256, Encoding::ScopeReach> placed;
   /// What this machine's broker believes of another machine, where that is not what is so: its hosting decisions
   /// arrive at different times on different devices.
@@ -227,6 +232,15 @@ public:
     return Next(Encoding::CreateObject{.mode = _mode, .objectType = OBJECT_TYPE, .owningTask = {}, .binding = {}}, {});
   }
 
+  /// An active object that this device decides.
+  [[nodiscard]] MadeChange CreateActive(const Encoding::ActiveBinding& _binding)
+  {
+    return Next(
+      Encoding::CreateObject{
+        .mode = Encoding::DecidedByOneDevice{m_device}, .objectType = OBJECT_TYPE, .owningTask = Name(0x70), .binding = _binding},
+      {});
+  }
+
   /// The record of an epoch of the object, as the next item of this device's chain. It has the form of one and wraps
   /// nothing: a store holds such records and opens none.
   [[nodiscard]] FixtureEpoch Epoch(const Hash256& _object)
@@ -302,7 +316,8 @@ private:
 class SyncWorld
 {
 public:
-  SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {})
+  SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
+            std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {})
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -311,17 +326,19 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];
+      node.role = _caches.contains(number) ? Encoding::DeviceRole::Cache : Encoding::DeviceRole::Home;
       const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, static_cast<std::uint8_t>(number + 1)}, 0);
       node.machine = m_simulation.AddMachine({&address, 1});
       m_simulation.AddInstallation(node.machine, INSTALLATION);
       node.addEvent = Written(
         Encoding::WriteKeyEvent({.restsOn = {KeyEventName(m_inception)},
                                  .hadSeen = {},
-                                 .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                 .body = Encoding::AddDevice{.role = node.role,
                                                              .nodePlace = {},
                                                              .isInteractive = true,
                                                              .signingKeys = SomeKeys(static_cast<std::uint8_t>(0x40 + number)),
@@ -430,7 +447,17 @@ public:
     {
       SwitchOn(node);
       Require(node, Ask(node, Encoding::BrokerToStore{Enrollment(m_nodes.size())}));
+      if (m_nodes[node].role == Encoding::DeviceRole::Cache)
+      {
+        StateSelf(node);
+      }
     }
+  }
+
+  /// Tells a store which device it is on, as its broker does whenever it starts.
+  void StateSelf(std::size_t _node)
+  {
+    Require(_node, Ask(_node, Encoding::BrokerToStore{Encoding::StateHeirs{.self = m_nodes[_node].device, .heirs = {}}}));
   }
 
   /// A commit of the first key event and of the first `_deviceCount` devices.
@@ -538,34 +565,48 @@ public:
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
+    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    return Write(_node, _object, std::vector<Bytes>{ChunkOf(content)});
+  }
+
+  /// The same with these chunks.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Bytes>& _chunks)
+  {
     const auto read = Ask(_node, Encoding::RuntimeToStore{Encoding::ReadObject{_object}});
     const auto* object = ResultsOf<Encoding::ObjectRead>(read);
-    if (object == nullptr)
-    {
-      return false;
-    }
-    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
-    return Write(_node, _object, object->heads, content);
+    return object != nullptr && Write(_node, _object, object->heads, _chunks);
   }
 
   /// Writes a version with this content, in one chunk, after these changes.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
                            std::span<const std::uint8_t> _content)
   {
+    return Write(_node, _object, _follows, std::vector<Bytes>{ChunkOf(_content)});
+  }
+
+  /// Writes a version with these chunks after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           const std::vector<Bytes>& _chunks)
+  {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
     {
       return false;
     }
-    Bytes chunk = ChunkOf(_content);
-    const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
-    if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
+    std::vector<Hash256> names;
+    names.reserve(_chunks.size());
+    for (const Bytes& chunk : _chunks)
     {
-      return false;
+      const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
+      if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
+      {
+        return false;
+      }
+      names.push_back(ChunkName(chunk));
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, _follows, {ChunkName(chunk)}, *epoch);
+    MadeChange write = author.Write(_object, _follows, names, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);
@@ -616,6 +657,13 @@ public:
   }
 
   // ── What the stores hold ──
+
+  /// The bytes of an item that is durable on a machine, or none if its store has no such item.
+  [[nodiscard]] std::optional<Bytes> Item(std::size_t _node, Encoding::ItemKind _kind, const Hash256& _name) const
+  {
+    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+    return ItemIn(records, *Index(_node), _kind, _name);
+  }
 
   /// What is durable on a machine, read as the store reads it when it starts.
   [[nodiscard]] std::unique_ptr<ObjectStoreCore::StoreIndex> Index(std::size_t _node) const
@@ -668,11 +716,13 @@ public:
     return holdings;
   }
 
-  /// Fails the test if a machine's durable store has a change without its manifest, or a manifest without a chunk.
+  /// Fails the test if a machine's durable store has a change without its manifest, or, where it is not a cache device's, a
+  /// manifest without a chunk.
   void RequireWhole(std::size_t _node) const
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const auto index = Index(_node);
+    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
     for (const auto& [name, object] : index->Objects())
     {
       Assert::IsTrue(index->FindChange(name) != nullptr, L"an object is held without its creation");
@@ -684,13 +734,13 @@ public:
         {
           continue;
         }
-        const Bytes* manifest = index->FindItem(Encoding::ItemKind::Manifest, *change->manifest);
-        Assert::IsTrue(manifest != nullptr, std::format(L"machine {} holds a change without its manifest", _node).c_str());
-        const auto read = Encoding::ReadManifest(*manifest);
+        const auto manifest = ItemIn(records, *index, Encoding::ItemKind::Manifest, *change->manifest);
+        Assert::IsTrue(manifest.has_value(), std::format(L"machine {} holds a change without its manifest", _node).c_str());
+        const auto read = Encoding::ReadManifest(manifest.value_or(Bytes{}));
         Assert::IsTrue(read.has_value(), L"a stored manifest does not read");
         for (const auto& chunk : read->chunks)
         {
-          Assert::IsTrue(index->FindItem(Encoding::ItemKind::Chunk, chunk.address) != nullptr,
+          Assert::IsTrue(index->IsCacheStore() || index->FindItem(Encoding::ItemKind::Chunk, chunk.address) != nullptr,
                          std::format(L"machine {} refers to a chunk it lacks", _node).c_str());
         }
       }
@@ -792,6 +842,10 @@ public:
   [[nodiscard]] Node& NodeAt(std::size_t _node)
   {
     return m_nodes[_node];
+  }
+  [[nodiscard]] const std::vector<Encoding::StoreToRuntime>& Notices(std::size_t _node) const
+  {
+    return m_nodes[_node].notices;
   }
   [[nodiscard]] std::size_t NodeCount() const
   {
@@ -1256,6 +1310,12 @@ inline Encoding::CredentialsTaken RestOfInstallation::Judge(const Encoding::Take
   for (const Encoding::Credential& credential : credentials->items)
   {
     const Hash256 name = Encoding::NameOf(credential);
+    if (const auto spent = Self().credentialsSpentUntil.find(name);
+        spent != Self().credentialsSpentUntil.end() && !Self().knownKeyEvents.contains(spent->second))
+    {
+      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
+      continue;
+    }
     const bool isTaken = !Self().refusedRecords.contains(name) && HoldsSignatures(credential.signatures, name);
     taken.verdicts.push_back(isTaken ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Refused);
   }
@@ -1299,9 +1359,13 @@ inline void RestOfInstallation::OnRuntimeCall(const Ipc::CallArrived& _arrived) 
   {
     answer.results = Encoding::ObjectChangeTaken{};
   }
-  else
+  else if (std::holds_alternative<Encoding::SyncStateChanged>(*notice))
   {
     answer.results = Encoding::SyncStateChangeTaken{};
+  }
+  else
+  {
+    answer.results = Encoding::OfflineStateChangeTaken{};
   }
   node.notices.push_back(*notice);
   const auto record = Encoding::WriteStoreToRuntimeAnswer(answer);
@@ -1443,7 +1507,8 @@ inline void RestOfInstallation::MakeCalls() noexcept
     ++node.lostCallCount;
     return;
   }
-  const auto call = m_links[service]->Calls().Call(*record, ANSWER_BYTES_MAX, Ipc::NO_DEADLINE);
+  const std::uint64_t deadline = node.callNanoseconds ? m_port.MonotonicNanoseconds() + *node.callNanoseconds : Ipc::NO_DEADLINE;
+  const auto call = m_links[service]->Calls().Call(*record, ANSWER_BYTES_MAX, deadline);
   if (!call)
   {
     return; // it has not said yet what it takes, or it is gone

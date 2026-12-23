@@ -14,6 +14,7 @@
 #include "ObjectStoreCore/Choice.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <utility>
@@ -57,19 +58,6 @@ using Verdict = std::expected<void, Refusal>;
 }
 
 /// The one device that may write an object, where there is one.
-[[nodiscard]] std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
-{
-  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_mode))
-  {
-    return decided->device;
-  }
-  if (const auto* single = std::get_if<Encoding::SingleWriter>(&_mode))
-  {
-    return single->device;
-  }
-  return std::nullopt;
-}
-
 /// One commit being judged: what the index holds, and the parts judged so far as if they were taken.
 class CommitJudge
 {
@@ -259,6 +247,31 @@ public:
     return {};
   }
 
+  [[nodiscard]] Verdict Judge(const Encoding::CacheStoreEntry& /*_entry*/) noexcept
+  {
+    if (!m_index.IsCacheStore())
+    {
+      m_judged.parts.emplace_back(CacheStarted{});
+    }
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::DropChunksEntry& _entry) noexcept
+  {
+    if (!m_index.IsCacheStore())
+    {
+      return Refuse(StoreFault::NoCacheStore);
+    }
+    DroppedChunks dropped;
+    std::ranges::copy_if(_entry.names, std::back_inserter(dropped.names),
+                         [this](const Crypto::Hash256& _name) { return m_index.FindItem(Encoding::ItemKind::Chunk, _name) != nullptr; });
+    if (!dropped.names.empty())
+    {
+      m_judged.parts.emplace_back(std::move(dropped));
+    }
+    return {};
+  }
+
   [[nodiscard]] std::expected<JudgedCommit, Refusal> Finish() noexcept
   {
     if (!m_toBeSigned.empty())
@@ -377,35 +390,41 @@ private:
   [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
                                       const Encoding::CreateObject& _creation) const noexcept
   {
-    const auto given = m_manifests.find(_write.manifest);
-    const std::vector<std::uint8_t>* bytes =
-      given != m_manifests.end() ? &given->second : m_index.FindItem(Encoding::ItemKind::Manifest, _write.manifest);
-    if (bytes == nullptr)
+    // One that is here already is not read again: the index knows what it names.
+    std::optional<HeldManifest> given;
+    const HeldManifest* manifest = m_index.FindManifest(_write.manifest);
+    if (const auto bytes = m_manifests.find(_write.manifest); bytes != m_manifests.end())
+    {
+      const auto read = Encoding::ReadManifest(bytes->second);
+      if (!read)
+      {
+        return RefuseRecord(read.error());
+      }
+      manifest = &given.emplace(ManifestAsHeld(*read));
+    }
+    if (manifest == nullptr)
     {
       return Refuse(StoreFault::ManifestMissing);
-    }
-    const auto manifest = Encoding::ReadManifest(*bytes);
-    if (!manifest)
-    {
-      return RefuseRecord(manifest.error());
     }
     if (manifest->object != _write.object || manifest->device != _change.signer.device || manifest->number != _change.place.number ||
         manifest->objectType != _creation.objectType)
     {
       return Refuse(StoreFault::ManifestDiffers);
     }
-    const bool isWhole = std::ranges::all_of(manifest->chunks, [this](const Encoding::ManifestChunk& _chunk)
-                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk.address) != nullptr; });
+    // A cache device takes the versions of others without their chunks. What it writes itself is whole: nobody else has it.
+    const bool mayLack = m_index.IsCacheStore() && m_origin == CommitOrigin::Settled;
+    const bool isWhole = mayLack || std::ranges::all_of(manifest->chunks, [this](const Crypto::Hash256& _chunk)
+                                                        { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
     if (!isWhole)
     {
       return Refuse(StoreFault::ChunkMissing);
     }
     // A version is here only with the record of every epoch it names, so that whoever is sent the version can be sent the
     // way to its key, and an epoch of another object opens nothing of this one (ADR-072).
-    const bool hasEpochs = std::ranges::all_of(manifest->chunks,
-                                               [this, &_write](const Encoding::ManifestChunk& _chunk)
+    const bool hasEpochs = std::ranges::all_of(manifest->epochs,
+                                               [this, &_write](const Crypto::Hash256& _epoch)
                                                {
-                                                 const Crypto::Hash256* object = m_index.FindEpochObject(_chunk.epoch);
+                                                 const Crypto::Hash256* object = m_index.FindEpochObject(_epoch);
                                                  return object != nullptr && *object == _write.object;
                                                });
     return hasEpochs ? Verdict{} : Refuse(StoreFault::EpochMissing);
@@ -468,6 +487,11 @@ private:
       }
       if (const auto* write = std::get_if<Encoding::WriteObject>(&change->change.body))
       {
+        const Encoding::CreateObject* creation = CreationOf(_object);
+        if (creation != nullptr && !m_index.CountsForTheOrder(*creation, change->change.signer.device, change->change.place.number))
+        {
+          continue;
+        }
         for (const Crypto::Hash256& followed : write->follows)
         {
           heads.erase(followed);
@@ -558,7 +582,8 @@ private:
 
 bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 {
-  return _commit.entries.size() == 1 && std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front());
+  return _commit.entries.size() == 1 && (std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front()) ||
+                                         std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()));
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,

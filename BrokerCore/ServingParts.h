@@ -21,6 +21,7 @@
 #include "Platform/Port.h"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace Neuron::BrokerCore
@@ -30,6 +31,8 @@ namespace Neuron::BrokerCore
 class EpochKeys;
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
+class Restoring;
+
 struct ServingParts
 {
   Platform::Port& port;
@@ -41,10 +44,12 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
-  EpochKeys* epochs = nullptr;             // set once it is made, which takes the parts
-  KeyLog::SpentEvents droppingKeyEvents{}; // what the commit under way has the store drop
-  bool isRenewingKey = false;              // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
-  bool hasNewKey = false;                  // and it is kept: the broker ends, and starts again under it
+  Restoring* restoring = nullptr;               // set once it is made: a device that came back from a backup
+  EpochKeys* epochs = nullptr;                  // set once it is made, which takes the parts
+  KeyLog::SpentEvents droppingKeyEvents{};      // what the commit under way has the store drop
+  std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
+  bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
+  bool hasNewKey = false;                       // and it is kept: the broker ends, and starts again under it
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.
@@ -76,6 +81,11 @@ void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreTo
 /// What follows at once when the key log holds other events than before, and before anything else is served: from here
 /// on a suspended device is refused, and what the runtime has judged is judged again.
 void OnKeyLogChanged(ServingParts& _parts) noexcept;
+
+/// Tells the store which device it is on (ADR-117) and every heir there is as the log is judged now (ADR-077), where that
+/// is not what it was told last. The store keeps it in memory only, so it is told at each start, before any other call that the store
+/// could answer from an object's heads. Nobody waits for the answer: the calls of one channel are served in order.
+void StateHeirs(ServingParts& _parts) noexcept;
 
 /// Has the store drop the key events that the rules leave out (ADR-033). Called once the log was judged: at the start and
 /// after the store showed events. Nobody waits for it. If the store does not hold yet what was taken since, it drops

@@ -50,6 +50,8 @@ inline constexpr std::size_t ITEM_PIECE_BYTES_MAX = STORE_RECORD_SIZE_MAX - 64;
 
 inline constexpr std::size_t STORE_ENTRIES_MAX = 1024;
 
+inline constexpr std::size_t DROPPED_CHUNKS_MAX = 4096;
+
 /// What an item is, which is also the kind its name is taken with.
 enum class ItemKind : std::uint8_t
 {
@@ -158,9 +160,25 @@ struct DropKeyEventsEntry
   bool operator==(const DropKeyEventsEntry&) const = default;
 };
 
+/// From here on this store may hold a version without its chunks: it is a cache device's (Design/Objects.md, "Where data
+/// lives"; ADR-117). It is the only entry of its commit, and nothing takes it back.
+struct CacheStoreEntry
+{
+  bool operator==(const CacheStoreEntry&) const = default;
+};
+
+/// Chunks that are no longer here, in a store that may lack them. The versions that name them stay. It is the only entry of
+/// its commit, and a chunk of the same name may come again later.
+struct DropChunksEntry
+{
+  std::vector<Crypto::Hash256> names; // in ascending order, at least one
+
+  bool operator==(const DropChunksEntry&) const = default;
+};
+
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
 using StoreEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry,
-                                KeptValueEntry, DropKeyEventsEntry>;
+                                KeptValueEntry, DropKeyEventsEntry, CacheStoreEntry, DropChunksEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit

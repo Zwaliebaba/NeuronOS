@@ -7,6 +7,7 @@
     <ClCompile Include="ChaCha20Poly1305.cpp" />
     <ClCompile Include="ConstantTime.cpp" />
     <ClCompile Include="ContentCipher.cpp" />
+    <ClCompile Include="ContentCut.cpp" />
     <ClCompile Include="Handshake.cpp" />
     <ClCompile Include="HashKind.cpp" />
     <ClCompile Include="Hkdf.cpp" />
@@ -36,6 +37,7 @@
     <ClInclude Include="ChaCha20Poly1305.h" />
     <ClInclude Include="ConstantTime.h" />
     <ClInclude Include="ContentCipher.h" />
+    <ClInclude Include="ContentCut.h" />
     <ClInclude Include="Handshake.h" />
     <ClInclude Include="Hash256.h" />
     <ClInclude Include="HashKind.h" />
