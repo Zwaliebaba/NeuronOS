@@ -23,12 +23,14 @@ OUTPUT = ROOT / "Tests" / "EncodingTests" / "ServiceSamples.h"
 # Who asks whom. A fuzzed input begins with a byte that says which reader the rest is for: twice the place in this
 # list, and one more for the answer (Fuzz/ServiceCallsFuzz/ServiceCallsFuzz.cpp).
 DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "BrokerToRuntime", "RuntimeToStore",
-              "StoreToRuntime", "RuntimeToPlacement", "BrokerToStore", "StoreToBroker", "BrokerToGate", "GateToBroker"]
+              "StoreToRuntime", "RuntimeToPlacement", "BrokerToStore", "StoreToBroker", "BrokerToGate", "GateToBroker",
+              "RuntimeToScreen", "ScreenToRuntime"]
 
 # PCode/Outcome.h and Encoding/ServiceAnswer.h.
 DONE, CONFLICT, REJECTED = 1, 7, 10
 NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
 NO_WRAP = 206
+PICTURE_REFUSED = 240
 CAPABILITY_REVOKED = 13
 
 NO = u8(0)
@@ -187,6 +189,39 @@ def runtime_and_placement():
   }
 
 
+def runtime_and_screen():
+  nowhere = u8(1) + u32(0) + NO
+  button = u8(4) + u32(7) + NO
+  field = u8(2) + u32(9) + optional(u32(3))
+
+  def took(picture, is_readable, number, body=b""):
+    return request(1, u64(picture) + is_readable + u8(number) + body)
+
+  return {
+    ("RuntimeToScreen", False): {
+      "ShowWorkspace": request(1, u64(1) + sized(b"\x51") + NO + NO),
+      "ShowEverything": request(1, u64(2) + sized(b"\x51") + optional(sized(b"\x52") + u32(6) + sized(b"Notes"))
+                                + optional(sized(b"\x53\x54") + u64(4))),
+    },
+    ("RuntimeToScreen", True): {
+      "PictureShown": done(1, NO),
+      "PictureShownWithoutApp": done(1, YES),
+      "PictureRefused": refused(REJECTED, PICTURE_REFUSED),
+    },
+    ("ScreenToRuntime", False): {
+      "SurfaceChanged": took(0, NO, 1, u32(81920) + u32(43520) + YES + NO),
+      "KeyPressed": took(2, YES, 2, u8(52) + YES + NO + NO + YES),
+      "TextTyped": took(1, NO, 3, sized("é".encode())),
+      "PointerPressed": took(2, YES, 4, button + u8(1)),
+      "PointerReleased": took(2, NO, 5, nowhere + u8(2)),
+      "PointerMoved": took(1, NO, 6, field),
+      "Scrolled": took(1, NO, 7, field + u32(64) + u32(0xFFFFFFC0)),
+      "PressesLost": took(1, NO, 8),
+    },
+    ("ScreenToRuntime", True): {"InputTaken": done(1)},
+  }
+
+
 def broker_and_store():
   entries = [u8(1) + sized(b"\x31") + sized(b"\x33") + NO, u8(2) + sized(b"\x21"), u8(3) + sized(b"\x24"), u8(4) + sized(b"\x23"),
              u8(5) + name(0x11) + ENTRY_EIGHT, u8(6) + SERVED, u8(7) + u8(2) + name(0x01) + sized(b"\x0a"), u8(8) + name(0x05)]
@@ -270,7 +305,7 @@ def broker_and_gate():
 def samples():
   """Every sample: (its name, its direction, whether it is an answer, its bytes)."""
   pairs = [runtime_and_instance(), runtime_and_broker(), runtime_and_store(), runtime_and_placement(), broker_and_store(),
-           broker_and_gate()]
+           broker_and_gate(), runtime_and_screen()]
   return [(sample, direction, is_answer, data) for pair in pairs for (direction, is_answer), found in pair.items()
           for sample, data in found.items()]
 

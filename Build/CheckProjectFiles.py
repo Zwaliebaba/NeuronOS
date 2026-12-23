@@ -97,6 +97,7 @@ PROJECTS = {
   "LauncherCore": "LauncherCore",
   "GateCore": "GateCore",
   "PlacementCore": "PlacementCore",
+  "ScreenCore": "ScreenCore",
   "BrokerCore": "BrokerCore",
   "ObjectStoreCore": "ObjectStoreCore",
   "RuntimeServiceCore": "RuntimeServiceCore",
@@ -117,6 +118,7 @@ PROJECTS = {
   "Launcher": "Launcher",
   "Gate": "Gate",
   "Placement": "Placement",
+  "Screen": "Screen",
   "Broker": "Broker",
   "ObjectStore": "ObjectStore",
   "RuntimeService": "RuntimeService",
@@ -144,6 +146,7 @@ PROJECTS = {
   "LauncherCoreTests": "Tests/LauncherCoreTests",
   "GateCoreTests": "Tests/GateCoreTests",
   "PlacementCoreTests": "Tests/PlacementCoreTests",
+  "ScreenCoreTests": "Tests/ScreenCoreTests",
   "BrokerCoreTests": "Tests/BrokerCoreTests",
   "ObjectStoreCoreTests": "Tests/ObjectStoreCoreTests",
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
@@ -176,7 +179,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -279,6 +282,8 @@ ALLOWED_DEPENDENCIES = {
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ScreenCore": {"Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "ScreenCoreTests": {"ScreenCore", "SimulatedPlatform", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "BrokerCore": {"Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -294,6 +299,7 @@ ALLOWED_DEPENDENCIES = {
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Screen": {"ScreenCore", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Broker": {"BrokerCore", "Rules", "Session", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"RuntimeServiceCore", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

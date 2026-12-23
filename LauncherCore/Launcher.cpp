@@ -191,6 +191,10 @@ std::expected<void, Platform::PortFault> Launcher::StartAll() noexcept
   };
   for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
   {
+    if (!IsThere(m_plan.services[index].service))
+    {
+      continue;
+    }
     const auto pair = makePair();
     if (!pair)
     {
@@ -201,6 +205,10 @@ std::expected<void, Platform::PortFault> Launcher::StartAll() noexcept
   }
   for (const PlannedChannel& channel : SERVICE_CHANNELS)
   {
+    if (!IsThere(channel.first) || !IsThere(channel.second))
+    {
+      continue;
+    }
     const auto pair = makePair();
     if (!pair)
     {
@@ -212,6 +220,10 @@ std::expected<void, Platform::PortFault> Launcher::StartAll() noexcept
 
   for (std::size_t index = 0; index < SERVICE_COUNT; ++index)
   {
+    if (!IsThere(m_plan.services[index].service))
+    {
+      continue;
+    }
     if (const auto started = StartService(index, launcherEnds[index], handed[index]); !started)
     {
       // Closing an end that a process was handed does nothing: it is that process's now.
@@ -230,7 +242,8 @@ std::expected<void, Platform::PortFault> Launcher::StartService(std::size_t _ind
   Encoding::ServiceStart start{.service = plan.service, .channels = {InstallationProcess::Launcher}, .ownAddress = {}, .peerAddress = {}};
   for (const PlannedChannel& channel : SERVICE_CHANNELS)
   {
-    if (const InstallationProcess other = OtherEnd(channel, plan.service); other != InstallationProcess::Launcher)
+    if (const InstallationProcess other = OtherEnd(channel, plan.service);
+        other != InstallationProcess::Launcher && IsThere(other))
     {
       start.channels.push_back(other);
     }
@@ -286,7 +299,7 @@ void Launcher::ReplaceAlone(std::size_t _index) noexcept
   for (const PlannedChannel& channel : SERVICE_CHANNELS)
   {
     const InstallationProcess other = OtherEnd(channel, plan.service);
-    if (other == InstallationProcess::Launcher || !pair)
+    if (other == InstallationProcess::Launcher || !IsThere(other) || !pair)
     {
       continue;
     }
@@ -379,6 +392,11 @@ void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noe
       (_exitStatus == Encoding::STATUS_STORE_DAMAGED || _exitStatus == Encoding::STATUS_STORE_UNREAD))
   {
     StopForStore(_exitStatus);
+    return;
+  }
+  if (plan.service == InstallationProcess::Screen && _exitStatus == Encoding::STATUS_SCREEN_CLOSED)
+  {
+    BeginStop();
     return;
   }
 
@@ -675,6 +693,11 @@ void Launcher::Say(std::initializer_list<std::string_view> _parts) noexcept
   {
     ++m_lostLineCount;
   }
+}
+
+bool Launcher::IsThere(InstallationProcess _service) const noexcept
+{
+  return !m_plan.services[IndexOf(_service)].isForAPerson || m_options.hasScreen;
 }
 
 std::size_t Launcher::IndexOf(InstallationProcess _service) const noexcept

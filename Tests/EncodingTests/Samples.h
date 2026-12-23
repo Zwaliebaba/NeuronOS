@@ -691,6 +691,9 @@ inline constexpr std::string_view SAMPLE_START_BROKER_WITH_PEER =
 inline constexpr std::string_view SAMPLE_START_PLACEMENT =
   "01000602000000010500";
 
+inline constexpr std::string_view SAMPLE_START_SCREEN =
+  "01000702000000010500";
+
 inline constexpr std::string_view SAMPLE_LAUNCH_INSTANCE =
   "0100010100000000000000";
 

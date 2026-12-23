@@ -107,6 +107,12 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Project Path="ScreenCore/ScreenCore.vcxproj" Id="4f6d1c0a-9b27-4e53-8a1f-c2d07e95b614">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
   <Project Path="BrokerCore/BrokerCore.vcxproj" Id="b675db1f-ea08-4cdd-98ef-20f62ec61b45">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
@@ -144,6 +150,12 @@
     <Build Solution="Fuzz|*" Project="false" />
   </Project>
   <Project Path="Placement/Placement.vcxproj" Id="e8a643b4-8663-4a0f-8ec9-825a5ce53474">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
+  <Project Path="Screen/Screen.vcxproj" Id="a93e0f57-1d6c-4b82-b7c4-58e1f3260d9b">
     <BuildType Solution="Asan|*" Project="Debug" />
     <Build Solution="Asan|*" Project="false" />
     <BuildType Solution="Fuzz|*" Project="Debug" />
@@ -389,6 +401,12 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/PlacementCoreTests/PlacementCoreTests.vcxproj" Id="57f93c7b-23ea-4362-ad06-cdeeebc76272">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/ScreenCoreTests/ScreenCoreTests.vcxproj" Id="d207b6e9-74f3-4a1c-9c58-0be46fa1732d">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />

@@ -290,6 +290,7 @@ def launcher_records():
     ("StartGate", "ServiceStart", VERSION + u8(2) + listed([u8(1), u8(3)]) + ipv4 + u8(0)),
     ("StartBrokerWithPeer", "ServiceStart", VERSION + u8(3) + listed([u8(1), u8(2), u8(4), u8(5)]) + optional(ipv6)),
     ("StartPlacement", "ServiceStart", VERSION + u8(6) + listed([u8(1), u8(5)]) + u8(0)),
+    ("StartScreen", "ServiceStart", VERSION + u8(7) + listed([u8(1), u8(5)]) + u8(0)),
     ("LaunchInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
     ("EndInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),

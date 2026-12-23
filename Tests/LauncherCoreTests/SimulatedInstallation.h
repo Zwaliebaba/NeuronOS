@@ -31,10 +31,13 @@ using SimulatedPlatform::ProcessNumber;
 inline constexpr std::uint64_t MILLISECOND = 1'000'000;
 inline constexpr std::uint64_t SECOND = 1'000 * MILLISECOND;
 inline constexpr std::string_view COMMAND_LINE = "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200";
-inline constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT> SERVICE_PROGRAMS{"ObjectStore", "Gate", "Broker", "Placement",
+/// What an installation has where nobody sits: every service but the screen.
+inline constexpr std::array<std::string_view, LauncherCore::SERVICE_COUNT - 1> SERVICE_PROGRAMS{"ObjectStore", "Gate", "Broker", "Placement",
                                                                                             "RuntimeService"};
-/// Who calls whom once everything runs: each planned channel both ways, and the runtime its instance.
-inline constexpr std::size_t GREETING_COUNT = 2 * LauncherCore::SERVICE_CHANNELS.size() + 1;
+inline constexpr std::string_view COMMAND_LINE_WITH_SCREEN =
+  "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on";
+/// Who calls whom once everything runs without a screen: each planned channel both ways, and the runtime its instance.
+inline constexpr std::size_t GREETING_COUNT = 2 * (LauncherCore::SERVICE_CHANNELS.size() - 1) + 1;
 
 /// A program that ends as soon as it is started.
 class EndingAtOnce final : public Platform::Program
@@ -69,6 +72,7 @@ public:
     {
       m_simulation.AddProgram(program, StandIn);
     }
+    m_simulation.AddProgram("Screen", StandIn);
     m_simulation.AddProgram("Instance", StandIn);
   }
 
@@ -98,6 +102,15 @@ public:
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     Launch();
     Assert::IsTrue(m_simulation.RunUntil([this] { return CountOf(": answered by ") == GREETING_COUNT; }, 5 * SECOND),
+                   L"the services did not all reach each other");
+  }
+
+  /// The same with a screen, which calls the runtime and is called by it.
+  void LaunchAndSettleWithScreen()
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    Launch(COMMAND_LINE_WITH_SCREEN);
+    Assert::IsTrue(m_simulation.RunUntil([this] { return CountOf(": answered by ") == GREETING_COUNT + 2; }, 5 * SECOND),
                    L"the services did not all reach each other");
   }
 

@@ -47,7 +47,8 @@ enum class Neighbor : std::uint8_t
   Store,
   Placement,
   Launcher,
-  Instance
+  Instance,
+  Screen // the runtime's view of the workspace has its calls, and the core none
 };
 
 /// The time, as the port gave it when something happened.

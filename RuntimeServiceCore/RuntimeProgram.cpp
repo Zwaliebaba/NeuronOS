@@ -35,6 +35,8 @@ template <class Result> void Disregard(const Result& /*result*/) noexcept {}
     return Neighbor::Store;
   case Encoding::InstallationProcess::Placement:
     return Neighbor::Placement;
+  case Encoding::InstallationProcess::Screen:
+    return Neighbor::Screen;
   case Encoding::InstallationProcess::Gate:
   case Encoding::InstallationProcess::RuntimeService:
     break;

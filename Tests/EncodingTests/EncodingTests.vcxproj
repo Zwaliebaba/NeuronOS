@@ -162,6 +162,7 @@
     <ClCompile Include="SignatureRecordTests.cpp" />
     <ClCompile Include="SigningChainTests.cpp" />
     <ClCompile Include="DeviceScreenTests.cpp" />
+    <ClCompile Include="RuntimeScreenCallsTests.cpp" />
     <ClCompile Include="StartedProgramsTests.cpp" />
     <ClCompile Include="StoreRecordTests.cpp" />
     <ClCompile Include="TokenTests.cpp" />
