@@ -33,6 +33,8 @@ namespace Neuron::Encoding
 {
 
 inline constexpr std::size_t HOSTS_MAX = 256;
+/// The largest request of the person at the screen, and the largest answer to one: a record that holds 4 MiB, sealed.
+inline constexpr std::size_t OWNER_RECORD_BYTES_MAX = std::size_t{4} * 1024 * 1024 + 16;
 
 /// A key of the content cipher as a call carries it (Crypto/ContentCipher.h, CONTENT_KEY_BYTES). The channel between two
 /// services of one installation is the only place it is ever written to.
@@ -139,8 +141,16 @@ struct FindKeepingKey
   bool operator==(const FindKeepingKey&) const = default;
 };
 
-using RuntimeToBroker =
-  std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice, FindEpoch, FindKeepingKey>;
+/// What the person at the screen asks of the broker. The runtime carries it and doesn't read it, as signed records travel.
+struct OwnerAsks
+{
+  std::vector<std::uint8_t> request;
+
+  bool operator==(const OwnerAsks&) const = default;
+};
+
+using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
+                                     FindEpoch, FindKeepingKey, OwnerAsks>;
 
 struct HostsFound
 {
@@ -222,8 +232,15 @@ struct KeepingKeyFound
   bool operator==(const KeepingKeyFound&) const = default;
 };
 
+struct OwnerAnswered
+{
+  std::vector<std::uint8_t> answer; // as unread as the request
+
+  bool operator==(const OwnerAnswered&) const = default;
+};
+
 using RuntimeToBrokerAnswer = ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted,
-                                                         ChangesJudged, DeviceReached, EpochFound, KeepingKeyFound>>;
+                                                         ChangesJudged, DeviceReached, EpochFound, KeepingKeyFound, OwnerAnswered>>;
 
 // ── The broker asks the runtime ──
 

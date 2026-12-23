@@ -91,6 +91,7 @@ public:
     RequireRequest(SAMPLE_FIND_EPOCH, Encoding::FindEpoch{.object = Name(0x68), .epoch = std::nullopt});
     RequireRequest(SAMPLE_FIND_EPOCH_BY_NAME, Encoding::FindEpoch{.object = Name(0x68), .epoch = Name(0xA2)});
     RequireRequest(SAMPLE_FIND_KEEPING_KEY, Encoding::FindKeepingKey{});
+    RequireRequest(SAMPLE_OWNER_ASKS, Encoding::OwnerAsks{.request = {0x36, 0x37}});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -115,6 +116,7 @@ public:
     RequireAnswer(SAMPLE_DEVICE_REACHED, Done<Answer>(Encoding::DeviceReached{}));
     RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
     RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
+    RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
     RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }
 
@@ -169,6 +171,16 @@ public:
     call.values.clear();
     call.kept[0].bytes.assign(Encoding::KEPT_BYTES_MAX + 1, 0);
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(call));
+  }
+
+  TEST_METHOD(WhatThePersonAsksHasASizeOfItsOwn)
+  {
+    Encoding::OwnerAsks asks;
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(asks));
+    asks.request.assign(Encoding::OWNER_RECORD_BYTES_MAX, 0);
+    Assert::IsTrue(Encoding::WriteRuntimeToBroker(asks).has_value());
+    asks.request.push_back(0);
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(asks));
   }
 
   TEST_METHOD(AVersionFollowsSomethingAndHasAType)
