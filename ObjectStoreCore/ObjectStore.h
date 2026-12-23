@@ -127,6 +127,7 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_runtime;
   std::deque<OpenCall> m_openCalls; // the first of them is being read for
   std::vector<OpenCall> m_fetchingCalls;
+  bool m_isFetchToAsk = false; // a call came to wait for a fetch after sync had its part of the turn
   /// What is being read back, while no call is read for.
   std::optional<std::pair<ContentKeeping::StoredItem, ItemReading>> m_readingBack;
   std::deque<HeldAnswer> m_answers; // their receipts never go down

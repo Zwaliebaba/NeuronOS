@@ -53,9 +53,10 @@ covered by the statement of another device that is a home and was never suspende
 says that it has the change and not that it has the content, so it does not count. A chunk that no change names is never dropped.
 
 **What is not pinned gives way when there is more of it than the runtime allows**, by object, the one used longest ago first,
-down to seven eighths of what is allowed. An object that was read or written in the last minute stays. When an object was
-used is in memory only: after a start, the order is that in which the versions came. **Until the runtime has stated what is
-pinned, nothing gives way**, so a start never drops something for want of being told.
+down to seven eighths of what is allowed. An object that was read or written in the last minute stays, and so does a
+chunk of it that another object names too. When an object was used is in memory only: after a start, the order is that in
+which the versions came. **Until the runtime has stated what is pinned, nothing gives way**, so a start never drops
+something for want of being told.
 
 Dropped chunks are gone from the index at once. **The disk gets its room back when P41 writes the store anew**, so a budget
 limits what is kept and not yet what the file takes.
@@ -98,7 +99,6 @@ the epoch's key for this device, either in the record or in a grant.
 - **Nobody states pinned tasks yet.** The tasks are in `WorkspaceCore` (ADR-087), which is not on `main`. The runtime then
   states them, passes the state on to the screen, and asks the broker for the missing keys. Until then a cache device's
   store takes no chunk but those that are read, and drops nothing.
-- **No broker says yet which device it is.** Until it does, a cache device's store keeps everything, as before.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
   there. *Not yet synced* should be shown over home devices, which is the runtime's to do.
 - **A version that is held for review.** Of an object that one device decides, the store needs the heads it knows. If the

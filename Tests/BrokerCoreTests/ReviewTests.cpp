@@ -284,6 +284,16 @@ public:
     Assert::IsTrue(again.Store().statedHeirs == heirs, L"a broker that starts does not tell the store of the heir");
   }
 
+  TEST_METHOD(TheStoreIsToldWhichDeviceItIsOn)
+  {
+    const Household house;
+    Seat seat(house, LAPTOP);
+    Assert::IsTrue(seat.Starts());
+    Assert::IsTrue(seat.machine.RunUntil([&] { return seat.Store().statedSelf == house.devices[LAPTOP].name; }),
+                   L"the store does not know its own device");
+    Assert::IsTrue(seat.Store().statedHeirs.empty());
+  }
+
   TEST_METHOD(ReviewADeviceThatDoesNotDecideFreezesNoObject)
   {
     const Household house;

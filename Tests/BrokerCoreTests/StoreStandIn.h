@@ -74,7 +74,8 @@ public:
   std::vector<Bytes> manifests;
   std::map<Hash256, std::vector<Bytes>> writes;  // of each object, as they came; a test adds what other devices wrote
   std::map<Hash256, Hash256> statedHeads;        // by object, as the broker stated them
-  std::vector<Encoding::DeviceHeir> statedHeirs; // as the broker stated them last
+  std::optional<Crypto::Hash256> statedSelf;     // as the broker stated it last
+  std::vector<Encoding::DeviceHeir> statedHeirs; // and these
   std::vector<Hash256> inheritedHeads;           // of each write that came with one
   std::map<Hash256, std::uint64_t> heldThrough;  // by device: how far its items are held, where that is not all of them
   std::vector<Encoding::ServedIntent> served;
@@ -433,6 +434,7 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)
   {
+    statedSelf = _asked.self;
     statedHeirs = _asked.heirs;
     return Done(Encoding::HeirsStated{});
   }
