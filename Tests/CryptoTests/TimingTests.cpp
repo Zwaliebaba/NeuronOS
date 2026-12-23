@@ -13,6 +13,9 @@
 
 #   include <intrin.h>
 
+#   include "Crypto/Blake2b.h"
+#   include "Crypto/Hkdf.h"
+#   include "Crypto/SecureWipe.h"
 #   include "Tests/CryptoTests/RandomInputs.h"
 #   include "Tests/CryptoTests/SecretOperations.h"
 
@@ -21,6 +24,8 @@
 #   include <cmath>
 #   include <cstdint>
 #   include <format>
+#   include <memory>
+#   include <random>
 #   include <string>
 #   include <vector>
 
@@ -140,6 +145,265 @@ bool IsLeaking(const SecretOperation& _operation, RandomInputs& _inputs)
   return slowerCount == ROUND_COUNT || fasterCount == ROUND_COUNT;
 }
 
+// ---- TEMPORARY DIAGNOSIS, to be reverted ----
+
+using Piece = std::span<const std::uint8_t>;
+using HmacFunction = void (*)(Piece, std::span<const Piece>, std::span<std::uint8_t, Crypto::HMAC_BYTES>) noexcept;
+HmacFunction volatile g_hmac = &Crypto::HmacBlake2b;
+void* volatile g_escape = nullptr;
+
+enum class Shape
+{
+  Plain,
+  Barrier
+};
+
+template <Shape S> void LocalHmac(Piece _key, std::span<const Piece> _message, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
+{
+  std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> innerPad{};
+  if (_key.size() > innerPad.size())
+  {
+    Crypto::Blake2bStream keyStream;
+    keyStream.Add(_key);
+    keyStream.Finish(std::span<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES>(innerPad).first<Crypto::HMAC_BYTES>());
+  }
+  else
+  {
+    std::ranges::copy(_key, innerPad.begin());
+  }
+  std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> outerPad = innerPad;
+  for (std::size_t index = 0; index < innerPad.size(); ++index)
+  {
+    innerPad[index] = static_cast<std::uint8_t>(innerPad[index] ^ 0x36);
+    outerPad[index] = static_cast<std::uint8_t>(outerPad[index] ^ 0x5C);
+  }
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> innerHash{};
+  Crypto::Blake2bStream inner;
+  inner.Add(innerPad);
+  for (const Piece piece : _message)
+  {
+    if constexpr (S == Shape::Barrier)
+    {
+      _mm_lfence();
+    }
+    inner.Add(piece);
+  }
+  if constexpr (S == Shape::Barrier)
+  {
+    _mm_lfence();
+  }
+  inner.Finish(innerHash);
+  Crypto::Blake2bStream outer;
+  outer.Add(outerPad);
+  outer.Add(innerHash);
+  outer.Finish(_outMac);
+  Crypto::SecureWipeObject(innerPad);
+  Crypto::SecureWipeObject(outerPad);
+  Crypto::SecureWipeObject(innerHash);
+}
+
+template <Shape S> bool LocalExpand(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
+{
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
+  Piece previousBytes;
+  std::array<std::uint8_t, 1> counter{};
+  while (!_out.empty())
+  {
+    if constexpr (S == Shape::Barrier)
+    {
+      _mm_lfence();
+    }
+    ++counter[0];
+    const std::array<Piece, 3> message{previousBytes, _info, counter};
+    LocalHmac<S>(_key, message, previous);
+    previousBytes = previous;
+    const std::size_t takenBytes = std::min(_out.size(), previous.size());
+    std::copy_n(previous.begin(), takenBytes, _out.begin());
+    _out = _out.subspan(takenBytes);
+  }
+  if constexpr (S == Shape::Barrier)
+  {
+    _mm_lfence();
+  }
+  Crypto::SecureWipeObject(previous);
+  return true;
+}
+
+// HMAC of exactly three pieces, with no loop over them.
+void LocalHmac3(Piece _key, Piece _first, Piece _second, Piece _third, std::span<std::uint8_t, Crypto::HMAC_BYTES> _outMac) noexcept
+{
+  std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> innerPad{};
+  std::ranges::copy(_key.first(std::min(_key.size(), innerPad.size())), innerPad.begin());
+  std::array<std::uint8_t, Crypto::BLAKE2B_BLOCK_BYTES> outerPad = innerPad;
+  for (std::size_t index = 0; index < innerPad.size(); ++index)
+  {
+    innerPad[index] = static_cast<std::uint8_t>(innerPad[index] ^ 0x36);
+    outerPad[index] = static_cast<std::uint8_t>(outerPad[index] ^ 0x5C);
+  }
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> innerHash{};
+  Crypto::Blake2bStream inner;
+  inner.Add(innerPad);
+  inner.Add(_first);
+  inner.Add(_second);
+  inner.Add(_third);
+  inner.Finish(innerHash);
+  Crypto::Blake2bStream outer;
+  outer.Add(outerPad);
+  outer.Add(innerHash);
+  outer.Finish(_outMac);
+  Crypto::SecureWipeObject(innerPad);
+  Crypto::SecureWipeObject(outerPad);
+  Crypto::SecureWipeObject(innerHash);
+}
+
+bool LocalExpandFixed(Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
+{
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
+  Piece previousBytes;
+  std::array<std::uint8_t, 1> counter{};
+  while (!_out.empty())
+  {
+    ++counter[0];
+    LocalHmac3(_key, previousBytes, _info, counter, previous);
+    previousBytes = previous;
+    const std::size_t takenBytes = std::min(_out.size(), previous.size());
+    std::copy_n(previous.begin(), takenBytes, _out.begin());
+    _out = _out.subspan(takenBytes);
+  }
+  Crypto::SecureWipeObject(previous);
+  return true;
+}
+
+// The library's HMAC, called where it can't be inlined, with the pieces in a frame whose layout is chosen here: what
+// lies behind the third piece is the last result, sixteen zeros, or sixteen bytes that are no part of the work.
+struct AdjacentFrame
+{
+  std::array<Piece, 3> message{};
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
+};
+struct GuardedFrame
+{
+  std::array<Piece, 3> message{};
+  std::array<std::uint64_t, 2> guard{};
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
+};
+struct PlantedFrame
+{
+  std::array<Piece, 3> message{};
+  std::array<std::uint8_t, 16> planted{};
+  std::array<std::uint64_t, 2> guard{};
+  std::array<std::uint8_t, Crypto::HMAC_BYTES> previous{};
+};
+
+template <typename Frame> bool FrameExpand(Frame& _frame, Piece _key, Piece _info, std::span<std::uint8_t> _out) noexcept
+{
+  g_escape = &_frame;
+  const HmacFunction hmac = g_hmac;
+  Piece previousBytes;
+  std::array<std::uint8_t, 1> counter{};
+  while (!_out.empty())
+  {
+    ++counter[0];
+    _frame.message = std::array<Piece, 3>{previousBytes, _info, counter};
+    hmac(_key, _frame.message, _frame.previous);
+    previousBytes = _frame.previous;
+    const std::size_t takenBytes = std::min(_out.size(), _frame.previous.size());
+    std::copy_n(_frame.previous.begin(), takenBytes, _out.begin());
+    _out = _out.subspan(takenBytes);
+  }
+  Crypto::SecureWipeObject(_frame.previous);
+  return true;
+}
+
+template <std::size_t SecretCount> struct DiagBuffers
+{
+  std::array<std::uint8_t, SecretCount> secret{};
+  std::array<std::uint8_t, 200> output{};
+  bool isDone = false;
+};
+
+template <std::size_t SecretCount, typename Run> SecretOperation MakeDiag(std::string _name, const Run& _run)
+{
+  auto buffers = std::make_shared<DiagBuffers<SecretCount>>();
+  return {.name = std::move(_name),
+          .secretBytes = SecretCount,
+          .load = [buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, buffers->secret.begin()); },
+          .run = [buffers, _run] { _run(*buffers); },
+          .special = {}};
+}
+
+// The mean time of each secret, less the mean of them all, from samples taken in an order drawn at random.
+std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& _secrets, RandomInputs& _inputs)
+{
+  struct Timed
+  {
+    double cycles = 0;
+    std::size_t kind = 0;
+  };
+  constexpr std::size_t TIMED_MAX = 600'000;
+  std::vector<Timed> samples;
+  samples.reserve(TIMED_MAX);
+  Bytes chosen(_operation.secretBytes);
+  const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+  while (samples.size() < 1000 || (samples.size() < TIMED_MAX && std::chrono::steady_clock::now() < end))
+  {
+    const std::size_t kind = _inputs.Below(_secrets.size());
+    std::ranges::copy(_secrets[kind], chosen.begin());
+    samples.push_back({.cycles = SampleOnce(_operation, chosen), .kind = kind});
+  }
+  std::vector<double> all;
+  all.reserve(samples.size());
+  for (const Timed& sample : samples)
+  {
+    all.push_back(sample.cycles);
+  }
+  const std::size_t kept = all.size() * 9 / 10;
+  std::nth_element(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(kept), all.end());
+  const double limit = all[kept];
+  std::vector<double> sums(_secrets.size());
+  std::vector<double> squares(_secrets.size());
+  std::vector<double> counts(_secrets.size());
+  for (const Timed& sample : samples)
+  {
+    if (sample.cycles < limit)
+    {
+      sums[sample.kind] += sample.cycles;
+      squares[sample.kind] += sample.cycles * sample.cycles;
+      counts[sample.kind] += 1;
+    }
+  }
+  double meanOfAll = 0;
+  double variance = 0;
+  double count = 0;
+  for (std::size_t kind = 0; kind < _secrets.size(); ++kind)
+  {
+    counts[kind] = std::max(counts[kind], 2.0);
+    sums[kind] /= counts[kind];
+    meanOfAll += sums[kind] / static_cast<double>(_secrets.size());
+    variance += (squares[kind] / counts[kind] - sums[kind] * sums[kind]) / static_cast<double>(_secrets.size());
+    count += counts[kind] / static_cast<double>(_secrets.size());
+  }
+  std::string text = std::format("LEVELS {:<14} mean {:6.0f} error {:4.1f} |", _operation.name, meanOfAll, std::sqrt(std::max(variance, 0.0) / count));
+  for (std::size_t kind = 0; kind < _secrets.size(); ++kind)
+  {
+    text += std::format(" {:+6.1f}", sums[kind] - meanOfAll);
+  }
+  return text + "\n";
+}
+
+Bytes PointerAndLength(std::uint64_t _pointer, std::uint64_t _length)
+{
+  Bytes bytes(16);
+  for (std::size_t index = 0; index < 8; ++index)
+  {
+    bytes[index] = static_cast<std::uint8_t>((_pointer >> (8 * index)) & 0xFFu);
+    bytes[8 + index] = static_cast<std::uint8_t>((_length >> (8 * index)) & 0xFFu);
+  }
+  return bytes;
+}
+
+// ---- END OF TEMPORARY DIAGNOSIS ----
+
 } // namespace
 
 TEST_CLASS(TimingTests)
@@ -169,6 +433,92 @@ public:
                                     .special = {}};
     RandomInputs inputs;
     Assert::IsTrue(IsLeaking(operation, inputs));
+  }
+
+  TEST_METHOD(DiagnoseLevels)
+  {
+    // The same keys in every process and on every machine: zeros, 0x5A, and six from a fixed seed.
+    std::vector<Bytes> keys{Bytes(64), Bytes(64, 0x5A)};
+    std::mt19937_64 fixedGenerator(20261223);
+    for (int count = 0; count < 6; ++count)
+    {
+      Bytes key(64);
+      for (std::uint8_t& byte : key)
+      {
+        byte = static_cast<std::uint8_t>(fixedGenerator() & 0xFFu);
+      }
+      keys.push_back(key);
+    }
+    static const std::array<std::uint8_t, 64> FIXED_KEY = [] {
+      std::array<std::uint8_t, 64> key{};
+      for (std::size_t index = 0; index < key.size(); ++index)
+      {
+        key[index] = static_cast<std::uint8_t>(index * 7 + 1);
+      }
+      return key;
+    }();
+    static const std::array<std::uint8_t, 1> ONE{1};
+
+    std::vector<SecretOperation> operations;
+    operations.push_back(MakeDiag<64>("expand200", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, _b.output); }));
+    operations.push_back(
+      MakeDiag<64>("expand64", [](auto& _b) { _b.isDone = Crypto::HkdfExpand(_b.secret, {}, std::span(_b.output).first(64)); }));
+    operations.push_back(MakeDiag<64>("hmac-key", [](auto& _b) {
+      const std::array<Piece, 3> message{Piece(FIXED_KEY), Piece(), Piece(ONE)};
+      Crypto::HmacBlake2b(_b.secret, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+    }));
+    operations.push_back(MakeDiag<64>("hmac-message", [](auto& _b) {
+      const std::array<Piece, 3> message{Piece(_b.secret), Piece(), Piece(ONE)};
+      Crypto::HmacBlake2b(FIXED_KEY, message, std::span(_b.output).template first<Crypto::HMAC_BYTES>());
+    }));
+    operations.push_back(
+      MakeDiag<64>("blake2b", [](auto& _b) { _b.isDone = Crypto::Blake2b(_b.secret, std::span(_b.output).first(64)); }));
+    operations.push_back(
+      MakeDiag<64>("copy-plain", [](auto& _b) { _b.isDone = LocalExpand<Shape::Plain>(_b.secret, {}, _b.output); }));
+    operations.push_back(
+      MakeDiag<64>("copy-barrier", [](auto& _b) { _b.isDone = LocalExpand<Shape::Barrier>(_b.secret, {}, _b.output); }));
+    operations.push_back(MakeDiag<64>("copy-no-loop", [](auto& _b) { _b.isDone = LocalExpandFixed(_b.secret, {}, _b.output); }));
+    operations.push_back(MakeDiag<64>("frame-adjacent", [](auto& _b) {
+      AdjacentFrame frame;
+      _b.isDone = FrameExpand(frame, _b.secret, {}, _b.output);
+    }));
+    operations.push_back(MakeDiag<64>("frame-guarded", [](auto& _b) {
+      GuardedFrame frame;
+      _b.isDone = FrameExpand(frame, _b.secret, {}, _b.output);
+    }));
+    // The work is the same whatever the secret is: the secret is sixteen bytes that lie behind the third piece and that
+    // nothing reads.
+    const SecretOperation planted = MakeDiag<16>("planted", [](auto& _b) {
+      PlantedFrame frame;
+      std::ranges::copy(_b.secret, frame.planted.begin());
+      _b.isDone = FrameExpand(frame, FIXED_KEY, {}, _b.output);
+    });
+    static std::vector<std::uint8_t> mapped(16384, 1);
+    const std::uint64_t valid = reinterpret_cast<std::uint64_t>(mapped.data() + 8192);
+    const std::vector<Bytes> pointers{PointerAndLength(0, 0),
+                                      PointerAndLength(0, 64),
+                                      PointerAndLength(valid, 64),
+                                      PointerAndLength(valid, 0),
+                                      PointerAndLength(0x0000'1234'5678'9000u, 64),
+                                      PointerAndLength(0x9E37'79B9'7F4A'7C15u, 64),
+                                      PointerAndLength(0xFFFF'8000'1234'5000u, 64),
+                                      PointerAndLength(0x5A5A'0000'0000'0000u | valid, 64),
+                                      PointerAndLength(0x9E37'79B9'7F4A'7C15u, 0xC2B2'AE3D'27D4'EB4Fu),
+                                      PointerAndLength(0x0000'7FF6'1234'5000u, 64)};
+    int local = 0;
+    Logger::WriteMessage(std::format("PLACES stack {:#x} heap {:#x} code {:#x} hkdf {:#x}\n", reinterpret_cast<std::uint64_t>(&local), valid,
+                                     reinterpret_cast<std::uint64_t>(&PointerAndLength),
+                                     reinterpret_cast<std::uint64_t>(static_cast<HmacFunction>(g_hmac)))
+                           .c_str());
+    RandomInputs inputs;
+    for (int round = 0; round < 3; ++round)
+    {
+      for (const SecretOperation& operation : operations)
+      {
+        Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
+      }
+      Logger::WriteMessage(Levels(planted, pointers, inputs).c_str());
+    }
   }
 
   TEST_METHOD(NoPrimitiveTakesATimeThatDependsOnItsSecret)
