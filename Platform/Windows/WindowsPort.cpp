@@ -1,7 +1,7 @@
 // Platform/Windows/WindowsPort.cpp
 //
 // The platform contract on Windows (ADR-025): waiting, the clocks, randomness, memory, channels, the start-up, processes
-// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), byte stores, the console and the request to stop.
+// and their confinement, UDP (ADR-037; one socket is in UdpSocket.cpp), byte stores, the window, the console and the request to stop.
 #include "pch.h"
 
 #include "Platform/Windows/WindowsPort.h"
@@ -46,7 +46,9 @@ enum class CompletionKey : ULONG_PTR
   ProcessEnded = 5,  // a process this one started has ended: posted by the platform's wait, with its number
   Store = 6,         // a store has an event: posted by its thread, with its number
   StoreEnded = 7,    // a store that was closed has let go of its file: posted by its thread, with its number
-  Socket = 8         // a socket's receive or send finished: the platform's own completion
+  Socket = 8,        // a socket's receive or send finished: the platform's own completion
+  Window = 9,        // a window has an event: posted by either thread, with its number
+  WindowEnded = 10   // a window's thread has ended: posted by it, with the window's number
 };
 
 constexpr std::uint64_t NANOSECONDS_PER_INTERRUPT_UNIT = 100;
@@ -98,6 +100,16 @@ constexpr ACCESS_MASK PROGRAM_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 constexpr std::wstring_view STORE_DIRECTORY = L"\\Stores";
 constexpr ACCESS_MASK STORE_ACCESS = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
 
+// The windows that may be closed and not yet gone. Closing one takes no time worth the name, so more than a few means
+// that they no longer go.
+constexpr std::size_t CLOSING_WINDOW_COUNT_MAX = 8;
+// What a process with a window may not do with the platform besides: read or write the clipboard, which would be a way
+// around the egress check, change how the person has set the machine, switch desktops, end the session, or reach other
+// programs by the names they share (ADR-122).
+constexpr DWORD DISPLAY_LIMITS = JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                                 JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_GLOBALATOMS |
+                                 JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS;
+
 // The request to stop arrives on a thread of the platform's, which reaches the open port only through these. They are
 // written by Open and by the destructor, and read by the handler, always under g_stopLock.
 SRWLOCK g_stopLock = SRWLOCK_INIT;
@@ -123,8 +135,8 @@ BOOL WINAPI StopHandler(DWORD _controlType) noexcept
   return TRUE;
 }
 
-/// A line the console takes: valid UTF-8, with no control character in it.
-[[nodiscard]] bool IsConsoleLine(std::string_view _text) noexcept
+/// A line a person can be shown: valid UTF-8, with no control character in it.
+[[nodiscard]] bool IsLine(std::string_view _text) noexcept
 {
   for (const char character : _text)
   {
@@ -814,6 +826,8 @@ WindowsPort::~WindowsPort()
   }
 
   EndProcesses();
+  m_window.reset();
+  m_closingWindows.clear();
   EndStores();
   Drain();
   if (m_socketsStarted)
@@ -886,6 +900,14 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
       case CompletionKey::StoreEnded:
         std::erase_if(m_closingStores,
                       [&](const std::unique_ptr<WindowsStore>& _store) { return static_cast<std::uint32_t>(_store->Id()) == transferred; });
+        break;
+      case CompletionKey::Window:
+        if (auto event = OnWindow(transferred))
+          return *event;
+        break;
+      case CompletionKey::WindowEnded:
+        std::erase_if(m_closingWindows, [&](const std::unique_ptr<WindowsWindow>& _window)
+                      { return static_cast<std::uint32_t>(_window->Id()) == transferred; });
         break;
       case CompletionKey::Channel:
       case CompletionKey::ChannelBroken:
@@ -1134,7 +1156,9 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   limits.BasicLimitInformation.LimitFlags =
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
   limits.BasicLimitInformation.ActiveProcessLimit = 1;
-  if (job == nullptr || SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) == FALSE)
+  JOBOBJECT_BASIC_UI_RESTRICTIONS displayLimits{DISPLAY_LIMITS};
+  if (job == nullptr || SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) == FALSE ||
+      SetInformationJobObject(job, JobObjectBasicUIRestrictions, &displayLimits, sizeof(displayLimits)) == FALSE)
   {
     const DWORD error = GetLastError();
     if (job != nullptr)
@@ -1211,8 +1235,12 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   }
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+  // Without the display, none of what windows, keys and the pointer are made of in Windows's kernel. With it, no code of
+  // other programs that Windows would load into whatever has a window.
+  DWORD64 mitigations = _start.grants.display ? PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON
+                                              : PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
   HANDLE jobs = job;
-  AttributeList processAttributes(5);
+  AttributeList processAttributes(6);
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
   const bool prepared =
@@ -1220,6 +1248,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
+    processAttributes.Set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations, sizeof(mitigations)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, static_cast<void*>(inherited.data()), inherited.size() * sizeof(HANDLE)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_JOB_LIST, static_cast<void*>(&jobs), sizeof(jobs)) && processSecurity.Build(GENERIC_ALL) &&
     threadSecurity.Build(GENERIC_ALL);
@@ -1480,6 +1509,61 @@ void WindowsPort::EndStores() noexcept
     store->Close();
   m_stores.clear();
   m_closingStores.clear();
+}
+
+// ── Display and input ──
+
+std::expected<WindowId, PortFault> WindowsPort::OpenWindow(std::string_view _title) noexcept
+{
+  PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY policy{};
+  if (GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, &policy, sizeof(policy)) == FALSE)
+    return std::unexpected(PortFault::Failed);
+  if (policy.DisallowWin32kSystemCalls != 0)
+    return std::unexpected(PortFault::Denied);
+  if (_title.empty() || _title.size() > WINDOW_TITLE_BYTES_MAX || !IsLine(_title))
+    return std::unexpected(PortFault::Invalid);
+  if (m_window != nullptr || m_closingWindows.size() >= CLOSING_WINDOW_COUNT_MAX ||
+      m_lastWindow == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  if (m_user == nullptr)
+    m_user = UserFunctions::Load();
+  auto title = Widen(_title);
+  if (m_user == nullptr || !title)
+    return std::unexpected(PortFault::Failed);
+
+  const WindowAnnouncement announcement{m_completionPort, static_cast<ULONG_PTR>(CompletionKey::Window),
+                                        static_cast<ULONG_PTR>(CompletionKey::WindowEnded)};
+  auto window = WindowsWindow::Start(WindowId{m_lastWindow + 1}, std::move(*title), *m_user, announcement);
+  if (!window)
+    return std::unexpected(window.error());
+  ++m_lastWindow;
+  m_window = std::move(*window);
+  return m_window->Id();
+}
+
+std::expected<void, PortFault> WindowsPort::ShowFrame(WindowId _window, const Frame& _frame, const PixelRectangle& _changed) noexcept
+{
+  if (m_window == nullptr || m_window->Id() != _window)
+    return std::unexpected(PortFault::Invalid);
+  return m_window->ShowFrame(_frame, _changed);
+}
+
+void WindowsPort::CloseWindow(WindowId _window) noexcept
+{
+  if (m_window == nullptr || m_window->Id() != _window)
+    return;
+  m_window->Close();
+  m_closingWindows.push_back(std::move(m_window));
+}
+
+std::optional<Event> WindowsPort::OnWindow(std::uint32_t _window) noexcept
+{
+  if (m_window == nullptr || static_cast<std::uint32_t>(m_window->Id()) != _window)
+    return std::nullopt; // closed since
+  auto event = m_window->Next();
+  if (event && std::holds_alternative<WindowFailed>(*event))
+    m_closingWindows.push_back(std::move(m_window));
+  return event;
 }
 
 // ── IPC, inside the port ──
@@ -1932,7 +2016,7 @@ void WindowsPort::Drain() noexcept
 
 std::expected<void, PortFault> WindowsPort::WriteLine(std::string_view _text) noexcept
 {
-  if (_text.size() > CONSOLE_LINE_BYTES_MAX || !IsConsoleLine(_text))
+  if (_text.size() > CONSOLE_LINE_BYTES_MAX || !IsLine(_text))
     return std::unexpected(PortFault::Invalid);
   {
     const ExclusiveLock lock(m_consoleLock);

@@ -59,6 +59,7 @@ of them, and the other documents point here.
 | **Object store** | installation | The byte stores. Ciphertext only, as a storage node holds. | The durability order. That a chunk matches its name and a version its manifest. The order of writes to an object this device decides. |
 | **Runtime** | installation | For each instance: its table of handles, each handle's protocol state, its sensitivity label and its queue of calls. The content key of each object an instance has open, unwrapped for it by the broker. | Verifies a component. Starts and stops instances. Refuses a call the handle does not allow. Works out the intent a call belongs to. Computes a merge object's value from the changes the broker admits. |
 | **Placement scheduler** | installation | The description of your machines, as this device holds it | Ranks the machines that may run a piece of work ([Execution.md](Execution.md#placement)). It decides nothing about what may leave. |
+| **Screen** | installation that a person sits at | The window, and one channel, to the runtime. No key of yours, no content key, no socket. | Nothing. It turns what is to be shown into pixels, and passes on what you type and click ([ADR-123](ADR/ADR-123-who-holds-the-window.md)). |
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
@@ -89,8 +90,8 @@ The identity broker, the object store, the runtime and the placement scheduler a
   store holds ciphertext only, which makes it the same thing on a home device, a node and a storage
   node. The broker unwraps an object's key for the runtime, and handles content only where it sends
   some to another machine. This lets the fewest processes see what your objects say.
-- **The workspace is an object, not a service** ([Workspace.md](Workspace.md#the-workspace)). What
-  draws it is decided with display and input.
+- **The workspace is an object, not a service** ([Workspace.md](Workspace.md#the-workspace)). The
+  screen's process draws it.
 - **The processes talk over an IPC of NeuronCore's own**, carried on a channel the port provides.
   Its messages are the same on every platform, and what a call carries is the same on a channel as
   in a datagram ([Components.md](Components.md#what-a-call-carries)). Everything on it is a call
@@ -108,7 +109,7 @@ The identity broker, the object store, the runtime and the placement scheduler a
 ## The platform contract
 
 What a port provides. The interface is `Platform/Port.h`, for the first stage's rows, and
-ADR-025 says how the Windows port provides each one, with ADR-035, ADR-112 and ADR-113 for storage.
+ADR-025 says how the Windows port provides each one, with ADR-035, ADR-112 and ADR-113 for storage, and ADR-122 and ADR-123 for display and input.
 
 | Need | What the port provides |
 |---|---|
@@ -121,7 +122,7 @@ ADR-025 says how the Windows port provides each one, with ADR-035, ADR-112 and A
 | **Hardware keys** | Making keys that can't be exported, for the device: one to sign with and one to unwrap with. And reaching a security key, for the root keys ([Identity.md](Identity.md#principals)). Not in the first stage, which uses software keys |
 | **IPC** | A channel between two NeuronCore processes on one machine, carrying whole messages. A sender that has too much in flight is told so at once (*full*), and is told again when there is room |
 | **Start-up** | The bytes and the channels a process was started with. The launcher's bytes are its command line |
-| **Display and input** | A surface to draw on, and the keys and pointer ([Deferred](#deferred)). Not in the first stage |
+| **Display and input** | A window that takes pixels, and the keys, text and pointer there ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). Not in the first stage |
 | **A console** | Lines of text out, for a machine with no display: a pairing code, a log |
 
 - **The contract is narrow, and the same on every platform** *(follows)*. Something one platform
@@ -165,6 +166,8 @@ by keeping each process to what it was handed.
   ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
   ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
+- **Only the screen's process has a window, and so sees what you type.** Every other is kept from windows and
+  keys altogether ([ADR-123](ADR/ADR-123-who-holds-the-window.md)).
 - **The port does the confining**, with what its platform offers: on Windows a less privileged
   AppContainer, in a job of its own, for every process but the launcher (ADR-025); on Linux seccomp
   and Landlock, when that port is written. Each port's ADR says what its mechanism stops and what
@@ -288,8 +291,8 @@ The first prototype comes in two stages ([Vision.md](Vision.md#scope-of-the-firs
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The platform contract beyond the first stage**: hardware keys, and display and input. The first
-  stage's rows are settled (ADR-025).
+- **The platform contract beyond the first stage**: hardware keys. The first stage's rows are
+  settled (ADR-025), and so are display and input (ADR-122).
 - **The Linux port**, and with it the toolchain that builds NeuronCore there. The code outside the
   port is meant to compile unchanged; which compiler, which standard library and which build are
   decided then.
@@ -306,10 +309,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   tied to a secret from sign-in that the TPM itself guards against guessing.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
-- **Display and input**: the surface, the keys and the pointer as the contract states them. NeuronCore
+- **Accessibility, and text that is composed**, as Japanese and Chinese are written. NeuronCore
   draws everything itself on that surface, and uses no controls of the platform *(owner's decision,
-  2026-12-22)*. That is one code base for every platform, and is weak on accessibility and text input
-  at first. What is drawn there is settled
+  2026-12-22)*. That is one code base for every platform, and is weak on both of these at
+  first ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). What is drawn there is settled
   ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md),
   [ADR-121](ADR/ADR-121-from-a-list-to-pixels.md)).
 - **Storage in detail**: what happens when the platform's own backup or file-sync copies the store
