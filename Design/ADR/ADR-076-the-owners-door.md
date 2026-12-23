@@ -198,9 +198,9 @@ and that you see fail. The three wrong codes are for your typing. After ten fail
 carries on with, the chance is one in a hundred thousand. And an attacker who wins has its key shown to you by name and
 put before a root key, which is the step that adds a device.
 
-**To be looked at by the owner: the second number is one more thing to type than Design/Identity.md describes.**
-Without it the joining machine becomes a device of whoever answers it first, with nothing typed anywhere: you would see
-the pairing fail at your device while the new machine says it has joined. The alternatives are to accept that, since
+**Decided by the owner, 2026-12-23: the second number stays.** It is one more thing to type than Design/Identity.md
+described, and that document now describes it. The rest of this record is still not reviewed. Without it the joining machine becomes a device of whoever answers it first, with nothing typed anywhere: you would see
+the pairing fail at your device while the new machine says it has joined. The alternatives were to accept that, since
 the machine holds nothing yet and you can erase it, or to replace both numbers and the code by a password-authenticated
 key exchange over one typed number, which needs cryptography that is not built and not reviewed.
 
