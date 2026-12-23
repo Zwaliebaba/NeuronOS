@@ -162,6 +162,21 @@ public:
     RequireRefused(StoreFault::NotDecidedHere, bench.Put({device.Write(creation.name, {creation.name}, {bench.KeepChunk("one")})}));
   }
 
+  TEST_METHOD(ReviewAWriteOfAnotherDeviceDoesNotMoveTheDecidersHead)
+  {
+    // Sync brings a write of a device that does not decide the object. The device that does goes on after its own last.
+    Bench bench;
+    DeviceChain decider(0x11);
+    DeviceChain other(0x22);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = decider.Create(Encoding::DecidedByOneDevice{decider.Device()});
+    RequireTaken(bench.Put({creation}));
+    const MadeChange first = decider.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({first}));
+    static_cast<void>(bench.Put({other.Write(creation.name, {first.name}, {chunk})}, CommitOrigin::Settled));
+    RequireTaken(bench.Put({decider.Write(creation.name, {first.name}, {chunk})}));
+  }
+
   TEST_METHOD(AnHeirWritesAfterTheEntryItsBrokerNames)
   {
     Bench bench;
