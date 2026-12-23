@@ -302,7 +302,8 @@ private:
 class SyncWorld
 {
 public:
-  SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {})
+  SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
+            std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX)
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -311,7 +312,8 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [](Platform::Port& _port) { return std::make_unique<ObjectStoreCore::ObjectStore>(_port); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];
@@ -538,6 +540,12 @@ public:
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
+    return Write(_node, _object, {ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node))});
+  }
+
+  /// The same with these chunks.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Bytes>& _chunks)
+  {
     const auto read = Ask(_node, Encoding::RuntimeToStore{Encoding::ReadObject{_object}});
     const auto* object = ResultsOf<Encoding::ObjectRead>(read);
     if (object == nullptr)
@@ -549,15 +557,19 @@ public:
     {
       return false;
     }
-    Bytes chunk = ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node));
-    const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
-    if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
+    std::vector<Hash256> names;
+    for (const Bytes& chunk : _chunks)
     {
-      return false;
+      const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
+      if (ResultsOf<Encoding::ChunkKept>(kept) == nullptr)
+      {
+        return false;
+      }
+      names.push_back(ChunkName(chunk));
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, {ChunkName(chunk)}, *epoch);
+    MadeChange write = author.Write(_object, object->heads, names, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);
@@ -665,6 +677,7 @@ public:
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const auto index = Index(_node);
+    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
     for (const auto& [name, object] : index->Objects())
     {
       Assert::IsTrue(index->FindChange(name) != nullptr, L"an object is held without its creation");
@@ -676,9 +689,9 @@ public:
         {
           continue;
         }
-        const Bytes* manifest = index->FindItem(Encoding::ItemKind::Manifest, *change->manifest);
-        Assert::IsTrue(manifest != nullptr, std::format(L"machine {} holds a change without its manifest", _node).c_str());
-        const auto read = Encoding::ReadManifest(*manifest);
+        const auto manifest = ItemIn(records, *index, Encoding::ItemKind::Manifest, *change->manifest);
+        Assert::IsTrue(manifest.has_value(), std::format(L"machine {} holds a change without its manifest", _node).c_str());
+        const auto read = Encoding::ReadManifest(manifest.value_or(Bytes{}));
         Assert::IsTrue(read.has_value(), L"a stored manifest does not read");
         for (const auto& chunk : read->chunks)
         {

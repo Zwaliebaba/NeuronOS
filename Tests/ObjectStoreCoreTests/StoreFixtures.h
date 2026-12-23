@@ -20,6 +20,7 @@
 #include "Encoding/StoreRecord.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 
 #include <algorithm>
@@ -63,6 +64,30 @@ inline constexpr std::uint32_t OBJECT_TYPE = 7;
 [[nodiscard]] inline Hash256 ChunkName(const Bytes& _chunk)
 {
   return Encoding::NameOfItem(Encoding::ItemKind::Chunk, _chunk);
+}
+
+/// The bytes of an item in these records, which the index was handed from the first on, read as the store reads them. None
+/// if the index has no such item.
+[[nodiscard]] inline std::optional<Bytes> ItemIn(std::span<const Bytes> _records, const ObjectStoreCore::StoreIndex& _index,
+                                                 Encoding::ItemKind _kind, const Hash256& _name)
+{
+  using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+  const ObjectStoreCore::HeldItem* item = _index.FindItem(_kind, _name);
+  if (item == nullptr)
+  {
+    return std::nullopt;
+  }
+  ObjectStoreCore::ItemReading reading;
+  const Bytes* bytes = reading.Find(_kind, _name, *item);
+  while (const auto record = reading.NextRecord())
+  {
+    reading.NoteAsked();
+    Assert::IsTrue(*record >= 1 && *record <= _records.size(), L"an item is said to be in a record there is none of");
+    Assert::IsTrue(reading.Take(*record, _records[static_cast<std::size_t>(*record - 1)]).has_value(), L"an item is not where it is said");
+  }
+  bytes = reading.Find(_kind, _name, *item);
+  Assert::IsTrue(bytes != nullptr && Encoding::NameOfItem(_kind, *bytes) == _name, L"an item reads as another");
+  return bytes == nullptr ? std::nullopt : std::optional(*bytes);
 }
 
 /// A chunk as the store takes one: the form of ADR-049, with these bytes where the ciphertext is. The store can't tell

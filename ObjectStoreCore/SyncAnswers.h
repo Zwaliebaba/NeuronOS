@@ -6,16 +6,23 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ChainShape.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Sync/SyncMessage.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <vector>
 
 namespace Neuron::ObjectStoreCore
 {
+
+/// How much of manifests one answer is looked up in (AGENTS.md R16). There is always at least one of them, and an asker
+/// asks again for what an answer left out.
+inline constexpr std::uint64_t ANSWER_MANIFEST_BYTES_MAX = std::uint64_t{16} << 20u;
 
 /// Where each key event and each credential stands in its list, and the two digests, kept up as the lists grow. A list
 /// only grows, until key events are dropped: then theirs is gone through again.
@@ -40,6 +47,9 @@ private:
   Sync::RecordDigest m_credentialDigest;
 };
 
+/// What an item that a change leads to is stored as.
+[[nodiscard]] Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept;
+
 /// An answer, and the objects it carries something of: the identity broker's egress check goes by those
 /// (Encoding/BrokerStoreCalls.h).
 struct SyncServed
@@ -51,7 +61,8 @@ struct SyncServed
 
 /// `_places` has caught up with the index. `_shared` is what this device and the asking one share: a change of
 /// anything else is given as a link, and nothing it leads to is given at all (ADR-118).
+/// While `_reading` lacks something, this is no answer (ObjectStoreCore/StoreAnswers.h).
 [[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                                    const SharedObjects& _shared) noexcept;
+                                    const SharedObjects& _shared, ItemReading& _reading) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

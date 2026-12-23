@@ -37,7 +37,7 @@ struct Bench
     }
     for (const auto& [name, manifest] : _manifests)
     {
-      index.TakeItem(Encoding::ItemKind::Manifest, name, manifest);
+      index.TakeItem(Encoding::ItemKind::Manifest, name, manifest, ++takenCount);
     }
     const std::size_t partCount = judged->parts.size();
     index.TakeCommit(std::move(*judged));
@@ -58,7 +58,7 @@ struct Bench
         if (hasEpochs)
         {
           const FixtureEpoch epoch = EpochOf(Encoding::ReadManifest(made.entry.manifest)->object);
-          index.TakeItem(Encoding::ItemKind::EpochRecord, epoch.name, epoch.record);
+          index.TakeItem(Encoding::ItemKind::EpochRecord, epoch.name, epoch.record, ++takenCount);
         }
       }
     }
@@ -69,11 +69,12 @@ struct Bench
   {
     const Bytes chunk = ChunkOf(_text);
     const Hash256 name = ChunkName(chunk);
-    index.TakeItem(Encoding::ItemKind::Chunk, name, chunk);
+    index.TakeItem(Encoding::ItemKind::Chunk, name, chunk, ++takenCount);
     return name;
   }
 
   StoreIndex index;
+  std::uint64_t takenCount = 0;                   // of items, each as one record of a store there is none of
   ObjectStoreCore::InheritedHeads inheritedHeads; // what the broker states with the commits that follow
   bool hasEpochs = true;                          // the record of each written object's epoch is here before its first write
 };
@@ -325,11 +326,11 @@ public:
       RequireRefused(StoreFault::EpochMissing, bench.Put({device.Write(creation.name, {creation.name}, {chunk})}, origin));
       device.GoBackTo(before);
       const FixtureEpoch others = EpochOf(other.name);
-      bench.index.TakeItem(Encoding::ItemKind::EpochRecord, others.name, others.record);
+      bench.index.TakeItem(Encoding::ItemKind::EpochRecord, others.name, others.record, ++bench.takenCount);
       RequireRefused(StoreFault::EpochMissing, bench.Put({device.Write(creation.name, {creation.name}, {chunk}, {}, others.name)}, origin));
       device.GoBackTo(before);
       const FixtureEpoch own = EpochOf(creation.name);
-      bench.index.TakeItem(Encoding::ItemKind::EpochRecord, own.name, own.record);
+      bench.index.TakeItem(Encoding::ItemKind::EpochRecord, own.name, own.record, ++bench.takenCount);
       RequireTaken(bench.Put({device.Write(creation.name, {creation.name}, {chunk})}, origin));
       Assert::IsTrue(*bench.index.FindEpochObject(own.name) == creation.name);
       Assert::IsTrue(*bench.index.EpochsOf(creation.name) == std::vector{own.name});

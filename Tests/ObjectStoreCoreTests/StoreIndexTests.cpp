@@ -68,7 +68,7 @@ public:
     RequireTaken(index, pieces[1]);
     Assert::IsNull(index.FindItem(Encoding::ItemKind::Component, ComponentName(item)));
     RequireTaken(index, pieces[2]);
-    Assert::IsTrue(*index.FindItem(Encoding::ItemKind::Component, ComponentName(item)) == item);
+    Assert::IsTrue(ItemIn(pieces, index, Encoding::ItemKind::Component, ComponentName(item)) == item);
     Assert::IsNull(index.FindItem(Encoding::ItemKind::Manifest, ComponentName(item)));
   }
 

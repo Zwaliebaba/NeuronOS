@@ -8,8 +8,11 @@
 // services again, unless the store is one that no start can help.
 #pragma once
 
+#include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/RuntimeStoreCalls.h"
 #include "Ipc/ChannelLink.h"
+#include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/StoreSync.h"
 #include "Platform/Event.h"
@@ -22,6 +25,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace Neuron::ObjectStoreCore
@@ -37,7 +41,7 @@ class ObjectStore final : public Platform::Program
 {
 public:
   /// The port outlives this.
-  explicit ObjectStore(Platform::Port& _port) noexcept;
+  explicit ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX) noexcept;
   ~ObjectStore() override;
 
   ObjectStore(const ObjectStore&) = delete;
@@ -60,9 +64,24 @@ private:
     std::vector<std::uint8_t> shortRecord;
   };
 
+  /// A call that is being answered. It is answered at once, unless its answer carries stored items that have to be read.
+  struct OpenCall
+  {
+    Ipc::ChannelLink* link = nullptr;
+    Ipc::IncomingCallId call{};
+    std::uint64_t deadlineNanoseconds = 0;
+    std::variant<Encoding::BrokerToStore, Encoding::RuntimeToStore> request;
+    ItemReading reading;
+  };
+
   void TakeLauncherCalls() noexcept;
   void TakeServiceCalls() noexcept;
   void OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived& _arrived) noexcept;
+  /// False while something the answer carries has not been read.
+  [[nodiscard]] bool Answer(OpenCall& _open) noexcept;
+  /// Reads for the calls that wait for it and answers them, one after another: so what is read and not yet given is one
+  /// answer's at most.
+  void AdvanceReading() noexcept;
   static void Refuse(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call) noexcept;
   static void GiveAnswer(HeldAnswer& _held) noexcept;
   void GiveAnswers() noexcept;
@@ -76,6 +95,7 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_launcher;
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::unique_ptr<Ipc::ChannelLink> m_runtime;
+  std::deque<OpenCall> m_openCalls; // the first of them is being read for
   std::deque<HeldAnswer> m_answers; // their receipts never go down
   std::optional<Ipc::IncomingCallId> m_stopCall;
 };

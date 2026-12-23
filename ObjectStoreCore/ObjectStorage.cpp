@@ -10,8 +10,9 @@ namespace Neuron::ObjectStoreCore
 
 static_assert(Encoding::STORE_RECORD_SIZE_MAX == Platform::STORE_RECORD_BYTES_MAX);
 
-ObjectStorage::ObjectStorage(Platform::Port& _port) noexcept
-  : m_port(_port)
+ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax) noexcept
+  : m_port(_port),
+    m_index(_heldBytesMax)
 {
 }
 
@@ -35,10 +36,25 @@ void ObjectStorage::Handle(const Platform::Event& _event) noexcept
   }
   if (const auto* read = std::get_if<Platform::RecordRead>(&_event))
   {
-    if (const auto taken = m_index.TakeRecord(read->bytes); !taken)
+    if (!m_isOpen)
     {
-      Fail(taken.error());
+      m_places.push_back(read->place);
+      if (const auto taken = m_index.TakeRecord(read->bytes); !taken)
+      {
+        Fail(taken.error());
+      }
     }
+    else if (!m_askedRecords.empty())
+    {
+      const std::uint64_t record = m_askedRecords.front();
+      m_askedRecords.pop_front();
+      TakeReadRecord(record, read->bytes);
+    }
+  }
+  else if (const auto* refused = std::get_if<Platform::RecordRefused>(&_event))
+  {
+    // One record harms no other, but a damaged store won't open again (ADR-112), and nobody is told what it lacks.
+    Fail(refused->fault);
   }
   else if (const auto* opened = std::get_if<Platform::StoreOpened>(&_event))
   {
@@ -72,6 +88,7 @@ void ObjectStorage::WriteWaiting() noexcept
     if (written)
     {
       ++m_writtenCount;
+      m_places.push_back(*written);
       m_waitingBytes -= m_waiting.front().size();
       m_waiting.pop_front();
     }
@@ -124,12 +141,12 @@ std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKi
   {
     return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
   }
-  if (const auto room = CheckRoom(*records, false); !room)
+  if (const auto room = CheckRoom(*records, RoomForItem(_kind)); !room)
   {
     return std::unexpected(Refusal{.fault = room.error(), .present = {}});
   }
+  m_index.TakeItem(_kind, name, _item, m_takenCount + 1);
   Queue(std::move(*records));
-  m_index.TakeItem(_kind, name, std::move(_item));
   return name;
 }
 
@@ -157,10 +174,14 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   }
 
   Records records;
+  std::uint64_t heldBytes = 0;
+  std::vector<std::uint64_t> firstRecords; // of the key records and then of the manifests
   std::erase_if(_keyRecords, [this](const KeyRecord& _record)
                 { return m_index.FindItem(_record.first, Encoding::NameOfItem(_record.first, _record.second)) != nullptr; });
   for (const auto& [kind, keyRecord] : _keyRecords)
   {
+    firstRecords.push_back(m_takenCount + records.size() + 1);
+    heldBytes += RoomForItem(kind);
     auto pieces = Encoding::WriteItem(kind, keyRecord);
     if (!pieces)
     {
@@ -170,6 +191,8 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   }
   for (const auto& [name, manifest] : manifests)
   {
+    firstRecords.push_back(m_takenCount + records.size() + 1);
+    heldBytes += RoomForItem(Encoding::ItemKind::Manifest);
     auto pieces = Encoding::WriteItem(Encoding::ItemKind::Manifest, manifest);
     if (!pieces)
     {
@@ -183,21 +206,24 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
   {
     return std::unexpected(Refusal{.fault = StoreFault::TooLarge, .present = {}});
   }
+  // A record is larger than what it brings, but for links, which count for more (HasRoomToReadAgain). What only takes away
+  // needs no room.
+  heldBytes = IsDrop(_commit) ? 0 : heldBytes + record->size();
   records.push_back(std::move(*record));
-  if (const auto room = CheckRoom(records, IsDrop(_commit)); !room)
+  if (const auto room = CheckRoom(records, heldBytes); !room)
   {
     return std::unexpected(Refusal{.fault = room.error(), .present = {}});
   }
 
   Queue(std::move(records));
-  for (auto& [kind, keyRecord] : _keyRecords)
+  auto firstRecord = firstRecords.begin();
+  for (const auto& [kind, keyRecord] : _keyRecords)
   {
-    const Crypto::Hash256 name = Encoding::NameOfItem(kind, keyRecord);
-    m_index.TakeItem(kind, name, std::move(keyRecord));
+    m_index.TakeItem(kind, Encoding::NameOfItem(kind, keyRecord), keyRecord, *firstRecord++);
   }
-  for (auto& [name, manifest] : manifests)
+  for (const auto& [name, manifest] : manifests)
   {
-    m_index.TakeItem(Encoding::ItemKind::Manifest, name, std::move(manifest));
+    m_index.TakeItem(Encoding::ItemKind::Manifest, name, manifest, *firstRecord++);
   }
   m_index.TakeCommit(std::move(*judged));
   for (const auto& [name, head] : _inheritedHeads)
@@ -243,6 +269,63 @@ std::vector<Crypto::Hash256> ObjectStorage::HeadsFor(const Crypto::Hash256& _obj
   return {object->heads.begin(), object->heads.end()};
 }
 
+void ObjectStorage::ReadFor(ItemReading& _reading) noexcept
+{
+  m_reading = &_reading;
+  while (!m_failure && m_isOpen && m_store)
+  {
+    const auto record = _reading.NextRecord();
+    if (!record)
+    {
+      return;
+    }
+    if (*record > m_writtenCount)
+    {
+      // The port has not been handed it, so it is still here.
+      const auto waiting = static_cast<std::size_t>(*record - m_writtenCount - 1);
+      if (waiting >= m_waiting.size())
+      {
+        Fail(StoreFault::Unreadable); // the index names no record that was not taken
+        return;
+      }
+      _reading.NoteAsked();
+      TakeReadRecord(*record, m_waiting[waiting]);
+      continue;
+    }
+    if (m_askedRecords.size() == Platform::STORE_READ_COUNT_MAX)
+    {
+      return; // the next that arrives makes room
+    }
+    if (const auto asked = m_port.ReadRecord(*m_store, m_places[static_cast<std::size_t>(*record - 1)]); !asked)
+    {
+      if (asked.error() != Platform::PortFault::Full)
+      {
+        Fail(asked.error());
+      }
+      return;
+    }
+    _reading.NoteAsked();
+    m_askedRecords.push_back(*record);
+  }
+}
+
+void ObjectStorage::StopReading() noexcept
+{
+  m_reading = nullptr;
+}
+
+void ObjectStorage::TakeReadRecord(std::uint64_t _record, std::span<const std::uint8_t> _bytes) noexcept
+{
+  if (m_reading == nullptr)
+  {
+    return; // whoever wanted it wants it no longer
+  }
+  if (const auto taken = m_reading->Take(_record, _bytes); !taken)
+  {
+    Fail(taken.error());
+  }
+}
+
 const StoreIndex& ObjectStorage::Index() const noexcept
 {
   return m_index;
@@ -263,15 +346,14 @@ void ObjectStorage::Fail(const StorageFailure& _failure) noexcept
   m_failure = _failure;
 }
 
-std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records, bool _isDrop) const noexcept
+std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records, std::uint64_t _heldBytes) const noexcept
 {
   std::uint64_t bytes = 0;
   for (const std::vector<std::uint8_t>& record : _records)
   {
     bytes += record.size();
   }
-  // The records are larger than what they bring, so whatever is let in here is let in again when it is read.
-  if (!_isDrop && !m_index.HasRoomFor(bytes))
+  if (_heldBytes != 0 && !m_index.HasRoomFor(_heldBytes))
   {
     return std::unexpected(StoreFault::NoRoom);
   }

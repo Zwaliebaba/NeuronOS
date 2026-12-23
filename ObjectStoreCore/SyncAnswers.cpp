@@ -242,13 +242,21 @@ struct Carried
 class NeededItems
 {
 public:
-  explicit NeededItems(const StoreIndex& _index) noexcept
-    : m_index(_index)
+  NeededItems(const StoreIndex& _index, ItemReading& _reading) noexcept
+    : m_index(_index),
+      m_reading(_reading)
   {
   }
 
-  /// The item a piece is wanted of, if the change it names is here and does lead to it.
-  [[nodiscard]] const std::vector<std::uint8_t>* Find(const Sync::WantedPiece& _wanted, const HeldChange& _change) noexcept
+  /// Whether the manifests looked at are as much as one answer looks at, so that a chunk was not looked for.
+  [[nodiscard]] bool IsFull() const noexcept
+  {
+    return m_isFull;
+  }
+
+  /// The item a piece is wanted of, if the change it names is here and does lead to it. None, too, while the manifest that
+  /// says so has not been read.
+  [[nodiscard]] const HeldItem* Find(const Sync::WantedPiece& _wanted, const HeldChange& _change) noexcept
   {
     switch (_wanted.kind)
     {
@@ -291,7 +299,18 @@ private:
     }
     std::set<Crypto::Hash256>& chunks = m_chunks[_manifest];
     std::set<Crypto::Hash256>& epochs = m_epochs[_manifest];
-    if (const std::vector<std::uint8_t>* bytes = m_index.FindItem(Encoding::ItemKind::Manifest, _manifest))
+    const HeldItem* held = m_index.FindItem(Encoding::ItemKind::Manifest, _manifest);
+    if (held == nullptr)
+    {
+      return;
+    }
+    if (m_isFull || (m_manifestBytes != 0 && m_manifestBytes + held->itemBytes > ANSWER_MANIFEST_BYTES_MAX))
+    {
+      m_isFull = true;
+      return;
+    }
+    m_manifestBytes += held->itemBytes;
+    if (const std::vector<std::uint8_t>* bytes = m_reading.Find(Encoding::ItemKind::Manifest, _manifest, *held))
     {
       if (const auto manifest = Encoding::ReadManifest(*bytes))
       {
@@ -305,15 +324,19 @@ private:
   }
 
   const StoreIndex& m_index;
+  ItemReading& m_reading;
+  std::uint64_t m_manifestBytes = 0;
+  bool m_isFull = false;
   std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_chunks;
   std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_epochs;
 };
 
-[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried) noexcept
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried,
+                                      ItemReading& _reading) noexcept
 {
   Sync::ItemsFetched fetched;
   Fill fill;
-  NeededItems needed(_index);
+  NeededItems needed(_index, _reading);
   for (const Sync::WantedPiece& wanted : _request.wanted)
   {
     if (fill.IsFull())
@@ -324,20 +347,25 @@ private:
     const HeldChange* change = _index.FindChange(wanted.change);
     const bool mayBeSent =
       change != nullptr && _carried.shared.MayBeSent(wanted.change, *change) && !_carried.shared.IsOnlyDescribed(change->object);
-    const std::vector<std::uint8_t>* item = mayBeSent ? needed.Find(wanted, *change) : nullptr;
-    if (item == nullptr || wanted.offsetBytes >= item->size())
+    const HeldItem* item = mayBeSent ? needed.Find(wanted, *change) : nullptr;
+    if (needed.IsFull())
+    {
+      break;
+    }
+    if (item == nullptr || wanted.offsetBytes >= item->itemBytes)
     {
       continue;
     }
     const std::size_t pieceBytes =
-      std::min({item->size() - wanted.offsetBytes, Sync::PIECE_BYTES_MAX, std::max<std::size_t>(fill.Room(), 1)});
-    const auto first = item->begin() + static_cast<std::ptrdiff_t>(wanted.offsetBytes);
+      std::min<std::size_t>({item->itemBytes - wanted.offsetBytes, Sync::PIECE_BYTES_MAX, std::max<std::size_t>(fill.Room(), 1)});
+    const std::vector<std::uint8_t>* bytes =
+      _reading.FindPart(ItemKindOf(wanted.kind), wanted.name, *item, wanted.offsetBytes, static_cast<std::uint32_t>(pieceBytes));
     fetched.pieces.push_back({.change = wanted.change,
                               .kind = wanted.kind,
                               .name = wanted.name,
-                              .itemBytes = static_cast<std::uint32_t>(item->size()),
+                              .itemBytes = item->itemBytes,
                               .offsetBytes = wanted.offsetBytes,
-                              .bytes = {first, first + static_cast<std::ptrdiff_t>(pieceBytes)}});
+                              .bytes = CopyOrEmpty(bytes)});
     fill.Add(pieceBytes);
     _carried.objects.insert(change->object);
   }
@@ -345,6 +373,22 @@ private:
 }
 
 } // namespace
+
+Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept
+{
+  switch (_kind)
+  {
+  case Sync::NeededKind::Manifest:
+    return Encoding::ItemKind::Manifest;
+  case Sync::NeededKind::Component:
+    return Encoding::ItemKind::Component;
+  case Sync::NeededKind::Epoch:
+    return Encoding::ItemKind::EpochRecord;
+  case Sync::NeededKind::Chunk:
+    break;
+  }
+  return Encoding::ItemKind::Chunk;
+}
 
 void RecordPlaces::CatchUp(const StoreIndex& _index) noexcept
 {
@@ -390,7 +434,7 @@ const Sync::RecordDigest& RecordPlaces::CredentialDigest() const noexcept
 }
 
 SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                      const SharedObjects& _shared) noexcept
+                      const SharedObjects& _shared, ItemReading& _reading) noexcept
 {
   Carried carried{.shared = _shared, .objects = {}, .described = {}};
   struct Handler
@@ -398,6 +442,7 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     const StoreIndex& index;
     const RecordPlaces& places;
     Carried& carried;
+    ItemReading& reading;
 
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::ListRecords& _one) const noexcept
     {
@@ -417,10 +462,10 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     }
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::FetchItems& _one) const noexcept
     {
-      return Answer(index, _one, carried);
+      return Answer(index, _one, carried, reading);
     }
   };
-  SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried})};
+  SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried, _reading})};
   served.objects.assign(carried.objects.begin(), carried.objects.end());
   served.described.assign(carried.described.begin(), carried.described.end());
   return served;

@@ -53,7 +53,8 @@ StoreSync::~StoreSync() = default;
 
 // ── Asked of this store ──
 
-Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _request, std::uint64_t _nowNanoseconds) noexcept
+Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _request, ItemReading& _reading,
+                                               std::uint64_t _nowNanoseconds) noexcept
 {
   using Answer = Encoding::BrokerToStoreAnswer;
   const auto request = Sync::ReadSyncRequest(_request.message);
@@ -66,7 +67,11 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   FindPeers();
   // The broker says with every message what the two devices share. One it did not fill in shares nothing.
   const SharedObjects shared(_request.scope);
-  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared);
+  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared, _reading);
+  if (_reading.IsLacking())
+  {
+    return NotDone<Answer>(PCode::Outcome::Busy, 0);
+  }
   auto message = Sync::WriteSyncAnswer(served.answer);
   if (!message)
   {

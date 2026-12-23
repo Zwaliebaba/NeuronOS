@@ -52,22 +52,6 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
   return Encoding::NameOf(Encoding::Credential{.kind = CredentialKindOf(_record.kind), .item = _record.record, .signatures = {}});
 }
 
-[[nodiscard]] Encoding::ItemKind ItemKindOf(Sync::NeededKind _kind) noexcept
-{
-  switch (_kind)
-  {
-  case Sync::NeededKind::Manifest:
-    return Encoding::ItemKind::Manifest;
-  case Sync::NeededKind::Component:
-    return Encoding::ItemKind::Component;
-  case Sync::NeededKind::Epoch:
-    return Encoding::ItemKind::EpochRecord;
-  case Sync::NeededKind::Chunk:
-    break;
-  }
-  return Encoding::ItemKind::Chunk;
-}
-
 [[nodiscard]] std::size_t CeilingOf(Sync::NeededKind _kind) noexcept
 {
   switch (_kind)
@@ -737,27 +721,23 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
   }
 }
 
-void SyncRound::ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept
+void SyncRound::ReadManifestOf(BatchChange& _change, const HeldManifest& _manifest) noexcept
 {
   _change.isManifestRead = true;
   const auto* write = std::get_if<Encoding::WriteObject>(&_change.change.body);
-  const auto manifest = Encoding::ReadManifest(_manifest);
-  if (write == nullptr || !manifest || manifest->object != write->object || manifest->device != _change.change.signer.device ||
-      manifest->number != _change.change.place.number)
+  if (write == nullptr || _manifest.object != write->object || _manifest.device != _change.change.signer.device ||
+      _manifest.number != _change.change.place.number)
   {
     _change.isUndeliverable = true; // it is not this change's manifest, whatever its name
     return;
   }
-  for (const Encoding::ManifestChunk& chunk : manifest->chunks)
+  // What came since the manifest did is lacking no more, and is passed over when the rest is asked for.
+  _change.lackingChunks = _manifest.lackingChunks;
+  for (const Crypto::Hash256& epoch : _manifest.lackingEpochs)
   {
-    if (Index().FindItem(Encoding::ItemKind::Chunk, chunk.address) == nullptr &&
-        !std::ranges::contains(_change.lackingChunks, chunk.address))
+    if (Index().FindEpochObject(epoch) == nullptr)
     {
-      _change.lackingChunks.push_back(chunk.address);
-    }
-    if (Index().FindEpochObject(chunk.epoch) == nullptr && !std::ranges::contains(_change.lackingEpochs, chunk.epoch))
-    {
-      _change.lackingEpochs.push_back(chunk.epoch);
+      _change.lackingEpochs.push_back(epoch);
     }
   }
 }
@@ -828,11 +808,15 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
     }
     if (!change.isManifestRead)
     {
-      const std::vector<std::uint8_t>* held = index.FindItem(Encoding::ItemKind::Manifest, write->manifest);
-      const auto fetched = m_manifests.find(write->manifest);
-      if (held != nullptr || fetched != m_manifests.end())
+      if (const HeldManifest* held = index.FindManifest(write->manifest))
       {
-        ReadManifestOf(change, held != nullptr ? *held : fetched->second);
+        ReadManifestOf(change, *held);
+      }
+      else if (const auto fetched = m_manifests.find(write->manifest); fetched != m_manifests.end())
+      {
+        // One that does not read is no device's and no object's, and so not this change's.
+        const auto manifest = Encoding::ReadManifest(fetched->second);
+        ReadManifestOf(change, manifest ? index.ManifestAsHeld(*manifest) : HeldManifest{});
       }
       else if (manifestBytes <= ROUND_MANIFEST_BYTES_MAX)
       {

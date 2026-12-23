@@ -196,7 +196,7 @@ private:
   /// Whether an item that is whole, and is what its name says, is one this store keeps for the change it was asked for.
   [[nodiscard]] bool IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept;
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
-  void ReadManifestOf(BatchChange& _change, const std::vector<std::uint8_t>& _manifest) noexcept;
+  void ReadManifestOf(BatchChange& _change, const HeldManifest& _manifest) noexcept;
   void CutBatchAtUndeliverable() noexcept;
   /// False while the store has no room yet.
   [[nodiscard]] bool KeepWaitingItems() noexcept;

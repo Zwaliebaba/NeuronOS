@@ -152,6 +152,7 @@
     </ClCompile>
     <ClCompile Include="ChainShape.cpp" />
     <ClCompile Include="CommitJudge.cpp" />
+    <ClCompile Include="ItemReading.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
     <ClCompile Include="StoreAnswers.cpp" />
@@ -165,6 +166,7 @@
     <ClInclude Include="ChainShape.h" />
     <ClInclude Include="Choice.h" />
     <ClInclude Include="CommitJudge.h" />
+    <ClInclude Include="ItemReading.h" />
     <ClInclude Include="ObjectStorage.h" />
     <ClInclude Include="ObjectStore.h" />
     <ClInclude Include="StoreAnswers.h" />
