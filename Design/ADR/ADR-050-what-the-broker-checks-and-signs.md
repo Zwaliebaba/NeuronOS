@@ -112,7 +112,9 @@ and a comparison of logs that hold different events for a while (ADR-033), and t
 without knowledge of each other, the one that states the latest time. It is carried out once, whichever way it moves
 the time, and the broker keeps the time it states beside the floor and makes both durable. So a lowering that was signed
 while the clock was still wrong is put right by the next one, and an event that is shown twice lowers nothing a second
-time. Two lowerings that state the same time are one word. (Found by the attack review of P22 and its second look.)
+time. Two lowerings that state the same time are one word. If the last lowering becomes void, the one before it is the last
+word again and is carried out a second time; only the floor moves, down to a time a root key once stated, until the
+next signed time raises it. Keeping the names of all that were carried out would close that. (Found by the attack review of P22 and its second look.)
 The runtime takes the time from the machine's clock and not from the floor, and it forgets no record of an intent yet,
 so lowering the floor starts no ended intent again. Whoever makes the runtime forget records has to keep the mark of
 `Rules::ForgottenThroughAfter` with them.

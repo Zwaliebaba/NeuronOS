@@ -120,6 +120,9 @@ public:
   [[nodiscard]] Encoding::LogPosition LiftsToCite(const Crypto::Hash256& _device) const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
+  /// Whether a certificate is held or may still be taken: false when the device's room is full and it is not in it.
+  /// What names such a certificate as its signer's is left aside and not waited for (ADR-076).
+  [[nodiscard]] bool CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept;
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;
@@ -176,10 +179,9 @@ private:
   std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_unwrappingDevices; // by the group a device unwraps with, in ascending order
   const Encoding::KeyGroup* m_recoveryKey = nullptr;                           // in an event of m_events
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;                 // by the name of the group
-  /// The certificates held of each device key, by the name of that key: when each was issued, and its name.
-  std::map<Crypto::Hash256, std::set<std::pair<std::uint64_t, Crypto::Hash256>>> m_certificateRooms;
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
+  std::map<Crypto::Hash256, std::size_t> m_certificateCounts;                  // by the name of the device key that signed them
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;                // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;                  // and its ways of wrapping
   Rules::JudgedLog m_judged;
   std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
   std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority

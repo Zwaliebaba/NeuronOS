@@ -453,7 +453,32 @@ public:
     {
       static_cast<void>(other->TakeCertificate(each.item, each.signatures));
     }
-    AreEqual(other->TakeEvent(suspension), one->TakeEvent(suspension));
+    // Changed after the third look: the first 64 taken stay, so the two may differ about a device that issued more,
+    // and that is a device to remove. What matters is that neither waits: the one without the certificate sets the
+    // suspension aside.
+    const RecordVerdict first = one->TakeEvent(suspension);
+    const RecordVerdict second = other->TakeEvent(suspension);
+    Assert::IsTrue(first != RecordVerdict::NotYet && second != RecordVerdict::NotYet,
+                   L"a suspension waits for a certificate that can't come");
+  }
+
+  // A device that was taken over signs more certificates than a room holds, and a suspension under one that finds no
+  // place. Whoever is shown it answers for good, so that no round waits for it and every view can be fresh.
+  TEST_METHOD(ReviewASuspensionUnderACertificateWithoutAPlaceWaitsNowhere)
+  {
+    Household house;
+    const Household::Device edge = house.devices[EDGE];
+    const auto log = LogOf(house);
+    Credential last;
+    for (std::size_t count = 0; count <= BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      last = CertificateFor(edge, edge.workingKey, {}, WALL_START - DAY + count);
+      const bool hasPlace = count < BrokerCore::CERTIFICATES_PER_DEVICE_MAX;
+      AreEqual(hasPlace ? RecordVerdict::Taken : RecordVerdict::Spent, log->TakeCertificate(last.item, last.signatures));
+    }
+    house.devices[EDGE].certificate = last;
+    house.devices[EDGE].certificateName = Encoding::NameOf(last);
+    AreEqual(RecordVerdict::Spent, log->TakeEvent(house.Suspension(EDGE, LAPTOP, house.chains[LAPTOP].end)));
   }
 
   // Fails: the clock was still wrong when the first lowering was signed, and no right one is carried out after it.
@@ -488,6 +513,34 @@ public:
     Assert::IsTrue(log->TakeEvents(std::array{suspension}) == std::vector{RecordVerdict::Taken});
     log->Judge();
     Assert::IsFalse(std::ranges::contains(log->TakeSpentEvents(16).names, NameOfEvent(suspension)), L"a suspension in force is dropped");
+  }
+
+  // ── The third look ──
+
+  // Fails: the laptop suspended the node. Whoever holds a copy of the laptop's device key issues 64 later certificates.
+  // The one that the suspension was signed under makes way, and the next start gives the suspension up: no root key was
+  // asked, and the node is accepted again.
+  TEST_METHOD(ReviewLaterCertificatesUndoNoSuspension)
+  {
+    Household house;
+    Seat seat(house, CENTER);
+    Assert::IsTrue(seat.Starts());
+    AreEqual(RecordVerdict::Taken, seat.Offer(house.Suspension(LAPTOP, EDGE, house.chains[EDGE].end)));
+    Assert::IsTrue(seat.Known(EDGE).isSuspended);
+    std::vector<Credential> later;
+    for (std::size_t count = 0; count < BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
+    {
+      later.push_back(CertificateFor(house.devices[LAPTOP], TestKey(78), {}, WALL_START - HOUR + count));
+    }
+    const auto taken = seat.machine.AskAsStore(0, Encoding::TakeCredentials{*Encoding::WriteCredentials(Household::Together(later))});
+    // The laptop's own certificate has one of its 64 places, so one of these finds none and is set aside.
+    const auto verdicts = ResultOf<Encoding::CredentialsTaken>(taken).verdicts;
+    Assert::IsTrue(std::ranges::count(verdicts, RecordVerdict::Taken) == 63 && std::ranges::count(verdicts, RecordVerdict::Spent) == 1);
+    seat.Store().credentials.insert(seat.Store().credentials.end(), later.begin(), later.end());
+    Seat again(house, CENTER);
+    again.Store() = seat.Store();
+    Assert::IsTrue(again.Starts());
+    Assert::IsTrue(again.Known(EDGE).isSuspended, L"nobody lifted the suspension");
   }
 };
 

@@ -181,11 +181,19 @@ These are the choices made in answer. None is reviewed by the owner yet.
   certificate for a key barred every other, so a device that was taken over could claim the key a device of yours was
   about to use. Which device signed something is settled by the device a certificate names, and the signature of that
   device's own device key.
-- **Each device has room for 64 certificates of its own**, the ones issued last, and of equal times the higher names. Before,
-  4,096 were shared by all, and one device could fill them. Which ones are held does not depend on the order they came
-  in, so two devices that were shown the same certificates take the same events. One that has no place is not
-  verified. **What a device signs under a certificate that has no place waits everywhere alike:** a device that issues
-  more than 64 at once makes its own older work wait, and nobody else's.
+- **Each device has room for 64 certificates of its own. The first ones taken stay, and none makes way.** Before,
+  4,096 were shared by all, and one device could fill them. A second version kept the 64 issued last; then whoever
+  copied a device key could issue 64 later ones, and what the device had signed under an earlier one, a suspension
+  among it, was given up at the next start without a root key.
+- **What finds no place is set aside, and so is what names a certificate that can no longer come.** A certificate of a
+  device whose room is full is answered *spent*, unverified. A suspension that names, as its signer's, a certificate
+  that is not held, of a device whose room is full, is answered *spent* too: it is read for this before its signature
+  is checked, which is safe because it is only left aside. The store sets what is *spent* aside and does not wait for
+  it, so it keeps no round from counting as a sync (ADR-050). `KeyLog::CanCertificateCome` says which it is, for
+  whatever else names a signer.
+- **Devices may differ about a device that issued more than 64 certificates**, since each holds the first 64 it was
+  shown. That is a device to remove. An honest device does not come near it: a certificate is in force for weeks. Its
+  own next certificate finds no place either, so **such a device, added again, needs new keys.**
 - **A certificate's position may name events this device does not hold.** A lift that later became void, and was
   dropped as spent, kept a certificate from ever being taken, and the broker from starting.
 - **A device that is suspended again after a lift makes a new suspension.** `FindOwnSuspension` answered *done* with
@@ -209,10 +217,12 @@ These are the choices made in answer. None is reviewed by the owner yet.
 
 Limits that the review states and that stay:
 
-- **A suspension signed under a certificate that has no place keeps views from being fresh.** It is answered *not
-  yet* wherever it is offered, and a round that leaves an event waiting does not count as a sync (ADR-050). A device
-  that was taken over can do this with 65 certificates of its own, and privileged calls are then refused between the
-  devices that hold its suspension. To be closed before M2: such an event must not count against a round.
+- **Tokens, hosting decisions and withdrawals signed under a certificate that can no longer come still wait**, and so
+  does everything when the credential book is full. Either keeps a round's credentials from being read to their end.
+  They are to ask `KeyLog::CanCertificateCome` as a suspension does; that is in the tasks package's part of the
+  credential book (P27).
+- **A device that was taken over keeps its own rounds from counting**, by offering what waits for ever. A view is fresh
+  by a round with any other device, so that bars nobody.
 - **Whoever holds a root key signs what *prepare* gave.** A screen or runtime that was taken over can show one wish and
   hand over another event, or an heir's start that is too low. Whatever signs has to show the event as it reads it from
   the bytes. This is a requirement on the security key's package (P36) and the screen's (P37).

@@ -366,6 +366,17 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   {
     return RecordVerdict::Refused;
   }
+  // Read before any signature is checked, only to see whether there is a point in waiting: the room of its signer is
+  // full and the certificate it names is not in it, so that certificate can't come any more. It is left aside, and
+  // holds up no round (ADR-076). Nothing else is done with what was read here.
+  if (const auto unchecked = Encoding::ReadKeyEvent(_event.record))
+  {
+    const auto* named = std::get_if<Encoding::SuspendDevice>(&unchecked->body);
+    if (named != nullptr && !CanCertificateCome(named->signer.device, named->signer.certificate))
+    {
+      return RecordVerdict::Spent;
+    }
+  }
   const Encoding::KeyGroup* workingKeys = FindWorkingKeys(_signatures.groups[0].keyGroup);
   if (workingKeys == nullptr)
   {
@@ -397,6 +408,21 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   const Crypto::Hash256 signer = suspension->signer.device;
   Hold(_name, signer, std::move(*event));
   return RecordVerdict::Taken;
+}
+
+bool KeyLog::CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept
+{
+  if (m_certificates.contains(_certificate))
+  {
+    return true;
+  }
+  const Encoding::AddDevice* device = FindDevice(_device);
+  if (device == nullptr)
+  {
+    return true; // the device itself may still come, and its room with it
+  }
+  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
+  return count == m_certificateCounts.end() || count->second < CERTIFICATES_PER_DEVICE_MAX;
 }
 
 bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept
@@ -613,15 +639,13 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   {
     return RecordVerdict::Refused;
   }
-  // Each device key has room of its own, so that one device's certificates leave room for every other's. The room
-  // holds the ones issued last, and of equal times the higher names, so that two devices that were shown the same
-  // certificates hold the same ones in whatever order they came (ADR-076). One that has no place is not verified.
-  auto& room = m_certificateRooms[signature.keyGroup];
-  const std::pair<std::uint64_t, Crypto::Hash256> place{certificate->issuedAtNanoseconds, name};
-  const bool isFull = room.size() >= CERTIFICATES_PER_DEVICE_MAX;
-  if (isFull && place < *room.begin())
+  // Each device key has room of its own, so that one device's certificates leave room for every other's. The first
+  // ones taken stay and none makes way: a later certificate must not undo what was signed under an earlier one. One
+  // that finds no place is set aside unverified, and nothing waits for it (ADR-076).
+  std::size_t& count = m_certificateCounts[signature.keyGroup];
+  if (count >= CERTIFICATES_PER_DEVICE_MAX)
   {
-    return RecordVerdict::NotYet;
+    return RecordVerdict::Spent;
   }
   const RecordVerdict verdict = ToRecord(CheckGroup(deviceKeys->second, name, signature));
   if (verdict != RecordVerdict::Taken)
@@ -644,21 +668,7 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   // (CertificatesOf), so a device that certifies another's key gains nothing and bars nobody (ADR-076).
   const Crypto::Hash256 workingGroup = NameOfRead(certificate->workingKeys);
   m_workingKeys[workingGroup] = certificate->workingKeys;
-  if (isFull)
-  {
-    // The oldest one makes way. What was taken under it stays taken; its working key goes when no other names it.
-    const auto oldest = m_certificates.find(room.begin()->second);
-    const Crypto::Hash256 oldGroup = NameOfRead(oldest->second.workingKeys);
-    m_certificates.erase(oldest);
-    room.erase(room.begin());
-    const bool isNamed = oldGroup == workingGroup || std::ranges::any_of(m_certificates, [&oldGroup](const auto& _held)
-                                                                         { return NameOfRead(_held.second.workingKeys) == oldGroup; });
-    if (!isNamed)
-    {
-      m_workingKeys.erase(oldGroup);
-    }
-  }
-  room.insert(place);
+  ++m_certificateCounts[signature.keyGroup];
   m_certificates[name] = std::move(*certificate);
   return RecordVerdict::Taken;
 }
