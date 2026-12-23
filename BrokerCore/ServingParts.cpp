@@ -1,6 +1,7 @@
 // BrokerCore/ServingParts.cpp
 #include "pch.h"
 #include "BrokerCore/ServingParts.h"
+#include "BrokerCore/KeyRenewal.h"
 
 #include <optional>
 #include <utility>
@@ -122,6 +123,7 @@ void OnKeyLogChanged(ServingParts& _parts) noexcept
   identity.clock.TakeLowering(identity.log.Judged());
   _parts.sessions.SetPeers(identity.PeerDevices());
   _parts.view.Bump();
+  RenewWorkingKeyIfLifted(_parts);
 }
 
 void DropSpentKeyEvents(ServingParts& _parts) noexcept
