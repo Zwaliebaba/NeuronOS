@@ -195,7 +195,10 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
   that device has signed.
 - **A suspended device can't learn that its suspension was lifted.** The broker speaks with no device that is suspended,
   and it can't tell a sync message that holds only key events from any other, because it reads none of them. The store
-  would have to say so, on both sides (P22).
+  would have to say so, on both sides. P22 did not build that: **a lift reaches a suspended device at its own screen**, where
+  the root key's holder hands the signed event in as well ([ADR-076](ADR-076-the-owners-door.md)). The system tests do
+  it so. A suspended device nobody can sit at, such as a rented node, stays suspended until that is built; it can be
+  removed and added again.
 - **Secrets pass through the IPC's buffers, which are not wiped** (R15). It is the device's own keys, once at each
   start.
 - **The answer to a call is not signed.** The session shows that it came from the device that was asked (ADR-074), and
