@@ -27,7 +27,7 @@ namespace
 /// Everything the parts said, put together.
 struct Listed
 {
-  std::map<Hash256, std::vector<Hash256>> chains; // by device: its items in order
+  std::map<Hash256, std::vector<Hash256>> chains;    // by device: its items in order
   std::map<Hash256, std::vector<Hash256>> stretches; // by device: the names of its stretches' records
   std::map<Hash256, Hash256> credentials;            // by a credential's name: the record it is in
   std::vector<Encoding::BackedCredentialPlace> listedCredentials;
@@ -70,7 +70,8 @@ struct Listed
           Assert::IsTrue((link.kind == Encoding::BackedLinkKind::Change) == isChange);
         }
         // It ends at a link that the signatures in it are over.
-        const auto links = Encoding::FollowChain(chain->device, chain->start, std::vector<Hash256>(items.end() - static_cast<std::ptrdiff_t>(chain->items.size()), items.end()));
+        const auto links = Encoding::FollowChain(
+          chain->device, chain->start, std::vector<Hash256>(items.end() - static_cast<std::ptrdiff_t>(chain->items.size()), items.end()));
         const auto signatures = Encoding::ReadSignatureRecord(chain->signatures);
         Assert::IsTrue(links && signatures && signatures->subject == links->hash, L"a stretch ends at a link nobody signed");
         listed.stretches[chain->device].push_back(name);
@@ -171,7 +172,8 @@ public:
     Assert::AreEqual(index->Items().size() + changeCount, listed.items.size());
     for (const auto& [item, held] : index->Items())
     {
-      Assert::IsTrue(listed.items.contains({.kind = static_cast<Encoding::NodeItemKind>(static_cast<std::uint8_t>(item.first)), .name = item.second}));
+      Assert::IsTrue(
+        listed.items.contains({.kind = static_cast<Encoding::NodeItemKind>(static_cast<std::uint8_t>(item.first)), .name = item.second}));
     }
     // Every credential is in a record, and the lists say where, in the order the store holds them.
     Assert::AreEqual(listed.credentials.size(), listed.listedCredentials.size());

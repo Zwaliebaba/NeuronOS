@@ -476,18 +476,21 @@ def backup_records(certificate):
   device, generation = name(0x11), u64(2)
   signatures = lambda number, item: sized(signature_record(follow_chain(device, [name(fill) for fill in range(1, number)] + [item])))
   credential = u8(1) + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate)))
-  change = u8(1) + sized(changes()["Write"])
-  chain_end = device + link(9, 0x49)
+  # Where two credentials are: each its own name, and the name of the record that holds it.
+  credential_list = u8(2) + listed([name(0x52) + name(0x72), name(0x51) + name(0x71)])
+  # A chain's end names its stretches in the order of the chain, which is not the order of the names.
+  chain_end = device + link(9, 0x49) + listed([name(0x75), name(0x74)])
   backed_object = name(0x68) + listed([name(0x69), name(0x6A)])
   frontier = listed([name(0x21)])
   manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
-    + listed([chain_end]) + listed([backed_object])
+    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object])
+  # A stretch that does not begin its chain: a change, a key event and something no store keeps.
+  stretch = listed([name(0xB1) + u8(1), name(0xB2) + u8(2), name(0xB3) + u8(3)])
   records = [
-    ("BackedChange", change),
-    ("BackedCredential", u8(2) + credential),
-    ("BackedChain", u8(3) + device + link(0, 0) + listed([name(0xB1), name(0xB2)])),
-    ("BackedSignatures", u8(4) + device + link(9, 0x49) + sized(signature_record(name(0x49)))),
-    ("BackupManifest", u8(5) + manifest),
+    ("BackedCredential", u8(1) + credential),
+    ("BackedCredentialList", credential_list),
+    ("BackedChain", u8(3) + device + link(6, 0x44) + stretch + sized(signature_record(name(0x49)))),
+    ("BackupManifest", u8(4) + manifest),
   ]
   # The entry is the manifest's record name on its device's chain, and the signatures are over the link it makes.
   item = name(0x6E)
@@ -499,7 +502,8 @@ def backup_records(certificate):
     ("AskBackupPart", u8(1) + cursor(2, 0x11, 256)),
     ("AskBackupItem", u8(2) + u8(1) + name(0xD1) + u32(2 * 1024 * 1024)),
   ]
-  part = listed([sized(VERSION + change)]) + listed([u8(1) + name(0xD1)]) + listed([backed_object]) \
+  # The items are in no order: a change (kind 8) stands before a chunk.
+  part = listed([sized(VERSION + credential_list)]) + listed([u8(8) + name(0xD3), u8(1) + name(0xD1)]) + listed([backed_object]) \
     + listed([chain_end]) + frontier + cursor(5, 0, 0) + u8(1)
   answered = [
     ("BackupPartAnswered", u8(1) + part),

@@ -18,18 +18,23 @@ what it promises about it. Three things shape it.
 
 ### What a backup is made of
 
-**Everything on a node is one of two things: an item of the object store under its own name, or a backup record.**
-An item (a chunk, a manifest of chunks, an app's component, an epoch record, a key grant) is stored under the hash it
-has in the store, as the ciphertext it is. A backup record (`Encoding/BackupRecords.h`, hash kind 47) is one signed
-thing each, so that the same thing gives the same record at every backup:
+**Everything on a node is under the name it has everywhere, or is a backup record that such names are found
+through.** A chunk, a manifest of chunks, an app's component, an epoch record, a key grant and a change are stored
+under the hash they have in the store, as the bytes they are there. So a recovery can ask for one of them by its
+name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, hash kind 47) is one of:
 
-- a change;
 - a certificate, a token or a hosting decision, with its signatures;
-- a stretch of a device's signing chain, cut at every 256th item, so that only the last, unfinished stretch is new;
-- the signatures over the highest link of a chain that its device signed;
+- a list that says, in the order the store holds them, which record each of those is in;
+- a stretch of a device's signing chain, of at most 1,024 items, **ending at a link the device signed**, with that
+  signature and with what stands behind each link (a change, a key event, or neither). It is what one store hands
+  another in a sync, kept as a record. The same line and the same signatures give the same records at every backup,
+  so only the last stretch is new;
 - a **backup manifest**: which device made it, its number in that device's line of manifests, the manifest before, the
-  time, the ends of every chain and the heads of every object as the device knew them, and the key events it held
-  that no other rests on.
+  time, the lists of credentials, for every chain its end and the names of its stretches, the heads of every object as
+  the device knew them, and the key events it held that no other rests on.
+
+Links at the end of a chain that no signature held here covers yet are in no stretch. They are nobody's until one is,
+and wait for the next backup.
 
 The key events are handed to the node as key events, which it judges as a device would (ADR-082).
 
@@ -117,4 +122,5 @@ head that is a signed link of the center's chain, and on the checkpoint node the
 the second backup sends two things. A node that gives back other bytes gets no manifest, and one that changes the
 manifest gets no head at either node. A node that does not serve the device is told nothing. Only a home device names
 a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` is tested line by line.
-`Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size.
+`Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
+chain of more than one stretch. Not tested there: credentials, which that test's stores hold none of with signatures.

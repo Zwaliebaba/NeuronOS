@@ -34,7 +34,6 @@ constexpr std::size_t BACKUP_EVENT_BYTES_MAX = std::size_t{64} * 1024 * 1024;
 constexpr std::size_t LOG_PART_BYTES_MAX = std::size_t{1} * 1024 * 1024;
 constexpr std::uint32_t STORE_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::SYNC_BYTES_MAX + 4096);
 
-
 [[nodiscard]] Encoding::OwnerAnswer Refused(std::uint32_t _detail) noexcept
 {
   return {.outcome = Outcome::Rejected, .detail = _detail, .body = {}};
