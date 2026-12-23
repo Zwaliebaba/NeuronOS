@@ -266,7 +266,8 @@ defended against from outside.
   keep a second platform a port and not a rewrite. Nothing checks that until a second compiler
   reads the code, so what MSVC alone accepts is a cost that port will pay.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
-  calls or its system libraries, its sockets, its key store. A port is the one place a platform's
+  calls or its system libraries, its sockets, and its key store for keys inside the TPM alone
+  ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)). A port is the one place a platform's
   own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
   decision; ADR-025)*.

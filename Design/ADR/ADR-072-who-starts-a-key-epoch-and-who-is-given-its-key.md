@@ -126,7 +126,7 @@ writer in Python (`Build/EncodingSamples.py`, `Build/ServiceCallSamples.py`, `Bu
 
 - **The device's own keys lie open in its store.** The signing key and the unwrapping key's seed are
   in the broker's record of the device. Whoever reads the disk reads every epoch the device reads.
-  Sealing them needs the platform's protected key store, which is P36.
+  Keeping them in the TPM is P36 ([ADR-105](ADR-105-reaching-the-tpm-through-windows.md)).
 - **IPC buffers that carried a key are not wiped** (AGENTS.md R15, left open in ADR-111). The key
   itself is wiped where the broker and the runtime hold it.
 - **An heir can't read what the device before it sealed for itself** (ADR-073), and an heir's writes
