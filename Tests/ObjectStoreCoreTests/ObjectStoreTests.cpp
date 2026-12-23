@@ -94,7 +94,8 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::ChunkKept>(0).name == ChunkName(chunk));
     Assert::IsTrue(talk.Broker<Encoding::CreationRead>(3).change == creation.entry.change);
     const auto& chain = talk.Broker<Encoding::ChainRead>(4);
-    Assert::IsTrue(chain.stretch == Encoding::ChainStretch{.start = {.number = 1, .hash = creation.link}, .items = {{.kind = Encoding::LinkKind::Change, .name = write.name}}});
+    Assert::IsTrue(chain.stretch == Encoding::ChainStretch{.start = {.number = 1, .hash = creation.link},
+                                                           .items = {{.kind = Encoding::LinkKind::Change, .name = write.name}}});
     Assert::IsTrue(chain.signatures == Records{SignaturesOver(write.link)});
     Assert::IsTrue(chain.isLast);
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1) ==
@@ -308,8 +309,7 @@ public:
     static_cast<void>(honest.Create(Encoding::DecidedByOneDevice{removed.Device()}));
     // What the device would have signed had it said what the item is, which it does not show yet.
     const MadeChange hidden = honest.Write(creation.name, {creation.name}, {ChunkName(chunk)});
-    const Encoding::ChainEntry asCall{
-      .number = 2, .kind = Encoding::LinkKind::Call, .item = hidden.name, .previous = creation.link};
+    const Encoding::ChainEntry asCall{.number = 2, .kind = Encoding::LinkKind::Call, .item = hidden.name, .previous = creation.link};
     const Hash256 link = ObjectStoreCore::LinkOf(removed.Device(), asCall);
     Assert::IsTrue(link != hidden.link, L"the kind is not in the link");
     const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)),
@@ -520,6 +520,31 @@ public:
     Assert::IsTrue(machine.RunUntilAnswered());
     Assert::AreEqual(Encoding::STATUS_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
     Assert::IsTrue(machine.Stored() == before);
+    Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
+  }
+
+  // P48: before the kind of an item was in its link, a link was the hash of less. A store that was written then holds
+  // signatures over links that no chain has now, and it does not open: it is not read as if nothing had been signed.
+  TEST_METHOD(AStoreFromBeforeTheKindWasInTheLinkDoesNotOpen)
+  {
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::MergeMode{});
+    Bytes before(device.Device().begin(), device.Device().end());
+    before.resize(before.size() + 8);
+    before[device.Device().size()] = 1; // the number, and after it the link before, which the first has none of
+    before.insert(before.end(), Crypto::HASH256_BYTES, 0);
+    before.insert(before.end(), creation.name.begin(), creation.name.end());
+    const Hash256 linkBefore = Crypto::HashOf(Crypto::HashKind::ChainLink, before);
+    Assert::IsTrue(linkBefore != creation.link);
+    Machine machine(1);
+    machine.WriteToStore(Written(Encoding::WriteStoreRecord(Encoding::StoreCommit{
+      .entries = {Encoding::ChangeEntry{creation.entry.change}, Encoding::SignatureEntry{SignaturesOver(linkBefore)}}})));
+    const Records stored = machine.Stored();
+    machine.Start({Keep(ChunkOf("one"))});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    Assert::AreEqual(Encoding::STATUS_STORE_UNREAD, machine.Told().storeExitStatus.value_or(0));
+    Assert::AreEqual(std::size_t{0}, machine.Told().AnsweredCount(), L"it answered from a store of another format");
+    Assert::IsTrue(machine.Stored() == stored);
     Assert::AreEqual(std::size_t{1}, machine.Simulation().ConsoleLines().size());
   }
 

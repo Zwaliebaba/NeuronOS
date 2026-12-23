@@ -91,7 +91,10 @@ void RequireRefused(const Sync::SyncAnswer& _answer, EncodingFault _fault)
 
 [[nodiscard]] Sync::Stretch SomeStretch()
 {
-  return {.device = Name(0x14), .start = {}, .items = {{.name = Name(0x62), .kind = Encoding::LinkKind::Change, .isGiven = true}}, .signatures = {0x25}};
+  return {.device = Name(0x14),
+          .start = {},
+          .items = {{.name = Name(0x62), .kind = Encoding::LinkKind::Change, .isGiven = true}},
+          .signatures = {0x25}};
 }
 
 } // namespace
@@ -356,13 +359,14 @@ public:
 
   TEST_METHOD(TheLinksOfAStretchAreThoseOfTheChain)
   {
-    const Sync::Stretch stretch{
-      .device = Name(0x11),
-      .start = {.number = 7, .hash = Name(0x47)},
-      .items = {{.name = Name(0x61), .kind = Encoding::LinkKind::Change, .isGiven = true}, {.name = Name(0x62), .kind = Encoding::LinkKind::Call, .isGiven = false}},
-      .signatures = {1}};
+    const Sync::Stretch stretch{.device = Name(0x11),
+                                .start = {.number = 7, .hash = Name(0x47)},
+                                .items = {{.name = Name(0x61), .kind = Encoding::LinkKind::Change, .isGiven = true},
+                                          {.name = Name(0x62), .kind = Encoding::LinkKind::Call, .isGiven = false}},
+                                .signatures = {1}};
     const auto links = Sync::LinksOf(stretch);
-    const std::vector<Encoding::LinkedItem> items{{.kind = Encoding::LinkKind::Change, .name = Name(0x61)}, {.kind = Encoding::LinkKind::Call, .name = Name(0x62)}};
+    const std::vector<Encoding::LinkedItem> items{{.kind = Encoding::LinkKind::Change, .name = Name(0x61)},
+                                                  {.kind = Encoding::LinkKind::Call, .name = Name(0x62)}};
     const auto end = Encoding::FollowChain(stretch.device, stretch.start, items);
     if (!links || links->size() != 2 || !end)
     {
@@ -370,8 +374,9 @@ public:
       return;
     }
     Assert::IsTrue(links->back() == *end);
-    Assert::IsTrue((*links)[0] == Encoding::ItemLink{
-                                    .number = 8, .hash = Encoding::LinkOf(Name(0x11), {.number = 8, .previous = Name(0x47)}, Encoding::LinkKind::Change, Name(0x61))});
+    Assert::IsTrue((*links)[0] == Encoding::ItemLink{.number = 8,
+                                                     .hash = Encoding::LinkOf(Name(0x11), {.number = 8, .previous = Name(0x47)},
+                                                                              Encoding::LinkKind::Change, Name(0x61))});
     // Past the last number there is, a stretch has no links.
     Sync::Stretch last = stretch;
     last.start.number = ~std::uint64_t{0} - 1;

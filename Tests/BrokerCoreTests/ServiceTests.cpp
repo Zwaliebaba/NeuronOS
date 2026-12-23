@@ -955,7 +955,9 @@ public:
     const auto take = [&scene](const Hash256& _device, const Bytes& _signatures)
     {
       return scene.machine.AskAsStore(
-        0, Encoding::TakeChain{.device = _device, .stretch = {.start = {}, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, .signatures = Only(_signatures)});
+        0, Encoding::TakeChain{.device = _device,
+                               .stretch = {.start = {}, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}},
+                               .signatures = Only(_signatures)});
     };
     Assert::AreEqual(before, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[CENTER].signatures)).signedUpTo);
     Assert::AreEqual(before + 1, ResultOf<Encoding::ChainTaken>(take(laptop, scene.house.chains[LAPTOP].signatures)).signedUpTo);

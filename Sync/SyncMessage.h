@@ -233,7 +233,7 @@ struct RecordsFetched
 struct StretchItem
 {
   Crypto::Hash256 name{};
-  Encoding::LinkKind kind{};
+  Encoding::LinkKind kind = Encoding::LinkKind::None;
   bool isGiven = false;
 
   bool operator==(const StretchItem&) const = default;

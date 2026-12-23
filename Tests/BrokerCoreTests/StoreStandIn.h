@@ -176,7 +176,8 @@ private:
         if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
         {
           isBroken = isBroken || suspension->signer.device != self;
-          link = {suspension->place, {.kind = Encoding::LinkKind::KeyEvent, .name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)}};
+          link = {suspension->place,
+                  {.kind = Encoding::LinkKind::KeyEvent, .name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)}};
         }
       }
       else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))

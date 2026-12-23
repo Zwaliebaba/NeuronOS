@@ -225,11 +225,9 @@ void CallSending::CommitAndSend(const std::shared_ptr<Sending>& _sending) noexce
       }
       const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, _sending->signedCall.call);
       CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::Call, .name = name}};
-      plan.entries.emplace_back(Encoding::CommitLink{.device = m_parts.identity.Self(),
-                                                     .entry = {.number = _place.number,
-                                                               .kind = Encoding::LinkKind::Call,
-                                                               .item = name,
-                                                               .previous = _place.previous}});
+      plan.entries.emplace_back(Encoding::CommitLink{
+        .device = m_parts.identity.Self(),
+        .entry = {.number = _place.number, .kind = Encoding::LinkKind::Call, .item = name, .previous = _place.previous}});
       plan.entries.emplace_back(Encoding::CommitSignatures{_sending->signedCall.signatures});
       for (Encoding::KeptValue& value : _sending->asked.kept)
       {

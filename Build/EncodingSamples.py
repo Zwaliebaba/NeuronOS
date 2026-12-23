@@ -181,7 +181,7 @@ def changes():
 
 
 # The kind of a chain link's item, which is in the link's hash (ADR-129).
-LINK_KIND_CHANGE, LINK_KIND_CALL = 1, 5
+LINK_KIND_CHANGE, LINK_KIND_KEY_EVENT, LINK_KIND_CALL, LINK_KIND_BACKUP_MANIFEST = 1, 2, 5, 6
 
 
 def link_place(number, previous):
@@ -516,7 +516,8 @@ def backup_records(certificate):
   """What a device's backup is made of, what its broker asks its store when it backs up, what it keeps about the backup,
   and what the person asks about it (ADR-082, ADR-083)."""
   device, generation = name(0x11), u64(2)
-  signatures = lambda number, item: sized(signature_record(follow_chain(device, [name(fill) for fill in range(1, number)] + [item])))
+  signatures = lambda number, item: sized(signature_record(follow_chain(
+    device, [name(fill) for fill in range(1, number)] + [(LINK_KIND_BACKUP_MANIFEST, item)])))
   credential = u8(1) + sized(certificate) + sized(signature_record(hash_of(KIND_CERTIFICATE, certificate)))
   # Where two credentials are: each its own name, and the name of the record that holds it.
   credential_list = u8(2) + listed([name(0x52) + name(0x72), name(0x51) + name(0x71)])
@@ -526,8 +527,10 @@ def backup_records(certificate):
   frontier = listed([name(0x21)])
   manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
     + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object])
-  # A stretch that does not begin its chain: a change, a key event and something no store keeps.
-  stretch = listed([name(0xB1) + u8(1), name(0xB2) + u8(2), name(0xB3) + u8(3)])
+  # A stretch that does not begin its chain: a change and a key event that the device held, and a call, which no store
+  # keeps. Each says the kind that is in its link, and whether it was held.
+  stretch = listed([name(0xB1) + u8(LINK_KIND_CHANGE) + u8(1), name(0xB2) + u8(LINK_KIND_KEY_EVENT) + u8(1),
+                    name(0xB3) + u8(LINK_KIND_CALL) + u8(0)])
   records = [
     ("BackedCredential", u8(1) + credential),
     ("BackedCredentialList", credential_list),
@@ -536,7 +539,7 @@ def backup_records(certificate):
   ]
   # The entry is the manifest's record name on its device's chain, and the signatures are over the link it makes.
   item = name(0x6E)
-  head = device + generation + u64(8) + item + name(0x61) + signatures(8, item)
+  head = device + generation + u64(8) + u8(LINK_KIND_BACKUP_MANIFEST) + item + name(0x61) + signatures(8, item)
 
   # A part begins at a section, a name and a number. The last part's cursor is at the end.
   cursor = lambda section, fill, index: u8(section) + (name(fill) if fill else ZEROS) + u64(index)
@@ -681,10 +684,12 @@ def i32(value):
 
 
 def follow_chain(device, items):
-  """The link after the last of `items`, the names of the first items on the chain of `device`."""
+  """The link after the last of `items`, the first items on the chain of `device`: each a kind and a name, or a name
+  alone for a change. The kind of an item is in its link (ADR-129)."""
   previous = ZEROS
   for number, item in enumerate(items, start=1):
-    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + u8(LINK_KIND_CHANGE) + item)
+    kind, item_name = item if isinstance(item, tuple) else (LINK_KIND_CHANGE, item)
+    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + u8(kind) + item_name)
   return previous
 
 

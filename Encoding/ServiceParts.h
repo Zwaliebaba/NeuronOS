@@ -55,9 +55,9 @@ struct SignedRecord
 struct ChainEntry
 {
   std::uint64_t number = 0;
-  LinkKind kind{};                 // what it is, which is in its link (ADR-129); a kind that was not set is none
-  Crypto::Hash256 item{};           // its name
-  Crypto::Hash256 previous{};       // the link before it; zeros for number 1, and for no other
+  LinkKind kind = LinkKind::None; // what it is, which is in its link (ADR-129); a kind that was not set is none
+  Crypto::Hash256 item{};         // its name
+  Crypto::Hash256 previous{};     // the link before it; zeros for number 1, and for no other
 
   bool operator==(const ChainEntry&) const = default;
 };

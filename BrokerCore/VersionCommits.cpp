@@ -238,7 +238,8 @@ std::optional<CommitPlan> VersionCommits::Build(Version& _version, const Encodin
   CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::Change, .name = name}};
   plan.entries.emplace_back(
     Encoding::CommitChange{.change = std::move(*change), .manifest = std::move(*manifest), .inheritedHead = _version.inheritedHead});
-  plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, Encoding::LinkKind::Change, name))});
+  plan.entries.emplace_back(
+    Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, Encoding::LinkKind::Change, name))});
   if (asked.served)
   {
     plan.entries.emplace_back(Encoding::CommitServedIntent{std::move(*asked.served)});

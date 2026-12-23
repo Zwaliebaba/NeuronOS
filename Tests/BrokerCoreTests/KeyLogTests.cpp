@@ -399,14 +399,18 @@ public:
     Assert::IsTrue(chains.EndOf(center) == held);
 
     // Whoever passes a chain on can add nothing to it.
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, {}));
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, Only(house.chains[CENTER].signatures)));
+    Assert::AreEqual(held.number,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, {}));
+    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}},
+                                              Only(house.chains[CENTER].signatures)));
     Assert::IsTrue(chains.EndOf(center) == held);
 
     house.Extend(CENTER, Filled(2), Encoding::LinkKind::Change);
     const std::vector<Bytes> signatures = Only(house.chains[CENTER].signatures);
-    Assert::AreEqual(held.number, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, signatures));
-    Assert::AreEqual(held.number + 1, chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}}, signatures));
+    Assert::AreEqual(held.number,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(1)}}}, signatures));
+    Assert::AreEqual(held.number + 1,
+                     chains.Take(center, {.start = held, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}}, signatures));
     Assert::IsTrue(chains.EndOf(center) == house.chains[CENTER].end);
   }
 
@@ -417,8 +421,10 @@ public:
     house.Extend(CENTER, Filled(1), Encoding::LinkKind::Change);
     const Encoding::ItemLink start = house.chains[CENTER].end;
     house.Extend(CENTER, Filled(2), Encoding::LinkKind::Change);
-    Assert::AreEqual(std::uint64_t{0}, books.identity->chains.Take(house.devices[CENTER].name, {.start = start, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}},
-                                                                   Only(house.chains[CENTER].signatures)));
+    Assert::AreEqual(std::uint64_t{0},
+                     books.identity->chains.Take(house.devices[CENTER].name,
+                                                 {.start = start, .items = {{.kind = Encoding::LinkKind::Change, .name = Filled(2)}}},
+                                                 Only(house.chains[CENTER].signatures)));
   }
 
   TEST_METHOD(TheFirstOfTwoBranchesStays)

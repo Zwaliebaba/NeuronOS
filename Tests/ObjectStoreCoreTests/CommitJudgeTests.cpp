@@ -402,8 +402,8 @@ public:
     const Bytes early = suspend(2);
     const Encoding::StoreCommit earlyCommit{
       .entries = {Encoding::KeyEventEntry{early},
-                  Encoding::SignatureEntry{SignaturesOver(
-                    Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, Encoding::LinkKind::KeyEvent, KeyEventName(early)))}}};
+                  Encoding::SignatureEntry{SignaturesOver(Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash},
+                                                                           Encoding::LinkKind::KeyEvent, KeyEventName(early)))}}};
     RequireRefused(StoreFault::KeyEventMissing, bench.Put(earlyCommit));
     RequireTaken(bench.Put(KeyEventAlone(signer)));
     RequireRefused(StoreFault::KeyEventMissing, bench.Put(earlyCommit));
@@ -412,7 +412,8 @@ public:
     RequireRefused(StoreFault::ChainMoved, bench.Put({.entries = {Encoding::KeyEventEntry{tooFar},
                                                                   Encoding::SignatureEntry{SignaturesOver(KeyEventName(tooFar))}}}));
     const Bytes event = suspend(2);
-    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
+    const Hash256 link =
+      Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
     // What has a place on a chain is signed by its link, and a signature over its name does not count.
     RequireRefused(StoreFault::Unsigned,
                    bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(event))}}}));
@@ -469,7 +470,8 @@ public:
                                                                        .place = {.number = 1, .previous = {}},
                                                                        .device = KeyEventName(suspended),
                                                                        .cut = {}}}));
-    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 1, .previous = {}}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
+    const Hash256 link =
+      Encoding::LinkOf(device.Device(), {.number = 1, .previous = {}}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
     const Encoding::ChainEntry next{.number = 2, .kind = Encoding::LinkKind::Call, .item = Name(0x42), .previous = link};
     const Hash256 nextLink = ObjectStoreCore::LinkOf(device.Device(), next);
     // Read as the store reads its records at a start.
@@ -507,7 +509,8 @@ public:
                                                                        .place = {.number = 2, .previous = device.Last().hash},
                                                                        .device = KeyEventName(suspended),
                                                                        .cut = {}}}));
-    const Hash256 link = Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
+    const Hash256 link =
+      Encoding::LinkOf(device.Device(), {.number = 2, .previous = device.Last().hash}, Encoding::LinkKind::KeyEvent, KeyEventName(event));
     RequireTaken(bench.Put({.entries = {Encoding::KeyEventEntry{event}, Encoding::SignatureEntry{SignaturesOver(link)}}}));
     // While it is here, the events it rests on stay.
     RequireRefused(StoreFault::RestedOn, bench.Put(DropOf({KeyEventName(suspended)})));

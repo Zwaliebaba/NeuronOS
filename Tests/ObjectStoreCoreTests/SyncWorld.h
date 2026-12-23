@@ -259,7 +259,9 @@ public:
                        .name = {},
                        .link = {}};
     epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
-    epoch.link = {.device = m_device, .link = {.number = place.number, .kind = Encoding::LinkKind::EpochRecord, .item = epoch.name, .previous = place.previous}};
+    epoch.link = {
+      .device = m_device,
+      .link = {.number = place.number, .kind = Encoding::LinkKind::EpochRecord, .item = epoch.name, .previous = place.previous}};
     m_last = {.number = place.number, .hash = ObjectStoreCore::LinkOf(m_device, epoch.link.link)};
     return epoch;
   }

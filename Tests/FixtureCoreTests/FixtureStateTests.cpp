@@ -284,7 +284,8 @@ public:
         Assert::IsTrue(read->place.number == chainEnd.number + 1 && read->place.previous == chainEnd.hash,
                        L"the creations follow each other on one chain");
         const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change->change);
-        chainEnd = {.number = read->place.number, .hash = Encoding::LinkOf(read->signer.device, read->place, Encoding::LinkKind::Change, name)};
+        chainEnd = {.number = read->place.number,
+                    .hash = Encoding::LinkOf(read->signer.device, read->place, Encoding::LinkKind::Change, name)};
         Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) == NameOfGroup(working.at(read->signer.certificate)));
         ++signedCount;
       }
@@ -295,9 +296,8 @@ public:
                        L"the epoch's record follows the creations on the same chain");
         Assert::IsTrue(link->device == state.names.centerDevice, L"the publisher starts the app's epoch");
         chainEnd = {.number = link->link.number,
-                    .hash =
-                      Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.kind,
-                                       link->link.item)};
+                    .hash = Encoding::LinkOf(link->device, {.number = link->link.number, .previous = link->link.previous}, link->link.kind,
+                                             link->link.item)};
         Assert::IsTrue(RequireSigned(groups, entries.at(index + 1), chainEnd.hash) ==
                        NameOfGroup(working.at(state.names.centerCertificate)));
         ++signedCount;

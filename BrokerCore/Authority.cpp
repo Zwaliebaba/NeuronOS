@@ -729,7 +729,8 @@ HeldOrder* Authority::JudgedOrderOf(const Crypto::Hash256& _object, const Crypto
     entries.push_back({.id = write.name,
                        .follows = *write.follows,
                        .item = {.device = device,
-                                .link = {.number = write.place.number, .hash = Encoding::LinkOf(device, write.place, Encoding::LinkKind::Change, write.name)},
+                                .link = {.number = write.place.number,
+                                         .hash = Encoding::LinkOf(device, write.place, Encoding::LinkKind::Change, write.name)},
                                 .cites = write.position,
                                 .keyCertifiedAt = certificate->position}});
     judged.push_back(&write);

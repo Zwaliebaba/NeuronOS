@@ -155,7 +155,8 @@ struct FixtureEpoch
                      .name = {},
                      .link = {}};
   grant.name = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, grant.record);
-  grant.link = {.device = _epoch.link.device, .link = {.number = 2, .kind = Encoding::LinkKind::KeyGrant, .item = grant.name, .previous = place.previous}};
+  grant.link = {.device = _epoch.link.device,
+                .link = {.number = 2, .kind = Encoding::LinkKind::KeyGrant, .item = grant.name, .previous = place.previous}};
   return grant;
 }
 

@@ -28,7 +28,9 @@ is everything. Otherwise it is a list of objects, each with how far it is shared
 | **Described** | may be sent its creation and nothing else | its creation |
 
 - **A node gets every link, and only the items it may have.** A link holds hashes and no content. In a stretch, a
-  change that may not be sent is marked as a link and no more, and the node keeps it as that. Its changes, manifests,
+  change that may not be sent is marked as not given, and the node keeps the link alone. The node is told that the
+  link is a change, since the kind is in the link: what that shows it is in
+  [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md). Its changes, manifests,
   chunks and components are not given, also when the node asks for them by name.
 - **The two count only what they share.** The digest a store states of a chain
   ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md#what-a-store-states-of-a-chain)) folds in the changes in

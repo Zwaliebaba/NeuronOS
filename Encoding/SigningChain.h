@@ -82,6 +82,7 @@ struct Delegation
 /// sender says. Whatever else comes to stand on a chain takes the next number.
 enum class LinkKind : std::uint8_t
 {
+  None = 0, // not set. No link has it and no reader takes it: an item whose kind was forgotten does not get written
   Change = 1,
   KeyEvent = 2, // a suspension: the only key event a working key signs
   EpochRecord = 3,
@@ -93,7 +94,7 @@ enum class LinkKind : std::uint8_t
 /// An item of a chain as a link is made of it: its kind and its name.
 struct LinkedItem
 {
-  LinkKind kind{}; // a kind that was not set is none, and is not written
+  LinkKind kind = LinkKind::None; // a kind that was not set is none, and is not written
   Crypto::Hash256 name{};
 
   bool operator==(const LinkedItem&) const = default;

@@ -155,11 +155,10 @@ private:
   }
   for (std::size_t place = _first; place != end; ++place)
   {
-    const Crypto::Hash256& item = _line[place].item;
-    stretch.items.push_back({.name = item,
-                             .kind = _index.FindChange(item) != nullptr ? Encoding::BackedLinkKind::Change
-                                     : _index.HoldsRecord(item)         ? Encoding::BackedLinkKind::KeyEvent
-                                                                        : Encoding::BackedLinkKind::Other});
+    const Encoding::ChainEntry& entry = _line[place];
+    const bool isHeld =
+      entry.kind == Encoding::LinkKind::Change ? _index.FindChange(entry.item) != nullptr : _index.HoldsRecord(entry.item);
+    stretch.items.push_back({.name = entry.item, .kind = entry.kind, .isHeld = isHeld});
   }
   return stretch;
 }

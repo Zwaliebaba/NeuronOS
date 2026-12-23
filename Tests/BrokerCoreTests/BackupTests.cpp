@@ -97,9 +97,9 @@ struct Scene
       const Hash256 center = house.devices[CENTER].name;
       const Household::Chain& chain = machine.At(CENTER).store.chains.at(center);
       Encoding::BackedChain stretch{.device = center, .start = {}, .items = {}, .signatures = chain.signatures};
-      for (const Hash256& item : chain.items)
+      for (const Encoding::LinkedItem& item : chain.items)
       {
-        stretch.items.push_back({.name = item, .kind = Encoding::BackedLinkKind::Other});
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
       }
       part.records = {*Encoding::WriteBackupRecord(stretch)};
       part.chains = {{.device = center, .end = chain.end, .stretches = {Encoding::NameOfNodeItem(NodeItemKind::Record, part.records[0])}}};
@@ -298,7 +298,7 @@ struct Scene
           .device = stretch.device, .stretch = {.start = stretch.start, .items = {}}, .signatures = {stretch.signatures}};
         for (const Sync::StretchItem& item : stretch.items)
         {
-          taken.stretch.items.push_back(item.name);
+          taken.stretch.items.push_back({.kind = item.kind, .name = item.name});
         }
         const Encoding::ItemLink end = *Encoding::FollowChain(stretch.device, stretch.start, taken.stretch.items);
         const auto verdict = machine.AskAsStore(NEWCOMER, taken);
@@ -455,7 +455,7 @@ public:
     Assert::IsTrue(head.device == center && head.generation == 1);
     Assert::AreEqual(chain.end.number, head.entry.number);
     Assert::IsTrue(manifest.place.number == head.entry.number && manifest.place.previous == head.entry.previous);
-    const Hash256 link = Encoding::LinkOf(center, manifest.place, head.entry.item);
+    const Hash256 link = Encoding::LinkOf(center, manifest.place, Encoding::LinkKind::BackupManifest, head.entry.item);
     Assert::IsTrue(link == chain.end.hash);
     const auto signatures = Encoding::ReadSignatureRecord(head.signatures);
     Assert::IsTrue(signatures && signatures->subject == link);
@@ -595,10 +595,11 @@ public:
     const Household house;
     const Bytes record = *Encoding::WriteBackupRecord(
       Encoding::BackedCredentialList{.credentials = {{.credential = TestKey(93).Name(), .record = TestKey(94).Name()}}});
-    const auto written = Encoding::WriteBackupHead({.device = house.devices[CENTER].name,
-                                                    .generation = 1,
-                                                    .entry = {.number = 1, .item = TestKey(91).Name(), .previous = {}},
-                                                    .signatures = house.devices[CENTER].workingKey.Sign(TestKey(92).Name())});
+    const auto written = Encoding::WriteBackupHead(
+      {.device = house.devices[CENTER].name,
+       .generation = 1,
+       .entry = {.number = 1, .kind = Encoding::LinkKind::BackupManifest, .item = TestKey(91).Name(), .previous = {}},
+       .signatures = house.devices[CENTER].workingKey.Sign(TestKey(92).Name())});
     Assert::IsTrue(written.has_value());
     const Bytes& head = *written;
     const auto put = [](NodeItemKind _kind, const Bytes& _bytes)
@@ -744,7 +745,7 @@ public:
       Encoding::TakeChain taken{.device = center, .stretch = {.start = _stretch.start, .items = {}}, .signatures = {_stretch.signatures}};
       for (const Sync::StretchItem& item : _stretch.items)
       {
-        taken.stretch.items.push_back(item.name);
+        taken.stretch.items.push_back({.kind = item.kind, .name = item.name});
       }
       const auto answer = scene.machine.AskAsStore(NEWCOMER, taken);
       Assert::IsTrue(answer.outcome == Outcome::Done);
@@ -754,10 +755,10 @@ public:
     const Encoding::ItemLink firstEnd = *Encoding::FollowChain(center, first.start,
                                                                [&first]
                                                                {
-                                                                 std::vector<Hash256> names;
+                                                                 std::vector<Encoding::LinkedItem> names;
                                                                  for (const Sync::StretchItem& item : first.items)
                                                                  {
-                                                                   names.push_back(item.name);
+                                                                   names.push_back({.kind = item.kind, .name = item.name});
                                                                  }
                                                                  return names;
                                                                }());
@@ -913,10 +914,11 @@ public:
       const Household::Device& laptop = scene.house.devices[LAPTOP];
       const Encoding::ChainPlace place{.number = scene.house.chains[LAPTOP].end.number + 40, .previous = TestKey(95).Name()};
       const Hash256 item = TestKey(96).Name();
-      const Bytes head = *Encoding::WriteBackupHead({.device = laptop.name,
-                                                     .generation = 7,
-                                                     .entry = {.number = place.number, .item = item, .previous = place.previous},
-                                                     .signatures = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, item))});
+      const Bytes head = *Encoding::WriteBackupHead(
+        {.device = laptop.name,
+         .generation = 7,
+         .entry = {.number = place.number, .kind = Encoding::LinkKind::BackupManifest, .item = item, .previous = place.previous},
+         .signatures = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, item))});
       const NodeItemName name{.kind = NodeItemKind::Head, .name = Encoding::NameOfNodeItem(NodeItemKind::Head, head)};
       scene.checkpoint.store.items[{scene.house.identity, name}].bytes = head;
 
