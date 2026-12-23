@@ -122,6 +122,7 @@ struct Node
   std::map<std::size_t, std::map<Hash256, Encoding::ScopeReach>> believed;
   std::uint64_t egressRefusedCount = 0; // messages of this machine's store that its broker's egress check refused
   std::uint64_t scopesReadCount = 0;
+  std::uint64_t logsReadCount = 0;                  // of those, how many said that the other's key events were read to their end
   std::optional<Sync::CompareChains> lastStatement; // of this life
   bool hasStatedTooMuch = false;                    // of itself, to another store: more than was durable
   std::uint64_t servedCount = 0;
@@ -290,7 +291,8 @@ private:
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
     m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
-    return {.name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest)}};
+    return {
+      .name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest), .inheritedHead = {}}};
   }
 
   Hash256 m_device{};
@@ -1165,6 +1167,7 @@ inline void RestOfInstallation::OnBrokerCall(const Ipc::CallArrived& _arrived) n
   {
     const auto other = m_world.NodeOf(scope->device);
     ++Self().scopesReadCount;
+    Self().logsReadCount += scope->hasReadLog ? 1 : 0;
     if (!other || *other == m_nodeNumber)
     {
       answer = {.outcome = PCode::Outcome::Rejected,

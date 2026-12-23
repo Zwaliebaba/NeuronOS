@@ -69,9 +69,11 @@ using Verdict = std::expected<void, Refusal>;
 class CommitJudge
 {
 public:
-  CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests) noexcept
+  CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests,
+              const InheritedHeads& _inheritedHeads) noexcept
     : m_index(_index),
       m_manifests(_manifests),
+      m_inheritedHeads(_inheritedHeads),
       m_origin(_origin)
   {
   }
@@ -95,7 +97,7 @@ public:
     }
     if (const auto* write = std::get_if<Encoding::WriteObject>(&change->body))
     {
-      const Verdict verdict = JudgeWrite(*change, *write);
+      const Verdict verdict = JudgeWrite(name, *change, *write);
       if (!verdict)
       {
         return verdict;
@@ -278,7 +280,8 @@ private:
     return std::unexpected(std::move(refusal));
   }
 
-  [[nodiscard]] Verdict JudgeWrite(const Encoding::Change& _change, const Encoding::WriteObject& _write) const noexcept
+  [[nodiscard]] Verdict JudgeWrite(const Crypto::Hash256& _name, const Encoding::Change& _change,
+                                   const Encoding::WriteObject& _write) const noexcept
   {
     const Encoding::CreateObject* creation = CreationOf(_write.object);
     if (creation == nullptr)
@@ -293,7 +296,8 @@ private:
     {
       if (*writer != _change.signer.device)
       {
-        return Refuse(StoreFault::NotDecidedHere);
+        const Verdict inherited = JudgeInheritedWrite(_name, _change, _write);
+        return inherited ? JudgeManifest(_change, _write, *creation) : inherited;
       }
       const std::set<Crypto::Hash256> heads = HeadsOf(_write.object);
       if (!std::ranges::equal(_write.follows, heads))
@@ -306,6 +310,63 @@ private:
       }
     }
     return JudgeManifest(_change, _write, *creation);
+  }
+
+  /// A write of this device's to an object that another device was to decide or write. Whether this device is its heir
+  /// is the broker's to judge, from the key-event log, and the broker says where the order ends as it judges it (ADR-077).
+  /// What is checked here is what a broker that lost its place could get wrong: that the write follows that one entry, and
+  /// that no write of this device's follows it already, which would be a second order beside the first.
+  [[nodiscard]] Verdict JudgeInheritedWrite(const Crypto::Hash256& _name, const Encoding::Change& _change,
+                                            const Encoding::WriteObject& _write) const noexcept
+  {
+    const auto stated = m_inheritedHeads.find(_name);
+    if (stated == m_inheritedHeads.end())
+    {
+      return Refuse(StoreFault::NotDecidedHere);
+    }
+    const Crypto::Hash256& head = stated->second;
+    const auto moved = [this, &_write]()
+    {
+      const std::set<Crypto::Hash256> heads = HeadsOf(_write.object);
+      Refusal refusal{.fault = StoreFault::HeadsMoved, .present = {}};
+      refusal.present.heads.assign(heads.begin(), heads.end());
+      refusal.present.heads.resize(std::min(refusal.present.heads.size(), Encoding::FOLLOWED_CHANGES_MAX));
+      return Verdict(std::unexpected(std::move(refusal)));
+    };
+    if (_write.follows.size() != 1 || _write.follows.front() != head)
+    {
+      return moved();
+    }
+    const auto followsHead = [&](const Encoding::Change& _other)
+    {
+      const auto* write = std::get_if<Encoding::WriteObject>(&_other.body);
+      return write != nullptr && write->object == _write.object && _other.signer.device == _change.signer.device &&
+             std::ranges::find(write->follows, head) != write->follows.end();
+    };
+    if (const HeldObject* object = m_index.FindObject(_write.object))
+    {
+      for (const Crypto::Hash256& written : object->writes)
+      {
+        const HeldChange* held = m_index.FindChange(written);
+        // Only this device's own are read, and those it has written itself.
+        const auto other = held != nullptr && held->device == _change.signer.device
+                             ? Encoding::ReadChange(held->bytes)
+                             : std::expected<Encoding::Change, EncodingFault>(std::unexpected(EncodingFault::Truncated));
+        if (other && followsHead(*other))
+        {
+          return moved();
+        }
+      }
+    }
+    for (const CommitPart& part : m_judged.parts)
+    {
+      const auto* change = std::get_if<NewChange>(&part);
+      if (change != nullptr && followsHead(change->change))
+      {
+        return moved();
+      }
+    }
+    return {};
   }
 
   [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
@@ -481,6 +542,7 @@ private:
 
   const StoreIndex& m_index;
   const ManifestsByName& m_manifests;
+  const InheritedHeads& m_inheritedHeads;
   CommitOrigin m_origin;
   JudgedCommit m_judged;
   /// Key events and credentials that no signature in the commit was over yet.
@@ -495,9 +557,9 @@ bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,
-                                                 const ManifestsByName& _manifests) noexcept
+                                                 const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads) noexcept
 {
-  CommitJudge judge(_index, _origin, _manifests);
+  CommitJudge judge(_index, _origin, _manifests, _inheritedHeads);
   for (const Encoding::StoreEntry& entry : _commit.entries)
   {
     Verdict verdict = WithChoice(entry, [&judge](const auto& _entry) { return judge.Judge(_entry); });

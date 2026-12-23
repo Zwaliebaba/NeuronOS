@@ -115,7 +115,7 @@ std::optional<RoundAsk> SyncRound::Next() noexcept
     case Phase::ReadScope:
       // Asked anew in every round and after its credentials: a hosting decision may have come, or ended.
       m_phase = Phase::AwaitScope;
-      return Encoding::ReadSyncScope{.device = m_peer};
+      return Encoding::ReadSyncScope{.device = m_peer, .hasReadLog = m_hasReadLog};
     case Phase::Compare:
       if (m_compareCount == ROUND_COMPARES_MAX)
       {
@@ -552,6 +552,8 @@ void SyncRound::FinishPage() noexcept
   }
   else if (m_list == Sync::RecordList::KeyEvents)
   {
+    // The list was read to its end, and nothing in it is still lacking here.
+    m_hasReadLog = !m_isCursorHeld && (m_isLastPage || m_page.empty());
     StartList(Sync::RecordList::Credentials);
   }
   else

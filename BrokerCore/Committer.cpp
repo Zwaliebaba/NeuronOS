@@ -38,6 +38,11 @@ bool Committer::IsLost() const noexcept
   return m_isLost;
 }
 
+void Committer::GiveUp() noexcept
+{
+  m_isLost = true;
+}
+
 void Committer::Turn() noexcept
 {
   while (IsDue())

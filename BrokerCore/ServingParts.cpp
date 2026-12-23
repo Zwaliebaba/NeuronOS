@@ -1,6 +1,7 @@
 // BrokerCore/ServingParts.cpp
 #include "pch.h"
 #include "BrokerCore/ServingParts.h"
+#include "BrokerCore/KeyRenewal.h"
 
 #include <optional>
 #include <utility>
@@ -114,6 +115,15 @@ std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const
       [](CommitEnd&&) {});
   }
   return taken.verdicts;
+}
+
+void OnKeyLogChanged(ServingParts& _parts) noexcept
+{
+  LocalIdentity& identity = _parts.identity;
+  identity.clock.TakeLowering(identity.log.Judged());
+  _parts.sessions.SetPeers(identity.PeerDevices());
+  _parts.view.Bump();
+  RenewWorkingKeyIfLifted(_parts);
 }
 
 void DropSpentKeyEvents(ServingParts& _parts) noexcept

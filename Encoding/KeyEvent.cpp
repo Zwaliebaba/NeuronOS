@@ -93,29 +93,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _inception.algorithms);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AddDevice>& _added) noexcept
-{
-  _archive.Enumerated(_added.role);
-  const bool isNode = _added.role == DeviceRole::Node;
-  _archive.Implied(_added.nodePlace, isNode, [&_archive](auto& _place) { _archive.Enumerated(_place); });
-  _archive.Flag(_added.isInteractive);
-  _archive.Require(!isNode || !_added.isInteractive, EncodingFault::Contradiction);
-  Describe(_archive, _added.signingKeys);
-  Describe(_archive, _added.unwrappingKeys);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SuspendDevice>& _suspension) noexcept
 {
   Describe(_archive, _suspension.signer);
   Describe(_archive, _suspension.place);
   DescribeName(_archive, _suspension.device);
   Describe(_archive, _suspension.cut);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AcceptUpTo>& _accepted) noexcept
-{
-  // Up to nothing would be a second spelling of AcceptNothing.
-  DescribeItem(_archive, _accepted.last);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LiftSuspension>& _lift) noexcept
@@ -155,24 +138,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_naming.heir.device != _naming.removedDevice, EncodingFault::Contradiction);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReplaceRootKey>& _replacement) noexcept
-{
-  DescribeName(_archive, _replacement.removedKey);
-  Describe(_archive, _replacement.addedKey);
-  _archive.Require(NameOrZeros(_replacement.addedKey) != _replacement.removedKey, EncodingFault::Contradiction);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SwitchRootKeys>& _switch) noexcept
 {
   Describe(_archive, _switch.fallbackKey);
   DescribeRootKeys(_archive, _switch.rootKeys);
   DescribeName(_archive, _switch.nextFallbackCommitment);
   _archive.Require(NameOrZeros(_switch.fallbackKey) != _switch.nextFallbackCommitment, EncodingFault::Contradiction);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LowerTimeFloor>& _floor) noexcept
-{
-  DescribeTime(_archive, _floor.timeNanoseconds);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AcceptHeldWork>& _acceptance) noexcept

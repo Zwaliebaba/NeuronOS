@@ -155,6 +155,7 @@
     <ClCompile Include="FixtureOptions.cpp" />
     <ClCompile Include="FixtureState.cpp" />
     <ClCompile Include="InstallationWriter.cpp" />
+    <ClCompile Include="OwnerBox.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -164,6 +165,7 @@
     <ClInclude Include="FixtureOptions.h" />
     <ClInclude Include="FixtureState.h" />
     <ClInclude Include="InstallationWriter.h" />
+    <ClInclude Include="OwnerBox.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">

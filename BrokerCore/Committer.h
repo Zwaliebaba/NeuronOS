@@ -60,6 +60,9 @@ public:
   [[nodiscard]] bool IsDue() const noexcept;
   /// It is unknown where this device's chain ends, and the broker has to end.
   [[nodiscard]] bool IsLost() const noexcept;
+  /// Something the broker acts on already could not be made durable. It ends as it does when a commit is lost, and
+  /// starts again with what the store holds.
+  void GiveUp() noexcept;
 
 private:
   struct Waiting

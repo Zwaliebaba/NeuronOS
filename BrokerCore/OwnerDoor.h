@@ -1,0 +1,61 @@
+// BrokerCore/OwnerDoor.h
+//
+// Where what the person at the screen asks reaches the broker (ADR-076). A request names a desk, and the desk reads the
+// rest. The door itself gives no authority and believes nothing: each desk carries out only what any device of yours may
+// do alone, or what carries a root key's signature that it checks.
+//
+// Until a screen is built, a development tool leaves requests in a kept value while the installation is stopped. The
+// door carries each out once when the broker starts, and keeps the answers. It looks there only where the device's keys
+// lie open in the store, which is so for fixture keys and for nothing else.
+#pragma once
+
+#include "BrokerCore/IdentityDesk.h"
+#include "BrokerCore/ServingParts.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/RuntimeBrokerCalls.h"
+#include "Ipc/CallEvent.h"
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <span>
+
+namespace Neuron::BrokerCore
+{
+
+class OwnerDoor
+{
+public:
+  using OnAnswer = std::function<void(Encoding::OwnerAnswer&&)>;
+  /// The desk for tasks, which is another's to write. Until it is set, what is asked of it is rejected.
+  using Desk = std::function<void(std::span<const std::uint8_t>, std::uint64_t, OnAnswer&&)>;
+
+  /// The parts outlive the door.
+  explicit OwnerDoor(ServingParts& _parts) noexcept;
+
+  OwnerDoor(const OwnerDoor&) = delete;
+  OwnerDoor& operator=(const OwnerDoor&) = delete;
+
+  void SetTasksDesk(Desk&& _desk) noexcept;
+
+  /// Reads a request and hands it to its desk. The answer is given once.
+  void Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
+  /// The same for the runtime, which carries the bytes unread.
+  void Serve(Ipc::IncomingCallId _call, const Encoding::OwnerAsks& _asked, std::uint64_t _deadlineNanoseconds) noexcept;
+
+  /// Carries out what a development tool left, where this device's keys are fixture keys. Called once, at the start.
+  void ReadInbox() noexcept;
+
+private:
+  void TakeInbox(Encoding::OwnerInbox&& _inbox) noexcept;
+  void CarryOutNext() noexcept;
+  void Keep(Encoding::NumberedRecord&& _answer) noexcept;
+
+  ServingParts& m_parts;
+  IdentityDesk m_identity;
+  Desk m_tasks;
+  std::deque<Encoding::NumberedRecord> m_waiting; // of the inbox, not carried out yet
+  Encoding::OwnerOutbox m_outbox;
+};
+
+} // namespace Neuron::BrokerCore

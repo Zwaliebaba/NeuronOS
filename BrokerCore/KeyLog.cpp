@@ -796,6 +796,22 @@ bool KeyLog::IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<con
   return true;
 }
 
+Encoding::LogPosition KeyLog::LiftsToCite(const Crypto::Hash256& _device) const noexcept
+{
+  Encoding::LogPosition position;
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = m_judged.events[index];
+    if (event.kind == Rules::KeyEventKind::Lift && event.subject == _device && event.accepts != Rules::LiftAccepts::Everything &&
+        m_judged.standings[index] == Rules::EventStanding::Counts && position.size() < Encoding::LOG_POSITION_EVENTS_MAX)
+    {
+      position.push_back(event.id);
+    }
+  }
+  std::ranges::sort(position);
+  return position;
+}
+
 const Encoding::WorkingKeyCertificate* KeyLog::FindCertificate(const Crypto::Hash256& _name) const noexcept
 {
   const auto found = m_certificates.find(_name);
