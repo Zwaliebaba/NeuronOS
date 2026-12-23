@@ -80,6 +80,8 @@ public:
   std::size_t commitCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
+  /// It takes no credentials, as a store without room.
+  bool isFullOfCredentials = false;
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
@@ -168,6 +170,11 @@ private:
                     [drop](const Encoding::SignedRecord& _event) { return std::ranges::binary_search(drop->names, NameOf(_event)); });
       ++commitCount;
       return Done(Encoding::EntriesCommitted{});
+    }
+    if (isFullOfCredentials && std::holds_alternative<Encoding::CommitCredentials>(_commit.entries.front()))
+    {
+      return {
+        .outcome = PCode::Outcome::NotCommitted, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::NoRoom), .results = {}};
     }
     Household::Chain& chain = chains.at(self);
     if (auto refused = link ? std::exchange(refusal, std::nullopt) : std::nullopt; refused)
@@ -259,7 +266,8 @@ private:
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadChain& _asked) const
   {
-    const Household::Chain& chain = chains.at(_asked.device);
+    const auto held = chains.find(_asked.device);
+    const Household::Chain chain = held == chains.end() ? Household::Chain{} : held->second; // one that signed nothing
     Encoding::ChainRead page;
     const std::span<const Hash256> items(chain.items);
     page.stretch.start = *Encoding::FollowChain(_asked.device, {}, items.first(_asked.after));

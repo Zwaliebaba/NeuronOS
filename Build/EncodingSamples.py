@@ -347,8 +347,9 @@ def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
   certificate = VERSION + name(0x11) + POSITION + PAIR + LIFETIME
-  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + u8(0)
-  approved = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + optional(name(0x95))
+  hosting = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + u8(0) + u8(0)
+  approved = VERSION + name(0x91) + name(0x92) + name(0x93) + SIGNER + POSITION + LIFETIME + optional(name(0x95)) + \
+    optional(name(0x98))
   found.append(("Certificate", "WorkingKeyCertificate", KIND_CERTIFICATE, certificate))
   found += [(sample, "Token", KIND_TOKEN, data) for sample, data in tokens().items()]
   found.append(("Hosting", "HostingDecision", KIND_HOSTING, hosting))

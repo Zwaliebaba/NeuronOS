@@ -185,9 +185,8 @@ RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const E
   const bool isRootFirst = m_log.FindRootKey(_signatures.groups[0].keyGroup) != nullptr;
   const Encoding::GroupSignature& rootSignature = _signatures.groups[isRootFirst ? 0 : 1];
   const Encoding::GroupSignature& workingSignature = _signatures.groups[isRootFirst ? 1 : 0];
-  const Encoding::KeyGroup* rootKey = m_log.FindRootKey(rootSignature.keyGroup);
   const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(workingSignature.keyGroup);
-  if (rootKey == nullptr || workingKeys == nullptr)
+  if (workingKeys == nullptr)
   {
     return RecordVerdict::NotYet;
   }
@@ -195,14 +194,9 @@ RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const E
   {
     return checked;
   }
-  if (const RecordVerdict checked = ToRecord(CheckGroup(*rootKey, _name, rootSignature)); checked != RecordVerdict::Taken)
+  if (const RecordVerdict checked = CheckRootSignature(_name, rootSignature); checked != RecordVerdict::Taken)
   {
     return checked;
-  }
-  // Every root key is software until P36 brings security keys, whose signature says how it was used (ADR-104).
-  if (!IsEnoughToApprove(KeyPresence::SoftwareKey))
-  {
-    return RecordVerdict::Refused;
   }
   auto approval = Encoding::ReadApproval(_item.item);
   // The approval names its root key, so nobody can have the book hold it under another key's signature.
@@ -216,6 +210,19 @@ RecordVerdict CredentialBook::TakeApproval(const Crypto::Hash256& _name, const E
     m_approvals[_name] = std::move(*approval);
   }
   return verdict;
+}
+
+RecordVerdict CredentialBook::CheckRootSignature(const Crypto::Hash256& _approval,
+                                                 const Encoding::GroupSignature& _signature) const noexcept
+{
+  const Encoding::KeyGroup* rootKey = m_log.FindRootKey(_signature.keyGroup);
+  if (rootKey == nullptr)
+  {
+    return RecordVerdict::NotYet;
+  }
+  const RecordVerdict checked = ToRecord(CheckGroup(*rootKey, _approval, _signature));
+  // Every root key is software until P36 brings security keys, whose signature says how it was used (ADR-104).
+  return checked != RecordVerdict::Taken || IsEnoughToApprove(KeyPresence::SoftwareKey) ? checked : RecordVerdict::Refused;
 }
 
 RecordVerdict CredentialBook::JudgeSigner(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys) const noexcept

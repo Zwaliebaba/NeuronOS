@@ -29,24 +29,6 @@ using Encoding::RecordVerdict;
 static_assert(BrokerCore::IsEnoughToApprove(BrokerCore::KeyPresence::Touched));
 static_assert(BrokerCore::IsEnoughToApprove(BrokerCore::KeyPresence::TouchedWithPin));
 
-/// A household whose laptop is a second node.
-[[nodiscard]] Household WithNode(Encoding::NodePlace _place)
-{
-  Household house;
-  Household::Device node;
-  node.deviceKey = TestKey(60);
-  node.workingKey = TestKey(61);
-  node.name = house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                                     .nodePlace = _place,
-                                                     .isInteractive = false,
-                                                     .signingKeys = node.deviceKey.Group(),
-                                                     .unwrappingKeys = Household::Wrapping(62)});
-  house.Certify(node, WALL_START - DAY, WALL_START + 365 * DAY);
-  house.devices[LAPTOP] = node;
-  house.chains[LAPTOP] = {};
-  return house;
-}
-
 struct Scene
 {
   explicit Scene(Household&& _house = {})
@@ -221,6 +203,18 @@ public:
     scene.books.TakeEvent(house.Suspension(CENTER, LAPTOP, {}));
     scene.books.Hold(house.Withdrawn(LAPTOP, {approval}));
     Assert::IsTrue(scene.HostWith(approval) == Refusal::Revoked);
+  }
+
+  TEST_METHOD(ADecisionEndsWithEveryRenewalOfIt)
+  {
+    Scene scene;
+    const Household& house = scene.house;
+    const Credential first = house.Hosting(CENTER, house.stranger, LAPTOP, house.otherTask);
+    // Whoever withdraws it has not heard of the renewal.
+    scene.books.Hold(house.Withdrawn(CENTER, {Encoding::NameOf(first)}));
+    const Hash256 renewal = scene.books.Hold(house.Hosting(CENTER, house.stranger, LAPTOP, house.otherTask,
+                                                           {.issuedAtNanoseconds = WALL_START, .renewalOf = Encoding::NameOf(first)}));
+    Assert::IsTrue(scene.Refused(renewal, LAPTOP) == Refusal::Revoked);
   }
 
   TEST_METHOD(ADecisionIsWithdrawnByItself)

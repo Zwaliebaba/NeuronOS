@@ -140,7 +140,8 @@ struct Terms
   std::optional<Encoding::Delegation> authority = {};
   std::optional<Principal> issuer = {}; // where that is not the signing device
   std::optional<Hash256> approval = {}; // for a hosting decision on a node: the household's own unless this names one
-  bool isUnapproved = false;            // it names none at all
+  std::optional<Hash256> renewalOf = {};
+  bool isUnapproved = false; // it names none at all
 };
 
 class Household
@@ -279,7 +280,8 @@ public:
                                                    .position = position,
                                                    .issuedAtNanoseconds = _terms.issuedAtNanoseconds,
                                                    .expiresAtNanoseconds = _terms.expiresAtNanoseconds,
-                                                   .approval = approval}),
+                                                   .approval = approval,
+                                                   .renewalOf = _terms.renewalOf}),
                   signer.workingKey);
   }
 
@@ -470,5 +472,23 @@ private:
     return Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
   }
 };
+
+/// A household whose laptop is a second node.
+[[nodiscard]] inline Household WithNode(Encoding::NodePlace _place)
+{
+  Household house;
+  Household::Device node;
+  node.deviceKey = TestKey(60);
+  node.workingKey = TestKey(61);
+  node.name = house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
+                                                     .nodePlace = _place,
+                                                     .isInteractive = false,
+                                                     .signingKeys = node.deviceKey.Group(),
+                                                     .unwrappingKeys = Household::Wrapping(62)});
+  house.Certify(node, WALL_START - DAY, WALL_START + 365 * DAY);
+  house.devices[LAPTOP] = node;
+  house.chains[LAPTOP] = {};
+  return house;
+}
 
 } // namespace Neuron::BrokerCoreTests

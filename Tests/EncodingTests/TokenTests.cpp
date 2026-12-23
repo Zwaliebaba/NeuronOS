@@ -42,7 +42,8 @@ using Encoding::Token;
           .position = Position(),
           .issuedAtNanoseconds = START_NANOSECONDS,
           .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
-          .approval = {}};
+          .approval = {},
+          .renewalOf = {}};
 }
 
 [[nodiscard]] Token TokenFromDevice()
@@ -111,6 +112,7 @@ public:
                   Encoding::ReadHostingDecision);
     Encoding::HostingDecision onANode = SampleHosting();
     onANode.approval = Name(0x95);
+    onANode.renewalOf = Name(0x98);
     RequireSample(SAMPLE_HOSTING_ON_A_NODE, SAMPLE_HOSTING_ON_A_NODE_HASH, Crypto::HashKind::HostingDecision, onANode,
                   Encoding::WriteHostingDecision, Encoding::ReadHostingDecision);
   }

@@ -340,32 +340,41 @@ std::expected<void, Refusal> Authority::CheckHosting(const Crypto::Hash256& _dec
   {
     return Refuse(Refusal::NotHeld);
   }
-  const Encoding::HostingDecision& decision = *held;
+  return _basis == Basis::Now && m_credentials.IsWithdrawn(_decision) ? Refuse(Refusal::Revoked) : JudgeHosting(*held, _basis);
+}
+
+std::expected<void, Refusal> Authority::CheckHosting(const Encoding::HostingDecision& _decision) const noexcept
+{
+  return JudgeHosting(_decision, Basis::Now);
+}
+
+std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
+{
   // What an approval allows, and what was withdrawn, is for now alone. Whether a change counts is judged alike on every
   // device whatever it has learned since, so there neither is looked at.
-  if (_basis == Basis::Now && m_credentials.IsWithdrawn(_decision))
+  if (_basis == Basis::Now && _decision.renewalOf && m_credentials.IsWithdrawn(*_decision.renewalOf))
   {
     return Refuse(Refusal::Revoked);
   }
   if (const auto issued =
-        CheckIssued(decision.signer, decision.position, decision.issuedAtNanoseconds, decision.expiresAtNanoseconds, _basis);
+        CheckIssued(_decision.signer, _decision.position, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds, _basis);
       !issued)
   {
     return issued;
   }
-  if (_basis == Basis::Now && !m_log.IsAccepted(decision.host))
+  if (_basis == Basis::Now && !m_log.IsAccepted(_decision.host))
   {
     return Refuse(Refusal::Revoked);
   }
   // Whose decision it is to make: the object names its task, and the task names the device that decides it.
-  const Encoding::CreateObject* object = m_creations.Find(decision.object);
-  const Encoding::CreateObject* task = m_creations.Find(decision.task);
+  const Encoding::CreateObject* object = m_creations.Find(_decision.object);
+  const Encoding::CreateObject* task = m_creations.Find(_decision.task);
   if (object == nullptr || task == nullptr)
   {
     return Refuse(Refusal::CreationMissing);
   }
   const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&task->mode);
-  if (object->owningTask != decision.task || decided == nullptr)
+  if (object->owningTask != _decision.task || decided == nullptr)
   {
     return Refuse(Refusal::Invalid);
   }
@@ -377,11 +386,11 @@ std::expected<void, Refusal> Authority::CheckHosting(const Crypto::Hash256& _dec
   };
   // An object that one device decides has one place, and that is there.
   const Crypto::Hash256* onePlace = DeciderOf(*object);
-  if (!decides(decided->device, decision.signer.device) || (onePlace != nullptr && !decides(*onePlace, decision.host)))
+  if (!decides(decided->device, _decision.signer.device) || (onePlace != nullptr && !decides(*onePlace, _decision.host)))
   {
     return Refuse(Refusal::Invalid);
   }
-  return _basis == Basis::Now ? CheckWhatItRestsOn(decision) : std::expected<void, Refusal>{};
+  return _basis == Basis::Now ? CheckWhatItRestsOn(_decision) : std::expected<void, Refusal>{};
 }
 
 std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept

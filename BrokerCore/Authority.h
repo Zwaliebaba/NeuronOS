@@ -84,6 +84,10 @@ public:
   /// and withheld once it no longer is. Refused when it never was one.
   [[nodiscard]] std::expected<Encoding::ScopeReach, Refusal> ReachOf(const Crypto::Hash256& _decision) const noexcept;
 
+  /// Whether a hosting decision that nobody holds yet would count now. Whoever is about to sign one asks this, so it is
+  /// held to what everybody else will check.
+  [[nodiscard]] std::expected<void, Refusal> CheckHosting(const Encoding::HostingDecision& _decision) const noexcept;
+
   /// Whether an approval counts now: its root key and its device do, it has not ended and nobody ended it, and that
   /// device still decides the task.
   [[nodiscard]] std::expected<void, Refusal> CheckApproval(const Crypto::Hash256& _approval) const noexcept;
@@ -126,6 +130,7 @@ private:
 
   [[nodiscard]] std::expected<void, Refusal> CheckToken(const Encoding::Token& _token, Basis _basis) const noexcept;
   [[nodiscard]] std::expected<void, Refusal> CheckHosting(const Crypto::Hash256& _decision, Basis _basis) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> JudgeHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
   /// Whether a decision for a node rests on an approval that allows it now, and one for another device on none.
   [[nodiscard]] std::expected<void, Refusal> CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept;
   /// The delegation of a principal that acts on a device: its token, and for an active object the device's hosting decision.

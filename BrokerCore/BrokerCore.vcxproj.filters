@@ -26,6 +26,7 @@
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
+    <ClCompile Include="TaskDecisions.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
     <ClCompile Include="Unwrapper.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
@@ -57,6 +58,7 @@
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
+    <ClInclude Include="TaskDecisions.h" />
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="Unwrapper.h" />
     <ClInclude Include="VersionCommits.h" />

@@ -61,6 +61,14 @@ public:
   /// of it since, because all it can do so is take away: that is what lets a withdrawal mean the same whenever it arrives.
   [[nodiscard]] bool IsWithdrawn(const Crypto::Hash256& _name) const noexcept;
 
+  /// Whether a device may end what was approved: a home or cache device that the log ever added.
+  [[nodiscard]] bool MayWithdraw(const Crypto::Hash256& _device) const noexcept;
+
+  /// Whether a root key gave this signature for an approval, and in a way that is enough. NotYet when the log does not
+  /// name the key, or this build can't check it.
+  [[nodiscard]] Encoding::RecordVerdict CheckRootSignature(const Crypto::Hash256& _approval,
+                                                           const Encoding::GroupSignature& _signature) const noexcept;
+
   /// Everything a machine needs to check these: the certificate, and each delegation with what it was made from and
   /// the approval its hosting decisions rest on. Nothing when one of them is not here, or when they are more than one
   /// record holds.
@@ -79,8 +87,6 @@ private:
   [[nodiscard]] Encoding::RecordVerdict JudgeSigner(const Encoding::SigningDevice& _signer,
                                                     const Encoding::KeyGroup& _workingKeys) const noexcept;
   [[nodiscard]] bool HasRoomFor(const Encoding::Credential& _item) const noexcept;
-  /// Whether a device may end what was approved: a home or cache device that the log ever added.
-  [[nodiscard]] bool MayWithdraw(const Crypto::Hash256& _device) const noexcept;
 
   KeyLog& m_log;
   std::map<Crypto::Hash256, Encoding::Credential> m_items; // as they came, to hand on
