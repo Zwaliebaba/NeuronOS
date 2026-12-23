@@ -94,6 +94,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_log.isAdded || (_log.events.empty() && !_log.isLast), EncodingFault::Contradiction);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerKeyEvents>& _sent) noexcept
+{
+  _archive.List(_sent.events, 1, PAIRING_EVENTS_MAX, [&_archive](auto& _event) { Describe(_archive, _event); });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerKeyEventsTaken>& /*_taken*/) noexcept {}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

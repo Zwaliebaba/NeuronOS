@@ -168,6 +168,7 @@
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
+    <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
@@ -190,6 +191,7 @@
   <ItemGroup>
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
+    <ClInclude Include="LiftCarrier.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="pch.h" />

@@ -89,6 +89,11 @@ public:
   void OpenPairing(bool _isOpen) noexcept;
   /// The machine of this name showed that it is the one the pairing was opened for: no stranger takes its place.
   void KeepPairingPeer(const Crypto::Hash256& _machine) noexcept;
+  /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
+  void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
+  /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
+  [[nodiscard]] bool AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                               OnEnded&& _onEnded) noexcept;
   /// At a machine without an identity: the address of the device it asks to add it, or none when it asks nobody.
   void SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept;
   /// Asks that device. False when there is none, and then nothing follows.
@@ -133,6 +138,7 @@ private:
   Session::Endpoint m_endpoint;
   std::optional<Encoding::PeerAddress> m_peerAddress;
   std::optional<Encoding::PeerAddress> m_approver;
+  std::vector<Crypto::Hash256> m_lifted;
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;
   std::map<Session::RequestId, Reaching> m_reaching;

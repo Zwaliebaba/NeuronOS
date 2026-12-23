@@ -111,7 +111,16 @@ struct PairingFetch
   bool operator==(const PairingFetch&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch>;
+/// Key events for a device whose suspension was lifted and that has not been heard under a working key made since: the
+/// lift, and what it rests on (ADR-124). Nothing else is in it, and nothing is asked in return.
+struct PeerKeyEvents
+{
+  std::vector<SignedRecord> events; // each after those it rests on; at most PAIRING_EVENTS_MAX, and no suspension
+
+  bool operator==(const PeerKeyEvents&) const = default;
+};
+
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents>;
 
 struct PeerCallAnswer
 {
@@ -165,8 +174,15 @@ struct PairingLog
   bool operator==(const PairingLog&) const = default;
 };
 
+/// The events were looked at. It does not say which were taken: a device that was suspended tells nothing.
+struct PeerKeyEventsTaken
+{
+  bool operator==(const PeerKeyEventsTaken&) const = default;
+};
+
 /// In the order of the requests: an answer of another kind is no answer.
-using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog>;
+using PeerAnswer =
+  std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog, PeerKeyEventsTaken>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

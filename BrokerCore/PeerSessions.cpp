@@ -69,7 +69,7 @@ void PeerSessions::TellEndpoint() noexcept
   // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.
   const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
   std::vector<Session::PeerName> peers;
-  peers.reserve(m_devices.size() + machines.size() + 1);
+  peers.reserve(m_devices.size() + machines.size() + m_lifted.size() + 1);
   for (const Crypto::Hash256& device : m_devices)
   {
     peers.push_back({.kind = Session::PeerKind::Device, .name = device});
@@ -77,6 +77,10 @@ void PeerSessions::TellEndpoint() noexcept
   for (const Crypto::Hash256& machine : machines)
   {
     peers.push_back({.kind = Session::PeerKind::Machine, .name = machine});
+  }
+  for (const Crypto::Hash256& device : m_lifted)
+  {
+    peers.push_back({.kind = Session::PeerKind::Lifted, .name = device});
   }
   if (m_approver)
   {
@@ -156,6 +160,23 @@ void PeerSessions::OpenPairing(bool _isOpen) noexcept
 void PeerSessions::KeepPairingPeer(const Crypto::Hash256& _machine) noexcept
 {
   m_endpoint.Keep({.kind = Session::PeerKind::Pairing, .name = _machine});
+}
+
+void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
+{
+  if (!std::ranges::equal(m_lifted, _devices))
+  {
+    m_lifted.assign(_devices.begin(), _devices.end());
+    TellEndpoint();
+  }
+}
+
+bool PeerSessions::AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                             OnEnded&& _onEnded) noexcept
+{
+  return m_peerAddress && std::ranges::find(m_lifted, _device) != m_lifted.end() &&
+         Ask({.kind = Session::PeerKind::Lifted, .name = _device}, *m_peerAddress, std::move(_request), _deadlineNanoseconds,
+             std::move(_onEnded));
 }
 
 void PeerSessions::SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept

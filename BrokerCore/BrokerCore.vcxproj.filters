@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
+    <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Authority.cpp" />
@@ -42,6 +43,7 @@
   <ItemGroup>
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
+    <ClInclude Include="LiftCarrier.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="pch.h" />

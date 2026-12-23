@@ -61,7 +61,21 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     sending(parts, receiving),
     storeQuestions(parts),
     door(parts),
-    pairing(parts)
+    pairing(parts),
+    lifts(parts,
+          [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
+          {
+            // Through the door, which gives no authority: the event counts only if a root key signed it.
+            auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});
+            auto request = body ? Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = std::move(*body)})
+                                : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(body.error()));
+            if (!request)
+            {
+              _onDone();
+              return;
+            }
+            door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
+          })
 {
   parts.epochs = &epochs;
   door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
@@ -109,6 +123,12 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
                         sessions.End(exchange);
                       }
                     });
+    return;
+  }
+  if (auto* sent = std::get_if<Encoding::PeerKeyEvents>(&*request))
+  {
+    // It says nothing of what was taken: whoever holds a device that was suspended learns nothing from the answer.
+    lifts.Receive(std::move(*sent), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   // Only a device asks what follows, and the session has named it by the event that added it.
@@ -371,6 +391,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_service->watch.Turn();
     m_service->pairing.Turn();
+    m_service->lifts.Turn();
     Maintain();
     m_service->committer.Turn();
     m_service->view.Turn();
@@ -632,7 +653,7 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                     m_service->pairing.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {

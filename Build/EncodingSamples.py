@@ -284,6 +284,8 @@ def broker_records():
     ("PairingFetch", "PeerRequest", VERSION + u8(6) + u64(64)),
     ("PairingChallenge", "PeerAnswer", VERSION + u8(4) + name(0x73) + name(0x74)),
     ("PairingOpened", "PeerAnswer", VERSION + u8(5)),
+    ("PeerKeyEvents", "PeerRequest", VERSION + u8(7) + listed([sized(b"\x54\x55") + sized(b"\x56")])),
+    ("PeerKeyEventsTaken", "PeerAnswer", VERSION + u8(7)),
     ("PairingLogNotYet", "PeerAnswer", VERSION + u8(6) + u8(0) + listed([]) + u8(0)),
     ("PairingLogPage", "PeerAnswer", VERSION + u8(6) + u8(1) + listed([sized(b"\x54\x55") + sized(b"\x56")]) + u8(1)),
     ("PeerAnswered", "PeerAnswer", VERSION + u8(1) + sized(b"\x01\x02") + sized(b"\x04\x05\x06")),

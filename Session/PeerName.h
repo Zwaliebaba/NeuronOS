@@ -24,7 +24,11 @@ enum class PeerKind : std::uint8_t
   /// The other end of a pairing by code (ADR-076). At the device that approves it is whoever asks to join, named by its
   /// key group, and anyone may be that while the person has a pairing open. At the machine that asks it is the device it
   /// was sent to, which it can't name: its name there is all zeros.
-  Pairing = 3
+  Pairing = 3,
+  // 4 is a storage node's reader (package P25).
+  /// A device of yours whose suspension was lifted and that has shown no working key made since, named as a device is
+  /// (ADR-124). This end dials it to hand it the lift, and takes nothing from it.
+  Lifted = 5
 };
 
 struct PeerName
@@ -70,6 +74,13 @@ inline constexpr std::size_t REQUESTS_PER_PAIRING_MAX = 4;
 inline constexpr std::size_t PAIRING_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 inline constexpr std::size_t PAIRING_INCOMING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 
+// A lifted device is sent a few key events and nothing else, over one connection.
+inline constexpr std::size_t LIFTED_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_LIFTED_MAX = 1;
+inline constexpr std::size_t REQUESTS_PER_LIFTED_MAX = 2;
+inline constexpr std::size_t LIFTED_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
+
 [[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
 {
   switch (_kind)
@@ -92,6 +103,12 @@ inline constexpr std::size_t PAIRING_INCOMING_BYTES_MAX = std::size_t{4} * 1024 
             .requestsPerPeerMax = REQUESTS_PER_PAIRING_MAX,
             .outgoingBytesMax = PAIRING_OUTGOING_BYTES_MAX,
             .incomingBytesMax = PAIRING_INCOMING_BYTES_MAX};
+  case PeerKind::Lifted:
+    return {.connectionsMax = LIFTED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_LIFTED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_LIFTED_MAX,
+            .outgoingBytesMax = LIFTED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = LIFTED_INCOMING_BYTES_MAX};
   }
   return {}; // a kind this build does not know gets no room at all
 }

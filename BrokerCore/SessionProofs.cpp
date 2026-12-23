@@ -255,11 +255,21 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
       return std::nullopt; // a device speaks with a working key, and with no other
     }
     const Encoding::AddDevice* device = log.FindDevice(certificate->device);
-    if (device == nullptr || device->signingKeys != *deviceKeys || !IsKeyAccepted(*certificate))
+    if (device == nullptr || device->signingKeys != *deviceKeys)
     {
       return std::nullopt;
     }
-    return Session::PeerName{.kind = Session::PeerKind::Device, .name = certificate->device};
+    if (IsKeyAccepted(*certificate))
+    {
+      return Session::PeerName{.kind = Session::PeerKind::Device, .name = certificate->device};
+    }
+    // A device whose suspension was lifted, under the working key it had before: it has not heard of the lift. This end
+    // may dial it to say so, and that is all. It can't dial here, so whoever holds the device has no way in.
+    if (_role == Session::HandshakeRole::Starter && IsLifted(certificate->device) && log.AreAlgorithmsAccepted(certificate->workingKeys))
+    {
+      return Session::PeerName{.kind = Session::PeerKind::Lifted, .name = certificate->device};
+    }
+    return std::nullopt;
   }
 
   // No log here names them. Then they are a peer's only if this machine was told them, and all they show is that the
@@ -295,11 +305,24 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
   case Session::PeerKind::Machine:
     // Also when the log has come to name its keys since: then it is a device, and has to show that it is one.
     return *machineKeys == _peer.name && m_machines.contains(*machineKeys) && !IsOfTheLog(*machineKeys);
+  case Session::PeerKind::Lifted:
+  {
+    const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
+    return IsOfTheLog(*machineKeys) && certificate && certificate->device == _peer.name && IsLifted(_peer.name) &&
+           !IsKeyAccepted(*certificate);
+  }
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
     return m_isJoining ? _peer.name == Crypto::Hash256{} : m_isPairingOpen && *machineKeys == _peer.name;
   }
   return false;
+}
+
+bool SessionProofs::IsLifted(const Crypto::Hash256& _device) const noexcept
+{
+  // Yours, neither removed nor suspended as the log stands, and a lift asks it for a new working key.
+  const KeyLog& log = m_self.identity->log;
+  return log.IsAccepted(_device) && !log.LiftsToCite(_device).empty();
 }
 
 bool SessionProofs::IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept

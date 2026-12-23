@@ -91,6 +91,7 @@ private:
   [[nodiscard]] bool IsOfTheLog(const Crypto::Hash256& _machineKeys) const noexcept;
   /// Whether the log lets the device speak with the working key that this certificate names.
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
+  [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
   /// Whether the keys signed for the session key, themselves or by way of a working key. Where they did it by a working
   /// key, its certificate is written to `_outCertificate`.
   [[nodiscard]] bool ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,

@@ -704,6 +704,12 @@ inline constexpr std::string_view SAMPLE_PAIRING_CHALLENGE =
 inline constexpr std::string_view SAMPLE_PAIRING_OPENED =
   "010005";
 
+inline constexpr std::string_view SAMPLE_PEER_KEY_EVENTS =
+  "010007010000000200000054550100000056";
+
+inline constexpr std::string_view SAMPLE_PEER_KEY_EVENTS_TAKEN =
+  "010007";
+
 inline constexpr std::string_view SAMPLE_PAIRING_LOG_NOT_YET =
   "010006000000000000";
 

@@ -18,6 +18,7 @@
 #include "BrokerCore/EpochKeys.h"
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/Joining.h"
+#include "BrokerCore/LiftCarrier.h"
 #include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
@@ -81,6 +82,7 @@ private:
     StoreQuestions storeQuestions;
     OwnerDoor door;
     PairingDesk pairing;
+    LiftCarrier lifts;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
