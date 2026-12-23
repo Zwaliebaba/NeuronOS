@@ -222,9 +222,9 @@ struct ForgottenIntents
   std::vector<Crypto::Hash256> values;  // of the runtime's, each here
 };
 
-using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
-                                Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures,
-                                ForgottenIntents>;
+using CommitPart =
+  std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
+               Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures, ForgottenIntents>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.

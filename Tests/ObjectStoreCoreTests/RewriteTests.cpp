@@ -82,8 +82,7 @@ struct DyingWork
   DyingWork work;
   DeviceChain device(DEVICE);
   const Bytes inception = Inception();
-  work.script.push_back(
-    Commit({Encoding::CommitKeyEvent{inception}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(inception))}}));
+  work.script.push_back(Commit({Encoding::CommitKeyEvent{inception}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(inception))}}));
   const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
   work.object = creation.name;
   work.script.push_back(Commit({creation.entry, Encoding::CommitSignatures{SignaturesOver(creation.link)}}));
@@ -109,7 +108,8 @@ struct DyingWork
   work.reads.emplace_back(RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}});
   for (const Hash256& chunk : work.chunks)
   {
-    work.reads.emplace_back(RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = chunk, .object = creation.name}});
+    work.reads.emplace_back(
+      RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = chunk, .object = creation.name}});
   }
   work.reads.emplace_back(BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}});
   work.reads.emplace_back(BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
@@ -147,7 +147,6 @@ class ByHand
 {
 public:
   explicit ByHand(Machine& _machine, const RewriteRule& _rule = NEVER)
-    : m_machine(_machine)
   {
     _machine.Simulation().AddProgram("ByHand", {});
     m_port = &_machine.Simulation().PortOf(_machine.Simulation().Launch(_machine.Number(), "ByHand", {}));
@@ -244,7 +243,6 @@ public:
   }
 
 private:
-  Machine& m_machine;
   Platform::Port* m_port = nullptr;
   std::unique_ptr<ObjectStorage> m_storage;
 };
@@ -293,7 +291,11 @@ public:
     for (const auto& [item, held] : index.Items())
     {
       const auto bytes = ItemIn(records, index, item.first, item.second);
-      Assert::IsTrue(bytes.has_value());
+      if (!bytes)
+      {
+        Assert::Fail(L"an item of the index is not in the store");
+        return;
+      }
       copy.TakeCopiedItem(item.first, item.second, *bytes, 1);
     }
     ObjectStoreCore::IndexRecords writer(index);
@@ -311,8 +313,7 @@ public:
     }
     Assert::IsTrue(copy.HoldsTheSameAs(index));
     Assert::IsTrue(copy.IsHalfCopied());
-    Assert::IsTrue(
-      copy.TakeRecord(Commits(Encoding::CopyWholeEntry{.generation = 1, .recordCount = copy.ReadCount()})).has_value());
+    Assert::IsTrue(copy.TakeRecord(Commits(Encoding::CopyWholeEntry{.generation = 1, .recordCount = copy.ReadCount()})).has_value());
     Assert::IsFalse(copy.IsHalfCopied());
     // The values that were replaced and forgotten are most of what was stored, and none of what is written.
     Assert::IsTrue(writtenBytes * 3 < BytesOf(records));
@@ -355,9 +356,10 @@ public:
     ByHand hand(machine);
     Assert::IsFalse(
       hand.Storage().Commit(StoreCommit{.entries = {Encoding::CopyBegunEntry{.generation = 1}}}, {}, CommitOrigin::Own).has_value());
-    Assert::IsFalse(hand.Storage()
-                      .Commit(StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 1, .recordCount = 1}}}, {}, CommitOrigin::Settled)
-                      .has_value());
+    Assert::IsFalse(
+      hand.Storage()
+        .Commit(StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 1, .recordCount = 1}}}, {}, CommitOrigin::Settled)
+        .has_value());
     Assert::IsFalse(hand.Storage()
                       .Commit(StoreCommit{.entries = {Encoding::ChainSignaturesKeptEntry{.subjects = {Name(0x01)}}}}, {}, CommitOrigin::Own)
                       .has_value());
@@ -433,9 +435,10 @@ public:
       static_cast<void>(hand.Keep(orphan));
       static_cast<void>(hand.Keep(wanted));
       const MadeChange write = device.Write(object, {object}, {named});
-      Assert::IsTrue(hand.Storage()
-                       .Commit(StoreCommit{.entries = {Encoding::ChangeEntry{write.entry.change}}}, {write.entry.manifest}, CommitOrigin::Own)
-                       .has_value());
+      Assert::IsTrue(
+        hand.Storage()
+          .Commit(StoreCommit{.entries = {Encoding::ChangeEntry{write.entry.change}}}, {write.entry.manifest}, CommitOrigin::Own)
+          .has_value());
       hand.Settle();
       machine.SwitchOff();
     }
@@ -488,7 +491,8 @@ public:
     hand.Settle();
     Assert::AreEqual(std::uint64_t{0}, hand.Storage().RewriteCount());
     const std::uint64_t before = hand.Storage().StoreBytes();
-    hand.Commit(Encoding::DropChunksEntry{.names = [&names]
+    hand.Commit(Encoding::DropChunksEntry{.names =
+                                            [&names]
                                           {
                                             std::vector<Hash256> dropped(names.begin() + 2, names.end());
                                             std::ranges::sort(dropped);
@@ -732,12 +736,13 @@ constexpr std::uint64_t SECOND_NANOSECONDS = 1'000'000'000;
                              {
                                const auto record = Encoding::ReadStoreRecord(_record);
                                const auto* commit = record ? std::get_if<StoreCommit>(&*record) : nullptr;
-                               return commit != nullptr && std::ranges::any_of(commit->entries,
-                                                                               [&_intent](const Encoding::StoreEntry& _entry)
-                                                                               {
-                                                                                 const auto* served = std::get_if<Encoding::ServedIntentEntry>(&_entry);
-                                                                                 return served != nullptr && served->served.intent == _intent;
-                                                                               });
+                               return commit != nullptr &&
+                                      std::ranges::any_of(commit->entries,
+                                                          [&_intent](const Encoding::StoreEntry& _entry)
+                                                          {
+                                                            const auto* served = std::get_if<Encoding::ServedIntentEntry>(&_entry);
+                                                            return served != nullptr && served->served.intent == _intent;
+                                                          });
                              });
 }
 
@@ -751,8 +756,8 @@ public:
     Machine machine(30);
     ByHand hand(machine);
     const StoreIndex& index = hand.Storage().Index();
-    hand.Commit(ServedUntil(0x71, 5'000));                           // ends within the first second
-    hand.Commit(ServedUntil(0x72, (3 * SECOND_NANOSECONDS) + 1));    // ends within the fourth
+    hand.Commit(ServedUntil(0x71, 5'000));                        // ends within the first second
+    hand.Commit(ServedUntil(0x72, (3 * SECOND_NANOSECONDS) + 1)); // ends within the fourth
     hand.Commit(Value(0x05, {5}));
     hand.Commit(Value(0x06, {6}));
     Assert::AreEqual(std::uint64_t{0}, index.ForgottenThroughSeconds());

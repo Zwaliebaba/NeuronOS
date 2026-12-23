@@ -79,7 +79,8 @@ names them to the store.
   signature, while it is the last one on that chain.
 - **A store that is full takes a drop too.**
 
-**This bounds the log and not the file.** The bytes that were written stay on disk until stores are compacted. A stolen
+**This bounds the log and not the file.** The bytes that were written stay on disk until the store is written anew
+([ADR-114](ADR-114-the-store-is-written-anew.md)). A stolen
 device that signs one suspension after another leaves a link in memory for each, counted at 512 bytes, until it is removed.
 
 ### Chunks are dropped by a cache device's store alone

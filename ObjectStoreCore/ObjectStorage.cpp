@@ -2,6 +2,8 @@
 #include "pch.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 
+#include "ObjectStoreCore/Choice.h"
+
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -26,11 +28,8 @@ void ObjectStorage::Open() noexcept
 {
   m_opening = std::make_unique<std::array<OpeningSide, 2>>(std::array<OpeningSide, 2>{
     OpeningSide{.name = Encoding::OBJECT_STORE_NAME, .store = {}, .index = StoreIndex(m_heldBytesMax), .places = {}, .recordCount = {}},
-    OpeningSide{.name = Encoding::OBJECT_STORE_OTHER_NAME,
-                .store = {},
-                .index = StoreIndex(m_heldBytesMax),
-                .places = {},
-                .recordCount = {}}});
+    OpeningSide{
+      .name = Encoding::OBJECT_STORE_OTHER_NAME, .store = {}, .index = StoreIndex(m_heldBytesMax), .places = {}, .recordCount = {}}});
   for (OpeningSide& side : *m_opening)
   {
     const auto store = m_port.OpenStore(side.name);
@@ -97,8 +96,7 @@ void ObjectStorage::HandleOpening(const Platform::Event& _event) noexcept
 void ObjectStorage::Choose() noexcept
 {
   std::array<OpeningSide, 2>& sides = *m_opening;
-  const auto isWhole = [](const OpeningSide& _side)
-  { return !_side.isDamaged && _side.recordCount != 0 && !_side.index.IsHalfCopied(); };
+  const auto isWhole = [](const OpeningSide& _side) { return !_side.isDamaged && _side.recordCount != 0 && !_side.index.IsHalfCopied(); };
   for (std::size_t one = 0; one != sides.size(); ++one)
   {
     if (sides[one].isDamaged)
@@ -150,9 +148,12 @@ void ObjectStorage::Choose() noexcept
   m_index = std::move(store.index);
   m_places = std::move(store.places);
   m_storeBytes = store.bytes;
-  m_openedCount = m_takenCount = m_writtenCount = m_durableCount = m_lifeAfter = *store.recordCount;
+  m_openedCount = m_takenCount = m_writtenCount = m_durableCount = m_lifeAfter = store.recordCount.value_or(0);
   m_rewriteFromBytes = 0;
-  m_port.CloseStore(*other.store);
+  if (other.store)
+  {
+    m_port.CloseStore(*other.store);
+  }
   const bool isOtherEmpty = other.recordCount == 0;
   m_opening.reset();
   if (isOtherEmpty)
@@ -183,19 +184,18 @@ void ObjectStorage::Handle(const Platform::Event& _event) noexcept
   }
   const auto isOf = [&_event](const std::optional<Platform::StoreId>& _store)
   {
-    return _store && std::visit(
-                       [&_store](const auto& _about)
-                       {
-                         if constexpr (requires { _about.store; })
-                         {
-                           return _about.store == *_store;
-                         }
-                         else
-                         {
-                           return false;
-                         }
-                       },
-                       _event);
+    return _store && WithChoice(_event,
+                                [&_store](const auto& _about)
+                                {
+                                  if constexpr (requires { _about.store; })
+                                  {
+                                    return _about.store == *_store;
+                                  }
+                                  else
+                                  {
+                                    return false;
+                                  }
+                                });
   };
   if (isOf(m_removal))
   {

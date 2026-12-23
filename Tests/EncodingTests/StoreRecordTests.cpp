@@ -154,7 +154,8 @@ public:
 
   TEST_METHOD(WhatAStoreThatIsWrittenAnewWritesAndWhatForgetsIntents)
   {
-    const auto alone = [](Encoding::StoreEntry _entry) { return Encoding::StoreRecord(Encoding::StoreCommit{.entries = {std::move(_entry)}}); };
+    const auto alone = [](Encoding::StoreEntry _entry)
+    { return Encoding::StoreRecord(Encoding::StoreCommit{.entries = {std::move(_entry)}}); };
     const Encoding::CopyBegunEntry begun{.generation = 3};
     const Encoding::CopyWholeEntry whole{.generation = 3, .recordCount = 4096};
     const Encoding::ChainSignaturesKeptEntry kept{.subjects = {Name(0x44), Name(0x45)}};
@@ -174,15 +175,19 @@ public:
     }
     // A copy has a number, and a whole one a record before its last. A store that was never written anew says neither.
     RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {Encoding::CopyBegunEntry{.generation = 0}}});
-    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 0, .recordCount = 1}}});
-    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 1, .recordCount = 0}}});
+    RequireRefused(EncodingFault::Contradiction,
+                   Encoding::StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 0, .recordCount = 1}}});
+    RequireRefused(EncodingFault::Contradiction,
+                   Encoding::StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 1, .recordCount = 0}}});
     RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{.entries = {Encoding::ChainSignaturesKeptEntry{}}});
     RequireRefused(EncodingFault::NotInOrder,
                    Encoding::StoreCommit{.entries = {Encoding::ChainSignaturesKeptEntry{.subjects = {Name(0x45), Name(0x44)}}}});
     RequireRefused(EncodingFault::NotInOrder,
-                   Encoding::StoreCommit{.entries = {Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = 1, .intents = {Name(0x73), Name(0x73)}, .values = {}}}});
+                   Encoding::StoreCommit{.entries = {Encoding::ForgetIntentsEntry{
+                                           .forgottenThroughSeconds = 1, .intents = {Name(0x73), Name(0x73)}, .values = {}}}});
     // A mark may come with nothing to forget.
-    const auto markAlone = Encoding::WriteStoreRecord(alone(Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = 7, .intents = {}, .values = {}}));
+    const auto markAlone =
+      Encoding::WriteStoreRecord(alone(Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = 7, .intents = {}, .values = {}}));
     Assert::IsTrue(markAlone.has_value() && Encoding::ReadStoreRecord(*markAlone).has_value());
   }
 

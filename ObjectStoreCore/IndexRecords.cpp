@@ -219,14 +219,14 @@ bool IndexRecords::FillOtherChanges() noexcept
 
 bool IndexRecords::FillSignatures() noexcept
 {
-  if (!m_eventLinks)
+  if (!m_isEventLinksMade)
   {
-    m_eventLinks.emplace();
+    m_isEventLinksMade = true;
     for (const HeldKeyEvent& event : m_index.KeyEvents())
     {
       if (event.subject != event.name)
       {
-        m_eventLinks->insert(event.subject);
+        m_eventLinks.insert(event.subject);
       }
     }
   }
@@ -234,7 +234,7 @@ bool IndexRecords::FillSignatures() noexcept
   for (auto held = m_after ? signatures.upper_bound(*m_after) : signatures.begin(); held != signatures.end(); ++held)
   {
     // Those of a credential or a key event went with it.
-    if (!m_index.HoldsRecord(held->first) && !m_eventLinks->contains(held->first))
+    if (!m_index.HoldsRecord(held->first) && !m_eventLinks.contains(held->first))
     {
       if (!Takes(1, held->second.size()))
       {

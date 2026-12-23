@@ -191,7 +191,7 @@ bool ObjectStorage::AdvanceRewrite(std::uint64_t _nowNanoseconds) noexcept
   }
   // Closing.
   Copy& copy = *m_copy;
-  if (copy.waiting.empty() && !copy.isFlushing)
+  if (copy.store && copy.waiting.empty() && !copy.isFlushing)
   {
     if (const auto asked = m_port.Flush(*copy.store); !asked)
     {
@@ -265,7 +265,7 @@ void ObjectStorage::HandleCopy(const Platform::Event& _event) noexcept
 bool ObjectStorage::WriteCopyWaiting() noexcept
 {
   Copy& copy = *m_copy;
-  while (!copy.waiting.empty() && !copy.isFull)
+  while (copy.store && !copy.waiting.empty() && !copy.isFull)
   {
     const auto written = m_port.Append(*copy.store, copy.waiting.front());
     if (written)
@@ -334,31 +334,33 @@ ObjectStorage::Step ObjectStorage::CopyItems(std::uint64_t& _turnBytes) noexcept
     {
       return Step::More;
     }
-    if (!copy.pass)
+    if (!copy.isPassMade)
     {
       // Everything of use that the copy lacks: what came since the pass before, and chunks that were of no use then.
-      copy.pass.emplace();
+      copy.isPassMade = true;
+      copy.pass.clear();
       copy.passNext = 0;
       for (const auto& [item, held] : m_index.Items())
       {
         if (ShouldCopy(item.first, held) && copy.index.FindItem(item.first, item.second) == nullptr)
         {
-          copy.pass->emplace_back(held.firstRecord, item);
+          copy.pass.emplace_back(held.firstRecord, item);
         }
       }
-      std::ranges::sort(*copy.pass);
+      std::ranges::sort(copy.pass);
     }
     if (!copy.item)
     {
-      if (copy.passNext == copy.pass->size())
+      if (copy.passNext >= copy.pass.size())
       {
-        copy.pass.reset();
+        copy.isPassMade = false;
+        copy.pass.clear();
         return Step::Done;
       }
-      copy.item = (*copy.pass)[copy.passNext++].second;
       copy.reading = {};
+      copy.item = copy.pass[copy.passNext++].second;
     }
-    const auto [kind, name] = *copy.item;
+    const auto [kind, name] = copy.item.value_or(std::pair{Encoding::ItemKind::Chunk, Crypto::Hash256{}});
     const HeldItem* held = m_index.FindItem(kind, name);
     if (held == nullptr || copy.index.FindItem(kind, name) != nullptr)
     {
@@ -463,6 +465,11 @@ ObjectStorage::Step ObjectStorage::CopyIndex(std::uint64_t& _turnBytes) noexcept
     {
       return Step::More;
     }
+    if (!copy.records)
+    {
+      GiveUp(RewriteReport::Outcome::NotTheSame);
+      return Step::Waiting;
+    }
     auto next = copy.records->Next();
     if (!next)
     {
@@ -482,8 +489,9 @@ ObjectStorage::Step ObjectStorage::CopyIndex(std::uint64_t& _turnBytes) noexcept
   // The heads follow from who inherits, which no record says.
   copy.index.StateHeirs(m_index.Heirs());
   // Every chunk of the copy is one of the store's, as was seen above. So the copy has all that are of use if it has as many.
-  const auto usefulCount = static_cast<std::size_t>(std::ranges::count_if(
-    m_index.Items(), [this](const auto& _item) { return _item.first.first == Encoding::ItemKind::Chunk && ShouldCopy(_item.first.first, _item.second); }));
+  const auto usefulCount = static_cast<std::size_t>(
+    std::ranges::count_if(m_index.Items(), [this](const auto& _item)
+                          { return _item.first.first == Encoding::ItemKind::Chunk && ShouldCopy(_item.first.first, _item.second); }));
   const auto copiedCount = static_cast<std::size_t>(
     std::ranges::count_if(copy.index.Items(), [](const auto& _item) { return _item.first.first == Encoding::ItemKind::Chunk; }));
   if (usefulCount != copiedCount || !copy.index.HoldsTheSameBesideChunksAs(m_index))
@@ -513,11 +521,10 @@ void ObjectStorage::BecomeTheCopy() noexcept
   const std::uint64_t recordCount = copy.index.ReadCount();
   // Everything that was taken is in the new store and durable there, so every receipt given so far is met.
   m_receiptBase += m_takenCount > recordCount ? m_takenCount - recordCount : 0;
-  const Platform::StoreId old = *m_store;
   m_index = std::move(copy.index);
   m_places = std::move(copy.places);
   m_storeBytes = copy.bytes;
-  m_store = copy.store;
+  const std::optional<Platform::StoreId> old = std::exchange(m_store, copy.store);
   m_takenCount = m_writtenCount = m_durableCount = m_lifeAfter = recordCount;
   m_openedCount = 0;
   m_waiting.clear();
@@ -531,7 +538,10 @@ void ObjectStorage::BecomeTheCopy() noexcept
   m_copy.reset();
   m_rewriting = Rewriting::Removing;
 
-  m_port.CloseStore(old);
+  if (old)
+  {
+    m_port.CloseStore(*old);
+  }
   const auto removal = m_port.RemoveStore(m_otherName);
   if (!removal)
   {

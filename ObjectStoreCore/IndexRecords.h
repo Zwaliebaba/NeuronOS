@@ -83,7 +83,8 @@ private:
   std::uint64_t m_linkNumber = 0;         // within the chain after m_after: the last number that is done
   std::size_t m_place = 0;                // in a list, or among an object's changes: 0 is its creation
   /// The links that key events here are signed by, whose signatures go with the events.
-  std::optional<std::set<Crypto::Hash256>> m_eventLinks;
+  std::set<Crypto::Hash256> m_eventLinks;
+  bool m_isEventLinksMade = false;
 };
 
 } // namespace Neuron::ObjectStoreCore

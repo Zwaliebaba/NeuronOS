@@ -383,7 +383,8 @@ void ObjectStore::AdvanceRewrite() noexcept
          " before."});
     return;
   case RewriteReport::Outcome::NoRoom:
-    Say({"the byte store, ", before, " bytes, could not be written anew: there was no room for it, or the platform failed. It goes on as it is."});
+    Say({"the byte store, ", before,
+         " bytes, could not be written anew: there was no room for it, or the platform failed. It goes on as it is."});
     return;
   case RewriteReport::Outcome::TooSlow:
     Say({"the byte store, ", before, " bytes, could not be written anew in the time it has. It goes on as it is."});
@@ -503,7 +504,7 @@ Platform::NextTurn ObjectStore::EndForFailure(const StorageFailure& _failure) no
     if (*unread == StoreFault::CopyOutOfPlace)
     {
       Say({"the byte stores \"", Encoding::OBJECT_STORE_NAME, "\" and \"", Encoding::OBJECT_STORE_OTHER_NAME,
-           "\" do not belong together: there is half a copy with no whole store beside it, or a record of a copy where none can be. "
+           "\" do not belong together: there is half a copy with no whole store beside it, or a record of a copy where none can be. ",
            "Starting again does not help. Nothing was changed."});
     }
     else
@@ -521,7 +522,7 @@ Platform::NextTurn ObjectStore::EndForFailure(const StorageFailure& _failure) no
       if (m_storage.IsOtherWhole())
       {
         // Only one of the two ever takes records, so a whole one beside it holds all it held (ADR-114).
-        Say({"the byte store \"", name, "\" is damaged, and starting again does not help. The store beside it is whole and holds "
+        Say({"the byte store \"", name, "\" is damaged, and starting again does not help. The store beside it is whole and holds ",
              "everything this one held: remove \"", name, "\" and start again. Nothing was changed."});
       }
       else

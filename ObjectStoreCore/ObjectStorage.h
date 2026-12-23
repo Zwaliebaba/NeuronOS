@@ -57,7 +57,7 @@ struct RewriteRule
   /// After a store was written anew, or could not be, it has to grow by this much before it is tried again.
   std::uint32_t growthPercent = 25;
   /// How long nothing may be taken while the last of it is written. A copy that needs longer is given up.
-  std::uint64_t quietNanosecondsMax = 30'000'000'000;
+  std::uint64_t quietNanosecondsMax = 60'000'000'000;
   /// How long a copy may go without a record written. One that stands still longer is given up.
   std::uint64_t stallNanosecondsMax = 120'000'000'000;
   /// How much is copied in one turn before others have theirs.
@@ -69,11 +69,11 @@ struct RewriteReport
 {
   enum class Outcome : std::uint8_t
   {
-    Done,        // the store is the new one
-    NoRoom,      // the new one could not be written: the disk, or the port
-    TooSlow,     // it stood still, or the last of it took longer than nothing may be taken for
-    NotTheSame,  // the new one would not have held what the old one holds: nothing was changed
-    SpareInUse   // the other name could not be made empty, so nothing is written anew until the next start
+    Done,       // the store is the new one
+    NoRoom,     // the new one could not be written: the disk, or the port
+    TooSlow,    // it stood still, or the last of it took longer than nothing may be taken for
+    NotTheSame, // the new one would not have held what the old one holds: nothing was changed
+    SpareInUse  // the other name could not be made empty, so nothing is written anew until the next start
   };
   Outcome outcome = Outcome::Done;
   std::uint64_t bytesBefore = 0;
@@ -207,14 +207,14 @@ private:
   enum class Rewriting : std::uint8_t
   {
     No,
-    Marking,    // finding the chunks that changes name
-    Opening,    // the other name is being opened, and has to be empty
-    Items,      // items are copied while commits go on
-    LastItems,  // quiet: the items that came meanwhile
-    Index,      // quiet: what the index holds beside items
-    Closing,    // quiet: the last record is written and has to be durable. From here on there is no way back
-    Removing,   // quiet: the new store is the store, and the old one has to be gone before it takes a record
-    GivingUp    // what was written of the new one is being removed
+    Marking,   // finding the chunks that changes name
+    Opening,   // the other name is being opened, and has to be empty
+    Items,     // items are copied while commits go on
+    LastItems, // quiet: the items that came meanwhile
+    Index,     // quiet: what the index holds beside items
+    Closing,   // quiet: the last record is written and has to be durable. From here on there is no way back
+    Removing,  // quiet: the new store is the store, and the old one has to be gone before it takes a record
+    GivingUp   // what was written of the new one is being removed
   };
 
   /// How far a part of the copy got in a turn.
@@ -244,7 +244,8 @@ private:
     bool isFound = false; // a record was there when it was opened
     // Items. They are copied in the order they stand in the store: an object's epochs are listed as their records came,
     // and of two grants of one key the later one counts.
-    std::optional<std::vector<std::pair<std::uint64_t, std::pair<Encoding::ItemKind, Crypto::Hash256>>>> pass; // by first record
+    std::vector<std::pair<std::uint64_t, std::pair<Encoding::ItemKind, Crypto::Hash256>>> pass; // by first record
+    bool isPassMade = false;
     std::size_t passNext = 0;
     std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> item; // the one that is being read
     ItemReading reading;
@@ -325,7 +326,7 @@ private:
   std::optional<RewriteReport> m_report;
   RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;
   bool m_isSpareFree = true;
-  bool m_isMarked = false;                  // every change that is held has marked the chunks it names
+  bool m_isMarked = false; // every change that is held has marked the chunks it names
   std::optional<Crypto::Hash256> m_markedThrough;
   /// Chunks in later records than this were stored while this process had the store.
   std::uint64_t m_lifeAfter = 0;

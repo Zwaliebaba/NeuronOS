@@ -407,8 +407,9 @@ public:
       house.world.StateSelf(house.phone);
       house.RequireRead(one, first);
       house.RequireRead(other, second);
-      writtenAnewCount += static_cast<std::size_t>(std::ranges::count_if(
-        house.world.Simulation().ConsoleLines(), [](const auto& _line) { return _line.text.find("was written anew") != std::string::npos; }));
+      writtenAnewCount +=
+        static_cast<std::size_t>(std::ranges::count_if(house.world.Simulation().ConsoleLines(), [](const auto& _line)
+                                                       { return _line.text.find("was written anew") != std::string::npos; }));
     }
     return writtenAnewCount;
   }

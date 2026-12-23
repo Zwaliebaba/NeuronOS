@@ -245,7 +245,8 @@ public:
   {
     // Written anew whenever a store has grown by a tenth: so dropped events, and the signatures that stay for their chains,
     // go through a store that is made from the index many times (ADR-114).
-    KeepDifferentEventsThroughLossCutsAndCrashes(500, 503, {.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000});
+    KeepDifferentEventsThroughLossCutsAndCrashes(500, 503,
+                                                 {.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000});
   }
 
   static void KeepDifferentEventsThroughLossCutsAndCrashes(std::uint64_t _firstSeed, std::uint64_t _lastSeed,
