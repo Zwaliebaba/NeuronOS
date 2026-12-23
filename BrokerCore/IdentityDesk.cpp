@@ -19,6 +19,8 @@ namespace Neuron::BrokerCore
 namespace
 {
 
+constexpr std::uint32_t HELD_THROUGH_ANSWER_BYTES_MAX = 4096;
+
 using Encoding::OwnerAnswer;
 using Encoding::ServiceDetail;
 using PCode::Outcome;
@@ -249,10 +251,32 @@ void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEve
   _onAnswer(With(Outcome::Done, 0, Encoding::EventPrepared{std::move(*bytes)}));
 }
 
-void IdentityDesk::FindHeirStart(const Crypto::Hash256& /*_removedDevice*/, const Encoding::ItemLink& /*_cut*/,
-                                 OnHeirStart&& _onStart) noexcept
+void IdentityDesk::FindHeirStart(const Crypto::Hash256& _removedDevice, const Encoding::ItemLink& _cut, OnHeirStart&& _onStart) noexcept
 {
-  _onStart(std::nullopt);
+  // The store says how far it holds what the removed device made, because that is where this device can go on from:
+  // an order continues after what its new decider has seen (ADR-077).
+  auto record = Encoding::WriteBrokerToStore(Encoding::ReadHeldThrough{.device = _removedDevice, .upTo = _cut.number});
+  m_parts.store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), HELD_THROUGH_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
+                     [this, _removedDevice, onStart = std::move(_onStart)](CallResult&& _result)
+                     {
+                       const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+                       if (bytes == nullptr)
+                       {
+                         return; // the store is gone, and with it whoever would be answered
+                       }
+                       const auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
+                       const auto* read = answer && answer->results ? std::get_if<Encoding::HeldThroughRead>(&*answer->results) : nullptr;
+                       // It has to be a link of the chain as it is held here too, or the rules could not say what is below it.
+                       const auto held = read != nullptr && read->through.number != 0
+                                           ? m_parts.identity.chains.LinkAt(_removedDevice, read->through.number)
+                                           : std::optional<Crypto::Hash256>{};
+                       if (read == nullptr || (read->through.number != 0 && held != read->through.hash))
+                       {
+                         onStart(std::nullopt);
+                         return;
+                       }
+                       onStart(read->through);
+                     });
 }
 
 // ── An event with its signatures ──

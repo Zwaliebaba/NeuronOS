@@ -80,6 +80,11 @@ struct CommitChange
 {
   std::vector<std::uint8_t> change;
   std::vector<std::uint8_t> manifest; // empty for the change that creates an object, and for no other
+  /// Said of a write to an object that one device decides or writes, by a device that the object did not name when it
+  /// was created: this device decides it now, as the heir of the one before it, and this is the last entry of the
+  /// object's order as the broker judges it (ADR-077). The write has to follow that entry and no other, and no write of
+  /// this device's may follow it already. Without it such a write is *rejected* with NotDecidedHere.
+  std::optional<Crypto::Hash256> inheritedHead;
 
   bool operator==(const CommitChange&) const = default;
 };
@@ -251,8 +256,40 @@ struct ReadEpoch
   bool operator==(const ReadEpoch&) const = default;
 };
 
+/// The writes to an object in the order this store took them, each after what it follows. The creation is not one of
+/// them. *Rejected* with NotHere where the store does not hold the object.
+struct ReadWrites
+{
+  Crypto::Hash256 object{};
+  std::uint64_t start = 0; // how many to pass over
+
+  bool operator==(const ReadWrites&) const = default;
+};
+
+/// How far this store holds what a device signed: the last link of the device's chain, at or below a number, up to
+/// which the store holds the item of every link. A link whose item is not held ends it, whatever that item was: a
+/// store can't tell a change it lacks from an item that no store keeps (ADR-077).
+struct ReadHeldThrough
+{
+  Crypto::Hash256 device{};
+  std::uint64_t upTo = 0;
+
+  bool operator==(const ReadHeldThrough&) const = default;
+};
+
+/// Where the order of an object ends that an heir decides, as the broker judges it now (ADR-077). The store says so to
+/// whoever reads the object, in place of the changes nothing follows, until it is told again or stops. It keeps no
+/// record of it: a broker that is not believed any more states it again when its next write is refused.
+struct StateOrderHead
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 head{}; // a write of the object, or the object's name while nothing is in order
+
+  bool operator==(const StateOrderHead&) const = default;
+};
+
 using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync,
-                                   ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch>;
+                                   ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead>;
 
 struct EntriesCommitted
 {
@@ -325,8 +362,30 @@ struct EpochRead
   bool operator==(const EpochRead&) const = default;
 };
 
-using BrokerToStoreAnswer = ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead,
-                                                       KeptValuesListed, SyncServed, CreationRead, KeyGrantKept, EpochsListed, EpochRead>>;
+struct WritesRead
+{
+  std::vector<std::vector<std::uint8_t>> changes; // Change records
+  std::uint64_t count = 0;                        // how many writes the store holds of the object
+  bool isLast = false;
+
+  bool operator==(const WritesRead&) const = default;
+};
+
+struct HeldThroughRead
+{
+  ItemLink through; // the place before the first link where nothing is held that far
+
+  bool operator==(const HeldThroughRead&) const = default;
+};
+
+struct OrderHeadStated
+{
+  bool operator==(const OrderHeadStated&) const = default;
+};
+
+using BrokerToStoreAnswer =
+  ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed,
+                             CreationRead, KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated>>;
 
 // ── The store asks the broker ──
 

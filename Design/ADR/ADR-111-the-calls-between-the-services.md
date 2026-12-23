@@ -190,13 +190,16 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Commit entries | a list of: 1 a change and its manifest, 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
+| 1 Commit entries | a list of: 1 a change and its manifest, and optionally the head an heir follows (ADR-077), 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
 | 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
 | 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
 | 5, 6 Kept values | as the runtime's 7 and 8 | the same |
 | 7 Serve sync | device, name; message, bytes; the sync scope | the objects it carries changes or items of, names; the objects it carries the creation of and nothing else, names; message, bytes |
 | 8 Read a creation | object, name | the change that created it, bytes |
+| 12 Read writes | object, name; how many to pass over | a list of changes, bytes, in the order the store took them; how many it holds, eight bytes; last, flag ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
+| 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which the item of every link is held |
+| 14 State where an order ends | object, name; a write of it or the object, name | nothing. The store gives this as the object's one head to whoever reads it, and keeps no record of it ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 
 **Store to broker**
 

@@ -30,7 +30,7 @@ struct LocalIdentity
       credentials(log),
       chains(log),
       clock(_port, _floor),
-      authority(log, credentials, creations, chains, clock)
+      authority(log, credentials, creations, chains, clock, orders)
   {
   }
 
@@ -55,6 +55,7 @@ struct LocalIdentity
   CredentialBook credentials;
   ChainBook chains;
   Creations creations;
+  Orders orders;
   TrustedClock clock;
   Authority authority;
   bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
