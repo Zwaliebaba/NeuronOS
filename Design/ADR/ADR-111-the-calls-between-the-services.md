@@ -20,7 +20,7 @@ build plan need the same list before any of them can be written.
 | Pair | Header in `Encoding` | Asked by the first | Asked by the second |
 |---|---|---|---|
 | Runtime, instance | `RuntimeInstanceCalls.h` | start, enter an operation | call out |
-| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch | serve a call, the view changed |
+| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch and the keeping key, carry what the owner asks | serve a call, the view changed |
 | Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; keep a chunk; commit kept values | an object changed, its sync state changed |
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
 | Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync; read the sync scope |
@@ -148,7 +148,9 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
-| 8 Find an epoch | object, name | the object's newest epoch, name; this device, name |
+| 8 Find an epoch | object, name; optionally the epoch's name | its record, name; this device, name; the key, 32 bytes |
+| 9 Find the keeping key | nothing | the key, 32 bytes |
+| 10 The owner asks | a request, bytes that the runtime doesn't read, at most 4 MiB and 16 | the answer, as unread and as large |
 
 **Broker to runtime**
 

@@ -1,0 +1,299 @@
+// Tests/BrokerCoreTests/OwnerDoorTests.cpp
+//
+// What the person at the screen asks of the broker about their devices (ADR-076): the runtime carries the request, the
+// broker believes nothing in it, and a development tool's inbox stands in for the screen.
+#include "pch.h"
+#include "BrokerCore/ServingParts.h"
+#include "Encoding/OwnerRequest.h"
+#include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/Machine.h"
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::BrokerCoreTests
+{
+namespace
+{
+
+using BrokerCore::DetailOf;
+using Encoding::OwnerAnswer;
+using Encoding::ServiceDetail;
+using PCode::Detail;
+using PCode::Outcome;
+
+/// One broker with nothing else on the network.
+struct Desk
+{
+  explicit Desk(std::size_t _self)
+    : machine(house, {_self})
+  {
+  }
+
+  void Start()
+  {
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([this] { return machine.HasSaid("is ready"); }), L"the broker did not start");
+  }
+
+  [[nodiscard]] static Bytes Request(const Encoding::IdentityRequest& _request)
+  {
+    return *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = *Encoding::WriteIdentityRequest(_request)});
+  }
+
+  /// Asks as the runtime does, which carries the bytes unread.
+  [[nodiscard]] OwnerAnswer AskBytes(Bytes _request)
+  {
+    const auto answer = machine.Ask(0, Encoding::OwnerAsks{std::move(_request)});
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+    return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+  [[nodiscard]] OwnerAnswer Ask(const Encoding::IdentityRequest& _request)
+  {
+    return AskBytes(Request(_request));
+  }
+  template <class Result> [[nodiscard]] Result Done(const Encoding::IdentityRequest& _request)
+  {
+    const OwnerAnswer answer = Ask(_request);
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+    return std::get<Result>(*Encoding::ReadIdentityResult(answer.body));
+  }
+  void Refuses(const Encoding::IdentityRequest& _request, std::uint32_t _detail)
+  {
+    const OwnerAnswer answer = Ask(_request);
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Rejected), static_cast<std::uint32_t>(answer.outcome));
+    Assert::AreEqual(_detail, answer.detail);
+  }
+
+  [[nodiscard]] Encoding::KnownDevice Known(std::size_t _device)
+  {
+    for (const Encoding::KnownDevice& device : Done<Encoding::DevicesKnown>(Encoding::AskDevices{}).devices)
+    {
+      if (device.device == house.devices[_device].name)
+      {
+        return device;
+      }
+    }
+    Assert::Fail(L"the device is not known");
+    return {};
+  }
+
+  /// What a root key's holder does with a prepared event.
+  [[nodiscard]] Encoding::SignedRecord Sign(const Encoding::EventPrepared& _prepared, std::size_t _rootKey = 0) const
+  {
+    return {.record = _prepared.event,
+            .signatures = house.rootKeys[_rootKey].Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, _prepared.event))};
+  }
+
+  [[nodiscard]] StoreStandIn& Store() const
+  {
+    return machine.At(0).store;
+  }
+
+  Household house;
+  Machine machine;
+};
+
+} // namespace
+
+TEST_CLASS(OwnerDoorTests)
+{
+public:
+  TEST_METHOD(WhatADeviceKnowsOfYourDevices)
+  {
+    Desk desk(LAPTOP);
+    desk.Start();
+    const auto known = desk.Done<Encoding::DevicesKnown>(Encoding::AskDevices{});
+    Assert::AreEqual(DEVICE_COUNT, known.devices.size());
+    Assert::AreEqual(std::size_t{2}, known.rootKeys.size());
+    Assert::IsFalse(known.isContested);
+    Assert::IsTrue(std::ranges::is_sorted(known.devices, {}, &Encoding::KnownDevice::device));
+    const Encoding::KnownDevice self = desk.Known(LAPTOP);
+    Assert::IsTrue(self.isThisDevice && self.isInteractive && !self.isRemoved && !self.isSuspended);
+    const Encoding::KnownDevice edge = desk.Known(EDGE);
+    Assert::IsTrue(edge.role == Encoding::DeviceRole::Node && !edge.isInteractive && !edge.isThisDevice);
+    Assert::IsTrue(edge.chainEnd == desk.house.chains[EDGE].end);
+  }
+
+  TEST_METHOD(WhatDoesNotReadIsRejected)
+  {
+    Desk desk(LAPTOP);
+    desk.Start();
+    const std::uint64_t commits = desk.Store().Number() + desk.Store().events.size();
+    Assert::IsTrue(desk.AskBytes({1, 0, 9}).outcome == Outcome::Rejected);
+    Assert::IsTrue(desk.AskBytes({7, 7, 7}).outcome == Outcome::UnsupportedVersion);
+    Assert::IsTrue(desk.AskBytes(*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = {1, 0, 99}})).outcome ==
+                   Outcome::Rejected);
+    // The desk for tasks reads its own body.
+    Assert::IsTrue(desk.AskBytes(*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = {1}})).outcome ==
+                   Outcome::Rejected);
+    Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());
+  }
+
+  TEST_METHOD(ADeviceYouSitAtSuspendsAnother)
+  {
+    Desk desk(LAPTOP);
+    desk.Start();
+    const std::uint64_t before = desk.Store().Number();
+    const std::size_t eventsBefore = desk.Store().events.size();
+    const auto suspended = desk.Done<Encoding::DeviceSuspended>(Encoding::AskSuspend{desk.house.devices[CENTER].name});
+
+    // It is the last link of this device's chain, signed, and the store holds it.
+    Assert::AreEqual(before + 1, desk.Store().Number());
+    Assert::AreEqual(eventsBefore + 1, desk.Store().events.size());
+    Assert::IsTrue(Crypto::HashOf(Crypto::HashKind::KeyEvent, desk.Store().events.back().record) == suspended.event);
+    const auto event = Encoding::ReadKeyEvent(desk.Store().events.back().record);
+    const auto& body = std::get<Encoding::SuspendDevice>(event->body);
+    Assert::IsTrue(body.cut == desk.house.chains[CENTER].end);
+    Assert::IsFalse(desk.Store().isBroken);
+    Assert::IsTrue(desk.Known(CENTER).isSuspended);
+
+    // Asked again, it answers with the one that stands and takes no number.
+    Assert::IsTrue(desk.Done<Encoding::DeviceSuspended>(Encoding::AskSuspend{desk.house.devices[CENTER].name}) == suspended);
+    Assert::AreEqual(before + 1, desk.Store().Number());
+
+    // And so after the power went.
+    desk.machine.CutPower();
+    desk.machine.At(0).runtimeAsked.clear();
+    desk.machine.Start();
+    Assert::IsTrue(desk.Known(CENTER).isSuspended);
+    Assert::IsTrue(desk.Done<Encoding::DeviceSuspended>(Encoding::AskSuspend{desk.house.devices[CENTER].name}) == suspended);
+    Assert::AreEqual(before + 1, desk.Store().Number());
+    Assert::IsFalse(desk.Store().isBroken);
+  }
+
+  TEST_METHOD(ADeviceNobodySitsAtSuspendsNone)
+  {
+    Desk desk(EDGE);
+    desk.Start();
+    const std::uint64_t commits = desk.Store().Number() + desk.Store().events.size();
+    desk.Refuses(Encoding::AskSuspend{desk.house.devices[CENTER].name}, DetailOf(ServiceDetail::NobodySitsHere));
+    Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());
+  }
+
+  TEST_METHOD(NoDeviceSuspendsItselfOrAStranger)
+  {
+    Desk desk(LAPTOP);
+    desk.Start();
+    const std::uint64_t commits = desk.Store().Number() + desk.Store().events.size();
+    desk.Refuses(Encoding::AskSuspend{desk.house.devices[LAPTOP].name}, DetailOf(ServiceDetail::DeviceUnknown));
+    desk.Refuses(Encoding::AskSuspend{Filled(0x77)}, DetailOf(ServiceDetail::DeviceUnknown));
+    Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());
+  }
+
+  TEST_METHOD(ARootKeySignsWhatTheBrokerPrepared)
+  {
+    Desk desk(EDGE);
+    desk.Start();
+    const Hash256 laptop = desk.house.devices[LAPTOP].name;
+    const std::uint64_t commits = desk.Store().Number() + desk.Store().events.size();
+    const auto prepared = desk.Done<Encoding::EventPrepared>(Encoding::AskPrepare{
+      .rootKey = desk.house.rootKeys[0].Name(), .wish = Encoding::RemoveWish{.device = laptop, .isInherited = false, .keeps = {}}});
+    // Preparing changes nothing.
+    Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());
+    Assert::IsFalse(desk.Known(LAPTOP).isRemoved);
+    // The broker wrote what the wish does not say: the cut, and the lists that the store and every other device check.
+    const auto event = Encoding::ReadKeyEvent(prepared.event);
+    const auto& removal = std::get<Encoding::RemoveDevice>(event->body);
+    Assert::IsTrue(removal.cut == desk.house.chains[LAPTOP].end);
+    Assert::IsFalse(event->restsOn.empty());
+
+    const std::size_t eventsBefore = desk.Store().events.size();
+    const auto submitted = desk.Done<Encoding::EventSubmitted>(Encoding::AskSubmit{desk.Sign(prepared)});
+    Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts);
+    Assert::AreEqual(eventsBefore + 1, desk.Store().events.size());
+    Assert::IsTrue(desk.Store().events.back().record == prepared.event);
+    Assert::IsTrue(desk.Known(LAPTOP).isRemoved);
+    Assert::IsFalse(desk.Store().isBroken);
+
+    // Submitted again, nothing more is kept.
+    Assert::IsTrue(desk.Done<Encoding::EventSubmitted>(Encoding::AskSubmit{desk.Sign(prepared)}).counts);
+    Assert::AreEqual(eventsBefore + 1, desk.Store().events.size());
+  }
+
+  TEST_METHOD(AnEventNoRootKeySignedIsNotTaken)
+  {
+    Desk desk(EDGE);
+    desk.Start();
+    const Hash256 laptop = desk.house.devices[LAPTOP].name;
+    const Encoding::AskPrepare wish{.rootKey = desk.house.rootKeys[0].Name(),
+                                    .wish = Encoding::RemoveWish{.device = laptop, .isInherited = false, .keeps = {}}};
+    const auto prepared = desk.Done<Encoding::EventPrepared>(wish);
+    const std::uint64_t commits = desk.Store().Number() + desk.Store().events.size();
+
+    // Signed by a key that is no root key of yours, and by a root key over something else.
+    const TestKey stranger(99);
+    Encoding::SignedRecord forged{.record = prepared.event,
+                                  .signatures = stranger.Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))};
+    Assert::IsTrue(desk.Ask(Encoding::AskSubmit{forged}).outcome == Outcome::Rejected);
+    forged.signatures = desk.house.rootKeys[0].Sign(Filled(0x31));
+    Assert::IsTrue(desk.Ask(Encoding::AskSubmit{forged}).outcome == Outcome::Rejected);
+    // A suspension is never taken here: it is its signer's own.
+    Assert::IsTrue(desk.Ask(Encoding::AskSubmit{desk.house.Suspension(LAPTOP, CENTER, {})}).outcome == Outcome::Rejected);
+    Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());
+    Assert::IsFalse(desk.Known(LAPTOP).isRemoved);
+    Assert::IsFalse(desk.Known(CENTER).isSuspended);
+
+    // Nor is an event prepared for a key that is no root key.
+    Encoding::AskPrepare other = wish;
+    other.rootKey = stranger.Name();
+    desk.Refuses(other, DetailOf(Detail::CapabilityInvalid));
+  }
+
+  TEST_METHOD(AStoreThatWillNotKeepAnEventEndsTheBroker)
+  {
+    Desk desk(EDGE);
+    desk.Start();
+    const auto prepared = desk.Done<Encoding::EventPrepared>(
+      Encoding::AskPrepare{.rootKey = desk.house.rootKeys[0].Name(),
+                           .wish = Encoding::RemoveWish{.device = desk.house.devices[LAPTOP].name, .isInherited = false, .keeps = {}}});
+    desk.Store().refusalOfKeyEvents = Encoding::BrokerToStoreAnswer{
+      .outcome = Outcome::NotCommitted, .detail = static_cast<std::uint32_t>(ServiceDetail::NoRoom), .results = {}};
+    // The log acted on the event already, so the broker starts again from what the store holds. Whoever asked hears
+    // that it needs checking, or nothing.
+    desk.machine.At(0).runtimeAsked.emplace_back(RuntimeAsked{
+      .request = Encoding::OwnerAsks{Desk::Request(Encoding::AskSubmit{desk.Sign(prepared)})}, .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(desk.machine.RunUntil([&desk] { return desk.machine.At(0).exitStatus.has_value(); }), L"the broker went on");
+    Assert::AreEqual(BrokerCore::EXIT_LOST, Held(desk.machine.At(0).exitStatus));
+  }
+
+  TEST_METHOD(ADevelopmentToolsRequestsAreCarriedOutOnce)
+  {
+    Desk desk(LAPTOP);
+    const Hash256 center = desk.house.devices[CENTER].name;
+    desk.Store().brokerValues[Encoding::KEPT_OWNER_INBOX] =
+      *Encoding::WriteOwnerInbox({.requests = {{.number = 1, .record = Desk::Request(Encoding::AskDevices{})},
+                                               {.number = 2, .record = Desk::Request(Encoding::AskSuspend{center})}}});
+    desk.Start();
+    const auto outbox = [&desk]() -> std::optional<Encoding::OwnerOutbox>
+    {
+      const auto kept = desk.Store().brokerValues.find(Encoding::KEPT_OWNER_OUTBOX);
+      if (kept == desk.Store().brokerValues.end())
+      {
+        return std::nullopt;
+      }
+      return *Encoding::ReadOwnerOutbox(kept->second);
+    };
+    Assert::IsTrue(desk.machine.RunUntil([&outbox] { return outbox() && outbox()->doneThrough == 2; }),
+                   L"the requests were not carried out");
+    const Encoding::OwnerOutbox done = Held(outbox());
+    Assert::AreEqual(std::size_t{2}, done.answers.size());
+    const auto first = *Encoding::ReadOwnerAnswer(done.answers[0].record);
+    Assert::IsTrue(std::holds_alternative<Encoding::DevicesKnown>(*Encoding::ReadIdentityResult(first.body)));
+    const auto second = *Encoding::ReadOwnerAnswer(done.answers[1].record);
+    Assert::IsTrue(second.outcome == Outcome::Done);
+    Assert::IsTrue(desk.Known(CENTER).isSuspended);
+
+    // At the next start nothing is carried out again.
+    const std::uint64_t number = desk.Store().Number();
+    const Bytes kept = desk.Store().brokerValues[Encoding::KEPT_OWNER_OUTBOX];
+    desk.machine.CutPower();
+    desk.machine.At(0).runtimeAsked.clear();
+    desk.machine.Start();
+    Assert::IsTrue(desk.Known(CENTER).isSuspended);
+    Assert::IsFalse(desk.machine.RunUntil([&desk, number] { return desk.Store().Number() != number; }, 10 * SECOND));
+    Assert::IsTrue(kept == desk.Store().brokerValues[Encoding::KEPT_OWNER_OUTBOX]);
+    Assert::IsFalse(desk.Store().isBroken);
+  }
+};
+
+} // namespace Neuron::BrokerCoreTests

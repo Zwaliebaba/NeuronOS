@@ -17,6 +17,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/DeviceScreen.h"
@@ -83,6 +84,10 @@ constexpr RoundTrip STORED = ReadAndWrite<Encoding::ReadStoreRecord, Encoding::W
 constexpr RoundTrip PEER_REQUEST = ReadAndWrite<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>;
 constexpr RoundTrip PEER_ANSWER = ReadAndWrite<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>;
 
+constexpr RoundTrip OWNER_ANSWER = ReadAndWrite<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>;
+constexpr RoundTrip IDENTITY_REQUEST = ReadAndWrite<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>;
+constexpr RoundTrip IDENTITY_RESULT = ReadAndWrite<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>;
+
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
   Sample{SAMPLE_ADD_HOME_DEVICE, KEY_EVENT},
@@ -129,6 +134,25 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
+  Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
+  Sample{SAMPLE_OWNER_ANSWER_DONE, OWNER_ANSWER},
+  Sample{SAMPLE_OWNER_ANSWER_REFUSED, OWNER_ANSWER},
+  Sample{SAMPLE_PREPARE_ADDITION, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_LIFT, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_REMOVAL, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_HEIR, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_ACCEPTANCE, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_LOWER_FLOOR, IDENTITY_REQUEST},
+  Sample{SAMPLE_PREPARE_REPLACED_ROOT_KEY, IDENTITY_REQUEST},
+  Sample{SAMPLE_SUBMIT_EVENT, IDENTITY_REQUEST},
+  Sample{SAMPLE_SUSPEND_DEVICE, IDENTITY_REQUEST},
+  Sample{SAMPLE_ASK_DEVICES, IDENTITY_REQUEST},
+  Sample{SAMPLE_EVENT_PREPARED, IDENTITY_RESULT},
+  Sample{SAMPLE_EVENT_SUBMITTED, IDENTITY_RESULT},
+  Sample{SAMPLE_DEVICE_SUSPENDED, IDENTITY_RESULT},
+  Sample{SAMPLE_DEVICES_KNOWN, IDENTITY_RESULT},
+  Sample{SAMPLE_INBOX, ReadAndWrite<Encoding::ReadOwnerInbox, Encoding::WriteOwnerInbox>},
+  Sample{SAMPLE_OUTBOX, ReadAndWrite<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>},
   Sample{SAMPLE_PEER_FIRST_SEND, PEER_REQUEST},
   Sample{SAMPLE_PEER_READ, PEER_REQUEST},
   Sample{SAMPLE_PEER_STORE_MESSAGE, PEER_REQUEST},

@@ -25,6 +25,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/SessionContent.h"
@@ -77,7 +78,7 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 35> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 41> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -107,6 +108,12 @@ constexpr std::array<Check, 35> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>,
                                        CheckRecord<Encoding::ReadAppManifest, Encoding::WriteAppManifest>,
                                        CheckRecord<Encoding::ReadAppPublication, Encoding::WriteAppPublication>,
+                                       CheckRecord<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>,
+                                       CheckRecord<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>,
+                                       CheckRecord<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>,
+                                       CheckRecord<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>,
+                                       CheckRecord<Encoding::ReadOwnerInbox, Encoding::WriteOwnerInbox>,
+                                       CheckRecord<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>,
                                        CheckRecord<Encoding::ReadApproval, Encoding::WriteApproval>,
                                        CheckRecord<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>,
                                        CheckRecord<Encoding::ReadTaskRequest, Encoding::WriteTaskRequest>,

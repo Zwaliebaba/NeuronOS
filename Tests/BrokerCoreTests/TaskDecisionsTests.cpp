@@ -7,6 +7,8 @@
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/TaskDecisions.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/RuntimeBrokerCalls.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
@@ -476,6 +478,38 @@ public:
     office.Refused(hosted, DetailOf(PCode::Detail::BadValue));
     office.Refused(office.Hosting(Filled(1)), DetailOf(ServiceDetail::NotHere));
     office.Refused(office.Hosting(office.house.ledger), DetailOf(PCode::Detail::CapabilityInvalid)); // it has one place
+  }
+
+  // The same by way of the whole broker: the runtime brings the request to the owner's door (ADR-076).
+  TEST_METHOD(TheBrokerTakesRequestsAtTheOwnersDoorAndRenewsByItself)
+  {
+    const Household house;
+    Machine machine(house, {CENTER});
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("is ready"); }), L"the broker did not start");
+    const auto ask = [&machine](Bytes _body)
+    {
+      const auto answer =
+        machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = std::move(_body)})});
+      return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+    };
+    const Encoding::HostObject hosted{.object = house.counter,
+                                      .host = house.devices[EDGE].name,
+                                      .issuedAtNanoseconds = WALL_START,
+                                      .expiresAtNanoseconds = WALL_START + 30 * DAY};
+    const Encoding::OwnerAnswer answer = ask(*Encoding::WriteTaskRequest(hosted));
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    const auto results = Encoding::ReadTaskAnswer(answer.body);
+    Assert::IsTrue(results.has_value() && std::holds_alternative<Encoding::ObjectHosted>(*results));
+
+    const Encoding::OwnerAnswer unread = ask({1, 0, 99});
+    Assert::IsTrue(unread.outcome == Outcome::Rejected && unread.body.empty());
+
+    const std::size_t keptCount = machine.At(0).store.credentials.size();
+    machine.CutPower();
+    machine.SetWallClock(WALL_START + 16 * DAY);
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&] { return machine.At(0).store.credentials.size() > keptCount; }), L"it did not renew");
   }
 };
 

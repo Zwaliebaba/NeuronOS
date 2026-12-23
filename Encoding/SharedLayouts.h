@@ -149,6 +149,37 @@ template <> struct LastNumber<NodePlace>
   static constexpr NodePlace VALUE = NodePlace::Rented;
 };
 
+// What an event of the key-event log and a wish for one both say (Encoding/KeyEvent.h, Encoding/OwnerRequest.h).
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AddDevice>& _added) noexcept
+{
+  _archive.Enumerated(_added.role);
+  const bool isNode = _added.role == DeviceRole::Node;
+  _archive.Implied(_added.nodePlace, isNode, [&_archive](auto& _place) { _archive.Enumerated(_place); });
+  _archive.Flag(_added.isInteractive);
+  _archive.Require(!isNode || !_added.isInteractive, EncodingFault::Contradiction);
+  Describe(_archive, _added.signingKeys);
+  Describe(_archive, _added.unwrappingKeys);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AcceptUpTo>& _accepted) noexcept
+{
+  // Up to nothing would be a second spelling of AcceptNothing.
+  DescribeItem(_archive, _accepted.last);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReplaceRootKey>& _replacement) noexcept
+{
+  DescribeName(_archive, _replacement.removedKey);
+  Describe(_archive, _replacement.addedKey);
+  _archive.Require(NameOf(_replacement.addedKey).value_or(Crypto::Hash256{}) != _replacement.removedKey, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LowerTimeFloor>& _floor) noexcept
+{
+  DescribeTime(_archive, _floor.timeNanoseconds);
+}
+
 template <> struct LastNumber<PrincipalKind>
 {
   static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;

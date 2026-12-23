@@ -42,10 +42,7 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::TakeKeyEve
   Encoding::KeyEventsTaken taken{.verdicts = identity.log.TakeEvents(_question.events)};
   if (identity.log.Revision() != before)
   {
-    // At once, and before anything else is served: from here on a suspended device is refused.
-    identity.clock.TakeLowering(identity.log.Judged());
-    m_parts.sessions.SetPeers(identity.PeerDevices());
-    m_parts.view.Bump();
+    OnKeyLogChanged(m_parts);
   }
   Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(taken)});
   // After the answer: the store commits what was taken before it is asked to drop what that made spent.

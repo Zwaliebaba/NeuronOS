@@ -82,6 +82,7 @@ public:
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
   /// It takes no credentials, as a store without room.
   bool isFullOfCredentials = false;
+  std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
@@ -139,6 +140,17 @@ private:
       {
         signatures = signedLink->signatures;
       }
+      else if (const auto* event = std::get_if<Encoding::CommitKeyEvent>(&entry))
+      {
+        // A suspension is an item of its signer's chain, at the place it states. No other key event is.
+        const auto read = Encoding::ReadKeyEvent(event->event);
+        isBroken = isBroken || !read;
+        if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
+        {
+          isBroken = isBroken || suspension->signer.device != self;
+          link = {suspension->place, Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)};
+        }
+      }
       else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))
       {
         if (key->kind == Encoding::KeyRecordKind::Epoch)
@@ -181,6 +193,12 @@ private:
     {
       return std::move(*refused);
     }
+    const bool holdsKeyEvent = std::ranges::any_of(_commit.entries, [](const Encoding::CommitEntry& _entry)
+                                                   { return std::holds_alternative<Encoding::CommitKeyEvent>(_entry); });
+    if (auto refused = holdsKeyEvent ? std::exchange(refusalOfKeyEvents, std::nullopt) : std::nullopt; refused)
+    {
+      return std::move(*refused);
+    }
     if (link && (link->first.number != chain.end.number + 1 || link->first.previous != chain.end.hash))
     {
       isBroken = true;
@@ -197,6 +215,15 @@ private:
     for (const Encoding::CommitEntry& entry : _commit.entries)
     {
       Keep(entry);
+      if (const auto* event = std::get_if<Encoding::CommitKeyEvent>(&entry))
+      {
+        // As the real store does: no key event without signatures beside it.
+        isBroken = isBroken || !signatures;
+        if (std::ranges::none_of(events, [event](const Encoding::SignedRecord& _held) { return _held.record == event->event; }))
+        {
+          events.push_back({.record = event->event, .signatures = signatures.value_or(Bytes{})});
+        }
+      }
     }
     ++commitCount;
     return Done(Encoding::EntriesCommitted{});

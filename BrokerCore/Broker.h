@@ -14,9 +14,11 @@
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/EpochKeys.h"
 #include "BrokerCore/IdentityReader.h"
+#include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
+#include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
 #include "Encoding/PeerAddress.h"
 #include "Platform/Event.h"
@@ -71,6 +73,8 @@ private:
     CallReceiving receiving;
     CallSending sending;
     StoreQuestions storeQuestions;
+    OwnerDoor door;
+    TaskDecisions tasks;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;

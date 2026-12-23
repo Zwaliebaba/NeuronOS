@@ -55,11 +55,11 @@ ciphertext does, to the off-site backup ([Execution.md](Execution.md#egress)).
   that a device sending it hasn't heard about.
 - **Anything derived from your objects is at least as sensitive as its most sensitive source**:
   summaries, prompts, results, logs, diagnostics and audit records.
-- **Changes to a task's sensitivity are decided by the task's deciding device**, in order
-  with the decisions about what may leave. Marking a task sensitive while that device can't be
-  reached is shown as *not committed*: it protects nothing until it gets there, and you can see
-  that. Marking a task sensitive only takes authority away, so it is never held for review
-  ([Identity.md](Identity.md#held-for-review)).
+- **A task is marked not sensitive on its deciding device, and sensitive on any home or cache
+  device.** Marking it sensitive withdraws what released it. That only takes authority away, so it is
+  never held for review ([Identity.md](Identity.md#held-for-review)), needs no order, and protects on
+  each device from the moment that device hears of it
+  ([ADR-086](ADR/ADR-086-where-what-you-decide-about-a-task-lives.md), not yet reviewed).
 - **Marking a task not sensitive releases everything it has ever held, and says so.** Its history
   is its objects' history, and nothing in an old version is still protected once the task is not.
 - **Enforcement is at egress.** The check happens where data leaves, at the moment it leaves
