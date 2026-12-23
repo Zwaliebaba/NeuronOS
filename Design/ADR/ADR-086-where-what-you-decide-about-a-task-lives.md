@@ -67,7 +67,8 @@ now holds for marking it not sensitive. Marking it sensitive needs no deciding d
 each device from the moment that device hears of it.
 
 **What you withdraw always finds room.** The broker holds a limited number of credentials. Withdrawals have a room beside
-that, and **each device has its own**: 4,096 matters and 2 MiB. So neither approvals and tokens nor a device that was taken
+that, and **each device has its own**: 4,096 matters and 2 MiB, and no more than 16,384 withdrawals ever, since object stores
+keep each. So neither approvals and tokens nor a device that was taken
 over can fill the place that this device's withdrawals need. None is made about a task or an object that is not there. What
 gives needs room too: without it, an approval or a decision is refused with 203 and not kept.
 
@@ -127,6 +128,16 @@ signature and added another could make an approval outlive its key.
 
 ## What this forecloses
 
+**Two holes are open in when a withdrawal ends an approval**, both found by the review on 2026-12-23 and both about a clock
+that is wrong by more than a day. The rule is being worked out anew. Until then only fixture keys may rest on it.
+
+- **A device that starts with a clock more than a day back sets aside what was withdrawn later than that**, and an older
+  approval counts on it again.
+- **An approval dated more than a day ahead outlives a withdrawal by a device that held it**: the withdrawal carries that
+  device's own date, and the approval is then clearly later.
+
+Beside these:
+
 - **A device that has not heard of a withdrawal goes on taking the old approval** until its date. That is why the approval
   to host has one. Marking a task not sensitive has none, since what it released is out already.
 - **When the deciding device is removed, its approvals end.** The device that takes its place needs a new touch for each,
@@ -138,6 +149,8 @@ signature and added another could make an approval outlive its key.
   than a day after, stands. Such a device takes nothing that the others sign now, so it hardly works at all.
 - **A store put back to an older state brings an approval back** on that device, until a round of sync with one that holds
   the withdrawal. If no other had it yet, the withdrawal is lost, although it was answered as done.
+- **A device's 4,096 matters are for good.** A runtime that was taken over can use them up with requests to stop, and then
+  nothing new can be withdrawn on that device. Another device of yours still can.
 - **Names of removals are never dropped from new approvals and decisions.** Each names every removed home and cache device,
   32 bytes for each. Beyond 128 names, removals and withdrawals together, nothing more is given.
 - **Hosting is approved for a list of objects and withdrawn as a whole.** To take one object of ten from a node ends the

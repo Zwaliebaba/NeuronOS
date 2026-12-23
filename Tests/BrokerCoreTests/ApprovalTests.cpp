@@ -462,6 +462,26 @@ public:
     Assert::IsTrue(take(CENTER, TaskIsSensitive{Filled(3)}) == RecordVerdict::Taken);
   }
 
+  // The store keeps whatever the book takes, also what the book itself no longer holds.
+  TEST_METHOD(ADevicesWithdrawalsAreNotTakenWithoutEnd)
+  {
+    Scene scene;
+    BrokerCore::CredentialBook& book = scene.books.identity->credentials;
+    book.Limit({.withdrawalsTakenPerDeviceMax = 4});
+    const auto take = [&](std::uint64_t _count)
+    {
+      return book
+        .Take(Household::Together(
+          {scene.house.Withdrawn(LAPTOP, TaskIsSensitive{scene.house.otherTask}, _count % 2 == 0 ? 100 - _count : 100 + _count)}))
+        .verdicts.front();
+    };
+    for (std::uint64_t count = 0; count < 8; ++count)
+    {
+      Assert::IsTrue(take(count) == (count < 4 ? RecordVerdict::Taken : RecordVerdict::NotYet));
+    }
+    Assert::IsTrue(take(2) == RecordVerdict::Taken, L"offered again it takes no room, or another device could use it up");
+  }
+
   TEST_METHOD(AnApprovalNeedsBothSignatures)
   {
     const Household house;

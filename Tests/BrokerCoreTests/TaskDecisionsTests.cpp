@@ -574,6 +574,17 @@ public:
     Assert::IsTrue(answeredCount > 0 && answeredCount < STEP_COUNT, L"the power went on one side only");
   }
 
+  // Dated ahead, it would stand against a device that stops it today.
+  TEST_METHOD(ARequestFromTheFutureIsRefused)
+  {
+    Office office;
+    Encoding::HostObject hosted = office.Hosting(office.house.counter);
+    hosted.issuedAtNanoseconds = WALL_START + HOUR;
+    office.Refused(hosted, DetailOf(PCode::Detail::BadValue));
+    hosted.issuedAtNanoseconds = WALL_START + 60 * SECOND;
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(hosted));
+  }
+
   TEST_METHOD(NothingIsWithdrawnThatIsNotThere)
   {
     Office office;
@@ -584,8 +595,8 @@ public:
 
   // ── The second look of the review ──
 
-  // Fails: the machine's battery is empty, so it starts with an old clock. The withdrawal then waits as one from the
-  // future, and the approval before it counts.
+  // The machine's battery is empty, so it starts with an old clock. Its withdrawal is dated in time to come, and counts
+  // all the same.
   TEST_METHOD(ReviewAnOldClockAtTheStartReleasesNothing)
   {
     Office office;
@@ -601,7 +612,7 @@ public:
                    std::format(L"the task is marked sensitive: {}", answer.detail).c_str());
   }
 
-  // Fails: the deciding device's clock was three days ahead. The laptop holds the approval when it takes it back.
+  // The deciding device's clock was three days ahead. The laptop holds the approval when it takes it back.
   TEST_METHOD(ReviewAnApprovalFromAheadIsEndedByWhoeverKnowsOfIt)
   {
     Office office({}, LAPTOP);
@@ -616,13 +627,15 @@ public:
     Assert::IsFalse(office.SeenElsewhere(house.stranger, EDGE, WALL_START + 4 * DAY).has_value(), L"it was taken back by name");
   }
 
-  // Fails: a runtime dates its request almost a day ahead. The laptop, ten minutes behind, holds the decision and stops it.
+  // The deciding device's clock is almost a day ahead. The laptop, ten minutes behind, holds the decision and stops it.
   TEST_METHOD(ReviewADecisionFromAheadIsStoppedByWhoeverKnowsOfIt)
   {
     Office office;
     const Hash256& object = office.house.counter;
+    office.Restart(WALL_START + DAY - SECOND);
     Encoding::HostObject hosted = office.Hosting(object);
     hosted.issuedAtNanoseconds = WALL_START + DAY - SECOND;
+    hosted.expiresAtNanoseconds = WALL_START + 3 * DAY;
     static_cast<void>(office.Done<Encoding::ObjectHosted>(hosted));
     Office laptop({}, LAPTOP);
     laptop.Store().credentials = office.Store().credentials;

@@ -39,6 +39,9 @@ inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{64} * 1024 
 /// keep you from ending what you approved. Of a device's withdrawals about one matter only the latest is held.
 inline constexpr std::size_t WITHDRAWALS_PER_DEVICE_MAX = 4096;
 inline constexpr std::size_t WITHDRAWAL_BYTES_PER_DEVICE_MAX = std::size_t{2} * 1024 * 1024;
+/// How many of a device's withdrawals are ever taken, with those that a later one replaced. The object store keeps each,
+/// so this is what bounds it there.
+inline constexpr std::size_t WITHDRAWALS_TAKEN_PER_DEVICE_MAX = 16384;
 /// The highest number that a clock gives a withdrawal. Above it a device still counts on by one.
 inline constexpr std::uint64_t WITHDRAWAL_NUMBER_FROM_CLOCK_MAX = std::uint64_t{1} << 63;
 
@@ -54,6 +57,7 @@ public:
   {
     std::size_t itemsMax = CREDENTIALS_HELD_MAX;
     std::size_t withdrawalsPerDeviceMax = WITHDRAWALS_PER_DEVICE_MAX;
+    std::size_t withdrawalsTakenPerDeviceMax = WITHDRAWALS_TAKEN_PER_DEVICE_MAX;
   };
 
   /// Both outlive the book. The clock may be made after it.
@@ -130,6 +134,7 @@ private:
   {
     std::size_t count = 0;
     std::size_t bytes = 0;
+    std::size_t takenCount = 0; // with those that are held no more
   };
 
   [[nodiscard]] Encoding::RecordVerdict TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
@@ -151,7 +156,7 @@ private:
   std::map<Crypto::Hash256, Encoding::HostingDecision> m_hostingDecisions;
   std::map<Crypto::Hash256, Encoding::Approval> m_approvals;
   std::map<MatterKey, std::map<Crypto::Hash256, Withdrawal>> m_withdrawals; // the latest of each device
-  std::set<Crypto::Hash256> m_withdrawalNames;                              // of those
+  std::set<Crypto::Hash256> m_withdrawalNames;                              // of every one that was taken
   std::map<Crypto::Hash256, Room> m_roomTaken;                              // by the withdrawals of a device
   std::size_t m_bytes = 0;                                                  // of what is in m_items
 };

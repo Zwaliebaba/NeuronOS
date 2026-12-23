@@ -196,42 +196,33 @@ RecordVerdict CredentialBook::TakeWithdrawal(const Crypto::Hash256& _name, const
   }
   // No clock is asked. What a withdrawal ends does not depend on its date, so one from a device whose clock is wrong is
   // taken like any other, at a start too, and nothing waits for a time to come.
-  Withdrawal latest{.number = withdrawal->number,
-                    .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds,
-                    .name = _name,
-                    .bytes = _item.item.size() + _item.signatures.size()};
-  const auto matter = m_withdrawals.find(KeyOf(withdrawal->matter));
-  if (matter != m_withdrawals.end())
-  {
-    const auto held = matter->second.find(device);
-    if (held != matter->second.end())
-    {
-      // A device gives each a greater number. Two of the same number are told apart by their names, so that every
-      // device holds the same one.
-      if (std::pair(held->second.number, held->second.name) >= std::pair(latest.number, latest.name))
-      {
-        return RecordVerdict::Taken; // it says nothing that the later one doesn't
-      }
-      Room& room = m_roomTaken[device];
-      if (latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - held->second.bytes))
-      {
-        return RecordVerdict::NotYet;
-      }
-      room.bytes += latest.bytes - held->second.bytes;
-      m_withdrawalNames.erase(held->second.name);
-      m_withdrawalNames.insert(_name);
-      held->second = latest;
-      return RecordVerdict::Taken;
-    }
-  }
+  const Withdrawal latest{.number = withdrawal->number,
+                          .issuedAtNanoseconds = withdrawal->issuedAtNanoseconds,
+                          .name = _name,
+                          .bytes = _item.item.size() + _item.signatures.size()};
   Room& room = m_roomTaken[device];
-  if (room.count >= m_limits.withdrawalsPerDeviceMax || latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - room.bytes)
+  if (room.takenCount >= m_limits.withdrawalsTakenPerDeviceMax)
   {
     return RecordVerdict::NotYet;
   }
-  ++room.count;
-  room.bytes += latest.bytes;
-  m_withdrawals[KeyOf(withdrawal->matter)].emplace(device, latest);
+  std::map<Crypto::Hash256, Withdrawal>& ofMatter = m_withdrawals[KeyOf(withdrawal->matter)];
+  const auto held = ofMatter.find(device);
+  // A device gives each a greater number. Two of the same number are told apart by their names, so that every device
+  // holds the same one. An earlier one says nothing that the later one doesn't, and is taken without being held.
+  const bool isLatest = held == ofMatter.end() || std::pair(held->second.number, held->second.name) < std::pair(latest.number, latest.name);
+  if (isLatest)
+  {
+    const std::size_t replacedBytes = held == ofMatter.end() ? 0 : held->second.bytes;
+    if ((held == ofMatter.end() && room.count >= m_limits.withdrawalsPerDeviceMax) ||
+        latest.bytes > WITHDRAWAL_BYTES_PER_DEVICE_MAX - (room.bytes - replacedBytes))
+    {
+      return RecordVerdict::NotYet;
+    }
+    room.count += held == ofMatter.end() ? 1 : 0;
+    room.bytes += latest.bytes - replacedBytes;
+    ofMatter.insert_or_assign(device, latest);
+  }
+  ++room.takenCount;
   m_withdrawalNames.insert(_name);
   return RecordVerdict::Taken;
 }
