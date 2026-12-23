@@ -97,7 +97,7 @@ private:
     Service(Platform::Port& _port, const Neighbors& _neighbors, std::unique_ptr<BrokerCore::LocalIdentity>&& _identity)
       : identity(std::move(_identity)),
         committer(*_neighbors[2], *identity->signer, identity->chains),
-        checks(*_neighbors[2], identity->creations),
+        checks(*_neighbors[2], identity->creations, identity->orders),
         sessions(_port, *_neighbors[1], *identity, {}, [](Session::RequestArrived&&) {}),
         watch(_port, sessions),
         view(*_neighbors[3]),

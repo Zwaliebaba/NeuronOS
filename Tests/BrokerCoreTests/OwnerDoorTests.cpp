@@ -66,15 +66,10 @@ struct Desk
 
   [[nodiscard]] Encoding::KnownDevice Known(std::size_t _device)
   {
-    for (const Encoding::KnownDevice& device : Done<Encoding::DevicesKnown>(Encoding::AskDevices{}).devices)
-    {
-      if (device.device == house.devices[_device].name)
-      {
-        return device;
-      }
-    }
-    Assert::Fail(L"the device is not known");
-    return {};
+    const std::vector<Encoding::KnownDevice> known = Done<Encoding::DevicesKnown>(Encoding::AskDevices{}).devices;
+    const auto device = std::ranges::find(known, house.devices[_device].name, &Encoding::KnownDevice::device);
+    Assert::IsTrue(device != known.end(), L"the device is not known");
+    return *device;
   }
 
   /// What a root key's holder does with a prepared event.

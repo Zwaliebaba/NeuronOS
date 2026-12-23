@@ -249,7 +249,7 @@ public:
     {
       BrokerCore::LocalIdentity& identity = *books.identity;
       BrokerCore::CredentialBook book(identity.log);
-      const BrokerCore::Authority rules(identity.log, book, identity.creations, identity.chains, identity.clock);
+      const BrokerCore::Authority rules(identity.log, book, identity.creations, identity.chains, identity.clock, identity.orders);
       std::array<bool, 4> has{};
       for (const std::size_t item : order)
       {
