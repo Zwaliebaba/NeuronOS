@@ -10,6 +10,7 @@
 #include "Tools/FixtureCore/FixtureOptions.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -100,6 +101,70 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return true;
 }
 
+/// Leaves the stand-in's script in a stopped installation, or lists the changes its store holds (Design/Demonstrator.md).
+[[nodiscard]] int RunForStandIn(const Neuron::FixtureCore::StandInOptions& _options)
+{
+  const auto port = Neuron::Platform::OpenPort();
+  const std::span<const std::uint8_t> installation{
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a path's characters read as the bytes they are
+    reinterpret_cast<const std::uint8_t*>(_options.installationFolder.data()), _options.installationFolder.size()};
+  if (!port || !(*port)->OpenInstallation(installation))
+  {
+    Say("can't open the installation, whose folder has to exist:", _options.installationFolder);
+    return EXIT_NOT_RUN;
+  }
+  if (!_options.role)
+  {
+    const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
+    if (!names)
+    {
+      Say("can't read the object store of", _options.installationFolder);
+      return EXIT_NOT_RUN;
+    }
+    for (const Neuron::Crypto::Hash256& name : *names)
+    {
+      for (const std::uint8_t byte : name)
+      {
+        std::printf("%02x", byte);
+      }
+      std::printf("\n");
+    }
+    return EXIT_DONE;
+  }
+  const auto mergeComponent = ReadFile(_options.mergeComponent);
+  const auto centralComponent = ReadFile(_options.centralComponent);
+  const auto callerComponent =
+    _options.callerComponent.empty() ? std::optional(std::vector<std::uint8_t>{}) : ReadFile(_options.callerComponent);
+  if (!mergeComponent || !centralComponent || !callerComponent)
+  {
+    return EXIT_NOT_RUN;
+  }
+  // The identity's name comes from the same starting state that the installations were made with.
+  const auto state = Neuron::FixtureCore::BuildFixture({.seed = _options.seed,
+                                                        .issuedAtSeconds = _options.issuedAtSeconds,
+                                                        .mergeComponent = *mergeComponent,
+                                                        .centralComponent = *centralComponent,
+                                                        .callerComponent = *callerComponent,
+                                                        .helperComponents = {}});
+  if (!state)
+  {
+    Say("the starting state could not be made again");
+    return EXIT_REFUSED;
+  }
+  const auto script = Neuron::FixtureCore::MakeStandInScript({.role = *_options.role,
+                                                              .seed = _options.seed,
+                                                              .identity = state->names.identity,
+                                                              .backupAddress = _options.backupAddress,
+                                                              .checkpointAddress = _options.checkpointAddress});
+  if (!script || !Neuron::FixtureCore::LeaveStandInScript(**port, *script, STORE_TIMEOUT_NANOSECONDS))
+  {
+    Say("can't leave the script in", _options.installationFolder);
+    return EXIT_NOT_RUN;
+  }
+  std::printf("Fixture: left the stand-in its questions. THE KEYS ARE PUBLIC: for tests only.\n");
+  return EXIT_DONE;
+}
+
 } // namespace
 
 int main()
@@ -117,6 +182,17 @@ int main()
     commandLine.assign(startup.begin(), startup.end());
     const std::int64_t wallClock = (*port)->WallClockNanoseconds();
     clockSeconds = wallClock > 0 ? static_cast<std::uint64_t>(wallClock) / 1'000'000'000u : 0;
+  }
+
+  if (Neuron::FixtureCore::IsStandInCommandLine(commandLine))
+  {
+    const auto standIn = Neuron::FixtureCore::ReadStandInOptions(commandLine);
+    if (!standIn)
+    {
+      Say(standIn.error());
+      return EXIT_NOT_RUN;
+    }
+    return RunForStandIn(*standIn);
   }
 
   const auto options = Neuron::FixtureCore::ReadFixtureOptions(commandLine);

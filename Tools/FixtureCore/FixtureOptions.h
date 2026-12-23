@@ -9,10 +9,13 @@
 // (ADR-056).
 #pragma once
 
+#include "Encoding/BackupBook.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -33,5 +36,31 @@ struct FixtureOptions
 
 /// The options of `_commandLine`, which is without the program's name, or why they can't be taken.
 [[nodiscard]] std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_view _commandLine) noexcept;
+
+/// The other two things the tool is asked, for the two-machine test (Design/Demonstrator.md):
+///
+///   Fixture --stand-in backup-node|checkpoint-node|center|recover --installation <folder> --seed <n> --time <seconds>
+///           --merge <component> --central <component> [--caller <component>] [--backup <address> --checkpoint <address>]
+///   Fixture --changes <folder>
+///
+/// An address is the 32 hexadecimal digits of an IPv6 address, or of the IPv6 form of an IPv4 one, a colon and a port
+/// number. The script that runs the test writes it so, from what a person typed.
+struct StandInOptions
+{
+  std::optional<StandInRole> role; // none for --changes
+  FixtureSeed seed = 0;
+  std::uint64_t issuedAtSeconds = 0; // the time the installations were made with, which names the identity
+  std::string installationFolder;
+  std::string mergeComponent;
+  std::string centralComponent;
+  std::string callerComponent; // empty where none was given
+  std::optional<Encoding::PeerAddress> backupAddress;
+  std::optional<Encoding::PeerAddress> checkpointAddress;
+};
+
+/// Whether `_commandLine` asks one of the two.
+[[nodiscard]] bool IsStandInCommandLine(std::string_view _commandLine) noexcept;
+
+[[nodiscard]] std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept;
 
 } // namespace Neuron::FixtureCore

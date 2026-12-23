@@ -113,9 +113,10 @@ CheckNetIsolation.exe LoopbackExempt -d -p=<S-1-15-2-...>
 
 ## On two machines
 
-One machine runs the center, the other the edge. A package is made on the first and copied to the second.
+One machine runs the center, the other the edge. A package is made on the first and copied to the second. After the
+demonstrator comes [backup and recovery](#backup-and-recovery), on the same two machines.
 
-**What has been run.** CI prepares the package and runs both halves from two copies of it, on one machine, in Debug on
+**What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug on
 Windows Server 2025. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
 firewall does not filter a machine's traffic to itself. So the firewall rules below are added and removed there, and
 whether they let the two gates reach each other, and whether the block rules cut them, is not yet shown.
@@ -172,15 +173,78 @@ gate can act as the other installation.
 
 Every run starts from the package's installations again, so start both afresh each time.
 
+## Backup and recovery
+
+The center backs up to two storage nodes, every device is then lost, and a new, empty installation comes back from the
+nodes with one root key. Both nodes run on the second machine. **That shows that recovery works. It does not show that
+the two nodes are independent of each other**, as the design has them.
+
+**This part uses a test program.** Nothing in NeuronCore asks the identity broker these questions for a person yet, and
+a screen that would is not built. So the package has a second folder of programs, `Programs-stand-in`, in which the
+runtime is replaced by a **stand-in**. It asks what a person would ask, and where a root key has to sign, it signs with
+the fixture's software root key, which is public. The product's programs are unchanged, and nothing is opened in them:
+whoever can put a program in the runtime's place already holds the installation. Its lines begin with `stand-in:`.
+
+It is a separate step because the real runtime cannot be asked, and it means what you see is not the product being
+used by a person. It is the brokers, the stores and the sessions doing the work.
+
+### Steps
+
+Do the [demonstrator's steps](#steps) first, to the end, so that the center holds changes, and leave both of its halves
+stopped. The same two PowerShell windows, started as administrator, in `TwoMachines`.
+
+1. **Second machine**: start the two nodes, with this machine's address first:
+
+   ```powershell
+   python RunInstallation.py nodes --address 192.168.1.20 --peer 192.168.1.10
+   ```
+
+   Twice, it prints `stand-in: this node serves the center's device now`, and then stays. A node serves only a device
+   that whoever runs it has named.
+
+2. **First machine**: the center backs up.
+
+   ```powershell
+   python RunInstallation.py backup --address 192.168.1.10 --peer 192.168.1.20
+   ```
+
+   It prints how many changes the center holds, `stand-in: the two nodes are named. Backing up` and
+   `stand-in: the backup is whole on the nodes, generation 1`, and stops by itself.
+
+3. **First machine**: the devices are lost, and a new installation comes back.
+
+   ```powershell
+   python RunInstallation.py recover --address 192.168.1.10 --peer 192.168.1.20
+   ```
+
+   This deletes the center and the edge in this package on this machine, which is the loss. It prints that the root key
+   signed, that the backup's key log was read, `The backup is verified, and this device may write. Lost devices to
+   remove: 2`, and at the end `all ... change(s) that the center held are at the new device`.
+
+4. **Second machine**: type `stop`.
+
+### What recovery does not do
+
+- **Content that was encrypted for the lost devices alone does not open again.** No build can make the recovery key's
+  private half yet, so a recovery brings the data back and can't open what only the lost devices could. The run above
+  checks that the changes arrived, not that they open.
+- The new device can't go on in an object that a lost device decided, until links have kinds (package P48).
+- Coming back while the identity is contested is not built.
+- It is shown with a software root key, not with a security key.
+- A permit to read the nodes lasts 72 hours.
+- After a recovery the new device backs up nowhere until whoever runs a node names its key.
+- The lost devices are not removed by these steps. The stand-in counts them.
+
 ### What it changes on a machine
 
-- **Firewall.** One inbound rule: UDP, for `Programs\Gate.exe` only, on a private network, from the other machine's
-  address and port to this one's (4100 unless you say otherwise). Outbound is left to Windows' default, which allows
+- **Firewall.** One inbound rule for each gate that runs: UDP, for `Gate.exe` in the programs folder that is used, on a private network, from the
+  other machine's address and ports to this one's (4100 unless you say otherwise; the nodes are at 200 and 300 above
+  it, the recovering installation at 400 above it). Outbound is left to Windows' default, which allows
   it; where a machine blocks outbound by default, the test does not work. On the edge, the cut is two rules that block
   the gate to and from the center. All are in the group `NeuronCore two-machine test` and are removed at the end.
 - **The confined programs' rights.** Those of the demonstrator above: each may read and run its own executable, the
   store has the stores, and the gate alone has the network ([ADR-037](ADR/ADR-037-udp-on-windows.md)). Added here:
-  every confined program on the machine may read the C runtime's libraries in `Programs`, and nothing else in it.
+  every confined program on the machine may read the C runtime's libraries in the programs folders, and nothing else in it.
 - **No loopback exemption.** It is added only when the peer is `127.0.0.1`, as in the rehearsal.
 
 If a window was closed instead of stopped, `python RunInstallation.py clean`, as administrator, removes the rules.
@@ -198,5 +262,5 @@ also does this.
 python Build\PrepareInstallations.py --rehearse
 ```
 
-As administrator. It makes the package, unpacks it twice, runs both halves without a keyboard and ends with
+As administrator. It makes the package, unpacks it twice, runs every part without a keyboard and ends with
 `the rehearsal passed`.
