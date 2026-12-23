@@ -129,8 +129,10 @@ gate can act as the other installation.
 
 ### What you need
 
-- Two machines with Windows on x64, on one network that Windows calls private on both, and an administrator on each.
-  The first has built the solution ([Build](#build)).
+- Two machines with Windows on **x64**, not ARM64. An ARM64 PC runs the launcher under emulation, but the confined
+  services do not start (status `0xc0000017`), and the script refuses it.
+- Both on one network that Windows calls private on both, and an administrator on each. The first has built the
+  solution ([Build](#build)).
 - Python 3 on both. The second needs nothing else: the package carries the C runtime that the programs load. A Debug
   build and its libraries may be copied only to your own machines, to test it
   ([Microsoft's terms](https://learn.microsoft.com/cpp/windows/preparing-a-test-machine-to-run-a-debug-executable)).
