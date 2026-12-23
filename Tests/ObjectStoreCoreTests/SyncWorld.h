@@ -103,6 +103,8 @@ struct Node
   std::set<Hash256> refusedRecords;
   /// Key events the rules have no use for until this broker knows another one: the name, and what brings it back.
   std::map<Hash256, Hash256> spentUntil;
+  /// Credentials whose device or root key this broker does not know until it knows this event.
+  std::map<Hash256, Hash256> credentialsSpentUntil;
   std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
   std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
@@ -563,7 +565,8 @@ public:
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
-    return Write(_node, _object, {ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node))});
+    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    return Write(_node, _object, std::vector<Bytes>{ChunkOf(content)});
   }
 
   /// The same with these chunks.
@@ -571,23 +574,19 @@ public:
   {
     const auto read = Ask(_node, Encoding::RuntimeToStore{Encoding::ReadObject{_object}});
     const auto* object = ResultsOf<Encoding::ObjectRead>(read);
-    if (object == nullptr)
-    {
-      return false;
-    }
-    return WriteAfter(_node, _object, object->heads, _chunks);
+    return object != nullptr && Write(_node, _object, object->heads, _chunks);
   }
 
   /// Writes a version with this content, in one chunk, after these changes.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
                            std::span<const std::uint8_t> _content)
   {
-    return WriteAfter(_node, _object, _follows, {ChunkOf(_content)});
+    return Write(_node, _object, _follows, std::vector<Bytes>{ChunkOf(_content)});
   }
 
   /// Writes a version with these chunks after these changes.
-  [[nodiscard]] bool WriteAfter(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
-                                const std::vector<Bytes>& _chunks)
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           const std::vector<Bytes>& _chunks)
   {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
@@ -595,6 +594,7 @@ public:
       return false;
     }
     std::vector<Hash256> names;
+    names.reserve(_chunks.size());
     for (const Bytes& chunk : _chunks)
     {
       const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
@@ -1303,6 +1303,12 @@ inline Encoding::CredentialsTaken RestOfInstallation::Judge(const Encoding::Take
   for (const Encoding::Credential& credential : credentials->items)
   {
     const Hash256 name = Encoding::NameOf(credential);
+    if (const auto spent = Self().credentialsSpentUntil.find(name);
+        spent != Self().credentialsSpentUntil.end() && !Self().knownKeyEvents.contains(spent->second))
+    {
+      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
+      continue;
+    }
     const bool isTaken = !Self().refusedRecords.contains(name) && HoldsSignatures(credential.signatures, name);
     taken.verdicts.push_back(isTaken ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Refused);
   }

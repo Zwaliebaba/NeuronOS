@@ -255,6 +255,19 @@ These are the choices made in answer. None is reviewed by the owner yet.
   is checked, which is safe because it is only left aside. The store sets what is *spent* aside and does not wait for
   it, so it keeps no round from counting as a sync (ADR-050). `KeyLog::CanCertificateCome` says which it is, for
   whatever else names a signer.
+- **Tokens, hosting decisions, approvals and withdrawals follow the same rule.** The credential book reads the signer an
+  item names before any signature is checked, and answers *spent* when that certificate can no longer come.
+- **A credential whose device or root key the log does not know is set aside too.** A round of sync reads the key
+  events first, so such a device is one the log has no use for as it stands: one that a replaced root key had added,
+  whose addition every device drops, while a store that took its certificate before goes on offering it. Sync looks
+  at every credential of a device again when this log gains an event that can change that, and a start tries them
+  again after the events. An approval under a root key that the log does not hold is treated alike.
+- **A device whose room for certificates is full ends everything it may end.** A withdrawal it signs under its next
+  certificate is set aside, so an approval would go on counting although the device took it back. The rule for a device
+  whose room for withdrawals is full ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)) therefore holds for this
+  room as well: whatever does not name that device's removal is ended, and nothing new can be given until it is
+  removed. Whoever copies a home device's key can so make every task sensitive again and stop hosting on nodes, and
+  can release nothing.
 - **Devices may differ about a device that issued more than 64 certificates**, since each holds the first 64 it was
   shown. That is a device to remove. An honest device does not come near it: a certificate is in force for weeks. Its
   own next certificate finds no place either, so **such a device, added again, needs new keys.**
@@ -281,12 +294,11 @@ These are the choices made in answer. None is reviewed by the owner yet.
 
 Limits that the review states and that stay:
 
-- **Tokens, hosting decisions and withdrawals signed under a certificate that can no longer come still wait**, and so
-  does everything when the credential book is full. Either keeps a round's credentials from being read to their end.
-  They are to ask `KeyLog::CanCertificateCome` as a suspension does; that is in the tasks package's part of the
-  credential book (P27).
-- **A device that was taken over keeps its own rounds from counting**, by offering what waits for ever. A view is fresh
-  by a round with any other device, so that bars nobody.
+- **A device that was taken over keeps its own rounds from counting**, by offering what waits for ever. A view is
+  fresh by a round with any other device. That alone would not be enough: it can also show one of your devices a
+  certificate and another one 64 others, and give the first a token under the one. The first takes it and hands it on in
+  good faith, and the second could never check it. So the credential book sets such an item aside as the log does a
+  suspension (below), and no round between the two honest devices waits for it.
 - **Whoever holds a root key signs what *prepare* gave.** A screen or runtime that was taken over can show one wish and
   hand over another event, or an heir's start that is too low. Whatever signs has to show the event as it reads it from
   the bytes. This is a requirement on the security key's package (P36) and the screen's (P37).

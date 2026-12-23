@@ -410,19 +410,25 @@ RecordVerdict KeyLog::TakeSuspension(const Crypto::Hash256& _name, const Encodin
   return RecordVerdict::Taken;
 }
 
+bool KeyLog::IsCertificateRoomFull(const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::AddDevice* device = FindDevice(_device);
+  if (device == nullptr)
+  {
+    return false;
+  }
+  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
+  return count != m_certificateCounts.end() && count->second >= CERTIFICATES_PER_DEVICE_MAX;
+}
+
 bool KeyLog::CanCertificateCome(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate) const noexcept
 {
   if (m_certificates.contains(_certificate))
   {
     return true;
   }
-  const Encoding::AddDevice* device = FindDevice(_device);
-  if (device == nullptr)
-  {
-    return true; // the device itself may still come, and its room with it
-  }
-  const auto count = m_certificateCounts.find(NameOfRead(device->signingKeys));
-  return count == m_certificateCounts.end() || count->second < CERTIFICATES_PER_DEVICE_MAX;
+  // A device that is not known may still come, and its room with it.
+  return !IsCertificateRoomFull(_device);
 }
 
 bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept
@@ -632,7 +638,10 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);
   if (deviceKeys == m_deviceKeys.end())
   {
-    return RecordVerdict::NotYet;
+    // No device of the log has this key. A round of sync reads the key events first, so the device is one the log
+    // has no use for as it stands, such as one a replaced root key added. Nobody waits for it, and it is shown again
+    // when the log has gained an event (ADR-076).
+    return RecordVerdict::Spent;
   }
   auto certificate = Encoding::ReadWorkingKeyCertificate(_item);
   if (!certificate)
@@ -657,7 +666,7 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   const Encoding::AddDevice* device = FindDevice(certificate->device);
   if (device == nullptr)
   {
-    return RecordVerdict::NotYet;
+    return RecordVerdict::Spent; // as above: the device it names is not in the log
   }
   if (device->signingKeys != deviceKeys->second)
   {

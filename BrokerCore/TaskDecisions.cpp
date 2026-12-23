@@ -244,6 +244,7 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeGiven(const Enc
   case RecordVerdict::Taken:
     break;
   case RecordVerdict::NotYet:
+  case RecordVerdict::Spent:
     return std::unexpected(DetailOf(ServiceDetail::TooFarBehind)); // no root key that is known here
   default:
     return std::unexpected(DetailOf(PCode::Detail::CapabilityInvalid));

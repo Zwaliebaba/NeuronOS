@@ -499,10 +499,11 @@ void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
 
 void SyncRound::FinishPage() noexcept
 {
-  if (m_list == Sync::RecordList::KeyEvents && m_startOverCount != m_cursors.startOverCount)
+  if (m_startOverCount != m_cursors.startOverCount)
   {
-    // What was kept from this list has what was passed over count again: the cursor stays at the beginning, and
-    // the list is read once more.
+    // The log gained an event while this list was read, and what was passed over counts again: the cursor stays at
+    // the beginning, and the list is read once more. That holds for the credentials too, since one whose device the
+    // log did not know was set aside, and a withdrawal that is missed leaves its approval counting (ADR-076).
     m_isCursorHeld = true;
     m_hasNotYet = true;
   }

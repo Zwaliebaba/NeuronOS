@@ -76,11 +76,13 @@ struct PeerCursors
   std::set<Crypto::Hash256> spent;
   std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
 
-  /// The log gained an event that can make a spent one count: every key event is looked at again.
+  /// The log gained an event that can make a spent one count: every key event is looked at again. So is every
+  /// credential, since one whose device or root key the log did not know was set aside as spent too (ADR-076).
   void StartKeyEventsOver() noexcept
   {
     spent.clear();
     keyEvents = {};
+    credentials = {};
     ++startOverCount;
   }
 

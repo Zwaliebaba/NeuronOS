@@ -252,34 +252,36 @@ void IdentityReader::ReadEvents(std::uint64_t _start) noexcept
 
 void IdentityReader::ReadCredentials(std::uint64_t _start) noexcept
 {
-  Ask<Encoding::StoredCredentialsRead>(Encoding::ReadStoredCredentials{_start},
-                                       [this, _start](Encoding::StoredCredentialsRead&& _read)
-                                       {
-                                         auto page = Encoding::ReadCredentials(_read.credentials);
-                                         if (!page || (!_read.isLast && _read.next <= _start))
-                                         {
-                                           Fail("the credentials can't be read");
-                                           return;
-                                         }
-                                         const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
-                                         for (std::size_t index = 0; index < page->items.size(); ++index)
-                                         {
-                                           // What cites a certificate of a later page is tried again at the end.
-                                           if (taken.verdicts[index] == RecordVerdict::NotYet &&
-                                               m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
-                                           {
-                                             m_waitingCredentials.items.push_back(std::move(page->items[index]));
-                                           }
-                                         }
-                                         if (_read.isLast)
-                                         {
-                                           SettleLog();
-                                         }
-                                         else
-                                         {
-                                           ReadCredentials(_read.next);
-                                         }
-                                       });
+  Ask<Encoding::StoredCredentialsRead>(
+    Encoding::ReadStoredCredentials{_start},
+    [this, _start](Encoding::StoredCredentialsRead&& _read)
+    {
+      auto page = Encoding::ReadCredentials(_read.credentials);
+      if (!page || (!_read.isLast && _read.next <= _start))
+      {
+        Fail("the credentials can't be read");
+        return;
+      }
+      const CredentialBook::Taken taken = m_identity->credentials.Take(*page);
+      for (std::size_t index = 0; index < page->items.size(); ++index)
+      {
+        // What cites a certificate of a later page is tried again at the end, and
+        // so is what names a device whose own event still waits.
+        if ((taken.verdicts[index] == RecordVerdict::NotYet || taken.verdicts[index] == RecordVerdict::Spent) &&
+            m_waitingCredentials.items.size() < CREDENTIALS_HELD_MAX)
+        {
+          m_waitingCredentials.items.push_back(std::move(page->items[index]));
+        }
+      }
+      if (_read.isLast)
+      {
+        SettleLog();
+      }
+      else
+      {
+        ReadCredentials(_read.next);
+      }
+    });
 }
 
 void IdentityReader::SettleLog() noexcept
@@ -295,7 +297,11 @@ void IdentityReader::SettleLog() noexcept
     const CredentialBook::Taken taken = m_identity->credentials.Take(m_waitingCredentials);
     std::size_t index = 0;
     std::erase_if(m_waitingCredentials.items,
-                  [&taken, &index](const Encoding::Credential&) { return taken.verdicts[index++] != RecordVerdict::NotYet; });
+                  [&taken, &index](const Encoding::Credential&)
+                  {
+                    const RecordVerdict verdict = taken.verdicts[index++];
+                    return verdict != RecordVerdict::NotYet && verdict != RecordVerdict::Spent;
+                  });
   } while (m_waitingEvents.size() + m_waitingCredentials.items.size() < waitingCount);
 
   // A suspension is judged under its signer's certificate, and the store may hold the one without the other: it had no
