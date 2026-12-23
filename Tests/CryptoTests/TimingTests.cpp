@@ -340,7 +340,7 @@ template <std::size_t SecretCount, typename Run> SecretOperation MakeDiag(std::s
 }
 
 // The mean time of each secret, less the mean of them all, from samples taken in an order drawn at random.
-std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& _secrets, RandomInputs& _inputs)
+std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& _secrets, RandomInputs& _inputs, bool _readsAll = true)
 {
   struct Timed
   {
@@ -355,7 +355,24 @@ std::string Levels(const SecretOperation& _operation, const std::vector<Bytes>& 
   while (samples.size() < 1000 || (samples.size() < TIMED_MAX && std::chrono::steady_clock::now() < end))
   {
     const std::size_t kind = _inputs.Below(_secrets.size());
-    std::ranges::copy(_secrets[kind], chosen.begin());
+    if (_readsAll)
+    {
+      // Every secret is read for every byte, and none decides a branch or an address: only the bytes differ.
+      for (std::size_t index = 0; index < chosen.size(); ++index)
+      {
+        std::uint32_t byte = 0;
+        for (std::size_t other = 0; other < _secrets.size(); ++other)
+        {
+          const volatile std::uint32_t isChosen = other == kind ? 1u : 0u;
+          byte |= _secrets[other][index] & (0u - isChosen);
+        }
+        chosen[index] = static_cast<std::uint8_t>(byte);
+      }
+    }
+    else
+    {
+      std::ranges::copy(_secrets[kind], chosen.begin());
+    }
     samples.push_back({.cycles = SampleOnce(_operation, chosen), .kind = kind});
   }
   std::vector<double> all;
@@ -532,12 +549,14 @@ public:
       Assert::IsTrue(mine == theirs, L"the old code is not HKDF");
       // What is done before the time is taken: the same work with another key that is always the same (Other) or with the
       // same key (Same), then zeros over the result's place (Clear) and over the stack the work uses (Scrub).
+      // What is done between putting the key in place and taking the time: nothing, the same work with the same key
+      // (Same), a wait that touches no memory (Wait), or the instruction that waits until every write has reached memory
+      // (Drain).
       struct Before
       {
-        bool other = false;
         bool same = false;
-        bool clear = false;
-        bool scrub = false;
+        bool wait = false;
+        bool drain = false;
         bool newCode = false;
       };
       const auto add = [&operations](std::string _name, Before _before)
@@ -548,39 +567,38 @@ public:
                               .load =
                                 [buffers, _before](std::span<const std::uint8_t> _secret)
                               {
-                                if (_before.other)
-                                {
-                                  std::ranges::copy(FIXED_KEY, buffers->secret.begin());
-                                  buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
-                                                                    : old.expand(buffers->secret, {}, buffers->output);
-                                }
                                 std::ranges::copy(_secret, buffers->secret.begin());
                                 if (_before.same)
                                 {
                                   buffers->isDone = old.expand(buffers->secret, {}, buffers->output);
                                 }
-                                if (_before.clear)
+                                if (_before.wait)
                                 {
-                                  buffers->output.fill(0);
+                                  for (int count = 0; count < 64; ++count)
+                                  {
+                                    _mm_pause();
+                                  }
                                 }
-                                if (_before.scrub)
+                                if (_before.drain)
                                 {
-                                  ScrubStack();
+                                  _mm_mfence();
                                 }
                               },
-                              .run = [buffers] { buffers->isDone = old.expand(buffers->secret, {}, buffers->output); },
+                              .run =
+                                [buffers, _before]
+                              {
+                                buffers->isDone = _before.newCode ? Crypto::HkdfExpand(buffers->secret, {}, buffers->output)
+                                                                  : old.expand(buffers->secret, {}, buffers->output);
+                              },
                               .special = {}});
       };
       add("old-plain", {});
       add("old-same", {.same = true});
-      add("old-other", {.other = true});
-      add("old-other-clear", {.other = true, .clear = true});
-      add("old-other-scrub", {.other = true, .scrub = true});
-      add("old-other-both", {.other = true, .clear = true, .scrub = true});
-      add("old-other-new", {.other = true, .newCode = true});
-      add("old-plain-clear", {.clear = true});
-      add("old-plain-scrub", {.scrub = true});
-      add("old-plain-both", {.clear = true, .scrub = true});
+      add("old-wait", {.wait = true});
+      add("old-drain", {.drain = true});
+      add("new-plain", {.newCode = true});
+      add("new-wait", {.wait = true, .newCode = true});
+      add("new-drain", {.drain = true, .newCode = true});
     }
     int local = 0;
     Logger::WriteMessage(std::format("PLACES stack {:#x} code {:#x} hkdf {:#x} old hkdf {:#x} old hmac {:#x}\n",
@@ -595,6 +613,17 @@ public:
       {
         Logger::WriteMessage(Levels(operation, keys, inputs).c_str());
       }
+      // The first way of fetching, where each key is read from a place of its own.
+      if (operations.size() < 5)
+      {
+        continue;
+      }
+      SecretOperation fetched = operations[1];
+      fetched.name = "old-plain-own";
+      Logger::WriteMessage(Levels(fetched, keys, inputs, false).c_str());
+      fetched = operations[4];
+      fetched.name = "old-drain-own";
+      Logger::WriteMessage(Levels(fetched, keys, inputs, false).c_str());
     }
   }
 
