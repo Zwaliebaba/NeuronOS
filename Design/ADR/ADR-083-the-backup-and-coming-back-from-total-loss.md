@@ -155,9 +155,11 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 
 - A contested identity is not served: the permission the machine writes names no fallback key (ADR-082), so a node
   refuses it. The person would need the fallback key beside the root key.
-- The private half of the recovery key is not brought back yet, so the new device can read no object whose epoch keys
-  it was not granted. See "The recovery key" below. Until that is built, a recovery brings back everything and can
-  open nothing that was encrypted for the lost devices.
+- **The recovery key is not built.** Nothing in the product makes, locks, backs up or unlocks its private half: the
+  fixture derives the pair from its seed and keeps the public half only. So a recovery brings back every change, item
+  and key event, and the new device can open nothing that was encrypted for the lost devices. How a root key gives
+  the secret that locks the private half is a choice for the owner and the expert who reviews the cryptography, and
+  is not made here. Step 5 of the package, a new recovery key with a new epoch for every object, waits for the same.
 - Everything has to be read within the permission's three days. After that the person begins again.
 - A node that withholds the newest key events makes the machine judge an older log. The other devices are gone, so
   nothing can contradict it. A root key that was removed, together with a node that helps it, could come back this
@@ -170,6 +172,11 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - The heads of one node are read to at most 1,024, the stretches of all chains to 65,536.
 - A chain link whose item no store keeps (the first send of an intent, a manifest) ends "held through" as the store
   answers it for an heir (ADR-077). This was so before backups; a backup adds one such link an hour.
+- A creation counts as whole once the change is held. The component it is bound to is not asked for, because a store
+  need not hold it as an item of its own: an app's version carries its components as content (ADR-096), and that is a
+  write, which is checked. A component that a store did keep as an item of its own and a node lost is not noticed.
+- What the store asks the backup for and does not get does not by itself make the backup incomplete: a store also
+  asks for what it can do without. It counts once nothing has come back for a while and a manifest is still not whole.
 - Built by g++ with sanitizers on Linux only. Never built by MSVC, never run against a real socket.
 
 ## Alternatives
@@ -195,6 +202,19 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - Every manifest takes a number of the signing chain: 24 a day for each home device that backs up.
 
 ## How it was tested
+
+`Tests/SystemTests/RecoveryTests.cpp`, on the simulated platform with five whole installations, each store, gate and
+broker as its own main runs it: the demonstrator's two devices, two machines without an identity as nodes, and a
+third as the new machine. The center backs up to both nodes, both devices are cut off for good, and the new machine
+becomes a device from the fixture's root key and the nodes' addresses and keys. Its real object store takes every
+change the center held back through its ordinary round of sync, and the backup is judged verified. With the
+checkpoint node gone as well, it is unknown and the device only reads. Nothing in an installation asks a broker for
+the person yet, so a stand-in for the screen runs there in the runtime's place and hands the broker what the test
+asks. This test found three faults that the suites below had not: a backup did not name the change that created each
+object, a restoring device without a first-stage peer address carried nothing, and a creation was counted incomplete
+without its component as an item. Not in the system test: the stale and incomplete verdicts, two home devices (the
+demonstrator has one home device and one edge device), and what a node can read; those are in the broker's suite
+below, against stand-ins for the stores.
 
 Coming back, in the same suite: a machine becomes a device from a root key and two nodes and nothing before the
 second signature is kept; wrong signatures and another event are refused; the test, as the new device's store, takes
