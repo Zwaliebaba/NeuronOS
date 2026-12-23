@@ -758,7 +758,15 @@ def write_encoding_samples(_, seeds):
   samples = EncodingSamples.samples()
   for sample, record, _, data in samples:
     (seeds / f"{sample}.record").write_bytes(bytes([EncodingSamples.RECORDS.index(record)]) + data)
-  print(f"RunFuzz: {len(samples)} samples of the canonical encodings written")
+  # A security key's signature is no record of the encodings, so its seeds are here: over a hash of zeros, for a name whose
+  # hash is zeros, without extensions and with one (ADR-104).
+  client_data = b'{"type":"webauthn.get","challenge":"' + b"A" * 43 + b'","origin":"o","crossOrigin":false}'
+  for name, flags, extensions in (("Plain", 0x05, b""), ("Extended", 0x85, b"\xa1\x61x\x01")):
+    authenticator_data = bytes(32) + bytes([flags]) + bytes(4) + extensions
+    signature = b"\x01" * 64 + len(authenticator_data).to_bytes(4, "little") + authenticator_data + client_data
+    record = EncodingSamples.RECORDS.index("SecurityKeySignature")
+    (seeds / f"SecurityKeySignature{name}.record").write_bytes(bytes([record]) + signature)
+  print(f"RunFuzz: {len(samples)} samples of the canonical encodings and two security key signatures written")
   return True
 
 

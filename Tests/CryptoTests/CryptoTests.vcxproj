@@ -157,6 +157,7 @@
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
     <ClCompile Include="EcdsaP256Tests.cpp" />
+    <ClCompile Include="SecurityKeySignatureTests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
     <ClCompile Include="PlatformComparisonTests.cpp" />
     <ClCompile Include="PlatformCrypto.cpp" />

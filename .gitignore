@@ -41,3 +41,7 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# The two-machine test package (Build/PrepareInstallations.py).
+TwoMachines/
+TwoMachines.zip
