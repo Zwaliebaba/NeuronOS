@@ -69,7 +69,18 @@ void PairingDesk::Serve(std::span<const std::uint8_t> _body, OwnerDoor::OnAnswer
       _onAnswer(Refused(DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
       return;
     }
-    _onAnswer(Done(OpenOne()));
+    // And only for a log that a machine can take: said now, before a root key signs for a machine that could not join.
+    // Room is left for the event that adds it.
+    ReadStoredKeyEvents(m_parts.port, m_parts.store, PAIRING_LOG_EVENTS_MAX - 1, PAIRING_LOG_BYTES_MAX - Encoding::KEY_EVENT_BYTES_MAX,
+                        [this, onAnswer = std::move(_onAnswer)](std::optional<std::vector<Encoding::SignedRecord>>&& _events)
+                        {
+                          if (!_events)
+                          {
+                            onAnswer(Refused(DetailOf(Encoding::ServiceDetail::LogTooLongToJoin)));
+                            return;
+                          }
+                          onAnswer(MayApprove() ? Done(OpenOne()) : Refused(DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
+                        });
   }
   else if (const auto* typed = std::get_if<Encoding::AskTypeCode>(&*request))
   {

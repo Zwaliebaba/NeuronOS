@@ -210,8 +210,9 @@ key exchange over one typed number, which needs cryptography that is not built a
   installation can't be driven through a pairing until a screen asks the runtime live, because a pairing does not
   outlast the stop that the stand-in below needs.
 - The approving device hands over, and the joining machine takes, at most 4,096 key events of 64 MiB together, the
-  same at both ends. An identity with a longer log can't be joined
-  by a code yet.
+  same at both ends. An identity with a longer log can't be joined by a code yet, and the device says so when you ask
+  it to open a pairing (detail 243, *log too long to join*): it reads its store first, and leaves room for the event
+  that adds the machine. So no root key signs for a machine that could not take the log.
 - A flood of strangers can hold all eight connections of the kind. The one that has held a place longest then makes
   way for a newcomer, and the machine that sent the number makes way for nobody. A stranger that completes handshakes
   faster than the joining machine sends its first message can still delay it; the joining machine tries again for the

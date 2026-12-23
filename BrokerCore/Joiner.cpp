@@ -1,6 +1,7 @@
 // BrokerCore/Joiner.cpp
 #include "pch.h"
 #include "BrokerCore/Joiner.h"
+#include "BrokerCore/StoredKeyEvents.h"
 #include "Encoding/KnownMachines.h"
 #include "BrokerCore/KeyLog.h"
 #include "BrokerCore/ServingParts.h"
@@ -161,7 +162,8 @@ bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
                             .eventBytes = 0,
                             .sendAtNanoseconds = now,
                             .waitNanoseconds = FIRST_WAIT_NANOSECONDS,
-                            .isAsking = false});
+                            .isAsking = false,
+                            .adoption = std::nullopt});
   m_sessions.SetApprover(_join.address);
   Send();
   return true;
@@ -326,41 +328,8 @@ void Joiner::Adopt() noexcept
   {
     return;
   }
-  m_attempt->stage = Stage::Adopting;
-  // The keys are with the store, and held here only while the certificate is signed and they are written anew.
-  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeptValue{Encoding::KEPT_MACHINE_KEYS}});
-  m_store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), KEYS_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
-               [this, number = m_attemptNumber](CallResult&& _result)
-               {
-                 if (!m_attempt || number != m_attemptNumber)
-                 {
-                   return;
-                 }
-                 const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
-                 const auto answer = bytes != nullptr ? Encoding::ReadBrokerToStoreAnswer(*bytes)
-                                                      : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
-                                                          std::unexpected(Encoding::EncodingFault::Truncated));
-                 const auto* read = answer && answer->results ? std::get_if<Encoding::KeptValueRead>(&*answer->results) : nullptr;
-                 const auto keys =
-                   read != nullptr && read->bytes
-                     ? Encoding::ReadMachineKeys(*read->bytes)
-                     : std::expected<Encoding::MachineKeys, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
-                 if (!keys)
-                 {
-                   GiveUp("This machine stops asking to be added: the object store did not hand it its keys.");
-                   return;
-                 }
-                 Commit(*keys);
-               });
-}
-
-void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
-{
-  if (!m_attempt)
-  {
-    return;
-  }
   Attempt& attempt = *m_attempt;
+  attempt.stage = Stage::Adopting;
   // Judged here, by the identity the code was of and by nothing the other device says: an event counts only if the
   // root keys of that identity's inception lead to it. So the log of another identity adds nobody.
   const std::optional<Crypto::Hash256> identity = attempt.pairing.Identity();
@@ -460,12 +429,144 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
     }
     withheld = std::move(*written);
   }
+  attempt.adoption = Adoption{.identity = *identity,
+                              .device = *device,
+                              .position = log->LiftsToCite(*device),
+                              .withheld = std::move(withheld),
+                              .events = std::move(kept)};
+  attempt.events.clear();
+  // An earlier try may have left key events in the store: it keeps them in parts, and the keys with the last. What is
+  // there and is of this log is not kept twice. Anything else is of another identity, and this machine can't join
+  // over it.
+  ReadStoredKeyEvents(m_port, m_store, PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
+                      [this, number = m_attemptNumber](std::optional<std::vector<Encoding::SignedRecord>>&& _held)
+                      {
+                        if (!m_attempt || number != m_attemptNumber || !m_attempt->adoption)
+                        {
+                          return;
+                        }
+                        if (!_held)
+                        {
+                          GiveUp("This machine was not made a device: the object store did not say which key events it holds.");
+                          return;
+                        }
+                        std::vector<Encoding::SignedRecord>& events = m_attempt->adoption->events;
+                        for (const Encoding::SignedRecord& held : *_held)
+                        {
+                          if (std::erase(events, held) == 0)
+                          {
+                            GiveUp("This machine was not made a device: its store holds key events of an earlier try that are "
+                                   "not of this identity. Erase its store and begin again.");
+                            return;
+                          }
+                        }
+                        CommitPart();
+                      });
+}
+
+void Joiner::CommitPart() noexcept
+{
+  if (!m_attempt || !m_attempt->adoption)
+  {
+    return;
+  }
+  // As many of the first events as one commit holds. They are in an order in which each rests on those before it, so
+  // the store takes each part. The last part goes with the keys.
+  std::vector<Encoding::SignedRecord>& events = m_attempt->adoption->events;
+  std::size_t count = 0;
+  std::size_t byteCount = 0;
+  while (count < events.size() && count < COMMIT_PART_EVENTS_MAX)
+  {
+    byteCount += events[count].record.size() + events[count].signatures.size();
+    if (byteCount > COMMIT_PART_BYTES_MAX && count > 0)
+    {
+      break;
+    }
+    ++count;
+  }
+  if (count == events.size())
+  {
+    ReadKeys();
+    return;
+  }
+  Encoding::BrokerToStore request{Encoding::CommitEntries{}};
+  auto* commit = std::get_if<Encoding::CommitEntries>(&request);
+  commit->entries.reserve(count * 2);
+  for (std::size_t index = 0; index < count; ++index)
+  {
+    commit->entries.emplace_back(Encoding::CommitKeyEvent{std::move(events[index].record)});
+    commit->entries.emplace_back(Encoding::CommitSignatures{std::move(events[index].signatures)});
+  }
+  events.erase(events.begin(), events.begin() + static_cast<std::ptrdiff_t>(count));
+  auto record = Encoding::WriteBrokerToStore(request);
+  if (!record)
+  {
+    GiveUp("This machine was not made a device: a part of the log is more than one commit holds.");
+    return;
+  }
+  m_store.Call(std::move(*record), 4096, Ipc::NO_DEADLINE,
+               [this, number = m_attemptNumber](CallResult&& _result)
+               {
+                 if (!m_attempt || number != m_attemptNumber)
+                 {
+                   return;
+                 }
+                 const auto* answered = std::get_if<std::vector<std::uint8_t>>(&_result);
+                 const auto answer = answered != nullptr ? Encoding::ReadBrokerToStoreAnswer(*answered)
+                                                         : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
+                                                             std::unexpected(Encoding::EncodingFault::Truncated));
+                 if (!answer || answer->outcome != Outcome::Done)
+                 {
+                   // What was kept so far stays, and makes no device: a later try finds it and goes on from there.
+                   GiveUp("This machine was not made a device: the object store did not keep the log it was handed.");
+                   return;
+                 }
+                 CommitPart();
+               });
+}
+
+void Joiner::ReadKeys() noexcept
+{
+  // The keys are with the store, and held here only while the certificate is signed and they are written anew.
+  auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeptValue{Encoding::KEPT_MACHINE_KEYS}});
+  m_store.Call(std::move(record).value_or(std::vector<std::uint8_t>{}), KEYS_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
+               [this, number = m_attemptNumber](CallResult&& _result)
+               {
+                 if (!m_attempt || number != m_attemptNumber)
+                 {
+                   return;
+                 }
+                 const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+                 const auto answer = bytes != nullptr ? Encoding::ReadBrokerToStoreAnswer(*bytes)
+                                                      : std::expected<Encoding::BrokerToStoreAnswer, Encoding::EncodingFault>(
+                                                          std::unexpected(Encoding::EncodingFault::Truncated));
+                 const auto* read = answer && answer->results ? std::get_if<Encoding::KeptValueRead>(&*answer->results) : nullptr;
+                 const auto keys =
+                   read != nullptr && read->bytes
+                     ? Encoding::ReadMachineKeys(*read->bytes)
+                     : std::expected<Encoding::MachineKeys, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+                 if (!keys)
+                 {
+                   GiveUp("This machine stops asking to be added: the object store did not hand it its keys.");
+                   return;
+                 }
+                 Finish(*keys);
+               });
+}
+
+void Joiner::Finish(const Encoding::MachineKeys& _keys) noexcept
+{
+  if (!m_attempt || !m_attempt->adoption)
+  {
+    return;
+  }
+  Adoption& adoption = *m_attempt->adoption;
   // The first working key, from the platform's generator (AGENTS.md R15), under a certificate that the keys this
   // machine was added with sign.
   Encoding::KeyGroup working;
   Encoding::DeviceKeys ownKeys{.sealing = _keys.sealing,
-                               .identity = *identity,
-                               .device = *device,
+                               .identity = adoption.identity,
+                               .device = adoption.device,
                                .certificate = {},
                                .deviceKeys = _keys.signingKeys,
                                .workingKeys = {},
@@ -486,8 +587,8 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   }
   const std::uint64_t now = m_clock.NowNanoseconds();
   constexpr std::uint64_t LASTS = FIRST_CERTIFICATE_SECONDS * SECOND;
-  auto item = Encoding::WriteWorkingKeyCertificate({.device = *device,
-                                                    .position = log->LiftsToCite(*device),
+  auto item = Encoding::WriteWorkingKeyCertificate({.device = adoption.device,
+                                                    .position = adoption.position,
                                                     .workingKeys = std::move(working),
                                                     .issuedAtNanoseconds = now,
                                                     .expiresAtNanoseconds = LASTS > UINT64_MAX - now ? UINT64_MAX : now + LASTS});
@@ -506,12 +607,12 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
     GiveUp("This machine was not made a device: it could not write its keys or its certificate.");
     return;
   }
-  // The events it holds as the log stands, the certificate, and its keys as a device's: all of it or none, so that no
-  // start finds a device without its log, or a log without the keys.
+  // The rest of the events, the certificate, and its keys as a device's, in one commit: so that no start finds a device
+  // without its log. A start before this one finds events and no keys, which is a machine that is no device yet.
   Encoding::BrokerToStore request{Encoding::CommitEntries{}};
   auto* commit = std::get_if<Encoding::CommitEntries>(&request);
-  commit->entries.reserve(kept.size() * 2 + 4);
-  for (Encoding::SignedRecord& event : kept)
+  commit->entries.reserve(adoption.events.size() * 2 + 4);
+  for (Encoding::SignedRecord& event : adoption.events)
   {
     commit->entries.emplace_back(Encoding::CommitKeyEvent{std::move(event.record)});
     commit->entries.emplace_back(Encoding::CommitSignatures{std::move(event.signatures)});
@@ -520,10 +621,11 @@ void Joiner::Commit(const Encoding::MachineKeys& _keys) noexcept
   commit->entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
                                                          .value = {.name = Encoding::KEPT_DEVICE_KEYS, .bytes = std::move(*keys)}});
   commit->entries.emplace_back(Encoding::ForgetKeptValue{Encoding::KEPT_MACHINE_KEYS});
-  if (withheld)
+  if (adoption.withheld)
   {
-    commit->entries.emplace_back(Encoding::CommitKeptValue{
-      .owner = Encoding::KeptValueOwner::Broker, .value = {.name = Encoding::KEPT_WITHHELD_DEVICES, .bytes = std::move(*withheld)}});
+    commit->entries.emplace_back(
+      Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                .value = {.name = Encoding::KEPT_WITHHELD_DEVICES, .bytes = std::move(*adoption.withheld)}});
   }
   auto record = Encoding::WriteBrokerToStore(request);
   for (Encoding::CommitEntry& entry : commit->entries)
