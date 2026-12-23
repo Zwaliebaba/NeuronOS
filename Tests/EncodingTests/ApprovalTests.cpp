@@ -1,6 +1,7 @@
 // Tests/EncodingTests/ApprovalTests.cpp: what a root key approves, what takes it back, and what is asked about a task.
 #include "pch.h"
 #include "Encoding/Approval.h"
+#include "Encoding/Effect.h"
 #include "Encoding/TaskRequests.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
@@ -27,6 +28,15 @@ using Encoding::EncodingFault;
 [[nodiscard]] Encoding::AllowHosting SampleHosting()
 {
   return {.host = Name(0x92), .objects = {Name(0x91), Name(0x94)}, .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+}
+
+[[nodiscard]] Encoding::AllowSpending SampleSpending()
+{
+  return {.who = {.kind = Encoding::PrincipalKind::Agent, .name = Name(0x98)},
+          .kind = static_cast<std::uint8_t>(Encoding::EffectKind::Payment),
+          .destination = Name(0x99),
+          .costMicrocentsMax = 5'000'000,
+          .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
 }
 
 [[nodiscard]] Approval SampleApproval(Encoding::ApprovalBody&& _body, Encoding::GivenAfter&& _after = {})
@@ -78,6 +88,8 @@ public:
                   Encoding::WriteApproval, Encoding::ReadApproval);
     RequireSample(SAMPLE_MARK_NOT_SENSITIVE, SAMPLE_MARK_NOT_SENSITIVE_HASH, Crypto::HashKind::Approval,
                   SampleApproval(Encoding::MarkNotSensitive{}, {Name(0x95), Name(0x96)}), Encoding::WriteApproval, Encoding::ReadApproval);
+    RequireSample(SAMPLE_ALLOW_SPENDING, SAMPLE_ALLOW_SPENDING_HASH, Crypto::HashKind::Approval, SampleApproval(SampleSpending()),
+                  Encoding::WriteApproval, Encoding::ReadApproval);
     RequireSample(SAMPLE_TASK_IS_SENSITIVE, SAMPLE_TASK_IS_SENSITIVE_HASH, Crypto::HashKind::Withdrawal,
                   SampleWithdrawal(Encoding::TaskIsSensitive{Name(0x93)}), Encoding::WriteApprovalWithdrawal,
                   Encoding::ReadApprovalWithdrawal);
@@ -91,6 +103,22 @@ public:
     Encoding::AllowHosting hosting = SampleHosting();
     hosting.expiresAtNanoseconds = START_NANOSECONDS;
     RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteApproval(SampleApproval(std::move(hosting))));
+  }
+
+  TEST_METHOD(SpendingIsForAnEffectThatSpendsAndAnAmount)
+  {
+    Encoding::AllowSpending spending = SampleSpending();
+    for (const std::uint8_t kind : {std::uint8_t{0}, static_cast<std::uint8_t>(Encoding::EffectKind::SendData), std::uint8_t{5}})
+    {
+      spending.kind = kind;
+      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteApproval(SampleApproval(Encoding::AllowSpending(spending))));
+    }
+    spending = SampleSpending();
+    spending.costMicrocentsMax = 0;
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteApproval(SampleApproval(Encoding::AllowSpending(spending))));
+    spending = SampleSpending();
+    spending.expiresAtNanoseconds = START_NANOSECONDS;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteApproval(SampleApproval(std::move(spending))));
   }
 
   TEST_METHOD(WhatIsNamedIsInOrderAndNotTooMuch)

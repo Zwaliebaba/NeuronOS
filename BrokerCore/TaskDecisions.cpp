@@ -189,6 +189,30 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
       return std::unexpected(CREATION_MISSING);
     }
   }
+  if (const auto* spending = std::get_if<Encoding::AllowSpending>(&_draft.body); spending != nullptr)
+  {
+    if (spending->expiresAtNanoseconds <= approval.issuedAtNanoseconds)
+    {
+      return std::unexpected(DetailOf(PCode::Detail::BadValue));
+    }
+    // Whoever may spend is of this task or is a device of yours: nobody is to touch a key for anything else.
+    if (spending->who.kind == Encoding::PrincipalKind::ActiveObject)
+    {
+      const Encoding::CreateObject* creation = identity.creations.Find(spending->who.name);
+      if (creation == nullptr)
+      {
+        return std::unexpected(CREATION_MISSING);
+      }
+      if (creation->owningTask != _draft.task)
+      {
+        return std::unexpected(DetailOf(ServiceDetail::TaskMismatch));
+      }
+    }
+    else if (spending->who.kind != Encoding::PrincipalKind::Device || !identity.log.IsAccepted(spending->who.name))
+    {
+      return std::unexpected(DetailOf(ServiceDetail::DeviceUnknown));
+    }
+  }
   auto after = identity.credentials.WhatIsKnownToEnd(MattersOf(approval));
   if (!after)
   {
@@ -327,9 +351,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
       return std::unexpected(hosting.error() == Refusal::CreationMissing ? CREATION_MISSING : DetailOf(ServiceDetail::AlreadyEnded));
     }
   }
-  // An old request that never got here is not carried out any more: you may have thought better of it since.
+  // An old request that never got here is not carried out any more: you may have thought better of it since. And one
+  // dated ahead would stand against a device that stops it today.
   const std::uint64_t now = identity.clock.NowNanoseconds();
-  if (identity.clock.IsTooFarAhead(issued) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
+  if ((issued > now && issued - now > REQUEST_AHEAD_NANOSECONDS_MAX) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
       _hosted.expiresAtNanoseconds - issued < HOSTING_NANOSECONDS_MIN || _hosted.expiresAtNanoseconds - issued > HOSTING_NANOSECONDS_MAX)
   {
     return std::unexpected(DetailOf(PCode::Detail::BadValue));
@@ -464,7 +489,7 @@ void TaskDecisions::Issue(const std::shared_ptr<Asked>& _asked, std::function<Ju
             _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}});
             return std::nullopt;
           }
-          if (!m_parts.identity.credentials.HasRoomFor(*again->item))
+          if (!m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), *again->item))
           {
             Refuse(_asked->onAnswer, DetailOf(ServiceDetail::NoRoom)); // kept, it would still not count here
             return std::nullopt;
@@ -754,7 +779,7 @@ void TaskDecisions::Renew() noexcept
           for (const Encoding::HostingDecision& decision : FindDue(isMissingNow))
           {
             Encoding::Credential item = Sign(decision);
-            if (m_parts.identity.credentials.HasRoomFor(item))
+            if (m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), item))
             {
               renewed->push_back(std::move(item));
             }

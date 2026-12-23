@@ -161,13 +161,24 @@ template <class Results, class Answer>
 
 /// What placement is asked about the hosts of an active object. The broker names a host only while the hosting decision
 /// that lets it act for the object is in force, so the object is placed there, its capabilities are valid there and it
-/// keeps the object. What is not known yet stays unknown: whether the task is sensitive, and what the machines are like.
-[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, std::span<const Encoding::HostCandidate> _hosts) noexcept
+/// keeps the object. What the machines are like stays unknown.
+[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, const Encoding::HostsFound& _found) noexcept
 {
   Encoding::RankHosts rank;
   rank.object = _object;
+  switch (_found.sensitivity)
+  {
+  case Encoding::TaskSensitivity::NotSensitive:
+    rank.needs.isSensitive = Encoding::Fact::No;
+    break;
+  case Encoding::TaskSensitivity::Sensitive:
+    rank.needs.isSensitive = Encoding::Fact::Yes;
+    break;
+  case Encoding::TaskSensitivity::Unknown:
+    break; // which placement takes for sensitive
+  }
   rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
-  for (const Encoding::HostCandidate& host : _hosts)
+  for (const Encoding::HostCandidate& host : _found.hosts)
   {
     rank.hosts.push_back({.host = host,
                           .measured = {},
@@ -1985,7 +1996,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
         }
       }
       ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, found->hosts)), callOut.deadlineNanoseconds,
+      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, *found)), callOut.deadlineNanoseconds,
           {.what = What::Rank, .serving = _serving.id, .kept = {}});
     }
     return;
@@ -3103,7 +3114,7 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       _kept.candidates.push_back(host.device);
     }
     _kept.nextCandidate = 0;
-    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, found->hosts)),
+    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, *found)),
         After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
     return;
   }

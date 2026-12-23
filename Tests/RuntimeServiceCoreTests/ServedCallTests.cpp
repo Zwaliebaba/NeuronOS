@@ -8,6 +8,8 @@
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Tests/RuntimeServiceCoreTests/Scenario.h"
 
+#include <utility>
+
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
 namespace Neuron::RuntimeServiceCoreTests
@@ -235,6 +237,28 @@ public:
     const CallerAnswer answer = Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
     Assert::IsTrue(answer.outcome == PCode::Outcome::Rejected, L"the app is told that the call was rejected");
     Assert::IsTrue(world.sendCount == 0 && world.ledger.posts.empty(), L"and nothing was sent");
+  }
+
+  TEST_METHOD(PlacementIsToldWhetherTheTaskIsSensitive)
+  {
+    using Encoding::Fact;
+    using Encoding::TaskSensitivity;
+    for (const auto& [said, asked] : {std::pair{TaskSensitivity::Unknown, Fact::Unknown},
+                                      std::pair{TaskSensitivity::NotSensitive, Fact::No}, std::pair{TaskSensitivity::Sensitive, Fact::Yes}})
+    {
+      World world;
+      world.tallyApp = TallyApp;
+      world.sensitivity = said;
+      world.isLinkUp = false; // so that the write is kept, and its hosts are ranked again
+      Rig rig(world);
+      (void)Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
+      rig.Run(300 * ONE_SECOND);
+      Assert::IsTrue(world.askedNeeds.size() >= 2, L"both a call and a kept write are ranked");
+      for (const Encoding::WorkNeeds& needs : world.askedNeeds)
+      {
+        Assert::IsTrue(needs.isSensitive == asked && needs.isRegionLimited == Fact::No);
+      }
+    }
   }
 
   TEST_METHOD(AKeptIntentSurvivesARestart)

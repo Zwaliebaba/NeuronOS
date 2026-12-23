@@ -104,8 +104,9 @@ def runtime_and_broker():
       "FindHosts": request(1, name(0x73)),
       "FindCapabilities": request(2, ACTIVE_OBJECT),
       "CheckCapability": request(3, DEVICE + DELEGATED),
-      "SendFirst": request(4, DEVICE + name(0x14) + DELEGATED + route + FIRST_SEND + u8(3) + listed([PLAIN]) + VALUES + KEPT),
-      "SendRead": request(4, DEVICE + name(0x14) + PLAIN + route + u8(1) + u8(1) + listed([]) + VALUES + listed([])),
+      "SendFirst": request(4, DEVICE + name(0x14) + DELEGATED + route + FIRST_SEND + u8(3) + listed([PLAIN]) + VALUES + KEPT
+                           + optional(name(0x79))),
+      "SendRead": request(4, DEVICE + name(0x14) + PLAIN + route + u8(1) + u8(1) + listed([]) + VALUES + listed([]) + NO),
       "CommitVersion": request(5, version + optional(name(0x75) + NO) + optional(name(0x72)) + u32(1) + u32(2) + listed([chunk])
                                + optional(SERVED) + KEPT),
       "CommitPlainVersion": request(5, version + NO + NO + u32(1) + u32(2) + listed([]) + NO + listed([])),
@@ -117,7 +118,7 @@ def runtime_and_broker():
       "OwnerAsks": request(10, sized(b"\x36\x37")),
     },
     ("RuntimeToBroker", True): {
-      "HostsFound": done(1, listed(HOSTS)),
+      "HostsFound": done(1, listed(HOSTS) + u8(3)),
       "CapabilitiesFound": done(2, u64(6) + listed([GRANTED, GRANTED_UNTIL])),
       "CapabilityChecked": done(3, u64(6) + GRANTED_UNTIL),
       "CapabilityRefused": refused(REJECTED, CAPABILITY_REVOKED),

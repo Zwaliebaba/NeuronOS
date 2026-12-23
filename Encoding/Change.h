@@ -63,6 +63,10 @@ struct ActiveBinding
   bool operator==(const ActiveBinding&) const = default;
 };
 
+/// The type of a task's object (ADR-087). Its order of writes on the device that decides it is the task's effects
+/// journal, and calls to it are served by that device's broker (ADR-088).
+inline constexpr std::uint32_t TASK_OBJECT_TYPE = 3;
+
 struct CreateObject
 {
   ConsistencyMode mode;

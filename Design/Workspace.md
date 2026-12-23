@@ -184,7 +184,9 @@ a key the approval waits, and a click does not replace it
 there. It does not prove that the screen showed you what you approved.
 
 An approval is recorded in the task's effects journal, so it is checked where effects are
-sent, and withdrawing it there stops every new effect. Approving on a device that can't reach the
+sent, and withdrawing it there stops every new effect. How it is recorded, and what is enforced of an
+amount, is in [ADR-088](ADR/ADR-088-the-label-of-an-instance-and-the-effects-journal.md) and
+[ADR-089](ADR/ADR-089-export-decisions-approvals-of-effects-and-amounts.md) (not yet reviewed). Approving on a device that can't reach the
 journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outcomes)) until it can.
 
 ### Agents built on AI models

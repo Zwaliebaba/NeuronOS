@@ -308,6 +308,7 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     const auto request = Encoding::ReadRuntimeToPlacement(_record);
     if (const auto* rank = request ? std::get_if<Encoding::RankHosts>(&*request) : nullptr)
     {
+      askedNeeds.push_back(rank->needs);
       Encoding::HostsRanked ranked;
       for (const Encoding::PlacementCandidate& candidate : rank->hosts)
       {
@@ -460,6 +461,7 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
                                           .nodePlace = std::nullopt,
                                           .isThisDevice = !isLedger,
                                           .isReachable = !isLedger || isLinkUp}}};
+    found.sensitivity = sensitivity;
     if (hosts->object == TALLY)
     {
       // The merge object is hosted on both machines (Design/ActiveObjects.md, "The demonstrator").

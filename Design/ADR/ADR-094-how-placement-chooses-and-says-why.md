@@ -101,9 +101,9 @@ choices are kept is in [ADR-095](ADR-095-the-description-of-your-machines.md).
 
 - **The runtime asks about the hosts of an active object only**, and what it can say is little. The description, your
   choice and your weights are in objects it does not read yet, and it can say that the data is here but not that it is
-  on another machine. It does not know whether the task is sensitive either, so a rented node is left out until the
-  broker says so with the hosts it finds (P28). In practice the order today is this device, the reachable ones, the
-  rest.
+  on another machine. Whether the task is sensitive comes from the broker with the hosts it finds
+  ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)). In practice the order today is this device,
+  the reachable ones, the rest.
 - **No component can say what hardware it needs**, and no task can limit its regions. The constraints are there and
   nothing sets them.
 - **The explanation reaches the runtime and goes no further.** No screen shows it (P37).

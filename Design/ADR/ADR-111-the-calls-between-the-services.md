@@ -141,10 +141,10 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Find hosts | object, name | hosts |
+| 1 Find hosts | object, name | hosts; the sensitivity of the object's task: 1 unknown, 2 not sensitive, 3 sensitive ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)) |
 | 2 Find capabilities | holder, principal | view, eight bytes; a list of granted |
 | 3 Check a capability | holder, principal; capability | view; granted |
-| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only | work owed, flag; a list of granted; values |
+| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only; optionally the task the caller was started in, name, never zero (ADR-088) | work owed, flag; a list of granted; values |
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |

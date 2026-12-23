@@ -16,6 +16,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/Token.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,8 +54,22 @@ struct MarkNotSensitive
   bool operator==(const MarkNotSensitive&) const = default;
 };
 
-/// A new kind of approval goes at the end, with a new version.
-using ApprovalBody = std::variant<AllowHosting, MarkNotSensitive>;
+/// A principal may cause effects of one kind at one destination for the task, and spend up to an amount by all of them
+/// together (Design/Workspace.md, "Approval"; ADR-089). The touch is for the approval, and not for each payment under it.
+struct AllowSpending
+{
+  Principal who;
+  std::uint8_t kind = 0; // an Encoding::EffectKind (Encoding/Effect.h), and never the one that only sends data
+  Crypto::Hash256 destination{};
+  std::uint64_t costMicrocentsMax = 0; // never zero: what spends nothing takes no root key
+  std::uint64_t expiresAtNanoseconds = 0;
+
+  bool operator==(const AllowSpending&) const = default;
+};
+
+/// A new kind of approval goes at the end, with a new version. AllowSpending joined version 1 before any release had
+/// it (ADR-089).
+using ApprovalBody = std::variant<AllowHosting, MarkNotSensitive, AllowSpending>;
 
 struct Approval
 {

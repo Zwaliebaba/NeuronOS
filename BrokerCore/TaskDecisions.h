@@ -39,6 +39,9 @@ namespace Neuron::BrokerCore
 inline constexpr std::uint64_t HOSTING_NANOSECONDS_MIN = NANOSECONDS_PER_SECOND * 3600 * 24;
 inline constexpr std::uint64_t HOSTING_NANOSECONDS_MAX = HOSTING_APPROVAL_NANOSECONDS_MAX;
 
+/// How far ahead of this device's clock a request to host may be dated. The runtime that asks is on the same machine.
+inline constexpr std::uint64_t REQUEST_AHEAD_NANOSECONDS_MAX = NANOSECONDS_PER_SECOND * 60 * 10;
+
 class TaskDecisions
 {
 public:

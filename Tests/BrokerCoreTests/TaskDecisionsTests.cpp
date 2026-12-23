@@ -574,6 +574,17 @@ public:
     Assert::IsTrue(answeredCount > 0 && answeredCount < STEP_COUNT, L"the power went on one side only");
   }
 
+  // Dated ahead, it would stand against a device that stops it today.
+  TEST_METHOD(ARequestFromTheFutureIsRefused)
+  {
+    Office office;
+    Encoding::HostObject hosted = office.Hosting(office.house.counter);
+    hosted.issuedAtNanoseconds = WALL_START + HOUR;
+    office.Refused(hosted, DetailOf(PCode::Detail::BadValue));
+    hosted.issuedAtNanoseconds = WALL_START + 60 * SECOND;
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(hosted));
+  }
+
   TEST_METHOD(NothingIsWithdrawnThatIsNotThere)
   {
     Office office;

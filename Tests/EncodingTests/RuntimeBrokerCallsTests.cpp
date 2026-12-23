@@ -38,7 +38,8 @@ void RequireAnswer(std::string_view _hex, const Encoding::RuntimeToBrokerAnswer&
           .evidence = Encoding::EvidencePolicy::Yours,
           .passedHandles = {},
           .values = SomeValues(),
-          .kept = {}};
+          .kept = {},
+          .task = {}};
 }
 
 [[nodiscard]] Encoding::SendCall SampleFirstSend()
@@ -49,6 +50,7 @@ void RequireAnswer(std::string_view _hex, const Encoding::RuntimeToBrokerAnswer&
   call.evidence = Encoding::EvidencePolicy::Signed;
   call.passedHandles = {PlainCapability()};
   call.kept = TwoKeptValues();
+  call.task = Name(0x79);
   return call;
 }
 
@@ -98,7 +100,8 @@ public:
   {
     using Answer = Encoding::RuntimeToBrokerAnswer;
     using Encoding::ChangeVerdict;
-    RequireAnswer(SAMPLE_HOSTS_FOUND, Done<Answer>(Encoding::HostsFound{.hosts = TwoHosts()}));
+    RequireAnswer(SAMPLE_HOSTS_FOUND,
+                  Done<Answer>(Encoding::HostsFound{.hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive}));
     RequireAnswer(SAMPLE_CAPABILITIES_FOUND,
                   Done<Answer>(Encoding::CapabilitiesFound{.view = 6, .capabilities = {Granted(), GrantedUntil()}}));
     RequireAnswer(SAMPLE_CAPABILITY_CHECKED, Done<Answer>(Encoding::CapabilityChecked{.view = 6, .granted = GrantedUntil()}));
@@ -218,6 +221,22 @@ public:
       granted.rights = rights;
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(
                                                    Encoding::CapabilityChecked{.view = 1, .granted = granted})));
+    }
+  }
+
+  TEST_METHOD(ATaskThatIsSaidIsNamed)
+  {
+    Encoding::SendCall call = SampleRead();
+    call.task = Crypto::Hash256{};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteRuntimeToBroker(call));
+  }
+
+  TEST_METHOD(ASensitivityOutsideTheListIsRefused)
+  {
+    for (const std::uint8_t number : {std::uint8_t{0}, std::uint8_t{4}})
+    {
+      const Encoding::HostsFound found{.hosts = {}, .sensitivity = static_cast<Encoding::TaskSensitivity>(number)};
+      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(found)));
     }
   }
 
