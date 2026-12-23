@@ -2,6 +2,9 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
+    <ClCompile Include="ApprovalTests.cpp" />
+    <ClCompile Include="ApproverSignatureTests.cpp" />
     <ClCompile Include="AuthorityTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
@@ -21,6 +24,7 @@
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
+    <ClCompile Include="TaskDecisionsTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Around.h" />

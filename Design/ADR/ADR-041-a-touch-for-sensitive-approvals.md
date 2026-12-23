@@ -46,7 +46,7 @@ machine you had taken out by naming the old approval. So an approval to host end
 
 - **On its end date**, which the key signs with the rest. P27 sets how long that is. Longer means fewer
   touches, and longer use of an approval you no longer want.
-- **When you withdraw it.** Taking a machine out of a hosting set ends the approval by name, and hosting
+- **When you withdraw it.** Taking a machine out of a hosting set ends the approval, and hosting
   there again takes a new touch. A device that has not heard of the withdrawal still takes the old
   approval, which is why the end date is needed as well.
 
@@ -144,7 +144,10 @@ P36 brings the security key, and P22 and P28 come before it. Until then:
 A device that is removed in the second stage is therefore removed with a software key. That shows the
 rules at work, and nothing about a touch.
 
-The formats in this section were proposed from reading the code. None has been built or tested.
+The formats in this section were proposed from reading the code. P27's part is built as
+[ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. It is built on
+two of the proposals above that the owner has not confirmed: a touch without the PIN is enough, and an approval ends with
+its key. Each is one function in `BrokerCore/ApprovalRules.h`. The rest has not been built or tested.
 
 ## What this forecloses
 

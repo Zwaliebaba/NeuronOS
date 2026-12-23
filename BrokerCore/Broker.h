@@ -26,6 +26,7 @@
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
+#include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/PeerAddress.h"
@@ -87,6 +88,7 @@ private:
     Backup backup;
     Restoring restoring;
     LiftCarrier lifts;
+    TaskDecisions tasks;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;

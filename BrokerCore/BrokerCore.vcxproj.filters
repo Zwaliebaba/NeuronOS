@@ -8,6 +8,7 @@
     <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
     <ClCompile Include="Adopting.cpp" />
     <ClCompile Include="Backup.cpp" />
@@ -46,6 +47,7 @@
     <ClCompile Include="StoredKeyEvents.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
+    <ClCompile Include="TaskDecisions.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
     <ClCompile Include="Unwrapper.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
@@ -59,6 +61,7 @@
     <ClInclude Include="Recovering.h" />
     <ClInclude Include="Restoring.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Adopting.h" />
     <ClInclude Include="Backup.h" />
@@ -98,6 +101,7 @@
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
     <ClInclude Include="TakenMessages.h" />
+    <ClInclude Include="TaskDecisions.h" />
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="Unwrapper.h" />
     <ClInclude Include="VersionCommits.h" />

@@ -575,6 +575,20 @@ public:
     {
       return false;
     }
+    return WriteAfter(_node, _object, object->heads, _chunks);
+  }
+
+  /// Writes a version with this content, in one chunk, after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           std::span<const std::uint8_t> _content)
+  {
+    return WriteAfter(_node, _object, _follows, {ChunkOf(_content)});
+  }
+
+  /// Writes a version with these chunks after these changes.
+  [[nodiscard]] bool WriteAfter(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                                const std::vector<Bytes>& _chunks)
+  {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
     {
@@ -592,7 +606,7 @@ public:
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, names, *epoch);
+    MadeChange write = author.Write(_object, _follows, names, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);

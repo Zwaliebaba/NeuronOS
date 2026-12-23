@@ -8,7 +8,9 @@
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/TaskRequests.h"
 
 #include <algorithm>
 #include <string>
@@ -77,7 +79,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
               return;
             }
             door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
-          })
+          }),
+    tasks(parts)
 {
   parts.epochs = &epochs;
   parts.restoring = &restoring;
@@ -106,6 +109,23 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   {
     watch.Look(peer);
   }
+  door.SetTasksDesk(
+    [this](std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OwnerDoor::OnAnswer&& _onAnswer)
+    {
+      tasks.Serve(_body, _deadlineNanoseconds,
+                  [onAnswer = std::move(_onAnswer)](TaskDecisions::Answered&& _answered)
+                  {
+                    Encoding::OwnerAnswer answer{.outcome = _answered.outcome, .detail = _answered.detail, .body = {}};
+                    if (_answered.results)
+                    {
+                      if (auto body = Encoding::WriteTaskAnswer(*_answered.results))
+                      {
+                        answer.body = std::move(*body);
+                      }
+                    }
+                    onAnswer(std::move(answer));
+                  });
+    });
   RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
 }
@@ -435,6 +455,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->restoring.Turn();
     m_service->lifts.Turn();
     Maintain();
+    m_service->tasks.Turn();
     m_service->committer.Turn();
     m_service->view.Turn();
     if (m_service->committer.IsLost() && !m_store->IsClosed())
@@ -703,9 +724,10 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   if (m_service)
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
-    next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(),
-                     m_service->backup.NextWakeNanoseconds(), m_service->restoring.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+    next =
+      std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
+                m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
+                m_service->restoring.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {

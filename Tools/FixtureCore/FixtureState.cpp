@@ -9,6 +9,7 @@
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/EpochKey.h"
@@ -29,6 +30,8 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -95,14 +98,24 @@ public:
   /// The signature record of `_signer` over `_subject`.
   [[nodiscard]] std::vector<std::uint8_t> Sign(const SignerKey& _signer, const Crypto::Hash256& _subject) noexcept
   {
-    std::vector<std::uint8_t> signature(_signer.key.SignatureBytes());
-    if (!_signer.key.Sign(_subject, signature))
-    {
-      m_hasFailed = true;
-      return {};
-    }
+    return Sign({&_signer}, _subject);
+  }
+  /// The same with a signature by each signer, in the order of their groups' names.
+  [[nodiscard]] std::vector<std::uint8_t> Sign(std::initializer_list<const SignerKey*> _signers, const Crypto::Hash256& _subject) noexcept
+  {
     Encoding::SignatureRecord record{.subject = _subject, .groups = {}};
-    record.groups.push_back({.keyGroup = GroupName(_signer.group), .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+    for (const SignerKey* signer : _signers)
+    {
+      std::vector<std::uint8_t> signature(signer->key.SignatureBytes());
+      if (!signer->key.Sign(_subject, signature))
+      {
+        m_hasFailed = true;
+        return {};
+      }
+      record.groups.push_back(
+        {.keyGroup = GroupName(signer->group), .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+    }
+    std::ranges::sort(record.groups, {}, &Encoding::GroupSignature::keyGroup);
     return Take(Encoding::WriteSignatureRecord(record));
   }
 
@@ -399,6 +412,19 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.app =
     create({.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = names.task, .binding = std::nullopt});
 
+  // The task is marked not sensitive, by a root key and the device that decides it (ADR-086), for as long as the
+  // installation lasts. So the edge may host its objects.
+  const std::vector<std::uint8_t> approval = builder.Take(Encoding::WriteApproval({.task = names.task,
+                                                                                   .approvedBy = builder.GroupName(root.group),
+                                                                                   .signer = signer,
+                                                                                   .position = position,
+                                                                                   .issuedAtNanoseconds = issuedAt,
+                                                                                   .after = {},
+                                                                                   .body = Encoding::MarkNotSensitive{}}));
+  names.approval = Crypto::HashOf(Crypto::HashKind::Approval, approval);
+  builder.Commit(both, {Encoding::CredentialEntry{.kind = Encoding::CredentialKind::Approval, .credential = approval},
+                        Encoding::SignatureEntry{.signatures = builder.Sign({&root, &centerWorking}, names.approval)}});
+
   // Who may host, decided by the task's deciding device.
 
   const auto host = [&](const Crypto::Hash256& _object, const Crypto::Hash256& _device) noexcept
@@ -409,7 +435,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .signer = signer,
                                              .position = position,
                                              .issuedAtNanoseconds = issuedAt,
-                                             .expiresAtNanoseconds = expiresAt};
+                                             .expiresAtNanoseconds = expiresAt,
+                                             .after = {},
+                                             .approval = _device == names.edgeDevice ? std::optional(names.approval) : std::nullopt,
+                                             .renewalOf = std::nullopt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
                          builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
   };

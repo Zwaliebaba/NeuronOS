@@ -326,6 +326,7 @@ public:
   {
     const Household house;
     const auto log = LogOf(house);
+    const Books books(house); // for its clock
     BrokerCore::CredentialBook book(*log);
     const Credential token = house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE);
     AreEqual(RecordVerdict::NotYet, TakeOne(book, token));
@@ -380,7 +381,7 @@ public:
     const Hash256 token = books.Hold(house.Token(CENTER, ObjectPrincipal(house.starter), house.counter, Encoding::RIGHT_INVOKE));
     const auto collected = books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{token, hosting}});
     Assert::IsTrue(collected.has_value());
-    Assert::AreEqual(std::size_t{4}, Held(collected).items.size()); // the token, the decision, and the certificates of both signers
+    Assert::AreEqual(std::size_t{5}, Held(collected).items.size()); // the token, the decision, its approval, and both certificates
     Assert::IsTrue(Encoding::WriteCredentials(Held(collected)).has_value());
     Assert::IsFalse(
       books.identity->credentials.Collect(house.devices[EDGE].certificateName, {Encoding::Delegation{Filled(1), {}}}).has_value());

@@ -47,6 +47,10 @@ private:
     return Sync::RecordKind::Token;
   case Encoding::CredentialKind::HostingDecision:
     return Sync::RecordKind::HostingDecision;
+  case Encoding::CredentialKind::Approval:
+    return Sync::RecordKind::Approval;
+  case Encoding::CredentialKind::Withdrawal:
+    return Sync::RecordKind::Withdrawal;
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }

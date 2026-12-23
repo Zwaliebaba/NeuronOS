@@ -36,6 +36,10 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
     return Encoding::CredentialKind::Token;
   case Sync::RecordKind::HostingDecision:
     return Encoding::CredentialKind::HostingDecision;
+  case Sync::RecordKind::Approval:
+    return Encoding::CredentialKind::Approval;
+  case Sync::RecordKind::Withdrawal:
+    return Encoding::CredentialKind::Withdrawal;
   case Sync::RecordKind::KeyEvent:
   case Sync::RecordKind::WorkingKeyCertificate:
     break;
