@@ -60,6 +60,9 @@ public:
   /// What the store or the broker told the runtime, which the core answers.
   void OnNotice(Neighbor _from, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
 
+  /// An app's work on this device wrote the object, which the store tells nobody here.
+  void OnWrittenHere(const Crypto::Hash256& _object) noexcept;
+
   /// The intents that objects have kept on this device, all of them: they are shown on the objects they belong to.
   void OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept;
 
@@ -112,6 +115,8 @@ private:
   void ListAfter(std::uint32_t _objectType, const std::optional<Crypto::Hash256>& _after) noexcept;
   void AskAboutTasks() noexcept;
   void AskSyncOf(const Crypto::Hash256& _object) noexcept;
+  /// The same where it is shown already and something about it is new.
+  void AskSyncAgain(const Crypto::Hash256& _object) noexcept;
   void OnObject(const Crypto::Hash256& _object) noexcept;
   /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
   void Gather() noexcept;

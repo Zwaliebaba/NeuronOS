@@ -178,22 +178,24 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
     return;
   }
   const Crypto::Hash256 object = changed != nullptr ? changed->object : synced->object;
-  if (const auto sync = m_sync.find(object); sync != m_sync.end())
+  if (changed != nullptr && !m_reader.IsOpen(object))
   {
-    sync->second.isStale = true;
-    AskSyncOf(object);
+    List(); // it may be another one, made while the devices were apart
   }
   if (changed != nullptr)
   {
-    if (m_reader.IsOpen(object))
-    {
-      m_reader.OnObjectChanged(object);
-    }
-    else
-    {
-      List(); // it may be another one, made while the devices were apart
-    }
+    OnWrittenHere(object);
   }
+  else
+  {
+    AskSyncAgain(object);
+  }
+}
+
+void WorkspaceHost::OnWrittenHere(const Crypto::Hash256& _object) noexcept
+{
+  AskSyncAgain(_object);
+  m_reader.OnObjectChanged(_object); // nothing, unless it is one that is read here
 }
 
 void WorkspaceHost::OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept
@@ -456,6 +458,15 @@ void WorkspaceHost::AskAboutTasks() noexcept
               AskAboutTasks();
             }
           });
+}
+
+void WorkspaceHost::AskSyncAgain(const Crypto::Hash256& _object) noexcept
+{
+  if (const auto sync = m_sync.find(_object); sync != m_sync.end())
+  {
+    sync->second.isStale = true;
+    AskSyncOf(_object);
+  }
 }
 
 void WorkspaceHost::AskSyncOf(const Crypto::Hash256& _object) noexcept

@@ -36,21 +36,30 @@ using ScreenCore::DescribedItem;
 
 constexpr std::uint64_t SEEN_NANOSECONDS_MAX = 90 * SECOND;
 
+/// Two devices of yours with a screen, and on both the view, if there is one.
+FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
+{
+  const DemonstratorComponents& components = Demonstrator();
+  const auto built = FixtureCore::BuildFixture({.seed = 1,
+                                                .issuedAtSeconds = 1'800'000'000,
+                                                .mergeComponent = components.tally,
+                                                .centralComponent = components.ledger,
+                                                .callerComponent = _view,
+                                                .helperComponents = {},
+                                                .isEdgeHome = true});
+  Assert::IsTrue(built.has_value(), L"the fixture must build");
+  return built ? *built : FixtureCore::FixtureState{};
+}
+
 const FixtureCore::FixtureState& TwoHomes()
 {
-  static const FixtureCore::FixtureState STATE = []
-  {
-    const DemonstratorComponents& components = Demonstrator();
-    const auto built = FixtureCore::BuildFixture({.seed = 1,
-                                                  .issuedAtSeconds = 1'800'000'000,
-                                                  .mergeComponent = components.tally,
-                                                  .centralComponent = components.ledger,
-                                                  .callerComponent = {},
-                                                  .helperComponents = {},
-                                                  .isEdgeHome = true});
-    Assert::IsTrue(built.has_value(), L"the fixture must build");
-    return built ? *built : FixtureCore::FixtureState{};
-  }();
+  static const FixtureCore::FixtureState STATE = TwoHomesWith({});
+  return STATE;
+}
+
+const FixtureCore::FixtureState& TwoHomesWithBoard()
+{
+  static const FixtureCore::FixtureState STATE = TwoHomesWith(Demonstrator().board);
   return STATE;
 }
 
@@ -162,6 +171,19 @@ struct Desk
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
   }
+  struct WithBoards
+  {
+  };
+  /// Someone at each, and each can open the board.
+  Desk(std::uint64_t _seed, WithBoards /*unused*/)
+    : keys(1),
+      pair(_seed, {}, TwoHomesWithBoard(), &keys)
+  {
+    for (const Side side : BOTH_SIDES)
+    {
+      pair.LaunchWithScreen(side);
+    }
+  }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
       pair(_seed, {}, TwoHomes(), &keys)
@@ -190,6 +212,13 @@ struct Desk
       }
     }
     return seen;
+  }
+  /// Whether it is said at all, also where the person would first have to scroll.
+  [[nodiscard]] bool Says(Side _side, std::string_view _words)
+  {
+    const ScreenCore::ShownPicture* picture = pair.PictureAt(_side);
+    return picture != nullptr && std::ranges::any_of(picture->Describe(), [&](const DescribedItem& _item)
+                                                     { return _item.layer == ScreenLayer::Workspace && _item.name.contains(_words); });
   }
   [[nodiscard]] bool Sees(Side _side, std::string_view _words, ScreenLayer _layer = ScreenLayer::Workspace)
   {
@@ -464,6 +493,33 @@ public:
     desk.AwaitGone(Side::Edge, "The tally", ScreenLayer::App);
     // Opened again it is another run, which reads what the last one wrote.
     desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+  }
+
+  TEST_METHOD(APressInAnAppsViewShowsOnTheOtherScreen)
+  {
+    Desk desk(10, Desk::WithBoards{});
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Open App");
+    }
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.PressLike(side, "Open App");
+      desk.Await(side, "The tally is 0", ScreenLayer::App);
+    }
+    // Apart, it is recorded where it was pressed, and said there that the other doesn't have it yet.
+    desk.pair.CutLink();
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+    Assert::IsTrue(
+      desk.pair.Simulation().RunUntil([&] { return desk.Says(Side::Edge, "Not yet synced: 1 change"); }, SEEN_NANOSECONDS_MAX));
+    Assert::IsTrue(desk.Sees(Side::Center, "The tally is 0", ScreenLayer::App));
+    desk.pair.RestoreLink();
+    desk.Await(Side::Center, "The tally is 1", ScreenLayer::App);
+    Assert::IsTrue(desk.pair.Simulation().RunUntil([&] { return !desk.Says(Side::Edge, "Not yet synced"); }, SEEN_NANOSECONDS_MAX));
+    desk.Press(Side::Center, "Record 1", ScreenLayer::App);
     desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
   }
 

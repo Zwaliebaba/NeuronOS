@@ -149,5 +149,7 @@ that nothing but the press above is a yes. `Tests/ScreenCoreTests` holds that no
 draws. `Tests/SystemTests/ScreenTests.cpp` has two installations show the same workspace, a name given apart, and each
 request of the table carried out by pressing. There too the board, compiled by ncc and run by the interpreter, is used by
 its button and by keys, and an app that hands over bytes that are no list, imitates a question, draws far beyond its
-frame and doesn't end when it is closed gets nowhere. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp` holds whose input
+frame and doesn't end when it is closed gets nowhere. A press on the
+board at one device shows on the board at the other, and until it is there the first says what is not yet synced.
+`Tests/RuntimeServiceCoreTests/AppFrameTests.cpp` holds whose input
 is whose.

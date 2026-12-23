@@ -511,6 +511,11 @@ std::vector<const KeptIntentRecord*> RuntimeCore::KeptIntents() const noexcept
   return records;
 }
 
+std::vector<Crypto::Hash256> RuntimeCore::TakeWrittenObjects() noexcept
+{
+  return std::exchange(m_writtenObjects, {});
+}
+
 std::vector<Crypto::Hash256> RuntimeCore::AppsWithViews() const noexcept
 {
   std::vector<Crypto::Hash256> apps;
@@ -1529,6 +1534,10 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
 
 void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
 {
+  if ((_serving.stagedAdd || _serving.stagedValue) && !std::ranges::contains(m_writtenObjects, _serving.object))
+  {
+    m_writtenObjects.push_back(_serving.object);
+  }
   // What became of a commit that got no answer is not known here. The caller asks again under the same intent, and is
   // then answered from the record or served from the same start.
   const StoredAnswer unknown{.outcome = PCode::Outcome::TimedOut, .detail = 0, .isWorkOwed = false, .values = {}};

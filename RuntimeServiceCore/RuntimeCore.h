@@ -224,6 +224,10 @@ public:
   /// are valid until the next call of this core.
   [[nodiscard]] std::vector<const KeptIntentRecord*> KeptIntents() const noexcept;
 
+  /// The objects that something running here may have written since this was last asked, each once. The store announces
+  /// only what came from another device.
+  [[nodiscard]] std::vector<Crypto::Hash256> TakeWrittenObjects() noexcept;
+
   /// The apps that have a view which can be opened on this device.
   [[nodiscard]] std::vector<Crypto::Hash256> AppsWithViews() const noexcept;
 
@@ -572,7 +576,8 @@ private:
     Encoding::StartedProgram program;
   };
   std::vector<ViewProgram> m_views;
-  std::uint64_t m_openView = 0; // the serving of the one that is open, or zero
+  std::vector<Crypto::Hash256> m_writtenObjects; // for `TakeWrittenObjects`
+  std::uint64_t m_openView = 0;                  // the serving of the one that is open, or zero
   bool m_isStopping = false;
   std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
   std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again

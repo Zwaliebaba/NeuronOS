@@ -427,6 +427,10 @@ bool RuntimeProgram::CarryOutputs() noexcept
   std::vector<Output> outputs = m_core.TakeOutputs();
   if (!m_isEnding)
   {
+    for (const Crypto::Hash256& object : m_core.TakeWrittenObjects())
+    {
+      m_workspace.OnWrittenHere(object);
+    }
     m_workspace.OnKeptIntents(m_core.KeptIntents());
     m_workspace.OnAppsWithViews(m_core.AppsWithViews());
     std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
