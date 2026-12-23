@@ -122,7 +122,7 @@ def prepare(configuration, output):
   made = int(time.time())
   (output / "Time.txt").write_text(f"{made}\n", encoding="ascii")
   center, edge = (demonstrator.Side(role, folders[role], 0, 0) for role in ("center", "edge"))
-  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, built), "--time", str(made)]
+  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, built), "--both-ways", "--time", str(made)]
   if subprocess.run(fixture, check=False).returncode != 0:
     raise Failure("the two installations could not be written. The line above that begins with Fixture says why")
   for script in SCRIPTS:
@@ -208,15 +208,16 @@ def rehearse(archive):
       edge = start(edge_side, ["--unattended"])
       if not edge.wait_for("the link is whole", demonstrator.START_SECONDS_MAX + demonstrator.STEP_SECONDS_MAX):
         raise Failure("the edge did not come to restoring the link")
-      if link.dropped_count == 0 or any(line is not None and "ledger: " in line for line in center.lines):
+      # The center's own caller posts at once. The edge's post is the second, and only the whole link lets it through.
+      if link.dropped_count == 0 or any(line is not None and "ledger: posted 1, total 2" in line for line in center.lines):
         raise Failure("the link was not what kept the two apart")
       link.is_cut = False
       if edge.finish() != 0:
         raise Failure("the edge's part failed")
       if center.finish("stop") != 0:
         raise Failure("the center's part failed")
-      if not any(line is not None and "the ledger was posted to 1 time(s)" in line for line in center.lines):
-        raise Failure("the ledger was not posted to exactly once")
+      if not any(line is not None and "the ledger was posted to 2 time(s)" in line for line in center.lines):
+        raise Failure("the ledger was not posted to once for each machine's write")
 
       # Backup and recovery. The first machine's gates go straight to the second's: nothing is cut here.
       first = f"127.0.0.1:{center_side.own_port}"

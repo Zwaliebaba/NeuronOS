@@ -40,6 +40,25 @@ void RequireLines(const SimulatedPair& _pair, Side _side, std::string_view _part
   }
 }
 
+/// The demonstrator's installations, but with the caller started on both machines.
+const FixtureCore::FixtureState& BothWaysFixture()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    const DemonstratorComponents& components = Demonstrator();
+    const auto built = FixtureCore::BuildFixture({.seed = 1,
+                                                  .issuedAtSeconds = 1'800'000'000,
+                                                  .mergeComponent = components.tally,
+                                                  .centralComponent = components.ledger,
+                                                  .callerComponent = components.caller,
+                                                  .helperComponents = {},
+                                                  .isBothWays = true});
+    Assert::IsTrue(built.has_value(), L"the fixture must build");
+    return built ? *built : FixtureCore::FixtureState{};
+  }();
+  return STATE;
+}
+
 void RequireReconciled(const SimulatedPair& _pair)
 {
   RequireLines(_pair, Side::Center, "ledger: ", {"ledger: posted 1, total 1"});
@@ -95,6 +114,36 @@ public:
       // Whatever would send it a second time has had its chance by then.
       pair.Simulation().RunFor(120 * SECOND);
       RequireReconciled(pair);
+    }
+  }
+
+  TEST_METHOD(AWriteOfEachMachineReachesTheOther)
+  {
+    for (std::uint64_t seed = 1; seed <= SEED_COUNT; ++seed)
+    {
+      SimulatedPair pair(seed, {}, BothWaysFixture());
+      pair.CutLink();
+      pair.LaunchBoth();
+      pair.RequireSaid(Side::Edge, "caller: the object is ", 30 * SECOND);
+      pair.RequireSaid(Side::Center, CALLER_IS_DONE, 30 * SECOND);
+      pair.Simulation().RunFor(20 * SECOND);
+      // Cut apart, each has its own write and not the other's.
+      RequireLines(pair, Side::Center, "caller: ",
+                   {"caller: read: done, the tally is 0", "caller: record: done, the tally is 1", "caller: read: done, the tally is 1"});
+      RequireLines(pair, Side::Center, "ledger: ", {"ledger: posted 1, total 1"});
+      if (!pair.HasSaid(Side::Edge, "caller: read: done, the tally is 0") || pair.HasSaid(Side::Edge, "the tally is 2"))
+      {
+        pair.Fail("the edge saw the center's write over a cut link");
+      }
+
+      pair.RestoreLink();
+      pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+      if (!pair.HasSaid(Side::Edge, "caller: read: done, the tally is 2"))
+      {
+        pair.Fail("the center's write did not reach the edge");
+      }
+      pair.Simulation().RunFor(120 * SECOND);
+      RequireLines(pair, Side::Center, "ledger: ", {"ledger: posted 1, total 1", "ledger: posted 1, total 2"});
     }
   }
 

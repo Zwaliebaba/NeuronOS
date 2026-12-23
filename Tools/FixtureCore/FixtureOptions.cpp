@@ -76,6 +76,15 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
     {
       return std::unexpected("a double quote is not closed, or something follows it at once");
     }
+    if (option == "--both-ways")
+    {
+      if (options.isBothWays)
+      {
+        return std::unexpected("there is an option that is unknown, or given twice");
+      }
+      options.isBothWays = true;
+      continue;
+    }
     SkipSpaces(_commandLine);
     if (_commandLine.empty() || !TakeWord(_commandLine, value) || value.empty())
     {
@@ -112,6 +121,10 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
   if (options.centerFolder == options.edgeFolder)
   {
     return std::unexpected("--center and --edge are two folders");
+  }
+  if (options.isBothWays && options.callerComponent.empty())
+  {
+    return std::unexpected("--both-ways needs --caller");
   }
   options.seed = *seed;
   options.issuedAtSeconds = issuedAt.value_or(0);

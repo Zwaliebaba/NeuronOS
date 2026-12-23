@@ -116,6 +116,9 @@ CheckNetIsolation.exe LoopbackExempt -d -p=<S-1-15-2-...>
 One machine runs the center, the other the edge. A package is made on the first and copied to the second. After the
 demonstrator comes [backup and recovery](#backup-and-recovery), on the same two machines.
 
+Here **both machines write**, unlike the demonstrator on one machine: each records one amount while they are cut
+apart, and each then receives the other's.
+
 **What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug on
 Windows Server 2025. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
 firewall does not filter a machine's traffic to itself. So the firewall rules below are added and removed there, and
@@ -154,6 +157,7 @@ gate can act as the other installation.
    ```
 
    It prints `center | Launcher: the installation is running.` and `> the center listens on ... Now start the edge.`
+   Its own caller records one amount: `caller: record: done, the tally is 1` and `ledger: posted 1, total 1`.
 
 4. **Second machine**, the same way:
 
@@ -162,14 +166,15 @@ gate can act as the other installation.
    ```
 
    It prints `edge | Launcher: the installation is running.`, `> the link is cut.`, and after a few seconds the
-   caller's lines, ending in `caller: the object is not yet synced, writes owed: 1`. The first machine prints nothing
-   from `ledger`.
+   caller's lines, ending in `caller: the object is not yet synced, writes owed: 1`. Its tally is 1, its own write:
+   the center's has not reached it, and the first machine prints no second line from `ledger`.
 
-5. On the second machine type `restore`, within two minutes. The first prints `ledger: posted 1, total 1` once. The
-   second prints `caller: the object is synced, writes owed: 0` and `program 1 ended with status 0`.
+5. On the second machine type `restore`, within two minutes. The first prints `ledger: posted 1, total 2`: the
+   edge's write arrived. The second prints `caller: the object is synced, writes owed: 0`,
+   `caller: read: done, the tally is 2`, which is the center's write arriving, and `program 1 ended with status 0`.
 
 6. Type `stop` on the second machine, then on the first. Each prints `stopped with status 0`, and the first also
-   `the ledger was posted to 1 time(s)`.
+   `the ledger was posted to 2 time(s)`.
 
 Every run starts from the package's installations again, so start both afresh each time.
 

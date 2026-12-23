@@ -32,6 +32,7 @@ struct FixtureOptions
   std::string mergeComponent;
   std::string centralComponent;
   std::string callerComponent; // empty where none was given
+  bool isBothWays = false;     // --both-ways, which takes no value: the central machine starts the caller too
 };
 
 /// The options of `_commandLine`, which is without the program's name, or why they can't be taken.

@@ -50,6 +50,7 @@ INSTALLATIONS = {"center": (("center", 0),), "edge": (("edge", 0),), "nodes": ((
 NODE_PORTS = (200, 300)
 SEED = 1
 PORT_DEFAULT = 4100
+BOTH_WRITES = "caller: read: done, the tally is 2"  # one write of each machine, as the edge reads them
 BACKUP_SECONDS_MAX = 600
 RECOVERY_SECONDS_MAX = 900
 RULE_GROUP = "NeuronCore two-machine test"
@@ -246,8 +247,10 @@ def watch_edge(edge, peer):
     raise Failure("the edge synced over a cut link")
   set_cut(peer, False)
   note("the link is whole")
-  if not edge.wait_for(demonstrator.CALLER_ENDED + " 0", demonstrator.STEP_SECONDS_MAX) or edge.count(demonstrator.SYNCED) != 1:
+  if not edge.wait_for(demonstrator.CALLER_ENDED + " 0", demonstrator.STEP_SECONDS_MAX) or edge.count(demonstrator.SYNCED) == 0:
     raise Failure("the edge did not say that it is synced and owes nothing")
+  if edge.count(BOTH_WRITES) == 0:
+    raise Failure("the center's write did not reach the edge")
 
 
 def prepare_role(role, halves, nodes):
