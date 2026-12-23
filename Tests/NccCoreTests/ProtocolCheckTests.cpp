@@ -707,6 +707,24 @@ int main(void)
 )C");
   }
 
+  TEST_METHOD(ALookUpLeavesTheHandleWhereItsWriteLeads)
+  {
+    AssertAccepted(R"C(int main(void)
+{
+  (void)SafeOpen(S, 1);
+  (void)NC_LOOK_UP(SafeOpen(S, 1));
+  (void)SafeRead(S, 1);
+  return 0;
+}
+)C");
+    AssertRefused(R"C(int main(void)
+{
+  (void)NC_LOOK_UP(SafeBreak(S, 1)); /*X*/
+  return 0;
+}
+)C");
+  }
+
   TEST_METHOD(ARetryOfAWriteNoReachableStateAllowsIsRefused)
   {
     AssertRefused(R"C(int main(void)

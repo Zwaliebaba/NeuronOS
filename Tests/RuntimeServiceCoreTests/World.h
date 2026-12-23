@@ -290,7 +290,8 @@ struct AppCall
   std::uint32_t operation = 0;
   std::vector<std::uint8_t> values;
   bool isSplittable = false;
-  bool isRetry = false; // the call before it, asked for again as the same write
+  /// A retry asks again for the last call through its handle as the same write, and a lookup asks what became of it.
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
 };
 
 struct AppReturn
@@ -319,6 +320,7 @@ struct FakeInstance
   Encoding::EnterInstance entered;
   std::vector<AppReply> replies;
   std::uint64_t splittableCount = 0;
+  std::map<std::uint64_t, std::uint64_t> lastNumbers; // of the last call through each handle that was no retry and no lookup
 };
 
 /// What an instance does next in the operation it is in: a call out, or the end of the operation.
@@ -364,14 +366,23 @@ private:
 public:
   // What a test turns.
   bool isLinkUp = true;
-  std::uint64_t sendCount = 0;         // of the calls the broker was asked to send, over all runs
-  std::set<std::uint64_t> lostReplies; // which of them arrive and are served, while their answer never comes back
-  std::set<std::uint64_t> downSends;   // which of them find no way to the other machine
-  std::set<std::uint64_t> lateSends;   // which of them are answered only after the instance's own call has timed out
-  std::set<std::uint64_t> conflicts;   // which commits of a version find that the heads moved
+  std::uint64_t sendCount = 0;                   // of the calls the broker was asked to send, over all runs
+  std::set<std::uint64_t> lostReplies;           // which of them arrive and are served, while their answer never comes back
+  std::set<std::uint64_t> downSends;             // which of them find no way to the other machine
+  std::map<std::uint64_t, AppReply> sendAnswers; // which of them get this answer and do nothing
+  std::set<std::uint64_t> lateSends;             // which of them are answered only after the instance's own call has timed out
+  std::set<std::uint64_t> conflicts;             // which commits of a version find that the heads moved
   std::uint64_t commitCount = 0;
-  std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
-  bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
+  std::set<std::uint64_t> lostWrites; // which writes of the runtime's to the store are made and never answered
+  std::set<std::uint64_t> lateWrites; // and which are made only long after they ended without an answer
+  std::uint64_t writeCount = 0;
+  // Calls the broker hands back because they are for this machine, counted as they are asked for.
+  std::uint64_t localSendCount = 0;
+  std::set<std::uint64_t> lostLocalReplies;    // served, while the answer never comes back
+  std::set<std::uint64_t> lateLocalSends;      // on their way for so long that nobody waits for the answer any more
+  std::vector<Encoding::ServeCall> localCalls; // every one, in order
+  std::uint32_t epochEndedCount = 0;           // how many commits of a version the broker refuses because the epoch has ended
+  bool isReadKeyRefused = false;               // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;
@@ -393,7 +404,11 @@ public:
   // What does not.
   std::set<std::uint64_t> instances;
   std::vector<std::string> console;
-  std::vector<Encoding::StartInstance> started; // every instance, in order, as it was told to start
+  std::vector<Encoding::StartInstance> started;                // every instance, in order, as it was told to start
+  Crypto::Hash256 programIntent{};                             // what the caller runs under
+  std::uint64_t recordEnterCount = 0;                          // how often an instance entered the tally's Record
+  std::uint64_t startingCallCount = 0;                         // how many calls came for that may start it, which a lookup may not
+  std::map<std::uint64_t, std::vector<AppReply>> toldToCaller; // every answer the caller's component got, by its call's number
 
   /// Every process of the installation ended and started again.
   void Restart() noexcept;

@@ -557,7 +557,7 @@ public:
     Assert::AreEqual(RejectedFor(Detail::Unresolved), group.Returns(0, 3, {2, 1}));
     CallsOut(group, 2, {1, WAIT});
     const Runtime::OutgoingCall again = group.Instance().PendingCall();
-    Assert::IsTrue(again.isRetry);
+    Assert::IsTrue(again.attempt == PCode::CallAttempt::Retry);
     Assert::AreEqual(std::uint32_t{0}, again.componentIndex);
     Assert::AreEqual(std::uint64_t{1}, again.entryNumber);
     Assert::AreEqual(DONE, Answer(group, Outcome::Done));

@@ -694,6 +694,15 @@ public:
     retry.purpose = Encoding::Retry{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY};
     Assert::IsTrue(scene.machine.Ask(0, retry).outcome == Outcome::Done);
     Assert::AreEqual(before + 1, scene.Store().Number()); // a retry has no number of its own
+
+    Encoding::SendCall lookUp = scene.Send();
+    lookUp.purpose =
+      Encoding::LookUp{.intent = Filled(5), .endsAtNanoseconds = WALL_START + DAY, .boundTo = scene.house.devices[CENTER].name};
+    Assert::IsTrue(scene.machine.Ask(0, lookUp).outcome == Outcome::Done);
+    Assert::AreEqual(before + 1, scene.Store().Number()); // and neither has a question
+    Assert::IsTrue(Encoding::ReadCallRecord(scene.LastCall().call)->purpose == lookUp.purpose);
+    lookUp.kept = scene.FirstSend().kept;
+    Refused(scene.machine.Ask(0, lookUp), DetailOf(Detail::BadValue)); // which leaves nothing to keep
   }
 
   TEST_METHOD(ACallThatCannotLeaveUsesNoNumber)

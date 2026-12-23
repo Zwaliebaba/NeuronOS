@@ -27,14 +27,15 @@ struct Reply
 {
   PCode::Outcome outcome = PCode::Outcome::Done;
   std::vector<std::uint8_t> results;
+  PCode::Detail detail = PCode::Detail::None;
 };
 
-/// A call of a provided interface: "Interface.operation" by the operation's place, and whether it was a retry.
+/// A call of a provided interface: "Interface.operation" by the operation's place, and how it was made.
 struct Asked
 {
   std::string call;
   std::vector<std::uint8_t> message;
-  bool isRetry = false;
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
 };
 
 struct Demonstrated
@@ -140,11 +141,13 @@ Demonstrated RunApp(std::string_view _app, std::string_view _exported, std::uint
       Assert::IsTrue(instance->AnswerPending(PCode::Outcome::Done, 0, {}) == Runtime::AnswerStatus::Delivered);
       continue;
     }
-    Asked asked{interfaceName + "." + std::to_string(call.operation), {call.message.begin(), call.message.end()}, call.isRetry};
+    Asked asked{interfaceName + "." + std::to_string(call.operation), {call.message.begin(), call.message.end()}, call.attempt};
     run.calls.push_back(asked);
     Assert::IsTrue(run.calls.size() < 100, L"the app goes on for ever");
     const Reply reply = _reply(asked);
-    Assert::IsTrue(instance->AnswerPending(reply.outcome, 0, reply.results) == Runtime::AnswerStatus::Delivered, L"the answer is taken");
+    Assert::IsTrue(instance->AnswerPending(reply.outcome, static_cast<std::uint32_t>(reply.detail), reply.results) ==
+                     Runtime::AnswerStatus::Delivered,
+                   L"the answer is taken");
   }
 }
 
@@ -153,7 +156,8 @@ std::string Calls(const Demonstrated& _run)
   std::string calls;
   for (const Asked& asked : _run.calls)
   {
-    calls += asked.call + (asked.isRetry ? " again;" : ";");
+    calls += asked.call;
+    calls += asked.attempt == PCode::CallAttempt::First ? ";" : asked.attempt == PCode::CallAttempt::Retry ? " again;" : " looked up;";
   }
   return calls;
 }
@@ -240,6 +244,54 @@ public:
       });
     Assert::AreEqual(std::string("Tally.1;Tally.0;Tally.0 again;Tally.1;NcWatch.0;Tally.1;"), Calls(run));
     Assert::IsTrue(run.console.find("caller: record: timed out\ncaller: record: done, the tally is 1\n") != std::string::npos);
+  }
+
+  TEST_METHOD(ARecordThatNeedsCheckingIsLookedUp)
+  {
+    int recordCount = 0;
+    const Demonstrated run = RunCaller(
+      [&recordCount](const Asked& _asked) -> Reply
+      {
+        if (_asked.call == "Tally.0")
+        {
+          ++recordCount;
+          return recordCount == 1 ? Reply{PCode::Outcome::NeedsChecking, {}} : Recorded(1, 0);
+        }
+        return _asked.call == "Tally.1" ? Reply{PCode::Outcome::Done, Number(1)} : State(1, 0, 0);
+      });
+    Assert::AreEqual(std::string("Tally.1;Tally.0;Tally.0 looked up;Tally.1;NcWatch.0;Tally.1;"), Calls(run));
+    Assert::IsTrue(run.console.find("caller: record: needs checking\ncaller: record: done, the tally is 1\n") != std::string::npos);
+  }
+
+  TEST_METHOD(ARecordThatNeverHappenedIsMadeAnew)
+  {
+    int recordCount = 0;
+    const Demonstrated run = RunCaller(
+      [&recordCount](const Asked& _asked) -> Reply
+      {
+        if (_asked.call == "Tally.0")
+        {
+          ++recordCount;
+          return recordCount == 1   ? Reply{PCode::Outcome::NeedsChecking, {}}
+                 : recordCount == 2 ? Reply{PCode::Outcome::NotCommitted, {}, PCode::Detail::NeverHappened}
+                                    : Recorded(1, 0);
+        }
+        return _asked.call == "Tally.1" ? Reply{PCode::Outcome::Done, Number(1)} : State(1, 0, 0);
+      });
+    Assert::AreEqual(std::string("Tally.1;Tally.0;Tally.0 looked up;Tally.0;Tally.1;NcWatch.0;Tally.1;"), Calls(run));
+    Assert::AreEqual(std::uint64_t{0}, ReadLittle(run.answer, 0, 4), L"status");
+  }
+
+  TEST_METHOD(ARecordThatStaysUnknownIsNotMadeAgain)
+  {
+    const Demonstrated run = RunCaller(
+      [](const Asked& _asked) -> Reply
+      {
+        return _asked.call == "Tally.0" ? Reply{PCode::Outcome::NeedsChecking, {}, PCode::Detail::StillUnknown}
+                                        : Reply{PCode::Outcome::Done, Number(1)};
+      });
+    Assert::AreEqual(std::string("Tally.1;Tally.0;Tally.0 looked up;"), Calls(run));
+    Assert::AreEqual(std::uint64_t{1}, ReadLittle(run.answer, 0, 4), L"status");
   }
 
   TEST_METHOD(TheCallerGivesUpOnAnObjectThatNeverSettles)

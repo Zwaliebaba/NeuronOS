@@ -46,7 +46,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.U64(_note.callNumber);
   _archive.Hash(_note.fingerprint);
-  Encoding::DescribeName(_archive, _note.receiver);
+  _archive.Optional(_note.receiver, [&_archive](auto& _receiver) { Encoding::DescribeName(_archive, _receiver); });
+  _archive.U64(_note.endsAtNanoseconds);
+  _archive.Optional(_note.told,
+                    [&_archive](auto& _told)
+                    {
+                      Encoding::DescribeOutcome(_archive, _told.outcome);
+                      _archive.U32(_told.detail);
+                      _archive.Require(PCode::EffectOf(_told.outcome) == PCode::Effect::None, Encoding::EncodingFault::Contradiction);
+                    });
+  _archive.Require(_note.receiver.has_value() || _note.told.has_value(), Encoding::EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ActivationRecord>& _record) noexcept

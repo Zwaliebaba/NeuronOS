@@ -605,6 +605,7 @@ VerifyFault Component::VerifyInstruction(std::uint64_t _word, const PCode::Funct
 
   case PCode::Opcode::CallI:
   case PCode::Opcode::RetryI:
+  case PCode::Opcode::LookUpI:
   {
     const std::uint32_t interfaceIndex = k >> 16u;
     const std::uint32_t operationIndex = k & 0xFFFFu;

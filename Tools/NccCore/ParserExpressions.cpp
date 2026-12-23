@@ -1541,11 +1541,11 @@ Result<ExprId> ParserState::ParseImport()
   return NewExpr(expr);
 }
 
-Result<ExprId> ParserState::ParseRetry()
+Result<ExprId> ParserState::ParseAttempt(PCode::CallAttempt _attempt)
 {
-  // `__nc_retry ( call )`, which Nc.h's `NC_RETRY` becomes (ADR-047). It is the call itself, marked, so its value and its
-  // type are the call's. Only a write across a splittable link can be left with an outcome to resolve, so a retry of
-  // anything else could only ever be answered "nothing to retry".
+  // `__nc_retry ( call )` and `__nc_look_up ( call )`, which Nc.h's `NC_RETRY` and `NC_LOOK_UP` become (ADR-047, ADR-116). It
+  // is the call itself, marked, so its value and its type are the call's. Only a write across a splittable link can be
+  // left with an outcome to resolve, so of anything else either could only ever be answered "nothing to retry".
   const Place place = Take().place;
   if (const Result<Place> open = Expect(Punctuator::LeftParenthesis); !open)
   {
@@ -1560,11 +1560,13 @@ Result<ExprId> ParserState::ParseRetry()
   {
     return Failure(close.error());
   }
-  if (!IsSplittableWrite(*call))
+  // One call is made one way: a lookup of a retry would be neither.
+  Expr& marked = m_program.expressions[*call];
+  if (!IsSplittableWrite(*call) || (marked.attempt != PCode::CallAttempt::First && marked.attempt != _attempt))
   {
     return Fault(CompileFault::BadRetry, place);
   }
-  m_program.expressions[*call].isRetry = true;
+  marked.attempt = _attempt;
   return call;
 }
 
@@ -2014,7 +2016,11 @@ Result<ExprId> ParserState::ParseLeaf()
     }
     if (token.text == "__nc_retry")
     {
-      return ParseRetry();
+      return ParseAttempt(PCode::CallAttempt::Retry);
+    }
+    if (token.text == "__nc_look_up")
+    {
+      return ParseAttempt(PCode::CallAttempt::LookUp);
     }
     if (token.text == "_Generic")
     {

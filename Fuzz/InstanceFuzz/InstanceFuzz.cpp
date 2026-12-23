@@ -49,6 +49,7 @@ namespace Neuron::InstanceFuzz
 namespace
 {
 
+using PCode::CallAttempt;
 using PCode::Detail;
 using PCode::Effect;
 using PCode::InterfaceDescription;
@@ -178,7 +179,7 @@ private:
          _left.providedIndex == _right.providedIndex && _left.tag == _right.tag && _left.operation == _right.operation &&
          std::ranges::equal(_left.message, _right.message) && SameHandles(_left.handles, _right.handles) &&
          _left.waitNanoseconds == _right.waitNanoseconds && _left.entryNumber == _right.entryNumber &&
-         _left.callNumber == _right.callNumber && _left.isRetry == _right.isRetry;
+         _left.callNumber == _right.callNumber && _left.attempt == _right.attempt;
 }
 
 [[nodiscard]] bool SameResult(const Runtime::RunResult& _left, const Runtime::RunResult& _right) noexcept
@@ -430,7 +431,7 @@ private:
   void BeginEntry(std::uint64_t _deadlineNanoseconds) noexcept
   {
     ++m_entryNumber;
-    m_callCount = 0;
+    m_writeCount = 0;
     m_hasSentWrite = false;
     m_deadlineNanoseconds = _deadlineNanoseconds;
   }
@@ -695,26 +696,28 @@ private:
     }
 
     const auto write = m_unresolved.find(call.tag);
-    Require(call.isRetry == (write != m_unresolved.end()));
+    const bool isFirst = call.attempt == CallAttempt::First;
+    Require(isFirst == (write == m_unresolved.end()));
     for (const PassedHandle& handle : call.handles)
     {
       RequireHeld(handle.binding);
-      Require(call.isRetry || handle.binding.target == ImportTarget::Component || !m_unresolved.contains(handle.binding.tag));
+      Require(!isFirst || handle.binding.target == ImportTarget::Component || !m_unresolved.contains(handle.binding.tag));
     }
     if (description.linkKind != LinkKind::Splittable)
     {
-      Require(!call.isRetry && call.waitNanoseconds == 0 && call.entryNumber == 0 && call.callNumber == 0);
+      Require(isFirst && call.waitNanoseconds == 0 && call.entryNumber == 0 && call.callNumber == 0);
     }
-    else if (call.isRetry)
+    else if (!isFirst)
     {
-      Require(write->second.isRetryAllowed && write->second.operation == call.operation);
+      // Asked again while that is allowed, and only asked about once it is not.
+      Require(write->second.isRetryAllowed == (call.attempt == CallAttempt::Retry) && write->second.operation == call.operation);
       Require(write->second.entryNumber == call.entryNumber && write->second.callNumber == call.callNumber);
       Require(std::ranges::equal(write->second.message, call.message) && SameHandles(write->second.handles, call.handles));
     }
     else
     {
-      Require(call.entryNumber == m_entryNumber && call.callNumber == m_callCount);
-      ++m_callCount;
+      Require(call.entryNumber == m_entryNumber && call.callNumber == m_writeCount);
+      m_writeCount += description.operations[call.operation].kind == PCode::OperationKind::Write ? 1 : 0;
     }
     CheckDeadline(description, call);
   }
@@ -742,7 +745,7 @@ private:
     constexpr std::uint8_t OUTCOME_CHOICES = 32;
     const std::uint8_t chosen = m_input.TakeU8() % OUTCOME_CHOICES;
     const auto outcome = chosen <= PCode::OUTCOME_LAST + 1 ? static_cast<Outcome>(chosen) : Outcome::Done;
-    const std::uint32_t detail = m_input.TakeU8() % 16u;
+    const std::uint32_t detail = m_input.TakeU8() % 32u;
     const bool isOutcome = chosen != 0 && chosen != PCode::OUTCOME_LAST + 1;
     MadeValues made;
     if ((isOutcome && PCode::EffectOf(outcome) == Effect::Done) || IsOdd(m_input))
@@ -751,6 +754,12 @@ private:
     }
 
     const AnswerStatus status = AnswerBoth(outcome, detail, made);
+    if (call.attempt == CallAttempt::LookUp && status == AnswerStatus::Delivered)
+    {
+      // Three answers, and nothing else frees the handle or is told to the component.
+      Require(PCode::EffectOf(outcome) == Effect::Done || outcome == Outcome::NeedsChecking ||
+              (outcome == Outcome::NotCommitted && detail == static_cast<std::uint32_t>(Detail::NeverHappened)));
+    }
     const Effect effect = PCode::EffectOf(outcome);
     if (!isOutcome)
     {
@@ -768,15 +777,17 @@ private:
     }
     else
     {
-      Require(m_answered.isRetry);
+      Require(m_answered.attempt != CallAttempt::First);
     }
     if (status == AnswerStatus::Delivered)
     {
       Note(outcome);
       return;
     }
-    // *Rejected* without a detail says that nothing happened, and speaks of the write as well as of the attempt.
-    const Outcome refusal = m_answered.isRetry && (detail & 1u) != 0 ? Outcome::NeedsChecking : Outcome::Rejected;
+    // *Rejected* without a detail says that nothing happened, and speaks of the write as well as of the attempt. It is no
+    // answer to a lookup, which may have been turned away itself.
+    const bool isUnknown = m_answered.attempt == CallAttempt::LookUp || (m_answered.attempt == CallAttempt::Retry && (detail & 1u) != 0);
+    const Outcome refusal = isUnknown ? Outcome::NeedsChecking : Outcome::Rejected;
     Require(AnswerBoth(refusal, 0, {}) == AnswerStatus::Delivered);
     Note(refusal);
   }
@@ -785,7 +796,7 @@ private:
   {
     // The call's message is the instance's, and gone once it is answered.
     const Runtime::OutgoingCall call = Whole().PendingCall();
-    m_answered = Answered{.tag = call.tag, .providedIndex = call.providedIndex, .isRetry = call.isRetry};
+    m_answered = Answered{.tag = call.tag, .providedIndex = call.providedIndex, .attempt = call.attempt};
     m_answeredWrite = Write{.operation = call.operation,
                             .message = {call.message.begin(), call.message.end()},
                             .handles = {call.handles.begin(), call.handles.end()},
@@ -805,7 +816,7 @@ private:
     else
     {
       Require(Whole().State() == InstanceState::CallingOut && Whole().StepCount() == stepsBefore && m_whole.memories == memoriesBefore);
-      Require(after.tag == call.tag && after.operation == m_answeredWrite.operation && after.isRetry == m_answered.isRetry);
+      Require(after.tag == call.tag && after.operation == m_answeredWrite.operation && after.attempt == m_answered.attempt);
       Require(std::ranges::equal(after.message, m_answeredWrite.message) && SameHandles(after.handles, m_answeredWrite.handles));
     }
     RequireAgreement();
@@ -821,7 +832,8 @@ private:
     const bool isWrite = operation.kind == PCode::OperationKind::Write;
     if (isWrite && description.linkKind == LinkKind::Splittable)
     {
-      m_hasSentWrite = m_hasSentWrite || (_outcome != Outcome::Unreachable && _outcome != Outcome::WaitingForApproval);
+      m_hasSentWrite = m_hasSentWrite || (m_answered.attempt != CallAttempt::LookUp && _outcome != Outcome::Unreachable &&
+                                          _outcome != Outcome::WaitingForApproval);
       if (effect == Effect::Unknown)
       {
         m_answeredWrite.isRetryAllowed = _outcome != Outcome::NeedsChecking;
@@ -850,7 +862,7 @@ private:
   {
     std::uint64_t tag = 0;
     std::uint32_t providedIndex = 0;
-    bool isRetry = false;
+    CallAttempt attempt = CallAttempt::First;
   };
 
   const Component& m_component;
@@ -867,7 +879,7 @@ private:
 
   // What the calls into the instance and out of it say it must do from here.
   std::uint64_t m_entryNumber = 0;
-  std::uint64_t m_callCount = 0;
+  std::uint64_t m_writeCount = 0;
   std::uint64_t m_deadlineNanoseconds = Runtime::DEADLINE_NONE;
   bool m_hasSentWrite = false;
   std::map<std::uint64_t, Write> m_unresolved; // by the tag of the handle

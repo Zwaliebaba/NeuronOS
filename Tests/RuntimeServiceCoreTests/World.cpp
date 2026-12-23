@@ -16,6 +16,7 @@ namespace
 {
 
 constexpr std::uint32_t LEDGER_POST = 0;
+constexpr std::uint32_t READ_OPERATION = 1; // of every interface here that has a write and a read
 
 template <class Answer> [[nodiscard]] Answer Refused(PCode::Outcome _outcome, Encoding::ServiceDetail _detail) noexcept
 {
@@ -72,6 +73,7 @@ void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
                                    .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
                                    .arguments = {'c', 0},
                                    .imports = std::move(_imports)};
+  programIntent = RuntimeServiceCore::ProgramIntent(program, 1);
   kept[Encoding::STARTED_PROGRAMS_NAME] =
     Encoding::WriteStartedPrograms({.programs = {std::move(program)}}).value_or(std::vector<std::uint8_t>{});
 }
@@ -96,6 +98,7 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   {
     kept[value.name] = value.bytes;
   }
+  ++localSendCount;
   Encoding::ServeCall call;
   call.callerDevice = EDGE;
   call.caller = _send.caller;
@@ -105,6 +108,11 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   call.purpose = _send.purpose;
   call.fingerprint = Crypto::HashOf(Crypto::HashKind::Request, _send.values);
   call.values = _send.values;
+  if (const auto* lookUp = std::get_if<Encoding::LookUp>(&_send.purpose))
+  {
+    call.isBoundHere = lookUp->boundTo == EDGE;
+  }
+  localCalls.push_back(call);
   return call;
 }
 
@@ -201,16 +209,22 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
   {
+    // A retry and a lookup carry the numbers of the call they are about, and take none of their own (ADR-046, ADR-116).
+    const bool isFirst = call->attempt == PCode::CallAttempt::First;
     Encoding::CallOut callOut{.handle = call->handle,
                               .operation = call->operation,
-                              .isRetry = call->isRetry,
+                              .attempt = call->attempt,
                               .entryNumber = call->isSplittable ? 1u : 0u,
-                              .callNumber =
-                                call->isRetry && _instance.splittableCount != 0 ? _instance.splittableCount - 1 : _instance.splittableCount,
+                              .callNumber = isFirst ? _instance.splittableCount : _instance.lastNumbers[call->handle],
                               .passedHandles = {},
                               .values = call->values};
-    // A retry carries the numbers of the call it repeats and takes none of its own (ADR-046).
-    _instance.splittableCount += call->isSplittable && !call->isRetry ? 1 : 0;
+    if (call->isSplittable && isFirst)
+    {
+      // A read is not counted (ADR-116): only the watch and the ledger's total are read across a link here.
+      _instance.lastNumbers[call->handle] = _instance.splittableCount;
+      const bool isRead = (_instance.component == CALLER_COMPONENT && call->handle == WATCH_HANDLE) || call->operation == READ_OPERATION;
+      _instance.splittableCount += isRead ? 0 : 1;
+    }
     return callOut;
   }
   _instance.isEntered = false;
@@ -604,6 +618,10 @@ std::optional<Encoding::RuntimeToBrokerAnswer> World::Send(const Encoding::SendC
   {
     ledger.sawWrongReceiver = true;
     return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NotAHost);
+  }
+  if (const auto said = sendAnswers.find(sendCount); said != sendAnswers.end())
+  {
+    return Answer{.outcome = said->second.outcome, .detail = said->second.detail, .results = std::nullopt};
   }
   std::int64_t total = ledger.total;
   if (_send.operation == LEDGER_POST)

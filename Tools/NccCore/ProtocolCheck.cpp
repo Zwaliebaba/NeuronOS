@@ -26,7 +26,7 @@ constexpr std::uint32_t WALK_DEPTH_MAX = 8 * NESTING_DEPTH_MAX;
 enum class ActionKind : std::uint8_t
 {
   Followed,     // an operation on the import's own handle: checked, and moves the handle's state
-  Retried,      // the same under NC_RETRY: it repeats a write made in a state the handle had earlier
+  Retried,      // the same under NC_RETRY or NC_LOOK_UP: it is about a write made in a state the handle had earlier
   Havoc,        // leaves one interface's handle in any state its protocol can reach
   HavocAll,     // the same for every import
   CallFunction, // the same for each interface the function may call
@@ -208,7 +208,8 @@ private:
     const bool isFollowed = _call.argumentCount > 0 && ImportOf(m_program.arguments[_call.argumentFirst]) == place.interfaceIndex;
     if (isFollowed)
     {
-      Add(_call.isRetry ? ActionKind::Retried : ActionKind::Followed, place.interfaceIndex, place.operationIndex, 0, _id);
+      Add(_call.attempt != PCode::CallAttempt::First ? ActionKind::Retried : ActionKind::Followed, place.interfaceIndex,
+          place.operationIndex, 0, _id);
     }
     else
     {

@@ -12,6 +12,7 @@
 #pragma once
 
 #include "PCode/ComponentFile.h"
+#include "PCode/CallAttempt.h"
 #include "PCode/Fault.h"
 #include "Runtime/Component.h"
 #include "Runtime/Memory.h"
@@ -30,7 +31,7 @@ enum class MemberStatus : std::uint32_t
   Returned,      // the function that was entered has returned
   Ended,         // `end`
   Faulted,       // an instruction stopped the member
-  CallsInterface // `calli` or `retryi`: the instance does the rest
+  CallsInterface // `calli`, `retryi` or `lookupi`: the instance does the rest
 };
 
 /// How one run of a member came out.
@@ -40,12 +41,12 @@ struct MemberRun
   std::uint64_t stepCount = 0; // the instance's steps, with what this run counted
   std::uint64_t value = 0;     // Returned: what the function returned, zero if nothing. Ended: the number from `end`
   PCode::FaultKind faultKind = PCode::FaultKind::None;
-  std::uint32_t stopNumber = 0;       // Faulted by `stop`: the app's own number
-  std::uint32_t functionNumber = 0;   // Faulted and CallsInterface: the function the instruction is in, from 1
-  std::uint32_t instructionIndex = 0; // and the instruction, counted from the function's first, from 0
-  std::uint16_t resultSlot = 0;       // CallsInterface: the instruction's a, the slot that receives the outcome
-  std::uint32_t target = 0;           // CallsInterface: the instruction's k, an interface and an operation
-  bool isRetry = false;               // CallsInterface: the instruction is `retryi`
+  std::uint32_t stopNumber = 0;                           // Faulted by `stop`: the app's own number
+  std::uint32_t functionNumber = 0;                       // Faulted and CallsInterface: the function the instruction is in, from 1
+  std::uint32_t instructionIndex = 0;                     // and the instruction, counted from the function's first, from 0
+  std::uint16_t resultSlot = 0;                           // CallsInterface: the instruction's a, the slot that receives the outcome
+  std::uint32_t target = 0;                               // CallsInterface: the instruction's k, an interface and an operation
+  PCode::CallAttempt attempt = PCode::CallAttempt::First; // CallsInterface: which of the three instructions it is
 };
 
 class Member

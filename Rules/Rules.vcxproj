@@ -157,6 +157,7 @@
     <ClCompile Include="KeyEpoch.cpp" />
     <ClCompile Include="KeyEventLists.cpp" />
     <ClCompile Include="KeyEventLog.cpp" />
+    <ClCompile Include="LookUp.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -168,6 +169,7 @@
     <ClInclude Include="KeyEventLists.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="KeyEventLog.h" />
+    <ClInclude Include="LookUp.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Crypto\Crypto.vcxproj">

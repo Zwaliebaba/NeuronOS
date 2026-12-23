@@ -72,7 +72,7 @@ std::wstring Wide(std::string_view _text)
 /// A call as it left the component.
 struct SeenCall
 {
-  bool isRetry = false;
+  PCode::CallAttempt attempt = PCode::CallAttempt::First;
   std::uint32_t operation = 0;
   std::vector<std::uint64_t> slots; // the handle, the time to wait, and the values
 };
@@ -125,7 +125,7 @@ SeenRun RunExport(std::string_view _body, std::span<const std::uint64_t> _argume
     Assert::IsTrue(seen.calls.size() < _answers.size(), L"a call more than there are answers");
     const Runtime::ComponentInterface& called = component->Interfaces()[run.target >> 16u];
     SeenCall call;
-    call.isRetry = run.isRetry;
+    call.attempt = run.attempt;
     call.operation = run.target & 0xFFFFu;
     const std::size_t slotCount =
       called.operationSlotCounts[call.operation] + (called.description.linkKind == PCode::LinkKind::Splittable ? std::size_t{1} : 0);
@@ -241,7 +241,7 @@ public:
   {
     constexpr std::array ANSWERS{DONE};
     const SeenRun run = RunRunner("NcResult RunnerRun(Runner* _runner) { (void)_runner; return JournalOpen(J, 5000000000u); }\n", ANSWERS);
-    Assert::IsFalse(run.calls[0].isRetry);
+    Assert::IsTrue(run.calls[0].attempt == PCode::CallAttempt::First);
     Assert::AreEqual(OPEN, run.calls[0].operation);
     Assert::IsTrue(run.calls[0].slots == std::vector<std::uint64_t>{1, 5'000'000'000});
     Assert::AreEqual(DONE, run.value);
@@ -287,18 +287,52 @@ NcResult RunnerRun(Runner* _runner)
 )C",
                                   ANSWERS);
     Assert::AreEqual(DONE, run.value);
-    Assert::IsFalse(run.calls[0].isRetry);
+    Assert::IsTrue(run.calls[0].attempt == PCode::CallAttempt::First);
     constexpr std::array<std::uint64_t, 3> WAITS{100, 200, 400};
     for (std::size_t index = 0; index < run.calls.size(); ++index)
     {
       const SeenCall& call = run.calls[index];
-      Assert::AreEqual(index != 0, call.isRetry);
+      Assert::IsTrue(call.attempt == (index != 0 ? PCode::CallAttempt::Retry : PCode::CallAttempt::First));
       Assert::AreEqual(APPEND, call.operation);
       Assert::AreEqual(WAITS[index], call.slots[1]);
       std::vector<std::uint64_t> expected = run.calls[0].slots;
       expected[1] = WAITS[index];
       Assert::IsTrue(call.slots == expected);
     }
+  }
+
+  TEST_METHOD(ALookUpIsTheSameCallMarkedAsOne)
+  {
+    constexpr std::uint64_t NEEDS_CHECKING = PCode::MakeResultWord(PCode::Outcome::NeedsChecking, 0);
+    constexpr std::array ANSWERS{NEEDS_CHECKING, NEEDS_CHECKING, DONE};
+    const SeenRun run = RunRunner(R"C(static const uint8_t ENTRY[3] = {1, 2, 3};
+static uint64_t g_entry;
+NcResult RunnerRun(Runner* _runner)
+{
+  (void)_runner;
+  NcResult result = JournalAppend(J, 100, ENTRY, sizeof ENTRY, &g_entry);
+  while (result.outcome == NcOutcomeNeedsChecking)
+  {
+    result = NC_LOOK_UP(JournalAppend(J, 100, ENTRY, sizeof ENTRY, &g_entry));
+  }
+  return result;
+}
+)C",
+                                  ANSWERS);
+    Assert::AreEqual(DONE, run.value);
+    for (std::size_t index = 0; index < run.calls.size(); ++index)
+    {
+      Assert::IsTrue(run.calls[index].attempt == (index == 0 ? PCode::CallAttempt::First : PCode::CallAttempt::LookUp));
+      Assert::AreEqual(APPEND, run.calls[index].operation);
+      Assert::IsTrue(run.calls[index].slots == run.calls[0].slots);
+    }
+  }
+
+  TEST_METHOD(ACallIsMadeOneWay)
+  {
+    AssertBadRetry(1, "NcResult RunnerRun(Runner* _runner) { (void)_runner; return NC_LOOK_UP(NC_RETRY(JournalOpen(J, 1))); }\n");
+    AssertBadRetry(1, "NcResult RunnerRun(Runner* _runner) { (void)_runner; return NC_RETRY((NC_LOOK_UP(JournalOpen(J, 1)))); }\n");
+    AssertBadRetry(1, "NcResult RunnerRun(Runner* _runner) { (void)_runner; return NC_LOOK_UP(LampFlash(NC_IMPORT(Lamp))); }\n");
   }
 
   TEST_METHOD(OnlyTheCallItselfIsMarkedAndNotOneAmongItsArguments)
@@ -311,8 +345,8 @@ NcResult RunnerRun(Runner* _runner)
 }
 )C",
                                   ANSWERS);
-    Assert::IsFalse(run.calls[0].isRetry);
-    Assert::IsTrue(run.calls[1].isRetry);
+    Assert::IsTrue(run.calls[0].attempt == PCode::CallAttempt::First);
+    Assert::IsTrue(run.calls[1].attempt == PCode::CallAttempt::Retry);
     Assert::AreEqual(std::uint64_t{1}, run.calls[1].slots[1]);
   }
 
@@ -331,8 +365,8 @@ NcResult RunnerRun(Runner* _runner)
 }
 )C",
                                   ANSWERS);
-    Assert::IsFalse(run.calls[0].isRetry);
-    Assert::IsTrue(run.calls[1].isRetry);
+    Assert::IsTrue(run.calls[0].attempt == PCode::CallAttempt::First);
+    Assert::IsTrue(run.calls[1].attempt == PCode::CallAttempt::Retry);
     Assert::AreEqual(DONE, run.value);
   }
 
@@ -414,12 +448,12 @@ NcResult RunnerRun(Runner* _runner)
 )C");
     const Runtime::OutgoingCall first = runner.NextCall();
     const std::vector<std::uint8_t> message(first.message.begin(), first.message.end());
-    Assert::IsFalse(first.isRetry);
+    Assert::IsTrue(first.attempt == PCode::CallAttempt::First);
     Assert::AreEqual(std::uint64_t{100}, first.waitNanoseconds);
     Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
 
     const Runtime::OutgoingCall second = runner.NextCall();
-    Assert::IsTrue(second.isRetry);
+    Assert::IsTrue(second.attempt == PCode::CallAttempt::Retry);
     Assert::AreEqual(std::uint64_t{200}, second.waitNanoseconds);
     Assert::AreEqual(first.entryNumber, second.entryNumber);
     Assert::AreEqual(first.callNumber, second.callNumber);
@@ -428,7 +462,7 @@ NcResult RunnerRun(Runner* _runner)
     Assert::IsTrue(runner.Answer(PCode::Outcome::Unreachable) == Runtime::AnswerStatus::OnlyTheAttempt);
     Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
 
-    Assert::IsTrue(runner.NextCall().isRetry);
+    Assert::IsTrue(runner.NextCall().attempt == PCode::CallAttempt::Retry);
     constexpr std::array<std::uint8_t, 8> ENTRY_NUMBER{7};
     Assert::IsTrue(runner.Answer(PCode::Outcome::Done, ENTRY_NUMBER) == Runtime::AnswerStatus::Delivered);
     Assert::AreEqual(PCode::MakeResultWord(PCode::Outcome::Done, 256 + 7), runner.Returned());
@@ -454,7 +488,7 @@ NcResult RunnerRun(Runner* _runner)
 )C");
     static_cast<void>(runner.NextCall());
     Assert::IsTrue(runner.Answer(PCode::Outcome::TimedOut) == Runtime::AnswerStatus::Delivered);
-    Assert::IsTrue(runner.NextCall().isRetry);
+    Assert::IsTrue(runner.NextCall().attempt == PCode::CallAttempt::Retry);
     constexpr std::array<std::uint8_t, 8> ENTRY_NUMBER{1};
     Assert::IsTrue(runner.Answer(PCode::Outcome::Done, ENTRY_NUMBER) == Runtime::AnswerStatus::Delivered);
     // RetryDiffers is 7, Unresolved 5, NothingToRetry 6.

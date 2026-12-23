@@ -90,7 +90,8 @@ public:
     const Encoding::CallOut& call = script.calls.front();
     Assert::IsTrue(call.handle == CONSOLE_HANDLE);
     Assert::AreEqual(std::uint32_t{0}, call.operation);
-    Assert::IsTrue(call.entryNumber == 0 && call.callNumber == 0 && !call.isRetry, L"a fused call is not counted");
+    Assert::IsTrue(call.entryNumber == 0 && call.callNumber == 0 && call.attempt == PCode::CallAttempt::First,
+                   L"a fused call is not counted");
     Assert::IsTrue(call.values.size() >= 5);
     Assert::AreEqual(std::string("hello"), std::string(call.values.end() - 5, call.values.end()));
     Assert::IsTrue(Ending<Encoding::OperationReturned>(script, 1).outcome == Outcome::Done);

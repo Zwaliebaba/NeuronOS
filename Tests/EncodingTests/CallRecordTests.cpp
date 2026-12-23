@@ -52,6 +52,13 @@ using PCode::Outcome;
   return call;
 }
 
+[[nodiscard]] CallRecord MachineLookUp()
+{
+  CallRecord call = MachineRetry();
+  call.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS, .boundTo = Name(0x77)};
+  return call;
+}
+
 [[nodiscard]] CallRecord MachineFirstSend()
 {
   CallRecord call = MachineRetry();
@@ -90,6 +97,7 @@ public:
     RequireCall(SAMPLE_MACHINE_READ, SAMPLE_MACHINE_READ_HASH, MachineRead());
     RequireCall(SAMPLE_MACHINE_FIRST_SEND, SAMPLE_MACHINE_FIRST_SEND_HASH, MachineFirstSend());
     RequireCall(SAMPLE_MACHINE_RETRY, SAMPLE_MACHINE_RETRY_HASH, MachineRetry());
+    RequireCall(SAMPLE_MACHINE_LOOK_UP, SAMPLE_MACHINE_LOOK_UP_HASH, MachineLookUp());
   }
 
   TEST_METHOD(OnlyTheFirstSendOfAnIntentIsOnTheSignersChain)
@@ -97,7 +105,7 @@ public:
     CallRecord call = MachineFirstSend();
     call.route.place.reset();
     RequireRefused(EncodingFault::Contradiction, call);
-    for (CallRecord other : {MachineRead(), MachineRetry()})
+    for (CallRecord other : {MachineRead(), MachineRetry(), MachineLookUp()})
     {
       other.route.place = Encoding::ChainPlace{.number = 8, .previous = Name(0x61)};
       RequireRefused(EncodingFault::Contradiction, other);
@@ -121,6 +129,18 @@ public:
     call = MachineRead();
     call.route.receiver = {};
     RequireRefused(EncodingFault::NameMissing, call);
+  }
+
+  TEST_METHOD(ALookUpNamesWhoTheIntentIsBoundTo)
+  {
+    CallRecord call = MachineLookUp();
+    call.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS, .boundTo = {}};
+    RequireRefused(EncodingFault::NameMissing, call);
+    // Another device may be asked than the one the intent is bound to, such as an heir.
+    call.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = START_NANOSECONDS, .boundTo = Name(0x79)};
+    Assert::IsTrue(Encoding::WriteCallRecord(call).has_value());
+    // It asks about the request that was sent, and says so by the same fingerprint.
+    Assert::IsTrue(Encoding::FingerprintOf(call) == Encoding::FingerprintOf(MachineFirstSend()));
   }
 
   TEST_METHOD(ACallPastItsCeilingIsRefused)

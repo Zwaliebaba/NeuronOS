@@ -185,6 +185,8 @@ def calls():
                         + delegated + listed([plain]) + values,
     "MachineRetry": VERSION + interface + u32(3) + u8(3) + intent + u8(1) + SIGNER + remote + delegated + listed([plain])
                     + values,
+    "MachineLookUp": VERSION + interface + u32(3) + u8(4) + intent + name(0x77) + u8(1) + SIGNER + remote + delegated
+                     + listed([plain]) + values,
   }
 
 

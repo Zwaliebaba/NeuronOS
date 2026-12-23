@@ -136,6 +136,12 @@ public:
     m_simulation.CutPower(Of(_side).machine);
   }
 
+  /// Moves a machine's wall clock to this many seconds since 1970, as if it had been off or had been set.
+  void SetWallClock(Side _side, std::uint64_t _seconds)
+  {
+    m_simulation.SetWallClock(Of(_side).machine, static_cast<std::int64_t>(_seconds * SECOND));
+  }
+
   /// Asks a launcher to stop, and gives the status it ends with, or nothing if it does not within ten seconds.
   [[nodiscard]] std::optional<std::uint32_t> Stop(Side _side)
   {
@@ -223,6 +229,12 @@ public:
   [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
   {
     return m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+  }
+
+  /// How many writes the center has made to the ledger.
+  [[nodiscard]] std::size_t PostCount() const
+  {
+    return WritesOf(Side::Center, m_fixture.names.centralObject).size();
   }
 
   /// Whether what the caller asked for is there once, and everywhere it belongs: one write to the merge object at both,

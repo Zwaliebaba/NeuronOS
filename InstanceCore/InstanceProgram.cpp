@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "InstanceCore/InstanceProgram.h"
 
+#include "PCode/CallAttempt.h"
 #include "PCode/Fault.h"
 #include "PCode/Outcome.h"
 
@@ -54,6 +55,22 @@ constexpr Ipc::Window WINDOW{.callCountMax = 2,
     numbers.push_back(handle.binding.tag);
   }
   return numbers;
+}
+
+/// What an attempt that was turned away or got no answer tells the component. Of a retry or a lookup, an outcome that
+/// promises that nothing happened would speak of the write, which this says nothing about (ADR-046, ADR-116).
+[[nodiscard]] PCode::Outcome OutcomeOfAttempt(PCode::CallAttempt _attempt, PCode::Outcome _ofAFirst) noexcept
+{
+  switch (_attempt)
+  {
+  case PCode::CallAttempt::First:
+    return _ofAFirst;
+  case PCode::CallAttempt::Retry:
+    return PCode::Outcome::TimedOut;
+  case PCode::CallAttempt::LookUp:
+    break;
+  }
+  return PCode::Outcome::NeedsChecking;
 }
 
 /// A result that can't be told to the runtime stops the call as a fault, so that nothing false is said about it.
@@ -342,7 +359,7 @@ void InstanceProgram::SendCallOut() noexcept
   {
     record = Encoding::WriteInstanceToRuntime(Encoding::CallOut{.handle = pending.tag,
                                                                 .operation = pending.operation,
-                                                                .isRetry = pending.isRetry,
+                                                                .attempt = pending.attempt,
                                                                 .entryNumber = pending.entryNumber,
                                                                 .callNumber = pending.callNumber,
                                                                 .passedHandles = std::move(*handles),
@@ -377,8 +394,7 @@ void InstanceProgram::SendCallOut() noexcept
     // Nothing was sent. The call is turned away with what is true of it.
     m_isCallWaiting = false;
     const PCode::Detail detail = handles ? PCode::Detail::TooLarge : PCode::Detail::WrongInterface;
-    // Of a retry, "rejected" would speak of the write, which this says nothing about.
-    const PCode::Outcome outcome = pending.isRetry ? PCode::Outcome::TimedOut : PCode::Outcome::Rejected;
+    const PCode::Outcome outcome = OutcomeOfAttempt(pending.attempt, PCode::Outcome::Rejected);
     if (m_instance->AnswerPending(outcome, static_cast<std::uint32_t>(detail), {}) == Runtime::AnswerStatus::Delivered)
     {
       m_isRunnable = true;
@@ -438,10 +454,10 @@ void InstanceProgram::TakeCallEnd(const Ipc::CallEnded& _ended) noexcept
   {
     return; // the channel is gone, and ConnectionClosed follows
   }
-  const bool isRetry = m_instance->PendingCall().isRetry;
-  // A retry that was not started says nothing of what became of the write (ADR-046).
-  const PCode::Outcome outcome = isRetry ? PCode::Outcome::TimedOut : Ipc::OutcomeOf(_ended.end);
-  if (m_instance->AnswerPending(outcome, 0, {}) != Runtime::AnswerStatus::Delivered)
+  const PCode::CallAttempt attempt = m_instance->PendingCall().attempt;
+  const PCode::Outcome outcome = OutcomeOfAttempt(attempt, Ipc::OutcomeOf(_ended.end));
+  const PCode::Detail detail = attempt == PCode::CallAttempt::LookUp ? PCode::Detail::StillUnknown : PCode::Detail::None;
+  if (m_instance->AnswerPending(outcome, static_cast<std::uint32_t>(detail), {}) != Runtime::AnswerStatus::Delivered)
   {
     Break();
     return;
