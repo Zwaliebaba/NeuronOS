@@ -59,10 +59,11 @@ Under algorithm number 3, `EcdsaP256`:
   else is refused and not repaired, so that the port never chooses which of two readings is meant.
 - **What a security key signs is not the `Hash256`.** It signs SHA-256 of its authenticator data
   followed by the client-data hash. Through Windows' WebAuthn API, the client-data hash is itself
-  SHA-256 of a JSON text that Windows writes. So a root key's signature is not one of number 3. It
+  SHA-256 of a JSON text (which the caller hands to Windows, and Windows hashes; corrected with
+  ADR-104). So a root key's signature is not one of number 3. It
   goes under a number of its own, whose signature carries the authenticator data too, and is checked
-  by recomputing the digest and calling the same `VerifyEcdsaP256`. That format and number belong to
-  P36, with the security-key profile ([Identity.md](../Identity.md#deferred)).
+  by recomputing the digest and calling the same `VerifyEcdsaP256`. That is number 4,
+  [ADR-104](ADR-104-what-a-security-key-signs.md).
 
 ## Alternatives
 

@@ -2,12 +2,14 @@
 //
 // The fuzz target of every reader in Encoding (AGENTS.md §3; ADR-043). The first byte of an input says which record
 // the rest is, so that one target covers them all, in the order of RECORDS in Build/EncodingSamples.py, which makes
-// the seeds.
+// the seeds. One reader is in Crypto and not in Encoding, because a security key's signature is an algorithm's bytes and
+// not a record (ADR-104).
 //
 // What a reader accepts must be written back as the bytes it was read from: a value has one spelling, or the same
 // thing has two hashes (AGENTS.md R21). What it refuses must have a reason. Anything else stops the process, and
 // libFuzzer keeps the input that did it.
 #include "pch.h"
+#include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/CallRecord.h"
@@ -73,9 +75,26 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
   Require(!call || Encoding::FingerprintOf(*call).has_value());
 }
 
+void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto parts = Crypto::ReadSecurityKeySignature(_bytes);
+  if (parts)
+  {
+    const auto written = Crypto::WriteSecurityKeySignature(*parts);
+    Require(written.has_value() && std::ranges::equal(*written, _bytes));
+  }
+  // No key of zeros has signed anything, whatever the bytes say, and then nothing is said about a touch.
+  constexpr std::array<std::uint8_t, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES> NO_KEY{};
+  Crypto::SecurityKeyUse use;
+  Require(Crypto::VerifySecurityKeySignature({.algorithm = Crypto::SignatureAlgorithm::SecurityKeyP256, .bytes = NO_KEY}, {},
+                                             {.algorithm = Crypto::SignatureAlgorithm::SecurityKeyP256, .bytes = _bytes},
+                                             use) == Crypto::SignatureFault::Refused);
+  Require(!use.isTouched && !use.isUserVerified && !use.isCopyable);
+}
+
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 36> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 37> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -105,6 +124,7 @@ constexpr std::array<Check, 36> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>,
                                        CheckRecord<Encoding::ReadAppManifest, Encoding::WriteAppManifest>,
                                        CheckRecord<Encoding::ReadAppPublication, Encoding::WriteAppPublication>,
+                                       CheckSecurityKeySignature,
                                        CheckRecord<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>,
                                        CheckRecord<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>,
                                        CheckRecord<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>,
