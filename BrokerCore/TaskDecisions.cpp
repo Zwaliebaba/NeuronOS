@@ -239,6 +239,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeGiven(const Enc
   {
     return Because(checked.error());
   }
+  if (!identity.IsViewFresh())
+  {
+    return std::unexpected(DetailOf(ServiceDetail::ViewNotFresh)); // its root key may have been removed since (ADR-077)
+  }
   const auto own = Encoding::ReadSignatureRecord(identity.signer->Sign(name));
   if (!own || own->groups.size() != 1)
   {
@@ -318,6 +322,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
                                      .renewalOf = {}};
   if (host->role == Encoding::DeviceRole::Node)
   {
+    if (!identity.IsViewFresh())
+    {
+      return std::unexpected(DetailOf(ServiceDetail::ViewNotFresh));
+    }
     const auto approval = identity.authority.FindHostingApproval(decision.task, decision.object, decision.host);
     if (!approval && approval.error() == Refusal::CreationMissing)
     {
@@ -719,6 +727,7 @@ std::vector<Encoding::HostingDecision> TaskDecisions::FindDue(bool& _outIsMissin
   {
     return due;
   }
+  const bool isFresh = identity.IsViewFresh();
   std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> looked;
   for (const auto& [name, decision] : identity.credentials.HostingDecisions())
   {
@@ -752,6 +761,10 @@ std::vector<Encoding::HostingDecision> TaskDecisions::FindDue(bool& _outIsMissin
     renewal.renewalOf = latest->renewalOf.value_or(*longest);
     if (latest->approval)
     {
+      if (!isFresh)
+      {
+        continue; // the node may have been removed since. The next look may find a round has run
+      }
       const auto approval = identity.authority.FindHostingApproval(latest->task, latest->object, latest->host);
       if (!approval)
       {

@@ -43,6 +43,7 @@ struct Talk
   };
   std::deque<Asked> asked;
   bool isReady = false;
+  bool hasHeardOfOthers = true; // of another device's key events, when it starts
 };
 
 /// The one part of the broker under test, with what it needs around it and nothing else.
@@ -70,6 +71,7 @@ public:
                                                               {
                                                                 m_service =
                                                                   std::make_unique<Service>(m_port, m_neighbors, std::move(_identity));
+                                                                HearOfOthers();
                                                                 m_talk.isReady = true;
                                                               }
                                                             });
@@ -123,6 +125,15 @@ private:
     BrokerCore::ServingParts parts;
     TaskDecisions tasks;
   };
+
+  void HearOfOthers()
+  {
+    BrokerCore::LocalIdentity& identity = *m_service->identity;
+    if (m_talk.hasHeardOfOthers)
+    {
+      identity.syncs.Note(identity.PeerDevices().front(), identity.clock.NowNanoseconds());
+    }
+  }
 
   [[nodiscard]] BrokerCore::Neighbor& Store() const
   {
@@ -430,6 +441,35 @@ public:
     Assert::IsFalse(office.SeenElsewhere(object, EDGE, WALL_START + 60 * DAY).has_value());
   }
 
+  // Its root key, or the node, may have been removed without this device having heard (ADR-077).
+  TEST_METHOD(NothingIsGivenToANodeWithoutAFreshView)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    const Encoding::ApprovalBody body = office.ForThe(EDGE, {object}, 60);
+    static_cast<void>(office.Approve(body));
+    const Encoding::GiveApproval another = office.SignedDraft(MarkNotSensitive{});
+    office.talk.hasHeardOfOthers = false;
+    office.Restart();
+    office.Refused(another, DetailOf(ServiceDetail::ViewNotFresh));
+    office.Refused(office.Hosting(object), DetailOf(ServiceDetail::ViewNotFresh));
+    // What only takes away waits for nobody.
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(object)));
+
+    // A renewal waits too, and is made once the device has heard.
+    const Hash256& released = office.house.counter;
+    office.talk.hasHeardOfOthers = true;
+    office.Restart();
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(released)));
+    const std::size_t kept = office.Store().credentials.size();
+    office.talk.hasHeardOfOthers = false;
+    office.Restart(WALL_START + 16 * DAY);
+    Assert::IsFalse(office.machine.RunUntil([&] { return office.Store().credentials.size() != kept; }, SECOND));
+    office.talk.hasHeardOfOthers = true;
+    office.Restart(WALL_START + 16 * DAY);
+    Assert::IsTrue(office.machine.RunUntil([&] { return office.Store().credentials.size() == kept + 1; }), L"it was not renewed");
+  }
+
   TEST_METHOD(WhatWasStoppedIsNotRenewed)
   {
     Office office;
@@ -497,6 +537,8 @@ public:
                                       .host = house.devices[EDGE].name,
                                       .issuedAtNanoseconds = WALL_START,
                                       .expiresAtNanoseconds = WALL_START + 30 * DAY};
+    Assert::AreEqual(DetailOf(ServiceDetail::ViewNotFresh), ask(*Encoding::WriteTaskRequest(hosted)).detail);
+    machine.ReadLogOf(0, house.devices[LAPTOP].name);
     const Encoding::OwnerAnswer answer = ask(*Encoding::WriteTaskRequest(hosted));
     Assert::IsTrue(answer.outcome == Outcome::Done);
     const auto results = Encoding::ReadTaskAnswer(answer.body);
@@ -509,7 +551,10 @@ public:
     machine.CutPower();
     machine.SetWallClock(WALL_START + 16 * DAY);
     machine.Start();
-    Assert::IsTrue(machine.RunUntil([&] { return machine.At(0).store.credentials.size() > keptCount; }), L"it did not renew");
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("is ready"); }));
+    machine.ReadLogOf(0, house.devices[LAPTOP].name);
+    Assert::IsTrue(machine.RunUntil([&] { return machine.At(0).store.credentials.size() > keptCount; }, 11 * 60 * SECOND),
+                   L"it did not renew");
   }
 };
 

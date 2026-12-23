@@ -93,6 +93,9 @@ due, and at least every ten minutes.
 
 - **At half its time**, for the same time again, with the same object, host, task and approval. A decision of 30 days is
   renewed after 15. If the deciding device is away for less than the other half, nothing stops.
+- **For a node, only with a fresh view**: this device has read, within a day, the key events of another device of yours
+  ([ADR-076](ADR-076-the-owners-door.md)). Giving an approval and letting a node host ask the same, and are refused
+  without it with 207. The node or the root key may have been removed. What takes away never waits for it.
 - **Never past the approval's date.** When what is left would add less than a quarter of its time, it is not renewed, and
   hosting ends with the approval.
 - **Not after a withdrawal**, of the decision, of the one it goes back to, or of the approval, and not once the check of
@@ -105,6 +108,7 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
 | Answer | When |
 |---|---|
 | *Waiting for approval*, 213 | a node, and no approval in force covers this |
+| *Rejected*, 207 | a node or an approval, and this device has not heard of your others within a day |
 | *Rejected*, 214 | a rented node, and the task is sensitive |
 | *Rejected*, 215 | this very request was carried out, and has been withdrawn since |
 | *Rejected*, 198 | another device decides the task |
@@ -113,8 +117,10 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
 
 - **A request is not passed on to the deciding device.** You approve and host on the device that decides the task. Asking
   from another one is refused with 198. Passing it on belongs with the view (P37) or the journal (P28).
-- **No freshness is asked before an approval is taken.** [ADR-077](ADR-077-who-decides-after-a-removal.md) defines when a
-  device has heard enough of the others. Whether giving an approval has to wait for that is open.
+- **A deciding device that hears from none of your other devices stops renewing for nodes** after a day, and they host no
+  longer than the decisions they hold.
+- **A fresh view says that the key events were read, not the withdrawals.** Those come by the same rounds of sync, and one
+  that has not arrived ends with the approval's date.
 - **Expired decisions stay in the broker's memory.** At one renewal in 15 days for each hosted object that is little. It
   is not bounded.
 - **A document keeps every version it took.** Nothing here makes a snapshot, as nothing does for other merge objects.
