@@ -615,7 +615,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Security-key profile.** Which authenticators are supported, through which interface a root key is
   asked to sign (WebAuthn or raw CTAP; the format is the same,
   [ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which name its keys are made for, and how the recovery secret is derived (the CTAP
-  `hmac-secret` extension or WebAuthn PRF). These depend on the hardware and are checked on each
+  `hmac-secret` extension or WebAuthn PRF). That it comes from the security key, and not from a code on
+  paper, is decided *(owner, 2026-12-23)*. These depend on the hardware and are checked on each
   supported combination. Two things to hold to when it is taken up. The recovery secret must be
   the one a security key gives only after its PIN: `hmac-secret` has a second one that it gives
   without, and with that one a found security key and a copy of the backup would be enough to read
