@@ -397,11 +397,6 @@ void StoreIndex::TakePart(KeptChainSignatures& _part) noexcept
   }
 }
 
-void StoreIndex::TakePart(Encoding::DayCountEntry& _part) noexcept
-{
-  m_dayCount = _part;
-}
-
 void StoreIndex::TakePart(ForgottenIntents& _part) noexcept
 {
   m_forgottenThroughSeconds = std::max(m_forgottenThroughSeconds, _part.forgottenThroughSeconds);
@@ -509,8 +504,7 @@ bool StoreIndex::HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noex
          m_links == _other.m_links && m_signatures == _other.m_signatures && m_keyEvents == _other.m_keyEvents &&
          m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials && m_names == _other.m_names &&
          m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues && m_runtimeValues == _other.m_runtimeValues &&
-         m_isCacheStore == _other.m_isCacheStore && m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds &&
-         m_dayCount == _other.m_dayCount;
+         m_isCacheStore == _other.m_isCacheStore && m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
 }
 
 std::uint64_t StoreIndex::ItemBytes() const noexcept
@@ -521,11 +515,6 @@ std::uint64_t StoreIndex::ItemBytes() const noexcept
 std::uint64_t StoreIndex::HeldBytes() const noexcept
 {
   return m_heldBytes;
-}
-
-const std::optional<Encoding::DayCountEntry>& StoreIndex::DayCountKept() const noexcept
-{
-  return m_dayCount;
 }
 
 std::uint64_t StoreIndex::ForgottenThroughSeconds() const noexcept
