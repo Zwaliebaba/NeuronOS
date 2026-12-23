@@ -54,7 +54,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     versions(parts),
     receiving(parts),
     sending(parts, receiving),
-    storeQuestions(parts)
+    storeQuestions(parts),
+    door(parts)
 {
   parts.epochs = &epochs;
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
@@ -65,6 +66,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   {
     watch.Look(peer);
   }
+  door.ReadInbox();
 }
 
 void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
@@ -345,6 +347,10 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   else if (const auto* keeping = std::get_if<Encoding::FindKeepingKey>(&*request))
   {
     service.epochs.Serve(_call.call, *keeping);
+  }
+  else if (const auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
+  {
+    service.door.Serve(_call.call, *asked, _call.deadlineNanoseconds);
   }
 }
 

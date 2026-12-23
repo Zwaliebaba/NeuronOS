@@ -1,0 +1,183 @@
+// Tools/FixtureCore/OwnerBox.cpp
+#include "pch.h"
+#include "Tools/FixtureCore/OwnerBox.h"
+#include "Crypto/HashKind.h"
+#include "Crypto/SigningKey.h"
+#include "Encoding/Keys.h"
+#include "Encoding/StoreRecord.h"
+#include "Platform/Event.h"
+
+#include <algorithm>
+#include <string_view>
+#include <utility>
+#include <variant>
+
+namespace Neuron::FixtureCore
+{
+
+namespace
+{
+
+constexpr std::uint32_t ED25519 = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
+
+/// Takes from a record of the store what it says of the two boxes. The last one read stands.
+void Look(std::span<const std::uint8_t> _record, OwnerBoxes& _boxes) noexcept
+{
+  const auto record = Encoding::ReadStoreRecord(_record);
+  const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+  if (commit == nullptr)
+  {
+    return;
+  }
+  for (const Encoding::StoreEntry& entry : commit->entries)
+  {
+    const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
+    if (kept == nullptr || kept->service != Encoding::KeepingService::Broker || !kept->value)
+    {
+      continue;
+    }
+    if (kept->name == Encoding::KEPT_OWNER_OUTBOX)
+    {
+      if (auto outbox = Encoding::ReadOwnerOutbox(*kept->value))
+      {
+        _boxes.lastNumber = std::max(_boxes.lastNumber, outbox->doneThrough);
+        _boxes.outbox = std::move(*outbox);
+      }
+    }
+    else if (kept->name == Encoding::KEPT_OWNER_INBOX)
+    {
+      const auto inbox = Encoding::ReadOwnerInbox(*kept->value);
+      if (inbox && !inbox->requests.empty())
+      {
+        _boxes.lastNumber = std::max(_boxes.lastNumber, inbox->requests.back().number);
+      }
+    }
+  }
+}
+
+[[nodiscard]] std::string_view PurposeOf(FixtureRootKey _key) noexcept
+{
+  return _key == FixtureRootKey::One ? "root key one" : "root key two";
+}
+
+[[nodiscard]] Encoding::KeyGroup GroupOf(const Crypto::SigningKey& _key) noexcept
+{
+  const Crypto::PublicKeyView view = _key.PublicKey();
+  Encoding::KeyGroup group;
+  group.keys.push_back({.algorithm = ED25519, .bytes = {view.bytes.begin(), view.bytes.end()}});
+  return group;
+}
+
+} // namespace
+
+std::expected<OwnerBoxes, FixtureFault> ExchangeOwnerBoxes(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _requests,
+                                                           std::uint64_t _timeoutNanoseconds) noexcept
+{
+  if (_requests.size() > Encoding::OWNER_INBOX_REQUESTS_MAX)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  const auto store = _port.OpenStore(Encoding::OBJECT_STORE_NAME);
+  if (!store)
+  {
+    return std::unexpected(FixtureFault::StoreNotWritten);
+  }
+  const auto fail = [&](FixtureFault _fault) noexcept
+  {
+    _port.CloseStore(*store);
+    return std::unexpected(_fault);
+  };
+
+  OwnerBoxes boxes;
+  std::vector<std::uint8_t> record;
+  std::uint64_t durableAt = 0;
+  bool isAppended = false;
+  while (true)
+  {
+    const Platform::Event event = _port.Wait(_port.MonotonicNanoseconds() + _timeoutNanoseconds);
+    if (const auto* read = std::get_if<Platform::RecordRead>(&event))
+    {
+      Look(read->bytes, boxes);
+    }
+    else if (const auto* opened = std::get_if<Platform::StoreOpened>(&event))
+    {
+      if (_requests.empty())
+      {
+        _port.CloseStore(*store);
+        return boxes;
+      }
+      Encoding::OwnerInbox inbox;
+      boxes.firstNumber = boxes.lastNumber + 1;
+      for (const std::vector<std::uint8_t>& request : _requests)
+      {
+        inbox.requests.push_back({.number = ++boxes.lastNumber, .record = request});
+      }
+      const auto value = Encoding::WriteOwnerInbox(inbox);
+      auto written = value ? Encoding::WriteStoreRecord(Encoding::StoreCommit{
+                               .entries = {Encoding::KeptValueEntry{
+                                 .service = Encoding::KeepingService::Broker, .name = Encoding::KEPT_OWNER_INBOX, .value = *value}}})
+                           : std::unexpected(value.error());
+      if (!written)
+      {
+        return fail(FixtureFault::NotEncoded);
+      }
+      record = std::move(*written);
+      durableAt = opened->recordCount + 1;
+      isAppended = _port.Append(*store, record).has_value();
+      if (!isAppended || !_port.Flush(*store).has_value())
+      {
+        return fail(FixtureFault::StoreNotWritten);
+      }
+    }
+    else if (const auto* durable = std::get_if<Platform::StoreDurable>(&event))
+    {
+      if (isAppended && durable->recordCount >= durableAt)
+      {
+        _port.CloseStore(*store);
+        return boxes;
+      }
+    }
+    else if (std::holds_alternative<Platform::StoreFailed>(event))
+    {
+      return std::unexpected(FixtureFault::StoreNotWritten); // a store that failed is closed already
+    }
+    else if (std::holds_alternative<Platform::TimedOut>(event) || std::holds_alternative<Platform::StopAsked>(event))
+    {
+      return fail(FixtureFault::StoreNotWritten);
+    }
+  }
+}
+
+std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, FixtureRootKey _key) noexcept
+{
+  const Crypto::SigningKey key(FixtureSecret(_seed, PurposeOf(_key)));
+  const auto name = Encoding::NameOf(GroupOf(key));
+  if (!name)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return *name;
+}
+
+std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                    std::span<const std::uint8_t> _event) noexcept
+{
+  const Crypto::SigningKey key(FixtureSecret(_seed, PurposeOf(_key)));
+  const auto name = Encoding::NameOf(GroupOf(key));
+  const Crypto::Hash256 subject = Crypto::HashOf(Crypto::HashKind::KeyEvent, _event);
+  std::vector<std::uint8_t> signature(key.SignatureBytes());
+  if (!name || !key.Sign(subject, signature))
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  Encoding::SignatureRecord record{.subject = subject, .groups = {}};
+  record.groups.push_back({.keyGroup = *name, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+  auto signatures = Encoding::WriteSignatureRecord(record);
+  if (!signatures)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return Encoding::SignedRecord{.record = {_event.begin(), _event.end()}, .signatures = std::move(*signatures)};
+}
+
+} // namespace Neuron::FixtureCore

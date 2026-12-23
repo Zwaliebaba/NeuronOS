@@ -1,0 +1,131 @@
+# ADR-076 — The owner's door
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23
+(package P22). What is under [What this forecloses](#what-this-forecloses) should be looked at before a screen is built
+on it.
+
+## Context
+
+[Identity.md](../Identity.md#device-lifecycle) lists what you do with your devices: add one, suspend one, lift a
+suspension, remove one and name its heir, accept held work, lower the time floor. Until now the identity broker took
+key events only from its object store, which had them from another device. Nothing let the person at this machine ask
+for one. The same is true of tasks, sensitivity and approvals, which another package builds
+([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)).
+
+Three things were fixed before this decision:
+
+- **The broker holds no root key**, and no click stands in for one (ADR-041).
+- **The screen has one channel, to the runtime** ([ADR-123](ADR-123-who-holds-the-window.md)), and no app can reach
+  what the owner alone may ask.
+- **The runtime and the screen hold no key and are not trusted with authority** ([Platform.md](../Platform.md)).
+
+## Decision
+
+### The path
+
+**The screen hands a request to the runtime, and the runtime carries it to the broker unread.** It is call 10 of the
+runtime to the broker, `OwnerAsks`, whose answer `OwnerAnswered` carries the broker's answer back the same way
+([ADR-111](ADR-111-the-calls-between-the-services.md)). The call's own outcome says only that it was carried.
+
+| Record (`Encoding/OwnerRequest.h`) | Fields |
+|---|---|
+| `OwnerRequest` | version; desk (1 identity, 2 tasks); body, 1 byte to 4 MiB, the desk's own record |
+| `OwnerAnswer` | version; outcome, one of the fixed ones; detail; body, up to 4 MiB, there when the effect is done |
+
+A desk is a part of the broker that reads its own body. The identity's desk is `BrokerCore/IdentityDesk`. The desk for
+tasks is another package's, and a request for it is *rejected* until it is set.
+
+### The door gives no authority
+
+**Nothing in a request is believed, because the screen or the runtime may have been taken over.** Three rules follow,
+and every desk keeps them:
+
+1. **A request is carried out only if any device of yours may do it alone, or if it carries the signature of a root
+   key, which the broker checks.** What a device may do alone only takes authority away: it suspends another device.
+   Everything else is an event that a root key signed, and the broker checks it exactly as it checks an event that
+   another device sent.
+2. **Nothing in a request says who asks.** The asker is the device the broker runs on.
+3. **A request may arrive twice, and carrying it out again changes nothing.**
+
+So a runtime that was taken over can do through this door what the device's broker could already be made to do by an
+attacker on that machine: suspend other devices, which costs you a lift, and hand in events it could also have sent
+from elsewhere.
+
+### Events that a root key signs are made in two steps
+
+Only the broker knows what an event has to say beside your wish: what it rests on and what its signer had seen
+([ADR-033](ADR-033-frontiers-in-layers.md)), where a removed device's chain is cut, where an heir starts. Only the
+holder of a root key can sign. So:
+
+1. **Prepare.** The request names the root key that will sign and the wish. The broker answers with the event's bytes.
+   It fills the lists with `KeyLog::WithLists`, the one function that does. Nothing is changed by it.
+2. **Sign.** Whoever holds the root key signs the hash of those bytes, taken as a key event.
+3. **Submit.** The event comes back with its signature. The broker takes it into its key log, has the store keep it,
+   and it spreads by sync.
+
+| Request of the identity's desk | Answer | Who may |
+|---|---|---|
+| 1 prepare: root key, wish | the event's bytes | anyone: it changes nothing |
+| 2 submit: event, signatures | the verdict, and whether the event counts as the log stands | whoever has a root key's signature |
+| 3 suspend: device | the suspension's name | a device you sit at |
+| 4 devices | every device of yours with its role, standing, chain end and heir; the root keys; whether the identity is contested | anyone |
+
+The wishes are: add a device, lift a suspension, remove a device, name an heir, accept held work, lower the time floor,
+replace a root key. The switch, the accepted algorithms and the recovery key are other packages'.
+
+**A device is suspended by the device that is asked, and only one you sit at does it.** The suspension is the only item
+of its commit, so it is the last link of the signer's chain when it is durable, and it is in force here from that
+moment. Asked again, the broker answers with the suspension of its own that stands.
+
+**An heir is always the device that prepares the event.** Where an heir starts is the last link up to which the heir
+holds every item, and only a device itself knows what it holds
+([ADR-077](ADR-077-who-decides-after-a-removal.md)). To make another device the heir, prepare the event on that
+device.
+
+**An event that the store will not keep ends the broker.** The key log acts on a submitted event at once, as it does
+on one from another device. If the commit that would make it durable is refused, the broker would know something its
+next start would not, so it ends with the status it has for a lost commit and starts again from the store. The asker
+is answered *needs checking*.
+
+### The stand-in until there is a screen
+
+**A development tool leaves requests in the store while the installation is stopped, and the broker carries each out
+once when it starts.** The screen that will send these requests is a later package (P37), and the device lifecycle has
+to be tested between two installations before that.
+
+- The tool writes the broker's kept value 3, the inbox: requests with rising numbers. It replaces the whole inbox.
+- The broker carries out each request whose number is above the last one it carried out, in order, and after each
+  writes kept value 4, the outbox: that number, and the latest answers that fit in one kept value.
+- A crash between a request's effect and the outbox carries the request out again, which rule 3 allows.
+- **The broker looks at the inbox only where its device keys lie open in the store**, which is so for fixture keys and
+  for nothing else. A build that holds a real identity seals its keys and never reads it.
+- A root key's signature needs a stop and a start on each side: prepare, stop, the tool signs with the fixture's
+  software root key and leaves the submit, start.
+
+The tool's part is `Tools/FixtureCore/OwnerBox.h`. Its root keys are the fixture's, which are not secrets.
+
+## What was checked
+
+On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework; MSVC
+has not built it when this is written.
+
+- `BrokerCoreTests`, `OwnerDoorTests`: nine tests. A device you sit at suspends another, once, and that holds over a
+  power cut; a node suspends none; a prepared removal is signed by a root key and taken, and spreads no further if a
+  stranger or nobody signed it; a store that refuses the event ends the broker; the inbox is carried out once.
+- `EncodingTests`: every record has samples from the second writer, `Build/EncodingSamples.py`, and is in
+  `EncodingFuzz`'s table (six readers, 31 to 36).
+- `FixtureCoreTests`: the tool leaves requests and numbers them on, and signs with a fixture's root key.
+
+## What this forecloses
+
+- **The screen can't be given more authority later without a key.** Anything that should need a person, such as
+  removing a device, needs a root key's signature on the event, and a security key's touch where ADR-041 asks for one
+  (P36). A confirmation dialog adds nothing here.
+- **Suspending needs no key, so an attacker on a machine you sit at can suspend your other devices.** That is the
+  design's choice ([Identity.md](../Identity.md#device-lifecycle)): a suspension is cheap to undo and has to be quick to
+  make. The limit of 64 suspensions in force for each device (ADR-033) bounds the flood.
+- **Naming a device other than the asked one as heir is not offered.**
+- **The inbox is a second way in for as long as keys are fixture keys.** It goes when the first sealing other than
+  *open* arrives, or earlier when the screen can send requests.
+- **Requests are not queued durably.** A request the broker had not finished when the power went is asked again by
+  whoever asked it.

@@ -116,6 +116,14 @@ std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const
   return taken.verdicts;
 }
 
+void OnKeyLogChanged(ServingParts& _parts) noexcept
+{
+  LocalIdentity& identity = _parts.identity;
+  identity.clock.TakeLowering(identity.log.Judged());
+  _parts.sessions.SetPeers(identity.PeerDevices());
+  _parts.view.Bump();
+}
+
 void DropSpentKeyEvents(ServingParts& _parts) noexcept
 {
   constexpr std::size_t DROPPED_NAMES_MAX = 1024;

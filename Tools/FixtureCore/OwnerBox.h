@@ -1,0 +1,57 @@
+// Tools/FixtureCore/OwnerBox.h
+//
+// The stand-in for the person at the screen, until there is a screen (ADR-076). While an installation is stopped, the
+// tool leaves requests in the object store for the identity broker, which carries each out once when it next starts
+// and leaves its answers beside them. The broker looks there only where its keys are fixture keys.
+//
+// The tool also plays the holder of a root key: it signs an event the broker prepared with one of the fixture's
+// software root keys. THOSE ARE NOT SECRETS (Tools/FixtureCore/FixtureKeys.h), and no identity that anything real is
+// kept under has such a key.
+#pragma once
+
+#include "Crypto/Hash256.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/ServiceParts.h"
+#include "Platform/Port.h"
+#include "Tools/FixtureCore/FixtureFault.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
+
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace Neuron::FixtureCore
+{
+
+/// What the store held before anything was added: the answers the broker left, and the last number given out.
+struct OwnerBoxes
+{
+  Encoding::OwnerOutbox outbox;
+  std::uint64_t lastNumber = 0;  // of any request ever left
+  std::uint64_t firstNumber = 0; // of the requests left now, which are numbered on from it; zero when none was left
+};
+
+/// Reads the answers from the installation's object store, and leaves the requests given, each an OwnerRequest, as the
+/// whole inbox. It returns once they are durable. The installation is opened on the port already, and is stopped: a
+/// store that a running installation holds open is not written. It waits no longer than `_timeoutNanoseconds` for
+/// each thing the store has to say.
+[[nodiscard]] std::expected<OwnerBoxes, FixtureFault>
+ExchangeOwnerBoxes(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _requests, std::uint64_t _timeoutNanoseconds) noexcept;
+
+/// Which of a fixture's two root keys.
+enum class FixtureRootKey : std::uint8_t
+{
+  One,
+  Two
+};
+
+/// The name of a fixture's root key, as a request to prepare an event states it.
+[[nodiscard]] std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, FixtureRootKey _key) noexcept;
+
+/// A prepared key event with the signature of a fixture's root key, as it is submitted.
+[[nodiscard]] std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                                  std::span<const std::uint8_t> _event) noexcept;
+
+} // namespace Neuron::FixtureCore

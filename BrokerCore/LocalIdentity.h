@@ -57,6 +57,7 @@ struct LocalIdentity
   Creations creations;
   TrustedClock clock;
   Authority authority;
+  bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
   std::unique_ptr<Signer> signer;       // there once the identity has been read whole
   std::unique_ptr<Unwrapper> unwrapper; // and so is this
 };

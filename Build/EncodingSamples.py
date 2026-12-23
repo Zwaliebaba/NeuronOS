@@ -36,7 +36,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServiceStart", "LauncherCall", "LauncherAnswer", "ServiceCall", "StoreRecord",
            "Datagram", "SessionContent", "SessionCertificate", "SessionProof", "SessionIntroduction",
            "DeviceKeys", "TimeFloor", "PeerRequest", "PeerAnswer",
-           "AppManifest", "AppPublication"]
+           "AppManifest", "AppPublication",
+           "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox"]
 
 
 def u8(value):
@@ -276,6 +277,35 @@ def broker_records():
   ]
 
 
+def owner_records():
+  """What the person at the screen asks of the broker and is answered, and the development tool's inbox (ADR-076)."""
+  prepare = lambda wish: VERSION + u8(1) + group_name(ROOT_ONE) + wish
+  known = lambda fill, role, flags, end, heir, frozen: \
+    name(fill) + u8(role) + bytes(flags) + end + optional(heir) + u8(frozen)
+  devices = [known(0x11, 1, [1, 1, 0, 0], link(9, 0x49), None, 0), known(0x42, 3, [0, 0, 1, 1], link(0, 0), name(0x11), 1)]
+  return [
+    ("OwnerAsksIdentity", "OwnerRequest", VERSION + u8(1) + sized(b"\x51\x52")),
+    ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
+    ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
+    ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),
+    ("PrepareLift", "IdentityRequest", prepare(u8(2) + name(0x42) + u8(3) + link(6, 0x44))),
+    ("PrepareRemoval", "IdentityRequest", prepare(u8(3) + name(0x42) + u8(1) + listed([name(0x47)]))),
+    ("PrepareHeir", "IdentityRequest", prepare(u8(4) + name(0x42))),
+    ("PrepareAcceptance", "IdentityRequest", prepare(u8(5) + name(0x42) + link(6, 0x44))),
+    ("PrepareLowerFloor", "IdentityRequest", prepare(u8(6) + u64(START))),
+    ("PrepareReplacedRootKey", "IdentityRequest", prepare(u8(7) + group_name(ROOT_TWO) + PAIR)),
+    ("SubmitEvent", "IdentityRequest", VERSION + u8(2) + sized(b"\x54\x55") + sized(b"\x56")),
+    ("SuspendDevice", "IdentityRequest", VERSION + u8(3) + name(0x42)),
+    ("AskDevices", "IdentityRequest", VERSION + u8(4)),
+    ("EventPrepared", "IdentityResult", VERSION + u8(1) + sized(b"\x57")),
+    ("EventSubmitted", "IdentityResult", VERSION + u8(2) + u8(1) + u8(1)),
+    ("DeviceSuspended", "IdentityResult", VERSION + u8(3) + name(0x48)),
+    ("DevicesKnown", "IdentityResult", VERSION + u8(4) + listed(devices) + u8(0) + listed([name(0x31), name(0x32)])),
+    ("Inbox", "OwnerInbox", VERSION + listed([u64(1) + sized(b"\x58"), u64(3) + sized(b"\x59\x5a")])),
+    ("Outbox", "OwnerOutbox", VERSION + u64(3) + listed([u64(3) + sized(b"\x5b")])),
+  ]
+
+
 def datagrams():
   """What two machines send, from the tables in ADR-052. A datagram has at most 1,200 bytes."""
   starter, answerer, cookie = u64(0x0102030405060708), u64(0x1112131415161718), b"\xB1" * 32
@@ -360,6 +390,7 @@ def samples():
   found += [(sample, record, None, data) for sample, record, data in launcher_records()]
   found += [(sample, "StoreRecord", None, data) for sample, data in store_records().items()]
   found += [(sample, record, None, data) for sample, record, data in broker_records()]
+  found += [(sample, record, None, data) for sample, record, data in owner_records()]
   return found
 
 
