@@ -6,11 +6,16 @@
 //
 // There is one way back from a failure, and it is the one from a crash. Once this has failed the process ends, and the
 // next one reads what is durable.
+//
+// The store has two names, and is under one of them (ADR-114). When too much of it is of no use any more it is written
+// anew under the other name, from the index and not from the records, and the old one is removed. Only one of the two
+// ever takes records: so where both are whole they hold the same, and the one that was written last is the store.
 #pragma once
 
 #include "Crypto/Hash256.h"
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/IndexRecords.h"
 #include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
 #include "Platform/Event.h"
@@ -18,13 +23,16 @@
 #include "Platform/Port.h"
 #include "Platform/PortFault.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -39,6 +47,39 @@ inline constexpr std::uint64_t WAITING_BYTES_MAX = std::uint64_t{64} << 20u;
 /// more, and a broker states one again when a write of its own is refused for it.
 inline constexpr std::size_t STATED_HEADS_MAX = 4096;
 
+/// When a store is written anew, in numbers (ADR-114).
+struct RewriteRule
+{
+  /// A store smaller than this is left as it is: there is little to win.
+  std::uint64_t storeBytesMin = std::uint64_t{64} << 20u;
+  /// How much of the store has to be of no use, in hundredths.
+  std::uint32_t deadPercentMin = 50;
+  /// After a store was written anew, or could not be, it has to grow by this much before it is tried again.
+  std::uint32_t growthPercent = 25;
+  /// How long nothing may be taken while the last of it is written. A copy that needs longer is given up.
+  std::uint64_t quietNanosecondsMax = 30'000'000'000;
+  /// How long a copy may go without a record written. One that stands still longer is given up.
+  std::uint64_t stallNanosecondsMax = 120'000'000'000;
+  /// How much is copied in one turn before others have theirs.
+  std::uint64_t turnBytesMax = std::uint64_t{16} << 20u;
+};
+
+/// How writing the store anew went, once it is over.
+struct RewriteReport
+{
+  enum class Outcome : std::uint8_t
+  {
+    Done,        // the store is the new one
+    NoRoom,      // the new one could not be written: the disk, or the port
+    TooSlow,     // it stood still, or the last of it took longer than nothing may be taken for
+    NotTheSame,  // the new one would not have held what the old one holds: nothing was changed
+    SpareInUse   // the other name could not be made empty, so nothing is written anew until the next start
+  };
+  Outcome outcome = Outcome::Done;
+  std::uint64_t bytesBefore = 0;
+  std::uint64_t bytesAfter = 0;
+};
+
 /// An epoch's record or a key grant, with which of the two it is.
 using KeyRecord = std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>;
 
@@ -49,11 +90,19 @@ class ObjectStorage
 {
 public:
   /// The port outlives this.
-  explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX) noexcept;
+  explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {}) noexcept;
+  ~ObjectStorage();
+
+  ObjectStorage(const ObjectStorage&) = delete;
+  ObjectStorage& operator=(const ObjectStorage&) = delete;
+  ObjectStorage(ObjectStorage&&) = delete;
+  ObjectStorage& operator=(ObjectStorage&&) = delete;
 
   // ── The port's side ──
 
-  /// Asks for the byte store. Its records follow as events.
+  /// Asks for the byte store under both its names. Their records follow as events, and then one of the two is the store:
+  /// the whole one that was written last. A store that is damaged, or two of which none is whole, is a failure, whatever
+  /// the other holds (ADR-112): nothing is fallen back to.
   void Open() noexcept;
 
   /// Takes an event of the port, whatever it is about.
@@ -67,6 +116,29 @@ public:
   [[nodiscard]] bool IsOpen() const noexcept;
 
   [[nodiscard]] const std::optional<StorageFailure>& Failure() const noexcept;
+  /// The name of the store that was damaged, if the failure is that, and whether the store under the other name is whole.
+  /// By the rule above the whole one then holds everything the damaged one held.
+  [[nodiscard]] std::string_view DamagedName() const noexcept;
+  [[nodiscard]] bool IsOtherWhole() const noexcept;
+
+  // ── Writing the store anew (ADR-114) ──
+
+  /// Goes on with writing the store anew, or begins if the rule says so. True if there is more to do at once.
+  [[nodiscard]] bool AdvanceRewrite(std::uint64_t _nowNanoseconds) noexcept;
+  /// When to call AdvanceRewrite again at the latest, though no event came.
+  [[nodiscard]] std::uint64_t RewriteWakeNanoseconds() const noexcept;
+  /// Whether nothing is taken just now: the last of the new store is being written. KeepItem and Commit say
+  /// TooMuchWaiting then, as when the port has no room. Reads go on.
+  [[nodiscard]] bool IsQuiet() const noexcept;
+  /// Whether the store is being written anew, from the first look at it until the old one or the copy is gone.
+  [[nodiscard]] bool IsRewriting() const noexcept;
+  /// How often the store became a new one while this process had it. Whenever it does, every item is in another place:
+  /// a reading that was begun is of no use, and nothing of the new store has been read back.
+  [[nodiscard]] std::uint64_t RewriteCount() const noexcept;
+  /// How the last try went, once.
+  [[nodiscard]] std::optional<RewriteReport> TakeRewriteReport() noexcept;
+  /// What the records of the store come to, the ones not yet handed to the port among them.
+  [[nodiscard]] std::uint64_t StoreBytes() const noexcept;
 
   // ── Taking ──
 
@@ -104,10 +176,14 @@ public:
 
   [[nodiscard]] const StoreIndex& Index() const noexcept;
 
-  /// Everything taken so far. An answer that is made now may be given once IsDurable says so of this.
+  /// Everything taken so far. An answer that is made now may be given once IsDurable says so of this. It never goes
+  /// down, and is no count of records: a store that was written anew has fewer.
   [[nodiscard]] std::uint64_t Receipt() const noexcept;
   [[nodiscard]] bool IsDurable(std::uint64_t _receipt) const noexcept;
-  /// How many records there were when the store was opened. Each was read then, and every item held against its name.
+  /// Whether a record of the store is durable, by the number the index has for it.
+  [[nodiscard]] bool IsRecordDurable(std::uint64_t _record) const noexcept;
+  /// How many of the store's records were read when it was opened, and every item among them held against its name. None
+  /// of a store that was written anew since: its records were written and not read.
   [[nodiscard]] std::uint64_t OpenedCount() const noexcept;
 
   /// Ends this as for a record that can't be read: an item was read back and is not what its name says.
@@ -116,31 +192,147 @@ public:
 private:
   using Records = std::vector<std::vector<std::uint8_t>>;
 
+  /// One of the two names while both are read.
+  struct OpeningSide
+  {
+    std::string_view name;
+    std::optional<Platform::StoreId> store;
+    StoreIndex index;
+    std::vector<Platform::RecordPlace> places;
+    std::uint64_t bytes = 0;
+    std::optional<std::uint64_t> recordCount; // once it was read to its end
+    bool isDamaged = false;
+  };
+
+  enum class Rewriting : std::uint8_t
+  {
+    No,
+    Marking,    // finding the chunks that changes name
+    Opening,    // the other name is being opened, and has to be empty
+    Items,      // items are copied while commits go on
+    LastItems,  // quiet: the items that came meanwhile
+    Index,      // quiet: what the index holds beside items
+    Closing,    // quiet: the last record is written and has to be durable. From here on there is no way back
+    Removing,   // quiet: the new store is the store, and the old one has to be gone before it takes a record
+    GivingUp    // what was written of the new one is being removed
+  };
+
+  /// How far a part of the copy got in a turn.
+  enum class Step : std::uint8_t
+  {
+    Done,
+    More,   // there is more to do at once, after others had their turn
+    Waiting // for an event: a record that was asked for, or room at the port
+  };
+
+  /// A store that is being written, and the index of what it holds so far.
+  struct Copy
+  {
+    explicit Copy(std::uint64_t _heldBytesMax) noexcept
+      : index(_heldBytesMax)
+    {
+    }
+
+    std::optional<Platform::StoreId> store;
+    StoreIndex index;
+    std::vector<Platform::RecordPlace> places;
+    std::uint64_t bytes = 0;
+    std::deque<std::vector<std::uint8_t>> waiting; // records the index has, which the port has not been handed
+    std::uint64_t waitingBytes = 0;
+    bool isFull = false;
+    bool isFlushing = false;
+    bool isFound = false; // a record was there when it was opened
+    // Items.
+    std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> after; // the last item that is done in this pass
+    std::optional<std::pair<Encoding::ItemKind, Crypto::Hash256>> item;  // the one that is being read
+    ItemReading reading;
+    std::uint64_t passCopiedCount = 0;
+    std::uint32_t passCount = 0;
+    // Index.
+    bool isIndexBegun = false;
+    std::optional<IndexRecords> records;
+  };
+
   void Fail(const StorageFailure& _failure) noexcept;
   /// Whether the records may be queued, and whether what they bring, `_heldBytes`, may be held.
   [[nodiscard]] std::expected<void, StoreFault> CheckRoom(const Records& _records, std::uint64_t _heldBytes) const noexcept;
-  void TakeReadRecord(std::uint64_t _record, std::span<const std::uint8_t> _bytes) noexcept;
+  void TakeReadRecord(std::uint64_t _record, bool _isForCopy, std::span<const std::uint8_t> _bytes) noexcept;
   void Queue(Records _records) noexcept;
+  /// Asks for what a reading lacks, as far as the port takes it. Of `_askCountMax` asked at once it asks no more.
+  void AskFor(ItemReading& _reading, bool _isForCopy, std::size_t _askCountMax) noexcept;
+
+  // Opening (ObjectStorage.cpp).
+  void HandleOpening(const Platform::Event& _event) noexcept;
+  void Choose() noexcept;
+
+  // Writing anew (ObjectStorageRewrite.cpp).
+  void HandleCopy(const Platform::Event& _event) noexcept;
+  [[nodiscard]] bool IsRewriteDue() const noexcept;
+  void BeginCopy() noexcept;
+  /// Hands the port what waits for the new store. False if the copy was given up over it.
+  [[nodiscard]] bool WriteCopyWaiting() noexcept;
+  /// Takes a record into the new store and its index. False if the copy was given up over it.
+  [[nodiscard]] bool AddToCopy(const Encoding::StoreCommit& _commit) noexcept;
+  [[nodiscard]] bool AddToCopy(std::vector<std::uint8_t> _record) noexcept;
+  /// Each goes on with its part, for about `_turnBytes` at most. Waiting also if the copy was given up.
+  [[nodiscard]] Step CopyItems(std::uint64_t& _turnBytes) noexcept;
+  [[nodiscard]] Step CopyIndex(std::uint64_t& _turnBytes) noexcept;
+  [[nodiscard]] bool ShouldCopy(Encoding::ItemKind _kind, const HeldItem& _item) const noexcept;
+  void BecomeTheCopy() noexcept;
+  void GiveUp(RewriteReport::Outcome _outcome) noexcept;
+  void EndRewrite(RewriteReport::Outcome _outcome) noexcept;
 
   Platform::Port& m_port;
+  std::uint64_t m_heldBytesMax;
+  RewriteRule m_rule;
   std::optional<Platform::StoreId> m_store;
+  std::string_view m_name = Encoding::OBJECT_STORE_NAME;
+  std::string_view m_otherName = Encoding::OBJECT_STORE_OTHER_NAME;
   std::optional<StorageFailure> m_failure;
+  std::string_view m_damagedName;
+  bool m_isOtherWhole = false;
   StoreIndex m_index;
   std::map<Crypto::Hash256, Crypto::Hash256> m_statedHeads; // by object
+  /// Both names, until one of them is the store.
+  std::unique_ptr<std::array<OpeningSide, 2>> m_opening;
+  /// A store that is being removed: the one that lost at opening, the old one, or a copy that was given up.
+  std::optional<Platform::StoreId> m_removal;
   bool m_isOpen = false;
   bool m_isFull = false;
   bool m_isFlushing = false;
   std::deque<std::vector<std::uint8_t>> m_waiting;
   std::uint64_t m_waitingBytes = 0;
-  // Counts of records from the store's first on: taken here, handed to the port, and durable.
+  // Counts of records from the store's first on: read at opening, taken here, handed to the port, and durable.
   std::uint64_t m_openedCount = 0;
   std::uint64_t m_takenCount = 0;
   std::uint64_t m_writtenCount = 0;
   std::uint64_t m_durableCount = 0;
+  /// What a receipt is more than a count of records: what writing the store anew took away.
+  std::uint64_t m_receiptBase = 0;
+  std::uint64_t m_storeBytes = 0;
   /// Where each record the port was handed is, in their order: record number 1 first.
   std::vector<Platform::RecordPlace> m_places;
   ItemReading* m_reading = nullptr;
-  std::deque<std::uint64_t> m_askedRecords; // of the port, which gives them in this order
+  /// The records asked of the port, which gives them in this order, and whether each is for the copy.
+  std::deque<std::pair<std::uint64_t, bool>> m_askedRecords;
+
+  // Writing anew.
+  Rewriting m_rewriting = Rewriting::No;
+  std::unique_ptr<Copy> m_copy;
+  std::uint64_t m_rewriteCount = 0;
+  std::optional<RewriteReport> m_report;
+  RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;
+  bool m_isSpareFree = true;
+  bool m_isMarked = false;                  // every change that is held has marked the chunks it names
+  std::optional<Crypto::Hash256> m_markedThrough;
+  /// Chunks in later records than this were stored while this process had the store.
+  std::uint64_t m_lifeAfter = 0;
+  /// The store is not written anew before it is this large.
+  std::uint64_t m_rewriteFromBytes = 0;
+  std::uint64_t m_bytesBefore = 0;
+  std::uint64_t m_nowNanoseconds = 0;
+  std::uint64_t m_progressNanoseconds = 0; // when the copy last got a record written
+  std::uint64_t m_quietSinceNanoseconds = 0;
 };
 
 } // namespace Neuron::ObjectStoreCore

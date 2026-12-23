@@ -58,9 +58,9 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 
 } // namespace
 
-ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax) noexcept
+ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule) noexcept
   : m_port(_port),
-    m_storage(_port, _heldBytesMax),
+    m_storage(_port, _heldBytesMax, _rule),
     m_sync(m_storage)
 {
 }
@@ -191,9 +191,31 @@ void ObjectStore::OnServiceCall(Ipc::ChannelLink& _link, const Ipc::CallArrived&
                          .record = std::move(unread.whole),
                          .shortRecord = std::move(unread.brief)});
   }
+  else if (m_storage.IsQuiet() || !m_heldCalls.empty())
+  {
+    // The last of a new store is being written. A read waits as well, so that it is answered after the writes before it.
+    m_heldCalls.push_back(std::move(open));
+  }
   else
   {
     AnswerOrWait(std::move(open));
+  }
+}
+
+void ObjectStore::AnswerHeldCalls() noexcept
+{
+  while (!m_heldCalls.empty() && !m_storage.IsQuiet())
+  {
+    OpenCall open = std::move(m_heldCalls.front());
+    m_heldCalls.pop_front();
+    if (m_stopCall || open.deadlineNanoseconds <= m_port.MonotonicNanoseconds())
+    {
+      Refuse(*open.link, open.call);
+    }
+    else
+    {
+      AnswerOrWait(std::move(open));
+    }
   }
 }
 
@@ -345,6 +367,36 @@ void ObjectStore::ReadBack() noexcept
   m_readingBack.reset();
 }
 
+void ObjectStore::AdvanceRewrite() noexcept
+{
+  m_isRewriteToGoOn = !m_stopCall && m_storage.AdvanceRewrite(m_port.MonotonicNanoseconds());
+  const auto report = m_storage.TakeRewriteReport();
+  if (!report)
+  {
+    return;
+  }
+  const std::string before = std::to_string(report->bytesBefore);
+  switch (report->outcome)
+  {
+  case RewriteReport::Outcome::Done:
+    Say({"the byte store was written anew without what is of no use any more: ", std::to_string(report->bytesAfter), " bytes, and ", before,
+         " before."});
+    return;
+  case RewriteReport::Outcome::NoRoom:
+    Say({"the byte store, ", before, " bytes, could not be written anew: there was no room for it, or the platform failed. It goes on as it is."});
+    return;
+  case RewriteReport::Outcome::TooSlow:
+    Say({"the byte store, ", before, " bytes, could not be written anew in the time it has. It goes on as it is."});
+    return;
+  case RewriteReport::Outcome::NotTheSame:
+    Say({"the byte store, ", before, " bytes, was not written anew: the new one would not have held the same. It goes on as it is."});
+    return;
+  case RewriteReport::Outcome::SpareInUse:
+    Say({"the byte store, ", before, " bytes, could not be written anew: its other name is not free. It goes on as it is."});
+    return;
+  }
+}
+
 void ObjectStore::Refuse(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call) noexcept
 {
   if (!_link.Calls().Refuse(_call))
@@ -382,14 +434,26 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
   TakeLauncherCalls();
   if (m_storage.IsOpen() && !m_storage.Failure())
   {
+    AnswerHeldCalls();
     TakeServiceCalls();
     if (!m_stopCall)
     {
       m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());
     }
     AdvanceFetching();
+    if (m_rewriteCount != m_storage.RewriteCount())
+    {
+      // The store is a new one, and every item is in another place. What was being read is read again from the first.
+      m_rewriteCount = m_storage.RewriteCount();
+      for (OpenCall& open : m_openCalls)
+      {
+        open.reading = {};
+      }
+      m_readingBack.reset();
+    }
     AdvanceReading();
     ReadBack();
+    AdvanceRewrite();
     m_storage.WriteWaiting();
   }
   if (const auto& failure = m_storage.Failure())
@@ -418,7 +482,8 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
     next.deadlineNanoseconds =
       std::min({m_sync.NextWakeNanoseconds(), m_broker->Calls().NextDeadlineNanoseconds(), m_runtime->Calls().NextDeadlineNanoseconds()});
     const bool isReadBackDue = !m_readingBack && m_openCalls.empty() && m_sync.Keeping().NextToReadBack();
-    if (std::exchange(m_isFetchToAsk, false) || isReadBackDue)
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, m_storage.RewriteWakeNanoseconds());
+    if (std::exchange(m_isFetchToAsk, false) || isReadBackDue || m_isRewriteToGoOn)
     {
       next.deadlineNanoseconds = 0; // the next one is read back in a turn of its own
     }
@@ -435,16 +500,35 @@ Platform::NextTurn ObjectStore::EndForFailure(const StorageFailure& _failure) no
 {
   if (const auto* unread = std::get_if<StoreFault>(&_failure))
   {
-    Say({"the byte store holds what this build can't take, fault ", std::to_string(static_cast<std::uint32_t>(*unread)),
-         ". Starting again does not help. Nothing was changed."});
+    if (*unread == StoreFault::CopyOutOfPlace)
+    {
+      Say({"the byte stores \"", Encoding::OBJECT_STORE_NAME, "\" and \"", Encoding::OBJECT_STORE_OTHER_NAME,
+           "\" do not belong together: there is half a copy with no whole store beside it, or a record of a copy where none can be. "
+           "Starting again does not help. Nothing was changed."});
+    }
+    else
+    {
+      Say({"the byte store holds what this build can't take, fault ", std::to_string(static_cast<std::uint32_t>(*unread)),
+           ". Starting again does not help. Nothing was changed."});
+    }
     return {.exitStatus = Encoding::STATUS_STORE_UNREAD};
   }
   if (const auto* fault = std::get_if<Platform::PortFault>(&_failure))
   {
     if (*fault == Platform::PortFault::Damaged)
     {
-      Say({"the byte store \"", Encoding::OBJECT_STORE_NAME,
-           "\" is damaged, and starting again does not help. Put it back from a copy, or remove it. Nothing was changed."});
+      const std::string_view name = m_storage.DamagedName().empty() ? Encoding::OBJECT_STORE_NAME : m_storage.DamagedName();
+      if (m_storage.IsOtherWhole())
+      {
+        // Only one of the two ever takes records, so a whole one beside it holds all it held (ADR-114).
+        Say({"the byte store \"", name, "\" is damaged, and starting again does not help. The store beside it is whole and holds "
+             "everything this one held: remove \"", name, "\" and start again. Nothing was changed."});
+      }
+      else
+      {
+        Say({"the byte store \"", name,
+             "\" is damaged, and starting again does not help. Put it back from a copy, or remove it. Nothing was changed."});
+      }
       return {.exitStatus = Encoding::STATUS_STORE_DAMAGED};
     }
     Say({"the byte store failed, port fault ", std::to_string(static_cast<std::uint32_t>(*fault)), "."});

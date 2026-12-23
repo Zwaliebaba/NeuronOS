@@ -2,6 +2,8 @@
 #include "pch.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 
+#include <algorithm>
+#include <array>
 #include <iterator>
 #include <utility>
 
@@ -10,56 +12,244 @@ namespace Neuron::ObjectStoreCore
 
 static_assert(Encoding::STORE_RECORD_SIZE_MAX == Platform::STORE_RECORD_BYTES_MAX);
 
-ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax) noexcept
+ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule) noexcept
   : m_port(_port),
+    m_heldBytesMax(_heldBytesMax),
+    m_rule(_rule),
     m_index(_heldBytesMax)
 {
 }
 
+ObjectStorage::~ObjectStorage() = default;
+
 void ObjectStorage::Open() noexcept
 {
-  const auto store = m_port.OpenStore(Encoding::OBJECT_STORE_NAME);
-  if (!store)
+  m_opening = std::make_unique<std::array<OpeningSide, 2>>(std::array<OpeningSide, 2>{
+    OpeningSide{.name = Encoding::OBJECT_STORE_NAME, .store = {}, .index = StoreIndex(m_heldBytesMax), .places = {}, .recordCount = {}},
+    OpeningSide{.name = Encoding::OBJECT_STORE_OTHER_NAME,
+                .store = {},
+                .index = StoreIndex(m_heldBytesMax),
+                .places = {},
+                .recordCount = {}}});
+  for (OpeningSide& side : *m_opening)
   {
-    Fail(store.error());
-    return;
+    const auto store = m_port.OpenStore(side.name);
+    if (!store)
+    {
+      Fail(store.error());
+      return;
+    }
+    side.store = *store;
   }
-  m_store = *store;
 }
 
-void ObjectStorage::Handle(const Platform::Event& _event) noexcept
+void ObjectStorage::HandleOpening(const Platform::Event& _event) noexcept
 {
-  // The one store this process has open is the only one it hears of.
-  if (m_failure)
+  const auto sideOf = [this](Platform::StoreId _store) -> OpeningSide*
   {
-    return;
-  }
+    for (OpeningSide& side : *m_opening)
+    {
+      if (side.store == _store)
+      {
+        return &side;
+      }
+    }
+    return nullptr;
+  };
   if (const auto* read = std::get_if<Platform::RecordRead>(&_event))
   {
-    if (!m_isOpen)
+    if (OpeningSide* side = sideOf(read->store))
     {
-      m_places.push_back(read->place);
-      if (const auto taken = m_index.TakeRecord(read->bytes); !taken)
+      side->places.push_back(read->place);
+      side->bytes += read->bytes.size();
+      // Whichever of the two it is: what this build can't take is in no store that it goes on with.
+      if (const auto taken = side->index.TakeRecord(read->bytes); !taken)
       {
         Fail(taken.error());
       }
     }
-    else if (!m_askedRecords.empty())
+  }
+  else if (const auto* opened = std::get_if<Platform::StoreOpened>(&_event))
+  {
+    if (OpeningSide* side = sideOf(opened->store))
     {
-      const std::uint64_t record = m_askedRecords.front();
+      side->recordCount = opened->recordCount;
+    }
+  }
+  else if (const auto* failed = std::get_if<Platform::StoreFailed>(&_event))
+  {
+    OpeningSide* side = sideOf(failed->store);
+    if (side != nullptr && failed->fault == Platform::PortFault::Damaged)
+    {
+      side->isDamaged = true;
+    }
+    else if (side != nullptr)
+    {
+      Fail(failed->fault);
+    }
+  }
+  if (!m_failure && std::ranges::all_of(*m_opening, [](const OpeningSide& _side) { return _side.isDamaged || _side.recordCount; }))
+  {
+    Choose();
+  }
+}
+
+void ObjectStorage::Choose() noexcept
+{
+  std::array<OpeningSide, 2>& sides = *m_opening;
+  const auto isWhole = [](const OpeningSide& _side)
+  { return !_side.isDamaged && _side.recordCount != 0 && !_side.index.IsHalfCopied(); };
+  for (std::size_t one = 0; one != sides.size(); ++one)
+  {
+    if (sides[one].isDamaged)
+    {
+      // Whatever the other holds (ADR-112). A person is told which of the two it is, and what the other is.
+      m_damagedName = sides[one].name;
+      m_isOtherWhole = isWhole(sides[1 - one]);
+      Fail(Platform::PortFault::Damaged);
+      return;
+    }
+  }
+  std::optional<std::size_t> chosen;
+  if (sides[0].recordCount == 0 && sides[1].recordCount == 0)
+  {
+    chosen = 0;
+  }
+  else if (isWhole(sides[0]) && isWhole(sides[1]))
+  {
+    // One was written from the other, and the other was not removed yet. They hold the same.
+    const std::uint64_t first = sides[0].index.Generation();
+    const std::uint64_t second = sides[1].index.Generation();
+    if (first == second + 1 || second == first + 1)
+    {
+      chosen = first > second ? 0 : 1;
+    }
+  }
+  else if (isWhole(sides[0]) || isWhole(sides[1]))
+  {
+    // Beside the store there is nothing, or a copy of it that was begun and not ended.
+    const std::size_t whole = isWhole(sides[0]) ? 0 : 1;
+    const OpeningSide& other = sides[1 - whole];
+    if (other.recordCount == 0 || other.index.Generation() == sides[whole].index.Generation() + 1)
+    {
+      chosen = whole;
+    }
+  }
+  if (!chosen)
+  {
+    // Half a copy with nothing whole beside it, or two that were never made from each other: something outside this
+    // program took a store away or put one there. Nothing is guessed.
+    Fail(StoreFault::CopyOutOfPlace);
+    return;
+  }
+  OpeningSide& store = sides[*chosen];
+  const OpeningSide& other = sides[1 - *chosen];
+  m_store = store.store;
+  m_name = store.name;
+  m_otherName = other.name;
+  m_index = std::move(store.index);
+  m_places = std::move(store.places);
+  m_storeBytes = store.bytes;
+  m_openedCount = m_takenCount = m_writtenCount = m_durableCount = m_lifeAfter = *store.recordCount;
+  m_rewriteFromBytes = 0;
+  m_port.CloseStore(*other.store);
+  const bool isOtherEmpty = other.recordCount == 0;
+  m_opening.reset();
+  if (isOtherEmpty)
+  {
+    m_isOpen = true;
+    return;
+  }
+  // It goes before the store takes a record: so two whole stores never differ.
+  const auto removal = m_port.RemoveStore(m_otherName);
+  if (!removal)
+  {
+    Fail(removal.error());
+    return;
+  }
+  m_removal = *removal;
+}
+
+void ObjectStorage::Handle(const Platform::Event& _event) noexcept
+{
+  if (m_failure)
+  {
+    return;
+  }
+  if (m_opening)
+  {
+    HandleOpening(_event);
+    return;
+  }
+  const auto isOf = [&_event](const std::optional<Platform::StoreId>& _store)
+  {
+    return _store && std::visit(
+                       [&_store](const auto& _about)
+                       {
+                         if constexpr (requires { _about.store; })
+                         {
+                           return _about.store == *_store;
+                         }
+                         else
+                         {
+                           return false;
+                         }
+                       },
+                       _event);
+  };
+  if (isOf(m_removal))
+  {
+    if (std::holds_alternative<Platform::StoreRemoved>(_event))
+    {
+      m_removal.reset();
+      if (m_rewriting == Rewriting::No)
+      {
+        m_isOpen = true; // what lost at opening is gone
+      }
+      else
+      {
+        EndRewrite(m_rewriting == Rewriting::Removing ? RewriteReport::Outcome::Done : m_givenUpFor);
+      }
+    }
+    else if (const auto* failed = std::get_if<Platform::StoreFailed>(&_event))
+    {
+      m_removal.reset();
+      if (m_rewriting == Rewriting::GivingUp)
+      {
+        // Half a copy stays there. It is no store, and the next start removes it; until then the name is not free.
+        m_isSpareFree = false;
+        EndRewrite(RewriteReport::Outcome::SpareInUse);
+      }
+      else
+      {
+        Fail(failed->fault);
+      }
+    }
+    return;
+  }
+  if (m_copy && isOf(m_copy->store))
+  {
+    HandleCopy(_event);
+    return;
+  }
+  if (!isOf(m_store))
+  {
+    return; // of a store that was closed, or of nothing here
+  }
+  if (const auto* read = std::get_if<Platform::RecordRead>(&_event))
+  {
+    if (!m_askedRecords.empty())
+    {
+      const auto [record, isForCopy] = m_askedRecords.front();
       m_askedRecords.pop_front();
-      TakeReadRecord(record, read->bytes);
+      TakeReadRecord(record, isForCopy, read->bytes);
     }
   }
   else if (const auto* refused = std::get_if<Platform::RecordRefused>(&_event))
   {
     // One record harms no other, but a damaged store won't open again (ADR-112), and nobody is told what it lacks.
+    m_damagedName = m_name;
     Fail(refused->fault);
-  }
-  else if (const auto* opened = std::get_if<Platform::StoreOpened>(&_event))
-  {
-    m_isOpen = true;
-    m_openedCount = m_takenCount = m_writtenCount = m_durableCount = opened->recordCount;
   }
   else if (const auto* durable = std::get_if<Platform::StoreDurable>(&_event))
   {
@@ -72,6 +262,7 @@ void ObjectStorage::Handle(const Platform::Event& _event) noexcept
   }
   else if (const auto* failed = std::get_if<Platform::StoreFailed>(&_event))
   {
+    m_damagedName = m_name;
     Fail(failed->fault);
   }
 }
@@ -123,11 +314,26 @@ const std::optional<StorageFailure>& ObjectStorage::Failure() const noexcept
   return m_failure;
 }
 
+std::string_view ObjectStorage::DamagedName() const noexcept
+{
+  return m_damagedName;
+}
+
+bool ObjectStorage::IsOtherWhole() const noexcept
+{
+  return m_isOtherWhole;
+}
+
 std::expected<Crypto::Hash256, Refusal> ObjectStorage::KeepItem(Encoding::ItemKind _kind, std::vector<std::uint8_t> _item) noexcept
 {
   const Crypto::Hash256 name = Encoding::NameOfItem(_kind, _item);
   if (m_index.FindItem(_kind, name) != nullptr)
   {
+    // Whoever stores a chunk again may be about to name it. So it stays, though no change names it yet (ADR-114).
+    if (_kind == Encoding::ItemKind::Chunk)
+    {
+      m_index.MarkWanted(name, WANTED_FOR_LIFE);
+    }
     return name;
   }
   // The store can't tell ciphertext from anything else, but it keeps nothing that does not have the form of what it is
@@ -272,6 +478,11 @@ std::vector<Crypto::Hash256> ObjectStorage::HeadsFor(const Crypto::Hash256& _obj
 void ObjectStorage::ReadFor(ItemReading& _reading) noexcept
 {
   m_reading = &_reading;
+  AskFor(_reading, false, Platform::STORE_READ_COUNT_MAX);
+}
+
+void ObjectStorage::AskFor(ItemReading& _reading, bool _isForCopy, std::size_t _askCountMax) noexcept
+{
   while (!m_failure && m_isOpen && m_store)
   {
     const auto record = _reading.NextRecord();
@@ -289,10 +500,13 @@ void ObjectStorage::ReadFor(ItemReading& _reading) noexcept
         return;
       }
       _reading.NoteAsked();
-      TakeReadRecord(*record, m_waiting[waiting]);
+      if (const auto taken = _reading.Take(*record, m_waiting[waiting]); !taken)
+      {
+        Fail(taken.error());
+      }
       continue;
     }
-    if (m_askedRecords.size() == Platform::STORE_READ_COUNT_MAX)
+    if (m_askedRecords.size() >= _askCountMax)
     {
       return; // the next that arrives makes room
     }
@@ -305,7 +519,7 @@ void ObjectStorage::ReadFor(ItemReading& _reading) noexcept
       return;
     }
     _reading.NoteAsked();
-    m_askedRecords.push_back(*record);
+    m_askedRecords.emplace_back(*record, _isForCopy);
   }
 }
 
@@ -314,13 +528,14 @@ void ObjectStorage::StopReading() noexcept
   m_reading = nullptr;
 }
 
-void ObjectStorage::TakeReadRecord(std::uint64_t _record, std::span<const std::uint8_t> _bytes) noexcept
+void ObjectStorage::TakeReadRecord(std::uint64_t _record, bool _isForCopy, std::span<const std::uint8_t> _bytes) noexcept
 {
-  if (m_reading == nullptr)
+  ItemReading* reading = _isForCopy ? (m_copy ? &m_copy->reading : nullptr) : m_reading;
+  if (reading == nullptr)
   {
     return; // whoever wanted it wants it no longer
   }
-  if (const auto taken = m_reading->Take(_record, _bytes); !taken)
+  if (const auto taken = reading->Take(_record, _bytes); !taken)
   {
     Fail(taken.error());
   }
@@ -333,12 +548,22 @@ const StoreIndex& ObjectStorage::Index() const noexcept
 
 std::uint64_t ObjectStorage::Receipt() const noexcept
 {
-  return m_takenCount;
+  return m_receiptBase + m_takenCount;
 }
 
 bool ObjectStorage::IsDurable(std::uint64_t _receipt) const noexcept
 {
-  return _receipt <= m_durableCount;
+  return _receipt <= m_receiptBase + m_durableCount;
+}
+
+bool ObjectStorage::IsRecordDurable(std::uint64_t _record) const noexcept
+{
+  return _record <= m_durableCount;
+}
+
+std::uint64_t ObjectStorage::StoreBytes() const noexcept
+{
+  return m_storeBytes;
 }
 
 std::uint64_t ObjectStorage::OpenedCount() const noexcept
@@ -363,6 +588,11 @@ std::expected<void, StoreFault> ObjectStorage::CheckRoom(const Records& _records
   {
     bytes += record.size();
   }
+  // While the last of a new store is written nothing is taken, not even what only takes away: it is tried again.
+  if (IsQuiet())
+  {
+    return std::unexpected(StoreFault::TooMuchWaiting);
+  }
   if (_heldBytes != 0 && !m_index.HasRoomFor(_heldBytes))
   {
     return std::unexpected(StoreFault::NoRoom);
@@ -379,6 +609,7 @@ void ObjectStorage::Queue(Records _records) noexcept
   for (std::vector<std::uint8_t>& record : _records)
   {
     m_waitingBytes += record.size();
+    m_storeBytes += record.size();
     ++m_takenCount;
     m_waiting.push_back(std::move(record));
   }

@@ -457,17 +457,31 @@ std::optional<Crypto::Hash256> StoreIndex::MarkNamedChunks(std::uint32_t _mark, 
   return std::nullopt;
 }
 
+void StoreIndex::CarryOver(const StoreIndex& _other) noexcept
+{
+  m_keyEventDropCount = _other.m_keyEventDropCount;
+  m_marking = _other.m_marking;
+}
+
 bool StoreIndex::HoldsTheSameAs(const StoreIndex& _other) const noexcept
 {
   const auto sameItems = std::ranges::equal(m_items, _other.m_items, [](const auto& _one, const auto& _two)
                                             { return _one.first == _two.first && _one.second.itemBytes == _two.second.itemBytes; });
+  return sameItems && HoldsTheSameBesideChunksAs(_other);
+}
+
+bool StoreIndex::HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noexcept
+{
+  const auto isNoChunk = [](const auto& _item) { return _item.first.first != Encoding::ItemKind::Chunk; };
+  const auto sameItems =
+    std::ranges::equal(m_items | std::views::filter(isNoChunk), _other.m_items | std::views::filter(isNoChunk),
+                       [](const auto& _one, const auto& _two) { return _one.first == _two.first && _one.second.itemBytes == _two.second.itemBytes; });
   return sameItems && m_manifests == _other.m_manifests && m_epochObjects == _other.m_epochObjects && m_epochs == _other.m_epochs &&
          m_grants == _other.m_grants && m_objects == _other.m_objects && m_changes == _other.m_changes && m_chains == _other.m_chains &&
          m_links == _other.m_links && m_signatures == _other.m_signatures && m_keyEvents == _other.m_keyEvents &&
          m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials && m_names == _other.m_names &&
          m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues && m_runtimeValues == _other.m_runtimeValues &&
-         m_isCacheStore == _other.m_isCacheStore && m_chunkBytes == _other.m_chunkBytes && m_itemBytes == _other.m_itemBytes &&
-         m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
+         m_isCacheStore == _other.m_isCacheStore && m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
 }
 
 std::uint64_t StoreIndex::ItemBytes() const noexcept

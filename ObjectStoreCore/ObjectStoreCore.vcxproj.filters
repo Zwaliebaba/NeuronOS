@@ -9,6 +9,7 @@
     <ClCompile Include="IndexRecords.cpp" />
     <ClCompile Include="ItemReading.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
+    <ClCompile Include="ObjectStorageRewrite.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
     <ClCompile Include="StoreAnswers.cpp" />
     <ClCompile Include="StoreIndex.cpp" />

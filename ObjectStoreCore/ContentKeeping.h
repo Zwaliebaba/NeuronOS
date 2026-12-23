@@ -120,7 +120,8 @@ private:
   bool m_isDirty = false;
   std::uint64_t m_lookedNanoseconds = 0;
 
-  std::set<StoredItem> m_readBack;                       // since this process opened the store
+  std::set<StoredItem> m_readBack;                       // since this process opened the store, or the store was written anew
+  std::uint64_t m_rewriteCount = 0;                      // of the store, when m_readBack was last right
   std::set<Crypto::Hash256> m_epochsForThis;             // whose records wrap the key for this device
   std::map<Crypto::Hash256, std::uint32_t> m_chunkBytes; // of what the tasks need, here or not, where known
   std::map<Crypto::Hash256, std::uint64_t> m_usedNanoseconds;

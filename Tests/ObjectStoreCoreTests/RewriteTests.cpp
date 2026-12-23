@@ -1,0 +1,704 @@
+// Tests/ObjectStoreCoreTests/RewriteTests.cpp
+//
+// The store written anew under its other name (ADR-114): what the new one holds, which of two a start takes for the
+// store, and what it refuses to choose between.
+#include "pch.h"
+#include "Encoding/LauncherRecords.h"
+#include "ObjectStoreCore/IndexRecords.h"
+#include "ObjectStoreCore/ItemReading.h"
+#include "ObjectStoreCore/ObjectStorage.h"
+#include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
+#include "Tests/ObjectStoreCoreTests/StoreMachine.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::ObjectStoreCoreTests
+{
+namespace
+{
+
+using Encoding::BrokerToStore;
+using Encoding::ItemKind;
+using Encoding::RuntimeToStore;
+using Encoding::StoreCommit;
+using ObjectStoreCore::CommitOrigin;
+using ObjectStoreCore::ObjectStorage;
+using ObjectStoreCore::RewriteReport;
+using ObjectStoreCore::RewriteRule;
+using ObjectStoreCore::StoreFault;
+using ObjectStoreCore::StoreIndex;
+using PCode::Outcome;
+
+constexpr std::uint8_t DEVICE = 0x11;
+
+/// Written anew as soon as a third of a store of any size is of no use, a little in each turn.
+constexpr RewriteRule EAGER{.storeBytesMin = 1, .deadPercentMin = 30, .growthPercent = 10, .turnBytesMax = 3000};
+constexpr RewriteRule NEVER{.storeBytesMin = std::numeric_limits<std::uint64_t>::max()};
+
+[[nodiscard]] Bytes Filling(std::uint8_t _byte, std::size_t _size = 6000)
+{
+  return Bytes(_size, _byte);
+}
+
+[[nodiscard]] Bytes Commits(const Encoding::StoreEntry& _entry)
+{
+  return Written(Encoding::WriteStoreRecord(StoreCommit{.entries = {_entry}}));
+}
+
+[[nodiscard]] Step Commit(std::vector<Encoding::CommitEntry> _entries)
+{
+  return BrokerToStore{Encoding::CommitEntries{std::move(_entries)}};
+}
+
+template <class Result, class Answer> [[nodiscard]] const Result* ResultIn(const Answer& _answer)
+{
+  return _answer.outcome == Outcome::Done && _answer.results ? std::get_if<Result>(&*_answer.results) : nullptr;
+}
+
+/// Work that leaves much behind that is of no use: values that are replaced and forgotten, beside what stays.
+struct DyingWork
+{
+  Script script;
+  Script reads;
+  Hash256 object{};
+  std::vector<Hash256> chunks;
+};
+
+[[nodiscard]] DyingWork SomeDyingWork()
+{
+  DyingWork work;
+  DeviceChain device(DEVICE);
+  const Bytes inception = Inception();
+  work.script.push_back(
+    Commit({Encoding::CommitKeyEvent{inception}, Encoding::CommitSignatures{SignaturesOver(KeyEventName(inception))}}));
+  const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+  work.object = creation.name;
+  work.script.push_back(Commit({creation.entry, Encoding::CommitSignatures{SignaturesOver(creation.link)}}));
+  work.script.push_back(Commit(EpochEntries(creation.name)));
+  Hash256 head = creation.name;
+  for (std::uint8_t round = 0; round != 6; ++round)
+  {
+    const Bytes chunk = ChunkOf(std::string(200, static_cast<char>('a' + round)));
+    work.chunks.push_back(ChunkName(chunk));
+    work.script.emplace_back(RuntimeToStore{Encoding::KeepChunk{.object = creation.name, .chunk = chunk}});
+    const MadeChange write = device.Write(creation.name, {head}, work.chunks, Name(static_cast<std::uint8_t>(0x70 + round)));
+    head = write.name;
+    work.script.push_back(Commit({write.entry, Encoding::CommitSignatures{SignaturesOver(write.link)},
+                                  Encoding::CommitServedIntent{Served(static_cast<std::uint8_t>(0x70 + round))}}));
+    // A value that is replaced by the next round's, and one that is forgotten.
+    work.script.emplace_back(RuntimeToStore{Encoding::CommitKeptValues{
+      .set = {{Name(0x02), Filling(round)}, {Name(static_cast<std::uint8_t>(0x20 + round)), Filling(round)}}, .forget = {}}});
+    work.script.emplace_back(
+      RuntimeToStore{Encoding::CommitKeptValues{.set = {}, .forget = {Name(static_cast<std::uint8_t>(0x20 + round))}}});
+    work.script.push_back(Commit({Encoding::CommitKeptValue{Encoding::KeptValueOwner::Broker, {Name(0x01), Filling(round, 3000)}}}));
+  }
+  work.script.push_back(Commit({device.Link(0x42)}));
+  work.reads.emplace_back(RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}});
+  for (const Hash256& chunk : work.chunks)
+  {
+    work.reads.emplace_back(RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = chunk, .object = creation.name}});
+  }
+  work.reads.emplace_back(BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}});
+  work.reads.emplace_back(BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
+  return work;
+}
+
+[[nodiscard]] StoreIndex IndexOf(const Records& _records)
+{
+  StoreIndex index;
+  for (const Bytes& record : _records)
+  {
+    Assert::IsTrue(index.TakeRecord(record).has_value(), L"a record is not taken again");
+  }
+  return index;
+}
+
+[[nodiscard]] std::uint64_t BytesOf(const Records& _records)
+{
+  std::uint64_t bytes = 0;
+  for (const Bytes& record : _records)
+  {
+    bytes += record.size();
+  }
+  return bytes;
+}
+
+[[nodiscard]] bool WasSaid(Machine& _machine, std::string_view _text)
+{
+  return std::ranges::any_of(_machine.Simulation().ConsoleLines(),
+                             [_text](const auto& _line) { return _line.text.find(_text) != std::string::npos; });
+}
+
+/// The storage by itself on a machine, with the test in the place of the service.
+class ByHand
+{
+public:
+  explicit ByHand(Machine& _machine, const RewriteRule& _rule = NEVER)
+    : m_machine(_machine)
+  {
+    _machine.Simulation().AddProgram("ByHand", {});
+    m_port = &_machine.Simulation().PortOf(_machine.Simulation().Launch(_machine.Number(), "ByHand", {}));
+    Assert::IsTrue(m_port->OpenInstallation(TextBytes(INSTALLATION)).has_value());
+    m_storage = std::make_unique<ObjectStorage>(*m_port, ObjectStoreCore::HELD_BYTES_MAX, _rule);
+    m_storage->Open();
+    while (!m_storage->IsOpen() && !m_storage->Failure())
+    {
+      HandOn();
+    }
+  }
+
+  [[nodiscard]] ObjectStorage& Storage()
+  {
+    return *m_storage;
+  }
+
+  void HandOn()
+  {
+    m_storage->Handle(m_port->Wait(Platform::WAIT_FOREVER));
+  }
+
+  /// One turn as the service has it. False once nothing is under way.
+  [[nodiscard]] bool Turn()
+  {
+    const bool isMore = m_storage->AdvanceRewrite(m_port->MonotonicNanoseconds());
+    m_storage->WriteWaiting();
+    if (m_storage->Failure())
+    {
+      return false;
+    }
+    if (isMore)
+    {
+      return true;
+    }
+    if (!m_storage->IsRewriting() && m_storage->IsDurable(m_storage->Receipt()))
+    {
+      return false;
+    }
+    HandOn();
+    return true;
+  }
+
+  /// Until everything is durable and no store is being written.
+  void Settle()
+  {
+    while (Turn())
+    {
+    }
+    if (const auto& failure = m_storage->Failure())
+    {
+      Assert::Fail(std::format(L"the storage failed: {} {}", failure->index(),
+                               std::holds_alternative<Platform::PortFault>(*failure)
+                                 ? static_cast<std::uint32_t>(std::get<Platform::PortFault>(*failure))
+                                 : static_cast<std::uint32_t>(std::get<StoreFault>(*failure)))
+                     .c_str());
+    }
+  }
+
+  [[nodiscard]] Hash256 Keep(const Bytes& _chunk)
+  {
+    const auto name = m_storage->KeepItem(ItemKind::Chunk, _chunk);
+    Assert::IsTrue(name.has_value());
+    return *name;
+  }
+
+  void Commit(const Encoding::StoreEntry& _entry, CommitOrigin _origin = CommitOrigin::Own)
+  {
+    Assert::IsTrue(m_storage->Commit(StoreCommit{.entries = {_entry}}, {}, _origin).has_value());
+  }
+
+  /// Reads an item back from the store as it is now.
+  [[nodiscard]] std::optional<Bytes> Read(ItemKind _kind, const Hash256& _name)
+  {
+    const ObjectStoreCore::HeldItem* held = m_storage->Index().FindItem(_kind, _name);
+    if (held == nullptr)
+    {
+      return std::nullopt;
+    }
+    ObjectStoreCore::ItemReading reading;
+    const Bytes* bytes = reading.Find(_kind, _name, *held);
+    while (bytes == nullptr)
+    {
+      m_storage->ReadFor(reading);
+      if (reading.IsLacking())
+      {
+        HandOn();
+      }
+      Assert::IsFalse(m_storage->Failure().has_value());
+      bytes = reading.Find(_kind, _name, *held);
+    }
+    m_storage->StopReading();
+    return *bytes;
+  }
+
+private:
+  Machine& m_machine;
+  Platform::Port* m_port = nullptr;
+  std::unique_ptr<ObjectStorage> m_storage;
+};
+
+[[nodiscard]] Encoding::KeptValueEntry Value(std::uint8_t _name, Bytes _value)
+{
+  return {.service = Encoding::KeepingService::Runtime, .name = Name(_name), .value = std::move(_value)};
+}
+
+/// The first record of a copy and its last, for a store that holds nothing between them.
+[[nodiscard]] Records EmptyCopy(std::uint64_t _generation, bool _isWhole)
+{
+  Records records{Commits(Encoding::CopyBegunEntry{.generation = _generation})};
+  if (_isWhole)
+  {
+    records.push_back(Commits(Encoding::CopyWholeEntry{.generation = _generation, .recordCount = 1}));
+  }
+  return records;
+}
+
+/// Starts the store on a machine, and gives how it ended if it did.
+[[nodiscard]] std::optional<std::uint32_t> StartAndAsk(Machine& _machine)
+{
+  _machine.Start({BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}}});
+  Assert::IsTrue(_machine.RunUntilAnswered());
+  return _machine.Told().storeExitStatus;
+}
+
+} // namespace
+
+TEST_CLASS(RewriteTests)
+{
+public:
+  TEST_METHOD(AnIndexWritesItselfAsCommitsThatMakeTheSameIndex)
+  {
+    Machine machine(1, {}, ObjectStoreCore::HELD_BYTES_MAX, NEVER);
+    const DyingWork work = SomeDyingWork();
+    machine.Start(work.script, {.waitsForEach = true});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    RequireAllDone(machine.Told());
+    const Records records = machine.Stored();
+    const StoreIndex index = IndexOf(records);
+
+    StoreIndex copy;
+    Assert::IsTrue(copy.TakeRecord(Commits(Encoding::CopyBegunEntry{.generation = 1})).has_value());
+    for (const auto& [item, held] : index.Items())
+    {
+      const auto bytes = ItemIn(records, index, item.first, item.second);
+      Assert::IsTrue(bytes.has_value());
+      copy.TakeCopiedItem(item.first, item.second, *bytes, 1);
+    }
+    ObjectStoreCore::IndexRecords writer(index);
+    std::uint64_t writtenBytes = 0;
+    for (;;)
+    {
+      const auto record = writer.Next();
+      Assert::IsTrue(record.has_value());
+      if (!*record)
+      {
+        break;
+      }
+      writtenBytes += (*record)->size();
+      Assert::IsTrue(copy.TakeRecord(**record).has_value(), L"the index does not take what an index wrote");
+    }
+    Assert::IsTrue(copy.HoldsTheSameAs(index));
+    Assert::IsTrue(copy.IsHalfCopied());
+    Assert::IsTrue(
+      copy.TakeRecord(Commits(Encoding::CopyWholeEntry{.generation = 1, .recordCount = copy.ReadCount()})).has_value());
+    Assert::IsFalse(copy.IsHalfCopied());
+    // The values that were replaced and forgotten are most of what was stored, and none of what is written.
+    Assert::IsTrue(writtenBytes * 3 < BytesOf(records));
+    Assert::IsTrue(copy.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x02)) != nullptr &&
+                   *copy.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x02)) == Filling(5));
+    Assert::IsTrue(copy.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x21)) == nullptr);
+  }
+
+  TEST_METHOD(ARecordOfACopyStandsOnlyWhereACopyHasIt)
+  {
+    const Bytes begun = Commits(Encoding::CopyBegunEntry{.generation = 3});
+    const Bytes value = Commits(Value(0x01, {1}));
+    const auto whole = [](std::uint64_t _generation, std::uint64_t _count)
+    { return Commits(Encoding::CopyWholeEntry{.generation = _generation, .recordCount = _count}); };
+    {
+      StoreIndex index;
+      Assert::IsTrue(index.TakeRecord(value).has_value());
+      Assert::IsTrue(index.TakeRecord(begun) == std::unexpected(StoreFault::CopyOutOfPlace), L"a copy began after the first record");
+    }
+    {
+      StoreIndex index;
+      Assert::IsTrue(index.TakeRecord(value).has_value());
+      Assert::IsTrue(index.TakeRecord(whole(1, 1)) == std::unexpected(StoreFault::CopyOutOfPlace), L"a copy ended that never began");
+    }
+    {
+      StoreIndex index;
+      Assert::IsTrue(index.TakeRecord(begun).has_value() && index.TakeRecord(value).has_value());
+      Assert::AreEqual(std::uint64_t{3}, index.Generation());
+      Assert::IsTrue(index.IsHalfCopied());
+      StoreIndex other = index;
+      StoreIndex third = index;
+      Assert::IsTrue(index.TakeRecord(whole(2, 2)) == std::unexpected(StoreFault::CopyOutOfPlace), L"another copy's end");
+      Assert::IsTrue(other.TakeRecord(whole(3, 1)) == std::unexpected(StoreFault::CopyOutOfPlace), L"a record is missing before it");
+      Assert::IsTrue(third.TakeRecord(whole(3, 2)).has_value());
+      Assert::IsFalse(third.IsHalfCopied());
+      Assert::IsTrue(third.TakeRecord(whole(3, 3)) == std::unexpected(StoreFault::CopyOutOfPlace), L"a copy ended twice");
+    }
+    // Nobody commits one: only the store writes them.
+    Machine machine(2);
+    ByHand hand(machine);
+    Assert::IsFalse(
+      hand.Storage().Commit(StoreCommit{.entries = {Encoding::CopyBegunEntry{.generation = 1}}}, {}, CommitOrigin::Own).has_value());
+    Assert::IsFalse(hand.Storage()
+                      .Commit(StoreCommit{.entries = {Encoding::CopyWholeEntry{.generation = 1, .recordCount = 1}}}, {}, CommitOrigin::Settled)
+                      .has_value());
+    Assert::IsFalse(hand.Storage()
+                      .Commit(StoreCommit{.entries = {Encoding::ChainSignaturesKeptEntry{.subjects = {Name(0x01)}}}}, {}, CommitOrigin::Own)
+                      .has_value());
+  }
+
+  TEST_METHOD(AStoreIsWrittenAnewAndHoldsWhatItHeld)
+  {
+    const DyingWork work = SomeDyingWork();
+    Machine plain(3, {}, ObjectStoreCore::HELD_BYTES_MAX, NEVER);
+    plain.Start(work.script, {.waitsForEach = true});
+    Assert::IsTrue(plain.RunUntilAnswered());
+    RequireAllDone(plain.Told());
+
+    Machine machine(3, {}, ObjectStoreCore::HELD_BYTES_MAX, EAGER);
+    machine.Start(work.script, {.waitsForEach = true});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    RequireAllDone(machine.Told());
+    machine.Simulation().RunFor(MINUTE);
+    Assert::IsTrue(WasSaid(machine, "written anew"), L"the store was never written anew");
+    Assert::IsFalse(machine.Told().storeExitStatus.has_value());
+
+    const TwoStores stores = machine.BothStores();
+    Assert::IsTrue(stores.isWhole[0] != stores.isWhole[1], L"the old store was not removed");
+    Assert::IsTrue(stores.records[stores.isWhole[0] ? 1 : 0].empty());
+    const StoreIndex& index = stores.indexes[stores.isWhole[0] ? 0 : 1];
+    Assert::IsTrue(index.Generation() >= 1);
+    Assert::IsTrue(index.HoldsTheSameAs(IndexOf(plain.Stored())), L"the store that was written anew holds something else");
+    Assert::IsTrue(BytesOf(machine.Stored()) * 2 < BytesOf(plain.Stored()));
+
+    // Whoever asks is answered the same from both, also after a start.
+    for (const bool isRestarted : {false, true})
+    {
+      if (isRestarted)
+      {
+        machine.SwitchOff();
+        plain.SwitchOff();
+      }
+      plain.Start(work.reads);
+      machine.Start(work.reads);
+      Assert::IsTrue(plain.RunUntilAnswered() && machine.RunUntilAnswered());
+      RequireAllDone(machine.Told());
+      Assert::IsTrue(machine.Told().runtimeAnswers == plain.Told().runtimeAnswers);
+      Assert::IsTrue(machine.Told().brokerAnswers == plain.Told().brokerAnswers);
+      if (!isRestarted)
+      {
+        machine.SwitchOff();
+        plain.SwitchOff();
+      }
+    }
+  }
+
+  TEST_METHOD(WhatIsOfNoUseGoesAndWhatMayBeNamedStays)
+  {
+    Machine machine(4);
+    const Bytes orphan = ChunkOf("that no change names");
+    const Bytes wanted = ChunkOf("that somebody stores again");
+    Hash256 object{};
+    Hash256 named{};
+    {
+      ByHand hand(machine);
+      DeviceChain device(DEVICE);
+      const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+      object = creation.name;
+      hand.Commit(Encoding::ChangeEntry{creation.entry.change});
+      for (const Encoding::CommitEntry& entry : EpochEntries(object))
+      {
+        if (const auto* record = std::get_if<Encoding::CommitKeyRecord>(&entry))
+        {
+          Assert::IsTrue(hand.Storage().KeepItem(ItemKind::EpochRecord, record->record).has_value());
+        }
+      }
+      named = hand.Keep(ChunkOf("that a change names"));
+      static_cast<void>(hand.Keep(orphan));
+      static_cast<void>(hand.Keep(wanted));
+      const MadeChange write = device.Write(object, {object}, {named});
+      Assert::IsTrue(hand.Storage()
+                       .Commit(StoreCommit{.entries = {Encoding::ChangeEntry{write.entry.change}}}, {write.entry.manifest}, CommitOrigin::Own)
+                       .has_value());
+      hand.Settle();
+      machine.SwitchOff();
+    }
+    ByHand hand(machine, EAGER);
+    // In this life of the store: one chunk is stored again, and one is new. Either may be named by the next commit.
+    Assert::IsTrue(hand.Keep(wanted) == ChunkName(wanted));
+    const Bytes fresh = ChunkOf("that was stored just now");
+    static_cast<void>(hand.Keep(fresh));
+    for (std::uint8_t round = 0; round != 8; ++round)
+    {
+      hand.Commit(Value(0x05, Filling(round)));
+    }
+    const std::uint64_t receipt = hand.Storage().Receipt();
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+    Assert::IsTrue(hand.Storage().Receipt() >= receipt && hand.Storage().IsDurable(hand.Storage().Receipt()));
+    Assert::AreEqual(std::uint64_t{0}, hand.Storage().OpenedCount(), L"nothing of the new store was read");
+    const StoreIndex& index = hand.Storage().Index();
+    Assert::IsTrue(index.FindItem(ItemKind::Chunk, ChunkName(orphan)) == nullptr, L"a chunk that nothing names was copied");
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, named) == ChunkOf("that a change names"));
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, ChunkName(wanted)) == wanted);
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, ChunkName(fresh)) == fresh);
+    Assert::IsTrue(index.FindObject(object) != nullptr && index.FindObject(object)->writes.size() == 1);
+    Assert::IsTrue(*index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x05)) == Filling(7));
+    // The store goes on as any other, and what was wanted once stays wanted when it is written anew again.
+    for (std::uint8_t round = 0; round != 8; ++round)
+    {
+      hand.Commit(Value(0x05, Filling(static_cast<std::uint8_t>(0x40 + round))));
+      hand.Settle();
+    }
+    Assert::IsTrue(hand.Storage().RewriteCount() >= 2);
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, ChunkName(fresh)) == fresh);
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, ChunkName(wanted)) == wanted);
+    machine.SwitchOff();
+    const StoreIndex after = IndexOf(machine.Stored());
+    Assert::IsTrue(after.Generation() >= 2);
+    Assert::IsTrue(*after.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x05)) == Filling(0x47));
+  }
+
+  TEST_METHOD(ACacheDevicesStoreGetsItsRoomBack)
+  {
+    Machine machine(5);
+    ByHand hand(machine, RewriteRule{.storeBytesMin = 1, .deadPercentMin = 60, .growthPercent = 10, .turnBytesMax = 3000});
+    hand.Commit(Encoding::CacheStoreEntry{}, CommitOrigin::Settled);
+    std::vector<Hash256> names;
+    for (std::uint8_t number = 0; number != 12; ++number)
+    {
+      names.push_back(hand.Keep(ChunkOf(std::string(4000, static_cast<char>('a' + number)))));
+    }
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{0}, hand.Storage().RewriteCount());
+    const std::uint64_t before = hand.Storage().StoreBytes();
+    hand.Commit(Encoding::DropChunksEntry{.names = [&names]
+                                          {
+                                            std::vector<Hash256> dropped(names.begin() + 2, names.end());
+                                            std::ranges::sort(dropped);
+                                            return dropped;
+                                          }()},
+                CommitOrigin::Settled);
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+    Assert::IsTrue(hand.Storage().StoreBytes() * 4 < before, L"the dropped chunks are still on the disk");
+    Assert::IsTrue(hand.Storage().Index().IsCacheStore());
+    Assert::IsTrue(hand.Read(ItemKind::Chunk, names[0]).has_value() && hand.Read(ItemKind::Chunk, names[1]).has_value());
+    Assert::IsTrue(hand.Storage().Index().FindItem(ItemKind::Chunk, names[5]) == nullptr);
+    machine.SwitchOff();
+    Assert::IsTrue(IndexOf(machine.Stored()).IsCacheStore());
+    Assert::IsTrue(BytesOf(machine.Stored()) * 4 < before);
+  }
+
+  TEST_METHOD(ACopyThatFailsIsGivenUpAndTheStoreGoesOn)
+  {
+    Machine machine(6);
+    ByHand hand(machine, EAGER);
+    for (std::uint8_t round = 0; round != 8; ++round)
+    {
+      hand.Commit(Value(0x05, Filling(round)));
+    }
+    for (std::uint8_t number = 0; number != 20; ++number)
+    {
+      static_cast<void>(hand.Keep(ChunkOf(std::string(2000, static_cast<char>('a' + number)))));
+    }
+    // Until the copy has its first items, and then its store fails: as when the disk has no room for both.
+    while (machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).size() < 3)
+    {
+      Assert::IsTrue(hand.Turn());
+    }
+    machine.Simulation().FailStore(machine.Number(), INSTALLATION, Encoding::OBJECT_STORE_OTHER_NAME, Platform::PortFault::Exhausted);
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{0}, hand.Storage().RewriteCount());
+    const auto report = hand.Storage().TakeRewriteReport();
+    Assert::IsTrue(report && report->outcome == RewriteReport::Outcome::NoRoom);
+    Assert::IsTrue(machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).empty(), L"what was written of the copy is still there");
+    // It is not tried again at once, and is once the store has grown.
+    hand.Commit(Value(0x06, {1}));
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{0}, hand.Storage().RewriteCount());
+    for (std::uint8_t round = 0; round != 4; ++round)
+    {
+      hand.Commit(Value(0x05, Filling(static_cast<std::uint8_t>(0x40 + round))));
+    }
+    hand.Settle();
+    Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+    Assert::IsTrue(*hand.Storage().Index().FindKeptValue(Encoding::KeepingService::Runtime, Name(0x05)) == Filling(0x43));
+    Assert::IsTrue(*hand.Storage().Index().FindKeptValue(Encoding::KeepingService::Runtime, Name(0x06)) == Bytes{1});
+  }
+
+  TEST_METHOD(NothingIsTakenWhileTheLastOfACopyIsWritten)
+  {
+    Machine machine(7);
+    ByHand hand(machine, EAGER);
+    for (std::uint8_t round = 0; round != 8; ++round)
+    {
+      hand.Commit(Value(0x05, Filling(round)));
+    }
+    bool wasQuiet = false;
+    std::uint64_t receipt = hand.Storage().Receipt();
+    while (hand.Turn())
+    {
+      Assert::IsTrue(hand.Storage().Receipt() >= receipt, L"a receipt went down");
+      receipt = hand.Storage().Receipt();
+      if (hand.Storage().IsQuiet())
+      {
+        wasQuiet = true;
+        const auto kept = hand.Storage().KeepItem(ItemKind::Chunk, ChunkOf("while nothing is taken"));
+        Assert::IsTrue(!kept && kept.error().fault == StoreFault::TooMuchWaiting);
+        const auto committed = hand.Storage().Commit(StoreCommit{.entries = {Value(0x07, {7})}}, {}, CommitOrigin::Own);
+        Assert::IsTrue(!committed && committed.error().fault == StoreFault::TooMuchWaiting);
+      }
+      else if (hand.Storage().IsRewriting() && hand.Storage().RewriteCount() == 0)
+      {
+        // Items are being copied, and commits go on.
+        hand.Commit(Value(0x08, {static_cast<std::uint8_t>(receipt)}));
+      }
+    }
+    Assert::IsTrue(wasQuiet);
+    Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+    Assert::IsTrue(hand.Storage().Index().FindKeptValue(Encoding::KeepingService::Runtime, Name(0x07)) == nullptr);
+    Assert::IsTrue(hand.Storage().Index().FindKeptValue(Encoding::KeepingService::Runtime, Name(0x08)) != nullptr);
+    hand.Commit(Value(0x07, {7}));
+    hand.Settle();
+    machine.SwitchOff();
+    const StoreIndex index = IndexOf(machine.Stored());
+    Assert::IsTrue(index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x07)) != nullptr &&
+                   index.FindKeptValue(Encoding::KeepingService::Runtime, Name(0x08)) != nullptr);
+  }
+
+  // ── Which of the two a start takes ──
+
+  TEST_METHOD(HalfACopyBesideTheStoreIsRemoved)
+  {
+    Machine machine(10);
+    machine.WriteToStore(Encoding::OBJECT_STORE_NAME, {Commits(Value(0x01, {1}))});
+    Records half = EmptyCopy(1, false);
+    half.push_back(Commits(Value(0x02, {2})));
+    machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, half);
+    Assert::IsFalse(StartAndAsk(machine).has_value());
+    RequireAllDone(machine.Told());
+    Assert::IsTrue(machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).empty());
+    Assert::AreEqual(std::size_t{1}, machine.StoredAs(Encoding::OBJECT_STORE_NAME).size());
+  }
+
+  TEST_METHOD(OfTwoWholeStoresTheOneWrittenLastIsTheStore)
+  {
+    for (const bool isOtherLater : {true, false})
+    {
+      Machine machine(11);
+      const std::string_view later = isOtherLater ? Encoding::OBJECT_STORE_OTHER_NAME : Encoding::OBJECT_STORE_NAME;
+      const std::string_view earlier = isOtherLater ? Encoding::OBJECT_STORE_NAME : Encoding::OBJECT_STORE_OTHER_NAME;
+      machine.WriteToStore(earlier, EmptyCopy(4, true));
+      machine.WriteToStore(later, EmptyCopy(5, true));
+      Assert::IsFalse(StartAndAsk(machine).has_value());
+      RequireAllDone(machine.Told());
+      Assert::IsTrue(machine.StoredAs(earlier).empty(), L"the older store was not removed");
+      Assert::AreEqual(std::size_t{2}, machine.StoredAs(later).size());
+    }
+  }
+
+  TEST_METHOD(AStoreUnderTheOtherNameAloneIsTheStore)
+  {
+    Machine machine(12);
+    Records store = EmptyCopy(1, true);
+    store.push_back(Commits(Value(0x02, {2})));
+    machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, store);
+    Assert::IsFalse(StartAndAsk(machine).has_value());
+    RequireAllDone(machine.Told());
+    Assert::IsTrue(machine.Stored() == store);
+  }
+
+  TEST_METHOD(HalfACopyWithNoStoreBesideItIsNotOpened)
+  {
+    Machine machine(13);
+    Records half = EmptyCopy(1, false);
+    half.push_back(Commits(Value(0x02, {2})));
+    machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, half);
+    Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_UNREAD);
+    Assert::IsTrue(machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME) == half, L"something was changed");
+    Assert::IsTrue(WasSaid(machine, "do not belong together"));
+  }
+
+  TEST_METHOD(TwoStoresThatWereNotMadeFromEachOtherAreNotChosenBetween)
+  {
+    {
+      Machine machine(14);
+      machine.WriteToStore(Encoding::OBJECT_STORE_NAME, {Commits(Value(0x01, {1}))});
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, EmptyCopy(5, true));
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_UNREAD);
+      Assert::AreEqual(std::size_t{1}, machine.StoredAs(Encoding::OBJECT_STORE_NAME).size());
+      Assert::AreEqual(std::size_t{2}, machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).size());
+    }
+    {
+      // Half a copy that is not one of the store beside it.
+      Machine machine(15);
+      machine.WriteToStore(Encoding::OBJECT_STORE_NAME, {Commits(Value(0x01, {1}))});
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, EmptyCopy(7, false));
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_UNREAD);
+      Assert::AreEqual(std::size_t{1}, machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).size());
+    }
+    {
+      Machine machine(16);
+      machine.WriteToStore(Encoding::OBJECT_STORE_NAME, EmptyCopy(2, false));
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, EmptyCopy(3, false));
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_UNREAD);
+    }
+  }
+
+  TEST_METHOD(ADamagedStoreIsNotOpenedWhateverIsBesideIt)
+  {
+    // Beside half a copy: the store that the copy was made from is the damaged one, and the copy is no store.
+    {
+      Machine machine(17);
+      machine.WriteToStore(Encoding::OBJECT_STORE_NAME, {Commits(Value(0x01, {1}))});
+      Records half = EmptyCopy(1, false);
+      half.push_back(Commits(Value(0x01, {1})));
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, half);
+      machine.Simulation().DamageRecord(machine.Number(), INSTALLATION, Encoding::OBJECT_STORE_NAME, 0);
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_DAMAGED);
+      Assert::IsTrue(machine.StoredAs(Encoding::OBJECT_STORE_OTHER_NAME).size() == 2, L"half a copy was touched");
+      Assert::IsTrue(WasSaid(machine, "\"Objects\" is damaged"));
+      Assert::IsFalse(WasSaid(machine, "holds everything"), L"half a copy was said to hold everything");
+    }
+    // Beside nothing, under the other name.
+    {
+      Machine machine(18);
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, EmptyCopy(1, true));
+      machine.Simulation().DamageRecord(machine.Number(), INSTALLATION, Encoding::OBJECT_STORE_OTHER_NAME, 1);
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_DAMAGED);
+      Assert::IsTrue(WasSaid(machine, "\"Objects2\" is damaged"));
+      Assert::IsFalse(WasSaid(machine, "holds everything"));
+    }
+    // Beside a whole store: it is still not opened, and a person is told that the whole one lacks nothing.
+    {
+      Machine machine(19);
+      machine.WriteToStore(Encoding::OBJECT_STORE_NAME, {Commits(Value(0x01, {1}))});
+      Records half = EmptyCopy(1, false);
+      half.push_back(Commits(Value(0x01, {1})));
+      machine.WriteToStore(Encoding::OBJECT_STORE_OTHER_NAME, half);
+      machine.Simulation().DamageRecord(machine.Number(), INSTALLATION, Encoding::OBJECT_STORE_OTHER_NAME, 1);
+      Assert::IsTrue(StartAndAsk(machine) == Encoding::STATUS_STORE_DAMAGED);
+      Assert::AreEqual(std::size_t{1}, machine.StoredAs(Encoding::OBJECT_STORE_NAME).size());
+      Assert::IsTrue(WasSaid(machine, "\"Objects2\" is damaged"));
+      Assert::IsTrue(WasSaid(machine, "holds everything"));
+    }
+  }
+};
+
+} // namespace Neuron::ObjectStoreCoreTests

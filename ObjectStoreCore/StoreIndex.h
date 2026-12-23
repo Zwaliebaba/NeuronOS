@@ -272,6 +272,12 @@ public:
   /// Whether this holds what another index holds: every item, change, link, signature, key event, credential, intent and
   /// kept value, each list in the same order. Where the items are is not compared, and neither is what heirs were stated.
   [[nodiscard]] bool HoldsTheSameAs(const StoreIndex& _other) const noexcept;
+  /// The same without the chunks: a store that was written anew lacks those that nothing names.
+  [[nodiscard]] bool HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noexcept;
+
+  /// Takes over what an index knows that no record says: how often key events were dropped, and that changes mark the
+  /// chunks they name. For the index of a store that was written from the other's.
+  void CarryOver(const StoreIndex& _other) noexcept;
 
   // ── Chunks that no change names ──
 
