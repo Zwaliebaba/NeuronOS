@@ -90,6 +90,21 @@ public:
     RequireSame(world, 5 * MINUTE, 3);
   }
 
+  TEST_METHOD(DevicesThatAreAwayLeaveAStoreAtRest)
+  {
+    // More devices are away than rounds run at once. The store that is left tries them, each less often, and between
+    // the tries it waits: it is not woken for a round that it can't begin.
+    SyncWorld world(5, 8);
+    world.StartAll();
+    for (std::size_t node = 1; node < 8; ++node)
+    {
+      world.SwitchOff(node);
+    }
+    const std::uint64_t stepCount = world.StepsIn(120 * SECOND);
+    Logger::WriteMessage(std::format("{} steps in 120 s beside seven devices that are away\n", stepCount).c_str());
+    Assert::IsTrue(stepCount < 20'000, L"a store beside devices that are away does not rest");
+  }
+
   TEST_METHOD(ADeviceThatWasOffCatchesUp)
   {
     SyncWorld world(4, 3);

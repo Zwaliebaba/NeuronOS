@@ -954,6 +954,13 @@ std::uint64_t StoreSync::NextWakeNanoseconds() const noexcept
   {
     return wake;
   }
+  // A device whose round is due while as many rounds run as may run at once is not a reason to wake: its round begins
+  // when one of those ends, which is an event. Woken for it, the store would turn without pause for as long as more
+  // devices are away than rounds run at once.
+  if (RoundCount() >= SYNC_ROUNDS_AT_ONCE_MAX)
+  {
+    return wake;
+  }
   for (const auto& [device, peer] : m_peers)
   {
     if (!peer.round)

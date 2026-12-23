@@ -424,6 +424,20 @@ public:
     static_cast<void>(m_simulation.RunUntil([this] { return BeforeStep(); }, _nanoseconds));
   }
 
+  /// Runs for this long, and says how many steps the simulation took: how often anything on any machine had a turn.
+  [[nodiscard]] std::uint64_t StepsIn(std::uint64_t _nanoseconds)
+  {
+    std::uint64_t stepCount = 0;
+    static_cast<void>(m_simulation.RunUntil(
+      [this, &stepCount]
+      {
+        ++stepCount;
+        return BeforeStep();
+      },
+      _nanoseconds));
+    return stepCount;
+  }
+
   [[nodiscard]] bool IsOn(std::size_t _node) const
   {
     return m_isOn.contains(_node);

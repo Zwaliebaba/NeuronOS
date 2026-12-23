@@ -149,6 +149,21 @@ private:
             link->SendWaiting();
             return End(0);
           }
+          if (neighbor == InstallationProcess::ObjectStore)
+          {
+            // The store tells the runtime what changed, and tells it again at once when it is refused as having no
+            // room. The stand-in shows nothing, so it has heard it.
+            [[maybe_unused]] const auto heard = link->Calls().Answer(arrived->call, {});
+            continue;
+          }
+          const auto told = neighbor == InstallationProcess::Broker ? Encoding::ReadBrokerToRuntime(arrived->record)
+                                                                    : std::unexpected(Encoding::EncodingFault{});
+          if (told && std::holds_alternative<Encoding::ViewChanged>(*told))
+          {
+            // The same of the broker, which tells that its view of the identity changed until it is heard.
+            [[maybe_unused]] const auto heard = link->Calls().Answer(arrived->call, {});
+            continue;
+          }
           [[maybe_unused]] const auto refused = link->Calls().Refuse(arrived->call);
         }
         else if (const auto* answer = std::get_if<Ipc::AnswerArrived>(&*event))
