@@ -249,6 +249,21 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(11).through == Encoding::ItemLink{});
   }
 
+  // P48: a call that the removed device sent is a link whose item no other store keeps. The heir goes on after the
+  // device's last write all the same.
+  TEST_METHOD(AnHeirsStartPassesOverACallThatTheRemovedDeviceSent)
+  {
+    DeviceChain removed(0x11);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    const Encoding::CommitLink call = removed.Link(0x42);
+    const MadeChange write = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({call}),
+                             Commit({write.entry}), BrokerToStore{Encoding::ReadHeldThrough{.device = removed.Device(), .upTo = 9}}});
+    Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(4).through == Encoding::ItemLink{.number = 3, .hash = write.link},
+                   L"the heir gets nothing that was written after the first call");
+  }
+
   TEST_METHOD(WhoeverReadsIsGivenTheHeirsVersionOnceTheHeirIsStated)
   {
     DeviceChain removed(0x11);

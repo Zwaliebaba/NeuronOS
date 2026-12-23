@@ -37,7 +37,7 @@ using Bytes = std::vector<std::uint8_t>;
   Assert::IsTrue(signatures != nullptr);
   return {.entries = {Encoding::ChangeEntry{write}, Encoding::KeyEventEntry{BytesOf(SAMPLE_INCEPTION)},
                       Encoding::CredentialEntry{Encoding::CredentialKind::Token, BytesOf(SAMPLE_TOKEN_FROM_DEVICE)}, *signatures,
-                      Encoding::ChainLinkEntry{.device = Name(0x11), .link = {.number = 9, .item = Name(0x42), .previous = Name(0x41)}},
+                      Encoding::ChainLinkEntry{.device = Name(0x11), .link = {.number = 9, .kind = Encoding::LinkKind::Call, .item = Name(0x42), .previous = Name(0x41)}},
                       Encoding::ServedIntentEntry{{.intent = Name(0x72),
                                                    .caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Name(0x92)},
                                                    .fingerprint = Name(0x75),

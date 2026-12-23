@@ -173,6 +173,10 @@ def changes():
   }
 
 
+# The kind of a chain link's item, which is in the link's hash (ADR-129).
+LINK_KIND_CHANGE, LINK_KIND_CALL = 1, 5
+
+
 def link_place(number, previous):
   return u64(number) + (ZEROS if previous is None else name(previous))
 
@@ -269,7 +273,7 @@ def store_records():
     u8(2) + sized(key_events()["Inception"]),
     u8(3) + u8(2) + sized(tokens()["TokenFromDevice"]),
     u8(4) + sized(signatures),
-    u8(5) + name(0x11) + u64(9) + name(0x42) + name(0x41),
+    u8(5) + name(0x11) + u64(9) + u8(LINK_KIND_CALL) + name(0x42) + name(0x41),
     u8(6) + name(0x72) + caller + name(0x75) + u64(START + HOUR) + sized(b"\x01\x02\x03"),
     u8(7) + u8(1) + name(0x76) + optional(sized(b"\x04")),
     u8(7) + u8(2) + name(0x77) + optional(None),
@@ -453,7 +457,7 @@ def follow_chain(device, items):
   """The link after the last of `items`, the names of the first items on the chain of `device`."""
   previous = ZEROS
   for number, item in enumerate(items, start=1):
-    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + item)
+    previous = hash_of(KIND_CHAIN_LINK, device + u64(number) + previous + u8(LINK_KIND_CHANGE) + item)
   return previous
 
 
