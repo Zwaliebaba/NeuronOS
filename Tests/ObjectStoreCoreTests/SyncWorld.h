@@ -103,6 +103,8 @@ struct Node
   std::set<Hash256> refusedRecords;
   /// Key events the rules have no use for until this broker knows another one: the name, and what brings it back.
   std::map<Hash256, Hash256> spentUntil;
+  /// Credentials whose device or root key this broker does not know until it knows this event.
+  std::map<Hash256, Hash256> credentialsSpentUntil;
   std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
   std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
@@ -1273,6 +1275,12 @@ inline Encoding::CredentialsTaken RestOfInstallation::Judge(const Encoding::Take
   for (const Encoding::Credential& credential : credentials->items)
   {
     const Hash256 name = Encoding::NameOf(credential);
+    if (const auto spent = Self().credentialsSpentUntil.find(name);
+        spent != Self().credentialsSpentUntil.end() && !Self().knownKeyEvents.contains(spent->second))
+    {
+      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
+      continue;
+    }
     const bool isTaken = !Self().refusedRecords.contains(name) && HoldsSignatures(credential.signatures, name);
     taken.verdicts.push_back(isTaken ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Refused);
   }

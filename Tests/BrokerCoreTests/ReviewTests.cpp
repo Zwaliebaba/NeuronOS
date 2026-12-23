@@ -555,6 +555,31 @@ public:
     Assert::IsTrue(taken != RecordVerdict::NotYet, L"the token waits for a device that can't come");
   }
 
+  // The two signatures of an approval stand in the order of their keys' names. A root key that the log does not hold is
+  // no reason to wait, whichever of the two comes first.
+  TEST_METHOD(ReviewAnApprovalUnderAnUnknownRootKeyWaitsNowhere)
+  {
+    Household house;
+    const auto log = LogOf(house);
+    BrokerCore::CredentialBook book(*log);
+    AreEqual(RecordVerdict::Taken, book.Take(Household::Together({house.devices[CENTER].certificate})).verdicts.front());
+    const Hash256 working = house.devices[CENTER].workingKey.Name();
+    bool hasBefore = false;
+    bool hasAfter = false;
+    for (std::uint8_t seed = 100; seed < 180; ++seed)
+    {
+      house.rootKeys[1] = TestKey(seed);
+      const bool isBefore = house.rootKeys[1].Name() < working;
+      hasBefore = hasBefore || isBefore;
+      hasAfter = hasAfter || !isBefore;
+      const Credential approval = house.Approved(house.otherTask, Encoding::MarkNotSensitive{}, 1);
+      const RecordVerdict verdict = book.Take(Household::Together({approval})).verdicts.front();
+      Assert::IsTrue(verdict != RecordVerdict::NotYet,
+                     isBefore ? L"it waits, with the root key's signature first" : L"it waits, with the root key's signature second");
+    }
+    Assert::IsTrue(hasBefore && hasAfter);
+  }
+
   // Fails: the clock was still wrong when the first lowering was signed, and no right one is carried out after it.
   TEST_METHOD(ReviewALoweringToAWrongTimeIsPutRight)
   {

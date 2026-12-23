@@ -187,6 +187,13 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
   }
   if (_item.kind == CredentialKind::Approval)
   {
+    // The root key it names is asked for here and not by the place of its signature, which stands first or second by
+    // the names of the two keys.
+    const auto approval = Encoding::ReadApproval(_item.item);
+    if (approval && m_log.FindRootKey(approval->approvedBy) == nullptr)
+    {
+      return RecordVerdict::Spent;
+    }
     return TakeApproval(_name, _item, *signatures);
   }
   if (signatures->groups.size() != 1)
