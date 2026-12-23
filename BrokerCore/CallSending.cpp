@@ -45,7 +45,7 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encod
   }
   // What the callee is decides who serves the call: the object of a task is served by no runtime.
   const Encoding::CreateObject* created = m_parts.identity.creations.Find(_asked.capability.object);
-  if (created == nullptr && !_isLast)
+  if (created == nullptr && !_isLast && !m_parts.identity.creations.IsAbsent(_asked.capability.object))
   {
     return std::nullopt;
   }
@@ -90,39 +90,66 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encod
 
 std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept
 {
-  if (!_asked.task)
-  {
-    return std::expected<void, std::uint32_t>{}; // the device's own call, or a kept intent's: no instance is behind it
-  }
-  // An instance is handed objects of one task only (AGENTS.md R23). The runtime says which task that is, and here every
-  // object the call names is held against it. What the runtime says is not checked: ADR-088 states what a runtime that
-  // was taken over could do with that.
+  // An instance is handed objects of one task only, and is as sensitive as that task (AGENTS.md R23). Which task that
+  // is, the broker reads from the creation of the object the instance runs as, so no app and no runtime lowers it. Of
+  // a program that runs as no object the runtime says the task, and that is not checked: ADR-088 states what a runtime
+  // that was taken over could do with it. Every object the call names is held against the task.
   Creations& creations = m_parts.identity.creations;
+  std::optional<Crypto::Hash256> label = _asked.task;
   std::vector<Crypto::Hash256> named{_asked.capability.object};
   if (_asked.caller.kind == Encoding::PrincipalKind::ActiveObject)
   {
-    named.push_back(_asked.caller.name);
+    const Encoding::CreateObject* caller = creations.Find(_asked.caller.name);
+    if (caller == nullptr)
+    {
+      return _isLast ? std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Refusal::CreationMissing)))) : std::nullopt;
+    }
+    if (label && caller->owningTask != label)
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+    label = caller->owningTask;
+  }
+  if (!label)
+  {
+    return std::expected<void, std::uint32_t>{}; // the device's own call, or an object's that is in no task
   }
   for (const Encoding::RemoteCapability& handle : _asked.passedHandles)
   {
     named.push_back(handle.object);
   }
   bool isMissing = false;
+  bool isUnknown = false;
   for (const Crypto::Hash256& object : named)
   {
     const Encoding::CreateObject* creation = creations.Find(object);
     if (creation == nullptr)
     {
-      isMissing = true;
+      // An object of another device's that this one's store never had can't be held against anything here.
+      (creations.IsAbsent(object) || _isLast ? isUnknown : isMissing) = true;
     }
-    else if (creation->owningTask != _asked.task)
+    else if (creation->owningTask != label)
     {
       return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
     }
   }
   if (isMissing)
   {
-    return _isLast ? std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Refusal::CreationMissing)))) : std::nullopt;
+    return std::nullopt;
+  }
+  if (isUnknown)
+  {
+    // Nothing of a sensitive task goes to an object of which this device can't say what task it is of. Of a task that
+    // is not sensitive it may: what such an object does with it is that object's task's to answer for.
+    const auto sensitive = m_parts.identity.authority.IsSensitive(*label);
+    if (!sensitive && sensitive.error() == Refusal::CreationMissing && !_isLast)
+    {
+      return std::nullopt;
+    }
+    if (!sensitive || *sensitive)
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
   }
   return std::expected<void, std::uint32_t>{};
 }
@@ -138,8 +165,8 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
   const Crypto::Hash256& self = identity.Self();
   const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
 
-  // The label is not left out here: what leaves is judged by the task it is of.
-  if (_asked.task != task)
+  // What leaves is judged by the task it is of, and whoever asks is of that task, which is checked below.
+  if (_asked.task && _asked.task != task)
   {
     return refuse(DetailOf(Encoding::ServiceDetail::TaskMismatch));
   }

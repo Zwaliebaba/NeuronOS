@@ -139,7 +139,7 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
     [this, received](bool _isLast)
     {
       const Encoding::CreateObject* callee = m_parts.identity.creations.Find(received->call.route.capability.object);
-      if (callee == nullptr && !_isLast)
+      if (callee == nullptr && !_isLast && !m_parts.identity.creations.IsAbsent(received->call.route.capability.object))
       {
         return CheckStep::NeedsCreations; // what it is decides who serves it
       }

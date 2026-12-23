@@ -632,6 +632,29 @@ public:
 TEST_CLASS(SendingTests)
 {
 public:
+  /// The label of an instance (ADR-088): the broker reads the caller's task from its creation, and everything a call
+  /// names is of that task.
+  TEST_METHOD(ACallNamesObjectsOfTheCallersTaskOnly)
+  {
+    Scene scene;
+    // A token that lets the starter call an object of another task, which nothing else would stop.
+    const Credential foreign = scene.house.Token(CENTER, ObjectPrincipal(scene.house.starter), scene.house.stranger, RIGHT_INVOKE);
+    scene.Store().credentials.push_back(foreign);
+    scene.Start();
+    Encoding::SendCall send = scene.Send();
+    Assert::IsTrue(scene.machine.Ask(0, send).outcome == Outcome::Done);
+    // What the runtime says is held against what the broker reads.
+    send.task = scene.house.task;
+    Assert::IsTrue(scene.machine.Ask(0, send).outcome == Outcome::Done);
+    send.task = scene.house.otherTask;
+    Refused(scene.machine.Ask(0, send), DetailOf(ServiceDetail::TaskMismatch));
+    // The callee is of another task.
+    send = scene.Send();
+    send.capability = {.object = scene.house.stranger,
+                       .delegation = Encoding::Delegation{Encoding::NameOf(foreign), Encoding::NameOf(scene.starterHosting)}};
+    Refused(scene.machine.Ask(0, send), DetailOf(ServiceDetail::TaskMismatch));
+  }
+
   TEST_METHOD(ACallToAnObjectThatIsNotHereLeavesWhateverElseItsTokenGives)
   {
     // The object is the other device's, and this one's store has never had it.

@@ -47,7 +47,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
       // How sensitive the object's task is, for whoever plans where work runs. It is a help to the plan and no
       // protection: what may leave is checked when it is sent (AGENTS.md R23).
       const Encoding::CreateObject* creation = identity.creations.Find(object);
-      if (creation == nullptr && !_isLast)
+      if (creation == nullptr && !_isLast && !identity.creations.IsAbsent(object))
       {
         return CheckStep::NeedsCreations;
       }

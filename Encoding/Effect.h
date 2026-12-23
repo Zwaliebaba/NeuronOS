@@ -19,6 +19,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/Change.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Token.h"
 #include "PCode/Outcome.h"
@@ -48,9 +49,6 @@ inline constexpr std::size_t EXPORTED_FIELDS_MAX = 1024;
 inline constexpr std::size_t EXPORT_REGIONS_MAX = 64;
 inline constexpr std::size_t RECEIPT_BYTES_MAX = std::size_t{128} * 1024;
 
-/// The type of a task's object, whose order of writes on the deciding device is the task's effects journal (ADR-087,
-/// ADR-088).
-inline constexpr std::uint32_t TASK_OBJECT_TYPE = 3;
 /// The version of what a journal's write holds: nothing but the intent its change names, so its manifest has no chunk.
 inline constexpr std::uint32_t JOURNAL_CONTENT_VERSION = 1;
 

@@ -83,9 +83,10 @@ struct SendCall
   /// Durable together with the call's link and before anything is sent: the runtime's own record that the intent has
   /// been sent, and to whom. Only with a first send; empty otherwise.
   std::vector<KeptValue> kept;
-  /// The label of the instance that calls: the task it was started in, whose objects are all it was handed
-  /// (Design/Execution.md, "Egress"; ADR-088). None where it was handed nothing of any task. The broker can't know what an
-  /// instance was handed. It holds every object the call names against this, and refuses one of another task.
+  /// The task of a program that runs as no object, which the runtime says: its label (Design/Execution.md, "Egress";
+  /// ADR-088). Of a caller that is an active object the broker reads the task from the object's creation, and this is
+  /// either left out or the same. The broker holds every object the call names against the task, and refuses one of
+  /// another.
   std::optional<Crypto::Hash256> task;
 
   bool operator==(const SendCall&) const = default;

@@ -52,7 +52,7 @@ private:
   /// The same for a call to the object of a task, which asks for something to leave your devices (ADR-088).
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeTaskCall(const Encoding::SendCall& _asked,
                                                                                 const Encoding::CreateObject& _task, bool _isLast) noexcept;
-  /// Whether everything the call names is of the task the runtime says the instance was started in.
+  /// Whether everything the call names is of the task of the instance that makes it.
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept;
   /// Of an order that only sends data, keeps the order here and makes the call the question whether it may leave.
   void TurnIntoQuestion(Sending& _sending) noexcept;

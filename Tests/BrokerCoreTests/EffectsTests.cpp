@@ -534,10 +534,10 @@ public:
     forged.caller = effects.Center();
     const auto refused = effects.machine.Ask(0, std::move(forged));
     Assert::AreEqual(DetailOf(PCode::Detail::CapabilityInvalid), refused.detail);
-    // The label is not left out, and is the task's own.
-    Encoding::SendCall unlabeled = effects.Effect(effects.Order(worker), Effects::First(4));
-    unlabeled.task.reset();
-    effects.Refused(effects.machine.Ask(0, std::move(unlabeled)), ServiceDetail::TaskMismatch);
+    // A label that names another task than the caller's own is refused, and none is needed: the broker reads it.
+    Encoding::SendCall mislabeled = effects.Effect(effects.Order(worker), Effects::First(4));
+    mislabeled.task = prepared.secret;
+    effects.Refused(effects.machine.Ask(0, std::move(mislabeled)), ServiceDetail::TaskMismatch);
     // No instance makes a decision or ends one.
     Encoding::SendCall decided =
       effects.Call(Encoding::APPROVE_EFFECT_OPERATION, *Encoding::WriteEffectApproval(effects.Approval(stranger)), worker);
