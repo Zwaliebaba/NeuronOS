@@ -71,10 +71,11 @@ public:
   std::map<Hash256, Bytes> runtimeValues;
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
-  std::map<Hash256, std::vector<Bytes>> writes; // of each object, as they came; a test adds what other devices wrote
-  std::map<Hash256, Hash256> statedHeads;       // by object, as the broker stated them
-  std::vector<Hash256> inheritedHeads;          // of each write that came with one
-  std::map<Hash256, std::uint64_t> heldThrough; // by device: how far its items are held, where that is not all of them
+  std::map<Hash256, std::vector<Bytes>> writes;  // of each object, as they came; a test adds what other devices wrote
+  std::map<Hash256, Hash256> statedHeads;        // by object, as the broker stated them
+  std::vector<Encoding::DeviceHeir> statedHeirs; // as the broker stated them last
+  std::vector<Hash256> inheritedHeads;           // of each write that came with one
+  std::map<Hash256, std::uint64_t> heldThrough;  // by device: how far its items are held, where that is not all of them
   std::vector<Encoding::ServedIntent> served;
   std::map<Hash256, Bytes> epochs;                     // the records, by name
   std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
@@ -417,6 +418,12 @@ private:
   {
     statedHeads[_asked.object] = _asked.head;
     return Done(Encoding::OrderHeadStated{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::StateHeirs& _asked)
+  {
+    statedHeirs = _asked.heirs;
+    return Done(Encoding::HeirsStated{});
   }
 
   /// What the real store refuses of a write to an object that another device was to decide (ADR-077).

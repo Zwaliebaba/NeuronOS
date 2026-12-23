@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceParts.h"
@@ -64,6 +65,9 @@ enum class StoreFault : std::uint32_t
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
 [[nodiscard]] Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntry& _entry) noexcept;
 
+/// The device that alone decides or writes an object, for as long as nobody inherits from it, if there is one.
+[[nodiscard]] std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept;
+
 struct HeldChange
 {
   Crypto::Hash256 object{};
@@ -78,7 +82,9 @@ struct HeldObject
 {
   Encoding::CreateObject creation;
   std::vector<Crypto::Hash256> writes; // in the order they came, each after those it follows
-  std::set<Crypto::Hash256> heads;     // the changes that nothing here follows
+  /// The changes that nothing here follows. Where one device decides or writes the object, only the writes that count
+  /// for its order do so here (StoreIndex::CountsForTheOrder).
+  std::set<Crypto::Hash256> heads;
 };
 
 struct HeldCredential
@@ -158,6 +164,10 @@ public:
 
   void TakeCommit(JudgedCommit _commit) noexcept;
 
+  /// Who decides and writes in the place of which removed device, as the broker judges it (ADR-077). It takes the place of
+  /// what was stated before, and the heads of the objects it is about are found anew.
+  void StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept;
+
   // ── What is here ──
 
   [[nodiscard]] const std::vector<std::uint8_t>* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
@@ -169,6 +179,11 @@ public:
   [[nodiscard]] const Crypto::Hash256* FindGrant(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) const noexcept;
   [[nodiscard]] const HeldObject* FindObject(const Crypto::Hash256& _object) const noexcept;
   [[nodiscard]] const HeldChange* FindChange(const Crypto::Hash256& _change) const noexcept;
+  /// Whether a write from this place on this device's chain can move the heads of an object that was created so. Any
+  /// device's can, unless one device decides or writes the object. Then it is that device's, or its heir's, up to where
+  /// the next heir starts. A write that doesn't count is held and handed on like any other.
+  [[nodiscard]] bool CountsForTheOrder(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device,
+                                       std::uint64_t _number) const noexcept;
   [[nodiscard]] const HeldChain* FindChain(const Crypto::Hash256& _device) const noexcept;
   /// The signature record held over something.
   [[nodiscard]] const std::vector<std::uint8_t>* FindSignatures(const Crypto::Hash256& _subject) const noexcept;
@@ -222,6 +237,10 @@ private:
   void TakePart(Encoding::KeptValueEntry& _part) noexcept;
   void TakePart(DroppedKeyEvents& _part) noexcept;
 
+  /// Moves an object's heads by a write to it, if the write counts.
+  void MoveHeads(HeldObject& _object, const Crypto::Hash256& _name, const Encoding::Change& _change,
+                 const Encoding::WriteObject& _write) const noexcept;
+
   /// Whether this is over the last link of a chain that some key group signed, and so vouches for all before it.
   [[nodiscard]] bool IsLatestSigned(const Crypto::Hash256& _link) const noexcept;
   void DropSignatures(const Crypto::Hash256& _subject) noexcept;
@@ -239,6 +258,8 @@ private:
   std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, Crypto::Hash256> m_grants;
   std::optional<UnfinishedItem> m_unfinished;
   std::map<Crypto::Hash256, HeldObject> m_objects;
+  /// By the removed device.
+  std::map<Crypto::Hash256, Encoding::DeviceHeir> m_heirs;
   std::map<Crypto::Hash256, HeldChange> m_changes;
   std::map<Crypto::Hash256, HeldChain> m_chains;
   /// Where a link stands: its device's name and its number.

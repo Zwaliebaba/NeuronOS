@@ -229,6 +229,7 @@ public:
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = first.name}},
        RuntimeToStore{Encoding::ReadObject{creation.name}},
        BrokerToStore{Encoding::StateOrderHead{.object = creation.name, .head = Name(0x77)}},
+       BrokerToStore{Encoding::StateHeirs{.heirs = {{.device = removed.Device(), .heir = heir.Device(), .start = 2}}}},
        RuntimeToStore{Encoding::ReadObject{creation.name}}});
     // The heir's write is the head by itself. A broker may state another, and one that is no write of the object is not given.
     Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{second.name});
@@ -246,6 +247,26 @@ public:
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(9).through == Encoding::ItemLink{.number = 2, .hash = first.link});
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(10).through == Encoding::ItemLink{.number = 1, .hash = creation.link});
     Assert::IsTrue(talk.Broker<Encoding::HeldThroughRead>(11).through == Encoding::ItemLink{});
+  }
+
+  TEST_METHOD(WhoeverReadsIsGivenTheHeirsVersionOnceTheHeirIsStated)
+  {
+    DeviceChain removed(0x11);
+    DeviceChain heir(0x22);
+    const Bytes chunk = ChunkOf("one");
+    const MadeChange creation = removed.Create(Encoding::DecidedByOneDevice{removed.Device()});
+    const MadeChange first = removed.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const MadeChange held = removed.Write(creation.name, {first.name}, {ChunkName(chunk)});
+    const BrokerToStore read{Encoding::ReadWrites{.object = creation.name, .start = 0}};
+    const Conversation talk({Keep(chunk), Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({first.entry, held.entry}),
+                             RuntimeToStore{Encoding::ReadObject{creation.name}},
+                             BrokerToStore{Encoding::StateHeirs{.heirs = {{removed.Device(), heir.Device(), 2}}}},
+                             RuntimeToStore{Encoding::ReadObject{creation.name}}, read});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(1).heads == std::vector{held.name});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectRead>(2).heads == std::vector{first.name});
+    Assert::AreEqual(std::uint64_t{2}, talk.Runtime<Encoding::ObjectRead>(2).changeCount);
+    RequireAnswered(Outcome::Done, ServiceDetail::None, talk.machine.Told().brokerAnswers.at(3));
+    Assert::AreEqual(std::size_t{2}, talk.Broker<Encoding::WritesRead>(4).changes.size());
   }
 
   TEST_METHOD(ARefusalSaysWhatThePresentStateIs)

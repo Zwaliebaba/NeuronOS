@@ -27,6 +27,19 @@ Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const Encoding::ChainEntr
   return Encoding::LinkOf(_device, {.number = _entry.number, .previous = _entry.previous}, _entry.item);
 }
 
+std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
+{
+  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_mode))
+  {
+    return decided->device;
+  }
+  if (const auto* single = std::get_if<Encoding::SingleWriter>(&_mode))
+  {
+    return single->device;
+  }
+  return std::nullopt;
+}
+
 std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint8_t> _record) noexcept
 {
   const auto record = Encoding::ReadStoreRecord(_record);
@@ -137,6 +150,81 @@ void StoreIndex::TakeCommit(JudgedCommit _commit) noexcept
   }
 }
 
+void StoreIndex::StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept
+{
+  std::map<Crypto::Hash256, Encoding::DeviceHeir> heirs;
+  for (const Encoding::DeviceHeir& heir : _heirs)
+  {
+    heirs.try_emplace(heir.device, heir);
+  }
+  if (heirs == m_heirs)
+  {
+    return;
+  }
+  m_heirs.swap(heirs);
+  for (auto& [name, object] : m_objects)
+  {
+    const auto writer = OnlyWriterOf(object.creation.mode);
+    if (!writer || (!m_heirs.contains(*writer) && !heirs.contains(*writer)))
+    {
+      continue;
+    }
+    object.heads = {name};
+    for (const Crypto::Hash256& written : object.writes)
+    {
+      const HeldChange* held = FindChange(written);
+      if (held == nullptr)
+      {
+        continue; // a write is held for as long as its object names it
+      }
+      const auto change = Encoding::ReadChange(held->bytes);
+      if (const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr)
+      {
+        MoveHeads(object, written, *change, *write);
+      }
+    }
+  }
+}
+
+bool StoreIndex::CountsForTheOrder(const Encoding::CreateObject& _creation, const Crypto::Hash256& _device,
+                                   std::uint64_t _number) const noexcept
+{
+  auto decider = OnlyWriterOf(_creation.mode);
+  if (!decider)
+  {
+    return true;
+  }
+  // Each device is removed once, so the line from heir to heir has no more steps than there are heirs.
+  for (std::size_t step = 0; step <= m_heirs.size(); ++step)
+  {
+    const auto next = m_heirs.find(*decider);
+    if (*decider == _device)
+    {
+      return next == m_heirs.end() || _number <= next->second.start;
+    }
+    if (next == m_heirs.end())
+    {
+      return false;
+    }
+    decider = next->second.heir;
+  }
+  return false;
+}
+
+void StoreIndex::MoveHeads(HeldObject& _object, const Crypto::Hash256& _name, const Encoding::Change& _change,
+                           const Encoding::WriteObject& _write) const noexcept
+{
+  if (!CountsForTheOrder(_object.creation, _change.signer.device, _change.place.number))
+  {
+    return;
+  }
+  for (const Crypto::Hash256& followed : _write.follows)
+  {
+    _object.heads.erase(followed);
+  }
+  _object.heads.insert(_name);
+}
+
 void StoreIndex::TakePart(NewChange& _part) noexcept
 {
   const Encoding::Change& change = _part.change;
@@ -151,11 +239,7 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
     held.object = write->object;
     held.manifest = write->manifest;
     HeldObject& object = m_objects[write->object];
-    for (const Crypto::Hash256& followed : write->follows)
-    {
-      object.heads.erase(followed);
-    }
-    object.heads.insert(_part.name);
+    MoveHeads(object, _part.name, change, *write);
     object.writes.push_back(_part.name);
   }
   else if (const auto* creation = std::get_if<Encoding::CreateObject>(&change.body))

@@ -211,6 +211,7 @@ def broker_and_store():
       "ReadWrites": request(12, name(0x68) + u64(4)),
       "ReadHeldThrough": request(13, name(0x14) + u64(9)),
       "StateOrderHead": request(14, name(0x68) + name(0x69)),
+      "StateHeirs": request(15, listed([name(0x14) + name(0x11) + u64(9), name(0x12) + name(0x14) + u64(0)])),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -232,6 +233,7 @@ def broker_and_store():
       "HeldThroughRead": done(13, link(9, 0x49)),
       "NothingHeldThrough": done(13, link(0, 0)),
       "OrderHeadStated": done(14),
+      "HeirsStated": done(15),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

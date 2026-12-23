@@ -288,8 +288,30 @@ struct StateOrderHead
   bool operator==(const StateOrderHead&) const = default;
 };
 
-using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync,
-                                   ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead>;
+/// A device that was removed, and the one that decides and writes in its place (ADR-077).
+struct DeviceHeir
+{
+  Crypto::Hash256 device{};
+  Crypto::Hash256 heir{};
+  std::uint64_t start = 0; // the last number on the removed device's chain whose write still counts
+
+  bool operator==(const DeviceHeir&) const = default;
+};
+
+/// Every heir there is, as the broker judges the key-event log now, each removed device once. In an object that one
+/// device decides or writes, only the writes of that device and of its heirs, each up to where the next one starts, move
+/// the heads (ADR-077). It takes the place of what was stated before. The store keeps no record of it: until it is stated
+/// again after a start, only the device counts that the object's creation names.
+struct StateHeirs
+{
+  std::vector<DeviceHeir> heirs;
+
+  bool operator==(const StateHeirs&) const = default;
+};
+
+using BrokerToStore =
+  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
+               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs>;
 
 struct EntriesCommitted
 {
@@ -383,9 +405,14 @@ struct OrderHeadStated
   bool operator==(const OrderHeadStated&) const = default;
 };
 
-using BrokerToStoreAnswer =
-  ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed,
-                             CreationRead, KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated>>;
+struct HeirsStated
+{
+  bool operator==(const HeirsStated&) const = default;
+};
+
+using BrokerToStoreAnswer = ServiceAnswer<
+  std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
+               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated>>;
 
 // ── The store asks the broker ──
 

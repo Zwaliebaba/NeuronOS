@@ -103,6 +103,8 @@ public:
     RequireRequest(SAMPLE_READ_WRITES, Encoding::ReadWrites{.object = Name(0x68), .start = 4});
     RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
     RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
+    RequireRequest(SAMPLE_STATE_HEIRS, Encoding::StateHeirs{.heirs = {{.device = Name(0x14), .heir = Name(0x11), .start = 9},
+                                                                      {.device = Name(0x12), .heir = Name(0x14), .start = 0}}});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -132,6 +134,7 @@ public:
     RequireAnswer(SAMPLE_HELD_THROUGH_READ, Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49)}));
     RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{}));
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
+    RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)

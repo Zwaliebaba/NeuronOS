@@ -86,6 +86,8 @@ public:
   /// memory alone, and a write that an heir makes here moves it. Nothing is checked of it: a head that the object has no
   /// such write for is not given to anybody.
   void StateOrderHead(const Crypto::Hash256& _object, const Crypto::Hash256& _head) noexcept;
+  /// Who inherits from whom, which says whose writes move the heads (StoreIndex::StateHeirs).
+  void StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept;
   /// The changes of an object that nothing follows, or the one a broker stated in their place. Empty where no such
   /// object is held.
   [[nodiscard]] std::vector<Crypto::Hash256> HeadsFor(const Crypto::Hash256& _object) const noexcept;

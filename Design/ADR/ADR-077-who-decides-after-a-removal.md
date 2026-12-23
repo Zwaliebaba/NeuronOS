@@ -79,6 +79,21 @@ that arrives after the heir began. The runtime reads the heads from the store an
 store that was started again has forgotten the statement, the next version misses the head, and the broker states it
 again. That costs one refused call, which the caller retries.
 
+### Only the line of deciders moves the heads
+
+**In an object that one device decides or writes, the store counts only the writes of that device and of its heirs, each
+up to the start of the next one, when it says what the heads are.** Before this, every write moved them, whoever signed
+it. A device of yours that decides nothing, a node that was taken over among them, could write to such an object, and the
+deciding device then had to make its next write follow that one. Nothing showed until an heir was named: the rules refuse
+the stray write, and with it everything that follows it.
+
+The store holds and hands on such a write like any other. It only never becomes a head, so no write of the deciding
+device is asked to follow it, and nobody reads it as the object's state. Objects that merge are not touched by this.
+
+Who inherits from whom is the broker's to judge, from the key-event log. It states the whole list to its store (call 15,
+*state the heirs*, [ADR-111](ADR-111-the-calls-between-the-services.md)), which keeps it in memory. Until it is stated,
+after a start, only the device counts that the object's creation names.
+
 ### What an heir reads of the removed device's stored answers: nothing
 
 **An heir never reads an answer that the removed device stored.** A stored answer is sealed by the runtime of the

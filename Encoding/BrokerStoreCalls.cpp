@@ -170,6 +170,17 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _state.head);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StateHeirs>& _state) noexcept
+{
+  _archive.List(_state.heirs, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _heir)
+                {
+                  DescribeName(_archive, _heir.device);
+                  DescribeName(_archive, _heir.heir);
+                  _archive.U64(_heir.start);
+                });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WritesRead>& _read) noexcept
 {
   _archive.List(_read.changes, 0, SERVICE_LIST_MAX,

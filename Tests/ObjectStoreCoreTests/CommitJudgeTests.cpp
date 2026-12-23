@@ -184,6 +184,10 @@ public:
     Assert::IsTrue(refusal.present.heads == std::vector{last.name});
     bench.inheritedHeads = {{first.name, last.name}};
     RequireTaken(bench.Put({first}));
+
+    // Its writes move the heads once the broker has said who inherits.
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{last.name});
+    bench.index.StateHeirs({{.device = removed.Device(), .heir = heir.Device(), .start = 2}});
     Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{first.name});
 
     // A second write after the same entry would be a second order.
@@ -217,6 +221,56 @@ public:
     const MadeChange two = heir.Write(creation.name, {one.name}, {chunk});
     bench.inheritedHeads = {{one.name, creation.name}, {two.name, one.name}};
     RequireTaken(bench.Put({one, two}));
+  }
+
+  TEST_METHOD(AWriteOfAnotherDeviceDoesNotMoveTheDecidersHead)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    DeviceChain stranger(0x22);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const MadeChange first = device.Write(creation.name, {creation.name}, {chunk});
+    RequireTaken(bench.Put({creation, first}));
+    const MadeChange stray = stranger.Write(creation.name, {first.name}, {chunk});
+    RequireTaken(bench.Put({stray}, CommitOrigin::Settled));
+
+    // It is held and handed on, and changes nothing about where the order ends.
+    const auto* object = bench.index.FindObject(creation.name);
+    Assert::IsTrue(object->writes == std::vector{first.name, stray.name});
+    Assert::IsTrue(object->heads == std::set{first.name});
+    const MadeChange second = device.Write(creation.name, {first.name}, {chunk});
+    RequireTaken(bench.Put({second}));
+    Assert::IsTrue(object->heads == std::set{second.name});
+  }
+
+  TEST_METHOD(TheLineOfHeirsSaysWhoseWritesMoveTheHeads)
+  {
+    Bench bench;
+    DeviceChain first(0x11);
+    DeviceChain second(0x22);
+    DeviceChain third(0x33);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = first.Create(Encoding::SingleWriter{first.Device()});
+    const MadeChange kept = first.Write(creation.name, {creation.name}, {chunk});
+    const MadeChange held = first.Write(creation.name, {kept.name}, {chunk});
+    const MadeChange next = second.Write(creation.name, {kept.name}, {chunk});
+    const MadeChange last = third.Write(creation.name, {next.name}, {chunk});
+    RequireTaken(bench.Put({creation, kept, held, next, last}, CommitOrigin::Settled));
+    const auto* object = bench.index.FindObject(creation.name);
+    const Encoding::DeviceHeir toSecond{.device = first.Device(), .heir = second.Device(), .start = 2};
+    const Encoding::DeviceHeir toThird{.device = second.Device(), .heir = third.Device(), .start = 1};
+    Assert::IsTrue(object->heads == std::set{held.name});
+    bench.index.StateHeirs({toSecond});
+    Assert::IsTrue(object->heads == std::set{next.name}, L"a write above the start still counts");
+    bench.index.StateHeirs({toThird, toSecond});
+    Assert::IsTrue(object->heads == std::set{last.name});
+
+    // What was stated is taken back, and a line that leads back to where it began has an end.
+    bench.index.StateHeirs({});
+    Assert::IsTrue(object->heads == std::set{held.name});
+    bench.index.StateHeirs({toSecond, {.device = second.Device(), .heir = first.Device(), .start = 0}});
+    Assert::IsFalse(bench.index.CountsForTheOrder(object->creation, third.Device(), 1));
   }
 
   TEST_METHOD(AMergedObjectHasSeveralHeads)

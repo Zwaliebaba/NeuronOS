@@ -220,6 +220,11 @@ void ObjectStorage::StateOrderHead(const Crypto::Hash256& _object, const Crypto:
   m_statedHeads[_object] = _head;
 }
 
+void ObjectStorage::StateHeirs(const std::vector<Encoding::DeviceHeir>& _heirs) noexcept
+{
+  m_index.StateHeirs(_heirs);
+}
+
 std::vector<Crypto::Hash256> ObjectStorage::HeadsFor(const Crypto::Hash256& _object) const noexcept
 {
   const HeldObject* object = m_index.FindObject(_object);

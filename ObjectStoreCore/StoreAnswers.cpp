@@ -424,6 +424,12 @@ private:
   return Done<BrokerToStoreAnswer>(Encoding::OrderHeadStated{});
 }
 
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::StateHeirs& _request) noexcept
+{
+  _storage.StateHeirs(_request.heirs);
+  return Done<BrokerToStoreAnswer>(Encoding::HeirsStated{});
+}
+
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadHeldThrough& _request) noexcept
 {
   const StoreIndex& index = _storage.Index();

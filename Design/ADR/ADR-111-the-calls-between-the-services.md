@@ -200,6 +200,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 12 Read writes | object, name; how many to pass over | a list of changes, bytes, in the order the store took them; how many it holds, eight bytes; last, flag ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 | 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which the item of every link is held |
 | 14 State where an order ends | object, name; a write of it or the object, name | nothing. The store gives this as the object's one head to whoever reads it, and keeps no record of it ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
+| 15 State the heirs | every removed device that has an heir: device, name; heir, name; start, 8 bytes, the last number on the removed device's chain whose writes count | nothing. It takes the place of what was stated before, and the store keeps no record of it. In an object that one device decides or writes, only the writes of the line from that device to its last heir move the heads ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 
 **Store to broker**
 

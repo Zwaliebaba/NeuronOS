@@ -52,19 +52,6 @@ using Verdict = std::expected<void, Refusal>;
 }
 
 /// The one device that may write an object, where there is one.
-[[nodiscard]] std::optional<Crypto::Hash256> OnlyWriterOf(const Encoding::ConsistencyMode& _mode) noexcept
-{
-  if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_mode))
-  {
-    return decided->device;
-  }
-  if (const auto* single = std::get_if<Encoding::SingleWriter>(&_mode))
-  {
-    return single->device;
-  }
-  return std::nullopt;
-}
-
 /// One commit being judged: what the index holds, and the parts judged so far as if they were taken.
 class CommitJudge
 {
@@ -463,6 +450,11 @@ private:
       }
       if (const auto* write = std::get_if<Encoding::WriteObject>(&change->change.body))
       {
+        const Encoding::CreateObject* creation = CreationOf(_object);
+        if (creation != nullptr && !m_index.CountsForTheOrder(*creation, change->change.signer.device, change->change.place.number))
+        {
+          continue;
+        }
         for (const Crypto::Hash256& followed : write->follows)
         {
           heads.erase(followed);
