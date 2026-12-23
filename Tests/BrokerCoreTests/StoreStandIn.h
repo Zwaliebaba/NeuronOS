@@ -156,13 +156,15 @@ private:
     {
       if (const auto* change = std::get_if<Encoding::CommitChange>(&entry))
       {
-        link = {Encoding::ReadChange(change->change)->place,
-                {.kind = Encoding::LinkKind::Change, .name = Crypto::HashOf(Crypto::HashKind::Change, change->change)}};
+        link = std::pair{
+          Encoding::ReadChange(change->change)->place,
+          Encoding::LinkedItem{.kind = Encoding::LinkKind::Change, .name = Crypto::HashOf(Crypto::HashKind::Change, change->change)}};
       }
       else if (const auto* sent = std::get_if<Encoding::CommitLink>(&entry))
       {
         isBroken = isBroken || sent->device != self;
-        link = {{.number = sent->entry.number, .previous = sent->entry.previous}, {.kind = sent->entry.kind, .name = sent->entry.item}};
+        link = std::pair{Encoding::ChainPlace{.number = sent->entry.number, .previous = sent->entry.previous},
+                         Encoding::LinkedItem{.kind = sent->entry.kind, .name = sent->entry.item}};
       }
       else if (const auto* signedLink = std::get_if<Encoding::CommitSignatures>(&entry))
       {
@@ -176,8 +178,8 @@ private:
         if (const auto* suspension = read ? std::get_if<Encoding::SuspendDevice>(&read->body) : nullptr)
         {
           isBroken = isBroken || suspension->signer.device != self;
-          link = {suspension->place,
-                  {.kind = Encoding::LinkKind::KeyEvent, .name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)}};
+          link = std::pair{suspension->place, Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyEvent,
+                                                                   .name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event->event)}};
         }
       }
       else if (const auto* key = std::get_if<Encoding::CommitKeyRecord>(&entry))
@@ -186,15 +188,17 @@ private:
         {
           const auto record = Encoding::ReadEpochRecord(key->record);
           isBroken = isBroken || !record || record->head.signer.device != self;
-          link = {record ? record->head.place : Encoding::ChainPlace{},
-                  {.kind = Encoding::LinkKind::EpochRecord, .name = Crypto::HashOf(Crypto::HashKind::EpochRecord, key->record)}};
+          link = std::pair{record ? record->head.place : Encoding::ChainPlace{},
+                           Encoding::LinkedItem{.kind = Encoding::LinkKind::EpochRecord,
+                                                .name = Crypto::HashOf(Crypto::HashKind::EpochRecord, key->record)}};
         }
         else
         {
           const auto grant = Encoding::ReadKeyGrant(key->record);
           isBroken = isBroken || !grant || grant->head.signer.device != self || !epochs.contains(grant->head.epoch);
-          link = {grant ? grant->head.place : Encoding::ChainPlace{},
-                  {.kind = Encoding::LinkKind::KeyGrant, .name = Crypto::HashOf(Crypto::HashKind::KeyGrant, key->record)}};
+          link = std::pair{
+            grant ? grant->head.place : Encoding::ChainPlace{},
+            Encoding::LinkedItem{.kind = Encoding::LinkKind::KeyGrant, .name = Crypto::HashOf(Crypto::HashKind::KeyGrant, key->record)}};
         }
       }
     }
