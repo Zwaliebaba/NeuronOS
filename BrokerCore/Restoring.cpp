@@ -328,6 +328,11 @@ void Restoring::KeepHead(std::vector<Encoding::BackupHead>& _heads, Encoding::Ba
 {
   // Of one device the newest are kept, by the number its own chain gives: the names are hashes, so the heads come in no
   // order, and a year of hourly backups is thousands of them.
+  // What a removed device signed above its cut is passed over anyway, and takes no place from what it signed below.
+  if (Rules::StandingOf(m_parts.identity.log.Judged(), _head.device).isRemoved && _head.entry.number > CutOf(_head.device))
+  {
+    return;
+  }
   std::size_t count = 0;
   Encoding::BackupHead* oldest = nullptr;
   for (Encoding::BackupHead& held : _heads)
@@ -528,6 +533,7 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
     return;
   }
   source.isLoading = true;
+  source.wasTried = true;
   const Encoding::BackupHead& head = source.heads[source.candidate];
   Backup().ReadItem({.kind = NodeItemKind::Record, .name = head.entry.item},
                     [this, _device, number = source.loadNumber](Read _read, std::vector<std::uint8_t>&& _bytes)
@@ -1184,9 +1190,7 @@ bool Restoring::IsSignedBy(const Crypto::Hash256& _device, const Crypto::Hash256
 
 Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
 {
-  // A list that was cut short may lack the newest head on both nodes alike, a head the checkpoint can't give may be the
-  // newest, and what was passed over for a suspension may be the person's own.
-  if (!m_checkpointHeads || m_isHeadListCut || m_isCheckpointLacking || IsAnyPassedOverForASuspension())
+  if (!m_checkpointHeads)
   {
     return BackupVerdict::Unknown;
   }
@@ -1225,12 +1229,28 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
     {
       isStale = true; // a backup was made after the one that is here
     }
-    else if (cut == std::numeric_limits<std::uint64_t>::max())
+    else
     {
-      isUnknown = true; // perhaps under a working key whose certificate did not come back
+      // Perhaps under a working key whose certificate did not come back. Below a removal's cut too: many of these
+      // would else take the places of the one that says the backup is old.
+      isUnknown = true;
     }
   }
-  return isStale ? BackupVerdict::Stale : (isUnknown || coveredCount == 0 ? BackupVerdict::Unknown : BackupVerdict::Verified);
+  if (isStale)
+  {
+    return BackupVerdict::Stale; // known to be old, whatever else can't be said
+  }
+  // These turn verified into unknown and nothing else. A list that was cut short may lack the newest head on both
+  // nodes alike, a head the checkpoint can't give may be the newest, and what was passed over for a suspension may be
+  // the person's own. A device whose heads were tried and of whose backups none is whole: heads cost a writer nothing
+  // to make, and enough of them under another device's name take the places of that device's own.
+  const bool isAnyTriedInVain =
+    std::ranges::any_of(m_sources, [](const auto& _source) { return _source.second.wasTried && !_source.second.isComplete; });
+  if (isUnknown || coveredCount == 0 || m_isHeadListCut || m_isCheckpointLacking || isAnyTriedInVain || IsAnyPassedOverForASuspension())
+  {
+    return BackupVerdict::Unknown;
+  }
+  return BackupVerdict::Verified;
 }
 
 void Restoring::Judge() noexcept
