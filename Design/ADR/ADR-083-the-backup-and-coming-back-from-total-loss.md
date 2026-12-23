@@ -240,7 +240,14 @@ and no content leaked, but an old backup could be called verified, which opens t
 said above: a list of heads that is cut short (22), a checkpoint head of an unknown device (23), a checkpoint head
 that can't be read (24) and a suspension without a removal (25) each give unknown; the checkpoint's events go first
 (26); freshness and a removed reader (27). The reviewer's five tests are in `Tests/BrokerCoreTests/BackupTests.cpp`.
-Not yet reviewed again, and not yet reviewed by the owner.
+The second look at those fixes (findings 28 and 29) changed three more things. Heads cost a writer nothing to make,
+and a node does not ask whose head it is given, so a device that may still write there can put heads under another
+device's name. So: **a device whose heads were tried and of whose backups none came back whole makes the verdict
+unknown**; what a removed device signed above its cut takes no place among the 64 heads kept of it; and at the
+checkpoint an unsigned head that is not held gives unknown below a removal's cut as well. *Stale* now wins over every
+reason for unknown, so the person hears that a backup is known to be old. **Open:** a backup node that refuses a head
+whose device is not the sender's. It would be no substitute, since the reader does not trust the node.
+Not yet reviewed by the owner.
 
 ## How it was tested
 

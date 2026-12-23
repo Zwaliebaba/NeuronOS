@@ -19,7 +19,13 @@ namespace Neuron::ScreenCoreTests
 namespace
 {
 
-constexpr std::u32string_view LETTERS_OF_WESTERN_EUROPE = U"ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßŒœ“”‘’–—…€";
+// ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåæçèéêëìíîïñòóôõöøùúûüýÿßŒœ“”‘’–—…€
+constexpr std::u32string_view LETTERS_OF_WESTERN_EUROPE =
+  U"\u00C0\u00C1\u00C2\u00C3\u00C4\u00C5\u00C6\u00C7\u00C8\u00C9\u00CA\u00CB\u00CC\u00CD\u00CE\u00CF"
+  U"\u00D1\u00D2\u00D3\u00D4\u00D5\u00D6\u00D8\u00D9\u00DA\u00DB\u00DC\u00DD\u00E0\u00E1\u00E2\u00E3"
+  U"\u00E4\u00E5\u00E6\u00E7\u00E8\u00E9\u00EA\u00EB\u00EC\u00ED\u00EE\u00EF\u00F1\u00F2\u00F3\u00F4"
+  U"\u00F5\u00F6\u00F8\u00F9\u00FA\u00FB\u00FC\u00FD\u00FF\u00DF\u0152\u0153\u201C\u201D\u2018\u2019"
+  U"\u2013\u2014\u2026\u20AC";
 /// The four faces that ship.
 constexpr Drawing::TextStyle STYLES[] = {{.family = Drawing::FontFamily::Standard, .weight = 400, .color = {}},
                                          {.family = Drawing::FontFamily::Standard, .weight = 700, .color = {}},

@@ -24,7 +24,7 @@ The work passes three milestones:
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P48, and the first step of P46 |
-| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P52, and the rest of P46 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, and the rest of P46 |
 
 ## The shape every package builds to
 
@@ -173,6 +173,8 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P50** | A machine's first start, and backup, on the screen: joining by a code, naming storage nodes, how old the backup is, and coming back from it. Until then only tests and the fixture tool ask the broker for these | P25, P37, P46 | Opus 5.6 | By pressing and typing, an empty machine joins, and another comes back after every device is lost. Stale, incomplete and unknown backups each say what going on would accept. An app can't imitate any of these questions. M2 doesn't need it |
 | **P51** | Names that look alike when you approve something. A Cyrillic *а* and a Latin *a* are drawn the same by every font, and a letter that the font lacks is an empty box | P37, P44 | Opus 5.6 | In a question, two different names never look the same, whether by letters of two alphabets, missing letters, invisible characters or being cut short. A name in another alphabet that is like no other is not marked. M2 doesn't need it, and it is in before the first real approval |
 | **P52** | Documents and the workspace stop growing for ever. After M2, and first as a design. A merge object is all of its operations, and every signed change stays in an index in memory. First what loses nothing: fewer changes, signatures that a later one covers, an index that isn't all in memory. Condensing itself only if that is not enough | P41, P48, M2 | **Fable 5.2** | The cost of an edit is measured. If edits are condensed, a stolen device's edits can still be taken out up to a limit that the owner chose, a device that was away loses nothing, and all devices show the same value, on every order up to a bound. Reviewed for security before it is built |
+| **P53** | Locks of the recovery key that the backup proves. Nobody signs them today, so a stolen device can put enough forged ones on the storage node that the real one is never read after a total loss, and a node can leave them out unseen. The signed backup manifest names them, every home device holds them, and an unlock wraps every epoch for the device and lists what is left. Before the first real identity. M2 doesn't wait for it: its backups hold test data and are made anew | P25, P48 | **Fable 5.2** | The security review's own test with forged locks passes, and locks that a manifest names and a node doesn't give end as *incomplete*. The manifest has room for the locks of more than one recovery key, so that P54 changes no format. Reviewed for security |
+| **P54** | A new recovery key, after a root key and its PIN were stolen ([Identity.md](Identity.md#a-disclosed-recovery-key)). First it decides how content from before the change is opened after a total loss. Before the first real identity | P53, M2 | **Fable 5.2** | After the change and the loss of every device everything comes back, from before it and after it, and the old key opens nothing written later by a device that knew of the change. A power cut at any step leaves one key that works. Reviewed for security |
 
 ## Who runs beside whom
 
@@ -193,7 +195,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, P44 has 132 as well, P51 has 133, P52 has 134 and 135. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 

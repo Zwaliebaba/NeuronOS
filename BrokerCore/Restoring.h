@@ -122,7 +122,8 @@ private:
     std::uint64_t retryAtNanoseconds = 0;    // a node did not answer: the same candidate again then
     bool isLoading = false;
     bool isLoaded = false;
-    bool isGone = false; // no head of it is left to try
+    bool isGone = false;   // no head of it is left to try
+    bool wasTried = false; // a head of it at or below its cut was tried, whatever came of it
     Encoding::BackupManifest manifest;
     Crypto::Hash256 manifestLink{}; // the link its place and name make on the device's chain
     std::vector<Encoding::BackedCredentialPlace> credentials;
