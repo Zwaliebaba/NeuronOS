@@ -79,6 +79,39 @@ taken over is one of yours too, so the readers are fuzzed, and step 2 is done as
   made durable at most a minute behind, so to set a clock back gives nothing back that expired. A signed time more than
   24 hours ahead is refused and moves nothing. The 24 hours are provisional.
 
+### A privileged call needs a fresh view
+
+*Added with P22. Not yet reviewed by the owner.*
+
+A device accepts a privileged call only while it has synced the log, within the freshness period of one day, with a
+device other than the caller (Design/Identity.md, "When a suspension bites"). The rule is `Rules::IsViewFresh`. This
+says what counts as having synced, and who says so.
+
+- **A sync is one round in which the store read the other device's list of key events to its end and holds every event
+  in it that the broker did not have it leave out.** The store says so in the question every round ends its lists with,
+  *read the sync scope*, as one flag (ADR-111). An event the broker answered *not yet* for, or a list cut short, leaves
+  the flag down. The broker has then judged everything that device showed, which is what the rule is after.
+- **The other device is the one the session proved** ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)): the round's
+  messages go through the broker's own session to it.
+- **The broker keeps the time of the last one for each device, in memory** (`BrokerCore/LogSyncs`), at most 64. A broker
+  that has started has synced with nobody. That errs to the safe side, and a store begins a round with every device when
+  it starts.
+- **The time is this device's own, never below its floor.** After a root key lowered the floor, a sync that lies ahead
+  of now shows nothing, and the next round counts again.
+- **A device that decides by itself asks `IsViewFresh`**, where any other device of yours is a witness. A device that is
+  the only one in the log has nobody to hear from, and its view is fresh.
+- **A privileged call from a device of yours to a receiver that is not fresh is rejected with detail 207**, *the view is
+  not fresh*. Nothing was done, and the same call succeeds once a round has run.
+
+The alternative was to let the two brokers state the heads of their logs to each other. It needs a message of its own
+and a comparison of logs that hold different events for a while (ADR-033), and the store already does that work.
+
+**Lowering the floor** is a root key's event, asked for at the owner's door like the others
+([ADR-076](ADR-076-the-owners-door.md)). The broker lowers its floor once for each such event and makes that durable.
+The runtime takes the time from the machine's clock and not from the floor, and it forgets no record of an intent yet,
+so lowering the floor starts no ended intent again. Whoever makes the runtime forget records has to keep the mark of
+`Rules::ForgottenThroughAfter` with them.
+
 ### The egress check
 
 Nothing goes to a device that is not yours, or is removed or suspended. To a **node** goes only what concerns an object
@@ -168,7 +201,11 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
 - **The answer to a call is not signed.** The session shows that it came from the device that was asked (ADR-074), and
   nothing shows that to a third one.
 - **A replayed read is served again.** A replayed first send is caught by the runtime's record of the intent.
-- **Whether a privileged call is recent enough is not checked.** That comes with P22.
+- **The one privileged call the broker serves is the hand-over of a key.** No call is marked as an outside effect yet, and
+  the broker issues no delegation. Each of them has to ask `LocalIdentity::IsCallerAccepted` or `IsViewFresh` when it
+  comes.
+- **What the broker knows of its syncs is in memory.** After a start its view is not fresh until one round has run, and a
+  key asked for before that is refused and asked for again.
 - **One commit at a time bounds the broker to the store's rate of durable writes.** Items that wait could share one.
 
 ## Alternatives

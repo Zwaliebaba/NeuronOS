@@ -230,6 +230,7 @@ private:
   std::uint32_t m_pageCount = 0;
   std::uint64_t m_pageStart = 0;
   bool m_isLastPage = false;
+  bool m_hasReadLog = false; // the other store's key events, in this pass
   std::vector<Crypto::Hash256> m_page;
   std::vector<Crypto::Hash256> m_lacking;
   std::size_t m_lackingNext = 0;

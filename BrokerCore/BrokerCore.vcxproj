@@ -166,6 +166,7 @@
     <ClCompile Include="IdentityView.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
+    <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="Neighbor.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
@@ -199,6 +200,7 @@
     <ClInclude Include="IdentityView.h" />
     <ClInclude Include="KeyLog.h" />
     <ClInclude Include="KeyRenewal.h" />
+    <ClInclude Include="LogSyncs.h" />
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
     <ClInclude Include="Orders.h" />

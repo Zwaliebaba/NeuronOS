@@ -125,6 +125,11 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
     Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
     return;
   }
+  if (_question.hasReadLog)
+  {
+    // The round's key events were shown to this broker before the store asked this.
+    m_parts.identity.syncs.Note(_question.device, m_parts.identity.clock.NowNanoseconds());
+  }
   m_parts.checks.Run(
     [this, _call, device = _question.device](bool _isLast)
     {
