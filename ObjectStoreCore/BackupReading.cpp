@@ -203,13 +203,14 @@ private:
   return true;
 }
 
-/// One object's changes from the cursor on, then its heads.
+/// One object's changes from the cursor on, then its heads. The change that created it is the first of them, and has
+/// the object's name; the cursor counts it, so that a part that ends inside an object names nothing twice.
 [[nodiscard]] bool AddObject(const StoreIndex& _index, const Crypto::Hash256& _name, const HeldObject& _object, BackupCursor& _cursor,
                              Filling& _filling) noexcept
 {
-  for (; _cursor.index < _object.writes.size(); ++_cursor.index)
+  for (; _cursor.index < _object.writes.size() + 1; ++_cursor.index)
   {
-    const Crypto::Hash256& change = _object.writes[static_cast<std::size_t>(_cursor.index)];
+    const Crypto::Hash256& change = _cursor.index == 0 ? _name : _object.writes[static_cast<std::size_t>(_cursor.index - 1)];
     if (_index.FindChange(change) == nullptr)
     {
       continue;
@@ -368,9 +369,9 @@ namespace
   }
   if (!change->manifest)
   {
-    const HeldObject* object = _index.FindObject(_change);
-    return object == nullptr || !object->creation.binding ||
-           _index.FindItem(Encoding::ItemKind::Component, object->creation.binding->component) != nullptr;
+    // A creation is whole by itself. The component it is bound to is not asked for: a store need not hold it as an item
+    // of its own, since an app's version carries its components as content (ADR-096), and that is a write.
+    return true;
   }
   const HeldManifest* manifest = _index.FindManifest(*change->manifest);
   if (manifest == nullptr || _index.FindItem(Encoding::ItemKind::Manifest, *change->manifest) == nullptr)

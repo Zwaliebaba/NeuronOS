@@ -138,7 +138,9 @@ public:
     std::size_t changeCount = 0;
     for (const auto& [name, object] : index->Objects())
     {
-      changeCount += object.writes.size();
+      changeCount += object.writes.size() + 1;
+      // The change that made the object has the object's name. Without it no store takes the writes back in order.
+      Assert::IsTrue(listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = name}), L"an object's creation is in no part");
       for (const Hash256& write : object.writes)
       {
         Assert::IsTrue(listed.items.contains({.kind = Encoding::NodeItemKind::Change, .name = write}), L"a change is in no part");

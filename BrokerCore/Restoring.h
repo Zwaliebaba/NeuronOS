@@ -179,6 +179,9 @@ private:
   std::optional<std::vector<Encoding::BackupHead>> m_checkpointHeads; // none: the checkpoint was not reached
   std::size_t m_stretchCount = 0;
   bool m_hadMissing = false; // a node did not hold, or held changed, something a head or a manifest names
+  /// The store asked the backup for an item it did not give. That alone says nothing, since a store also asks for what
+  /// it can do without; it counts once nothing comes back any more and a manifest is still not whole here.
+  bool m_hadUnanswered = false;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 

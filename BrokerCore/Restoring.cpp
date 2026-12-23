@@ -914,7 +914,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
                    }
                    else
                    {
-                     m_hadMissing = true;
+                     m_hadUnanswered = true; // the store may ask for what no manifest names: a component kept elsewhere
                    }
                    ++_fetching->next;
                    const auto goOn = _fetching->goOn;
@@ -1163,7 +1163,7 @@ void Restoring::Judge() noexcept
     // could not be read may have named more.
     Conclude(m_hadMissing ? BackupVerdict::Incomplete : (isAnyWhole ? AgainstCheckpoint() : BackupVerdict::Unknown));
   }
-  else if (m_hadMissing && m_parts.port.MonotonicNanoseconds() - m_lastProgressNanoseconds > RESTORE_STILL_NANOSECONDS)
+  else if ((m_hadMissing || m_hadUnanswered) && m_parts.port.MonotonicNanoseconds() - m_lastProgressNanoseconds > RESTORE_STILL_NANOSECONDS)
   {
     Conclude(BackupVerdict::Incomplete);
   }
@@ -1297,7 +1297,7 @@ void Restoring::Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAns
   const Encoding::RecoveryNote before = *m_note;
   if (m_note->verdict == BackupVerdict::NotYet)
   {
-    m_note->verdict = m_hadMissing ? BackupVerdict::Incomplete : BackupVerdict::Unknown;
+    m_note->verdict = m_hadMissing || m_hadUnanswered ? BackupVerdict::Incomplete : BackupVerdict::Unknown;
   }
   m_note->isReadOnly = false;
   KeepNote(

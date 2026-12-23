@@ -93,13 +93,20 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _que
     Reject(_call, DetailOf(PCode::Detail::BadValue));
     return;
   }
-  if (m_parts.identity.log.FindDevice(_question.device) == nullptr || _question.device == m_parts.identity.Self() ||
-      !m_parts.sessions.HasAddress())
+  if (m_parts.identity.log.FindDevice(_question.device) == nullptr || _question.device == m_parts.identity.Self())
   {
     Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
     return;
   }
-  if (m_parts.restoring != nullptr && m_parts.restoring->IsReading())
+  if (m_parts.restoring == nullptr || !m_parts.restoring->IsReading())
+  {
+    if (!m_parts.sessions.HasAddress())
+    {
+      Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
+      return;
+    }
+  }
+  else
   {
     // This device came back from a backup and only reads (ADR-083): the message goes to nobody. The lost device's
     // backup answers it as that device's store would, or nothing does.
