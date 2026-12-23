@@ -435,6 +435,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .position = position,
                                              .issuedAtNanoseconds = issuedAt,
                                              .expiresAtNanoseconds = expiresAt,
+                                             .after = {},
                                              .approval = _device == names.edgeDevice ? std::optional(names.approval) : std::nullopt,
                                              .renewalOf = std::nullopt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,

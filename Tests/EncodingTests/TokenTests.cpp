@@ -42,6 +42,7 @@ using Encoding::Token;
           .position = Position(),
           .issuedAtNanoseconds = START_NANOSECONDS,
           .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+          .after = {},
           .approval = {},
           .renewalOf = {}};
 }
@@ -94,7 +95,7 @@ void RequireRefused(EncodingFault _fault, const Token& _token)
                                               Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE),
                                               Signed(Encoding::CredentialKind::HostingDecision, SAMPLE_HOSTING),
                                               Signed(Encoding::CredentialKind::Approval, SAMPLE_MARK_NOT_SENSITIVE),
-                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_WITHDRAWAL)}};
+                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE)}};
   std::ranges::sort(credentials.items, {}, [](const Encoding::Credential& _item) { return Encoding::NameOf(_item); });
   return credentials;
 }
@@ -111,6 +112,7 @@ public:
     RequireSample(SAMPLE_HOSTING, SAMPLE_HOSTING_HASH, Crypto::HashKind::HostingDecision, SampleHosting(), Encoding::WriteHostingDecision,
                   Encoding::ReadHostingDecision);
     Encoding::HostingDecision onANode = SampleHosting();
+    onANode.after = {Name(0x96), Name(0x97)};
     onANode.approval = Name(0x95);
     onANode.renewalOf = Name(0x98);
     RequireSample(SAMPLE_HOSTING_ON_A_NODE, SAMPLE_HOSTING_ON_A_NODE_HASH, Crypto::HashKind::HostingDecision, onANode,

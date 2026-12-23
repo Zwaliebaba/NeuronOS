@@ -44,6 +44,7 @@ struct Talk
   std::deque<Asked> asked;
   bool isReady = false;
   bool hasHeardOfOthers = true;                   // of another device's key events, when it starts
+  bool isBookFull = false;                        // once it has been read
   std::vector<Encoding::SignedRecord> heard = {}; // the key events it hears of then
 };
 
@@ -131,6 +132,10 @@ private:
   {
     BrokerCore::LocalIdentity& identity = *m_service->identity;
     static_cast<void>(identity.log.TakeEvents(m_talk.heard));
+    if (m_talk.isBookFull)
+    {
+      identity.credentials.Limit({.itemsMax = 0});
+    }
     if (m_talk.hasHeardOfOthers)
     {
       identity.syncs.Note(identity.PeerDevices().front(), identity.clock.NowNanoseconds());
@@ -390,9 +395,7 @@ public:
     Assert::IsFalse(office.SeenElsewhere(second).has_value());
 
     // Asked again it says the same, and nothing that was asked before brings it back.
-    const std::size_t kept = office.Store().credentials.size();
     Assert::IsTrue(office.Done<Encoding::HostingStopped>(office.Stopping(first)).objects == both);
-    Assert::AreEqual(kept, office.Store().credentials.size());
     office.Refused(given, DetailOf(ServiceDetail::AlreadyEnded));
     office.Refused(office.Hosting(first), DetailOf(ServiceDetail::AlreadyEnded));
     Encoding::HostObject anew = office.Hosting(first);
@@ -441,6 +444,142 @@ public:
     office.Restart(WALL_START + 60 * DAY);
     static_cast<void>(office.machine.RunUntil([] { return false; }, SECOND));
     Assert::IsFalse(office.SeenElsewhere(object, EDGE, WALL_START + 60 * DAY).has_value());
+  }
+
+  // ── What an attacker would try ──
+
+  // The laptop has not heard of the approval yet.
+  TEST_METHOD(ATaskMarkedSensitiveStaysSoWhenItsApprovalArrivesLater)
+  {
+    Office office({}, LAPTOP);
+    const Household& house = office.house;
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{house.otherTask}));
+    const Credential approval = house.Approved(house.otherTask, MarkNotSensitive{});
+    office.Store().credentials.push_back(approval);
+    office.Store().credentials.push_back(
+      house.Hosting(CENTER, house.stranger, EDGE, house.otherTask, {.approval = Encoding::NameOf(approval)}));
+    Assert::IsFalse(office.SeenElsewhere(house.stranger).has_value(), L"it was released before it was marked sensitive");
+  }
+
+  TEST_METHOD(StoppedHostingStaysStoppedWhenItsDecisionArrivesLater)
+  {
+    Office office({}, LAPTOP);
+    const Household& house = office.house;
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(house.stranger)));
+    const Credential approval = house.Approved(house.otherTask, office.ForThe(EDGE, {house.stranger}));
+    office.Store().credentials.push_back(approval);
+    office.Store().credentials.push_back(
+      house.Hosting(CENTER, house.stranger, EDGE, house.otherTask, {.approval = Encoding::NameOf(approval)}));
+    Assert::IsFalse(office.SeenElsewhere(house.stranger).has_value(), L"it was hosted before it was stopped");
+  }
+
+  // A runtime says that the first touch did not work, keeps what was signed, and uses it later.
+  TEST_METHOD(AnApprovalThatWasHeldBackIsNotTakenLater)
+  {
+    Office office;
+    const Encoding::GiveApproval heldBack = office.SignedDraft(MarkNotSensitive{});
+    office.Restart(WALL_START + HOUR);
+    static_cast<void>(office.Approve(MarkNotSensitive{}));
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{office.house.otherTask}));
+    office.Restart(WALL_START + 30 * DAY);
+    office.Refused(heldBack, DetailOf(ServiceDetail::AlreadyEnded));
+  }
+
+  TEST_METHOD(AnOldSignatureApprovesNothing)
+  {
+    Office office;
+    const Encoding::GiveApproval heldBack = office.SignedDraft(MarkNotSensitive{});
+    office.Restart(WALL_START + 2 * DAY);
+    office.Refused(heldBack, DetailOf(PCode::Detail::BadValue));
+  }
+
+  // The laptop's clock is behind, so the approval it has not heard of is dated after its withdrawal.
+  TEST_METHOD(ADeviceWhoseClockIsBehindStillTakesBack)
+  {
+    Office office({}, LAPTOP);
+    const Household& house = office.house;
+    office.Restart(WALL_START - 20 * HOUR);
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{house.otherTask}));
+    const Credential approval = house.Approved(house.otherTask, MarkNotSensitive{});
+    office.Store().credentials.push_back(approval);
+    office.Store().credentials.push_back(
+      house.Hosting(CENTER, house.stranger, EDGE, house.otherTask, {.approval = Encoding::NameOf(approval)}));
+    Assert::IsFalse(office.SeenElsewhere(house.stranger).has_value());
+  }
+
+  TEST_METHOD(ATaskIsReleasedAgainAtOnce)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{office.house.otherTask}));
+    static_cast<void>(office.Approve(MarkNotSensitive{}));
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(object)));
+    Assert::IsTrue(office.SeenElsewhere(object).has_value());
+  }
+
+  // A decision that its approval cut short.
+  TEST_METHOD(AShortDecisionIsNotRenewedOverAndOver)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    AllowHosting brief = office.ForThe(EDGE, {object});
+    brief.expiresAtNanoseconds = WALL_START + 60 * SECOND;
+    static_cast<void>(office.Approve(brief));
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(object)));
+    static_cast<void>(office.Approve(office.ForThe(EDGE, {object})));
+    const std::size_t before = office.Store().credentials.size();
+    static_cast<void>(office.machine.RunUntil([] { return false; }, 120 * SECOND));
+    const std::size_t made = office.Store().credentials.size() - before;
+    Assert::IsTrue(made <= 1, std::format(L"{} renewals in two minutes", made).c_str());
+  }
+
+  // Whoever fills the book can't have the store fill up with what the book does not take.
+  TEST_METHOD(AFullBookKeepsNothingMore)
+  {
+    Office office;
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(office.house.counter)));
+    const Encoding::GiveApproval drafted = office.SignedDraft(MarkNotSensitive{});
+    const std::size_t before = office.Store().credentials.size();
+    office.talk.isBookFull = true;
+    office.Restart();
+    office.Refused(drafted, DetailOf(ServiceDetail::NoRoom));
+    office.Refused(office.Hosting(office.house.starter, LAPTOP), DetailOf(ServiceDetail::NoRoom));
+    office.Restart(WALL_START + 16 * DAY);
+    static_cast<void>(office.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::AreEqual(before, office.Store().credentials.size(), L"a renewal is due, and there is no room for one");
+    // What takes away has a room of its own.
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(office.house.counter)));
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{office.house.task}));
+    Assert::IsFalse(office.SeenElsewhere(office.house.counter, EDGE, WALL_START + 16 * DAY).has_value());
+  }
+
+  TEST_METHOD(ACrashWhileTakingBackLosesNothingThatWasAnswered)
+  {
+    std::size_t answeredCount = 0;
+    constexpr std::uint64_t STEP_COUNT = 24;
+    for (std::uint64_t step = 0; step < STEP_COUNT; ++step)
+    {
+      Office office;
+      const Household& house = office.house;
+      static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(house.counter)));
+      const Talk::Asked& asked = office.Begin(Encoding::MarkSensitive{house.task});
+      static_cast<void>(office.machine.RunUntil([] { return false; }, step * SECOND / 1000));
+      const bool isAnswered = asked.answer.has_value();
+      answeredCount += isAnswered ? 1 : 0;
+      office.Restart();
+      Assert::IsTrue(!isAnswered || !office.SeenElsewhere(house.counter), std::format(L"after {} ms", step).c_str());
+      static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{house.task}));
+      Assert::IsFalse(office.SeenElsewhere(house.counter).has_value());
+    }
+    Assert::IsTrue(answeredCount > 0 && answeredCount < STEP_COUNT, L"the power went on one side only");
+  }
+
+  TEST_METHOD(NothingIsWithdrawnThatIsNotThere)
+  {
+    Office office;
+    office.Refused(Encoding::MarkSensitive{Filled(9)}, DetailOf(ServiceDetail::NotHere));
+    office.Refused(Encoding::StopHosting{.object = Filled(9), .host = office.house.devices[EDGE].name}, DetailOf(ServiceDetail::NotHere));
+    office.Refused(Encoding::StopHosting{.object = office.house.counter, .host = Filled(9)}, DetailOf(ServiceDetail::DeviceUnknown));
   }
 
   // Its root key, or the node, may have been removed without this device having heard (ADR-077).
@@ -575,7 +714,7 @@ public:
     machine.Start();
     Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("is ready"); }));
     machine.ReadLogOf(0, house.devices[LAPTOP].name);
-    Assert::IsTrue(machine.RunUntil([&] { return machine.At(0).store.credentials.size() > keptCount; }, 11 * 60 * SECOND),
+    Assert::IsTrue(machine.RunUntil([&] { return machine.At(0).store.credentials.size() > keptCount; }, std::uint64_t{11} * 60 * SECOND),
                    L"it did not renew");
   }
 };

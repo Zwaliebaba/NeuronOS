@@ -30,7 +30,7 @@ struct LocalIdentity
 {
   LocalIdentity(const Platform::Port& _port, const Crypto::Hash256& _identity, const std::optional<Encoding::TimeFloor>& _floor) noexcept
     : log(_identity),
-      credentials(log),
+      credentials(log, clock),
       chains(log),
       clock(_port, _floor),
       authority(log, credentials, creations, chains, clock, orders)

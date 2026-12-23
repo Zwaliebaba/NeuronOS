@@ -46,7 +46,7 @@ machine you had taken out by naming the old approval. So an approval to host end
 
 - **On its end date**, which the key signs with the rest. P27 sets how long that is. Longer means fewer
   touches, and longer use of an approval you no longer want.
-- **When you withdraw it.** Taking a machine out of a hosting set ends the approval by name, and hosting
+- **When you withdraw it.** Taking a machine out of a hosting set ends the approval, and hosting
   there again takes a new touch. A device that has not heard of the withdrawal still takes the old
   approval, which is why the end date is needed as well.
 

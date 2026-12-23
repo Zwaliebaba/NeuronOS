@@ -9,7 +9,8 @@
 // left is hosting on a home device of yours, or an object of a task that is not sensitive: for those a click is enough
 // (ADR-041), and the broker can't tell a click from the runtime's own wish.
 //
-// Doing a request again changes nothing, and answers as the first time.
+// Asking again for something that gives changes nothing, and answers as the first time. Asking again to take away takes
+// away again, also what was given in between.
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
@@ -93,8 +94,11 @@ private:
   /// Every approval and every hosting decision, with those that are signed and on their way to the store.
   [[nodiscard]] std::map<Crypto::Hash256, Encoding::Approval> KnownApprovals() const noexcept;
   [[nodiscard]] std::map<Crypto::Hash256, Encoding::HostingDecision> KnownDecisions() const noexcept;
-  /// Ends these at once in this device's own book. False when this device may not, being a node, or the book is full.
-  [[nodiscard]] bool End(std::vector<Crypto::Hash256>&& _names) noexcept;
+  /// Ends everything about a matter, also what this device has not heard of, and answers when that is durable.
+  void Withdraw(const std::shared_ptr<Asked>& _asked, const Encoding::WithdrawnMatter& _matter,
+                std::function<Encoding::TaskAnswer()>&& _answer) noexcept;
+  /// Ends it at once in this device's own book. False when that has no room for one more matter.
+  [[nodiscard]] bool End(const Encoding::WithdrawnMatter& _matter) noexcept;
   /// Answers once every withdrawal this device made is durable.
   void AnswerWhenKept(const std::shared_ptr<Asked>& _asked, Encoding::TaskAnswer&& _answer) noexcept;
   void KeepWithdrawals(std::function<void(const CommitEnd&)>&& _onKept) noexcept;
@@ -106,7 +110,7 @@ private:
   [[nodiscard]] std::uint64_t NanosecondsToRenewal() const noexcept;
 
   ServingParts& m_parts;
-  std::map<Crypto::Hash256, Encoding::Credential> m_unkept;  // withdrawals that this device made and that are not durable yet
+  std::map<MatterKey, Encoding::Credential> m_unkept;        // withdrawals this device made and that are not durable yet
   std::map<Crypto::Hash256, Encoding::Credential> m_issuing; // asked for and signed, and not durable yet
   bool m_isRenewing = false;
   std::uint64_t m_viewLookedAt = 0;
