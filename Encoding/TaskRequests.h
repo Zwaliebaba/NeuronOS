@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
@@ -27,6 +28,10 @@ inline constexpr std::size_t TASK_REQUEST_BYTES_MAX = std::size_t{4} * 1024 * 10
 
 /// What one request to stop can name: a withdrawal ends no more than WITHDRAWN_NAMES_MAX, and several are made for more.
 inline constexpr std::size_t HOSTING_STOPPED_MAX = 1024;
+
+/// So many tasks one question may name, and so many hosting decisions its answer lists.
+inline constexpr std::size_t ASKED_TASKS_MAX = 1024;
+inline constexpr std::size_t KNOWN_HOSTINGS_MAX = 16384;
 
 /// The exact approval a root key is to sign, which is given back and kept nowhere.
 struct DraftApproval
@@ -76,7 +81,15 @@ struct MarkSensitive
   bool operator==(const MarkSensitive&) const = default;
 };
 
-using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive>;
+/// How things stand with these tasks as this device knows it, for the screen to show. It changes nothing.
+struct AskTasks
+{
+  std::vector<Crypto::Hash256> tasks; // in ascending order
+
+  bool operator==(const AskTasks&) const = default;
+};
+
+using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks>;
 
 struct ApprovalDrafted
 {
@@ -111,8 +124,36 @@ struct TaskMarkedSensitive
   bool operator==(const TaskMarkedSensitive&) const = default;
 };
 
+/// A hosting decision that is in force now.
+struct KnownHosting
+{
+  Crypto::Hash256 decision{};
+  Crypto::Hash256 task{};
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  std::optional<Crypto::Hash256> approval; // that it rests on, for a node
+  std::uint64_t expiresAtNanoseconds = 0;
+
+  bool operator==(const KnownHosting&) const = default;
+};
+struct KnownTask
+{
+  Crypto::Hash256 task{};
+  bool isSensitive = true;
+  bool isDecidedHere = false; // only then is a request about it taken on this device
+
+  bool operator==(const KnownTask&) const = default;
+};
+struct TasksKnown
+{
+  std::vector<KnownTask> tasks;       // in ascending order, those that were asked for and are here
+  std::vector<KnownHosting> hostings; // of those, in ascending order of the decisions' names
+
+  bool operator==(const TasksKnown&) const = default;
+};
+
 /// One for each request, in the same order.
-using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive>;
+using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskRequest(const TaskRequest& _request) noexcept;
 [[nodiscard]] std::expected<TaskRequest, EncodingFault> ReadTaskRequest(std::span<const std::uint8_t> _bytes) noexcept;

@@ -207,6 +207,28 @@ public:
     RequireAnswered(Outcome::Rejected, ServiceDetail::NotHere, talk.machine.Told().runtimeAnswers.at(2));
   }
 
+  TEST_METHOD(ObjectsAreListedByTheirType)
+  {
+    DeviceChain device(0x11);
+    std::vector<Hash256> made;
+    std::vector<Encoding::CommitEntry> entries;
+    for (std::size_t index = 0; index < 3; ++index)
+    {
+      const MadeChange creation = device.Create(Encoding::MergeMode{});
+      made.push_back(creation.name);
+      entries.emplace_back(creation.entry);
+    }
+    std::ranges::sort(made);
+    const auto list = [](std::uint32_t _type, std::optional<Hash256> _after)
+    { return RuntimeToStore{Encoding::ListObjects{.objectType = _type, .after = _after}}; };
+    const Conversation talk({Commit(std::move(entries)), list(OBJECT_TYPE, {}), list(OBJECT_TYPE, made[1]), list(OBJECT_TYPE, made[2]),
+                             list(OBJECT_TYPE + 1, {})});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectsListed>(0) == Encoding::ObjectsListed{.objects = made, .isLast = true});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectsListed>(1) == Encoding::ObjectsListed{.objects = {made[2]}, .isLast = true});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectsListed>(2) == Encoding::ObjectsListed{.objects = {}, .isLast = true});
+    Assert::IsTrue(talk.Runtime<Encoding::ObjectsListed>(3) == Encoding::ObjectsListed{.objects = {}, .isLast = true});
+  }
+
   TEST_METHOD(AnHeirsWriteIsTakenWithItsBrokersWordAndTheOrderIsReadBack)
   {
     DeviceChain removed(0x11);

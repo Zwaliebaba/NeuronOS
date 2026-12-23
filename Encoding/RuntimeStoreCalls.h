@@ -100,8 +100,18 @@ struct ReadSyncState
   bool operator==(const ReadSyncState&) const = default;
 };
 
+/// The objects of one type that are here, whoever made them: how the workspace is found, which nothing else names. An
+/// object being here says nothing about who may write it.
+struct ListObjects
+{
+  std::uint32_t objectType = 0;
+  std::optional<Crypto::Hash256> after; // the last name of the answer before
+
+  bool operator==(const ListObjects&) const = default;
+};
+
 using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
-                                    ListKeptValues, ReadSyncState>;
+                                    ListKeptValues, ReadSyncState, ListObjects>;
 
 struct ObjectRead
 {
@@ -164,8 +174,16 @@ struct SyncStateRead
   bool operator==(const SyncStateRead&) const = default;
 };
 
+struct ObjectsListed
+{
+  std::vector<Crypto::Hash256> objects; // in ascending order
+  bool isLast = false;
+
+  bool operator==(const ObjectsListed&) const = default;
+};
+
 using RuntimeToStoreAnswer = ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead,
-                                                        KeptValueRead, KeptValuesListed, SyncStateRead>>;
+                                                        KeptValueRead, KeptValuesListed, SyncStateRead, ObjectsListed>>;
 
 // ── The store asks the runtime ──
 

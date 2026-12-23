@@ -311,6 +311,39 @@ public:
     Assert::AreEqual(kept, office.Store().credentials.size());
   }
 
+  TEST_METHOD(WhatIsKnownOfATaskIsToldAsItStands)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    const auto ask = [&office](std::vector<Hash256> _tasks)
+    {
+      std::ranges::sort(_tasks);
+      return office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = std::move(_tasks)});
+    };
+    // A name that is no task here is left out, and nothing is said of an object that is none.
+    Encoding::TasksKnown known = ask({office.house.otherTask, office.house.stranger, Filled(9)});
+    Assert::AreEqual(std::size_t{1}, known.tasks.size());
+    Assert::IsTrue(known.tasks[0] == Encoding::KnownTask{.task = office.house.otherTask, .isSensitive = true, .isDecidedHere = true});
+    Assert::IsTrue(known.hostings.empty());
+
+    const Hash256 approval = office.Approve(office.ForThe(EDGE, {object}));
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(office.Hosting(object)).decision;
+    known = ask({office.house.otherTask});
+    Assert::IsTrue(known.hostings == std::vector{Encoding::KnownHosting{.decision = decision,
+                                                                        .task = office.house.otherTask,
+                                                                        .object = object,
+                                                                        .host = office.house.devices[EDGE].name,
+                                                                        .approval = approval,
+                                                                        .expiresAtNanoseconds = WALL_START + 30 * DAY}});
+
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(object)));
+    static_cast<void>(office.Approve(MarkNotSensitive{}));
+    known = ask({office.house.otherTask});
+    Assert::IsTrue(known.hostings.empty() && !known.tasks.at(0).isSensitive);
+    static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{.task = office.house.otherTask}));
+    Assert::IsTrue(ask({office.house.otherTask}).tasks.at(0).isSensitive);
+  }
+
   TEST_METHOD(NoClickReplacesARootKey)
   {
     Office office;

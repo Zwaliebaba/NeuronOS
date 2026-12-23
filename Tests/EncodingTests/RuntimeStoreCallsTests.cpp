@@ -52,6 +52,8 @@ public:
     RequireRequest(SAMPLE_RUNTIME_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x01)});
     RequireRequest(SAMPLE_RUNTIME_LISTS_KEPT_VALUES, Encoding::ListKeptValues{.after = Name(0x01)});
     RequireRequest(SAMPLE_READ_SYNC_STATE, Encoding::ReadSyncState{.object = Name(0x68), .devices = {Name(0x14), Name(0x11)}});
+    RequireRequest(SAMPLE_LIST_OBJECTS, Encoding::ListObjects{.objectType = 5, .after = {}});
+    RequireRequest(SAMPLE_LIST_MORE_OBJECTS, Encoding::ListObjects{.objectType = 5, .after = Name(0x68)});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -69,6 +71,7 @@ public:
     RequireAnswer(SAMPLE_RUNTIME_KEPT_VALUES_LISTED,
                   Done<Answer>(Encoding::KeptValuesListed{.names = {Name(0x01), Name(0x02)}, .isLast = true}));
     RequireAnswer(SAMPLE_SYNC_STATE_READ, Done<Answer>(Encoding::SyncStateRead{.heldCount = 5, .missingCounts = {2, 0}}));
+    RequireAnswer(SAMPLE_OBJECTS_LISTED, Done<Answer>(Encoding::ObjectsListed{.objects = {Name(0x68), Name(0x69)}, .isLast = true}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)

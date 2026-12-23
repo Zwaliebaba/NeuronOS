@@ -76,6 +76,7 @@ private:
   void Give(const std::shared_ptr<Asked>& _asked, Encoding::GiveApproval&& _given) noexcept;
   void Host(const std::shared_ptr<Asked>& _asked, const Encoding::HostObject& _hosted) noexcept;
   void Stop(const std::shared_ptr<Asked>& _asked, const Encoding::StopHosting& _stopped) noexcept;
+  void Tell(const std::shared_ptr<Asked>& _asked, const Encoding::AskTasks& _tasks) noexcept;
   void Mark(const std::shared_ptr<Asked>& _asked, const Encoding::MarkSensitive& _marked) noexcept;
 
   /// Has a check made with the creations it needs, and then what it judged committed and taken into the book. The check

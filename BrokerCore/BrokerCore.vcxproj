@@ -169,6 +169,7 @@
     <ClCompile Include="KeyRenewal.cpp" />
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="Neighbor.cpp" />
+    <ClCompile Include="ObjectCreations.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
@@ -207,6 +208,7 @@
     <ClInclude Include="LogSyncs.h" />
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
+    <ClInclude Include="ObjectCreations.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />
     <ClInclude Include="OwnerDoor.h" />

@@ -114,6 +114,8 @@ def runtime_and_broker():
       "FindEpochByName": request(8, name(0x68) + optional(name(0xA2))),
       "FindKeepingKey": request(9),
       "OwnerAsks": request(10, sized(b"\x36\x37")),
+      "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
+      "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS)),
@@ -128,6 +130,7 @@ def runtime_and_broker():
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
       "OwnerAnswered": done(10, sized(b"\x38")),
+      "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
@@ -155,6 +158,8 @@ def runtime_and_store():
       "RuntimeReadsKeptValue": request(7, name(0x01)),
       "RuntimeListsKeptValues": request(8, name(0x01)),
       "ReadSyncState": request(9, name(0x68) + listed([name(0x14), name(0x11)])),
+      "ListObjects": request(10, u32(5) + NO),
+      "ListMoreObjects": request(10, u32(5) + optional(name(0x68))),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -167,6 +172,7 @@ def runtime_and_store():
       "RuntimeKeptValueRead": done(7, optional(sized(b"\x0a"))),
       "RuntimeKeptValuesListed": done(8, listed([name(0x01), name(0x02)]) + YES),
       "SyncStateRead": done(9, u64(5) + listed([u64(2), u64(0)])),
+      "ObjectsListed": done(10, listed([name(0x68), name(0x69)]) + YES),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
                                 "SyncStateChanged": request(2, name(0x68))},

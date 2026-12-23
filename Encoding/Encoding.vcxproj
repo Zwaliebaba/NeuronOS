@@ -196,6 +196,7 @@
     <ClInclude Include="CallLayouts.h" />
     <ClInclude Include="CallRecord.h" />
     <ClInclude Include="Change.h" />
+    <ClInclude Include="ChangeLayouts.h" />
     <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
     <ClInclude Include="DeviceKeys.h" />

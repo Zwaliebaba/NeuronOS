@@ -59,6 +59,19 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.List(_read.devices, 1, SERVICE_LIST_MAX, [&_archive](auto& _device) { DescribeName(_archive, _device); });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ListObjects>& _list) noexcept
+{
+  _archive.U32(_list.objectType);
+  _archive.Require(_list.objectType != 0, EncodingFault::UnknownNumber);
+  _archive.Optional(_list.after, [&_archive](auto& _name) { DescribeName(_archive, _name); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectsListed>& _listed) noexcept
+{
+  DescribeNames(_archive, _listed.objects, 0, SERVICE_LIST_MAX);
+  _archive.Flag(_listed.isLast);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectRead>& _read) noexcept
 {
   DescribeRecordBytes(_archive, _read.creation, CHANGE_BYTES_MAX);
