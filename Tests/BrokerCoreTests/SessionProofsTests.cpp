@@ -48,7 +48,7 @@ struct Scene
   }
   [[nodiscard]] std::optional<Session::PeerName> OwnerIn(const Encoding::SessionProof& _proof)
   {
-    return proofs.OwnerOf(key, *Encoding::WriteSessionProof(_proof));
+    return proofs.OwnerOf(Session::HandshakeRole::Answerer, key, *Encoding::WriteSessionProof(_proof));
   }
   [[nodiscard]] std::optional<Session::PeerName> OwnerOf(std::size_t _device)
   {
@@ -86,19 +86,19 @@ public:
     Assert::IsTrue(key != nullptr);
     Crypto::SessionPublicKey publicKey{};
     Crypto::X25519PublicKey(key->privateKey.View(), publicKey);
-    Assert::IsTrue(centers.OwnerOf(publicKey, key->proof) == DeviceNamed(house.devices[EDGE].name));
+    Assert::IsTrue(centers.OwnerOf(Session::HandshakeRole::Answerer, publicKey, key->proof) == DeviceNamed(house.devices[EDGE].name));
 
     // Not for another key, and not with a byte changed anywhere.
     Crypto::SessionPublicKey other = publicKey;
     other[0] ^= 1u;
-    Assert::IsFalse(centers.OwnerOf(other, key->proof).has_value());
+    Assert::IsFalse(centers.OwnerOf(Session::HandshakeRole::Answerer, other, key->proof).has_value());
     for (std::size_t place = 0; place < key->proof.size(); ++place)
     {
       Bytes changed = key->proof;
       changed[place] ^= 0x10u;
-      Assert::IsFalse(centers.OwnerOf(publicKey, changed).has_value(), L"a changed proof was believed");
+      Assert::IsFalse(centers.OwnerOf(Session::HandshakeRole::Answerer, publicKey, changed).has_value(), L"a changed proof was believed");
     }
-    Assert::IsFalse(centers.OwnerOf(publicKey, {}).has_value());
+    Assert::IsFalse(centers.OwnerOf(Session::HandshakeRole::Answerer, publicKey, {}).has_value());
   }
 
   TEST_METHOD(ASessionKeyIsReplacedEachDay)

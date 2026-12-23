@@ -93,7 +93,7 @@ public:
     return m_key;
   }
 
-  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(const Crypto::SessionPublicKey& /*_sessionKey*/,
+  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole /*_role*/, const Crypto::SessionPublicKey& /*_sessionKey*/,
                                                          std::span<const std::uint8_t> _proof) noexcept override
   {
     const auto proof = Encoding::ReadSessionProof(_proof);

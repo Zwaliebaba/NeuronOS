@@ -64,7 +64,7 @@ struct Scene
   }
   [[nodiscard]] std::optional<PeerName> OwnerIn(const Encoding::SessionProof& _proof)
   {
-    return proofs.OwnerOf(key, *Encoding::WriteSessionProof(_proof));
+    return proofs.OwnerOf(Session::HandshakeRole::Answerer, key, *Encoding::WriteSessionProof(_proof));
   }
   [[nodiscard]] Encoding::SessionProof DeviceProof(std::size_t _device) const
   {
@@ -243,18 +243,18 @@ public:
     const auto key = other.proofs.OwnKey();
     Assert::IsTrue(key != nullptr);
     const Crypto::SessionPublicKey publicKey = other.PublicKey();
-    Assert::IsTrue(one.proofs.OwnerOf(publicKey, key->proof) == MachineNamed(second));
-    Assert::IsTrue(other.proofs.OwnerOf(one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt, L"it was told no key");
+    Assert::IsTrue(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, key->proof) == MachineNamed(second));
+    Assert::IsTrue(other.proofs.OwnerOf(Session::HandshakeRole::Answerer, one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt, L"it was told no key");
 
     // Not for another key, and not with a byte changed anywhere.
     Crypto::SessionPublicKey changedKey = publicKey;
     changedKey[0] ^= 1u;
-    Assert::IsFalse(one.proofs.OwnerOf(changedKey, key->proof).has_value());
+    Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, changedKey, key->proof).has_value());
     for (std::size_t place = 0; place < key->proof.size(); ++place)
     {
       Bytes changed = key->proof;
       changed[place] ^= 0x10u;
-      Assert::IsFalse(one.proofs.OwnerOf(publicKey, changed).has_value(), L"a changed proof was believed");
+      Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, changed).has_value(), L"a changed proof was believed");
     }
   }
 
@@ -264,10 +264,10 @@ public:
     Scene scene;
     Lone lone(TestKey(50));
     const Bytes proof = *Encoding::WriteSessionProof(scene.DeviceProof(EDGE));
-    Assert::IsFalse(lone.proofs.OwnerOf(scene.key, proof).has_value());
+    Assert::IsFalse(lone.proofs.OwnerOf(Session::HandshakeRole::Answerer, scene.key, proof).has_value());
     const TestKey& edge = scene.house.devices[EDGE].deviceKey;
     lone.proofs.SetMachines(std::vector{edge.Group()});
-    Assert::IsTrue(lone.proofs.OwnerOf(scene.key, proof) == MachineNamed(edge));
+    Assert::IsTrue(lone.proofs.OwnerOf(Session::HandshakeRole::Answerer, scene.key, proof) == MachineNamed(edge));
   }
 
   // ── What each kind of session may ask ──
