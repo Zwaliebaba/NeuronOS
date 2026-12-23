@@ -171,7 +171,11 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
 - The heads of one node are read to at most 1,024, the stretches of all chains to 65,536.
 - A chain link whose item no store keeps (the first send of an intent, a manifest) ends "held through" as the store
-  answers it for an heir (ADR-077). This was so before backups; a backup adds one such link an hour.
+  answers it for an heir (ADR-077). So once a device has backed up, an heir's start on its chain is at or below its
+  first manifest. A device that came back and is then named heir of the lost ones can read what they decided and
+  can't go on with it: its writes in an object that a lost device decided are not taken. ADR-129 (P48) gives a chain
+  link a kind, and a manifest one of its own, which ends this; until it is in, recovery brings back and does not
+  resume.
 - A creation counts as whole once the change is held. The component it is bound to is not asked for, because a store
   need not hold it as an item of its own: an app's version carries its components as content (ADR-096), and that is a
   write, which is checked. A component that a store did keep as an item of its own and a node lost is not noticed.
