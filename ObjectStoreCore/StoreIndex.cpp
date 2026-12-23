@@ -56,6 +56,23 @@ std::uint64_t RoomForItem(Encoding::ItemKind _kind) noexcept
   return ITEM_ENTRY_BYTES;
 }
 
+HeldManifest ManifestAsHeld(const Encoding::Manifest& _manifest) noexcept
+{
+  std::set<Crypto::Hash256> chunks;
+  std::set<Crypto::Hash256> epochs;
+  for (const Encoding::ManifestChunk& chunk : _manifest.chunks)
+  {
+    chunks.insert(chunk.address);
+    epochs.insert(chunk.epoch);
+  }
+  return {.object = _manifest.object,
+          .device = _manifest.device,
+          .number = _manifest.number,
+          .objectType = _manifest.objectType,
+          .chunks = {chunks.begin(), chunks.end()},
+          .epochs = {epochs.begin(), epochs.end()}};
+}
+
 StoreIndex::StoreIndex(std::uint64_t _heldBytesMax) noexcept
   : m_heldBytesMax(_heldBytesMax)
 {
@@ -131,12 +148,13 @@ void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name
     return;
   }
   Hold(RoomForItem(_kind));
+  m_chunkBytes += _kind == Encoding::ItemKind::Chunk ? item.itemBytes : 0;
   if (_kind == Encoding::ItemKind::Manifest)
   {
     if (const auto manifest = Encoding::ReadManifest(_item))
     {
       const HeldManifest& held = m_manifests.try_emplace(_name, ManifestAsHeld(*manifest)).first->second;
-      Hold((held.lackingChunks.size() + held.lackingEpochs.size()) * Crypto::HASH256_BYTES);
+      Hold((held.chunks.size() + held.epochs.size()) * Crypto::HASH256_BYTES);
     }
   }
   else if (_kind == Encoding::ItemKind::EpochRecord)
@@ -154,30 +172,6 @@ void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name
       m_grants.insert_or_assign(std::pair(grant->head.epoch, grant->reader.keyGroup), _name);
     }
   }
-}
-
-HeldManifest StoreIndex::ManifestAsHeld(const Encoding::Manifest& _manifest) const noexcept
-{
-  std::set<Crypto::Hash256> chunks;
-  std::set<Crypto::Hash256> epochs;
-  for (const Encoding::ManifestChunk& chunk : _manifest.chunks)
-  {
-    if (FindItem(Encoding::ItemKind::Chunk, chunk.address) == nullptr)
-    {
-      chunks.insert(chunk.address);
-    }
-    const Crypto::Hash256* object = FindEpochObject(chunk.epoch);
-    if (object == nullptr || *object != _manifest.object)
-    {
-      epochs.insert(chunk.epoch);
-    }
-  }
-  return {.object = _manifest.object,
-          .device = _manifest.device,
-          .number = _manifest.number,
-          .objectType = _manifest.objectType,
-          .lackingChunks = {chunks.begin(), chunks.end()},
-          .lackingEpochs = {epochs.begin(), epochs.end()}};
 }
 
 const HeldManifest* StoreIndex::FindManifest(const Crypto::Hash256& _name) const noexcept
@@ -308,6 +302,32 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
   m_changes.try_emplace(_part.name, std::move(held));
   TakeLink(change.signer.device,
            {.number = change.place.number, .kind = Encoding::LinkKind::Change, .item = _part.name, .previous = change.place.previous});
+}
+
+void StoreIndex::TakePart(CacheStarted& /*_part*/) noexcept
+{
+  m_isCacheStore = true;
+}
+
+void StoreIndex::TakePart(DroppedChunks& _part) noexcept
+{
+  for (const Crypto::Hash256& name : _part.names)
+  {
+    const auto found = m_items.find(std::pair(Encoding::ItemKind::Chunk, name));
+    m_chunkBytes -= found->second.itemBytes;
+    m_items.erase(found);
+    LetGo(RoomForItem(Encoding::ItemKind::Chunk));
+  }
+}
+
+bool StoreIndex::IsCacheStore() const noexcept
+{
+  return m_isCacheStore;
+}
+
+std::uint64_t StoreIndex::ChunkBytes() const noexcept
+{
+  return m_chunkBytes;
 }
 
 void StoreIndex::TakePart(NewKeyEvent& _part) noexcept

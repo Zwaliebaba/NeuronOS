@@ -172,6 +172,13 @@ private:
     std::vector<std::uint8_t> bytes;
   };
 
+  struct WholeItem
+  {
+    Encoding::ItemKind kind = Encoding::ItemKind::Chunk;
+    Crypto::Hash256 name{};
+    std::vector<std::uint8_t> bytes;
+  };
+
   using ItemKey = std::pair<Sync::NeededKind, Crypto::Hash256>;
 
   // ── The two lists ──
@@ -200,6 +207,7 @@ private:
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
   void ReadManifestOf(BatchChange& _change, const HeldManifest& _manifest) noexcept;
   void CutBatchAtUndeliverable() noexcept;
+  [[nodiscard]] bool IsWaitingForRoom(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
   /// False while the store has no room yet.
   [[nodiscard]] bool KeepWaitingItems() noexcept;
   void CommitBatch() noexcept;
@@ -265,7 +273,7 @@ private:
   std::map<Crypto::Hash256, BatchChange> m_changes;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_manifests;
   std::map<ItemKey, Assembling> m_assembling;
-  std::vector<std::pair<Encoding::ItemKind, std::vector<std::uint8_t>>> m_toKeep; // whole, and waiting for room
+  std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
 };

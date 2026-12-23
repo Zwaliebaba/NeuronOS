@@ -1,12 +1,13 @@
 // ObjectStoreCore/StoreSync.h
 //
 // Sync between this device's object store and those of the owner's other devices (Design/Objects.md, "Sync"; ADR-062,
-// ADR-063). It has three parts:
+// ADR-063). It has four parts:
 //
 //   - It answers what another store asks (ObjectStoreCore/SyncAnswers.h).
 //   - It runs rounds in which this store takes what it lacks (ObjectStoreCore/SyncRound.h), with each device that a
 //     key event here has added. Whether that device still counts is the identity broker's to say, which carries every
 //     message and refuses one to a device that does not.
+//   - It fetches single items that somebody wants and this store lacks (ObjectStoreCore/ItemFetching.h).
 //   - It keeps what each device last stated that it holds, and tells the runtime from that how much of an object a
 //     device still lacks (Encoding/RuntimeStoreCalls.h, ReadSyncState).
 //
@@ -16,10 +17,13 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/SigningChain.h"
 #include "Ipc/CallEvent.h"
 #include "Ipc/Connection.h"
+#include "ObjectStoreCore/ContentKeeping.h"
+#include "ObjectStoreCore/ItemFetching.h"
 #include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/SyncAnswers.h"
@@ -82,6 +86,16 @@ public:
 
   [[nodiscard]] Encoding::RuntimeToStoreAnswer ReadState(const Encoding::ReadSyncState& _request) const noexcept;
 
+  // ── Single items ──
+
+  /// Fetches an item that is not here from whichever device has it. True while it may still come: once it is here, or
+  /// this is false, the call that waits for it is answered. `_isFirst` when a call asks for the first time.
+  [[nodiscard]] bool Fetch(const Encoding::ReadItem& _wanted, bool _isFirst) noexcept;
+
+  /// Which device this one is, if the broker said it. A cache device's store may lack chunks from then on (ADR-117).
+  void NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept;
+  [[nodiscard]] ContentKeeping& Keeping() noexcept;
+
   /// This device has committed something of its own, which the others are to hear of.
   void NoteOwnCommit(std::uint64_t _nowNanoseconds) noexcept;
 
@@ -122,6 +136,10 @@ private:
     std::optional<RoundAsk> ask;
     std::uint64_t askReceipt = 0;
     std::optional<Ipc::OutgoingCallId> call;
+    /// The question for single items that is out, which goes beside those of a round.
+    std::optional<Ipc::OutgoingCallId> fetchCall;
+    Encoding::DeviceRole role = Encoding::DeviceRole::Node;
+    bool isSuspended = false; // by a key event that is here, lifted since or not
     bool isCallToPeer = false;
     /// The question that is out for the peer, as it was written, to be put again if no answer comes: every question
     /// may be asked twice.
@@ -138,11 +156,15 @@ private:
 
   struct Notice
   {
-    Crypto::Hash256 object{};
-    bool isOfSyncState = false;
+    std::set<Crypto::Hash256>* waiting = nullptr; // the list it is from
+    Crypto::Hash256 name{};
   };
 
   void FindPeers() noexcept;
+  void FindSelf() noexcept;
+  /// What other home devices have shown that they hold whole. A cache device's word is none for a chunk, and a suspended one
+  /// may be in other hands.
+  [[nodiscard]] ContentKeeping::ShownNumbers ShownByHomes() const noexcept;
   void TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, const SharedObjects& _shared, std::uint64_t _nowNanoseconds) noexcept;
   [[nodiscard]] bool MayHoldMore(const Sync::CompareChains& _stated, const SharedObjects& _shared) const noexcept;
   [[nodiscard]] std::uint64_t CoveredNumber(const Peer& _peer, const Crypto::Hash256& _device) const noexcept;
@@ -151,6 +173,10 @@ private:
   void RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   /// False if the question could not be put yet.
   [[nodiscard]] bool Ask(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
+  /// Puts a question for single items to every device that has none out and may have some of them.
+  void AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
+  void TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const std::uint8_t> _record) noexcept;
+  [[nodiscard]] std::vector<Crypto::Hash256> PeerNames() const noexcept;
   void OnNoAnswer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;
   void TakeAnswer(Peer& _peer, std::span<const std::uint8_t> _record, std::uint64_t _nowNanoseconds) noexcept;
   void EndRound(Peer& _peer, RoundEnd _end, std::uint64_t _nowNanoseconds) noexcept;
@@ -161,6 +187,10 @@ private:
   ObjectStorage& m_storage;
   RecordPlaces m_places;
   std::map<Crypto::Hash256, Peer> m_peers;
+  ItemFetching m_fetching;
+  ContentKeeping m_keeping;
+  std::optional<Crypto::Hash256> m_self;
+  bool m_isSelfFound = false;
   std::uint64_t m_keyEventDropCount = 0;
   /// The key events held that are not suspensions. One that is new here can make a spent event count again.
   std::set<Crypto::Hash256> m_weightyEvents;
@@ -170,6 +200,7 @@ private:
   // What the runtime is to be told, once it is durable.
   std::set<Crypto::Hash256> m_changedObjects;
   std::set<Crypto::Hash256> m_changedStates;
+  std::set<Crypto::Hash256> m_changedTasks;
   std::uint64_t m_noticeReceipt = 0;
   std::map<Ipc::OutgoingCallId, Notice> m_noticesOut;
 };

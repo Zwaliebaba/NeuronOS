@@ -281,7 +281,19 @@ public:
     Seat again(house, LAPTOP);
     again.Store().events = seat.Store().events;
     Assert::IsTrue(again.Starts());
-    Assert::IsTrue(again.Store().statedHeirs == heirs, L"a broker that starts does not tell the store of the heir");
+    // The broker says that it is ready in the turn in which it states the heirs: the store has them a moment later.
+    Assert::IsTrue(again.machine.RunUntil([&] { return again.Store().statedHeirs == heirs; }, 5 * SECOND),
+                   L"a broker that starts does not tell the store of the heir");
+  }
+
+  TEST_METHOD(TheStoreIsToldWhichDeviceItIsOn)
+  {
+    const Household house;
+    Seat seat(house, LAPTOP);
+    Assert::IsTrue(seat.Starts());
+    Assert::IsTrue(seat.machine.RunUntil([&] { return seat.Store().statedSelf == house.devices[LAPTOP].name; }),
+                   L"the store does not know its own device");
+    Assert::IsTrue(seat.Store().statedHeirs.empty());
   }
 
   TEST_METHOD(ReviewADeviceThatDoesNotDecideFreezesNoObject)

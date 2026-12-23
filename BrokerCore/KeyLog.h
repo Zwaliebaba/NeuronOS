@@ -100,8 +100,14 @@ public:
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
   /// The devices that are yours and not removed, in ascending order.
   [[nodiscard]] std::vector<Crypto::Hash256> Members() const noexcept;
-  /// Yours, and neither removed nor suspended as far as is known here.
+  /// Yours, and neither removed nor suspended as far as is known here, nor withheld.
   [[nodiscard]] bool IsAccepted(const Crypto::Hash256& _device) const noexcept;
+  /// Devices that this one was told are suspended before it held the suspensions (ADR-125): a machine that joined by a
+  /// code, until its first sync. None of them is accepted, whatever the events say. An empty list ends it.
+  /// `_teller` is the device that said so, and whose log holds the suspensions.
+  void Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept;
+  [[nodiscard]] const std::vector<Crypto::Hash256>& Withheld() const noexcept;
+  [[nodiscard]] const Crypto::Hash256& WithheldBy() const noexcept;
 
   enum class Membership : std::uint8_t
   {
@@ -136,6 +142,7 @@ public:
 
   /// A root key that was ever named, by the name of its group. Whether it still counts is in Judged().rootKeys.
   [[nodiscard]] const Encoding::KeyGroup* FindRootKey(const Crypto::Hash256& _name) const noexcept;
+
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 
@@ -197,6 +204,8 @@ private:
   std::set<Crypto::Hash256> m_spent;      // held before, left out since, and not yet dropped by the store
   std::set<Crypto::Hash256> m_takenSince; // taken since the store last dropped, and still held
   std::uint64_t m_revision = 0;
+  std::vector<Crypto::Hash256> m_withheld;
+  Crypto::Hash256 m_withheldBy{};
   bool m_isJudged = true;
   bool m_isTakingFromOutside = false;
 };

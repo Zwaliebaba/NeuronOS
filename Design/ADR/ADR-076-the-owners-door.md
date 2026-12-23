@@ -114,46 +114,110 @@ that it does not count. What needs no root key carries on: the person at a devic
 
 ### Pairing by code
 
-*Design/Identity.md, "Pairing a headless device". The rules are built and tested (`BrokerCore/Pairing`). Nothing carries
-their messages yet: see below.*
+*Design/Identity.md, "Pairing a headless device". The rules are `BrokerCore/Pairing`. The approving device's side is
+`BrokerCore/PairingDesk`, the joining machine's is `BrokerCore/Joiner`
+([ADR-125](ADR-125-a-broker-without-an-identity.md)), and the session between them is of a kind of its own
+([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)). Changed by package P46 after the attack review, whose
+findings 9 and 10 are closed here.*
 
-A headless device that asks to join shows six digits on its console, and you type them at the device that approves.
-Three messages go between the two first:
+**What you do.** There are two numbers and a code, because each of the two machines has to learn something that only you
+can tell it.
 
-1. The joining device sends a **commitment**: the hash (kind 24) of the names of its signing keys and of its unwrapping
-   keys and of 32 random bytes it keeps to itself.
-2. The approving device answers with 32 random bytes of its own.
-3. The joining device **opens** the commitment: its keys and its random bytes. The approving device checks them against
+1. At a device you sit at, you open a pairing. It shows **a number of eight digits**, and is open for five minutes.
+2. At the new machine, you type that device's address and the number.
+3. The new machine shows **a code of six digits** on its console. You type it at the device. A code that matches shows
+   the device that the keys it was sent are those of the machine in front of you.
+4. The device shows the keys by name and **a second number of six digits**. You type that one at the new machine. It
+   shows the machine that the device it reached is the one you sat at.
+5. A root key signs the event that adds the keys, as it signs any other. The new machine is then handed the key events,
+   judges them, and starts again as a device.
+
+**Three messages go between the two before there is a code**, and one kind after:
+
+1. The joining machine sends the number and a **commitment**: the hash (kind 24) of the names of its signing keys and
+   of its unwrapping keys and of 32 random bytes it keeps to itself.
+2. The approving device answers with **the identity it is of**, which is the name of its inception event, and with 32
+   random bytes of its own.
+3. The joining machine **opens** the commitment: its keys and its random bytes. The approving device checks them against
    the commitment, and ends the pairing where they differ.
+4. The joining machine **asks for the key events**. It is answered *not yet* until the code matched and an event that
+   counts adds a device with exactly the keys it opened. Then it is handed the events as the device's store holds
+   them, 64 at a time. The device reads its store once for the pairing and hands the parts over from that reading. The
+   store drops spent events and moves the later ones up, so each part it is asked for begins with the last event of
+   the part before; where it does not, the reading begins again (`BrokerCore/StoredKeyEvents`, finding 16).
 
-**The code** is the hash (kind 25) of the commitment and of both devices' random bytes, its first eight bytes taken as a
-number modulo one million. So it is of these keys and of this pairing and of no other.
+**The code** is the hash (kind 25) of the commitment, the identity, the name of the approving device's signing keys and
+both devices' random bytes, its first eight bytes taken as a number modulo one million. **The second number** is the
+hash of the same five parts under a kind of its own (26), so the one says nothing about the other.
 
-- The joining device takes one answer and no second, and shows no code before it has one.
-- The approving device takes one opening. A pairing ends five minutes after it answered, or after three wrong codes.
-- A code that matches admits nothing by itself. The screen shows the name of the keys, they go into an event that adds
-  a device, and a root key signs that event as it signs any other.
+**The keys in the code are those the session showed** (finding 13). The approving device puts in its own. The joining
+machine puts in the keys of whoever answered it. So somebody who stands between with two sessions of its own, and
+passes every message on unchanged, gives the two ends different codes. And the joining machine holds on to those keys:
+from the first answer until the asking ends, nobody who shows other keys is its peer, at that address or any other.
+Without this, whoever answered the last question handed over the log, and could leave a removal out of it.
+
+**Who may send these messages.** A stranger is a peer of the approving device only while a pairing is open, only when
+it dials, and only as a peer of the kind *pairing*, which takes these messages and no other
+([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)). The session shows that it holds the signing keys it
+is named by.
+
+- **Without the number a stranger is told nothing**, and its connection is ended: not that a pairing is open, and not
+  that the number was wrong. The first commitment that comes with the number is the pairing's, and there is no second.
+  So a stranger can't take the one attempt, which is what the number is for. It is no secret from whoever stands between
+  the two machines, and nothing rests on it being one.
+- **Nobody opens a pairing for keys it does not hold.** The keys in the opening have to be those the session is named
+  by. So whoever stands between can't pass the joining machine's messages on in a session of its own.
+- A pairing ends five minutes after it was opened, or after three wrong codes. Then nothing of it is answered, a code
+  that matched admits nothing any more (finding 10), and nobody is a peer of the kind. A code typed before the opening
+  has arrived is answered *waiting* and uses no attempt.
+- Only a device that is yours, is not suspended and is one you sit at opens a pairing. It is asked again each time
+  the pairing is touched: a device that was suspended or removed meanwhile ends its pairing, shows no second number
+  and hands no log over (finding 15).
+
+**What the joining machine takes** (finding 9).
+
+- **It begins only when a person asks at it**, and never by itself or again after a restart. A machine that dialled by
+  itself would show its keys to whoever answers.
+- **It asks for no key events before you have brought it the second number.** Whoever answered it may be anybody. An
+  attacker that answers in the device's place names an identity of its own and can hand over a log that truly adds the
+  machine's keys to it. But then the five parts differ from those at your device, so the number your device shows is
+  not the one the machine expects. And where no code matched, there is no number to bring. Three wrong numbers end it.
+- **It takes the log of the identity that the code was of, and no other.** It judges the events itself, from the
+  inception event of that name, and takes them only if an event that counts adds a device with its own keys.
 
 **How many guesses an attacker gets: one for each pairing you begin, with one chance in a million.** Whoever stands
-between the two devices wants the approving device to take its keys for those of the machine in front of you. It has
-to send the approving device its commitment before it sees that device's random bytes, and it can't open the
-commitment differently afterwards. It has to send the joining device random bytes before that device opens, and the
-joining device takes them once. So when both codes exist, neither can be changed any more, and the attacker has chosen
-both without knowing either. They are alike with a chance of one in a million, however much it computes. Were the code
-taken from the keys and from bytes that are known beforehand, an attacker would try a million keys in a second and
-find one with your code.
+between the two has to send the approving device its commitment before it sees that device's random bytes, and can't
+open it differently afterwards. It has to send the joining machine random bytes before that machine opens, and the
+machine takes them once. So when both codes exist, neither can be changed any more, and the attacker has chosen both
+without knowing either. They are alike with a chance of one in a million, however much it computes. Were the code
+taken from the keys and from bytes known beforehand, an attacker would try a million keys in a second and find one with
+your code. The second number is guarded in the same way and by the same chance.
 
 **Why that is few enough.** A guess costs the attacker a pairing that *you* begin, at the approving device's screen,
-and that you see fail. The three wrong codes are for your typing: the codes are fixed, so typing again gives the
-attacker nothing. After ten failed pairings in a row, which nobody carries on with, the chance is one in a hundred
-thousand. And an attacker who wins has its key shown to you by name and put before a root key, which is the step that
-adds a device. It has no session and no authority before that signature.
+and that you see fail. The three wrong codes are for your typing. After ten failed pairings in a row, which nobody
+carries on with, the chance is one in a hundred thousand. And an attacker who wins has its key shown to you by name and
+put before a root key, which is the step that adds a device.
 
-**What is not built: what carries the three messages.** A session between machines needs proof that each end is a device
-of yours ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)), and a joining device is not one yet. Its broker also
-does not start without an identity. Both belong to other packages: a way for a stranger to reach the broker during a
-pairing the person began, bounded like the handshakes of strangers, and a broker that starts in order to join. Until
-then a device is added as the fixture tool does it, with keys that are known beforehand.
+**To be looked at by the owner: the second number is one more thing to type than Design/Identity.md describes.**
+Without it the joining machine becomes a device of whoever answers it first, with nothing typed anywhere: you would see
+the pairing fail at your device while the new machine says it has joined. The alternatives are to accept that, since
+the machine holds nothing yet and you can erase it, or to replace both numbers and the code by a password-authenticated
+key exchange over one typed number, which needs cryptography that is not built and not reviewed.
+
+**Limits.**
+
+- Never run on two real machines, and never against the real object store: the simulation plays the store. A whole
+  installation can't be driven through a pairing until a screen asks the runtime live, because a pairing does not
+  outlast the stop that the stand-in below needs.
+- The approving device hands over, and the joining machine takes, at most 4,096 key events of 64 MiB together, the
+  same at both ends. An identity with a longer log can't be joined by a code yet, and the device says so when you ask
+  it to open a pairing (detail 243, *log too long to join*): it reads its store first, and leaves room for the event
+  that adds the machine. So no root key signs for a machine that could not take the log.
+- A flood of strangers can hold all eight connections of the kind. The one that has held a place longest then makes
+  way for a newcomer, and the machine that sent the number makes way for nobody. A stranger that completes handshakes
+  faster than the joining machine sends its first message can still delay it; the joining machine tries again for the
+  five minutes.
+- The address is typed. Nothing finds the device by itself.
 
 ### The stand-in until there is a screen
 

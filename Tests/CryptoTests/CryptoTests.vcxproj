@@ -141,6 +141,7 @@
     <ClCompile Include="ChaCha20Poly1305Tests.cpp" />
     <ClCompile Include="ConstantTimeTests.cpp" />
     <ClCompile Include="ContentCipherTests.cpp" />
+    <ClCompile Include="ContentCutTests.cpp" />
     <ClCompile Include="HandshakeTests.cpp" />
     <ClCompile Include="HashKindTests.cpp" />
     <ClCompile Include="HkdfTests.cpp" />

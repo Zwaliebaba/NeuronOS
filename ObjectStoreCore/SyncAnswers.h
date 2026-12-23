@@ -20,10 +20,6 @@
 namespace Neuron::ObjectStoreCore
 {
 
-/// How much of manifests one answer is looked up in (AGENTS.md R16). There is always at least one of them, and an asker
-/// asks again for what an answer left out.
-inline constexpr std::uint64_t ANSWER_MANIFEST_BYTES_MAX = std::uint64_t{16} << 20u;
-
 /// Where each key event and each credential stands in its list, and the two digests, kept up as the lists grow. A list
 /// only grows, until key events are dropped: then theirs is gone through again.
 class RecordPlaces

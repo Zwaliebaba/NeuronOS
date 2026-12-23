@@ -51,6 +51,10 @@ With Ed25519 an introduction takes about 570 bytes, so a reply takes two datagra
 
 ### What the broker checks
 
+*Since [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md) a proof begins with the machine's signing keys,
+and a machine that is no device of yours may be a peer of a kind of its own. What follows is the check of a device, and
+it is unchanged. The bounds on connections, requests and bytes are counted for each kind apart.*
+
 A session certificate that lasts longer than 48 hours is refused, whatever it says.
 
 Nothing is read further than its framing before it is known who signed it:

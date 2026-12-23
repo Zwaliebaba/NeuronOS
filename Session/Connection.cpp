@@ -518,7 +518,7 @@ void Connection::OnRequestPiece(const Encoding::MessagePiece& _piece, std::uint6
     m_unanswered.erase(m_unanswered.begin());
   }
   _outEvents.emplace_back(RequestArrived{
-    .exchange = {.connection = m_ends.ownId, .number = number}, .device = m_ends.device, .request = partial.assembly.TakeMessage()});
+    .exchange = {.connection = m_ends.ownId, .number = number}, .peer = m_ends.peer, .request = partial.assembly.TakeMessage()});
   m_partialRequests.erase(entry);
 }
 

@@ -14,6 +14,7 @@
 #include "ObjectStoreCore/Choice.h"
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <utility>
@@ -249,6 +250,31 @@ public:
     return {};
   }
 
+  [[nodiscard]] Verdict Judge(const Encoding::CacheStoreEntry& /*_entry*/) noexcept
+  {
+    if (!m_index.IsCacheStore())
+    {
+      m_judged.parts.emplace_back(CacheStarted{});
+    }
+    return {};
+  }
+
+  [[nodiscard]] Verdict Judge(const Encoding::DropChunksEntry& _entry) noexcept
+  {
+    if (!m_index.IsCacheStore())
+    {
+      return Refuse(StoreFault::NoCacheStore);
+    }
+    DroppedChunks dropped;
+    std::ranges::copy_if(_entry.names, std::back_inserter(dropped.names),
+                         [this](const Crypto::Hash256& _name) { return m_index.FindItem(Encoding::ItemKind::Chunk, _name) != nullptr; });
+    if (!dropped.names.empty())
+    {
+      m_judged.parts.emplace_back(std::move(dropped));
+    }
+    return {};
+  }
+
   [[nodiscard]] std::expected<JudgedCommit, Refusal> Finish() noexcept
   {
     if (!m_toBeSigned.empty())
@@ -367,8 +393,7 @@ private:
   [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
                                       const Encoding::CreateObject& _creation) const noexcept
   {
-    // One that comes with the commit is held against what is here now. One that is here already was when it came, and is
-    // not read again: what it lacked then may have come since.
+    // One that is here already is not read again: the index knows what it names.
     std::optional<HeldManifest> given;
     const HeldManifest* manifest = m_index.FindManifest(_write.manifest);
     if (const auto bytes = m_manifests.find(_write.manifest); bytes != m_manifests.end())
@@ -378,7 +403,7 @@ private:
       {
         return RefuseRecord(read.error());
       }
-      manifest = &given.emplace(m_index.ManifestAsHeld(*read));
+      manifest = &given.emplace(ManifestAsHeld(*read));
     }
     if (manifest == nullptr)
     {
@@ -389,15 +414,17 @@ private:
     {
       return Refuse(StoreFault::ManifestDiffers);
     }
-    const bool isWhole = std::ranges::all_of(manifest->lackingChunks, [this](const Crypto::Hash256& _chunk)
-                                             { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+    // A cache device takes the versions of others without their chunks. What it writes itself is whole: nobody else has it.
+    const bool mayLack = m_index.IsCacheStore() && m_origin == CommitOrigin::Settled;
+    const bool isWhole = mayLack || std::ranges::all_of(manifest->chunks, [this](const Crypto::Hash256& _chunk)
+                                                        { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
     if (!isWhole)
     {
       return Refuse(StoreFault::ChunkMissing);
     }
     // A version is here only with the record of every epoch it names, so that whoever is sent the version can be sent the
     // way to its key, and an epoch of another object opens nothing of this one (ADR-072).
-    const bool hasEpochs = std::ranges::all_of(manifest->lackingEpochs,
+    const bool hasEpochs = std::ranges::all_of(manifest->epochs,
                                                [this, &_write](const Crypto::Hash256& _epoch)
                                                {
                                                  const Crypto::Hash256* object = m_index.FindEpochObject(_epoch);
@@ -561,7 +588,8 @@ private:
 
 bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 {
-  return _commit.entries.size() == 1 && std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front());
+  return _commit.entries.size() == 1 && (std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front()) ||
+                                         std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()));
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,

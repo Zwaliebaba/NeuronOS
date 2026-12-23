@@ -781,6 +781,12 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   return _event;
 }
 
+const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
+{
+  const auto found = m_rootKeys.find(_group);
+  return found == m_rootKeys.end() ? nullptr : &found->second;
+}
+
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
 {
   const auto found = m_events.find(_device);
@@ -804,7 +810,27 @@ std::vector<Crypto::Hash256> KeyLog::Members() const noexcept
 bool KeyLog::IsAccepted(const Crypto::Hash256& _device) const noexcept
 {
   const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, _device);
-  return standing.isYours && !standing.isRemoved && !standing.isSuspended;
+  return standing.isYours && !standing.isRemoved && !standing.isSuspended && std::ranges::find(m_withheld, _device) == m_withheld.end();
+}
+
+void KeyLog::Withhold(std::vector<Crypto::Hash256> _devices, const Crypto::Hash256& _teller) noexcept
+{
+  m_withheldBy = _teller;
+  if (m_withheld != _devices)
+  {
+    m_withheld = std::move(_devices);
+    ++m_revision; // whoever goes by the devices that are accepted looks again
+  }
+}
+
+const Crypto::Hash256& KeyLog::WithheldBy() const noexcept
+{
+  return m_withheldBy;
+}
+
+const std::vector<Crypto::Hash256>& KeyLog::Withheld() const noexcept
+{
+  return m_withheld;
 }
 
 KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
@@ -897,12 +923,6 @@ const Encoding::KeyGroup* KeyLog::FindWorkingKeys(const Crypto::Hash256& _group)
 {
   const auto found = m_workingKeys.find(_group);
   return found == m_workingKeys.end() ? nullptr : &found->second;
-}
-
-const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _name) const noexcept
-{
-  const auto found = m_rootKeys.find(_name);
-  return found == m_rootKeys.end() ? nullptr : &found->second;
 }
 
 const Encoding::KeyGroup* KeyLog::FindDeviceKeys(const Crypto::Hash256& _group) const noexcept

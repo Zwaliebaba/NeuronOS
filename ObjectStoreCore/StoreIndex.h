@@ -38,7 +38,7 @@ inline constexpr std::uint64_t HELD_BYTES_MAX = std::uint64_t{1} << 30u;
 
 /// What an item counts for, whatever its size, and what a manifest counts for beside it: about what the maps need.
 inline constexpr std::uint64_t ITEM_ENTRY_BYTES = 192;
-inline constexpr std::uint64_t MANIFEST_ENTRY_BYTES = 256;
+inline constexpr std::uint64_t MANIFEST_ENTRY_BYTES = 256; // and a hash for each chunk and each epoch it names
 
 /// What a link of a chain counts for. The item it was made with may be dropped while the link stays, so it is counted by
 /// itself, at about what the maps need for it.
@@ -56,7 +56,8 @@ enum class StoreFault : std::uint32_t
   FollowedMissing,    // a write that follows a change that is not here, or is another object's
   ManifestMissing,    // a write whose manifest neither is here nor comes with it
   ManifestDiffers,    // a manifest that is of another object, version or type than its change
-  ChunkMissing,       // a manifest that names a chunk that is not here
+  ChunkMissing,       // a manifest that names a chunk that is not here, unless a cache device takes another's version
+  NoCacheStore,       // chunks that would be dropped from a store that is to hold every version whole
   KeyEventMissing,    // a key event that had seen one that is not here
   SubjectMissing,     // signatures over something that is not here
   Unsigned,           // a key event or a credential with no signatures beside it
@@ -94,11 +95,14 @@ struct HeldManifest
   Crypto::Hash256 device{};
   std::uint64_t number = 0;
   std::uint32_t objectType = 0;
-  /// Of the chunks it names, those that were not here when it came, once each. What is here stays here.
-  std::vector<Crypto::Hash256> lackingChunks;
-  /// Of the epochs it names, those that were not here as epochs of its object when it came, once each.
-  std::vector<Crypto::Hash256> lackingEpochs;
+  /// What it names, once each and in ascending order. So whoever wants to know which version needs a chunk, or whether a
+  /// version is whole, need not read the manifest.
+  std::vector<Crypto::Hash256> chunks;
+  std::vector<Crypto::Hash256> epochs;
 };
+
+/// A manifest as the index holds it.
+[[nodiscard]] HeldManifest ManifestAsHeld(const Encoding::Manifest& _manifest) noexcept;
 
 struct HeldChange
 {
@@ -172,8 +176,17 @@ struct DroppedKeyEvents
   std::set<Crypto::Hash256> names; // each of an event that is here
 };
 
+struct CacheStarted
+{
+};
+
+struct DroppedChunks
+{
+  std::vector<Crypto::Hash256> names; // each of a chunk that is here
+};
+
 using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
-                                Encoding::KeptValueEntry, DroppedKeyEvents>;
+                                Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.
@@ -209,8 +222,6 @@ public:
   /// Where an item is, if it is here. ObjectStoreCore/ItemReading.h reads its bytes.
   [[nodiscard]] const HeldItem* FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] const HeldManifest* FindManifest(const Crypto::Hash256& _name) const noexcept;
-  /// A manifest as a commit is judged by it, held against what is here now.
-  [[nodiscard]] HeldManifest ManifestAsHeld(const Encoding::Manifest& _manifest) const noexcept;
   /// The object an epoch is of, where its record is here.
   [[nodiscard]] const Crypto::Hash256* FindEpochObject(const Crypto::Hash256& _epoch) const noexcept;
   /// The names of the records of an object's epochs, in the order they came, or none.
@@ -253,6 +264,16 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChain>& Chains() const noexcept;
 
   [[nodiscard]] const std::map<Crypto::Hash256, HeldObject>& Objects() const noexcept;
+  /// Every item that is here, for whoever lists them all (ObjectStoreCore/BackupReading.h).
+  [[nodiscard]] const std::map<std::pair<Encoding::ItemKind, Crypto::Hash256>, HeldItem>& Items() const noexcept
+  {
+    return m_items;
+  }
+
+  /// Whether this is a cache device's store, which may hold a version and not its chunks (ADR-117).
+  [[nodiscard]] bool IsCacheStore() const noexcept;
+  /// How large all chunks here are together.
+  [[nodiscard]] std::uint64_t ChunkBytes() const noexcept;
 
   /// Whether this much more may be held.
   [[nodiscard]] bool HasRoomFor(std::uint64_t _bytes) const noexcept;
@@ -277,6 +298,8 @@ private:
   void TakePart(Encoding::ServedIntent& _part) noexcept;
   void TakePart(Encoding::KeptValueEntry& _part) noexcept;
   void TakePart(DroppedKeyEvents& _part) noexcept;
+  void TakePart(CacheStarted& _part) noexcept;
+  void TakePart(DroppedChunks& _part) noexcept;
 
   /// Moves an object's heads by a write to it, if the write counts.
   void MoveHeads(HeldObject& _object, const Crypto::Hash256& _name, const Encoding::Change& _change,
@@ -324,6 +347,8 @@ private:
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_brokerValues;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_runtimeValues;
   std::uint64_t m_heldBytes = 0;
+  std::uint64_t m_chunkBytes = 0;
+  bool m_isCacheStore = false;
 };
 
 } // namespace Neuron::ObjectStoreCore

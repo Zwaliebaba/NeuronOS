@@ -133,6 +133,23 @@ public:
     const Encoding::DropKeyEventsEntry drop{.names = {Name(0x42)}};
     RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {kept, drop}});
     RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{.entries = {Encoding::DropKeyEventsEntry{}}});
+
+    const Encoding::DropChunksEntry chunks{.names = {Name(0x42)}};
+    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {kept, chunks}});
+    RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {Encoding::CacheStoreEntry{}, chunks}});
+    RequireRefused(EncodingFault::CountOutOfRange, Encoding::StoreCommit{.entries = {Encoding::DropChunksEntry{}}});
+  }
+
+  TEST_METHOD(WhatACacheStoreWritesIsReadAgain)
+  {
+    for (const Encoding::StoreCommit& commit : {Encoding::StoreCommit{.entries = {Encoding::CacheStoreEntry{}}},
+                                                Encoding::StoreCommit{.entries = {Encoding::DropChunksEntry{{Name(0x42), Name(0x43)}}}}})
+    {
+      const auto written = Encoding::WriteStoreRecord(commit);
+      Assert::IsTrue(written.has_value());
+      const auto read = Encoding::ReadStoreRecord(*written);
+      Assert::IsTrue(read.has_value() && *read == Encoding::StoreRecord{commit});
+    }
   }
 
   TEST_METHOD(ACommitThatWouldNotFitInOneRecordIsRefused)

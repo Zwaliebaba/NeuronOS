@@ -73,9 +73,9 @@ struct ConnectionEnds
 {
   Encoding::ConnectionId ownId = 0;
   Encoding::ConnectionId peerId = 0;
-  Crypto::Hash256 device{};
+  PeerName peer;
   Encoding::PeerAddress address;
-  std::vector<std::uint8_t> proof; // that it is that device, as it showed in the handshake
+  std::vector<std::uint8_t> proof; // that it is that peer, as it showed in the handshake
 };
 
 class Connection

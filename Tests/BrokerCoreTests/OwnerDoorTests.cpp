@@ -237,7 +237,8 @@ public:
     const auto prepared = desk.Done<Encoding::EventPrepared>(
       Encoding::AskPrepare{.rootKey = desk.house.rootKeys[0].Name(), .wish = Encoding::LowerTimeFloor{LOWERED_TO_NANOSECONDS}});
     Assert::IsTrue(desk.Done<Encoding::EventSubmitted>(Encoding::AskSubmit{desk.Sign(prepared)}).counts);
-    Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().loweredToNanoseconds == LOWERED_TO_NANOSECONDS; }, 600 * SECOND),
+    // A floor that was kept within the last minute waits for the next maintenance, which comes every ten minutes.
+    Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().loweredToNanoseconds == LOWERED_TO_NANOSECONDS; }, 660 * SECOND),
                    L"the lowered floor was not made durable");
     Assert::IsTrue(kept().timeNanoseconds <= LOWERED_TO_NANOSECONDS);
     // It comes back lowered, and lowers nothing a second time.
