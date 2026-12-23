@@ -104,6 +104,57 @@ nothing, as while it was suspended.
 The device key is read from the store for this and is held only while it signs. With software keys, a thief who copied
 the device key can do the same. That is what a device key in hardware is for, which another package builds.
 
+### While the identity is contested, no root key is asked to sign
+
+**The broker prepares no event while its log shows the identity as contested, except a removal.** Nothing that rests on
+root authority counts then (Design/Identity.md, "Root keys"), so an event prepared now would be signed for nothing. A
+removal stays in force for what it voids, so that one is prepared and taken. The refusal is *rejected* with detail 210,
+*the identity is contested*. An event that was signed elsewhere is still taken when it is handed in, and the answer says
+that it does not count. What needs no root key carries on: the person at a device still suspends another.
+
+### Pairing by code
+
+*Design/Identity.md, "Pairing a headless device". The rules are built and tested (`BrokerCore/Pairing`). Nothing carries
+their messages yet: see below.*
+
+A headless device that asks to join shows six digits on its console, and you type them at the device that approves.
+Three messages go between the two first:
+
+1. The joining device sends a **commitment**: the hash (kind 24) of the names of its signing keys and of its unwrapping
+   keys and of 32 random bytes it keeps to itself.
+2. The approving device answers with 32 random bytes of its own.
+3. The joining device **opens** the commitment: its keys and its random bytes. The approving device checks them against
+   the commitment, and ends the pairing where they differ.
+
+**The code** is the hash (kind 25) of the commitment and of both devices' random bytes, its first eight bytes taken as a
+number modulo one million. So it is of these keys and of this pairing and of no other.
+
+- The joining device takes one answer and no second, and shows no code before it has one.
+- The approving device takes one opening. A pairing ends five minutes after it answered, or after three wrong codes.
+- A code that matches admits nothing by itself. The screen shows the name of the keys, they go into an event that adds
+  a device, and a root key signs that event as it signs any other.
+
+**How many guesses an attacker gets: one for each pairing you begin, with one chance in a million.** Whoever stands
+between the two devices wants the approving device to take its keys for those of the machine in front of you. It has
+to send the approving device its commitment before it sees that device's random bytes, and it can't open the
+commitment differently afterwards. It has to send the joining device random bytes before that device opens, and the
+joining device takes them once. So when both codes exist, neither can be changed any more, and the attacker has chosen
+both without knowing either. They are alike with a chance of one in a million, however much it computes. Were the code
+taken from the keys and from bytes that are known beforehand, an attacker would try a million keys in a second and
+find one with your code.
+
+**Why that is few enough.** A guess costs the attacker a pairing that *you* begin, at the approving device's screen,
+and that you see fail. The three wrong codes are for your typing: the codes are fixed, so typing again gives the
+attacker nothing. After ten failed pairings in a row, which nobody carries on with, the chance is one in a hundred
+thousand. And an attacker who wins has its key shown to you by name and put before a root key, which is the step that
+adds a device. It has no session and no authority before that signature.
+
+**What is not built: what carries the three messages.** A session between machines needs proof that each end is a device
+of yours ([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md)), and a joining device is not one yet. Its broker also
+does not start without an identity. Both belong to other packages: a way for a stranger to reach the broker during a
+pairing the person began, bounded like the handshakes of strangers, and a broker that starts in order to join. Until
+then a device is added as the fixture tool does it, with keys that are known beforehand.
+
 ### The stand-in until there is a screen
 
 **A development tool leaves requests in the store while the installation is stopped, and the broker carries each out

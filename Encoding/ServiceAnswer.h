@@ -46,24 +46,25 @@ inline constexpr std::size_t SERVICE_LIST_MAX = 1024;
 enum class ServiceDetail : std::uint32_t
 {
   None = 0,
-  NotHere = 192,         // the answerer holds nothing by that name
-  ChunkMissing = 193,    // a manifest names a chunk that is not stored
-  ManifestMissing = 194, // a change names a manifest that neither came with it nor is stored
-  ChainMoved = 195,      // the item does not follow the end of this device's chain
-  HeadsMoved = 196,      // on an object one device decides: the change does not follow its head. The outcome is Conflict
-  IntentKnown = 197,     // the intent has been served before, and its record comes with the answer
-  NotDecidedHere = 198,  // another device decides the object, or is the only one that writes it
-  NotAHost = 199,        // this device holds no hosting decision for the object that is in force
-  DeviceUnknown = 200,   // no such device in the key-event log, or no address for it
-  EgressRefused = 201,   // the egress check refused what was to be sent
-  TooFarBehind = 202,    // the key-event log here lacks an event that the item cites
-  NoRoom = 203,          // the store holds as much as it may. The outcome is NotCommitted
-  EpochMissing = 204,    // a manifest names an epoch whose record is not stored, or is another object's
-  EpochEnded = 205,      // a version is under an epoch this device may not write under now. Finding one again helps
-  NoWrap = 206,          // a reader has no key this build wraps for, or the log accepts no way of wrapping it knows
-  ViewNotFresh = 207,    // this device has heard too little of your other devices lately to take what was asked (ADR-077)
-  NobodySitsHere = 208,  // asked of a device nobody sits at, which may not do it (ADR-076)
-  EventSpent = 209       // a key event the log has no use for as it stands (ADR-033, ADR-076)
+  NotHere = 192,          // the answerer holds nothing by that name
+  ChunkMissing = 193,     // a manifest names a chunk that is not stored
+  ManifestMissing = 194,  // a change names a manifest that neither came with it nor is stored
+  ChainMoved = 195,       // the item does not follow the end of this device's chain
+  HeadsMoved = 196,       // on an object one device decides: the change does not follow its head. The outcome is Conflict
+  IntentKnown = 197,      // the intent has been served before, and its record comes with the answer
+  NotDecidedHere = 198,   // another device decides the object, or is the only one that writes it
+  NotAHost = 199,         // this device holds no hosting decision for the object that is in force
+  DeviceUnknown = 200,    // no such device in the key-event log, or no address for it
+  EgressRefused = 201,    // the egress check refused what was to be sent
+  TooFarBehind = 202,     // the key-event log here lacks an event that the item cites
+  NoRoom = 203,           // the store holds as much as it may. The outcome is NotCommitted
+  EpochMissing = 204,     // a manifest names an epoch whose record is not stored, or is another object's
+  EpochEnded = 205,       // a version is under an epoch this device may not write under now. Finding one again helps
+  NoWrap = 206,           // a reader has no key this build wraps for, or the log accepts no way of wrapping it knows
+  ViewNotFresh = 207,     // this device has heard too little of your other devices lately to take what was asked (ADR-077)
+  NobodySitsHere = 208,   // asked of a device nobody sits at, which may not do it (ADR-076)
+  EventSpent = 209,       // a key event the log has no use for as it stands (ADR-033, ADR-076)
+  IdentityContested = 210 // the two root keys contradict each other, and nothing a root key signs now would count (ADR-076)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
