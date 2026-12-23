@@ -85,7 +85,9 @@ now holds for marking it not sensitive. Marking it sensitive needs no deciding d
 each device from the moment that device hears of it.
 
 **What you withdraw has a room of its own, and a full room ends everything.** The broker holds a limited number of
-credentials. Withdrawals have a room beside that, and **each device has its own**: 16,384 withdrawals and 8 MiB for good,
+credentials, and each device has its own room for them: 16,384 tokens, decisions and approvals that it signed, with
+16 MiB. What finds none is set aside and nobody waits for it. Withdrawals have a room beside that, and **each device has
+its own**: 16,384 withdrawals and 8 MiB for good,
 with those that were replaced, since object stores keep every one. So neither approvals and tokens nor another device
 that was taken over can fill the place that this device's withdrawals need. None is made about a task or an object that
 is not there. **Once a device's room is full, everything that does not name that device's removal is ended, about any

@@ -463,7 +463,7 @@ void TaskDecisions::Issue(const std::shared_ptr<Asked>& _asked, std::function<Ju
             _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}});
             return std::nullopt;
           }
-          if (!m_parts.identity.credentials.HasRoomFor(*again->item))
+          if (!m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), *again->item))
           {
             Refuse(_asked->onAnswer, DetailOf(ServiceDetail::NoRoom)); // kept, it would still not count here
             return std::nullopt;
@@ -749,7 +749,7 @@ void TaskDecisions::Renew() noexcept
           for (const Encoding::HostingDecision& decision : FindDue(isMissingNow))
           {
             Encoding::Credential item = Sign(decision);
-            if (m_parts.identity.credentials.HasRoomFor(item))
+            if (m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), item))
             {
               renewed->push_back(std::move(item));
             }

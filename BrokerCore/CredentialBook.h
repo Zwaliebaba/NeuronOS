@@ -31,9 +31,10 @@
 namespace Neuron::BrokerCore
 {
 
-/// What the book holds at most (AGENTS.md R16). An item beyond it is left with whoever offered it.
+/// What the book holds at most of what one device signed: tokens, hosting decisions and approvals (AGENTS.md R16). Every
+/// device has its own room, so one that was taken over can't fill another's. What finds no room is set aside.
 inline constexpr std::size_t CREDENTIALS_HELD_MAX = 16384;
-inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{64} * 1024 * 1024;
+inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{16} * 1024 * 1024;
 /// Beside that, what each device's withdrawals may take, with those that a later one replaced: the object store keeps
 /// every one that was taken. Every device has its own room, so no other one can fill it and keep you from ending what you
 /// approved. A withdrawal is taken while its device's room is below both; once it is at one of them the room is full, and
@@ -113,8 +114,8 @@ public:
   /// What is held beyond a lower limit stays.
   void Limit(const Limits& _limits) noexcept;
 
-  /// Whether there is room for one that is not a withdrawal. Those have a room of their own.
-  [[nodiscard]] bool HasRoomFor(const Encoding::Credential& _item) const noexcept;
+  /// Whether there is room for one that this device signs and that is not a withdrawal. Those have a room of their own.
+  [[nodiscard]] bool HasRoomFor(const Crypto::Hash256& _device, const Encoding::Credential& _item) const noexcept;
 
 private:
   /// A device's withdrawals about one matter.
@@ -131,6 +132,9 @@ private:
   };
   [[nodiscard]] bool IsFull(const Room& _room) const noexcept;
 
+  /// Whether an item is to be held as that device's: who signed it is right, and it finds room, which it then takes.
+  [[nodiscard]] Encoding::RecordVerdict Admit(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys,
+                                              const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item,
                                                        const Encoding::KeyGroup& _workingKeys) noexcept;
   [[nodiscard]] bool IsEnded(const MatterKey& _matter, const Encoding::GivenAfter& _after) const noexcept;
@@ -153,7 +157,7 @@ private:
   std::map<MatterKey, std::map<Crypto::Hash256, Withdrawals>> m_withdrawals; // by matter and device
   std::set<Crypto::Hash256> m_withdrawalNames;                               // of every one that was taken
   std::map<Crypto::Hash256, Room> m_roomTaken;                               // by the withdrawals of a device
-  std::size_t m_bytes = 0;                                                   // of what is in m_items
+  std::map<Crypto::Hash256, Room> m_itemRoomTaken;                           // by what else a device signed
 };
 
 } // namespace Neuron::BrokerCore
