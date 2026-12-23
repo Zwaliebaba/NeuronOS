@@ -85,9 +85,8 @@ now holds for marking it not sensitive. Marking it sensitive needs no deciding d
 each device from the moment that device hears of it.
 
 **What you withdraw has a room of its own, and a full room ends everything.** The broker holds a limited number of
-credentials, and each device has its own room for them: 16,384 tokens, decisions and approvals that it signed, with
-16 MiB. What finds none is set aside and nobody waits for it. Withdrawals have a room beside that, and **each device has
-its own**: 16,384 withdrawals and 8 MiB for good,
+credentials, and **each device has its own room**: 16,384 tokens, decisions and approvals that it signed, with 16 MiB. What
+finds none is set aside and nobody waits for it. Beside that each device has a room for withdrawals: 16,384 and 8 MiB for good,
 with those that were replaced, since object stores keep every one. So neither approvals and tokens nor another device
 that was taken over can fill the place that this device's withdrawals need. None is made about a task or an object that
 is not there. **Once a device's room is full, everything that does not name that device's removal is ended, about any
@@ -175,6 +174,10 @@ signature and added another could make an approval outlive its key.
 - **A request to host that never arrived before the stop is carried out when it arrives**, if it is under a day old. No
   clock says which of the two was first, and the broker can't tell the late request from a new click. One that was
   carried out before the stop stays ended when it is asked again.
+- **Nothing leaves a device's room yet.** Ended decisions and old renewals stay in it. After years of renewing, a device
+  can fill its own room, and then it can neither give nor renew until it is removed and added anew. That is safe, but it
+  will look like a fault. Freeing places is for the clean-up of old data (P41). It must never free a withdrawal while
+  anything that it ends may still be held somewhere.
 - **Names of removals are never dropped from new approvals and decisions.** Each names every removed home and cache device,
   32 bytes for each. Beyond 128 names, removals and withdrawals together, nothing more is given.
 - **Hosting is approved for a list of objects and withdrawn as a whole.** To take one object of ten from a node ends the
