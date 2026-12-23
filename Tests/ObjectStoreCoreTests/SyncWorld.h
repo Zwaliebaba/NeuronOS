@@ -540,7 +540,8 @@ public:
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
-    return Write(_node, _object, {ChunkOf(std::format("content {} of machine {}", ++m_contentCount, _node))});
+    const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
+    return Write(_node, _object, std::vector{ChunkOf(content)});
   }
 
   /// The same with these chunks.
@@ -548,16 +549,27 @@ public:
   {
     const auto read = Ask(_node, Encoding::RuntimeToStore{Encoding::ReadObject{_object}});
     const auto* object = ResultsOf<Encoding::ObjectRead>(read);
-    if (object == nullptr)
-    {
-      return false;
-    }
+    return object != nullptr && Write(_node, _object, object->heads, _chunks);
+  }
+
+  /// Writes a version with this content, in one chunk, after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           std::span<const std::uint8_t> _content)
+  {
+    return Write(_node, _object, _follows, std::vector{ChunkOf(_content)});
+  }
+
+  /// Writes a version with these chunks after these changes.
+  [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
+                           const std::vector<Bytes>& _chunks)
+  {
     const std::optional<Hash256> epoch = EpochFor(_node, _object);
     if (!epoch)
     {
       return false;
     }
     std::vector<Hash256> names;
+    names.reserve(_chunks.size());
     for (const Bytes& chunk : _chunks)
     {
       const auto kept = Ask(_node, Encoding::RuntimeToStore{Encoding::KeepChunk{.object = _object, .chunk = chunk}});
@@ -569,7 +581,7 @@ public:
     }
     Author& author = m_authors[_node];
     const Encoding::ItemLink before = author.Last();
-    MadeChange write = author.Write(_object, object->heads, names, *epoch);
+    MadeChange write = author.Write(_object, _follows, names, *epoch);
     if (!Commit(_node, write))
     {
       author.GoBackTo(before);

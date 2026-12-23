@@ -59,6 +59,12 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Project Path="WorkspaceCore/WorkspaceCore.vcxproj" Id="263f0479-1a6a-48c7-8542-031b38e355f9">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
   <Project Path="Rules/Rules.vcxproj" Id="4e6197d1-1f9a-4fd6-bf16-7e9ea861837a">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
@@ -317,6 +323,12 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/MergeTests/MergeTests.vcxproj" Id="4649ffb3-3af4-4c8f-b119-9d7e15c72dd5">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/WorkspaceCoreTests/WorkspaceCoreTests.vcxproj" Id="c0a481b6-4369-41be-9333-78b325aa0893">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />

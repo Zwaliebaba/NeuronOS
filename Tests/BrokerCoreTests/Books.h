@@ -38,6 +38,7 @@ public:
     {
       Hold({device.certificate});
     }
+    Hold(_household.released);
     std::string_view reason;
     identity->signer = BrokerCore::Signer::Open(_household.KeysOf(_self), identity->log, reason);
     Expect(identity->signer != nullptr);

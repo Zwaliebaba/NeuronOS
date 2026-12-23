@@ -820,6 +820,33 @@ KeyLog::Membership KeyLog::MembershipAt(const Crypto::Hash256& _device, std::spa
   return Membership::Member;
 }
 
+std::vector<Crypto::Hash256> KeyLog::RemovalsOf(const Crypto::Hash256& _device) const noexcept
+{
+  std::vector<Crypto::Hash256> removals;
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (m_judged.events[index].subject == _device && Rules::IsRemovalInForce(m_judged, index))
+    {
+      removals.push_back(m_judged.events[index].id);
+    }
+  }
+  return removals;
+}
+
+std::vector<Crypto::Hash256> KeyLog::DevicesThatWithdraw() const noexcept
+{
+  std::vector<Crypto::Hash256> devices;
+  for (const auto& [name, held] : m_events)
+  {
+    const auto* added = std::get_if<Encoding::AddDevice>(&held.event.body);
+    if (added != nullptr && added->role != Encoding::DeviceRole::Node)
+    {
+      devices.push_back(name);
+    }
+  }
+  return devices;
+}
+
 bool KeyLog::IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept
 {
   const Rules::LogPosition position = Rules::PositionOf(m_judged, _position);
@@ -861,6 +888,12 @@ const Encoding::KeyGroup* KeyLog::FindWorkingKeys(const Crypto::Hash256& _group)
 {
   const auto found = m_workingKeys.find(_group);
   return found == m_workingKeys.end() ? nullptr : &found->second;
+}
+
+const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _name) const noexcept
+{
+  const auto found = m_rootKeys.find(_name);
+  return found == m_rootKeys.end() ? nullptr : &found->second;
 }
 
 const Encoding::KeyGroup* KeyLog::FindDeviceKeys(const Crypto::Hash256& _group) const noexcept
