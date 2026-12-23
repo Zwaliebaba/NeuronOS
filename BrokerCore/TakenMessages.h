@@ -20,7 +20,7 @@ namespace Neuron::BrokerCore
 /// What this machine is itself.
 enum class Standing : std::uint8_t
 {
-  Device = 1, // of an identity
+  Device = 1,  // of an identity
   Joining = 2, // it has keys and no identity (ADR-125)
   Node = 3     // it has keys, no identity, and a list of machines it stores for (ADR-082)
 };

@@ -151,6 +151,20 @@ bool NodeServing::IsReader(const Crypto::Hash256& _machine, std::uint64_t _nowNa
 void NodeServing::Forget(const Crypto::Hash256& _machine) noexcept
 {
   m_readers.erase(_machine);
+  // And what it asked while a log was being read, a permission among it: nobody is there to be answered.
+  for (auto& [name, holding] : m_holdings)
+  {
+    std::erase_if(holding->waiting,
+                  [this, &_machine](const Waiting& _waiting)
+                  {
+                    if (_waiting.machine != _machine)
+                    {
+                      return false;
+                    }
+                    End(_waiting.token);
+                    return true;
+                  });
+  }
 }
 
 std::vector<NodeServing::StoreCall> NodeServing::TakeStoreCalls() noexcept
@@ -185,7 +199,7 @@ void NodeServing::ReadOn(const Crypto::Hash256& _holdingName, Holding& _holding)
   _holding.isReading = true;
   CallStore(
     {.holding = _holdingName, .token = std::nullopt, .verdicts = {}, .keptNames = {}, .spent = {}, .isStartRead = true, .isKeepLog = false},
-    Encoding::NodeStoreReadLog{.holding = _holdingName, .start = _holding.readCount});
+    Encoding::NodeStoreReadLog{.holding = _holdingName, .after = _holding.lastRead});
 }
 
 bool NodeServing::IsReadOrWaits(const Crypto::Hash256& _holdingName, Holding& _holding, Waiting& _asked) noexcept
@@ -263,7 +277,7 @@ void NodeServing::Serve(Waiting&& _asked) noexcept
 
 void NodeServing::ServeWriter(const Encoding::ServedMachine& _entry, Holding& _holding, Waiting&& _asked) noexcept
 {
-  // A removal is signed by a root key, so nobody can turn this against a device that is still yours.
+  // A removal is signed by a root key: only whoever holds one can turn this against a device that is still yours.
   if (IsRemovedDevice(_holding.log, _asked.machine))
   {
     End(_asked.token);
@@ -337,7 +351,7 @@ void NodeServing::ServeReading(const Crypto::Hash256& _holdingName, Waiting&& _a
   }
   else if (const auto* read = std::get_if<Encoding::NodeLogRead>(&_asked.request))
   {
-    CallStore(std::move(open), Encoding::NodeStoreReadLog{.holding = _holdingName, .start = read->start});
+    CallStore(std::move(open), Encoding::NodeStoreReadLog{.holding = _holdingName, .after = read->after});
   }
   else
   {
@@ -405,6 +419,8 @@ void NodeServing::ShowPermit(Waiting&& _asked) noexcept
     status = NodeStatus::NotAllowed;
     break;
   case PermitVerdict::Taken:
+    // Those whose time is over or whose permission the log has turned against hold no place.
+    std::erase_if(m_readers, [this, &_asked](auto& _reader) { return !IsStillGood(_reader.first, _reader.second, _asked.nowNanoseconds); });
     if (m_readers.size() >= NODE_READERS_MAX && !m_readers.contains(_asked.machine))
     {
       status = NodeStatus::Busy;
@@ -481,9 +497,11 @@ void NodeServing::OnLogKept(Holding& _holding, Open&& _open, bool _isKept, NodeS
   _holding.isKeeping = false;
   if (!_isKept)
   {
-    // The log here is ahead of the store's until the events are sent again, and what was answered says they are not kept.
-    _holding.log.ReturnSpentEvents(std::move(_open.spent));
+    // The log here holds events that the store does not. An event that came later and rests on one of them would be kept
+    // without it, and be given up at the next start: a removal that was answered as taken would be gone. So the log is
+    // read from the store again, and is never ahead of it.
     Give(*_open.token, Encoding::NodeLogPutAnswer{.status = _status, .verdicts = {}});
+    ReadAgain(_open.holding);
     return;
   }
   _holding.kept.insert(_open.keptNames.begin(), _open.keptNames.end());
@@ -492,6 +510,15 @@ void NodeServing::OnLogKept(Holding& _holding, Open&& _open, bool _isKept, NodeS
     _holding.kept.erase(name);
   }
   Give(*_open.token, Encoding::NodeLogPutAnswer{.status = NodeStatus::Done, .verdicts = std::move(_open.verdicts)});
+}
+
+void NodeServing::ReadAgain(const Crypto::Hash256& _holdingName) noexcept
+{
+  auto& holding = m_holdings[_holdingName];
+  std::deque<Waiting> waiting = holding == nullptr ? std::deque<Waiting>{} : std::move(holding->waiting);
+  holding = std::make_unique<Holding>(_holdingName);
+  holding->waiting = std::move(waiting);
+  ReadOn(_holdingName, *holding);
 }
 
 void NodeServing::OnStartRead(const Crypto::Hash256& _holdingName, Holding& _holding, const Encoding::NodeLogReadAnswer* _read) noexcept
@@ -516,7 +543,10 @@ void NodeServing::OnStartRead(const Crypto::Hash256& _holdingName, Holding& _hol
       _holding.log.GiveUp(name); // the store drops it with the next events it keeps
     }
   }
-  _holding.readCount += _read->events.size();
+  if (!_read->events.empty())
+  {
+    _holding.lastRead = NameOfEvent(_read->events.back());
+  }
   if (!_read->isLast)
   {
     ReadOn(_holdingName, _holding);

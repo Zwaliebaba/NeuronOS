@@ -227,6 +227,23 @@ A second look, at 03679f1, gave four more: while contested the fallback key coun
 fallback key that a switch has shown is never taken; the keeper can name a machine that may read one holding until a
 date; and how the node can say "contested" without knowing which root key stands.
 
+A third look, at the code (14afae0, `/mnt/project-files/review/p25-reading-findings.md`), found no way to read without
+a permission, and six faults, which are fixed:
+
+- **The log a node judges by is never ahead of the one its store keeps.** If the store does not keep events, the node
+  forgets its log and reads it from the store again. Otherwise an event that came later would be kept without what it
+  rests on, and a removal that was answered as taken would be gone after a start.
+- **The index has parts that can't use each other up.** Each holding has 16 MiB that only its key events use. The rest
+  is for items, and a machine has a sixteenth of it, about 150,000 items. A stolen laptop that sends millions of tiny
+  items fills its own share. *This is a limit of the first design: a device with more items than that can't back up
+  until the node's index is stored and not held in memory.*
+- **The log is read on from the name of the last event**, not from a count, which passes an event over when the node
+  drops one in between. If the name is gone the node says so and the reader begins again.
+- **An item that was begun and left makes way** once nothing has come for it for 30 seconds and another machine needs
+  the room. Room for items on their way is counted by the bytes that came, not by the size a machine names.
+- Readers whose time is over hold no place, and room is asked for a whole item also when it is there already, so that
+  the answer says nothing of what another machine sent.
+
 ## How it was tested
 
 Not yet. This is written before the code, so that the decision on reading can be looked at first.

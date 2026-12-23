@@ -118,7 +118,9 @@ struct NodeLogPut
 /// The holding's key events, in the node's own order, each after those it rests on. For a reader only.
 struct NodeLogRead
 {
-  std::uint64_t start = 0; // how many to pass over
+  /// The event the answer goes on after: the last one of the part before. A count would pass an event over when the
+  /// node dropped one meanwhile. If the node no longer holds it, it says NotThere, and the reader begins again.
+  std::optional<Crypto::Hash256> after;
 
   bool operator==(const NodeLogRead&) const = default;
 };

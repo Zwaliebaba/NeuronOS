@@ -132,8 +132,7 @@ struct PeerBackup
   bool operator==(const PeerBackup&) const = default;
 };
 
-using PeerRequest =
-  std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup>;
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup>;
 
 struct PeerCallAnswer
 {

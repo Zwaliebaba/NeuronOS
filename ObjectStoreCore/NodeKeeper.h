@@ -37,6 +37,8 @@ inline constexpr std::size_t NODE_CALLS_WAITING_MAX = 64;
 /// How much of items that are not whole yet is held (AGENTS.md R16).
 inline constexpr std::uint64_t NODE_ASSEMBLY_BYTES_MAX = std::uint64_t{64} << 20u;
 inline constexpr std::size_t NODE_ASSEMBLIES_MAX = 32;
+/// How long nothing has come for an item before it makes way for another machine's.
+inline constexpr std::uint64_t NODE_ASSEMBLY_SILENT_NANOSECONDS = std::uint64_t{30} * 1'000'000'000;
 /// How much of a list of key events goes in one answer, except that there is always at least one.
 inline constexpr std::size_t NODE_LOG_ANSWER_BYTES_MAX = std::size_t{1} << 20u;
 
@@ -76,6 +78,7 @@ private:
     Encoding::NodeItemName item;
     std::uint32_t itemBytes = 0;
     std::vector<std::uint8_t> bytes;
+    std::uint64_t heardNanoseconds = 0; // when its last piece came, by the monotonic clock
   };
   struct HeldAnswer
   {
@@ -106,6 +109,9 @@ private:
   void Answer(std::uint64_t _token, Encoding::NodeStoreAnswer&& _answer) noexcept;
   void WriteWaiting() noexcept;
   void DropAssembly(const AssemblyKey& _key) noexcept;
+  /// Whether there is room for this many more bytes of the machine's item, or for one more item where it is zero, after
+  /// items that were left made way.
+  [[nodiscard]] bool MakeRoom(const AssemblyKey& _key, std::size_t _bytes) noexcept;
 
   Platform::Port& m_port;
   std::optional<Platform::StoreId> m_store;

@@ -80,7 +80,7 @@ struct NodeStoreKeepLog
 struct NodeStoreReadLog
 {
   Crypto::Hash256 holding{};
-  std::uint64_t start = 0; // how many to pass over
+  std::optional<Crypto::Hash256> after; // as NodeLogRead has it
 
   bool operator==(const NodeStoreReadLog&) const = default;
 };

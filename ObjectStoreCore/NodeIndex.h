@@ -26,8 +26,13 @@ namespace Neuron::ObjectStoreCore
 
 /// How many holdings a node keeps: as many as it has machines on its list (AGENTS.md R16).
 inline constexpr std::size_t NODE_HOLDINGS_MAX = 16;
-/// How much the index holds before the node takes nothing more: about what its maps need, and the key events whole.
-inline constexpr std::uint64_t NODE_INDEX_BYTES_MAX = std::uint64_t{1} << 30u;
+/// How much the index holds before the node takes nothing more: about what its maps need, and the key events whole. It
+/// is 1 GiB in all, in parts that can't use each other up. Each holding has a part that only its key events use, so that
+/// a removal is kept whatever else was sent. The rest is for items, and no machine has more than its share of it: a
+/// machine that sends millions of tiny items fills its share and nobody else's.
+inline constexpr std::uint64_t NODE_LOG_BYTES_MAX = std::uint64_t{16} << 20u; // of one holding
+inline constexpr std::uint64_t NODE_ITEM_INDEX_BYTES_MAX = (std::uint64_t{1} << 30u) - NODE_HOLDINGS_MAX * NODE_LOG_BYTES_MAX;
+inline constexpr std::uint64_t NODE_MACHINE_INDEX_BYTES_MAX = NODE_ITEM_INDEX_BYTES_MAX / 16; // as many as a list has machines
 /// What an item counts for in the index and against its first sender's room, beside its bytes.
 inline constexpr std::uint64_t NODE_ITEM_ENTRY_BYTES = 256;
 /// What it costs a machine to have sent an item that was there already.
@@ -51,6 +56,7 @@ struct NodeHolding
   std::map<Encoding::NodeItemName, NodeHeldItem> items;
   std::vector<NodeHeldEvent> log;                     // in the order they came, each after those it rests on
   std::map<Crypto::Hash256, std::uint64_t> usedBytes; // by the machine that sent
+  std::uint64_t logBytes = 0;                         // what its key events count for
 };
 
 class NodeIndex
@@ -69,9 +75,12 @@ public:
 
   /// Whether a holding of this name is there or may still begin.
   [[nodiscard]] bool HasRoomForHolding(const Crypto::Hash256& _holding) const noexcept;
-  /// Whether this much more may be held.
-  [[nodiscard]] bool HasRoomFor(std::uint64_t _bytes) const noexcept;
-  [[nodiscard]] std::uint64_t HeldBytes() const noexcept;
+  /// Whether one more item may be held that this machine is the first to send.
+  [[nodiscard]] bool HasRoomForItem(const Crypto::Hash256& _sender) const noexcept;
+  /// Whether the holding's log may grow by this much.
+  [[nodiscard]] bool HasRoomForEvents(const Crypto::Hash256& _holding, std::uint64_t _bytes) const noexcept;
+  /// What a key event counts for in a holding's log.
+  [[nodiscard]] static std::uint64_t BytesOfEvent(const Encoding::SignedRecord& _event) noexcept;
 
 private:
   /// An item's pieces so far, while its last has not come.
@@ -91,7 +100,8 @@ private:
 
   std::map<Crypto::Hash256, NodeHolding> m_holdings;
   std::optional<Unfinished> m_unfinished;
-  std::uint64_t m_heldBytes = 0;
+  std::uint64_t m_itemBytes = 0;                           // what all items and their senders count for
+  std::map<Crypto::Hash256, std::uint64_t> m_machineBytes; // and what each machine's count for, over all holdings
 };
 
 /// The name a key event has in a holding's log.

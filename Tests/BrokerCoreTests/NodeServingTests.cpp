@@ -114,7 +114,18 @@ struct StoreOfANode
     const std::vector<SignedRecord>& log = logs[read.holding];
     // Two at a time, so that a log takes several calls.
     Encoding::NodeLogReadAnswer answer{.status = NodeStatus::Done, .events = {}, .isLast = true};
-    for (std::size_t index = read.start; index < log.size(); ++index)
+    std::size_t index = 0;
+    if (read.after)
+    {
+      const auto after = std::ranges::find_if(log, [&read](const SignedRecord& _event)
+                                              { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record) == *read.after; });
+      if (after == log.end())
+      {
+        return Encoding::NodeLogReadAnswer{.status = NodeStatus::NotThere, .events = {}, .isLast = false};
+      }
+      index = static_cast<std::size_t>(after - log.begin()) + 1;
+    }
+    for (; index < log.size(); ++index)
     {
       if (answer.events.size() == 2)
       {
@@ -329,7 +340,7 @@ public:
     Assert::IsTrue(
       world.Answered<Encoding::NodeListAnswer>(world.Laptop(), Encoding::NodeList{.kind = NodeItemKind::Chunk, .after = {}}).status ==
       NodeStatus::NotAllowed);
-    Assert::IsTrue(world.Answered<Encoding::NodeLogReadAnswer>(world.Laptop(), Encoding::NodeLogRead{.start = 0}).status ==
+    Assert::IsTrue(world.Answered<Encoding::NodeLogReadAnswer>(world.Laptop(), Encoding::NodeLogRead{.after = {}}).status ==
                    NodeStatus::NotAllowed);
   }
 
@@ -339,7 +350,7 @@ public:
     Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, ITEM) == NodeStatus::Done);
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, ITEM), .offsetBytes = 0}));
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.start = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogPut{.events = world.house.events}));
     Assert::IsTrue(world.store.logs[world.house.identity].empty());
   }
@@ -448,7 +459,7 @@ public:
     const auto heads =
       world.Answered<Encoding::NodeListAnswer>(world.stranger, Encoding::NodeList{.kind = NodeItemKind::Head, .after = {}});
     Assert::IsTrue(heads.names == std::vector{World::Named(NodeItemKind::Head, OTHER_ITEM).name});
-    const auto log = world.Answered<Encoding::NodeLogReadAnswer>(world.stranger, Encoding::NodeLogRead{.start = 0});
+    const auto log = world.Answered<Encoding::NodeLogReadAnswer>(world.stranger, Encoding::NodeLogRead{.after = {}});
     Assert::IsTrue(log.status == NodeStatus::Done && !log.events.empty() && log.events.at(0) == world.house.events.at(0));
 
     // It writes nothing, and trying ends the talk.
@@ -485,7 +496,7 @@ public:
     permit.identity = Filled(0x45);
     Assert::IsFalse(world.Show(World::Signed(permit, {world.house.rootKeys[0]})).has_value());
     Assert::IsFalse(world.serving->IsReader(world.stranger.Name(), world.now));
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.start = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
   }
 
   TEST_METHOD(ANodeThatHoldsNoKeyEventsLetsNobodyInByPermission)
@@ -613,7 +624,7 @@ public:
     world.Contest();
 
     Assert::IsTrue(world.Get(world.friendKey, NodeItemKind::Chunk, ITEM).bytes == ITEM);
-    Assert::IsTrue(world.Answered<Encoding::NodeLogReadAnswer>(world.friendKey, Encoding::NodeLogRead{.start = 0}).status ==
+    Assert::IsTrue(world.Answered<Encoding::NodeLogReadAnswer>(world.friendKey, Encoding::NodeLogRead{.after = {}}).status ==
                    NodeStatus::Done);
     Assert::IsTrue(world.IsEnded(world.friendKey, Encoding::NodeLogPut{.events = world.house.events}));
     world.now += DAY;
@@ -628,8 +639,53 @@ public:
     world.list.clear();
     world.serving->SetList(world.list);
     Assert::IsTrue(world.IsEnded(world.Center(), Encoding::NodeHave{.items = {World::Named(NodeItemKind::Chunk, ITEM)}}));
-    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.start = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
     Assert::IsFalse(world.Show(world.Permit({world.house.rootKeys[0]})).has_value());
+  }
+
+  TEST_METHOD(ReviewWhatAnEventRestsOnIsKeptBeforeIt)
+  {
+    // A new root key's event is not kept, and the store is well again when the removal comes that this key signed.
+    World world;
+    world.SendWholeLog();
+    const SignedRecord added =
+      world.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = world.house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()}, 0);
+    world.house.Show(added);
+    world.store.isFailing = true;
+    Assert::IsTrue(world.Answered<Encoding::NodeLogPutAnswer>(world.Center(), Encoding::NodeLogPut{.events = {added}}).status ==
+                   NodeStatus::Busy);
+    world.store.isFailing = false;
+    const Encoding::KeyEvent event = world.house.author->WithLists(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::RemoveDevice{.device = world.house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}}},
+      TestKey(6).Name());
+    // The node read its log from the store again, so the removal alone waits for what it rests on, and says so. (The
+    // reviewer's test asked for Taken here, which the other of the two fixes would give.)
+    const SignedRecord removal = world.house.RootSigned(event, TestKey(6));
+    Assert::IsTrue(world.SendLog({removal}).at(0) == RecordVerdict::NotYet);
+    const auto both = world.SendLog({added, removal});
+    Assert::IsTrue(both.at(0) == RecordVerdict::Taken && both.at(1) == RecordVerdict::Taken);
+    const Encoding::NodeHave have{.items = {World::Named(NodeItemKind::Chunk, ITEM)}};
+    Assert::IsTrue(world.IsEnded(world.Laptop(), have));
+    world.Restart();
+    Assert::IsTrue(world.IsEnded(world.Laptop(), have), L"a removal that was answered as taken is gone after a start");
+  }
+
+  TEST_METHOD(ReviewAReaderWhoseTimeIsOverHoldsNoPlace)
+  {
+    World world;
+    world.SendWholeLog();
+    for (std::uint8_t index = 0; index < BrokerCore::NODE_READERS_MAX; ++index)
+    {
+      const TestKey reader(static_cast<std::uint8_t>(100 + index));
+      Encoding::BackupPermit permit = world.Plain();
+      permit.reader = reader.Name();
+      const auto answer = world.Answered<Encoding::NodePermitAnswer>(reader, World::Signed(permit, {world.house.rootKeys[0]}));
+      Assert::IsTrue(answer.status == NodeStatus::Done);
+    }
+    world.now += 2 * HOUR;
+    Assert::IsTrue(world.Show(world.Permit({world.house.rootKeys[0]})) == NodeStatus::Done, L"places of readers that are over are taken");
   }
 };
 

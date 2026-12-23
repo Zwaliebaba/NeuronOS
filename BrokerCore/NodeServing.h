@@ -92,8 +92,8 @@ private:
     {
     }
     KeyLog log;
-    std::set<Crypto::Hash256> kept; // the events the store holds, by name
-    std::uint64_t readCount = 0;    // how many of the store's events were read at the start
+    std::set<Crypto::Hash256> kept;          // the events the store holds, by name
+    std::optional<Crypto::Hash256> lastRead; // the last of the store's events that was read at the start
     bool isRead = false;
     bool isReading = false; // the store is being asked for the next of them
     bool isKeeping = false; // events are on their way to the store
@@ -125,6 +125,8 @@ private:
   void ShowPermit(Waiting&& _asked) noexcept;
   void PutLog(const Crypto::Hash256& _holdingName, Holding& _holding, std::uint64_t _token, const Encoding::NodeLogPut& _put) noexcept;
   void ReadOn(const Crypto::Hash256& _holdingName, Holding& _holding) noexcept;
+  /// Forgets the holding's log and reads it from the store again. Until it is read, what is asked waits.
+  void ReadAgain(const Crypto::Hash256& _holdingName) noexcept;
   void OnStartRead(const Crypto::Hash256& _holdingName, Holding& _holding, const Encoding::NodeLogReadAnswer* _read) noexcept;
   void OnLogKept(Holding& _holding, Open&& _open, bool _isKept, Encoding::NodeStatus _status) noexcept;
   /// Whether the request may be served now. If the holding's log is still being read it waits, or is ended for lack of room.

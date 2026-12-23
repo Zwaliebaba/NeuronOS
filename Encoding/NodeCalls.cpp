@@ -48,7 +48,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeStoreReadLog>& _read) noexcept
 {
   DescribeName(_archive, _read.holding);
-  _archive.U64(_read.start);
+  _archive.Optional(_read.after, [&_archive](auto& _after) { DescribeName(_archive, _after); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeLogKept>& _kept) noexcept

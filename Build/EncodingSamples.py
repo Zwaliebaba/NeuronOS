@@ -414,7 +414,7 @@ def node_records():
     ("AskNodeGet", u8(3) + get),
     ("AskNodeList", u8(4) + names_after),
     ("AskNodeLogPut", u8(5) + listed([event])),
-    ("AskNodeLogRead", u8(6) + u64(64)),
+    ("AskNodeLogRead", u8(6) + u8(1) + name(0x64)),
     ("AskNodeShowPermit", u8(7) + sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))),
   ]
   answered = [
@@ -432,7 +432,7 @@ def node_records():
     ("NodeStoreGet", u8(3) + holding + optional(sender) + get),
     ("NodeStoreList", u8(4) + holding + names_after),
     ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([name(0x42), name(0x43)])),
-    ("NodeStoreReadLog", u8(6) + holding + u64(64)),
+    ("NodeStoreReadLog", u8(6) + holding + u8(1) + name(0x64)),
   ]
   store_answered = [
     ("NodeStoreHaveAnswered", u8(1) + have_answer),

@@ -261,26 +261,55 @@ Encoding::NodeHaveAnswer NodeKeeper::Have(const Encoding::NodeStoreHave& _have) 
 
 bool NodeKeeper::HasRoom(const Encoding::NodeStorePut& _put, const NodeHeldItem* _held) const noexcept
 {
-  const bool isFirst = _held == nullptr || _held->senders.empty();
-  const std::uint64_t cost = isFirst ? NODE_ITEM_ENTRY_BYTES + _put.put.itemBytes : NODE_SENT_ENTRY_BYTES;
+  // Room for the whole item is asked whether or not it is here already: otherwise the answer would tell a machine that
+  // another one sent it. What it is charged afterwards is less when it was (NodeIndex::TakeSent).
+  static_cast<void>(_held);
+  const std::uint64_t cost = NODE_ITEM_ENTRY_BYTES + _put.put.itemBytes;
   const std::uint64_t used = m_index.UsedBytes(_put.holding, _put.sender);
   return used <= _put.roomBytes && cost <= _put.roomBytes - used && m_index.HasRoomForHolding(_put.holding) &&
-         m_index.HasRoomFor(NODE_ITEM_ENTRY_BYTES + NODE_SENT_ENTRY_BYTES);
+         m_index.HasRoomForItem(_put.sender);
 }
 
 void NodeKeeper::DropAssembly(const AssemblyKey& _key) noexcept
 {
   if (const auto found = m_assemblies.find(_key); found != m_assemblies.end())
   {
-    m_assemblyBytes -= std::min<std::uint64_t>(m_assemblyBytes, found->second.itemBytes);
+    m_assemblyBytes -= std::min<std::uint64_t>(m_assemblyBytes, found->second.bytes.size());
     m_assemblies.erase(found);
   }
+}
+
+bool NodeKeeper::MakeRoom(const AssemblyKey& _key, std::size_t _bytes) noexcept
+{
+  // An item that was begun and left makes way, the one that was silent longest first. One that is still coming does
+  // not: its machine would begin again, and with enough of them none would ever end.
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  const auto isShort = [this, _bytes]
+  { return _bytes == 0 ? m_assemblies.size() >= NODE_ASSEMBLIES_MAX : m_assemblyBytes + _bytes > NODE_ASSEMBLY_BYTES_MAX; };
+  while (isShort())
+  {
+    auto silent = m_assemblies.end();
+    for (auto assembly = m_assemblies.begin(); assembly != m_assemblies.end(); ++assembly)
+    {
+      if (assembly->first != _key && (silent == m_assemblies.end() || assembly->second.heardNanoseconds < silent->second.heardNanoseconds))
+      {
+        silent = assembly;
+      }
+    }
+    if (silent == m_assemblies.end() || now - silent->second.heardNanoseconds < NODE_ASSEMBLY_SILENT_NANOSECONDS)
+    {
+      return false;
+    }
+    DropAssembly(silent->first);
+  }
+  return true;
 }
 
 Encoding::NodePutAnswer NodeKeeper::Put(Encoding::NodeStorePut& _put) noexcept
 {
   const AssemblyKey key{_put.holding, _put.sender};
   const Encoding::NodePut& put = _put.put;
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
   const NodeHeldItem* held = m_index.FindItem(_put.holding, put.item);
   if (put.offsetBytes == 0)
   {
@@ -294,12 +323,11 @@ Encoding::NodePutAnswer NodeKeeper::Put(Encoding::NodeStorePut& _put) noexcept
     {
       return {.status = NodeStatus::NoRoom, .nextOffsetBytes = 0};
     }
-    if (m_assemblies.size() >= NODE_ASSEMBLIES_MAX || m_assemblyBytes + put.itemBytes > NODE_ASSEMBLY_BYTES_MAX)
+    if (m_assemblies.size() >= NODE_ASSEMBLIES_MAX && !MakeRoom(key, 0))
     {
       return {.status = NodeStatus::Busy, .nextOffsetBytes = 0};
     }
-    m_assemblyBytes += put.itemBytes;
-    m_assemblies[key] = Assembly{.item = put.item, .itemBytes = put.itemBytes, .bytes = {}};
+    m_assemblies[key] = Assembly{.item = put.item, .itemBytes = put.itemBytes, .bytes = {}, .heardNanoseconds = now};
   }
   const auto found = m_assemblies.find(key);
   if (found == m_assemblies.end() || found->second.item != put.item || found->second.itemBytes != put.itemBytes ||
@@ -309,12 +337,15 @@ Encoding::NodePutAnswer NodeKeeper::Put(Encoding::NodeStorePut& _put) noexcept
     const bool isSame = found != m_assemblies.end() && found->second.item == put.item && found->second.itemBytes == put.itemBytes;
     return {.status = NodeStatus::OutOfPlace, .nextOffsetBytes = isSame ? static_cast<std::uint32_t>(found->second.bytes.size()) : 0};
   }
-  Assembly& assembly = found->second;
-  if (assembly.bytes.empty())
+  // Room is counted by what has come, and not by the size a machine names: naming costs nothing.
+  if (!MakeRoom(key, put.bytes.size()))
   {
-    assembly.bytes.reserve(assembly.itemBytes);
+    return {.status = NodeStatus::Busy, .nextOffsetBytes = put.offsetBytes};
   }
+  Assembly& assembly = found->second;
+  assembly.heardNanoseconds = now;
   assembly.bytes.insert(assembly.bytes.end(), put.bytes.begin(), put.bytes.end());
+  m_assemblyBytes += put.bytes.size();
   if (assembly.bytes.size() < assembly.itemBytes)
   {
     return {.status = NodeStatus::Done, .nextOffsetBytes = static_cast<std::uint32_t>(assembly.bytes.size())};
@@ -389,9 +420,9 @@ Encoding::NodeLogKept NodeKeeper::KeepLog(const Encoding::NodeStoreKeepLog& _kee
   std::uint64_t bytes = 0;
   for (const Encoding::SignedRecord& event : _keep.events)
   {
-    bytes += NODE_ITEM_ENTRY_BYTES + event.record.size() + event.signatures.size();
+    bytes += NodeIndex::BytesOfEvent(event);
   }
-  if (!m_index.HasRoomForHolding(_keep.holding) || !m_index.HasRoomFor(bytes))
+  if (!m_index.HasRoomForHolding(_keep.holding) || !m_index.HasRoomForEvents(_keep.holding, bytes))
   {
     return {.status = NodeStatus::NoRoom};
   }
@@ -412,12 +443,23 @@ Encoding::NodeLogReadAnswer NodeKeeper::ReadLog(const Encoding::NodeStoreReadLog
   const NodeHolding* holding = m_index.FindHolding(_read.holding);
   if (holding == nullptr)
   {
-    return answer;
+    return _read.after ? Encoding::NodeLogReadAnswer{.status = NodeStatus::NotThere, .events = {}, .isLast = false} : answer;
+  }
+  std::size_t index = 0;
+  if (_read.after)
+  {
+    const auto after = std::ranges::find(holding->log, *_read.after, &NodeHeldEvent::name);
+    if (after == holding->log.end())
+    {
+      // It was dropped since. From where to go on can't be said, so the reader begins again.
+      return {.status = NodeStatus::NotThere, .events = {}, .isLast = false};
+    }
+    index = static_cast<std::size_t>(after - holding->log.begin()) + 1;
   }
   std::size_t bytes = 0;
-  for (std::uint64_t index = _read.start; index < holding->log.size(); ++index)
+  for (; index < holding->log.size(); ++index)
   {
-    const Encoding::SignedRecord& event = holding->log[static_cast<std::size_t>(index)].event;
+    const Encoding::SignedRecord& event = holding->log[index].event;
     const std::size_t eventBytes = event.record.size() + event.signatures.size();
     if (!answer.events.empty() && (bytes + eventBytes > NODE_LOG_ANSWER_BYTES_MAX || answer.events.size() == Encoding::NODE_EVENTS_MAX))
     {

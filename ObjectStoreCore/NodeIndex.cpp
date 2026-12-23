@@ -9,19 +9,14 @@
 namespace Neuron::ObjectStoreCore
 {
 
-namespace
-{
-
-[[nodiscard]] std::uint64_t BytesOfEvent(const Encoding::SignedRecord& _event) noexcept
-{
-  return NODE_ITEM_ENTRY_BYTES + _event.record.size() + _event.signatures.size();
-}
-
-} // namespace
-
 Crypto::Hash256 NameOfLogEvent(const Encoding::SignedRecord& _event) noexcept
 {
   return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record);
+}
+
+std::uint64_t NodeIndex::BytesOfEvent(const Encoding::SignedRecord& _event) noexcept
+{
+  return NODE_ITEM_ENTRY_BYTES + _event.record.size() + _event.signatures.size();
 }
 
 bool NodeIndex::TakeRecord(std::span<const std::uint8_t> _record, Platform::RecordPlace _place) noexcept
@@ -77,7 +72,7 @@ bool NodeIndex::TakePiece(const Encoding::NodeItemPiece& _piece, Platform::Recor
   {
     held->second.itemBytes = unfinished.itemBytes;
     held->second.pieces = std::move(unfinished.pieces);
-    m_heldBytes += NODE_ITEM_ENTRY_BYTES;
+    m_itemBytes += NODE_ITEM_ENTRY_BYTES;
   }
   m_unfinished.reset();
   return true;
@@ -102,10 +97,11 @@ bool NodeIndex::TakeSent(const Encoding::NodeItemSent& _sent) noexcept
     return true;
   }
   // The first to send an item pays for it, and everybody after that for the note that it sent it too.
-  const std::uint64_t cost = item.senders.empty() ? NODE_ITEM_ENTRY_BYTES + item.itemBytes : NODE_SENT_ENTRY_BYTES;
-  holding->second.usedBytes[_sent.sender] += cost;
+  const bool isFirst = item.senders.empty();
+  holding->second.usedBytes[_sent.sender] += isFirst ? NODE_ITEM_ENTRY_BYTES + item.itemBytes : NODE_SENT_ENTRY_BYTES;
+  m_machineBytes[_sent.sender] += isFirst ? NODE_ITEM_ENTRY_BYTES + NODE_SENT_ENTRY_BYTES : NODE_SENT_ENTRY_BYTES;
   item.senders.insert(place, _sent.sender);
-  m_heldBytes += NODE_SENT_ENTRY_BYTES;
+  m_itemBytes += NODE_SENT_ENTRY_BYTES;
   return true;
 }
 
@@ -121,7 +117,7 @@ bool NodeIndex::TakeEvent(const Encoding::NodeLogEvent& _event) noexcept
   {
     return true;
   }
-  m_heldBytes += BytesOfEvent(_event.event);
+  holding.logBytes += BytesOfEvent(_event.event);
   holding.log.push_back({.name = name, .event = _event.event});
   return true;
 }
@@ -133,14 +129,15 @@ bool NodeIndex::TakeDrop(const Encoding::NodeLogDrop& _drop) noexcept
   {
     return false;
   }
+  std::uint64_t& logBytes = holding->second.logBytes;
   std::erase_if(holding->second.log,
-                [this, &_drop](const NodeHeldEvent& _held)
+                [&logBytes, &_drop](const NodeHeldEvent& _held)
                 {
                   if (!std::ranges::binary_search(_drop.names, _held.name))
                   {
                     return false;
                   }
-                  m_heldBytes -= std::min(m_heldBytes, BytesOfEvent(_held.event));
+                  logBytes -= std::min(logBytes, BytesOfEvent(_held.event));
                   return true;
                 });
   return true;
@@ -184,14 +181,19 @@ bool NodeIndex::HasRoomForHolding(const Crypto::Hash256& _holding) const noexcep
   return m_holdings.size() < NODE_HOLDINGS_MAX || m_holdings.contains(_holding);
 }
 
-bool NodeIndex::HasRoomFor(std::uint64_t _bytes) const noexcept
+bool NodeIndex::HasRoomForItem(const Crypto::Hash256& _sender) const noexcept
 {
-  return _bytes <= NODE_INDEX_BYTES_MAX && m_heldBytes <= NODE_INDEX_BYTES_MAX - _bytes;
+  const std::uint64_t cost = NODE_ITEM_ENTRY_BYTES + NODE_SENT_ENTRY_BYTES;
+  const auto machine = m_machineBytes.find(_sender);
+  const std::uint64_t sent = machine == m_machineBytes.end() ? 0 : machine->second;
+  return m_itemBytes <= NODE_ITEM_INDEX_BYTES_MAX - cost && sent <= NODE_MACHINE_INDEX_BYTES_MAX - cost;
 }
 
-std::uint64_t NodeIndex::HeldBytes() const noexcept
+bool NodeIndex::HasRoomForEvents(const Crypto::Hash256& _holding, std::uint64_t _bytes) const noexcept
 {
-  return m_heldBytes;
+  const NodeHolding* holding = FindHolding(_holding);
+  const std::uint64_t held = holding == nullptr ? 0 : holding->logBytes;
+  return _bytes <= NODE_LOG_BYTES_MAX && held <= NODE_LOG_BYTES_MAX - _bytes;
 }
 
 } // namespace Neuron::ObjectStoreCore
