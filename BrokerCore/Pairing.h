@@ -7,7 +7,7 @@
 // Three messages go between the two before there is a code:
 //
 //   1. the joining device sends a commitment: the hash of its keys and of 32 random bytes that it keeps to itself;
-//   2. the approving device answers with 32 random bytes of its own;
+//   2. the approving device answers with the identity it is of, and with 32 random bytes of its own;
 //   3. the joining device opens the commitment: its keys and its random bytes.
 //
 // The code is taken from all of that. Whoever stands between the two has to settle the keys it shows the approving
@@ -15,8 +15,12 @@
 // joining device's. So it can't search for keys that give the code you will read: it has the one chance in a million
 // that the two codes are alike, once for each time you pair.
 //
-// Nothing here sends anything, reads a clock or draws random bytes: whoever carries the messages hands all three in.
-// What carries them between a device that is not yours yet and one that is, is not built (ADR-076).
+// The code is also of the identity that the approving device says it is of. So the joining device knows whose key-event
+// log it may take once it was added, and takes no other: whoever passed the three messages on unchanged can't then hand
+// it the log of an identity of its own.
+//
+// Nothing here sends anything, reads a clock or draws random bytes: whoever carries the messages hands all three in
+// (BrokerCore/PairingDesk.h for the approving device, BrokerCore/Joining.h for the joining one).
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -53,11 +57,26 @@ struct PairingOpening
 /// The commitment to an opening. Nothing where a key group does not encode.
 [[nodiscard]] std::optional<Crypto::Hash256> PairingCommitmentOf(const PairingOpening& _opening) noexcept;
 
-/// The code of one pairing: of this commitment, these random bytes of the approving device, and no other.
-[[nodiscard]] std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const PairingNonce& _approverNonce,
-                                          const PairingNonce& _joinerNonce) noexcept;
+/// The code of one pairing: of this commitment, this identity, these random bytes of the approving device, and no other.
+[[nodiscard]] std::uint32_t PairingCodeOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
+                                          const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept;
 
 /// The joining device's side. It shows a code only once it has been answered, and it opens its commitment once.
+enum class PairingStep : std::uint8_t
+{
+  Matches,  // the code is this pairing's: the keys may be put before a root key
+  Mismatch, // it is not, and it may be typed again
+  Waiting,  // the commitment was not opened yet, so there is no code to compare with: nothing was counted
+  Ended     // too many wrong codes or too late: the pairing is over, and a new one has to begin
+};
+
+/// A second number from the same four parts, which the approving device shows once the code matched there, and which
+/// the person types at the joining device. Whoever answered the joining device in the approving device's place gave
+/// it other parts, so the number that the person brings is not the one it expects; and where no code matched, the person
+/// has no number to bring. So the joining device takes key events only of the identity whose device the person sat at.
+[[nodiscard]] std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
+                                                  const PairingNonce& _approverNonce, const PairingNonce& _joinerNonce) noexcept;
+
 class PairingJoiner
 {
 public:
@@ -67,44 +86,56 @@ public:
   [[nodiscard]] bool IsValid() const noexcept;
   /// The first message.
   [[nodiscard]] const Crypto::Hash256& Commitment() const noexcept;
-  /// Takes the approving device's random bytes, once: a second answer is not taken, so that nobody can ask this device
-  /// for the code of bytes it chose after seeing the opening. Gives the third message, or nothing.
-  [[nodiscard]] const PairingOpening* TakeChallenge(const PairingNonce& _approverNonce) noexcept;
+  /// Takes the approving device's identity and random bytes, once: a second answer is not taken, so that nobody can ask
+  /// this device for the code of bytes it chose after seeing the opening. Gives the third message, or nothing.
+  [[nodiscard]] const PairingOpening* TakeChallenge(const Crypto::Hash256& _identity, const PairingNonce& _approverNonce) noexcept;
+  /// What opens the commitment, once the other device has answered it, and null before. It may be sent again.
+  [[nodiscard]] const PairingOpening* Opening() const noexcept;
   /// What to show on the console, once the challenge was taken.
   [[nodiscard]] std::optional<std::uint32_t> Code() const noexcept;
+  /// The identity the code is of, once the challenge was taken: the only one whose log this device may take.
+  [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
+  /// Whether the number is the one the approving device shows after a match. Three wrong ones end it, as there.
+  [[nodiscard]] PairingStep TypeConfirmation(std::uint32_t _confirmation) noexcept;
+  [[nodiscard]] bool IsConfirmed() const noexcept;
 
 private:
   PairingOpening m_opening;
+  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
+  bool m_isConfirmed = false;
   std::optional<Crypto::Hash256> m_commitment;
+  std::optional<Crypto::Hash256> m_identity;
   std::optional<PairingNonce> m_approverNonce;
-};
-
-enum class PairingStep : std::uint8_t
-{
-  Matches,  // the code is this pairing's: the keys may be put before a root key
-  Mismatch, // it is not, and it may be typed again
-  Ended     // too many wrong codes, too late, or nothing to compare with: the pairing is over, and a new one has to begin
 };
 
 /// The approving device's side: one pairing, which the person at its screen began.
 class PairingApprover
 {
 public:
-  /// `_approverNonce` is fresh from the platform's generator. The time is the monotonic clock's.
-  PairingApprover(const Crypto::Hash256& _commitment, const PairingNonce& _approverNonce, std::uint64_t _nowNanoseconds) noexcept;
+  /// `_identity` is the one this device is of, and `_approverNonce` is fresh from the platform's generator. The pairing
+  /// ends at `_endsAtNanoseconds` by the monotonic clock, which is no later than PAIRING_NANOSECONDS after it began.
+  PairingApprover(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity, const PairingNonce& _approverNonce,
+                  std::uint64_t _endsAtNanoseconds) noexcept;
 
-  /// The second message.
+  /// The second message, with the identity.
   [[nodiscard]] const PairingNonce& Challenge() const noexcept;
+  [[nodiscard]] const Crypto::Hash256& Commitment() const noexcept;
   /// Takes the third message, once. False, and the pairing is over, where it is not what was committed to.
   [[nodiscard]] bool TakeOpening(PairingOpening _opening) noexcept;
   /// Compares what the person typed.
   [[nodiscard]] PairingStep TypeCode(std::uint32_t _code, std::uint64_t _nowNanoseconds) noexcept;
-  /// The keys that were opened, which the screen shows by name before anything is signed. None before a code matched.
-  [[nodiscard]] const PairingOpening* Admitted() const noexcept;
+  /// The keys that were opened, which the screen shows by name before anything is signed. None before a code matched,
+  /// and none once the pairing is over: what it admitted is then asked of nobody.
+  [[nodiscard]] const PairingOpening* Admitted(std::uint64_t _nowNanoseconds) const noexcept;
+  /// The opening, once it was taken, whether or not a code matched yet.
+  [[nodiscard]] const PairingOpening* Opening() const noexcept;
   [[nodiscard]] bool IsOver(std::uint64_t _nowNanoseconds) const noexcept;
+  /// What the person types at the joining device, once the code matched; none before, and none when it is over.
+  [[nodiscard]] std::optional<std::uint32_t> Confirmation(std::uint64_t _nowNanoseconds) const noexcept;
 
 private:
   Crypto::Hash256 m_commitment;
+  Crypto::Hash256 m_identity;
   PairingNonce m_approverNonce;
   std::uint64_t m_endsAtNanoseconds;
   std::optional<PairingOpening> m_opening;

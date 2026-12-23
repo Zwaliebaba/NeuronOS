@@ -47,6 +47,9 @@ private:
   Platform::Port& m_port;
 };
 
+/// How a machine that asks to join names the device it asks: it can't know who that is (Session/PeerName.h).
+inline constexpr Session::PeerName APPROVER{.kind = Session::PeerKind::Pairing, .name = {}};
+
 class PeerSessions
 {
 public:
@@ -82,6 +85,19 @@ public:
   [[nodiscard]] bool AskMachine(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                 OnEnded&& _onEnded) noexcept;
   [[nodiscard]] bool ReachMachine(const Crypto::Hash256& _machine, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept;
+  /// At a device: lets whoever dials be a peer of the pairing kind, or ends that and every such session (ADR-076).
+  void OpenPairing(bool _isOpen) noexcept;
+  /// The machine of this name showed that it is the one the pairing was opened for: no stranger takes its place.
+  void KeepPairingPeer(const Crypto::Hash256& _machine) noexcept;
+  /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
+  void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
+  /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
+  [[nodiscard]] bool AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                               OnEnded&& _onEnded) noexcept;
+  /// At a machine without an identity: the address of the device it asks to add it, or none when it asks nobody.
+  void SetApprover(const std::optional<Encoding::PeerAddress>& _address) noexcept;
+  /// Asks that device. False when there is none, and then nothing follows.
+  [[nodiscard]] bool AskApprover(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
   void Answer(const Session::Exchange& _exchange, std::vector<std::uint8_t>&& _answer, std::uint64_t _deadlineNanoseconds) noexcept;
   /// Ends the connection something came over that its kind of peer may not ask. It is told nothing.
   void End(const Session::Exchange& _exchange) noexcept;
@@ -121,6 +137,8 @@ private:
   SessionProofs m_proofs;
   Session::Endpoint m_endpoint;
   std::optional<Encoding::PeerAddress> m_peerAddress;
+  std::optional<Encoding::PeerAddress> m_approver;
+  std::vector<Crypto::Hash256> m_lifted;
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;
   std::map<Session::RequestId, Reaching> m_reaching;

@@ -74,7 +74,7 @@ private:
                            std::span<const std::uint8_t> _hello) noexcept;
   [[nodiscard]] std::vector<std::uint8_t> OwnIntroduction() const noexcept;
   /// Whose introduction it is, when it is about this connection and the proof fits the key the handshake showed.
-  [[nodiscard]] std::optional<Shown> ShownBy(const Crypto::Handshake& _handshake,
+  [[nodiscard]] std::optional<Shown> ShownBy(HandshakeRole _role, const Crypto::Handshake& _handshake,
                                              std::span<const std::uint8_t> _introduction) const noexcept;
 
   SessionIdentity& m_identity;

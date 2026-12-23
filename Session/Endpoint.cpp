@@ -122,7 +122,11 @@ Endpoint::Endpoint(const PeerName& _own, SessionIdentity& _identity, Randomness&
 
 void Endpoint::SetPeers(std::span<const PeerName> _peers) noexcept
 {
-  const auto isGone = [_peers](const PeerName& _peer) { return std::ranges::find(_peers, _peer) == _peers.end(); };
+  // A peer of an open kind is in no list, and stays for as long as its kind is open.
+  const auto isGone = [this, _peers](const PeerName& _peer)
+  { return std::ranges::find(_peers, _peer) == _peers.end() && !m_openKinds.contains(_peer.kind); };
+  m_listed.clear();
+  m_listed.insert(_peers.begin(), _peers.end());
 
   for (auto entry = m_peers.begin(); entry != m_peers.end();)
   {
@@ -131,14 +135,7 @@ void Endpoint::SetPeers(std::span<const PeerName> _peers) noexcept
       ++entry;
       continue;
     }
-    for (const WaitingRequest& request : entry->second.waiting)
-    {
-      m_events.emplace_back(RequestEnded{.id = request.id, .outcome = RequestOutcome::Unreachable, .answer = {}});
-    }
-    for (const WaitingRequest& reach : entry->second.reaches)
-    {
-      m_events.emplace_back(ReachEnded{.id = reach.id, .isReached = false});
-    }
+    EndWaiting(entry->second);
     entry = m_peers.erase(entry);
   }
   for (auto entry = m_connections.begin(); entry != m_connections.end();)
@@ -160,6 +157,100 @@ void Endpoint::SetPeers(std::span<const PeerName> _peers) noexcept
       m_peers.try_emplace(peer);
     }
   }
+}
+
+void Endpoint::SetOpenKind(PeerKind _kind, bool _isOpen) noexcept
+{
+  if (_isOpen)
+  {
+    m_openKinds.insert(_kind);
+    return;
+  }
+  if (m_openKinds.erase(_kind) != 0)
+  {
+    std::erase_if(m_kept, [_kind](const PeerName& _peer) { return _peer.kind == _kind; });
+    // Whoever was a peer only because the kind was open is none any more.
+    const std::vector<PeerName> listed(m_listed.begin(), m_listed.end());
+    SetPeers(listed);
+  }
+}
+
+bool Endpoint::AdmitToOpenKind(const PeerName& _peer) noexcept
+{
+  if (!m_openKinds.contains(_peer.kind))
+  {
+    return false;
+  }
+  const auto isAdmitted = [this, &_peer](const auto& _entry)
+  { return _entry.first.kind == _peer.kind && !m_listed.contains(_entry.first); };
+  // One that has no connection left makes way first.
+  std::erase_if(m_peers,
+                [this, &isAdmitted](const auto& _entry)
+                {
+                  return isAdmitted(_entry) && _entry.second.waiting.empty() && _entry.second.reaches.empty() &&
+                         std::ranges::none_of(m_connections, [&_entry](const auto& _connection)
+                                              { return _connection.second.Ends().peer == _entry.first; });
+                });
+  if (static_cast<std::size_t>(std::ranges::count_if(m_peers, isAdmitted)) >= BoundsOf(_peer.kind).connectionsMax)
+  {
+    // The kind is full. Whoever only holds a place makes way, the one that has held it longest first.
+    auto leaving = m_peers.end();
+    for (auto entry = m_peers.begin(); entry != m_peers.end(); ++entry)
+    {
+      if (isAdmitted(*entry) && !m_kept.contains(entry->first) &&
+          (leaving == m_peers.end() || entry->second.admission < leaving->second.admission))
+      {
+        leaving = entry;
+      }
+    }
+    if (leaving == m_peers.end())
+    {
+      return false;
+    }
+    Drop(PeerName(leaving->first));
+  }
+  m_peers.try_emplace(_peer).first->second.admission = ++m_admissions;
+  return true;
+}
+
+void Endpoint::Keep(const PeerName& _peer) noexcept
+{
+  if (m_openKinds.contains(_peer.kind) && !m_listed.contains(_peer) && m_peers.contains(_peer))
+  {
+    m_kept.insert(_peer);
+  }
+}
+
+void Endpoint::EndWaiting(const Peer& _peer) noexcept
+{
+  for (const WaitingRequest& request : _peer.waiting)
+  {
+    m_events.emplace_back(RequestEnded{.id = request.id, .outcome = RequestOutcome::Unreachable, .answer = {}});
+  }
+  for (const WaitingRequest& reach : _peer.reaches)
+  {
+    m_events.emplace_back(ReachEnded{.id = reach.id, .isReached = false});
+  }
+}
+
+void Endpoint::Drop(const PeerName& _peer) noexcept
+{
+  if (const auto entry = m_peers.find(_peer); entry != m_peers.end())
+  {
+    EndWaiting(entry->second);
+    m_peers.erase(entry);
+  }
+  for (auto entry = m_connections.begin(); entry != m_connections.end();)
+  {
+    if (entry->second.Ends().peer != _peer)
+    {
+      ++entry;
+      continue;
+    }
+    entry->second.Close(m_events);
+    entry = m_connections.erase(entry);
+  }
+  m_kept.erase(_peer);
 }
 
 std::expected<RequestId, AskFault> Endpoint::Ask(const PeerName& _peer, const Encoding::PeerAddress& _address,
@@ -599,7 +690,11 @@ void Endpoint::OnFinish(const Encoding::PeerAddress& _address, Encoding::Connect
   const std::uint64_t repliedAt = entry->second.repliedAtNanoseconds;
   m_halfOpen.erase(entry);
   // Only now does it show who that was.
-  const auto peer = m_peers.find(ends.peer);
+  auto peer = m_peers.find(ends.peer);
+  if (peer == m_peers.end() && AdmitToOpenKind(ends.peer))
+  {
+    peer = m_peers.find(ends.peer);
+  }
   if (peer == m_peers.end() || !MakeRoom(ends.peer, peer->second))
   {
     return;

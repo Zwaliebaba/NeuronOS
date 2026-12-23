@@ -9,6 +9,9 @@
 //
 // One machine is of one kind. The keys of a device that was ever added are judged by the log and by nothing else: a
 // device that was removed or suspended is no peer, whoever was told its keys.
+//
+// A pairing is the one time a stranger is a peer (ADR-076): of a kind of its own, only while the person has a pairing
+// open, and only as the end that dials.
 #pragma once
 
 #include "BrokerCore/LocalIdentity.h"
@@ -64,11 +67,20 @@ public:
   /// Those of them that are peers now, by name: the ones whose keys the log does not name as a device's.
   [[nodiscard]] std::vector<Crypto::Hash256> Machines() const noexcept;
 
+  /// Whether the person has a pairing open at this device (ADR-076). While they have, whoever dials this machine and
+  /// shows keys that sign for its session key themselves is a peer of the pairing kind, named by those keys. That is all
+  /// such a peer has shown, and what it may ask is the pairing's three messages.
+  void SetPairingOpen(bool _isOpen) noexcept;
+  /// Whether this machine, which has no identity, is asking a device to add it. While it is, whoever answers where it
+  /// dials is its peer of the pairing kind, with the name of all zeros: it has no way to know who that is, and the code
+  /// that the person compares is what tells.
+  void SetJoining(bool _isJoining) noexcept;
+
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override;
   /// Goes by the log or the keys this machine was told, the clock and the proof alone. It does not ask that everything the
   /// working key's certificate cites is here, and keeps nothing of what it was shown: the key events and the certificate
   /// come by sync, over this session.
-  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                          std::span<const std::uint8_t> _proof) noexcept override;
   /// Goes by the log and the keys this machine was told. A suspension and its lift may come together, and then the device
   /// counts all the time, and the working key it had before them does not.
@@ -79,6 +91,7 @@ private:
   [[nodiscard]] bool IsOfTheLog(const Crypto::Hash256& _machineKeys) const noexcept;
   /// Whether the log lets the device speak with the working key that this certificate names.
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
+  [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
   /// Whether the keys signed for the session key, themselves or by way of a working key. Where they did it by a working
   /// key, its certificate is written to `_outCertificate`.
   [[nodiscard]] bool ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,
@@ -91,6 +104,8 @@ private:
   Platform::Port& m_port;
   SessionSelf m_self;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
+  bool m_isPairingOpen = false;
+  bool m_isJoining = false;
   std::shared_ptr<const Session::OwnSessionKey> m_key;
   std::uint64_t m_madeNanoseconds = 0;     // by the monotonic clock
   std::uint64_t m_issuedAtNanoseconds = 0; // by the machine's time

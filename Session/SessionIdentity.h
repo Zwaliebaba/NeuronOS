@@ -25,6 +25,13 @@ struct OwnSessionKey
   std::vector<std::uint8_t> proof; // that the public half is this device's
 };
 
+/// Which end of a handshake this machine is. Some peers are only ever dialed, and some only ever answered.
+enum class HandshakeRole : std::uint8_t
+{
+  Starter = 1, // this machine sent the hello, to an address it chose
+  Answerer = 2 // it was sent one
+};
+
 class SessionIdentity
 {
 public:
@@ -40,7 +47,7 @@ public:
   /// Whom the proof shows this session key to belong to, or none when it shows nothing. The other end holds the private
   /// half: the handshake has proved that. Whether that is a peer is for the session to ask. The kind is the answerer's to
   /// say: a proof never names its own, and one machine is of one kind at most (ADR-124).
-  [[nodiscard]] virtual std::optional<PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+  [[nodiscard]] virtual std::optional<PeerName> OwnerOf(HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                         std::span<const std::uint8_t> _proof) noexcept = 0;
 
   /// Whether what OwnerOf took as this peer's still stands. That it has run out since is no reason to say no: a session

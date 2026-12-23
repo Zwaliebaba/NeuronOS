@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -85,6 +86,15 @@ public:
   /// request to another peer ends, and nothing is taken from it any more. The same goes for a connection whose proof no
   /// longer stands, although its peer is named.
   void SetPeers(std::span<const PeerName> _peers) noexcept;
+
+  /// Lets anyone be a peer of this kind whom the identity names as one when this end answers a handshake, or stops that.
+  /// Such a peer is in no list: it is one for as long as it has a connection, and there are no more of them than the
+  /// kind has connections. Closing the kind ends them all. A kind is closed unless this was called.
+  void SetOpenKind(PeerKind _kind, bool _isOpen) noexcept;
+  /// Says that a peer of an open kind is one the kind was opened for. When the kind is full, the peer that has been one
+  /// longest and was not kept makes way for a new one, so those that only hold a place can't keep out the one that is
+  /// meant. A kept peer makes way for nobody. Closing the kind forgets it.
+  void Keep(const PeerName& _peer) noexcept;
 
   /// Sends a request to a peer, which is tried at the address unless a connection to it is there already. One
   /// RequestEnded follows, at the deadline at the latest.
@@ -152,6 +162,7 @@ private:
     Encoding::ConnectionId opening = 0;
     std::uint64_t openingUntilNanoseconds = 0; // when another is tried beside it
     std::uint64_t nextNewKeysNanoseconds = 0;  // when new keys for `current` may be tried for
+    std::uint64_t admission = 0;               // of a peer of an open kind: the later it became one, the higher
   };
 
   [[nodiscard]] std::optional<Encoding::ConnectionId> DrawId() noexcept;
@@ -174,6 +185,11 @@ private:
   /// Makes room for one more connection to a peer, among those of its kind. One that has all it may loses the one it was
   /// silent on for the longest, and rather one that is not in use. False when every connection of the kind is in use, or
   /// when the only ones that are not are other peers' and this one has a connection already.
+  /// Makes whoever answered a handshake a peer where its kind is open and has room. False when it is none.
+  [[nodiscard]] bool AdmitToOpenKind(const PeerName& _peer) noexcept;
+  /// Ends what waits for a peer and every connection with it, and it is a peer no longer.
+  void Drop(const PeerName& _peer) noexcept;
+  void EndWaiting(const Peer& _peer) noexcept;
   [[nodiscard]] bool MakeRoom(const PeerName& _name, const Peer& _peer) noexcept;
   void MakeHalfOpenRoom(const Encoding::PeerAddress& _address) noexcept;
   /// Makes a connection the one that new requests go to, with all that waits or has not left the previous one.
@@ -191,6 +207,10 @@ private:
   Randomness& m_randomness;
   RequestId m_nextRequestId = 1;
   std::map<PeerName, Peer> m_peers;
+  std::set<PeerName> m_listed;    // those of them that SetPeers gave
+  std::set<PeerKind> m_openKinds; // at most one for each kind
+  std::set<PeerName> m_kept;      // peers of an open kind that make way for nobody
+  std::uint64_t m_admissions = 0;
   std::map<Encoding::ConnectionId, Connection> m_connections; // by this end's ID
   std::map<Encoding::ConnectionId, HalfOpen> m_halfOpen;      // the same
   HandshakeBudget m_budget;

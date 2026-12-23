@@ -137,7 +137,7 @@ public:
     return ownKey;
   }
 
-  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+  [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                          std::span<const std::uint8_t> _proof) noexcept override
   {
     Session::PeerName peer;
@@ -147,15 +147,21 @@ public:
     }
     std::ranges::copy(_proof.first(peer.name.size()), peer.name.begin());
     peer.kind = knownByKey.contains(peer.name) ? Session::PeerKind::Machine : Session::PeerKind::Device;
+    if (_role == Session::HandshakeRole::Answerer && strangers.contains(peer.name))
+    {
+      peer.kind = Session::PeerKind::Pairing;
+    }
     return peer;
   }
 
   [[nodiscard]] bool StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept override
   {
-    return !std::ranges::equal(_proof, withdrawn) && knownByKey.contains(_peer.name) == (_peer.kind == Session::PeerKind::Machine);
+    return !std::ranges::equal(_proof, withdrawn) && knownByKey.contains(_peer.name) == (_peer.kind == Session::PeerKind::Machine) &&
+           strangers.contains(_peer.name) == (_peer.kind == Session::PeerKind::Pairing);
   }
 
   std::set<Crypto::Hash256> knownByKey; // the machines this end takes for ones it knows by their keys
+  std::set<Crypto::Hash256> strangers;  // those it takes for peers of a pairing when they dial, while that kind is open
 
   Bytes withdrawn; // a proof that no longer stands
 

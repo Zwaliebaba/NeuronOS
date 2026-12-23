@@ -47,6 +47,7 @@ enum class HashKind : std::uint32_t
   AppManifest = 23,
   PairingCommitment = 24,
   PairingCode = 25,
+  PairingConfirmation = 26,
   MachineSessionCertificate = 42,
   BackupPermit = 46, // what lets a machine that is no device read a backup (ADR-082)
   BackupRecord = 47, // something a device signed, as a backup holds it

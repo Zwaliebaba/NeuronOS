@@ -42,6 +42,16 @@ std::unique_ptr<MachineSigner> MachineSigner::Open(const Encoding::MachineKeys& 
     const Crypto::PublicKeyView made = signer->m_keys.back()->PublicKey();
     signer->m_group.keys.push_back({.algorithm = secret.algorithm, .bytes = {made.bytes.begin(), made.bytes.end()}});
   }
+  for (const Encoding::SigningSecret& secret : _keys.unwrappingKeys)
+  {
+    if (secret.algorithm != Crypto::WRAP_ALGORITHM_XWING || secret.Bytes().size() != Crypto::XWING_SEED_BYTES)
+    {
+      return nullptr;
+    }
+    const Crypto::XWingPrivateKey key(secret.Bytes().first<Crypto::XWING_SEED_BYTES>());
+    const auto made = key.PublicKey();
+    signer->m_unwrappingGroup.keys.push_back({.algorithm = secret.algorithm, .bytes = {made.begin(), made.end()}});
+  }
   const auto name = Encoding::NameOf(signer->m_group);
   if (!name)
   {
@@ -61,7 +71,23 @@ const Crypto::Hash256& MachineSigner::Name() const noexcept
   return m_name;
 }
 
+const Encoding::KeyGroup& MachineSigner::UnwrappingGroup() const noexcept
+{
+  return m_unwrappingGroup;
+}
+
 std::vector<std::uint8_t> MachineSigner::SignSessionCertificate(const Crypto::Hash256& _certificateName) const noexcept
+{
+  return Sign(_certificateName);
+}
+
+std::vector<std::uint8_t> MachineSigner::SignWorkingKeyCertificate(const Crypto::Hash256& _credentialName) const noexcept
+{
+  return Sign(_credentialName);
+}
+
+// What a name is of is in the name: each kind of record is hashed under a kind of its own (AGENTS.md R28).
+std::vector<std::uint8_t> MachineSigner::Sign(const Crypto::Hash256& _certificateName) const noexcept
 {
   Encoding::GroupSignature group{.keyGroup = m_name, .signatures = {}};
   for (const std::unique_ptr<Crypto::SigningKey>& key : m_keys)

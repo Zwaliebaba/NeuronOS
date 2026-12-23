@@ -60,12 +60,29 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     receiving(parts),
     sending(parts, receiving),
     storeQuestions(parts),
-    door(parts)
+    door(parts),
+    pairing(parts),
+    lifts(parts,
+          [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
+          {
+            // Through the door, which gives no authority: the event counts only if a root key signed it.
+            auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});
+            auto request = body ? Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = std::move(*body)})
+                                : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(body.error()));
+            if (!request)
+            {
+              _onDone();
+              return;
+            }
+            door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
+          })
 {
   parts.epochs = &epochs;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
   // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
+  door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+                      { pairing.Serve(_body, std::move(_onAnswer)); });
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
@@ -93,6 +110,28 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   {
     // Not on the list of this kind of session, or from another version: the connection ends, and nothing is said.
     sessions.End(_request.exchange);
+    return;
+  }
+  if (_request.peer.kind == Session::PeerKind::Pairing)
+  {
+    pairing.Receive(_request.peer.name, std::move(*request),
+                    [this, answer, exchange = _request.exchange](std::optional<Encoding::PeerAnswer>&& _answer)
+                    {
+                      if (_answer)
+                      {
+                        answer(*_answer);
+                      }
+                      else
+                      {
+                        sessions.End(exchange);
+                      }
+                    });
+    return;
+  }
+  if (auto* sent = std::get_if<Encoding::PeerKeyEvents>(&*request))
+  {
+    // It says nothing of what was taken: whoever holds a device that was suspended learns nothing from the answer.
+    lifts.Receive(std::move(*sent), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   // Only a device asks what follows, and the session has named it by the event that added it.
@@ -284,14 +323,40 @@ void Broker::BeginJoining(const Encoding::MachineKeys& _keys) noexcept
     FailToStart("this build does not sign with the machine's keys");
     return;
   }
-  m_joining = std::make_unique<Joining>(m_port, *m_gate, std::move(signer), m_reader->Machines().machines);
+  m_joining = std::make_unique<Joining>(m_port, *m_gate, *m_store, std::move(signer), m_reader->Machines().machines);
   Say("The identity broker is ready, and this machine is no device of anyone's yet. It signs nothing and serves nothing");
   Say("until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
 }
 
+void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept
+{
+  // What the person asks at this machine is the one thing that is read: it may ask the machine to join (ADR-125).
+  if (&_neighbor == m_runtime.get())
+  {
+    const auto request = Encoding::ReadRuntimeToBroker(_call.record);
+    if (const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
+    {
+      m_joining->joiner.Ask(asked->request,
+                            [this, call = _call.call](Encoding::OwnerAnswer&& _answer)
+                            {
+                              Encoding::RuntimeToBrokerAnswer answer{
+                                .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::ResultTooLarge), .results = {}};
+                              if (auto bytes = Encoding::WriteOwnerAnswer(_answer))
+                              {
+                                answer = {
+                                  .outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::OwnerAnswered{std::move(*bytes)}};
+                              }
+                              Answer(*m_runtime, call, answer);
+                            });
+      return;
+    }
+  }
+  // The same answer whatever else was asked: there is nothing to check it against.
+  RefuseWithoutIdentity(_neighbor, _call.call);
+}
+
 void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept
 {
-  // The same answer whatever was asked, and the call is not read: there is nothing to check it against.
   if (&_neighbor == m_store.get())
   {
     Answer(_neighbor, _call,
@@ -309,9 +374,17 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _cal
 Platform::NextTurn Broker::EndTurn() noexcept
 {
   TakeCalls();
-  if (m_joining && m_joining->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
+  if (m_joining)
   {
-    m_joining->sessions.Turn();
+    if (m_joining->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
+    {
+      m_joining->sessions.Turn();
+    }
+    m_joining->joiner.Turn();
+    if (m_joining->joiner.HasEnded() && !m_store->IsClosed())
+    {
+      m_exitStatus = EXIT_RENEWED;
+    }
   }
   if (m_service)
   {
@@ -320,6 +393,8 @@ Platform::NextTurn Broker::EndTurn() noexcept
       m_service->sessions.Turn();
     }
     m_service->watch.Turn();
+    m_service->pairing.Turn();
+    m_service->lifts.Turn();
     Maintain();
     m_service->committer.Turn();
     m_service->view.Turn();
@@ -380,7 +455,7 @@ void Broker::TakeCalls() noexcept
     }
     else if (m_joining)
     {
-      RefuseWithoutIdentity(*neighbor, call.call);
+      RefuseWithoutIdentity(*neighbor, call);
     }
     else if (neighbor == m_store.get())
     {
@@ -581,11 +656,11 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                     m_nextMaintenanceNanoseconds});
+                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {
-    next = std::min(next, m_joining->sessions.NextWakeNanoseconds());
+    next = std::min({next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds()});
   }
   return next;
 }

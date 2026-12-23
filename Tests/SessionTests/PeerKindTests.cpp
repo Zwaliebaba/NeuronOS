@@ -9,6 +9,7 @@
 #include "Session/PeerName.h"
 #include "Tests/SessionTests/SimulatedLink.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -227,6 +228,88 @@ public:
     link.Run(SECOND);
     Assert::AreEqual(std::size_t{1}, link.machines[DEVICE]->arrived.size());
     Assert::IsTrue(link.machines[DEVICE]->arrived.front().peer == DeviceName(ASKER));
+  }
+
+  TEST_METHOD(StrangersAreNoPeersUnlessTheirKindIsOpen)
+  {
+    constexpr std::uint8_t STRANGER = 1;
+    SimulatedLink link;
+    link.machines[ASKER]->identity.strangers.insert(DeviceName(STRANGER).name);
+    link.At(ASKER).SetPeers(std::vector{DeviceName(ASKER)});
+    link.Ask(STRANGER, ASKER, {1}, 5 * SECOND);
+    link.Run(5 * SECOND);
+    Assert::IsTrue(link.machines[ASKER]->arrived.empty());
+
+    link.At(ASKER).SetOpenKind(Session::PeerKind::Pairing, true);
+    link.Ask(STRANGER, ASKER, {2}, 5 * SECOND);
+    link.Run(SECOND);
+    Assert::AreEqual(std::size_t{1}, link.machines[ASKER]->arrived.size());
+    Assert::IsTrue(link.machines[ASKER]->arrived.front().peer == Session::PeerName{Session::PeerKind::Pairing, DeviceName(STRANGER).name});
+
+    // Closing the kind ends them all, and no more arrives.
+    link.At(ASKER).SetOpenKind(Session::PeerKind::Pairing, false);
+    link.Ask(STRANGER, ASKER, {3}, 5 * SECOND);
+    link.Run(5 * SECOND);
+    Assert::AreEqual(std::size_t{1}, link.machines[ASKER]->arrived.size());
+  }
+
+  TEST_METHOD(StrangersThatHoldEveryPlaceMakeWayForTheOneThatIsMeant)
+  {
+    // One more stranger than a pairing has connections, and the machine that the pairing is for, which comes last.
+    constexpr std::uint8_t STRANGER_COUNT = static_cast<std::uint8_t>(Session::PAIRING_CONNECTIONS_MAX + 1);
+    constexpr std::uint8_t JOINER = STRANGER_COUNT + 1;
+    constexpr std::uint8_t DEVICE = JOINER + 1;
+    SimulatedLink link(static_cast<std::uint8_t>(DEVICE + 1));
+    link.isObserved = false;
+    for (std::uint8_t machine = 1; machine <= JOINER; ++machine)
+    {
+      link.machines[ASKER]->identity.strangers.insert(DeviceName(machine).name);
+    }
+    link.At(ASKER).SetPeers(std::vector{DeviceName(ASKER), DeviceName(DEVICE)});
+    link.At(ASKER).SetOpenKind(Session::PeerKind::Pairing, true);
+    const Session::PeerName joiner{Session::PeerKind::Pairing, DeviceName(JOINER).name};
+    const auto arrivedFrom = [&link](const Session::PeerName& _peer)
+    {
+      return std::ranges::count_if(link.machines[ASKER]->arrived,
+                                   [&_peer](const Session::RequestArrived& _request) { return _request.peer == _peer; });
+    };
+    // Nothing is answered, so every connection stays in use.
+    link.onArrived = [](SimulatedLink&, std::uint8_t, const Session::RequestArrived&) {};
+    for (std::uint8_t stranger = 1; stranger <= Session::PAIRING_CONNECTIONS_MAX; ++stranger)
+    {
+      link.Ask(stranger, ASKER, {stranger}, 60 * SECOND);
+    }
+    link.Run(5 * SECOND);
+    Assert::AreEqual(Session::PAIRING_CONNECTIONS_MAX, link.machines[ASKER]->arrived.size());
+
+    // The one that is meant gets a place although all are held, and once it is kept no stranger takes that from it.
+    const Session::RequestId first = link.Ask(JOINER, ASKER, {0x4A}, 60 * SECOND);
+    link.Run(5 * SECOND);
+    Assert::AreEqual(std::ptrdiff_t{1}, arrivedFrom(joiner));
+    const Session::Exchange exchange = link.machines[ASKER]->arrived.back().exchange;
+    link.At(ASKER).Keep(joiner);
+    for (std::uint8_t round = 0; round < 3; ++round)
+    {
+      for (std::uint8_t stranger = 1; stranger <= STRANGER_COUNT; ++stranger)
+      {
+        link.Ask(stranger, ASKER, {stranger}, 60 * SECOND);
+        link.Run(SECOND);
+      }
+    }
+    // What it asked before the strangers came back is still answered: its connection was never ended.
+    Assert::IsTrue(link.At(ASKER).Answer(exchange, {0x4C}, link.now + 5 * SECOND));
+    link.Run(SECOND);
+    RequireOutcome(link, JOINER, first, RequestOutcome::Answered);
+    link.Ask(JOINER, ASKER, {0x4B}, 60 * SECOND);
+    link.Run(5 * SECOND);
+    Assert::AreEqual(std::ptrdiff_t{2}, arrivedFrom(joiner));
+    Assert::IsTrue(std::ranges::any_of(link.machines[ASKER]->arrived, [&joiner](const Session::RequestArrived& _request)
+                                       { return _request.peer == joiner && _request.request == Bytes{0x4B}; }));
+
+    // And none of it took a device's place.
+    link.Ask(DEVICE, ASKER, {9}, 20 * SECOND);
+    link.Run(SECOND);
+    Assert::AreEqual(std::ptrdiff_t{1}, arrivedFrom(DeviceName(DEVICE)));
   }
 };
 

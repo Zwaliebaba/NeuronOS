@@ -1,0 +1,514 @@
+// Tests/BrokerCoreTests/JoinTests.cpp
+//
+// A machine that is no device of anyone's becomes one by a code (ADR-076, "Pairing by code"; ADR-125), between whole
+// brokers: the device that approves, the machine that joins, and whoever else is on the network.
+#include "pch.h"
+#include "BrokerCore/Broker.h"
+#include "BrokerCore/Pairing.h"
+#include "BrokerCore/TakenMessages.h"
+#include "CppUnitTest.h"
+#include "Crypto/KeyWrap.h"
+#include "Encoding/DeviceKeys.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
+#include "Encoding/PeerMessages.h"
+#include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/Machine.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::BrokerCoreTests
+{
+namespace
+{
+
+using Encoding::OwnerAnswer;
+using Encoding::ServiceDetail;
+using PCode::Outcome;
+
+constexpr std::string_view CODE_LINE = "Pairing code: ";
+
+/// A device of the household that opens pairings, a machine with keys and an empty store, and what else the test asks for.
+struct Scene
+{
+  /// The household's device at each place but the joining machine's, whose store is emptied.
+  Scene(std::initializer_list<std::size_t> _devices, std::size_t _approver, std::size_t _joiner, bool _hasStranger = false)
+    : machine(house, _devices, _hasStranger),
+      approver(_approver),
+      joiner(_joiner),
+      brokerCount(_devices.size())
+  {
+    StoreStandIn& store = machine.At(joiner).store;
+    store.events.clear();
+    store.credentials.clear();
+    store.creations.clear();
+    for (auto& [device, chain] : store.chains)
+    {
+      chain = {};
+    }
+    store.brokerValues.clear();
+    const std::array<std::uint8_t, Crypto::XWING_SEED_BYTES> seed{9};
+    store.brokerValues[Encoding::KEPT_MACHINE_KEYS] =
+      *Encoding::WriteMachineKeys({.sealing = Encoding::KeySealing::Open,
+                                   .signingKeys = {own.Secret()},
+                                   .unwrappingKeys = {Encoding::SigningSecret(Crypto::WRAP_ALGORITHM_XWING, seed)}});
+    if (_hasStranger)
+    {
+      Held(machine.around.stranger).machineKey = attacker;
+      Held(machine.around.stranger).alsoPeers = {{.kind = Session::PeerKind::Machine, .name = own.Name()}};
+    }
+  }
+  Scene()
+    : Scene({CENTER, LAPTOP}, 0, 1)
+  {
+  }
+
+  [[nodiscard]] std::size_t SaidCount(std::string_view _words)
+  {
+    return static_cast<std::size_t>(std::ranges::count_if(
+      machine.Simulation().ConsoleLines(), [_words](const SimulatedPlatform::ConsoleLine& _line) { return _line.text.contains(_words); }));
+  }
+  void Start()
+  {
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([this] { return SaidCount("is ready") == brokerCount; }), L"the brokers did not start");
+    Assert::IsTrue(machine.HasSaid("no device of anyone's yet"));
+  }
+
+  [[nodiscard]] OwnerAnswer Ask(std::size_t _place, Encoding::OwnerDesk _desk, Bytes _body)
+  {
+    const auto answer = machine.Ask(_place, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)})});
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+    return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+  [[nodiscard]] OwnerAnswer Ask(std::size_t _place, const Encoding::PairingRequest& _request)
+  {
+    return Ask(_place, Encoding::OwnerDesk::Pairing, *Encoding::WritePairingRequest(_request));
+  }
+  template <class Result> [[nodiscard]] Result Done(std::size_t _place, const Encoding::PairingRequest& _request)
+  {
+    const OwnerAnswer answer = Ask(_place, _request);
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+    return std::get<Result>(*Encoding::ReadPairingResult(answer.body));
+  }
+
+  // ── What the person does ──
+
+  /// At the approving device. The number it shows.
+  [[nodiscard]] std::uint32_t Open()
+  {
+    return Done<Encoding::PairingIsOpen>(approver, Encoding::AskOpenPairing{}).number;
+  }
+  /// At the joining machine.
+  void Join(std::size_t _at, std::uint32_t _number)
+  {
+    static_cast<void>(Done<Encoding::JoinBegun>(joiner, Encoding::AskJoin{.address = AddressAt(_at), .number = _number}));
+  }
+  /// Reads the code off the joining machine's console.
+  [[nodiscard]] std::uint32_t Code()
+  {
+    Assert::IsTrue(machine.RunUntil([this] { return SaidCount(CODE_LINE) > codesRead; }), L"the joining machine showed no code");
+    codesRead = SaidCount(CODE_LINE);
+    std::uint32_t code = 0;
+    for (const SimulatedPlatform::ConsoleLine& line : machine.Simulation().ConsoleLines())
+    {
+      if (const std::size_t at = line.text.find(CODE_LINE); at != std::string::npos)
+      {
+        const std::string_view digits = std::string_view(line.text).substr(at + CODE_LINE.size(), 6);
+        std::from_chars(digits.data(), digits.data() + digits.size(), code);
+      }
+    }
+    return code;
+  }
+  [[nodiscard]] Encoding::CodeTyped TypeOnce(std::uint32_t _code)
+  {
+    return Done<Encoding::CodeTyped>(approver, Encoding::AskTypeCode{_code});
+  }
+  /// The machine shows its code before what it opened has arrived at the device, so a code typed at once may have to wait.
+  [[nodiscard]] Encoding::CodeTyped Type(std::uint32_t _code)
+  {
+    Encoding::CodeTyped typed = TypeOnce(_code);
+    for (int attempt = 0; attempt < 10 && typed.verdict == Encoding::CodeVerdict::Waiting; ++attempt)
+    {
+      static_cast<void>(machine.RunUntil([] { return false; }, SECOND));
+      typed = TypeOnce(_code);
+    }
+    return typed;
+  }
+  /// A root key signs the event that adds the keys, at the approving device. The new device's name.
+  Hash256 Add(const Encoding::AdmittedKeys& _keys)
+  {
+    const auto identity = [this](const Encoding::IdentityRequest& _request)
+    {
+      const OwnerAnswer answer = Ask(approver, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+      Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+      return *Encoding::ReadIdentityResult(answer.body);
+    };
+    const auto prepared = std::get<Encoding::EventPrepared>(
+      identity(Encoding::AskPrepare{.rootKey = house.rootKeys[0].Name(),
+                                    .wish = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                .nodePlace = {},
+                                                                .isInteractive = false,
+                                                                .signingKeys = _keys.signingKeys,
+                                                                .unwrappingKeys = _keys.unwrappingKeys}}));
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event);
+    const auto submitted = std::get<Encoding::EventSubmitted>(
+      identity(Encoding::AskSubmit{{.record = prepared.event, .signatures = house.rootKeys[0].Sign(name)}}));
+    Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts,
+                   L"the event that adds the machine does not count");
+    return name;
+  }
+  /// At the joining machine, which takes the number once the other device has taken what it opened.
+  [[nodiscard]] bool Confirm(std::uint32_t _confirmation)
+  {
+    OwnerAnswer answer = Ask(joiner, Encoding::AskConfirmJoin{_confirmation});
+    for (int attempt = 0; attempt < 10 && answer.outcome == Outcome::Rejected; ++attempt)
+    {
+      static_cast<void>(machine.RunUntil([] { return false; }, SECOND));
+      answer = Ask(joiner, Encoding::AskConfirmJoin{_confirmation});
+    }
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+    return std::get<Encoding::JoinConfirmed>(*Encoding::ReadPairingResult(answer.body)).isRight;
+  }
+
+  [[nodiscard]] StoreStandIn& JoinerStore() const
+  {
+    return machine.At(joiner).store;
+  }
+  /// Nothing of an identity is in the joining machine's store, and it is still the machine it was.
+  void RequireStillNoDevice() const
+  {
+    Assert::IsTrue(JoinerStore().events.empty() && JoinerStore().credentials.empty());
+    Assert::IsFalse(JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(JoinerStore().brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+    Assert::IsFalse(machine.At(joiner).exitStatus.has_value());
+  }
+
+  Household house;
+  TestKey own{50};
+  TestKey attacker{91};
+  Machine machine;
+  std::size_t approver;
+  std::size_t joiner;
+  std::size_t brokerCount;
+  std::size_t codesRead = 0;
+};
+
+[[nodiscard]] Session::RequestEnded AskAsAttacker(Scene& _scene, const Encoding::PeerRequest& _request)
+{
+  return _scene.machine.AskAsStranger(_scene.approver, *Encoding::WritePeerRequest(_request));
+}
+
+[[nodiscard]] BrokerCore::PairingNonce Nonce(std::uint8_t _fill)
+{
+  BrokerCore::PairingNonce nonce{};
+  nonce.fill(_fill);
+  return nonce;
+}
+
+} // namespace
+
+TEST_CLASS(JoinTests)
+{
+public:
+  TEST_METHOD(AMachineWithAnEmptyStoreJoinsByACodeAndSyncs)
+  {
+    Scene scene;
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    scene.Join(scene.approver, number);
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Matches);
+    Assert::IsTrue(Held(typed.admitted).signingKeys == scene.own.Group());
+
+    // The code matched, and that adds nothing: the machine is handed no event before a root key has signed for its keys.
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    scene.RequireStillNoDevice();
+
+    const Hash256 device = scene.Add(*typed.admitted);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(scene.joiner).exitStatus));
+    StoreStandIn& store = scene.JoinerStore();
+    Assert::IsFalse(store.isBroken);
+    Assert::IsFalse(store.brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+    const auto keys = Encoding::ReadDeviceKeys(store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(keys && keys->identity == scene.house.identity && keys->device == device);
+    Assert::IsTrue(keys->deviceKeys == std::vector{scene.own.Secret()});
+    Assert::IsTrue(std::ranges::any_of(store.events, [&device](const Encoding::SignedRecord& _event)
+                                       { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record) == device; }));
+    Assert::AreEqual(std::size_t{1}, store.credentials.size());
+    Assert::IsTrue(Encoding::NameOf(store.credentials.front()) == keys->certificate);
+
+    // It starts again as a device, and the two make a session as any two devices do.
+    scene.machine.At(scene.joiner).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.SaidCount("is ready") == scene.brokerCount + 1; }),
+                   L"the new device did not start");
+    const auto carried = scene.machine.AskAsStore(scene.joiner, Encoding::CarrySync{scene.house.devices[CENTER].name, {}, {5, 6}});
+    Assert::IsTrue(carried.outcome == Outcome::Done, L"the new device's store reached nobody");
+    const std::vector<Encoding::ServeSync>& served = scene.machine.At(scene.approver).store.syncsServed;
+    Assert::IsTrue(!served.empty() && served.back().device == device && served.back().message == Bytes{5, 6});
+  }
+
+  TEST_METHOD(SomebodyInTheMiddleFailsTo)
+  {
+    // The joining machine reaches the attacker where it meant to reach your device. The attacker has learnt the number
+    // from it, and asks your device to add keys of its own.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    const BrokerCore::PairingOpening forged{
+      .signingKeys = scene.attacker.Group(), .unwrappingKeys = Household::Wrapping(77), .joinerNonce = Nonce(0x33)};
+    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, *BrokerCore::PairingCommitmentOf(forged)});
+    Assert::IsTrue(committed.outcome == Session::RequestOutcome::Answered);
+    const auto challenge = std::get<Encoding::PairingChallenge>(*Encoding::ReadPeerAnswer(committed.answer));
+
+    std::size_t fetchCount = 0;
+    Held(scene.machine.around.stranger).answer = [&](const Session::RequestArrived& _arrived) -> std::optional<Bytes>
+    {
+      const auto request = Encoding::ReadPeerRequest(_arrived.request);
+      if (request && std::holds_alternative<Encoding::PairingCommit>(*request))
+      {
+        return *Encoding::WritePeerAnswer(challenge); // your device's own answer, passed on
+      }
+      if (request && std::holds_alternative<Encoding::PairingOpen>(*request))
+      {
+        return *Encoding::WritePeerAnswer(Encoding::PairingOpened{});
+      }
+      ++fetchCount;
+      return std::nullopt;
+    };
+    scene.Join(2, number);
+    const std::uint32_t code = scene.Code();
+    const auto opened = AskAsAttacker(scene, Encoding::PairingOpen{.signingKeys = forged.signingKeys,
+                                                                   .unwrappingKeys = forged.unwrappingKeys,
+                                                                   .joinerRandom = forged.joinerNonce});
+    Assert::IsTrue(opened.outcome == Session::RequestOutcome::Answered);
+
+    // The code you read off the machine is not the code of the keys your device was sent: nothing is admitted.
+    const Encoding::CodeTyped typed = scene.Type(code);
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Mismatch && !typed.admitted);
+    // And the machine takes nothing from whoever answered it: you have no number to bring it, and a guess is wrong.
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::AreEqual(std::size_t{0}, fetchCount);
+    for (std::uint32_t guess = 0; guess < BrokerCore::PAIRING_ATTEMPTS_MAX; ++guess)
+    {
+      Assert::IsFalse(scene.Confirm(guess));
+    }
+    Assert::IsTrue(scene.machine.HasSaid("wrong three times"));
+    Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskConfirmJoin{0}).outcome == Outcome::Rejected);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::AreEqual(std::size_t{0}, fetchCount);
+    scene.RequireStillNoDevice();
+  }
+
+  TEST_METHOD(TheJoiningMachineTakesNoLogOfAnotherIdentity)
+  {
+    // Whoever answers the machine hands it a log that truly adds its keys. It is taken only if it is the log of the
+    // identity that the code was of. `_named` is the identity the answer names; the log is the household's.
+    const auto joins = [](const Hash256& _named)
+    {
+      Scene scene({CENTER, LAPTOP}, 0, 1, true);
+      Household log = scene.house;
+      std::optional<Encoding::PairingOpen> opening;
+      Held(scene.machine.around.stranger).answer = [&](const Session::RequestArrived& _arrived) -> std::optional<Bytes>
+      {
+        const auto request = Encoding::ReadPeerRequest(_arrived.request);
+        if (request && std::holds_alternative<Encoding::PairingCommit>(*request))
+        {
+          return *Encoding::WritePeerAnswer(Encoding::PairingChallenge{.identity = _named, .approverRandom = Nonce(0x44)});
+        }
+        if (const auto* open = request ? std::get_if<Encoding::PairingOpen>(&*request) : nullptr)
+        {
+          if (!opening)
+          {
+            opening = *open;
+            static_cast<void>(log.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                   .nodePlace = {},
+                                                                   .isInteractive = false,
+                                                                   .signingKeys = open->signingKeys,
+                                                                   .unwrappingKeys = open->unwrappingKeys}));
+          }
+          return *Encoding::WritePeerAnswer(Encoding::PairingOpened{});
+        }
+        return *Encoding::WritePeerAnswer(Encoding::PairingLog{.isAdded = true, .events = log.events, .isLast = true});
+      };
+      scene.Start();
+      scene.Join(2, 12'345'678);
+      const std::uint32_t code = scene.Code();
+      Assert::IsTrue(scene.machine.RunUntil([&opening] { return opening.has_value(); }));
+      const Hash256 commitment = *BrokerCore::PairingCommitmentOf(
+        {.signingKeys = opening->signingKeys, .unwrappingKeys = opening->unwrappingKeys, .joinerNonce = opening->joinerRandom});
+      Assert::AreEqual(BrokerCore::PairingCodeOf(commitment, _named, Nonce(0x44), opening->joinerRandom), code);
+      // As if the code had matched somewhere, and the person had brought the number.
+      Assert::IsTrue(scene.Confirm(BrokerCore::PairingConfirmationOf(commitment, _named, Nonce(0x44), opening->joinerRandom)));
+      const bool hasEnded = scene.machine.RunUntil(
+        [&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value() || scene.machine.HasSaid("was not added"); });
+      Assert::IsTrue(hasEnded, L"the machine neither joined nor gave up");
+      if (!scene.machine.At(scene.joiner).exitStatus)
+      {
+        scene.RequireStillNoDevice();
+        return false;
+      }
+      return true;
+    };
+    Assert::IsTrue(joins(Household().identity), L"the log of the identity it was told is not taken");
+    Assert::IsFalse(joins(Filled(0x77)), L"the log of another identity is taken");
+  }
+
+  TEST_METHOD(AFloodOfStrangersStopsNeitherThePairingNorYourDevices)
+  {
+    // The edge, the center that approves, the machine that joins, and a stranger that asks the center all the while.
+    Scene scene({EDGE, CENTER, LAPTOP}, 1, 2, true);
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    Stranger& stranger = Held(scene.machine.around.stranger);
+    const auto flood = [&](std::uint32_t _count)
+    {
+      for (std::uint32_t index = 0; index < _count; ++index)
+      {
+        // A number that is not the pairing's, a message that a pairing does not take, and bytes that are no message.
+        Encoding::PeerRequest request = Encoding::PairingCommit{(number + 1 + index) % Encoding::PAIRING_NUMBER_END, Filled(0x66)};
+        if (index % 3 == 1)
+        {
+          request = Encoding::PeerSync{10 * SECOND, {5, 6}};
+        }
+        stranger.requests.push_back(
+          {.to = scene.approver, .bytes = index % 3 == 2 ? Bytes{0xFF, 0x00, 0x01} : *Encoding::WritePeerRequest(request)});
+      }
+    };
+    flood(12);
+    scene.Join(scene.approver, number);
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Matches);
+    flood(12);
+    // A device of yours is served as ever.
+    const Hash256 center = scene.house.devices[CENTER].name;
+    Assert::IsTrue(scene.machine.AskAsStore(0, Encoding::CarrySync{center, {}, {5, 6}}).outcome == Outcome::Done);
+    static_cast<void>(scene.Add(Held(typed.admitted)));
+    flood(12);
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(scene.joiner).exitStatus));
+    Assert::IsTrue(scene.machine.AskAsStore(0, Encoding::CarrySync{center, {}, {7}}).outcome == Outcome::Done);
+    // And the stranger was told nothing.
+    Assert::IsTrue(scene.machine.RunUntil(
+      [&stranger]
+      { return std::ranges::all_of(stranger.requests, [](const Stranger::Request& _request) { return _request.end.has_value(); }); },
+      2 * Machine::MINUTE));
+    Assert::IsTrue(std::ranges::none_of(stranger.requests, [](const Stranger::Request& _request)
+                                        { return Held(_request.end).outcome == Session::RequestOutcome::Answered; }));
+    Assert::IsFalse(scene.machine.At(scene.approver).exitStatus.has_value());
+  }
+
+  TEST_METHOD(WithoutTheNumberNoPairingBegins)
+  {
+    Scene scene;
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    scene.Join(scene.approver, (number + 1) % Encoding::PAIRING_NUMBER_END);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 20 * SECOND));
+    Assert::AreEqual(std::size_t{0}, scene.SaidCount(CODE_LINE));
+    // Nothing was committed to, so there is no code to compare with, and no attempt was used.
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Waiting);
+    // Asked again with the number, the machine begins again.
+    scene.Join(scene.approver, number);
+    Assert::IsTrue(scene.Type(scene.Code()).verdict == Encoding::CodeVerdict::Matches);
+  }
+
+  TEST_METHOD(AMachineBeginsOnlyWhenAPersonAsksAndBothStopAfterFiveMinutes)
+  {
+    // The stranger is where the machine dials, and answers nothing.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const Stranger& stranger = Held(scene.machine.around.stranger);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 20 * SECOND));
+    Assert::IsTrue(stranger.arrived.empty(), L"it dialled without being asked");
+
+    const std::uint32_t number = scene.Open();
+    scene.Join(2, number);
+    Assert::IsTrue(scene.machine.RunUntil([&stranger] { return !stranger.arrived.empty(); }));
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Waiting);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("five minutes have passed"); }, 6 * Machine::MINUTE));
+
+    // The machine asks nobody any more, and at the device nobody is a peer of a pairing, with the number or without.
+    const std::size_t asked = stranger.arrived.size();
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Ended);
+    const auto late = AskAsAttacker(scene, Encoding::PairingCommit{number, Filled(0x66)});
+    Assert::IsFalse(late.outcome == Session::RequestOutcome::Answered);
+    Assert::AreEqual(asked, stranger.arrived.size());
+    scene.RequireStillNoDevice();
+  }
+
+  TEST_METHOD(NobodyOpensAPairingForKeysItDoesNotHold)
+  {
+    // The attacker passes on what the joining machine would send: that machine's keys, in a session of its own.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    const BrokerCore::PairingOpening passedOn{
+      .signingKeys = scene.own.Group(), .unwrappingKeys = Household::Wrapping(77), .joinerNonce = Nonce(0x33)};
+    const auto committed = AskAsAttacker(scene, Encoding::PairingCommit{number, *BrokerCore::PairingCommitmentOf(passedOn)});
+    Assert::IsTrue(committed.outcome == Session::RequestOutcome::Answered);
+    const auto opened = AskAsAttacker(scene, Encoding::PairingOpen{.signingKeys = passedOn.signingKeys,
+                                                                   .unwrappingKeys = passedOn.unwrappingKeys,
+                                                                   .joinerRandom = passedOn.joinerNonce});
+    Assert::IsFalse(opened.outcome == Session::RequestOutcome::Answered);
+    // The pairing is over: there is no code that would admit those keys.
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Ended);
+  }
+
+  TEST_METHOD(OnlyADeviceSomebodySitsAtOpensAPairing)
+  {
+    Scene scene({EDGE, LAPTOP}, 0, 1);
+    scene.Start();
+    const OwnerAnswer answer = scene.Ask(scene.approver, Encoding::AskOpenPairing{});
+    Assert::IsTrue(answer.outcome == Outcome::Rejected);
+    Assert::AreEqual(static_cast<std::uint32_t>(ServiceDetail::NobodySitsHere), answer.detail);
+    // And a device is not asked to join, nor a machine to open a pairing or to do anything else.
+    Assert::IsTrue(scene.Ask(scene.approver, Encoding::AskJoin{.address = AddressAt(1), .number = 1}).outcome == Outcome::Rejected);
+    Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskOpenPairing{}).outcome == Outcome::Rejected);
+    const OwnerAnswer other =
+      scene.Ask(scene.joiner, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(Encoding::AskDevices{}));
+    Assert::IsTrue(other.outcome == Outcome::Rejected);
+    Assert::AreEqual(static_cast<std::uint32_t>(ServiceDetail::NoIdentity), other.detail);
+  }
+
+  TEST_METHOD(OnlyAPairingsMessagesAreTakenInAPairing)
+  {
+    using BrokerCore::IsTaken;
+    using BrokerCore::Standing;
+    using Session::PeerKind;
+    const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
+    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
+    for (const Encoding::PeerRequest& request : ofAPairing)
+    {
+      Assert::IsTrue(IsTaken(Standing::Device, PeerKind::Pairing, request));
+      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Device, request));
+      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, request));
+      for (const PeerKind kind : {PeerKind::Device, PeerKind::Machine, PeerKind::Pairing})
+      {
+        Assert::IsFalse(IsTaken(Standing::Joining, kind, request));
+      }
+    }
+    for (const Encoding::PeerRequest& request : ofDevices)
+    {
+      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Pairing, request));
+      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Pairing, request));
+    }
+  }
+};
+
+} // namespace Neuron::BrokerCoreTests

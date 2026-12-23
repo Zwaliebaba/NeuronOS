@@ -25,6 +25,7 @@
     <ClCompile Include="ServedMachines.cpp" />
     <ClCompile Include="NodeRecord.cpp" />
     <ClCompile Include="OwnerRequest.cpp" />
+    <ClCompile Include="PairingRequest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="PeerMessages.cpp" />
     <ClCompile Include="RuntimeBrokerCalls.cpp" />
@@ -40,6 +41,7 @@
     <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="PairingRequest.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />

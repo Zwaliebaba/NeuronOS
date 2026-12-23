@@ -36,9 +36,17 @@ public:
 
   /// The SignatureRecord of the machine's keys over the name of a certificate for its session key. Empty when it fails.
   [[nodiscard]] std::vector<std::uint8_t> SignSessionCertificate(const Crypto::Hash256& _certificateName) const noexcept;
+  /// The signature record over the first certificate of a working key, made when the machine has become a device
+  /// (ADR-125). Empty if it could not sign.
+  [[nodiscard]] std::vector<std::uint8_t> SignWorkingKeyCertificate(const Crypto::Hash256& _credentialName) const noexcept;
+  /// The public keys the machine unwraps with, as the event that adds it has to name them.
+  [[nodiscard]] const Encoding::KeyGroup& UnwrappingGroup() const noexcept;
 
 private:
+  [[nodiscard]] std::vector<std::uint8_t> Sign(const Crypto::Hash256& _name) const noexcept;
+
   Encoding::KeyGroup m_group;
+  Encoding::KeyGroup m_unwrappingGroup;
   Crypto::Hash256 m_name{};
   std::vector<std::unique_ptr<Crypto::SigningKey>> m_keys; // in the group's order
 };

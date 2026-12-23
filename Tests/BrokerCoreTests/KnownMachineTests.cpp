@@ -11,6 +11,7 @@
 #include "CppUnitTest.h"
 #include "Crypto/KeyWrap.h"
 #include "Encoding/KnownMachines.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
@@ -64,7 +65,7 @@ struct Scene
   }
   [[nodiscard]] std::optional<PeerName> OwnerIn(const Encoding::SessionProof& _proof)
   {
-    return proofs.OwnerOf(key, *Encoding::WriteSessionProof(_proof));
+    return proofs.OwnerOf(Session::HandshakeRole::Answerer, key, *Encoding::WriteSessionProof(_proof));
   }
   [[nodiscard]] Encoding::SessionProof DeviceProof(std::size_t _device) const
   {
@@ -243,18 +244,20 @@ public:
     const auto key = other.proofs.OwnKey();
     Assert::IsTrue(key != nullptr);
     const Crypto::SessionPublicKey publicKey = other.PublicKey();
-    Assert::IsTrue(one.proofs.OwnerOf(publicKey, key->proof) == MachineNamed(second));
-    Assert::IsTrue(other.proofs.OwnerOf(one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt, L"it was told no key");
+    Assert::IsTrue(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, key->proof) == MachineNamed(second));
+    Assert::IsTrue(other.proofs.OwnerOf(Session::HandshakeRole::Answerer, one.PublicKey(), one.proofs.OwnKey()->proof) == std::nullopt,
+                   L"it was told no key");
 
     // Not for another key, and not with a byte changed anywhere.
     Crypto::SessionPublicKey changedKey = publicKey;
     changedKey[0] ^= 1u;
-    Assert::IsFalse(one.proofs.OwnerOf(changedKey, key->proof).has_value());
+    Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, changedKey, key->proof).has_value());
     for (std::size_t place = 0; place < key->proof.size(); ++place)
     {
       Bytes changed = key->proof;
       changed[place] ^= 0x10u;
-      Assert::IsFalse(one.proofs.OwnerOf(publicKey, changed).has_value(), L"a changed proof was believed");
+      Assert::IsFalse(one.proofs.OwnerOf(Session::HandshakeRole::Answerer, publicKey, changed).has_value(),
+                      L"a changed proof was believed");
     }
   }
 
@@ -264,10 +267,10 @@ public:
     Scene scene;
     Lone lone(TestKey(50));
     const Bytes proof = *Encoding::WriteSessionProof(scene.DeviceProof(EDGE));
-    Assert::IsFalse(lone.proofs.OwnerOf(scene.key, proof).has_value());
+    Assert::IsFalse(lone.proofs.OwnerOf(Session::HandshakeRole::Answerer, scene.key, proof).has_value());
     const TestKey& edge = scene.house.devices[EDGE].deviceKey;
     lone.proofs.SetMachines(std::vector{edge.Group()});
-    Assert::IsTrue(lone.proofs.OwnerOf(scene.key, proof) == MachineNamed(edge));
+    Assert::IsTrue(lone.proofs.OwnerOf(Session::HandshakeRole::Answerer, scene.key, proof) == MachineNamed(edge));
   }
 
   // ── What each kind of session may ask ──
@@ -276,14 +279,21 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    const std::vector<Encoding::PeerRequest> all{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
-    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, all.size(), L"a new message is on no list until it is put on one");
-    for (const Encoding::PeerRequest& request : all)
+    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
+    // What a machine that asks to join sends is taken in a pairing alone (Tests/BrokerCoreTests/JoinTests.cpp).
+    const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
+    // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).
+    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 1,
+                     L"a new message is on no list until it is put on one");
+    for (const bool isOfDevices : {true, false})
     {
-      Assert::IsTrue(IsTaken(Standing::Device, PeerKind::Device, request));
-      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, request));
-      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, request));
-      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Machine, request));
+      for (const Encoding::PeerRequest& request : isOfDevices ? ofDevices : ofAPairing)
+      {
+        Assert::AreEqual(isOfDevices, IsTaken(Standing::Device, PeerKind::Device, request));
+        Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, request));
+        Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, request));
+        Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Machine, request));
+      }
     }
   }
 
@@ -360,7 +370,11 @@ public:
     };
     refused(scene.machine.Ask(0, Encoding::FindHosts{scene.house.counter}));
     refused(scene.machine.Ask(0, Encoding::FindKeepingKey{}));
-    refused(scene.machine.Ask(0, Encoding::OwnerAsks{{1, 2, 3}}));
+    // What the person asks is read, since it may ask the machine to join. Anything else is answered as little.
+    const auto asked = scene.machine.Ask(0, Encoding::OwnerAsks{{1, 2, 3}});
+    Assert::IsTrue(asked.outcome == PCode::Outcome::Done);
+    const auto answer = Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(asked).answer);
+    Assert::IsTrue(answer && PCode::EffectOf(answer->outcome) == PCode::Effect::None && answer->body.empty());
     refused(scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{scene.house.events.back()}}));
     refused(scene.machine.AskAsStore(0, Encoding::ReadSyncScope{.device = scene.house.devices[EDGE].name, .hasReadLog = true}));
     Assert::IsFalse(scene.machine.At(0).store.isBroken);
