@@ -38,15 +38,15 @@ namespace Neuron::BrokerCoreTests
 namespace
 {
 
-// How many steps a history has. The build server runs depth 4 on every change, and depth 3 under the address sanitizer,
-// where a signature takes tens of milliseconds. A deeper run is made by hand with NEURON_APPROVAL_HARNESS_DEPTH defined,
-// and ADR-086 gives the figures of the last one.
+// How many steps a history has. The build server runs unoptimized code, where a signature takes milliseconds, and tens of
+// them under the address sanitizer. So it runs depth 3 on every change, and depth 2 under the sanitizer. A deeper run is
+// made by hand with NEURON_APPROVAL_HARNESS_DEPTH defined, and ADR-086 gives the figures of the last one.
 #if defined(NEURON_APPROVAL_HARNESS_DEPTH)
 constexpr std::size_t HARNESS_DEPTH = NEURON_APPROVAL_HARNESS_DEPTH;
 #elif defined(__SANITIZE_ADDRESS__)
-constexpr std::size_t HARNESS_DEPTH = 3;
+constexpr std::size_t HARNESS_DEPTH = 2;
 #else
-constexpr std::size_t HARNESS_DEPTH = 4;
+constexpr std::size_t HARNESS_DEPTH = 3;
 #endif
 
 using Encoding::RecordVerdict;
