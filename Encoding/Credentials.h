@@ -1,8 +1,8 @@
 // Encoding/Credentials.h
 //
-// What a call between machines names by hash and its receiver may not have yet: certificates, tokens and hosting
-// decisions, each with the signatures over it. A sender leaves out what it knows the receiver holds, so that a chain
-// of delegations does not travel with every call.
+// What a call between machines names by hash and its receiver may not have yet: certificates, tokens, hosting
+// decisions, approvals and withdrawals, each with the signatures over it. A sender leaves out what it knows the
+// receiver holds, so that a chain of delegations does not travel with every call.
 //
 // The items are bytes here, and each is read by its own reader. This record is not signed and proves nothing: every
 // item in it is.
@@ -28,7 +28,9 @@ enum class CredentialKind : std::uint8_t
 {
   WorkingKeyCertificate = 1,
   Token = 2,
-  HostingDecision = 3
+  HostingDecision = 3,
+  Approval = 4,  // signed by a root key and by the deciding device: two groups
+  Withdrawal = 5 // ends the approvals and the hosting decisions it names
 };
 
 struct Credential

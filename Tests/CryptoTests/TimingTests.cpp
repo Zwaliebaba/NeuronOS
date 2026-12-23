@@ -101,6 +101,18 @@ Measurement Compare(std::vector<Sample>& _samples)
   return {.t = t, .fixedMean = means[0], .randomMean = means[1], .sampleCount = _samples.size()};
 }
 
+// Copies one of the two into the same place, reading both and without a branch. So where the secret came from leaves the
+// processor's caches and what it learned about branches the same for both kinds, and only the bytes differ.
+void Choose(bool _isFixed, const Bytes& _fixed, const Bytes& _random, Bytes& _outChosen)
+{
+  const volatile std::uint32_t kind = _isFixed ? 1u : 0u; // volatile, or the compiler could make a branch of it
+  const std::uint32_t mask = 0u - kind;
+  for (std::size_t index = 0; index < _outChosen.size(); ++index)
+  {
+    _outChosen[index] = static_cast<std::uint8_t>((_fixed[index] & mask) | (_random[index] & ~mask));
+  }
+}
+
 Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _inputs)
 {
   const Bytes fixedSecret = _operation.special.empty() ? Bytes(_operation.secretBytes) : _operation.special.front();
@@ -111,14 +123,14 @@ Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _input
   }
   std::vector<Sample> samples;
   samples.reserve(SAMPLES_MAX);
-  // Both kinds of secret come from a place of their own, so that fetching one is as much work as fetching the other.
-  const std::vector<Bytes> fixedSecrets(SECRET_COUNT, fixedSecret);
+  Bytes chosen(_operation.secretBytes);
   const auto end = std::chrono::steady_clock::now() + ROUND_TIME;
   while (samples.size() < SAMPLES_MIN || (samples.size() < SAMPLES_MAX && std::chrono::steady_clock::now() < end))
   {
     const bool isFixed = _inputs.Below(2) == 0;
     const std::size_t index = _inputs.Below(SECRET_COUNT);
-    samples.push_back({.cycles = SampleOnce(_operation, isFixed ? fixedSecrets[index] : randomSecrets[index]), .isFixed = isFixed});
+    Choose(isFixed, fixedSecret, randomSecrets[index], chosen);
+    samples.push_back({.cycles = SampleOnce(_operation, chosen), .isFixed = isFixed});
   }
   return Compare(samples);
 }

@@ -12,6 +12,7 @@
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/Approval.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -19,6 +20,7 @@
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/DeviceScreen.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -31,6 +33,7 @@
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -94,7 +97,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 37> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 42> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -130,7 +133,12 @@ constexpr std::array<Check, 37> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>,
                                        CheckRecord<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>,
                                        CheckRecord<Encoding::ReadOwnerInbox, Encoding::WriteOwnerInbox>,
-                                       CheckRecord<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>};
+                                       CheckRecord<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>,
+                                       CheckRecord<Encoding::ReadApproval, Encoding::WriteApproval>,
+                                       CheckRecord<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>,
+                                       CheckRecord<Encoding::ReadTaskRequest, Encoding::WriteTaskRequest>,
+                                       CheckRecord<Encoding::ReadTaskAnswer, Encoding::WriteTaskAnswer>,
+                                       CheckRecord<Encoding::ReadDeviceScreen, Encoding::WriteDeviceScreen>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

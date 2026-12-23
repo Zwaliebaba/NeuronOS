@@ -2,6 +2,7 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
@@ -31,12 +32,14 @@
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoreQuestions.cpp" />
     <ClCompile Include="SyncScopeFinder.cpp" />
+    <ClCompile Include="TaskDecisions.cpp" />
     <ClCompile Include="TrustedClock.cpp" />
     <ClCompile Include="Unwrapper.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />
@@ -67,6 +70,7 @@
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoreQuestions.h" />
     <ClInclude Include="SyncScopeFinder.h" />
+    <ClInclude Include="TaskDecisions.h" />
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="Unwrapper.h" />
     <ClInclude Include="VersionCommits.h" />

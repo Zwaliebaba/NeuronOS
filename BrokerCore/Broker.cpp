@@ -5,7 +5,9 @@
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/TaskRequests.h"
 
 #include <algorithm>
 #include <string>
@@ -56,7 +58,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     receiving(parts),
     sending(parts, receiving),
     storeQuestions(parts),
-    door(parts)
+    door(parts),
+    tasks(parts)
 {
   parts.epochs = &epochs;
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
@@ -67,6 +70,23 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   {
     watch.Look(peer);
   }
+  door.SetTasksDesk(
+    [this](std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OwnerDoor::OnAnswer&& _onAnswer)
+    {
+      tasks.Serve(_body, _deadlineNanoseconds,
+                  [onAnswer = std::move(_onAnswer)](TaskDecisions::Answered&& _answered)
+                  {
+                    Encoding::OwnerAnswer answer{.outcome = _answered.outcome, .detail = _answered.detail, .body = {}};
+                    if (_answered.results)
+                    {
+                      if (auto body = Encoding::WriteTaskAnswer(*_answered.results))
+                      {
+                        answer.body = std::move(*body);
+                      }
+                    }
+                    onAnswer(std::move(answer));
+                  });
+    });
   RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
 }
@@ -211,6 +231,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_service->watch.Turn();
     Maintain();
+    m_service->tasks.Turn();
     m_service->committer.Turn();
     m_service->view.Turn();
     if (m_service->committer.IsLost() && !m_store->IsClosed())
@@ -457,7 +478,7 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
     next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                     m_nextMaintenanceNanoseconds});
+                     m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   return next;
 }

@@ -115,12 +115,18 @@ public:
   /// is passed over, because a lift that this device knows of is here.
   /// What the certificate of a device's working key has to name so that it is certified after every lift: those lifts.
   [[nodiscard]] Encoding::LogPosition LiftsToCite(const Crypto::Hash256& _device) const noexcept;
+  /// The removals of a device that are in force.
+  [[nodiscard]] std::vector<Crypto::Hash256> RemovalsOf(const Crypto::Hash256& _device) const noexcept;
+  /// Every home or cache device that was ever added.
+  [[nodiscard]] std::vector<Crypto::Hash256> DevicesThatWithdraw() const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;
 
+  /// A root key that was ever named, by the name of its group. Whether it still counts is in Judged().rootKeys.
+  [[nodiscard]] const Encoding::KeyGroup* FindRootKey(const Crypto::Hash256& _name) const noexcept;
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 
