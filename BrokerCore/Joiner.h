@@ -74,6 +74,7 @@ private:
   {
     PairingJoiner pairing;
     std::uint32_t number = 0;
+    Encoding::PeerAddress address; // where the device that is asked was found
     std::uint64_t endsAtNanoseconds = 0;
     Stage stage = Stage::Committing;
     std::vector<Encoding::SignedRecord> events;

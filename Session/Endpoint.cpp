@@ -238,6 +238,27 @@ bool Endpoint::HasConnection(const PeerName& _peer) const noexcept
   return std::ranges::any_of(m_connections, [&_peer](const auto& _connection) { return _connection.second.Ends().peer == _peer; });
 }
 
+std::optional<Encoding::PeerAddress> Endpoint::AddressOf(const PeerName& _peer) const noexcept
+{
+  // The connection that new requests go to, if there is one, and any other with that peer otherwise.
+  const auto peer = m_peers.find(_peer);
+  if (peer != m_peers.end() && peer->second.current != 0)
+  {
+    if (const auto current = m_connections.find(peer->second.current); current != m_connections.end())
+    {
+      return current->second.Ends().address;
+    }
+  }
+  for (const auto& [id, connection] : m_connections)
+  {
+    if (connection.Ends().peer == _peer)
+    {
+      return connection.Ends().address;
+    }
+  }
+  return std::nullopt;
+}
+
 void Endpoint::EndWaiting(const Peer& _peer) noexcept
 {
   for (const WaitingRequest& request : _peer.waiting)
@@ -658,9 +679,15 @@ void Endpoint::OnReply(const Encoding::PeerAddress& _address, const Encoding::Re
     return;
   }
   // A reply that is not from the machine that was asked for is no answer: the dial goes on until it ends.
-  std::optional<Agreed> agreed = peer.dial->agreement->TakeReply(_reply, _datagram.answererId, name);
+  std::optional<PeerName> another;
+  std::optional<Agreed> agreed = peer.dial->agreement->TakeReply(_reply, _datagram.answererId, name, another);
   if (!agreed)
   {
+    // Who is there instead is worth knowing to whoever looks for it. Once: a reply can be sent again by anybody.
+    if (another && !std::exchange(peer.dial->isAnotherTold, true))
+    {
+      m_events.emplace_back(AnotherAnswered{.asked = name, .shown = *another, .address = _address});
+    }
     return;
   }
   const Encoding::ConnectionId ownId = peer.dial->ownId;

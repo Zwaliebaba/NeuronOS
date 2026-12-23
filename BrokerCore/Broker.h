@@ -67,7 +67,7 @@ private:
   struct Service
   {
     Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate, std::unique_ptr<LocalIdentity>&& _identity,
-            const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept;
+            const std::optional<Encoding::PeerAddress>& _peerAddress, const Encoding::DeviceAddresses& _addresses) noexcept;
 
     void OnRequest(Session::RequestArrived&& _request) noexcept;
 
@@ -108,6 +108,7 @@ private:
   void TakeStoreCall(Ipc::CallArrived&& _call) noexcept;
   void Maintain() noexcept;
   void KeepFloor() noexcept;
+  void KeepAddresses() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() noexcept;
   void Say(std::string_view _line) noexcept;
 
@@ -125,6 +126,8 @@ private:
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock
   std::uint64_t m_expiryOfView = 0;                     // the view it was looked up for
   std::uint64_t m_nextFloorNanoseconds = 0;
+  std::uint64_t m_nextAddressesNanoseconds = 0;
+  bool m_isKeepingAddresses = false;
   std::optional<std::uint32_t> m_exitStatus;
 };
 

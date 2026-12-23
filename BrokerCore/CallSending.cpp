@@ -143,7 +143,8 @@ void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
                                               });
   if (!isAsked)
   {
-    End(*_sending, PCode::Outcome::Busy);
+    // Away, and not tried again yet (ADR-140), or no room for one more request.
+    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
   }
 }
 
@@ -274,7 +275,7 @@ void CallSending::Send(const std::shared_ptr<Sending>& _sending) noexcept
   if (!isAsked)
   {
     // A number that was given stays given. The runtime sends the intent again as a retry, or lets it go.
-    End(*_sending, PCode::Outcome::Busy);
+    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
   }
 }
 

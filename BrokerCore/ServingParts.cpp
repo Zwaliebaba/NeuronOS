@@ -147,6 +147,7 @@ void OnKeyLogChanged(ServingParts& _parts) noexcept
 {
   LocalIdentity& identity = _parts.identity;
   identity.clock.TakeLowering(identity.log.Judged());
+  _parts.sessions.KeepAddressesOf(identity.log.Members());
   _parts.sessions.SetPeers(identity.PeerDevices());
   _parts.view.Bump();
   identity.orders.Forget(); // who decides an object may be another device now

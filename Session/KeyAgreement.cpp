@@ -108,8 +108,9 @@ bool KeyAgreement::Begin(Crypto::HandshakeRole _role, const Crypto::SecretBytes<
 }
 
 std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _reply, Encoding::ConnectionId _answererId,
-                                              const PeerName& _askedFor) noexcept
+                                              const PeerName& _askedFor, std::optional<PeerName>& _outAnother) noexcept
 {
+  _outAnother.reset();
   const auto reply = AfterVersion(_reply, Crypto::REPLY_OVERHEAD_BYTES);
   if (!reply || IsOver())
   {
@@ -128,6 +129,10 @@ std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _rep
   std::optional<Shown> shown = ShownBy(HandshakeRole::Starter, attempt, theirs);
   if (!shown || shown->peer != _askedFor || ours.empty())
   {
+    if (shown && shown->peer != _askedFor)
+    {
+      _outAnother = shown->peer;
+    }
     return std::nullopt;
   }
   m_handshake.reset(); // one finish is written, and no other

@@ -392,14 +392,33 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
   {
     m_isBrokerGone = true;
   }
+  // A free round goes to the device that has waited longest for one, and not to the first by name: devices that take a
+  // question and never answer would otherwise hold every round for good, and a device behind them would not be heard.
   std::size_t roundCount = RoundCount();
-  for (auto& [device, peer] : m_peers)
+  if (!m_isBrokerGone && roundCount < SYNC_ROUNDS_AT_ONCE_MAX)
   {
-    if (!peer.round && !m_isBrokerGone && roundCount < SYNC_ROUNDS_AT_ONCE_MAX && peer.nextRoundNanoseconds <= _nowNanoseconds)
+    std::vector<std::pair<std::uint64_t, Crypto::Hash256>> due; // R16: at most one for each device of yours
+    for (const auto& [device, peer] : m_peers)
     {
+      if (!peer.round && peer.nextRoundNanoseconds <= _nowNanoseconds)
+      {
+        due.emplace_back(peer.nextRoundNanoseconds, device);
+      }
+    }
+    std::ranges::sort(due);
+    for (const auto& [since, device] : due)
+    {
+      if (roundCount >= SYNC_ROUNDS_AT_ONCE_MAX)
+      {
+        break;
+      }
+      Peer& peer = m_peers.at(device);
       peer.round = std::make_unique<SyncRound>(device, m_storage, m_places, peer.cursors);
       ++roundCount;
     }
+  }
+  for (auto& [device, peer] : m_peers)
+  {
     if (peer.round)
     {
       RunRound(device, peer, _nowNanoseconds, _broker);

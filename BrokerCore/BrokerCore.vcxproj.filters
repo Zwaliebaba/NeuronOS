@@ -11,6 +11,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="AddressBook.cpp" />
     <ClCompile Include="Adopting.cpp" />
     <ClCompile Include="Backup.cpp" />
     <ClCompile Include="BackupEgress.cpp" />
@@ -65,6 +66,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="AddressBook.h" />
     <ClInclude Include="Adopting.h" />
     <ClInclude Include="Backup.h" />
     <ClInclude Include="BackupEgress.h" />

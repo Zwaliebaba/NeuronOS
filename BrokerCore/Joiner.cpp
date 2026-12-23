@@ -6,6 +6,7 @@
 #include "BrokerCore/ServingParts.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
@@ -147,6 +148,7 @@ bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
   ++m_attemptNumber;
   m_attempt.emplace(Attempt{.pairing = std::move(pairing),
                             .number = _join.number,
+                            .address = _join.address,
                             .endsAtNanoseconds = now + PAIRING_NANOSECONDS,
                             .stage = Stage::Committing,
                             .events = {},
@@ -424,6 +426,14 @@ void Joiner::Adopt() noexcept
   if (withheld)
   {
     adoption.alsoKept.push_back({.name = Encoding::KEPT_WITHHELD_DEVICES, .bytes = std::move(*withheld)});
+  }
+  // Where the device that added this machine is: the one address this machine has, and the others follow from it
+  // (ADR-140). A hint, so a start without it is a start that asks the person for an address.
+  Encoding::DeviceAddresses addresses;
+  addresses.devices.push_back({.device = *teller, .seen = {attempt.address}, .heard = {}});
+  if (auto written = Encoding::WriteDeviceAddresses(addresses))
+  {
+    adoption.alsoKept.push_back({.name = Encoding::KEPT_DEVICE_ADDRESSES, .bytes = std::move(*written)});
   }
   attempt.events.clear();
   // The log in parts, and with the last part the first certificate and this machine's keys as a device's

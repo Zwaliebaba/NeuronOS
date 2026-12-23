@@ -105,6 +105,38 @@ public:
     Assert::IsTrue(stepCount < 20'000, L"a store beside devices that are away does not rest");
   }
 
+  TEST_METHOD(DevicesThatNeverAnswerDoNotKeepAStoreFromTheOneThatDoes)
+  {
+    // One device writes. The others are away or never answer, so each round with them lasts until its questions run out.
+    // Whichever name the one that is there has among them, the store hears what it wrote.
+    constexpr std::size_t DEVICE_COUNT = 10;
+    std::string late;
+    std::vector<Hash256> names;
+    for (std::size_t writer = 1; writer < DEVICE_COUNT; ++writer)
+    {
+      SyncWorld world(5, DEVICE_COUNT, {.patienceNanoseconds = 29 * SECOND, .silentPerMillion = 0, .isAwayWaitedFor = true});
+      world.StartAll();
+      names.clear();
+      for (std::size_t node = 1; node < DEVICE_COUNT; ++node)
+      {
+        names.push_back(world.NodeAt(node).device);
+        if (node != writer)
+        {
+          world.SwitchOff(node);
+        }
+      }
+      std::ranges::sort(names);
+      world.RunFor(3 * MINUTE);
+      const Hash256 object = world.MustCreate(writer);
+      Assert::IsTrue(world.Write(writer, object));
+      const auto place = std::ranges::find(names, world.NodeAt(writer).device) - names.begin();
+      const bool isHeard = world.RunUntilHolds(0, object, 1, 20 * MINUTE);
+      late += std::format("place {}: {}\n", place, isHeard ? "heard" : "NOT heard in 20 minutes");
+    }
+    Logger::WriteMessage(late.c_str());
+    Assert::IsTrue(late.find("NOT") == std::string::npos, L"devices that never answer keep a store from one that does");
+  }
+
   TEST_METHOD(ADeviceThatWasOffCatchesUp)
   {
     SyncWorld world(4, 3);
