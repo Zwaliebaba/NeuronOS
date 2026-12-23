@@ -541,7 +541,7 @@ public:
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
   {
     const Bytes content = TextBytes(std::format("content {} of machine {}", ++m_contentCount, _node));
-    return Write(_node, _object, std::vector{ChunkOf(content)});
+    return Write(_node, _object, std::vector<Bytes>{ChunkOf(content)});
   }
 
   /// The same with these chunks.
@@ -556,7 +556,7 @@ public:
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object, const std::vector<Hash256>& _follows,
                            std::span<const std::uint8_t> _content)
   {
-    return Write(_node, _object, _follows, std::vector{ChunkOf(_content)});
+    return Write(_node, _object, _follows, std::vector<Bytes>{ChunkOf(_content)});
   }
 
   /// Writes a version with these chunks after these changes.
