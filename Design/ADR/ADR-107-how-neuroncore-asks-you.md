@@ -97,7 +97,8 @@ your identity. A task says in the list how many it has. There is no page that li
 | Suspended, removed | Device | The broker's log |
 | Contested | Identity | The broker's log |
 | Can't be opened on this device | Object, task | Reading it. The design's list doesn't have this one |
-| Pending; needs checking | Object | A test. The runtime's core knows both and doesn't tell them yet |
+| Pending, with the host that owns the call | The object that kept the call | The runtime's records of kept calls, on the device that runs the object |
+| Needs checking | The object the call was made for | The same, until the object that made it was told. After that nothing keeps it, so what is said later is up to that object. Tests hold how it is drawn, not that record on its way |
 | Not confirmed; waiting for approval | Object, task | A test, until the effects journal is built (P28) |
 | Ready offline; not ready offline | Object, task | A test, until pinning is built (P24) |
 | Forked; wrong clock | Device | A test. The broker's answer about devices holds neither |

@@ -22,6 +22,7 @@
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/WorkspaceView.h"
@@ -58,6 +59,9 @@ public:
   /// What the store or the broker told the runtime, which the core answers.
   void OnNotice(Neighbor _from, std::span<const std::uint8_t> _record, const Moment& _now) noexcept;
 
+  /// The intents that objects have kept on this device, all of them: they are shown on the objects they belong to.
+  void OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept;
+
   void OnTime(const Moment& _now) noexcept;
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
 
@@ -78,6 +82,14 @@ private:
     std::vector<Crypto::Hash256> devices;       // that it was asked for
     bool isAsked = false;
     bool isStale = true;
+  };
+  /// How many intents an object still has to complete, and how many made for it have an outcome nobody knows.
+  struct KeptCounts
+  {
+    std::uint64_t pending = 0;
+    std::uint64_t needsChecking = 0;
+
+    bool operator==(const KeptCounts&) const = default;
   };
   struct OpenQuestion
   {
@@ -159,6 +171,7 @@ private:
   bool m_isAskingTasks = false;
   bool m_areTasksStale = false;
   std::map<Crypto::Hash256, SyncFacts> m_sync;
+  std::map<Crypto::Hash256, KeptCounts> m_keptCounts; // by the object they are shown on
   std::uint64_t m_retryAtNanoseconds = 0;
 };
 

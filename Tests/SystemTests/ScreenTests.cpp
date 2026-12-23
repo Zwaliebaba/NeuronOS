@@ -66,6 +66,18 @@ struct Desk
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
   }
+  /// The same machines, apart from the start on, and the screen is at the edge, where the first stage's caller runs.
+  struct WithScreenAtTheEdge
+  {
+  };
+  Desk(std::uint64_t _seed, WithScreenAtTheEdge /*unused*/)
+    : keys(1),
+      pair(_seed, {}, Fixture(), &keys)
+  {
+    pair.CutLink();
+    pair.Launch(Side::Center);
+    pair.LaunchWithScreen(Side::Edge);
+  }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
       pair(_seed, {}, TwoHomes(), &keys)
@@ -315,6 +327,16 @@ public:
     desk.Await(Side::Center, "Not now", ScreenLayer::Request);
     desk.Answer(Side::Center, "Stop it");
     desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+  }
+
+  TEST_METHOD(ACallThatIsOwedIsShownOnTheObjectThatKeptItUntilItIsDone)
+  {
+    // The demonstrator, with someone at the edge: the object keeps its post to the center while the network is cut.
+    Desk desk(7, Desk::WithScreenAtTheEdge{});
+    desk.Await(Side::Edge, "Pending: 1 call at");
+    Assert::AreEqual(std::size_t{1}, desk.Seen(Side::Edge, "Pending").size(), L"it belongs to one object");
+    desk.pair.RestoreLink();
+    desk.AwaitGone(Side::Edge, "Pending");
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)

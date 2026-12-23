@@ -486,6 +486,17 @@ bool RuntimeCore::HasInstance(std::uint64_t _instance) const noexcept
   return m_instances.contains(_instance);
 }
 
+std::vector<const KeptIntentRecord*> RuntimeCore::KeptIntents() const noexcept
+{
+  std::vector<const KeptIntentRecord*> records;
+  records.reserve(m_kept.size());
+  for (const auto& [name, kept] : m_kept)
+  {
+    records.push_back(&kept.record);
+  }
+  return records;
+}
+
 bool RuntimeCore::IsStopping() const noexcept
 {
   return m_isStopping;

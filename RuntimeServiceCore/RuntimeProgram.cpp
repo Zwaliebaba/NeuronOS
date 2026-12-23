@@ -405,6 +405,7 @@ bool RuntimeProgram::CarryOutputs() noexcept
   std::vector<Output> outputs = m_core.TakeOutputs();
   if (!m_isEnding)
   {
+    m_workspace.OnKeptIntents(m_core.KeptIntents());
     std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
   }
   for (Output& output : outputs)

@@ -192,6 +192,31 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   }
 }
 
+void WorkspaceHost::OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept
+{
+  std::map<Crypto::Hash256, KeptCounts> counts;
+  for (const KeptIntentRecord* record : _records)
+  {
+    if (record->state == KeptState::Pending)
+    {
+      ++counts[record->object].pending;
+    }
+    else if (record->state == KeptState::Resolved && record->outcome == PCode::Outcome::NeedsChecking)
+    {
+      ++counts[record->capability.object].needsChecking;
+    }
+  }
+  if (counts == m_keptCounts)
+  {
+    return;
+  }
+  m_keptCounts = std::move(counts);
+  if (m_hasStarted)
+  {
+    Gather();
+  }
+}
+
 void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
@@ -517,6 +542,23 @@ void WorkspaceHost::AddStates(const Crypto::Hash256& _object, std::vector<ShownS
       _outStates.push_back(_state);
     }
   };
+  if (const auto kept = m_keptCounts.find(_object); kept != m_keptCounts.end())
+  {
+    if (kept->second.pending != 0)
+    {
+      ShownState pending{.kind = StateKind::Pending, .count = kept->second.pending};
+      if (m_devices)
+      {
+        const auto self = std::ranges::find(m_devices->devices, true, &Encoding::KnownDevice::isThisDevice);
+        pending.device = self != m_devices->devices.end() ? self->device : Crypto::Hash256{};
+      }
+      add(pending);
+    }
+    if (kept->second.needsChecking != 0)
+    {
+      add({.kind = StateKind::NeedsChecking, .count = kept->second.needsChecking});
+    }
+  }
   const ReadObjectState* state = m_reader.StateOf(_object);
   if (state == nullptr || !state->isRead)
   {
