@@ -121,6 +121,8 @@ public:
   /// The working keys by the name of their group, as a signature names them.
   [[nodiscard]] const Encoding::KeyGroup* FindWorkingKeys(const Crypto::Hash256& _group) const noexcept;
 
+  /// A root key that was ever named, by the name of its group. Whether it still counts is in Judged().rootKeys.
+  [[nodiscard]] const Encoding::KeyGroup* FindRootKey(const Crypto::Hash256& _name) const noexcept;
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 

@@ -27,7 +27,7 @@ class OwnerDoor
 {
 public:
   using OnAnswer = std::function<void(Encoding::OwnerAnswer&&)>;
-  /// The desk for tasks, which is another's to write. Until it is set, what is asked of it is rejected.
+  /// The desk for tasks (BrokerCore/TaskDecisions.h). Until it is set, what is asked of it is rejected.
   using Desk = std::function<void(std::span<const std::uint8_t>, std::uint64_t, OnAnswer&&)>;
 
   /// The parts outlive the door.

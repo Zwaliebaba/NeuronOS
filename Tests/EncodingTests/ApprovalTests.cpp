@@ -1,0 +1,131 @@
+// Tests/EncodingTests/ApprovalTests.cpp: what a root key approves, what takes it back, and what is asked about a task.
+#include "pch.h"
+#include "Encoding/Approval.h"
+#include "Encoding/TaskRequests.h"
+#include "Tests/EncodingTests/SampleValues.h"
+#include "Tests/EncodingTests/Samples.h"
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::EncodingTests
+{
+namespace
+{
+
+using Encoding::Approval;
+using Encoding::EncodingFault;
+
+[[nodiscard]] Crypto::Hash256 RootKey()
+{
+  return *Encoding::NameOf(Encoding::KeyGroup{.keys = {{.algorithm = 1, .bytes = std::vector<std::uint8_t>(32, 0x31)}}});
+}
+
+[[nodiscard]] Encoding::AllowHosting SampleHosting()
+{
+  return {.host = Name(0x92), .objects = {Name(0x91), Name(0x94)}, .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+}
+
+[[nodiscard]] Approval SampleApproval(Encoding::ApprovalBody&& _body)
+{
+  return {.task = Name(0x93),
+          .approvedBy = RootKey(),
+          .signer = Signer(),
+          .position = Position(),
+          .issuedAtNanoseconds = START_NANOSECONDS,
+          .body = std::move(_body)};
+}
+
+[[nodiscard]] std::vector<Crypto::Hash256> Names(std::size_t _count)
+{
+  std::vector<Crypto::Hash256> names(_count);
+  for (std::size_t index = 0; index < _count; ++index)
+  {
+    names[index][0] = static_cast<std::uint8_t>(index / 256);
+    names[index][1] = static_cast<std::uint8_t>(index % 256);
+    names[index][2] = 1;
+  }
+  return names;
+}
+
+void RequireRequest(std::string_view _hex, const Encoding::TaskRequest& _request)
+{
+  RequireSample(_hex, _request, Encoding::WriteTaskRequest, Encoding::ReadTaskRequest);
+}
+
+void RequireAnswer(std::string_view _hex, const Encoding::TaskAnswer& _answer)
+{
+  RequireSample(_hex, _answer, Encoding::WriteTaskAnswer, Encoding::ReadTaskAnswer);
+}
+
+} // namespace
+
+TEST_CLASS(ApprovalTests)
+{
+public:
+  TEST_METHOD(ApprovalsAndAWithdrawal)
+  {
+    RequireSample(SAMPLE_ALLOW_HOSTING, SAMPLE_ALLOW_HOSTING_HASH, Crypto::HashKind::Approval, SampleApproval(SampleHosting()),
+                  Encoding::WriteApproval, Encoding::ReadApproval);
+    RequireSample(SAMPLE_MARK_NOT_SENSITIVE, SAMPLE_MARK_NOT_SENSITIVE_HASH, Crypto::HashKind::Approval,
+                  SampleApproval(Encoding::MarkNotSensitive{}), Encoding::WriteApproval, Encoding::ReadApproval);
+    RequireSample(SAMPLE_WITHDRAWAL, SAMPLE_WITHDRAWAL_HASH, Crypto::HashKind::Withdrawal,
+                  Encoding::ApprovalWithdrawal{.signer = Signer(), .names = {Name(0x95), Name(0x96)}}, Encoding::WriteApprovalWithdrawal,
+                  Encoding::ReadApprovalWithdrawal);
+  }
+
+  TEST_METHOD(AnApprovalEndsAfterItBegan)
+  {
+    Encoding::AllowHosting hosting = SampleHosting();
+    hosting.expiresAtNanoseconds = START_NANOSECONDS;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteApproval(SampleApproval(std::move(hosting))));
+  }
+
+  TEST_METHOD(WhatIsNamedIsInOrderAndNotTooMuch)
+  {
+    Encoding::AllowHosting hosting = SampleHosting();
+    std::swap(hosting.objects[0], hosting.objects[1]);
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteApproval(SampleApproval(Encoding::AllowHosting(hosting))));
+    hosting.objects = Names(Encoding::APPROVED_OBJECTS_MAX);
+    Assert::IsTrue(Encoding::WriteApproval(SampleApproval(Encoding::AllowHosting(hosting))).has_value());
+    hosting.objects = Names(Encoding::APPROVED_OBJECTS_MAX + 1);
+    Assert::IsFalse(Encoding::WriteApproval(SampleApproval(Encoding::AllowHosting(hosting))).has_value());
+    hosting.objects.clear();
+    Assert::IsFalse(Encoding::WriteApproval(SampleApproval(std::move(hosting))).has_value());
+
+    Encoding::ApprovalWithdrawal withdrawal{.signer = Signer(), .names = Names(Encoding::WITHDRAWN_NAMES_MAX)};
+    Assert::IsTrue(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
+    withdrawal.names = Names(Encoding::WITHDRAWN_NAMES_MAX + 1);
+    Assert::IsFalse(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
+    withdrawal.names.clear();
+    Assert::IsFalse(Encoding::WriteApprovalWithdrawal(withdrawal).has_value());
+  }
+
+  TEST_METHOD(RequestsAboutATask)
+  {
+    RequireRequest(SAMPLE_DRAFT_HOSTING, Encoding::DraftApproval{.task = Name(0x93), .rootKey = RootKey(), .body = SampleHosting()});
+    RequireRequest(SAMPLE_DRAFT_NOT_SENSITIVE,
+                   Encoding::DraftApproval{.task = Name(0x93), .rootKey = RootKey(), .body = Encoding::MarkNotSensitive{}});
+    RequireRequest(SAMPLE_GIVE_APPROVAL, Encoding::GiveApproval{.approval = {1, 2, 3}, .signatures = {4, 5}});
+    RequireRequest(SAMPLE_HOST_OBJECT, Encoding::HostObject{.object = Name(0x91),
+                                                            .host = Name(0x92),
+                                                            .issuedAtNanoseconds = START_NANOSECONDS,
+                                                            .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS});
+    RequireRequest(SAMPLE_STOP_HOSTING, Encoding::StopHosting{.object = Name(0x91), .host = Name(0x92)});
+    RequireRequest(SAMPLE_MARK_SENSITIVE, Encoding::MarkSensitive{.task = Name(0x93)});
+  }
+
+  TEST_METHOD(AnswersAboutATask)
+  {
+    RequireAnswer(SAMPLE_APPROVAL_DRAFTED, Encoding::ApprovalDrafted{.approval = {1, 2, 3}});
+    RequireAnswer(SAMPLE_APPROVAL_GIVEN, Encoding::ApprovalGiven{.approval = Name(0x95)});
+    RequireAnswer(SAMPLE_OBJECT_HOSTED, Encoding::ObjectHosted{.decision = Name(0x97)});
+    RequireAnswer(SAMPLE_HOSTING_STOPPED, Encoding::HostingStopped{.objects = {Name(0x91), Name(0x94)}});
+    RequireAnswer(SAMPLE_TASK_MARKED_SENSITIVE, Encoding::TaskMarkedSensitive{});
+  }
+};
+
+} // namespace Neuron::EncodingTests

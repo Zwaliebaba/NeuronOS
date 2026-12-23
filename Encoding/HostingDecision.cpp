@@ -14,6 +14,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _decision.signer);
   DescribeLogPosition(_archive, _decision.position, _decision.signer.device);
   DescribeLifetime(_archive, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds);
+  _archive.Optional(_decision.approval, [&_archive](auto& _approval) { DescribeName(_archive, _approval); });
+  _archive.Optional(_decision.renewalOf, [&_archive](auto& _first) { DescribeName(_archive, _first); });
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteHostingDecision(const HostingDecision& _decision) noexcept

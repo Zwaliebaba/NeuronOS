@@ -1,6 +1,7 @@
 // Encoding/Credentials.cpp
 #include "pch.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/Approval.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/SharedLayouts.h"
 #include "Encoding/Token.h"
@@ -20,6 +21,10 @@ namespace
     return Crypto::HashKind::Token;
   case CredentialKind::HostingDecision:
     return Crypto::HashKind::HostingDecision;
+  case CredentialKind::Approval:
+    return Crypto::HashKind::Approval;
+  case CredentialKind::Withdrawal:
+    return Crypto::HashKind::Withdrawal;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -34,6 +39,10 @@ namespace
     return TOKEN_BYTES_MAX;
   case CredentialKind::HostingDecision:
     return HOSTING_DECISION_BYTES_MAX;
+  case CredentialKind::Approval:
+    return APPROVAL_BYTES_MAX;
+  case CredentialKind::Withdrawal:
+    return WITHDRAWAL_BYTES_MAX;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }

@@ -18,6 +18,7 @@
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
+#include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
 #include "Encoding/PeerAddress.h"
 #include "Platform/Event.h"
@@ -74,6 +75,7 @@ private:
     CallSending sending;
     StoreQuestions storeQuestions;
     OwnerDoor door;
+    TaskDecisions tasks;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;

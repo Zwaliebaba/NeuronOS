@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
+    <ClCompile Include="Approval.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
@@ -29,8 +30,10 @@
     <ClCompile Include="SessionCertificate.cpp" />
     <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="DeviceScreen.cpp" />
     <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
+    <ClCompile Include="TaskRequests.cpp" />
     <ClCompile Include="Token.cpp" />
     <ClCompile Include="WorkingKeyCertificate.cpp" />
   </ItemGroup>
@@ -38,6 +41,8 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
+    <ClInclude Include="Approval.h" />
+    <ClInclude Include="ApprovalLayouts.h" />
     <ClInclude Include="BrokerGateCalls.h" />
     <ClInclude Include="BrokerStoreCalls.h" />
     <ClInclude Include="CallLayouts.h" />
@@ -72,8 +77,10 @@
     <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="DeviceScreen.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />
+    <ClInclude Include="TaskRequests.h" />
     <ClInclude Include="Token.h" />
     <ClInclude Include="WorkingKeyCertificate.h" />
   </ItemGroup>

@@ -129,7 +129,7 @@ public:
     Assert::IsTrue(desk.AskBytes({7, 7, 7}).outcome == Outcome::UnsupportedVersion);
     Assert::IsTrue(desk.AskBytes(*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = {1, 0, 99}})).outcome ==
                    Outcome::Rejected);
-    // The desk for tasks is another's, and is not there yet.
+    // The desk for tasks reads its own body.
     Assert::IsTrue(desk.AskBytes(*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = {1}})).outcome ==
                    Outcome::Rejected);
     Assert::AreEqual(commits, desk.Store().Number() + desk.Store().events.size());

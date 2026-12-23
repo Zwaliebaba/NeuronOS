@@ -33,7 +33,7 @@ runtime to the broker, `OwnerAsks`, whose answer `OwnerAnswered` carries the bro
 | `OwnerAnswer` | version; outcome, one of the fixed ones; detail; body, up to 4 MiB, there when the effect is done |
 
 A desk is a part of the broker that reads its own body. The identity's desk is `BrokerCore/IdentityDesk`. The desk for
-tasks is another package's, and a request for it is *rejected* until it is set.
+tasks is `BrokerCore/TaskDecisions` ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)).
 
 ### The door gives no authority
 
