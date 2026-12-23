@@ -424,6 +424,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                                                    .signer = signer,
                                                                                    .position = position,
                                                                                    .issuedAtNanoseconds = issuedAt,
+                                                                                   .after = {},
                                                                                    .body = Encoding::MarkNotSensitive{}}));
   names.approval = Crypto::HashOf(Crypto::HashKind::Approval, approval);
   builder.Commit(both, {Encoding::CredentialEntry{.kind = Encoding::CredentialKind::Approval, .credential = approval},
