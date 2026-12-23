@@ -96,6 +96,7 @@ due, and at least every ten minutes.
 - **For a node, only with a fresh view**: this device has read, within a day, the key events of another device of yours
   ([ADR-076](ADR-076-the-owners-door.md)). Giving an approval and letting a node host ask the same, and are refused
   without it with 207. The node or the root key may have been removed. What takes away never waits for it.
+- **For no less than a day**, where the approval allows it, also when an approval that ended soon had cut the last one short.
 - **Never past the approval's date.** When what is left would add less than a quarter of its time, it is not renewed, and
   hosting ends with the approval.
 - **Not after a withdrawal**, of the decision, of the one it goes back to, or of the approval, and not once the check of
@@ -111,7 +112,8 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
 | *Rejected*, 207 | a node or an approval, and this device has not heard of your others within a day |
 | *Rejected*, 210 | an approval, and your two root keys contradict each other: none counts until that is settled |
 | *Rejected*, 214 | a rented node, and the task is sensitive |
-| *Rejected*, 215 | this very request was carried out, and has been withdrawn since |
+| *Rejected*, 215 | this was asked for or signed before it was withdrawn, also when it only gets here now |
+| *Rejected*, 203 | this device holds as many approvals and decisions as it may |
 | *Rejected*, 198 | another device decides the task |
 
 ## What this forecloses
@@ -120,8 +122,9 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
   from another one is refused with 198. Passing it on belongs with the view (P37) or the journal (P28).
 - **A deciding device that hears from none of your other devices stops renewing for nodes** after a day, and they host no
   longer than the decisions they hold.
-- **A fresh view says that the key events were read, not the withdrawals.** Those come by the same rounds of sync, and one
-  that has not arrived ends with the approval's date.
+- **A fresh view says that the key events were read, not the withdrawals.** Those come later in the same round of sync. A
+  round that broke off there leaves the view fresh, so a renewal can be made while a withdrawal is on its way. It ends when
+  that arrives.
 - **Expired decisions stay in the broker's memory.** At one renewal in 15 days for each hosted object that is little. It
   is not bounded.
 - **A document keeps every version it took.** Nothing here makes a snapshot, as nothing does for other merge objects.

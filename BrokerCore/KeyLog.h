@@ -115,6 +115,10 @@ public:
   /// is passed over, because a lift that this device knows of is here.
   /// What the certificate of a device's working key has to name so that it is certified after every lift: those lifts.
   [[nodiscard]] Encoding::LogPosition LiftsToCite(const Crypto::Hash256& _device) const noexcept;
+  /// The removals of a device that are in force.
+  [[nodiscard]] std::vector<Crypto::Hash256> RemovalsOf(const Crypto::Hash256& _device) const noexcept;
+  /// Every home or cache device that was ever added.
+  [[nodiscard]] std::vector<Crypto::Hash256> DevicesThatWithdraw() const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;

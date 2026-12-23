@@ -26,7 +26,7 @@ namespace Neuron::Encoding
 inline constexpr std::uint16_t TASK_REQUEST_VERSION = 1;
 inline constexpr std::size_t TASK_REQUEST_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 
-/// What one request to stop can name: a withdrawal ends no more than WITHDRAWN_NAMES_MAX, and several are made for more.
+/// What the answer to a request to stop names at most. More may have stopped.
 inline constexpr std::size_t HOSTING_STOPPED_MAX = 1024;
 
 /// So many tasks one question may name, and so many hosting decisions its answer lists.

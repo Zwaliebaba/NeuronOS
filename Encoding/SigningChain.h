@@ -31,6 +31,12 @@ inline constexpr std::size_t LOG_POSITION_EVENTS_MAX = 256;
 /// signer's own name, nor a suspension. In ascending order, compared as bytes.
 using LogPosition = std::vector<Crypto::Hash256>;
 
+/// What an approval or a hosting decision was given in knowledge of: the withdrawals about the same matter that its
+/// signer had heard of, which so do not end it, and the removals of devices that withdraw, whose withdrawals then do not
+/// either (ADR-086). In ascending order.
+using GivenAfter = std::vector<Crypto::Hash256>;
+inline constexpr std::size_t GIVEN_AFTER_MAX = 128;
+
 /// A link of a device's signing chain, as a cut or a start names it: the item's number and the link's hash, which is
 /// not the item's own. Number zero, with a hash of zeros, is the place before the first item.
 struct ItemLink

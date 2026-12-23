@@ -93,6 +93,23 @@ void Refuse(const TaskDecisions::OnAnswer& _onAnswer, std::uint32_t _detail) noe
   _onAnswer({.outcome = isWaiting ? PCode::Outcome::WaitingForApproval : PCode::Outcome::Rejected, .detail = detail, .results = {}});
 }
 
+/// What withdrawing would end an approval.
+[[nodiscard]] std::vector<Encoding::WithdrawnMatter> MattersOf(const Encoding::Approval& _approval) noexcept
+{
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  if (hosting == nullptr)
+  {
+    return {Encoding::TaskIsSensitive{_approval.task}};
+  }
+  std::vector<Encoding::WithdrawnMatter> matters;
+  matters.reserve(hosting->objects.size());
+  for (const Crypto::Hash256& object : hosting->objects)
+  {
+    matters.emplace_back(Encoding::ObjectIsStopped{.object = object, .host = hosting->host});
+  }
+  return matters;
+}
+
 [[nodiscard]] std::unexpected<std::uint32_t> Because(Refusal _refusal) noexcept
 {
   return std::unexpected(_refusal == Refusal::CreationMissing ? 0 : DetailOf(_refusal));
@@ -139,6 +156,7 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
                               .signer = identity.signer->Name(),
                               .position = identity.log.PositionOf(identity.Self()),
                               .issuedAtNanoseconds = identity.clock.NowNanoseconds(),
+                              .after = {},
                               .body = _draft.body};
   if (const auto* hosting = std::get_if<Encoding::AllowHosting>(&_draft.body); hosting != nullptr)
   {
@@ -175,6 +193,12 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
       return std::unexpected(CREATION_MISSING);
     }
   }
+  auto after = identity.credentials.WhatIsKnownToEnd(MattersOf(approval));
+  if (!after)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::NoRoom));
+  }
+  approval.after = std::move(*after);
   if (const auto checked = identity.authority.CheckApproval(approval); !checked)
   {
     return Because(checked.error());
@@ -247,6 +271,16 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeGiven(const Enc
   {
     return std::unexpected(DetailOf(ServiceDetail::IdentityContested));
   }
+  if (identity.credentials.IsEnded(*approval))
+  {
+    return std::unexpected(DetailOf(ServiceDetail::AlreadyEnded)); // you took it back before it got here
+  }
+  // What was signed long ago is not taken any more, or whoever kept it back could release a task with it today.
+  if (const std::uint64_t now = identity.clock.NowNanoseconds();
+      approval->issuedAtNanoseconds < now && now - approval->issuedAtNanoseconds > FRESHNESS_NANOSECONDS)
+  {
+    return std::unexpected(DetailOf(PCode::Detail::BadValue));
+  }
   if (const auto checked = identity.authority.CheckApproval(*approval); !checked)
   {
     return Because(checked.error());
@@ -297,9 +331,10 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
       return std::unexpected(hosting.error() == Refusal::CreationMissing ? CREATION_MISSING : DetailOf(ServiceDetail::AlreadyEnded));
     }
   }
-  // An old request that never got here is not carried out any more: you may have thought better of it since.
+  // An old request that never got here is not carried out any more: you may have thought better of it since. And one
+  // dated ahead would stand against a device that stops it today.
   const std::uint64_t now = identity.clock.NowNanoseconds();
-  if (identity.clock.IsTooFarAhead(issued) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
+  if ((issued > now && issued - now > REQUEST_AHEAD_NANOSECONDS_MAX) || (issued < now && now - issued > FRESHNESS_NANOSECONDS) ||
       _hosted.expiresAtNanoseconds - issued < HOSTING_NANOSECONDS_MIN || _hosted.expiresAtNanoseconds - issued > HOSTING_NANOSECONDS_MAX)
   {
     return std::unexpected(DetailOf(PCode::Detail::BadValue));
@@ -317,6 +352,16 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
   {
     return std::unexpected(task.error());
   }
+  const Encoding::WithdrawnMatter matter = Encoding::ObjectIsStopped{.object = _hosted.object, .host = _hosted.host};
+  if (issued <= identity.credentials.LastWithdrawnNanoseconds(matter).value_or(0))
+  {
+    return std::unexpected(DetailOf(ServiceDetail::AlreadyEnded)); // you stopped it after you asked for this
+  }
+  auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
+  if (!after)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::NoRoom));
+  }
   const Encoding::AddDevice* host = identity.log.FindDevice(_hosted.host);
   if (host == nullptr || !identity.log.IsAccepted(_hosted.host))
   {
@@ -330,6 +375,7 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeHosted(const En
                                      .position = identity.log.PositionOf(identity.Self()),
                                      .issuedAtNanoseconds = issued,
                                      .expiresAtNanoseconds = _hosted.expiresAtNanoseconds,
+                                     .after = std::move(*after),
                                      .approval = {},
                                      .renewalOf = {}};
   if (host->role == Encoding::DeviceRole::Node)
@@ -421,6 +467,11 @@ void TaskDecisions::Issue(const std::shared_ptr<Asked>& _asked, std::function<Ju
           if (_asked->deadlineNanoseconds <= m_parts.port.MonotonicNanoseconds())
           {
             _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}});
+            return std::nullopt;
+          }
+          if (!m_parts.identity.credentials.HasRoomFor(*again->item))
+          {
+            Refuse(_asked->onAnswer, DetailOf(ServiceDetail::NoRoom)); // kept, it would still not count here
             return std::nullopt;
           }
           *made = std::move(*again);
@@ -534,100 +585,107 @@ std::map<Crypto::Hash256, Encoding::HostingDecision> TaskDecisions::KnownDecisio
 
 void TaskDecisions::Stop(const std::shared_ptr<Asked>& _asked, const Encoding::StopHosting& _stopped) noexcept
 {
-  const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
-  // What ended longer ago than two clocks can differ needs no withdrawal.
-  const auto isPast = [now](std::uint64_t _expiry) { return _expiry < now && now - _expiry > FRESHNESS_NANOSECONDS; };
-
-  std::set<Crypto::Hash256> ended;
-  for (const auto& [name, approval] : KnownApprovals())
-  {
-    const auto* allowed = std::get_if<Encoding::AllowHosting>(&approval.body);
-    if (allowed != nullptr && allowed->host == _stopped.host && !isPast(allowed->expiresAtNanoseconds) &&
-        std::ranges::binary_search(allowed->objects, _stopped.object))
-    {
-      ended.insert(name);
-    }
-  }
-  std::vector<Crypto::Hash256> objects;
-  for (const auto& [name, decision] : KnownDecisions())
-  {
-    if (decision.host != _stopped.host || isPast(decision.expiresAtNanoseconds))
-    {
-      continue;
-    }
-    const bool isNamed = decision.object == _stopped.object;
-    if (isNamed)
-    {
-      // By the decision that you made, which ends its renewals too, also those that are not known here.
-      ended.insert(decision.renewalOf.value_or(name));
-    }
-    if (isNamed || (decision.approval && ended.contains(*decision.approval)))
-    {
-      objects.push_back(decision.object);
-    }
-  }
-  std::ranges::sort(objects);
-  objects.erase(std::ranges::unique(objects).begin(), objects.end());
-
-  if (!End({ended.begin(), ended.end()}))
-  {
-    Refuse(_asked->onAnswer, DetailOf(PCode::Detail::CapabilityInvalid));
-    return;
-  }
-  // One that is hosted there by another approval goes on, and is not said to have stopped.
-  std::erase_if(objects, [this, &_stopped](const Crypto::Hash256& _object)
-                { return m_parts.identity.authority.FindHosting(_object, _stopped.host).has_value(); });
-  objects.resize(std::min(objects.size(), Encoding::HOSTING_STOPPED_MAX));
-  AnswerWhenKept(_asked, Encoding::HostingStopped{std::move(objects)});
+  Withdraw(_asked, Encoding::ObjectIsStopped{.object = _stopped.object, .host = _stopped.host},
+           [this, _stopped]() -> Encoding::TaskAnswer
+           {
+             const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
+             const auto approvals = KnownApprovals();
+             std::vector<Crypto::Hash256> objects;
+             for (const auto& [name, decision] : KnownDecisions())
+             {
+               if (decision.host != _stopped.host || decision.expiresAtNanoseconds < now)
+               {
+                 continue;
+               }
+               const auto approval = decision.approval ? approvals.find(*decision.approval) : approvals.end();
+               const auto* allowed = approval == approvals.end() ? nullptr : std::get_if<Encoding::AllowHosting>(&approval->second.body);
+               if (decision.object == _stopped.object ||
+                   (allowed != nullptr && std::ranges::binary_search(allowed->objects, _stopped.object)))
+               {
+                 objects.push_back(decision.object);
+               }
+             }
+             std::ranges::sort(objects);
+             objects.erase(std::ranges::unique(objects).begin(), objects.end());
+             // One that is hosted there by another approval goes on, and is not said to have stopped.
+             std::erase_if(objects, [this, &_stopped](const Crypto::Hash256& _object)
+                           { return m_parts.identity.authority.FindHosting(_object, _stopped.host).has_value(); });
+             objects.resize(std::min(objects.size(), Encoding::HOSTING_STOPPED_MAX));
+             return Encoding::HostingStopped{std::move(objects)};
+           });
 }
 
 void TaskDecisions::Mark(const std::shared_ptr<Asked>& _asked, const Encoding::MarkSensitive& _marked) noexcept
 {
-  std::vector<Crypto::Hash256> names;
-  for (const auto& [name, approval] : KnownApprovals())
-  {
-    if (approval.task == _marked.task && std::holds_alternative<Encoding::MarkNotSensitive>(approval.body))
-    {
-      names.push_back(name);
-    }
-  }
-  if (!End(std::move(names)))
-  {
-    Refuse(_asked->onAnswer, DetailOf(PCode::Detail::CapabilityInvalid));
-    return;
-  }
-  AnswerWhenKept(_asked, Encoding::TaskMarkedSensitive{});
+  Withdraw(_asked, Encoding::TaskIsSensitive{_marked.task}, []() -> Encoding::TaskAnswer { return Encoding::TaskMarkedSensitive{}; });
 }
 
-bool TaskDecisions::End(std::vector<Crypto::Hash256>&& _names) noexcept
+void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encoding::WithdrawnMatter& _matter,
+                             std::function<Encoding::TaskAnswer()>&& _answer) noexcept
+{
+  m_parts.checks.Run(
+    [this, _asked, _matter, answer = std::move(_answer)](bool _isLast)
+    {
+      LocalIdentity& identity = m_parts.identity;
+      if (!identity.credentials.MayWithdraw(identity.Self()))
+      {
+        Refuse(_asked->onAnswer, DetailOf(PCode::Detail::CapabilityInvalid));
+        return CheckStep::Done;
+      }
+      // Each is kept for good, so none is made about what doesn't exist.
+      const auto* stopped = std::get_if<Encoding::ObjectIsStopped>(&_matter);
+      if (stopped != nullptr && identity.log.FindDevice(stopped->host) == nullptr)
+      {
+        Refuse(_asked->onAnswer, DetailOf(ServiceDetail::DeviceUnknown));
+        return CheckStep::Done;
+      }
+      if (identity.creations.Find(KeyOf(_matter).first) == nullptr)
+      {
+        if (!_isLast)
+        {
+          return CheckStep::NeedsCreations;
+        }
+        Refuse(_asked->onAnswer, CREATION_MISSING);
+        return CheckStep::Done;
+      }
+      if (!End(_matter))
+      {
+        Refuse(_asked->onAnswer, DetailOf(ServiceDetail::NoRoom));
+        return CheckStep::Done;
+      }
+      AnswerWhenKept(_asked, answer());
+      return CheckStep::Done;
+    });
+}
+
+bool TaskDecisions::End(const Encoding::WithdrawnMatter& _matter) noexcept
 {
   LocalIdentity& identity = m_parts.identity;
-  if (!identity.credentials.MayWithdraw(identity.Self()))
+  // Later than whatever is known here, also where another device's clock is ahead of this one, or this one went back.
+  std::uint64_t issued = std::max(identity.clock.NowNanoseconds(), identity.credentials.LastWithdrawnNanoseconds(_matter).value_or(0) + 1);
+  for (const auto& [name, approval] : KnownApprovals())
+  {
+    if (std::ranges::contains(MattersOf(approval), KeyOf(_matter), KeyOf))
+    {
+      issued = std::max(issued, approval.issuedAtNanoseconds);
+    }
+  }
+  if (identity.clock.IsTooFarAhead(issued))
+  {
+    issued = identity.clock.NowNanoseconds();
+  }
+  const Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(), .issuedAtNanoseconds = issued, .matter = _matter};
+  Encoding::Credential item{.kind = Encoding::CredentialKind::Withdrawal,
+                            .item = Encoding::WriteApprovalWithdrawal(withdrawal).value_or(std::vector<std::uint8_t>{}),
+                            .signatures = {}};
+  item.signatures = identity.signer->Sign(Encoding::NameOf(item));
+  // From here on it is not acted on any more, although the store has yet to keep it: what takes away can't be too early.
+  if (identity.credentials.Take({.items = {item}}).verdicts.front() != RecordVerdict::Taken)
   {
     return false;
   }
-  std::erase_if(_names, [&identity](const Crypto::Hash256& _name) { return identity.credentials.IsWithdrawn(_name); });
-  for (std::size_t start = 0; start < _names.size(); start += Encoding::WITHDRAWN_NAMES_MAX)
-  {
-    const std::span<const Crypto::Hash256> rest = std::span(_names).subspan(start);
-    const std::span<const Crypto::Hash256> some = rest.first(std::min(rest.size(), Encoding::WITHDRAWN_NAMES_MAX));
-    const Encoding::ApprovalWithdrawal withdrawal{.signer = identity.signer->Name(), .names = {some.begin(), some.end()}};
-    Encoding::Credential item{.kind = Encoding::CredentialKind::Withdrawal,
-                              .item = Encoding::WriteApprovalWithdrawal(withdrawal).value_or(std::vector<std::uint8_t>{}),
-                              .signatures = {}};
-    const Crypto::Hash256 name = Encoding::NameOf(item);
-    item.signatures = identity.signer->Sign(name);
-    // From here on it is not acted on any more, although the store has yet to keep it: what takes away can't be too early.
-    if (identity.credentials.Take({.items = {item}}).verdicts.front() != RecordVerdict::Taken)
-    {
-      return false;
-    }
-    m_unkept[name] = std::move(item);
-  }
-  if (!_names.empty())
-  {
-    m_parts.view.Bump();
-  }
+  m_unkept[KeyOf(_matter)] = std::move(item);
+  m_parts.view.Bump();
   return true;
 }
 
@@ -649,7 +707,7 @@ void TaskDecisions::KeepWithdrawals(std::function<void(const CommitEnd&)>&& _onK
   m_parts.committer.Commit(
     [this, keeping, onKept](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
     {
-      for (const auto& [name, item] : m_unkept)
+      for (const auto& [matter, item] : m_unkept)
       {
         if (keeping->size() < ITEMS_PER_COMMIT)
         {
@@ -670,10 +728,8 @@ void TaskDecisions::KeepWithdrawals(std::function<void(const CommitEnd&)>&& _onK
         (*onKept)(_end); // Turn tries again
         return;
       }
-      for (const Encoding::Credential& item : *keeping)
-      {
-        m_unkept.erase(Encoding::NameOf(item));
-      }
+      // A later one about the same matter may have taken its place meanwhile, and that one is still to be kept.
+      std::erase_if(m_unkept, [&keeping](const auto& _unkept) { return std::ranges::contains(*keeping, _unkept.second); });
       if (m_unkept.empty())
       {
         (*onKept)(_end);
@@ -751,7 +807,11 @@ void TaskDecisions::Renew() noexcept
           bool isMissingNow = false;
           for (const Encoding::HostingDecision& decision : FindDue(isMissingNow))
           {
-            renewed->push_back(Sign(decision));
+            Encoding::Credential item = Sign(decision);
+            if (m_parts.identity.credentials.HasRoomFor(item))
+            {
+              renewed->push_back(std::move(item));
+            }
           }
           auto plan = renewed->empty() ? std::nullopt : PlanFor(*renewed);
           m_isRenewing = plan.has_value();
@@ -764,11 +824,16 @@ void TaskDecisions::Renew() noexcept
           {
             return; // the next look finds them due again
           }
+          bool isTaken = false;
           for (const Encoding::Credential& item : *renewed)
           {
-            static_cast<void>(m_parts.identity.credentials.Take({.items = {item}}));
+            isTaken = m_parts.identity.credentials.Take({.items = {item}}).verdicts.front() == RecordVerdict::Taken || isTaken;
           }
-          m_parts.view.Bump();
+          // A new view brings a new look at once, which is for progress alone: without any it would go on for ever.
+          if (isTaken)
+          {
+            m_parts.view.Bump();
+          }
         });
       return CheckStep::Done;
     });
@@ -813,7 +878,8 @@ std::vector<Encoding::HostingDecision> TaskDecisions::FindDue(bool& _outIsMissin
     {
       continue;
     }
-    const std::uint64_t lifetime = latest->expiresAtNanoseconds - latest->issuedAtNanoseconds;
+    // An approval that ended soon may have cut it short. You never chose less than the least.
+    const std::uint64_t lifetime = std::max(latest->expiresAtNanoseconds - latest->issuedAtNanoseconds, HOSTING_NANOSECONDS_MIN);
     Encoding::HostingDecision renewal = *latest;
     renewal.signer = identity.signer->Name();
     renewal.position = identity.log.PositionOf(identity.Self());
