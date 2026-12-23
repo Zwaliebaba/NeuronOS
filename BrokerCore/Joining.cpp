@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/Joining.h"
 #include "BrokerCore/TakenMessages.h"
+#include "Encoding/BackupDesk.h"
 #include "Encoding/PeerMessages.h"
 
 #include <optional>
@@ -17,7 +18,8 @@ Joining::Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::
     sessions(_port, _gate, SessionSelf{.identity = nullptr, .machine = signer.get(), .clock = &clock}, std::nullopt,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
     joiner(_port, _store, sessions, clock, *signer),
-    node(_port, _store, sessions, clock, *signer, _machines)
+    node(_port, _store, sessions, clock, *signer, _machines),
+    recovering(_port, _store, sessions, node, clock, *signer)
 {
   sessions.SetMachines(_machines);
   node.Start();
@@ -36,6 +38,22 @@ void Joining::OnRequest(Session::RequestArrived&& _request) noexcept
   {
     node.OnRequest(std::move(_request), std::move(*backup));
   }
+}
+
+void Joining::AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAnswer&& _onAnswer) noexcept
+{
+  const auto request = Encoding::ReadBackupRequest(_body);
+  if (request && Recovering::IsAskedHere(*request))
+  {
+    recovering.Ask(*request, std::move(_onAnswer));
+    return;
+  }
+  node.Ask(_body, std::move(_onAnswer)); // which also says what is wrong with a request that does not read
+}
+
+bool Joining::HasEnded() const noexcept
+{
+  return joiner.HasEnded() || recovering.HasEnded();
 }
 
 } // namespace Neuron::BrokerCore

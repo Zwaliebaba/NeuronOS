@@ -354,7 +354,7 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
       const auto owner = Encoding::ReadOwnerRequest(asked->request);
       if (owner && owner->desk == Encoding::OwnerDesk::Backup)
       {
-        m_joining->node.Ask(owner->body, std::move(onAnswer));
+        m_joining->AskBackupDesk(owner->body, std::move(onAnswer));
       }
       else
       {
@@ -394,7 +394,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_joining->joiner.Turn();
     m_joining->node.Turn();
-    if (m_joining->joiner.HasEnded() && !m_store->IsClosed())
+    if (m_joining->HasEnded() && !m_store->IsClosed())
     {
       m_exitStatus = EXIT_RENEWED;
     }

@@ -60,12 +60,15 @@ public:
   void OnRequest(Session::RequestArrived&& _request, Encoding::PeerBackup&& _asked) noexcept;
   /// What the person asks at this machine's backup desk. The answer is given once.
   void Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
+  /// Machines this one is to reach by their keys besides: the nodes a recovery reads (BrokerCore/Recovering.h).
+  void KnowAlso(std::span<const Encoding::KnownMachine> _machines) noexcept;
   void Turn() noexcept;
   /// When Turn is to be called next although nothing arrived, by the monotonic clock.
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
 private:
   void Use(Encoding::ServedMachines&& _served) noexcept;
+  void TellSessions() noexcept;
   void Keep(Encoding::ServedMachines&& _served, OnAnswer&& _onAnswer) noexcept;
   void CallStore(NodeServing::StoreCall&& _call) noexcept;
   void LookAtReaders() noexcept;

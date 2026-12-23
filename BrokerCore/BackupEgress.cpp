@@ -103,4 +103,10 @@ bool MayLeaveForBackup(const Encoding::BackupBook& _book, const Crypto::Hash256&
   return false;
 }
 
+bool MayLeaveForRestore(const Encoding::NodeRequest& _request) noexcept
+{
+  return std::holds_alternative<Encoding::NodeShowPermit>(_request) || std::holds_alternative<Encoding::NodeLogRead>(_request) ||
+         std::holds_alternative<Encoding::NodeList>(_request) || std::holds_alternative<Encoding::NodeGet>(_request);
+}
+
 } // namespace Neuron::BrokerCore

@@ -13,6 +13,7 @@
 #include "Encoding/BackupBook.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 
 #include <cstddef>
@@ -27,8 +28,8 @@ namespace Neuron::Encoding
 
 inline constexpr std::uint16_t BACKUP_REQUEST_VERSION = 1;
 inline constexpr std::uint16_t BACKUP_RESULT_VERSION = 1;
-inline constexpr std::size_t BACKUP_REQUEST_BYTES_MAX = std::size_t{64} * 1024;
-inline constexpr std::size_t BACKUP_RESULT_BYTES_MAX = std::size_t{256} * 1024;
+inline constexpr std::size_t BACKUP_REQUEST_BYTES_MAX = std::size_t{512} * 1024;
+inline constexpr std::size_t BACKUP_RESULT_BYTES_MAX = std::size_t{512} * 1024;
 
 /// At a storage node: serve this machine, as the entry says. An entry with the same keys is replaced.
 struct AskServeMachine
@@ -81,9 +82,52 @@ struct AskBackUpNow
   bool operator==(const AskBackUpNow&) const = default;
 };
 
-/// The first three are for a storage node's own desk, the rest for a home device's. Each refuses the other's.
+// ── Coming back from total loss (ADR-083) ──
+
+/// At a machine without an identity: begin to come back as a device of this identity, from these nodes. Nothing is
+/// sent yet. The answer is a permission for each node, which the root key has to sign before the node shows anything.
+struct AskBeginRecovery
+{
+  Crypto::Hash256 identity{};
+  Crypto::Hash256 rootKey{}; // NameOf the root key that will sign
+  NamedNode backup;          // its role is Backup
+  std::optional<NamedNode> checkpoint;
+
+  bool operator==(const AskBeginRecovery&) const = default;
+};
+
+/// The permissions with the root key's signatures, in the order they were handed out. Now the nodes are read.
+struct AskReadBackup
+{
+  std::vector<NodeShowPermit> permits;
+
+  bool operator==(const AskReadBackup&) const = default;
+};
+
+/// How the recovery stands. At a machine without an identity, and at the device it becomes.
+struct AskRecoveryState
+{
+  bool operator==(const AskRecoveryState&) const = default;
+};
+
+/// The event that adds this machine as a home device, with the root key's signature. The machine becomes that device.
+struct AskRecover
+{
+  SignedRecord addDevice;
+
+  bool operator==(const AskRecover&) const = default;
+};
+
+/// At a device that came back and only reads: go on from the backup as it is. The person decides this, nothing else.
+struct AskContinueFromBackup
+{
+  bool operator==(const AskContinueFromBackup&) const = default;
+};
+
+/// The first three are for a storage node's own desk, the next four for a home device's, the rest for a recovery.
 /// A request's kind is its place in this list, counted from 1.
-using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow>;
+using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow,
+                                   AskBeginRecovery, AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup>;
 
 struct ServingChanged
 {
@@ -143,7 +187,56 @@ struct BackupBegun
   bool operator==(const BackupBegun&) const = default;
 };
 
-using BackupResult = std::variant<ServingChanged, ServedListed, NodesChanged, BackupState, BackupBegun>;
+inline constexpr std::size_t RECOVERY_PERMITS_MAX = 2;
+inline constexpr std::size_t RECOVERY_DEVICES_MAX = 64;
+
+/// The permissions to sign: BackupPermit records. The root key signs NameOfBackupPermit of each.
+struct RecoveryBegun
+{
+  std::vector<std::vector<std::uint8_t>> permits;
+
+  bool operator==(const RecoveryBegun&) const = default;
+};
+
+enum class RecoveryStage : std::uint8_t
+{
+  None = 1,          // no recovery was begun here
+  AwaitingPermits,   // the root key has yet to sign the permissions
+  Reading,           // the nodes are being read
+  AwaitingSignature, // the root key has yet to sign the event that adds this machine
+  Adopting,          // the machine is becoming a device, and starts again
+  Restoring,         // the device is taking what the backup holds
+  Done,              // everything the backup holds is here
+  Failed             // it ended early: `trouble` says why, and it can be begun again
+};
+
+/// A device whose backup was found.
+struct RecoveredDevice
+{
+  Crypto::Hash256 device{};
+  std::uint64_t generation = 0;         // of the manifest that is used
+  std::uint64_t takenAtNanoseconds = 0; // when that backup was made, by that device's time
+  bool isProven = false;                // the manifest is a signed link of the device's chain, at or below any cut
+
+  bool operator==(const RecoveredDevice&) const = default;
+};
+
+struct RecoveryState
+{
+  RecoveryStage stage = RecoveryStage::None;
+  BackupTrouble trouble = BackupTrouble::None;
+  BackupVerdict verdict = BackupVerdict::NotYet;
+  bool isReadOnly = false;
+  std::vector<std::uint8_t> addDevice;  // while AwaitingSignature: the KeyEvent to sign; else empty
+  std::vector<RecoveredDevice> devices; // in ascending order
+  /// The devices of the identity other than this one that are not removed. They are lost, and the root key removes
+  /// each at the identity desk with this device as its heir, once the stage is Done.
+  std::vector<Crypto::Hash256> toRemove;
+
+  bool operator==(const RecoveryState&) const = default;
+};
+
+using BackupResult = std::variant<ServingChanged, ServedListed, NodesChanged, BackupState, BackupBegun, RecoveryBegun, RecoveryState>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBackupRequest(const BackupRequest& _request) noexcept;
 [[nodiscard]] std::expected<BackupRequest, EncodingFault> ReadBackupRequest(std::span<const std::uint8_t> _bytes) noexcept;

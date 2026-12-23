@@ -5,8 +5,10 @@
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
+    <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="Adopting.cpp" />
     <ClCompile Include="Backup.cpp" />
     <ClCompile Include="BackupEgress.cpp" />
     <ClCompile Include="BackupPermits.cpp" />
@@ -28,6 +30,7 @@
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="Neighbor.cpp" />
     <ClCompile Include="NodeHost.cpp" />
+    <ClCompile Include="NodeReader.cpp" />
     <ClCompile Include="NodeServing.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
@@ -52,8 +55,10 @@
     <ClInclude Include="LiftCarrier.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
+    <ClInclude Include="Recovering.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="Adopting.h" />
     <ClInclude Include="Backup.h" />
     <ClInclude Include="BackupEgress.h" />
     <ClInclude Include="BackupPermits.h" />
@@ -76,6 +81,7 @@
     <ClInclude Include="LocalIdentity.h" />
     <ClInclude Include="Neighbor.h" />
     <ClInclude Include="NodeHost.h" />
+    <ClInclude Include="NodeReader.h" />
     <ClInclude Include="NodeServing.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />

@@ -86,6 +86,98 @@ std::expected<BackupBook, EncodingFault> ReadBackupBook(std::span<const std::uin
   return ReadRecord<BackupBook>(_bytes, BACKUP_BOOK_VERSION, BACKUP_BOOK_BYTES_MAX);
 }
 
+template <> struct LastNumber<BackupVerdict>
+{
+  static constexpr BackupVerdict VALUE = BackupVerdict::Unknown;
+};
+
+template <> struct LastNumber<RecoveryStage>
+{
+  static constexpr RecoveryStage VALUE = RecoveryStage::Failed;
+};
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryNode>& _node) noexcept
+{
+  Describe(_archive, _node.node);
+  Describe(_archive, _node.permit);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryNote>& _note) noexcept
+{
+  Describe(_archive, _note.backup);
+  _archive.Optional(_note.checkpoint, [&_archive](auto& _node) { Describe(_archive, _node); });
+  _archive.Require(_note.backup.node.role == NodeRole::Backup && (!_note.checkpoint || _note.checkpoint->node.role == NodeRole::Checkpoint),
+                   EncodingFault::Contradiction);
+  _archive.Enumerated(_note.verdict);
+  _archive.Flag(_note.isReadOnly);
+  // Only a backup that was verified, or the person, ends the reading alone; nothing is verified before it was read.
+  _archive.Require(_note.verdict != BackupVerdict::NotYet || _note.isReadOnly, EncodingFault::Contradiction);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRecoveryNote(const RecoveryNote& _note) noexcept
+{
+  return WriteRecord(_note, RECOVERY_NOTE_VERSION, RECOVERY_NOTE_BYTES_MAX);
+}
+
+std::expected<RecoveryNote, EncodingFault> ReadRecoveryNote(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<RecoveryNote>(_bytes, RECOVERY_NOTE_VERSION, RECOVERY_NOTE_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskBeginRecovery>& _asked) noexcept
+{
+  DescribeName(_archive, _asked.identity);
+  DescribeName(_archive, _asked.rootKey);
+  Describe(_archive, _asked.backup);
+  _archive.Optional(_asked.checkpoint, [&_archive](auto& _node) { Describe(_archive, _node); });
+  _archive.Require(_asked.backup.role == NodeRole::Backup && (!_asked.checkpoint || _asked.checkpoint->role == NodeRole::Checkpoint),
+                   EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskReadBackup>& _asked) noexcept
+{
+  _archive.List(_asked.permits, 1, RECOVERY_PERMITS_MAX, [&_archive](auto& _permit) { Describe(_archive, _permit); });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskRecoveryState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskRecover>& _asked) noexcept
+{
+  Describe(_archive, _asked.addDevice);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskContinueFromBackup>& /*_asked*/) noexcept
+{
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryBegun>& _begun) noexcept
+{
+  _archive.List(_begun.permits, 1, RECOVERY_PERMITS_MAX,
+                [&_archive](auto& _permit) { DescribeRecordBytes(_archive, _permit, BACKUP_PERMIT_BYTES_MAX); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryState>& _state) noexcept
+{
+  _archive.Enumerated(_state.stage);
+  _archive.Enumerated(_state.trouble);
+  _archive.Enumerated(_state.verdict);
+  _archive.Flag(_state.isReadOnly);
+  _archive.Bytes(_state.addDevice, 0, KEY_EVENT_BYTES_MAX);
+  _archive.Require(_state.addDevice.empty() == (_state.stage != RecoveryStage::AwaitingSignature), EncodingFault::Contradiction);
+  Crypto::Hash256 previous{};
+  _archive.List(_state.devices, 0, RECOVERY_DEVICES_MAX,
+                [&_archive, &previous](auto& _device)
+                {
+                  DescribeName(_archive, _device.device);
+                  _archive.U64(_device.generation);
+                  _archive.U64(_device.takenAtNanoseconds);
+                  _archive.Flag(_device.isProven);
+                  _archive.Require(previous < _device.device, EncodingFault::NotInOrder);
+                  previous = _device.device;
+                });
+  DescribeNames(_archive, _state.toRemove, 0, RECOVERY_DEVICES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

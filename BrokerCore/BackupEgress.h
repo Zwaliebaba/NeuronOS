@@ -32,4 +32,8 @@ namespace Neuron::BrokerCore
 [[nodiscard]] bool MayLeaveForBackup(const Encoding::BackupBook& _book, const Crypto::Hash256& _node, const Encoding::NodeRequest& _request,
                                      std::span<const std::uint8_t> _wholeItem) noexcept;
 
+/// Whether a request may leave for a node that a recovery reads (ADR-083). It carries nothing of yours but names and
+/// the permission a root key signed: showing that, reading the key events, listing, and reading an item back.
+[[nodiscard]] bool MayLeaveForRestore(const Encoding::NodeRequest& _request) noexcept;
+
 } // namespace Neuron::BrokerCore

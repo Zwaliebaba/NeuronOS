@@ -16,7 +16,9 @@
 #include "Encoding/BackupRecords.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/NodeCalls.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
@@ -50,6 +52,7 @@ using PCode::Outcome;
 
 constexpr std::size_t BACKUP_NODE = 1; // the places of the machines that are nodes
 constexpr std::size_t CHECKPOINT_NODE = 2;
+constexpr std::size_t NEWCOMER = 3; // where there is one: a machine without an identity that comes back from the backup
 
 struct NodeAt
 {
@@ -59,11 +62,17 @@ struct NodeAt
 
 struct Scene
 {
-  Scene()
-    : machine(house, {CENTER, EDGE, LAPTOP})
+  explicit Scene(bool _hasNewcomer = false)
+    : brokerCount(_hasNewcomer ? 4 : 3),
+      machine(house, _hasNewcomer ? std::initializer_list<std::size_t>{CENTER, EDGE, LAPTOP, LAPTOP}
+                                  : std::initializer_list<std::size_t>{CENTER, EDGE, LAPTOP})
   {
     MakeNode(BACKUP_NODE, backup);
     MakeNode(CHECKPOINT_NODE, checkpoint);
+    if (_hasNewcomer)
+    {
+      MakeNode(NEWCOMER, newcomer); // which nobody asks to serve a machine, so it is no node
+    }
     // What the center's store holds: one record, and one item of 3,000 bytes that is not a record.
     machine.At(CENTER).store.readForBackup = [this](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
@@ -131,7 +140,8 @@ struct Scene
   {
     const std::size_t readyCount = SaidCount("is ready");
     machine.Start();
-    Assert::IsTrue(machine.RunUntil([this, readyCount] { return SaidCount("is ready") == readyCount + 3; }), L"the brokers did not start");
+    Assert::IsTrue(machine.RunUntil([this, readyCount] { return SaidCount("is ready") == readyCount + brokerCount; }),
+                   L"the brokers did not start");
   }
   void Wait(std::uint64_t _nanoseconds)
   {
@@ -201,6 +211,33 @@ struct Scene
     return state;
   }
 
+  /// The first two steps of a recovery at the newcomer: the permissions, signed by `_key`, and the reading of the nodes.
+  void BeginRecovery(const TestKey& _key, const Hash256& _identity)
+  {
+    const auto begun =
+      Done<Encoding::RecoveryBegun>(NEWCOMER, Encoding::AskBeginRecovery{.identity = _identity,
+                                                                         .rootKey = house.rootKeys[0].Name(),
+                                                                         .backup = Named(BACKUP_NODE, NodeRole::Backup),
+                                                                         .checkpoint = Named(CHECKPOINT_NODE, NodeRole::Checkpoint)});
+    Assert::AreEqual(std::size_t{2}, begun.permits.size());
+    Encoding::AskReadBackup read;
+    for (const Bytes& permit : begun.permits)
+    {
+      read.permits.push_back({.permit = permit, .signatures = _key.Sign(Encoding::NameOfBackupPermit(permit))});
+    }
+    Assert::IsTrue(Done<Encoding::RecoveryState>(NEWCOMER, read).stage == Encoding::RecoveryStage::Reading);
+  }
+  [[nodiscard]] Encoding::RecoveryState RecoveryAfterReading()
+  {
+    Encoding::RecoveryState state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    for (int attempt = 0; attempt < 600 && state.stage == Encoding::RecoveryStage::Reading; ++attempt)
+    {
+      Wait(SECOND / 10);
+      state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    }
+    return state;
+  }
+
   [[nodiscard]] static NodeItemName ItemName()
   {
     return {.kind = NodeItemKind::Component, .name = Encoding::NameOfNodeItem(NodeItemKind::Component, ITEM)};
@@ -248,12 +285,14 @@ struct Scene
   static inline const Bytes ITEM = Bytes(3000, 0x5A);
   static inline const Hash256 OBJECT = TestKey(90).Name();
 
+  std::size_t brokerCount;
   Household house;
   /// A list of credentials, which the manifest has to name.
   std::vector<Bytes> records{*Encoding::WriteBackupRecord(
     Encoding::BackedCredentialList{.credentials = {{.credential = TestKey(93).Name(), .record = TestKey(94).Name()}}})};
   NodeAt backup{.key = TestKey(50), .store = {}};
   NodeAt checkpoint{.key = TestKey(51), .store = {}};
+  NodeAt newcomer{.key = TestKey(52), .store = {}};
   Machine machine;
 };
 
@@ -476,6 +515,93 @@ public:
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeList{.kind = NodeItemKind::Record, .after = std::nullopt}, {}));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeLogRead{.after = std::nullopt}, {}));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeShowPermit{.permit = {1}, .signatures = {1}}, {}));
+  }
+
+  TEST_METHOD(AMachineBecomesADeviceAgainFromARootKeyAndTheNodes)
+  {
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).stage == Encoding::RecoveryStage::None);
+
+    // Every device is lost. The person has a root key, and knows the nodes.
+    scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+    const Encoding::RecoveryState read = scene.RecoveryAfterReading();
+    Assert::IsTrue(read.stage == Encoding::RecoveryStage::AwaitingSignature, L"the nodes' log was not read and judged");
+    const auto event = Encoding::ReadKeyEvent(read.addDevice);
+    const auto* added = event ? std::get_if<Encoding::AddDevice>(&event->body) : nullptr;
+    Assert::IsTrue(added != nullptr && added->role == Encoding::DeviceRole::Home && added->signingKeys == scene.newcomer.key.Group());
+    StoreStandIn& store = scene.machine.At(NEWCOMER).store;
+    Assert::IsTrue(store.events.empty() && !store.brokerValues.contains(Encoding::KEPT_DEVICE_KEYS),
+                   L"it kept something before the root key signed");
+
+    const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, read.addDevice);
+    const Encoding::SignedRecord signedEvent{.record = read.addDevice, .signatures = scene.house.rootKeys[0].Sign(device)};
+    Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecover{signedEvent}).stage ==
+                   Encoding::RecoveryStage::Adopting);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(NEWCOMER).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(NEWCOMER).exitStatus));
+    Assert::IsFalse(store.isBroken);
+    Assert::IsFalse(store.brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+    const auto keys = Encoding::ReadDeviceKeys(store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(keys && keys->identity == scene.house.identity && keys->device == device);
+    Assert::IsTrue(std::ranges::contains(store.events, signedEvent));
+    // Everything a root key signed is there: the suspensions come with their signers' chains.
+    for (const Encoding::SignedRecord& held : scene.house.events)
+    {
+      const auto readEvent = Encoding::ReadKeyEvent(held.record);
+      Assert::IsTrue(std::holds_alternative<Encoding::SuspendDevice>(readEvent->body) || std::ranges::contains(store.events, held));
+    }
+    // And where the backup is, with the permissions, and that this device only reads until the backup is judged.
+    const auto note = Encoding::ReadRecoveryNote(store.brokerValues.at(Encoding::KEPT_RECOVERY_NOTE));
+    Assert::IsTrue(note && note->backup.node == scene.Named(BACKUP_NODE, NodeRole::Backup) && note->checkpoint.has_value());
+    Assert::IsTrue(note->isReadOnly && note->verdict == Encoding::BackupVerdict::NotYet);
+  }
+
+  TEST_METHOD(NoMachineComesBackWithoutTheRootKeyOrFromAnotherLog)
+  {
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    StoreStandIn& store = scene.machine.At(NEWCOMER).store;
+
+    // A machine that keeps other machines' backups stays what it is.
+    Assert::IsTrue(scene
+                     .AskDesk(BACKUP_NODE, Encoding::AskBeginRecovery{.identity = scene.house.identity,
+                                                                      .rootKey = scene.house.rootKeys[0].Name(),
+                                                                      .backup = scene.Named(CHECKPOINT_NODE, NodeRole::Backup),
+                                                                      .checkpoint = std::nullopt})
+                     .outcome == Outcome::Rejected);
+
+    // Permissions that somebody else signed: the nodes say nothing, and nothing was read.
+    scene.BeginRecovery(TestKey(77), scene.house.identity);
+    Encoding::RecoveryState state = scene.RecoveryAfterReading();
+    Assert::IsTrue(state.stage == Encoding::RecoveryStage::Failed && state.trouble == BackupTrouble::Unreachable);
+
+    // The right permissions, and an event that somebody else signed.
+    scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+    state = scene.RecoveryAfterReading();
+    Assert::IsTrue(state.stage == Encoding::RecoveryStage::AwaitingSignature);
+    const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, state.addDevice);
+    Assert::IsTrue(
+      scene.AskDesk(NEWCOMER, Encoding::AskRecover{{.record = state.addDevice, .signatures = TestKey(77).Sign(device)}}).outcome ==
+      Outcome::Rejected);
+    // And another event than the one this machine wrote, signed by the root key.
+    scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+    state = scene.RecoveryAfterReading();
+    Assert::IsTrue(state.stage == Encoding::RecoveryStage::AwaitingSignature);
+    const Encoding::SignedRecord other = scene.house.RootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                   .nodePlace = std::nullopt,
+                                                                                   .isInteractive = true,
+                                                                                   .signingKeys = TestKey(77).Group(),
+                                                                                   .unwrappingKeys = TestKey(78).Group()});
+    Assert::IsTrue(scene.AskDesk(NEWCOMER, Encoding::AskRecover{other}).outcome == Outcome::Rejected);
+    scene.Wait(5 * SECOND);
+    Assert::IsTrue(store.events.empty() && !store.brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsFalse(scene.machine.At(NEWCOMER).exitStatus.has_value());
   }
 };
 

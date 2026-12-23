@@ -96,9 +96,18 @@ bool NodeHost::IsNode() const noexcept
   return m_isRead && !m_served.machines.empty();
 }
 
-void NodeHost::Use(Encoding::ServedMachines&& _served) noexcept
+void NodeHost::KnowAlso(std::span<const Encoding::KnownMachine> _machines) noexcept
 {
-  m_served = std::move(_served);
+  for (const Encoding::KnownMachine& machine : _machines)
+  {
+    std::erase_if(m_known, [&machine](const Encoding::KnownMachine& _known) { return _known.keys == machine.keys; });
+    m_known.push_back(machine);
+  }
+  TellSessions();
+}
+
+void NodeHost::TellSessions() noexcept
+{
   // The machines it serves are peers by their keys, as those are that this machine was told of. It dials none of them.
   std::vector<Encoding::KnownMachine> machines = m_known;
   for (const Encoding::ServedMachine& served : m_served.machines)
@@ -109,6 +118,12 @@ void NodeHost::Use(Encoding::ServedMachines&& _served) noexcept
     }
   }
   m_sessions.SetMachines(machines);
+}
+
+void NodeHost::Use(Encoding::ServedMachines&& _served) noexcept
+{
+  m_served = std::move(_served);
+  TellSessions();
   m_serving.SetList(m_served.machines);
   // Only a node lets a stranger come as far as showing a permission.
   m_sessions.OpenReading(!m_served.machines.empty());
