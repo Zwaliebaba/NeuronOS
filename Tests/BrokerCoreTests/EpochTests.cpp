@@ -424,6 +424,12 @@ public:
     const StoreStandIn& center = machine.At(1).store;
     const std::uint64_t before = center.Number();
 
+    // The center has heard of the log from nobody but the asker, so it hands no key over yet.
+    machine.ReadLogOf(1, house.devices[EDGE].name);
+    const auto early = machine.Ask(0, Encoding::FindEpoch{.object = house.counter, .epoch = made.name});
+    Assert::IsTrue(early.outcome != Outcome::Done && center.grants.empty(), L"a key was handed over on the asker's word alone");
+    machine.ReadLogOf(1, house.devices[LAPTOP].name);
+
     const auto asked = machine.Ask(0, Encoding::FindEpoch{.object = house.counter, .epoch = made.name});
     Assert::IsTrue(asked.outcome == Outcome::Done, L"the host was not given the key");
     Assert::IsTrue(Of(ResultOf<Encoding::EpochFound>(asked).key) == made.key);
@@ -469,6 +475,12 @@ public:
     Assert::IsTrue(ask(home.house.starter, Filled(0x99)).outcome == Outcome::Rejected);
     Assert::AreEqual(before, home.Store().Number());
 
+    // A key is handed over only while this device's view of the log is fresh, and the asker's own word does not make it so.
+    const auto stale = ask(home.house.starter, starter.epoch);
+    Assert::IsTrue(stale.outcome == Outcome::Rejected && stale.detail == DetailOf(ServiceDetail::ViewNotFresh));
+    home.machine.ReadLogOf(0, home.house.devices[EDGE].name);
+    Assert::IsTrue(ask(home.house.starter, starter.epoch).detail == DetailOf(ServiceDetail::ViewNotFresh));
+    home.machine.ReadLogOf(0, home.house.devices[LAPTOP].name);
     const Encoding::PeerKeyAnswer granted = ask(home.house.starter, starter.epoch);
     Assert::IsTrue(granted.outcome == Outcome::Done);
     const auto grant = Encoding::ReadKeyGrant(granted.grant);
@@ -478,6 +490,11 @@ public:
     Assert::IsTrue(key.has_value() && KeyBytes(*key) == Of(starter.key));
     Assert::AreEqual(before + 1, home.Store().Number());
     // Asked again, it gives the same grant and signs nothing.
+    Assert::IsTrue(ask(home.house.starter, starter.epoch).grant == granted.grant);
+    // A day and more later, with no word of the log since, it gives nothing.
+    home.machine.SetWallClock(WALL_START + 25 * HOUR);
+    Assert::IsTrue(ask(home.house.starter, starter.epoch).detail == DetailOf(ServiceDetail::ViewNotFresh));
+    home.machine.ReadLogOf(0, home.house.devices[LAPTOP].name);
     Assert::IsTrue(ask(home.house.starter, starter.epoch).grant == granted.grant);
     Assert::AreEqual(before + 1, home.Store().Number());
     Assert::IsFalse(home.Store().isBroken);

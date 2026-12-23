@@ -8,12 +8,15 @@
 #include "BrokerCore/CredentialBook.h"
 #include "BrokerCore/Creations.h"
 #include "BrokerCore/KeyLog.h"
+#include "BrokerCore/LogSyncs.h"
 #include "BrokerCore/Signer.h"
 #include "BrokerCore/TrustedClock.h"
 #include "BrokerCore/Unwrapper.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/DeviceKeys.h"
 #include "Platform/Port.h"
+#include "Rules/Freshness.h"
+#include "Rules/KeyEventLog.h"
 
 #include <memory>
 #include <optional>
@@ -51,12 +54,36 @@ struct LocalIdentity
     return peers;
   }
 
+  /// Whether this device's view of the log is fresh for a call from that device: it has read, within the freshness
+  /// period, the key events of a device of yours that is not the caller (Design/Identity.md, "When a suspension bites").
+  [[nodiscard]] bool IsViewFreshFor(const Crypto::Hash256& _caller) const noexcept
+  {
+    const std::vector<Rules::LogSync> readings = syncs.InSeconds();
+    return Rules::IsViewFresh(log.Judged(), Self(), _caller, readings, clock.NowNanoseconds() / NANOSECONDS_PER_SECOND,
+                              FRESHNESS_NANOSECONDS / NANOSECONDS_PER_SECOND);
+  }
+
+  /// The same for what this device decides by itself, as when it renews what it gave: any other device of yours is a
+  /// witness. A device that is the only one has nobody to hear from, and its view is fresh.
+  [[nodiscard]] bool IsViewFresh() const noexcept
+  {
+    return Rules::MemberCount(log.Judged()) <= 1 || IsViewFreshFor(Self());
+  }
+
+  /// Whether a call from that device is accepted, as far as who calls goes. A privileged call grows authority or can't
+  /// be undone, and is refused with ServiceDetail::ViewNotFresh where this is false and the caller is still yours.
+  [[nodiscard]] bool IsCallerAccepted(const Crypto::Hash256& _caller, Rules::CallKind _kind) const noexcept
+  {
+    return Rules::IsCallerAccepted(log.Judged(), _caller, _kind, _kind == Rules::CallKind::Privileged && IsViewFreshFor(_caller));
+  }
+
   KeyLog log;
   CredentialBook credentials;
   ChainBook chains;
   Creations creations;
   Orders orders;
   TrustedClock clock;
+  LogSyncs syncs;
   Authority authority;
   bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
   std::unique_ptr<Signer> signer;       // there once the identity has been read whole

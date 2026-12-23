@@ -205,6 +205,38 @@ public:
     Assert::AreEqual(eventsBefore + 1, desk.Store().events.size());
   }
 
+  TEST_METHOD(ARootKeyLowersTheTimeFloorThroughTheDoor)
+  {
+    // The clock ran a day ahead for a while, and the device made that durable as its floor.
+    Desk desk(CENTER);
+    desk.machine.SetWallClock(WALL_START + 30 * HOUR);
+    desk.Start();
+    const auto kept = [&desk]
+    {
+      const auto value = desk.Store().brokerValues.find(Encoding::KEPT_TIME_FLOOR);
+      return value != desk.Store().brokerValues.end() ? Encoding::ReadTimeFloor(value->second).value_or(Encoding::TimeFloor{})
+                                                      : Encoding::TimeFloor{};
+    };
+    Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().timeNanoseconds >= WALL_START + 30 * HOUR; }, 600 * SECOND));
+    desk.machine.SetWallClock(WALL_START + HOUR);
+    desk.machine.ReadLogOf(0, desk.house.devices[LAPTOP].name);
+    Assert::IsFalse(desk.machine.At(0).store.isBroken);
+
+    constexpr std::uint64_t LOWERED_TO_NANOSECONDS = WALL_START + 2 * HOUR;
+    const auto prepared = desk.Done<Encoding::EventPrepared>(
+      Encoding::AskPrepare{.rootKey = desk.house.rootKeys[0].Name(), .wish = Encoding::LowerTimeFloor{LOWERED_TO_NANOSECONDS}});
+    Assert::IsTrue(desk.Done<Encoding::EventSubmitted>(Encoding::AskSubmit{desk.Sign(prepared)}).counts);
+    Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().loweredToNanoseconds == LOWERED_TO_NANOSECONDS; }, 600 * SECOND),
+                   L"the lowered floor was not made durable");
+    Assert::IsTrue(kept().timeNanoseconds <= LOWERED_TO_NANOSECONDS);
+    // It comes back lowered, and lowers nothing a second time.
+    desk.machine.CutPower();
+    desk.Start();
+    desk.machine.SetWallClock(WALL_START + 5 * HOUR);
+    Assert::IsTrue(desk.machine.RunUntil([&kept] { return kept().timeNanoseconds >= WALL_START + 5 * HOUR; }, 600 * SECOND));
+    Assert::IsTrue(kept().loweredToNanoseconds == LOWERED_TO_NANOSECONDS);
+  }
+
   TEST_METHOD(AnEventNoRootKeySignedIsNotTaken)
   {
     Desk desk(EDGE);

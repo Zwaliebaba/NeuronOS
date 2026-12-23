@@ -209,7 +209,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 2 Take credentials | credentials, bytes | the same for each item |
 | 3 Take a chain | device, name; a stretch; signature records | the last number a signature covers |
 | 4 Carry sync | device, name; objects, names; message, bytes | message, bytes |
-| 5 Read the sync scope | device, name | the sync scope |
+| 5 Read the sync scope | device, name; whether the round read that device's key events to the end and holds them, flag | the sync scope |
 
 **The sync scope** is what this device and another share ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)). It is a
 choice: 1, a list of at most 4096 objects in ascending order of their names, each a name and how far it is shared (1 its

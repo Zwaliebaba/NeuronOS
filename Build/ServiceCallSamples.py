@@ -234,7 +234,7 @@ def broker_and_store():
       "TakeCredentials": request(2, sized(b"\x24")),
       "TakeChain": request(3, name(0x14) + STRETCH + signatures),
       "CarrySync": request(4, name(0x14) + carried),
-      "ReadSyncScope": request(5, name(0x14)),
+      "ReadSyncScope": request(5, name(0x14) + YES),
     },
     ("StoreToBroker", True): {
       "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),

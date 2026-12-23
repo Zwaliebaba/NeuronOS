@@ -916,7 +916,8 @@ public:
   {
     Scene scene(CENTER);
     scene.Start();
-    const auto read = [&scene](const Hash256& _device) { return scene.machine.AskAsStore(0, Encoding::ReadSyncScope{_device}); };
+    const auto read = [&scene](const Hash256& _device)
+    { return scene.machine.AskAsStore(0, Encoding::ReadSyncScope{.device = _device, .hasReadLog = false}); };
     const auto home = read(scene.house.devices[LAPTOP].name);
     Assert::IsTrue(std::holds_alternative<Encoding::EveryObject>(ResultOf<Encoding::SyncScopeRead>(home).scope));
     // The creations are fetched from the store before the answer.

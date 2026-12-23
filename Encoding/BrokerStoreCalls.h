@@ -427,6 +427,9 @@ struct CarrySync
 struct ReadSyncScope
 {
   Crypto::Hash256 device{};
+  /// The round has read that device's list of key events to its end, and this store holds every one of them that the
+  /// broker did not have it leave out. It is what the broker counts as having synced the log with that device.
+  bool hasReadLog = false;
 
   bool operator==(const ReadSyncScope&) const = default;
 };

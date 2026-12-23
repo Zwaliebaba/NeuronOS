@@ -83,6 +83,11 @@ public:
       around.installations[_place]->storeAsked.emplace_back(StoreAsked{.request = std::move(_request), .timeLeftNanoseconds = _timeLeft});
     return Await(asked.end);
   }
+  /// The store says that a round has read that device's key events to their end.
+  void ReadLogOf(std::size_t _place, const Hash256& _device)
+  {
+    static_cast<void>(AskAsStore(_place, Encoding::ReadSyncScope{.device = _device, .hasReadLog = true}));
+  }
   /// Asks a broker as the machine that the test plays, and waits for the end.
   Session::RequestEnded AskAsStranger(std::size_t _place, Bytes _request)
   {

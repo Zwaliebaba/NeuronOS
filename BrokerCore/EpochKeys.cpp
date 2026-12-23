@@ -9,6 +9,7 @@
 #include "Crypto/SecureWipe.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SigningChain.h"
+#include "Rules/Freshness.h"
 #include "Rules/KeyEpoch.h"
 
 #include <algorithm>
@@ -702,6 +703,12 @@ void EpochKeys::Receive(const Crypto::Hash256& _from, const Encoding::PeerKeyAsk
   if (!identity.log.IsAccepted(_from) || !group)
   {
     reject(_onAnswer, PCode::Outcome::Rejected, DetailOf(Refusal::Revoked));
+    return;
+  }
+  // Handing a key over grows what the asker can do, so this device has to have heard of the log from another lately.
+  if (!identity.IsCallerAccepted(_from, Rules::CallKind::Privileged))
+  {
+    reject(_onAnswer, PCode::Outcome::Rejected, DetailOf(ServiceDetail::ViewNotFresh));
     return;
   }
   // A home device hands keys on. A node holds what was placed on it and gives it to nobody.

@@ -181,6 +181,8 @@ public:
     Assert::AreEqual(shownAtNode, world.NodeAt(HomeAndNode::NODE).chainsShown.size(), L"the node was offered a stretch it has");
     // The rounds did go on, and each asked the broker anew what the two share.
     Assert::IsTrue(world.NodeAt(HOME).scopesReadCount > scopesRead);
+    // Each also said that it had read the other's key events to their end, which is what keeps a view of the log fresh.
+    Assert::AreEqual(world.NodeAt(HOME).scopesReadCount, world.NodeAt(HOME).logsReadCount);
     RequireKeptTheRules(world);
   }
 

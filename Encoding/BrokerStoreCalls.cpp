@@ -261,6 +261,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadSyncScope>& _read) noexcept
 {
   DescribeName(_archive, _read.device);
+  _archive.Flag(_read.hasReadLog);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncScopeRead>& _read) noexcept

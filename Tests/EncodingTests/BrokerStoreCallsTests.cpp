@@ -143,7 +143,7 @@ public:
     RequireStoreRequest(SAMPLE_TAKE_CHAIN, SampleChain());
     RequireStoreRequest(SAMPLE_CARRY_SYNC,
                         Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
-    RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14)});
+    RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14), .hasReadLog = true});
     RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
     RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
     RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,
