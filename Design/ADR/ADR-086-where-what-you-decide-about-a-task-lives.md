@@ -93,6 +93,8 @@ Both stand in one function each in `BrokerCore/ApprovalRules.h`. Another answer 
 | Is a touch without the PIN enough for a sensitive approval? | Yes | `IsEnoughToApprove` |
 | Does an approval end when the root key that gave it is removed? | Yes. It ends for a replaced key too, and while the identity is contested no approval counts | `IsApproverInForce` |
 
+**A security key's signature is taken with a touch, and says itself whether the PIN was given**
+([ADR-104](ADR-104-what-a-security-key-signs.md)). One made without a touch is refused. A key event goes on needing both.
 **Until security keys are here (P36) a software root key signs**, in tests only, and `IsEnoughToApprove` has a case of
 its own for it. Without a root key's signature an approval is refused, whoever asks, and no click stands in for one.
 
@@ -129,4 +131,6 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, thro
   hosting decision gives the task one sensitivity, right after each step. A rented node is refused a sensitive task when
   this device signs, when it judges another's decision and when the runtime asks. A decision is refused after its approval's date,
   after a withdrawal, and once the key is removed.
+- `BrokerCoreTests`, `ApproverSignatureTests`: which signature approves. The security key's were made by the test; no real
+  key has signed an approval.
 - `EncodingTests` and `EncodingFuzz`: samples of each record from the second writer, and a reader's entry for each.

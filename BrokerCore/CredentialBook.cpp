@@ -220,9 +220,7 @@ RecordVerdict CredentialBook::CheckRootSignature(const Crypto::Hash256& _approva
   {
     return RecordVerdict::NotYet;
   }
-  const RecordVerdict checked = ToRecord(CheckGroup(*rootKey, _approval, _signature));
-  // Every root key is software until P36 brings security keys, whose signature says how it was used (ADR-104).
-  return checked != RecordVerdict::Taken || IsEnoughToApprove(KeyPresence::SoftwareKey) ? checked : RecordVerdict::Refused;
+  return ToRecord(CheckApproverSignature(*rootKey, _approval, _signature));
 }
 
 RecordVerdict CredentialBook::JudgeSigner(const Encoding::SigningDevice& _signer, const Encoding::KeyGroup& _workingKeys) const noexcept

@@ -87,6 +87,23 @@ on one from another device. If the commit that would make it durable is refused,
 next start would not, so it ends with the status it has for a lost commit and starts again from the store. The asker
 is answered *needs checking*.
 
+### A lifted device makes a new working key and starts again
+
+**A device that learns of a lift of its own suspension, one that does not accept everything, makes a new working
+key.** Such a lift counts the device's later work only under a working key whose certificate names the lift
+([ADR-033](ADR-033-frontiers-in-layers.md)). The broker draws the new key from the platform's generator, signs its
+certificate with the device key, and has the store keep the new keys and the certificate in one commit
+(`BrokerCore/KeyRenewal`). The certificate names every such lift of the device and is in force for as long as the one
+before it was. The old working key is not kept.
+
+**The broker then ends with status 3, and the launcher starts it again.** A started broker reads its keys once and
+everything it holds follows from them: its signer, the proof it shows a peer, the epochs it writes under. Starting
+again is the one way that leaves none of that on the old key. Between the lift and the new start the device signs
+nothing, as while it was suspended.
+
+The device key is read from the store for this and is held only while it signs. With software keys, a thief who copied
+the device key can do the same. That is what a device key in hardware is for, which another package builds.
+
 ### The stand-in until there is a screen
 
 **A development tool leaves requests in the store while the installation is stopped, and the broker carries each out

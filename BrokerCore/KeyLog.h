@@ -113,6 +113,8 @@ public:
   /// Whether a certificate that cites this position was made after every lift that asks for a new working key. A lift that
   /// accepts everything asks for none: the device never left your hands. An event the position names and that is not here
   /// is passed over, because a lift that this device knows of is here.
+  /// What the certificate of a device's working key has to name so that it is certified after every lift: those lifts.
+  [[nodiscard]] Encoding::LogPosition LiftsToCite(const Crypto::Hash256& _device) const noexcept;
   [[nodiscard]] bool IsCertifiedAfterLifts(const Crypto::Hash256& _device, std::span<const Crypto::Hash256> _position) const noexcept;
 
   [[nodiscard]] const Encoding::WorkingKeyCertificate* FindCertificate(const Crypto::Hash256& _name) const noexcept;

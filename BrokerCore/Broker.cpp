@@ -1,6 +1,7 @@
 // BrokerCore/Broker.cpp
 #include "pch.h"
 #include "BrokerCore/Broker.h"
+#include "BrokerCore/KeyRenewal.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
@@ -86,6 +87,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                     onAnswer(std::move(answer));
                   });
     });
+  RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
 }
 
@@ -236,6 +238,11 @@ Platform::NextTurn Broker::EndTurn() noexcept
     {
       Say("The identity broker stops: it does not know what became of its last commit, and starts again from the store.");
       m_exitStatus = EXIT_LOST;
+    }
+    else if (m_service->parts.hasNewKey && !m_store->IsClosed())
+    {
+      Say("The identity broker stops: a suspension of this device was lifted, and it starts again under a new working key.");
+      m_exitStatus = EXIT_RENEWED;
     }
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();

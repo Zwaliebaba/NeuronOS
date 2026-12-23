@@ -40,6 +40,7 @@ namespace Neuron::BrokerCore
 inline constexpr std::uint32_t EXIT_STOPPED = 0;     // it was asked to
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1; // its start or its identity is not one it can serve with
 inline constexpr std::uint32_t EXIT_LOST = 2;        // it no longer knows where its signing chain ends
+inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key, and starts again to serve under it
 
 class Broker final : public Platform::Program
 {
