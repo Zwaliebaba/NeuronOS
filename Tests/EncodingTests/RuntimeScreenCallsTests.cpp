@@ -37,6 +37,16 @@ void RequireInput(std::string_view _sample, std::uint64_t _picture, bool _isRead
 const ScreenPlace BUTTON{.layer = ScreenLayer::Request, .item = 7, .textOffset = {}};
 const ScreenPlace FIELD{.layer = ScreenLayer::Workspace, .item = 9, .textOffset = 3};
 
+/// What an optional holds. A test that finds nothing there fails.
+template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
+{
+  if (!_optional.has_value())
+  {
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::Fail(L"there is nothing here");
+  }
+  return *_optional;
+}
+
 } // namespace
 
 TEST_CLASS(RuntimeScreenCallsTests)
@@ -77,12 +87,10 @@ public:
     picture.number = 0;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToScreen(picture));
     picture = Everything();
-    Assert::IsTrue(picture.app.has_value());
-    picture.app->frameItem = 0;
+    Held(picture.app).frameItem = 0;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToScreen(picture));
     picture = Everything();
-    Assert::IsTrue(picture.app.has_value());
-    picture.app->name.clear(); // an app that is not named can't be told apart
+    Held(picture.app).name.clear(); // an app that is not named can't be told apart
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToScreen(picture));
 
     const auto moved = [](const ScreenPlace& _place)

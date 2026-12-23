@@ -7,6 +7,7 @@
 #include "Drawing/Geometry.h"
 #include "Drawing/TextLayout.h"
 #include "ScreenCore/ShippedFonts.h"
+#include "Tests/ViewsTests/Person.h"
 #include "Views/ListMaker.h"
 
 #include <cstdint>
@@ -80,8 +81,7 @@ public:
           const std::int32_t height = maker.Paragraph(text, 0, 0, width, {.sizeUnits = 14, .weight = weight});
           maker.End();
           const auto bytes = maker.Take();
-          Assert::IsTrue(bytes.has_value());
-          const auto list = Drawing::DrawList::Read(*bytes);
+          const auto list = Drawing::DrawList::Read(Held(bytes));
           Assert::IsTrue(list.has_value());
           for (const Drawing::Command& command : list->Commands())
             if (const auto* block = std::get_if<Drawing::TextBlock>(&command))

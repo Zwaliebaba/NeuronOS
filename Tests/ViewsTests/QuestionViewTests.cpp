@@ -40,6 +40,7 @@ Encoding::Approval HostingApproval(std::vector<Crypto::Hash256> _objects)
           .signer = {.device = Named(1), .certificate = Named(77)},
           .position = {{Named(5)}},
           .issuedAtNanoseconds = 1,
+          .after = {},
           .body =
             Encoding::AllowHosting{.host = Named(3), .objects = std::move(_objects), .expiresAtNanoseconds = 1'800'000'000'000'000'000}};
 }
@@ -47,10 +48,7 @@ Encoding::Approval HostingApproval(std::vector<Crypto::Hash256> _objects)
 Views::QuestionText TextOf(const Encoding::Approval& _approval)
 {
   const auto bytes = Encoding::WriteApproval(_approval);
-  Assert::IsTrue(bytes.has_value());
-  const auto text = Views::TextOfApproval(*bytes, SmallWorkspace());
-  Assert::IsTrue(text.has_value());
-  return *text;
+  return Held(Views::TextOfApproval(Held(bytes), SmallWorkspace()));
 }
 
 std::string LinesOf(const Views::QuestionText& _text)
@@ -73,9 +71,8 @@ struct Asked
   std::vector<std::uint8_t> Look()
   {
     const auto drawn = view.Draw(++picture);
-    Assert::IsTrue(drawn.has_value());
-    question = drawn->question;
-    return drawn->list;
+    question = Held(drawn).question;
+    return Held(drawn).list;
   }
   Encoding::ScreenPlace PlaceOf(std::string_view _button)
   {
@@ -111,17 +108,15 @@ void ExpectEveryPageWhole(const Views::QuestionText& _text, const Views::ShownWo
     Views::WorkspaceView behind;
     behind.SetRoom(room);
     const auto workspacePicture = behind.Draw(_workspace);
-    Assert::IsTrue(workspacePicture.has_value());
     Asked asked(_text, room);
     for (bool isLast = false; !isLast;)
     {
       const Encoding::ShowPicture picture{.number = 1,
-                                          .workspace = workspacePicture->list,
+                                          .workspace = Held(workspacePicture).list,
                                           .app = {},
                                           .request = Encoding::RequestPicture{.list = asked.Look(), .question = asked.question}};
       const auto shown = ScreenCore::ShownPicture::Make(picture, _fonts, window);
-      Assert::IsTrue(shown.has_value());
-      Assert::IsTrue(shown->IsQuestionWhole(), L"a page can't be answered");
+      Assert::IsTrue(Held(shown).IsQuestionWhole(), L"a page can't be answered");
       isLast = ButtonsIn(asked.Look(), "Next page").empty();
       if (!isLast)
         asked.Press("Next page");
@@ -299,9 +294,8 @@ public:
           std::string(WorkspaceCore::GOAL_BYTES_MAX, 'W')})
     {
       workspace.tasks[0].goals = {goal};
-      const auto text = Views::TextOfApproval(*Encoding::WriteApproval(HostingApproval(objects)), workspace);
-      Assert::IsTrue(text.has_value());
-      ExpectEveryPageWhole(*text, workspace, fonts);
+      const auto text = Views::TextOfApproval(Held(Encoding::WriteApproval(HostingApproval(objects))), workspace);
+      ExpectEveryPageWhole(Held(text), workspace, fonts);
     }
   }
 };
