@@ -193,6 +193,11 @@ These are the choices made in answer. None is reviewed by the owner yet.
   whatever else names a signer.
 - **Tokens, hosting decisions, approvals and withdrawals follow the same rule.** The credential book reads the signer an
   item names before any signature is checked, and answers *spent* when that certificate can no longer come.
+- **A credential whose device or root key the log does not know is set aside too.** A round of sync reads the key
+  events first, so such a device is one the log has no use for as it stands: one that a replaced root key had added,
+  whose addition every device drops, while a store that took its certificate before goes on offering it. Sync looks
+  at every credential of a device again when this log gains an event that can change that, and a start tries them
+  again after the events. An approval under a root key that the log does not hold is treated alike.
 - **A device whose room for certificates is full ends everything it may end.** A withdrawal it signs under its next
   certificate is set aside, so an approval would go on counting although the device took it back. The rule for a device
   whose room for withdrawals is full ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)) therefore holds for this

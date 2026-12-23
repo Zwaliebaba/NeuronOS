@@ -177,7 +177,11 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
   // more and the item can never be checked. It is left aside and nobody waits for it: what waits keeps a round from
   // counting as a sync (ADR-076). A withdrawal that is lost this way ends what it was to end all the same, since a
   // device whose room is full ends everything it may (IsEnded).
-  if (const auto signer = NamedSigner(_item); signer && !m_log.CanCertificateCome(signer->device, signer->certificate))
+  // The same where the log does not know the device at all: a round of sync reads the key events first, so it is a
+  // device the log has no use for as it stands, such as one that a replaced root key added. It is shown again when
+  // the log has gained an event.
+  if (const auto signer = NamedSigner(_item);
+      signer && (m_log.FindDevice(signer->device) == nullptr || !m_log.CanCertificateCome(signer->device, signer->certificate)))
   {
     return RecordVerdict::Spent;
   }
@@ -326,7 +330,8 @@ RecordVerdict CredentialBook::CheckRootSignature(const Crypto::Hash256& _approva
   const Encoding::KeyGroup* rootKey = m_log.FindRootKey(_signature.keyGroup);
   if (rootKey == nullptr)
   {
-    return RecordVerdict::NotYet;
+    // A root key the log does not hold, or holds no longer. The key events are read first, so nobody waits for it.
+    return RecordVerdict::Spent;
   }
   return ToRecord(CheckApproverSignature(*rootKey, _approval, _signature));
 }
